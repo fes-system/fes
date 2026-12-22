@@ -76,7 +76,7 @@ func realFixture(t *testing.T) (string, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, "", "cassette", media.MediaID); err != nil {
+	if _, err := store.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, "", "cassette", media.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -85,15 +85,28 @@ func realFixture(t *testing.T) (string, string, string) {
 	// Reconstruct the schema-21 format, including its single-ROM table and
 	// household pointer, before exercising the real migrations to the current schema.
 	db := raw(t, path)
-	mustExec(t, db, `DROP TRIGGER core_entry_media_set_ends; DROP TRIGGER core_entry_media_set_cache_adopt; DROP TRIGGER kit_host_media_set_insert; DROP TRIGGER kit_host_media_set_delete; DROP TABLE core_entry_media_set; DROP TRIGGER shelf_disks_entry_removed; DROP TABLE shelf_disks;
-DROP TRIGGER core_media_import_protect;
-DROP TRIGGER local_entry_cache_adopt_insert; DROP TRIGGER local_entry_cache_adopt_update;
-DROP TRIGGER core_entry_roms_cache_adopt_insert; DROP TRIGGER core_entry_roms_cache_adopt_update;
-DROP TRIGGER core_expansions_cache_adopt_insert; DROP TRIGGER core_expansions_cache_adopt_update;
-DROP TRIGGER core_video_parts_cache_adopt_insert; DROP TRIGGER core_video_parts_cache_adopt_update;
-DROP TRIGGER zx81_saves_cache_adopt_insert; DROP TRIGGER zx81_saves_cache_adopt_update;
-DROP TABLE remote_cached_media;
-DROP TRIGGER remote_core_entry_selected; DROP TABLE remote_core_entries;
+	mustExec(t, db, `DROP TRIGGER IF EXISTS kit_host_media_insert; DROP TRIGGER IF EXISTS kit_host_media_update; DROP TRIGGER IF EXISTS kit_host_media_delete;
+DROP TRIGGER IF EXISTS remote_core_entry_media_insert; DROP TRIGGER IF EXISTS remote_core_entry_media_update; DROP TRIGGER IF EXISTS remote_core_entry_media_delete;
+DROP TRIGGER IF EXISTS local_entry_cache_adopt_insert; DROP TRIGGER IF EXISTS local_entry_cache_adopt_update;
+DROP TRIGGER IF EXISTS core_entry_media_set_ends; DROP TRIGGER IF EXISTS core_entry_media_set_removed; DROP TRIGGER IF EXISTS core_entry_media_set_cache_adopt;
+DROP TRIGGER IF EXISTS kit_host_media_set_insert; DROP TRIGGER IF EXISTS kit_host_media_set_delete;
+DROP TRIGGER IF EXISTS remote_core_entry_selected;
+ALTER TABLE core_entries ADD COLUMN media_role TEXT NOT NULL DEFAULT '';
+ALTER TABLE core_entries ADD COLUMN media_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE core_entries ADD COLUMN media_name TEXT NOT NULL DEFAULT '';
+UPDATE core_entries SET
+  media_role = COALESCE((SELECT media_role FROM core_entry_media WHERE game_id = core_entries.game_id AND unit = 0), ''),
+  media_id = COALESCE((SELECT media_id FROM core_entry_media WHERE game_id = core_entries.game_id AND unit = 0), ''),
+  media_name = COALESCE((SELECT media_name FROM core_entry_media WHERE game_id = core_entries.game_id AND unit = 0), '');
+DROP TABLE IF EXISTS core_entry_media_set; DROP TABLE IF EXISTS core_entry_media;
+DROP TRIGGER IF EXISTS shelf_disks_entry_removed; DROP TABLE IF EXISTS shelf_disks;
+DROP TRIGGER IF EXISTS core_media_import_protect;
+DROP TRIGGER IF EXISTS core_entry_roms_cache_adopt_insert; DROP TRIGGER IF EXISTS core_entry_roms_cache_adopt_update;
+DROP TRIGGER IF EXISTS core_expansions_cache_adopt_insert; DROP TRIGGER IF EXISTS core_expansions_cache_adopt_update;
+DROP TRIGGER IF EXISTS core_video_parts_cache_adopt_insert; DROP TRIGGER IF EXISTS core_video_parts_cache_adopt_update;
+DROP TRIGGER IF EXISTS zx81_saves_cache_adopt_insert; DROP TRIGGER IF EXISTS zx81_saves_cache_adopt_update;
+DROP TABLE IF EXISTS remote_cached_media;
+DROP TABLE IF EXISTS remote_core_entries;
 DROP TRIGGER kit_host_rom_insert; DROP TRIGGER kit_host_rom_update; DROP TRIGGER kit_host_rom_delete;
 CREATE TABLE old_roms (game_id TEXT PRIMARY KEY REFERENCES core_entries(game_id) ON DELETE CASCADE, package_id TEXT NOT NULL, rom_id TEXT NOT NULL, media_id TEXT NOT NULL REFERENCES core_media(media_id), source_size INTEGER NOT NULL CHECK(source_size > 0));
 INSERT INTO old_roms SELECT game_id,package_id,rom_id,media_id,source_size FROM core_entry_roms;

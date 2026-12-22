@@ -110,12 +110,19 @@ class HilPlanTest(unittest.TestCase):
 
     def test_de25_boot_screen_classifier_is_offline_validation_tooling(self):
         planner = hil_module()
-        path = 'scripts/de25_boot_screen.py'
-        result = planner.plan([path], texts={})
-        self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
-        self.assertEqual(result['rows'][0]['class'], 'none')
-        mixed = planner.plan([path, 'image/buildroot/config'], texts={})
-        self.assertEqual(mixed['decision'], 'FULL_IMAGE')
+        for path in (
+            'scripts/de25_boot_screen.py',
+            'scripts/de25_conformance.py',
+            'scripts/de25_pc386_smoke.py',
+            'scripts/de25_quake_benchmark.py',
+            'scripts/pcxt_game_audio_capture.py',
+        ):
+            with self.subTest(path=path):
+                result = planner.plan([path], texts={})
+                self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
+                self.assertEqual(result['rows'][0]['class'], 'none')
+                mixed = planner.plan([path, 'image/buildroot/config'], texts={})
+                self.assertEqual(mixed['decision'], 'FULL_IMAGE')
 
     def test_pyproject_toml_has_no_deployed_consumer(self):
         planner = hil_module()
@@ -123,15 +130,15 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(result['decision'], 'NO_DEPLOY_CHANGE')
         self.assertEqual(result['rows'][0]['class'], 'none')
 
-    def test_bare_metal_tamago_requires_de25_kit_hil(self):
+    def test_bare_metal_fesos_requires_de25_kit_hil(self):
         planner = hil_module()
         sources = [
             'platform/embedded/firmware/nano_sd_platform.c',
-            'platform/embedded/tamago/nativefabric/program_service.go',
+            'platform/embedded/fesos/nativefabric/program_service.go',
             'sources/FogCast/corepackage/archive.go',
         ]
         exempt = [
-            'platform/embedded/tamago/nativefabric/plan_cache_test.go',
+            'platform/embedded/fesos/nativefabric/plan_cache_test.go',
             'platform/embedded/README.md',
             'platform/embedded/dualboot/trampoline/tests/trampoline_test.c',
             'docs/design/de25-native-secure-lifecycle.md',
@@ -139,12 +146,12 @@ class HilPlanTest(unittest.TestCase):
         for path in sources:
             with self.subTest(path=path):
                 row = planner.classify_path(path)
-                self.assertEqual((row['class'], row['component']), ('overlay', 'tamago'))
+                self.assertEqual((row['class'], row['component']), ('overlay', 'fesos'))
         for path in exempt:
             with self.subTest(path=path):
                 self.assertEqual(planner.classify_path(path)['class'], 'none')
         result = planner.plan(sources, texts={}, go_inventories=[{}], go_graph_changes=[])
-        self.assertEqual(result['components'], ['tamago'])
+        self.assertEqual(result['components'], ['fesos'])
         self.assertEqual(result['kit_types'], ['DE25'])
         self.assertEqual(result['kit_targets'], kit_names('DE25'))
         self.assertNotIn('DE10', result['kit_targets'])
@@ -164,7 +171,7 @@ class HilPlanTest(unittest.TestCase):
         self.assertEqual(result['kit_types'], ['DE10'])
         self.assertEqual(result['kit_targets'], kit_names('DE10'))
 
-    def test_retained_archive_api_is_used_only_by_bare_metal_tamago(self):
+    def test_retained_archive_api_is_used_only_by_bare_metal_fesos(self):
         import re
         pattern = re.compile(r'\bcorepackage\.(?:Archive|RetainArchive)\b')
         callers = []
@@ -175,7 +182,7 @@ class HilPlanTest(unittest.TestCase):
                 if pattern.search(path.read_text()):
                     callers.append(path.relative_to(ROOT).as_posix())
         self.assertTrue(callers)
-        self.assertTrue(all(path.startswith('platform/embedded/tamago/') for path in callers), callers)
+        self.assertTrue(all(path.startswith('platform/embedded/fesos/') for path in callers), callers)
 
     def test_catalog_metadata_does_not_require_deployment(self):
         planner = hil_module()

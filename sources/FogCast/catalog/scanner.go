@@ -453,11 +453,15 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		extension := strings.ToLower(filepath.Ext(name))
+		if root.System == protocol.ArcadePlatform && extension == ".zip" {
+			return nil // A MAME set: the .mra files that read it are the games.
+		}
 		kind := SourceKindRaw
 		recognised := true
-		if extension == ".zip" {
+		set := neoGeoSetCandidate(root.System, name)
+		if extension == ".zip" && set == nil {
 			kind = SourceKindZIP
-		} else if _, ok := extensions[extension]; !ok {
+		} else if _, ok := extensions[extension]; !ok && set == nil {
 			recognised = false
 		}
 
@@ -480,6 +484,9 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		title := strings.TrimSuffix(name, filepath.Ext(name))
+		if set != nil {
+			title = set.Title
+		}
 		candidate := Candidate{
 			ID: GameID(root.System, root.ID, relativePath, title), Title: title,
 			RelativePath: relativePath, System: root.System, Kind: kind,
@@ -522,6 +529,8 @@ func (s Scanner) collectRootCandidates(
 			candidate.Fingerprint.ModifiedNS = openedInfo.ModTime().UnixNano()
 			if kind == SourceKindZIP {
 				classifyZIP(source, openedInfo.Size(), extensions, maximumZIPEntries, &candidate)
+			} else if set != nil {
+				classifyNeoGeoSet(source, openedInfo.Size(), set, &candidate)
 			}
 			if err := source.Close(); err != nil && candidate.State == SourceStateAvailable {
 				candidate.State = SourceStateInvalid

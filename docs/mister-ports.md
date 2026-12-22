@@ -36,10 +36,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
-   gate. `build_mister_port_package.py --check-only` runs the fetch, the licence
-   gate, the shell's port check and the parse of the port's reviewed signoff
-   table (`config/port-signoff/<core_id>.toml`) and, for a core that drives
-   `SDRAM_*`, its SDRAM read table (`config/port-sdram/<core_id>.toml`: CAS
+   gate. An older core writes out emu's port list: replace it with
+   `` `include "sys/emu_ports.vh" ``, as newer upstream cores have it.
+   `build_mister_port_package.py --check-only` runs the fetch, the licence gate, the shell's port check and the parse of the port's reviewed signoff
+   table (`fes/signoff.toml` in the fork) and, for a core that drives
+   `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
    latency, capture edge, controller clock; see the shell's README), as the
    farm does. Keep the upstream controller's CAS latency and edges wherever
    timing closes with them (CAS 2 does at 86 MHz on the DE25, narrowly, and
@@ -73,23 +74,23 @@ not listed there.
 | --- | --- | --- | --- |
 | `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
 | `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
-| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `held-back` |
-| `mister.gba` | `fes-system/GBA_MiSTer` | `663369a828c21b49ace378564725706050ce5b76` | `held-back` |
+| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `v2` |
+| `mister.gba` | `fes-system/GBA_MiSTer` | `fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b` | `v2` |
 | `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
 
 Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
-`[producer.mister-port]` sets Quartus Pro 26.3.0, Agilex 5, seed 1, two
-threads. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
+[config/mister-port-producer.toml](../config/mister-port-producer.toml)
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
 when that package is installed
 ([core package library](../sources/FogCast/docs/core-package-library.md));
 PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
-only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
+and MAME set zips only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
 FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
 the pin (`scripts/cores.py`, `scripts/nightly_catalog.py`). Tenfoot
-Home, first-run setup, the Systems room and the core catalog show `v1`
+Home, first-run setup and the core catalog show `v1`
 and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
@@ -121,9 +122,11 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 14.1 ppm (PAL). Details:
 [mister_shell README](../sources/misteross/boards/de25nano/mister_shell/README.md).
 
-A port that drives `SDRAM_*` needs a reviewed table
-`config/port-sdram/<core_id>.toml` and a signoff table
-`config/port-signoff/<core_id>.toml`. Current SDRAM tables:
+A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
+the fork PR that changes them and again in the pin PR that moves to it:
+`fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
+constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
 | --- | --- | --- | --- |
@@ -191,8 +194,30 @@ Install the published `.fcore` from the catalog (Tenfoot catalog, or
 or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
-BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` plus the owner's
+BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
 BIOS files. Stop returns to MENU.
+
+A cartridge's battery save is kept per game and written at Stop. It works for
+any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"
+entry, with nothing to declare: the runtime reads both from the core's
+configuration string. A new NES or GBA game starts from a blank save, because
+those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
+are not supported.
+
+A port's own menu settings (region, palette, sound, controller types) are in the
+kit's Settings › Core settings while it runs, with nothing to declare: the
+runtime reads the `O` and `o` entries of the core's configuration string and
+shows the ones the core shows. The core takes a change at once, except the
+region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
+a running game does not survive, so it waits for the next launch. A port whose
+region setting does the same needs a line in the driver's `RetunesMemory`. The kit
+keeps a change in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
+again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`.
+A setting is kept by its page, name and value, so rebuilding a core with other
+status bits keeps it, and renaming one in the fork forgets it. Settings FES
+cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
+cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
+BIOS. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is

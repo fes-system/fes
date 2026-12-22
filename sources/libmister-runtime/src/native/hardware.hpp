@@ -153,6 +153,7 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
+ Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
@@ -208,6 +209,8 @@ public:
 		std::uint32_t size) override;
     Error InsertLibraryComputerMedia(std::uint8_t, const std::string&, std::uint32_t,
         const std::string&, const MediaDataBinding&) override;
+	Error CoreOptions(std::vector<CoreOption>* options) override;
+	Error SetCoreOption(unsigned id, unsigned value) override;
 	Error EjectComputerMedia(std::uint8_t unit) override;
 	Error CaptureZx81Tape(const std::string& path) override;
 	Error AcknowledgeZx81Tape() override;
@@ -238,6 +241,7 @@ private:
  std::string menu_directory_,menu_package_id_;
  std::uint8_t menu_slot_=0;
  bool menu_unsafe_=false;
+ bool menu_audio_=false;
  bool session_display_focused_=false;
  unsigned menu_underflow_streak_=0;
  unsigned menu_reactivations_=0;

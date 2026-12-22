@@ -1,4 +1,4 @@
-"""Board-only derivation of the PCP5 motherboard: the DE25 pc386 board without its EMS board or CD-ROM."""
+"""Board-only derivation of the PCP5 motherboard: the DE25 pc386 board without its EMS board."""
 import hashlib
 
 
@@ -38,22 +38,4 @@ def configure(files):
     assign ems_write = 1'b0;
     assign ems_writedata = 64'd0;
     assign ems_byteenable = 8'd0;""")
-    # No CD-ROM on the secondary IDE channel. The DE25 system has no CD
-    # media yet (cd_present is 0), and the controller does not fit beside
-    # the P5. 170h-177h and 376h read the open bus and IRQ 15 stays low,
-    # as before the drive was added.
-    at_core = "pc386_at_core.sv"
-    files[at_core] = replace_instance(
-        files[at_core],
-        b"    pc386_atapi #(.RESET_CLOCKS(ATA_RESET_CLOCKS), .RATE_N(CD_RATE_N), .RATE_D(CD_RATE_D)) atapi (",
-        "ab2a27a3271022a06ca95ea1f2def604bbd3142654560ca3a03aec17b8a554eb", b"""    wire [31:0] unused_cd = CD_RATE_N ^ CD_RATE_D ^ {31'd0, cd_present ^ cd_hold ^ atapi_waitrequest ^ atapi_readdatavalid};
-    assign atapi_data = 16'hffff;
-    assign irq15 = 1'b0;
-    assign cd_busy = 1'b0;
-    assign atapi_address = 29'd0;
-    assign atapi_burstcount = 8'd0;
-    assign atapi_read = 1'b0;
-    assign atapi_write = 1'b0;
-    assign atapi_writedata = 64'd0;
-    assign atapi_byteenable = 8'd0;""")
     return files

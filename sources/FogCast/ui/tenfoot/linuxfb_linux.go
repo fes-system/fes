@@ -66,6 +66,21 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 			if err != nil {
 				return fmt.Errorf("launcher display startup: %w", err)
 			}
+			audioClient := menudisplay.New(opts.MenuSocket)
+			audioPlayer := newMenuDisplayAudioPlayer(ctx, audioClient.PlayMenuAudio)
+			app.SetMenuAudio(audioPlayer)
+			app.SetDisplayRefreshSetter(func(ctx context.Context, hz int) error {
+				err := audioClient.SetDisplayRefresh(ctx, hz)
+				if errors.Is(err, menudisplay.ErrUnsupported) {
+					return ErrDisplayRefreshUnsupported
+				}
+				return err
+			})
+			defer func() {
+				app.SetMenuAudio(nil)
+				app.SetDisplayRefreshSetter(nil)
+				audioPlayer.Close()
+			}()
 		}
 		app.logKitMenuReadiness()
 	}
@@ -91,14 +106,6 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 		defer cancel()
 	}
 	app.Start(ctx)
-	if opts.KitHost && !opts.Smoke {
-		stopReload, err := startLibraryReloadControl(ctx, app, libraryReloadSocket)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "tenfoot: library reload control unavailable: %v\n", err)
-		} else {
-			defer stopReload()
-		}
-	}
 	if service != nil {
 		service.start()
 	}
@@ -235,10 +242,12 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 			}
 			frames++
 			if opts.Smoke {
-				if snap.LoadErr != "" {
-					return fmt.Errorf("%s smoke: %s", label, snap.LoadErr)
+				if snap.Room.Open && !snap.Room.Starting && snap.Room.Err != "" {
+					return fmt.Errorf("%s smoke: %s: %s", label, snap.Room.ID, snap.Room.Err)
 				}
-				if !snap.Loading && len(snap.Games) > 0 && frames >= 3 {
+				// Home is up and has read the host's library; first-run
+				// setup shows none.
+				if snap.Room.Open && !snap.Room.Starting && (snap.Room.CachedGames > 0 || snap.Room.Setup) && frames >= 3 {
 					return nil
 				}
 			}
@@ -342,7 +351,7 @@ func (k *kitFrameTrace) tick(started, polled, ticked, snapped, rendered time.Tim
 		PollUS: polled.Sub(started).Microseconds(), TickUS: ticked.Sub(polled).Microseconds(),
 		LuaAsyncUS: async.Microseconds(), LuaUpdateUS: update.Microseconds(), LuaDrawUS: draw.Microseconds(), LuaStepUS: step.Microseconds(),
 		SnapshotUS: snapped.Sub(ticked).Microseconds(), RenderUS: rendered.Sub(snapped).Microseconds(),
-		GridWidth: snap.Grid.Width, GridHeight: snap.Grid.Height, View: traceView(snap),
+		GridWidth: snap.Screen.Width, GridHeight: snap.Screen.Height, View: traceView(snap),
 	}
 	if seqAfter != seqBefore {
 		r.Queued, r.Seq = true, seqAfter

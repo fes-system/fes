@@ -263,9 +263,7 @@ func (a *App) handleRoomLocked(cmd Command) {
 	}
 	if cmd == CmdHome {
 		a.closeRoomOverlaysLocked()
-		if !a.openHomeRoomAsRootLocked() {
-			a.openRoomPickerLocked()
-		}
+		a.openHomeRoomAsRootLocked()
 		return
 	}
 	if a.room.Err() != nil {
@@ -421,16 +419,6 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 		}
 		a.roomWaitAck = true
 		return true
-	case rooms.ConfirmOpenLibrary:
-		a.status = dest.Status
-		if q := strings.TrimSpace(dest.Query); q != "" {
-			a.searchField.Buffer = q
-		}
-		a.openLibraryFromRoomLocked(rooms.Action{
-			Kind:     rooms.ActionOpenLibrary,
-			Platform: dest.Platform,
-		})
-		return true
 	case rooms.ConfirmChoose:
 		a.openRoomChoiceLocked(dest)
 		return true
@@ -474,9 +462,6 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 			return true
 		}
 		return false
-	case rooms.ConfirmOpenLibraryBrowse:
-		a.openLibraryFromRoomLocked(rooms.Action{Kind: rooms.ActionOpenLibrary})
-		return true
 	case rooms.ConfirmLauncherAction:
 		a.runLauncherActionForDestinationLocked(dest.LauncherAction, dest.System)
 		return true
@@ -569,7 +554,7 @@ func (a *App) openRoomChoiceLocked(dest rooms.Destination) {
 func (a *App) openRoomDetailsLocked() {
 	dest := a.roomDestinationLocked()
 	switch dest.Confirm() {
-	case rooms.ConfirmWait, rooms.ConfirmOpenLibrary:
+	case rooms.ConfirmWait:
 		a.status = dest.Status
 		return
 	case rooms.ConfirmChoose:
@@ -580,9 +565,6 @@ func (a *App) openRoomDetailsLocked() {
 			a.status = dest.Status
 			return
 		}
-	case rooms.ConfirmOpenLibraryBrowse:
-		a.status = dest.Status
-		return
 	case rooms.ConfirmLauncherAction:
 		// Details matches room and library entries: show the status, do not run it.
 		a.status = dest.Status
@@ -656,13 +638,6 @@ func (a *App) queueRoomDetailWorkLocked(now time.Time, queue []pendingWork) []pe
 	return a.queueDetailGameWorkLocked(now, queue, a.roomDetail)
 }
 
-func (a *App) queueLibraryDetailWorkLocked(now time.Time, queue []pendingWork) []pendingWork {
-	if a.room != nil || !a.detailOpen || strings.TrimSpace(a.libraryDetail.ID) == "" || a.gpuParked {
-		return queue
-	}
-	return a.queueDetailGameWorkLocked(now, queue, a.libraryDetail)
-}
-
 func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game hostclient.Game) []pendingWork {
 	if len(a.inflight) >= maxInflight {
 		return queue
@@ -679,7 +654,7 @@ func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game
 	if _, have := a.details[game.ID]; !have && slot.phase != coverIdle && slot.phase != coverArtwork {
 		if _, busy := a.inflight[game.ID]; !busy && !now.Before(slot.detailNext) {
 			a.inflight[game.ID] = workPresentation
-			return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+			return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 		}
 	}
 	if _, busy := a.inflight[game.ID]; busy {
@@ -688,14 +663,14 @@ func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game
 	switch slot.phase {
 	case coverIdle:
 		a.inflight[game.ID] = workPresentation
-		return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+		return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 	case coverArtwork:
 		if slot.handle == "" {
 			slot.phase = coverMissing
 			return queue
 		}
 		a.inflight[game.ID] = workArtwork
-		return append(queue, pendingWork{item: workItem{kind: workArtwork, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+		return append(queue, pendingWork{item: workItem{kind: workArtwork, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 	}
 	return queue
 }

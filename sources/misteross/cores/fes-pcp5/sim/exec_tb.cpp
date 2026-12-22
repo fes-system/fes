@@ -22,6 +22,10 @@ struct Machine : GuestMemory {
         step();
         rtl.reset = 0;
     }
+    // The early port's answers, each a fixed count of clocks after it was
+    // asked: a load's bytes as they were then, or a store's promise.
+    struct Early { bool hit=false, pair=false; uint32_t data=0, second=0; };
+    std::array<Early,3> early{};
     void step(const std::function<void(const Vpcp5_exec&)>& inspect = {}) {
         rtl.clk = 0;
         rtl.eval();
@@ -34,10 +38,27 @@ struct Machine : GuestMemory {
         uint32_t addr = rtl.mem_addr;
         rtl.mem_fault = addr == fault_addr;
         rtl.mem_rdata = rtl.mem_late_rdata = addr <= mem.size()-4 ? word(addr) : 0;
+        rtl.mem_store_room = 1;
+        const Early due = early[0];
+        early = {early[1],early[2],Early{}};
+        rtl.mem_early_hit = due.hit && !(rtl.mem_valid && rtl.mem_ready && !rtl.mem_write);
+        rtl.mem_early_pair = rtl.mem_early_hit && due.pair;
+        if (rtl.mem_early_hit) { rtl.mem_rdata = due.data; rtl.mem_second_rdata = due.second; }
         rtl.eval();
+        if (rtl.mem_commit) {   // taken at once, and given no reply
+            rtl.mem_ready = rtl.mem_late_ready = 0;
+            rtl.eval();
+            check(rtl.mem_commit && rtl.mem_valid && rtl.mem_write && !rtl.mem_fault,"a commit without its store");
+        }
+        if (rtl.mem_early) {
+            const uint32_t from = rtl.mem_early_addr, second = (from & ~15u) | rtl.mem_early_second;
+            const unsigned size = rtl.mem_early_be == 15 ? 4 : rtl.mem_early_be == 3 ? 2 : 1;
+            if ((from & 15) + size <= 16 && from != fault_addr && (from | 15) < mem.size() - 4)
+                early[2] = {true,bool(rtl.mem_early_dual),word(from),word(second)};
+        }
         if (inspect) inspect(rtl);
         bool fp_outstanding = rtl.fp_busy;
-        if (rtl.mem_valid && rtl.mem_ready && !rtl.mem_fault) {
+        if (rtl.mem_valid && (rtl.mem_ready || rtl.mem_commit) && !rtl.mem_fault) {
             check(addr <= mem.size()-4,"data access out of bounds");
             if (rtl.mem_write) for (unsigned i = 0; i < 4; i++)
                 if (rtl.mem_be & (1u<<i)) mem.at(addr+i) = rtl.mem_wdata >> (8*i);
@@ -305,6 +326,7 @@ static void check_store_forwarding() {
         Machine m;
         m.word(0x700,serial ? 0x037e : 0x037f);
         m.bytes({0xd9,0x2d}); m.imm(0x700); // FLDCW
+        m.bytes({0xd9,0xe8}); m.fistp(0x910); m.bytes({0x9b}); // the page is promised from here on
         m.bytes({0xd9,0xe8,0xd9,0xe8,0xd8,0xc1}); // FLD1; FLD1; FADD ST,ST(1)
         m.fistp(0x900);
         m.bytes({0x9b,0x0f,0x0b});
@@ -325,8 +347,9 @@ static void check_store_forwarding() {
         }
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
-        // A conversion that raises nothing unmasked stores on the clock its operand returns.
-        check(store_cycle==value_cycle && store_busy,"x87 conversion did not store its forwarded operand");
+        // A conversion that raises nothing unmasked is announced on the clock its operand
+        // returns, its page being promised, and committed on the next.
+        check(store_cycle==value_cycle+1 && store_busy,"x87 conversion did not store its forwarded operand");
     }
 }
 
@@ -533,6 +556,59 @@ static void check_store_fault() {
     check(m.word(0x880)==1 && m.rtl.pc==m.cursor-2,"failed to restart FISTP");
 }
 
+static void check_straddling_store_promise() {
+    Machine m;
+    m.fault_addr=0xa00;
+    m.mov(3,0x900);
+    m.bytes({0xd9,0xe8});             // FLD1
+    const uint32_t store_pc=m.cursor;
+    m.bytes({0xd9,0x9b}); m.imm(0x100); // FSTP dword [EBX+100h]
+    m.bytes({0x0f,0x0b});
+    std::array<bool,3> early_hits={};
+    unsigned partial_cycles=0;
+    for (int i=0; i<200 && !(m.rtl.stopped && !m.rtl.fp_busy); ++i) {
+        m.rtl.clk=0;
+        m.rtl.eval();
+        const uint32_t pc=m.rtl.pc;
+        const bool incomplete=pc==store_pc && partial_cycles<5;
+        for (unsigned w=0; w<4; ++w) m.rtl.insn_bytes[w]=m.word(pc+4*w);
+        if (incomplete) {
+            m.rtl.insn_bytes[0]&=0xffffu;
+            for (unsigned w=1; w<4; ++w) m.rtl.insn_bytes[w]=0;
+            m.rtl.insn_count=2;
+            ++partial_cycles;
+        } else {
+            m.rtl.insn_count=16;
+        }
+        m.rtl.mem_store_room=1;
+        m.rtl.mem_store_busy=0;
+        m.rtl.mem_early_hit=early_hits[2];
+        m.rtl.mem_ready=m.rtl.mem_late_ready=1;
+        m.rtl.eval();
+        const uint32_t addr=m.rtl.mem_addr;
+        m.rtl.mem_fault=addr==m.fault_addr;
+        m.rtl.mem_rdata=m.rtl.mem_late_rdata=addr<=m.mem.size()-4 ? m.word(addr) : 0;
+        m.rtl.eval();
+        check(!(incomplete && m.rtl.mem_early && m.rtl.mem_early_write),
+              "incomplete x87 store sent an early store promise");
+        check(!m.rtl.mem_commit,"straddling x87 store committed on a provisional or faulting address");
+        if (m.rtl.mem_valid && m.rtl.mem_ready && !m.rtl.mem_fault && m.rtl.mem_write) {
+            for (unsigned b=0; b<4; ++b)
+                if (m.rtl.mem_be&(1u<<b)) m.mem.at(addr+b)=m.rtl.mem_wdata>>(8*b);
+        }
+        early_hits={m.rtl.mem_early && m.rtl.mem_early_write && m.rtl.mem_early_addr!=m.fault_addr,
+                    early_hits[0], early_hits[1]};
+        m.rtl.clk=1;
+        m.rtl.eval();
+        m.rtl.clk=0;
+        m.rtl.eval();
+    }
+    check(partial_cycles==5 && m.rtl.stopped && m.rtl.stop_reason==2 && m.rtl.pc==store_pc,
+          "straddling x87 store did not stop with a fault at its PC");
+    check(m.word(0x900)==0 && m.word(0xa00)==0 && m.rtl.fp_st0_valid && (m.rtl.fp_status & 0x3800)==0x3800,
+          "straddling faulting x87 store modified memory or popped stack");
+}
+
 static void check_real_store_admission() {
     enum Case { MaskedOverflow, UnmaskedOverflow, InvalidSNaN, InvalidEmpty };
     for (bool wide : {false,true}) for (Case test : {MaskedOverflow,UnmaskedOverflow,InvalidSNaN,InvalidEmpty}) {
@@ -609,6 +685,7 @@ int main(int argc, char** argv) {
         check_bounded_prepare();
         for (unsigned pc : {0,2,3}) check_fp(pc);
         check_store_fault();
+        check_straddling_store_promise();
         check_real_store_admission();
         check_rounding();
         check_integer_load_magnitude();

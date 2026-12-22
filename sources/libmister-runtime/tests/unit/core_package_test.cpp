@@ -413,6 +413,12 @@ void TestApplicationCompatibilityComposesInterfaces()
 		blitter.interfaces.back().required=true;
 		blitter.interfaces.erase(blitter.interfaces.begin()+2);
 		assert(!mister::native::CheckCoreCompatibility(blitter).ok());
+		auto menu_audio = menu;
+		menu_audio.interfaces.push_back({"fes.video.menu-blitter",1,1,true});
+		menu_audio.interfaces.push_back({"fes.audio.pcm-s16-stereo-48k",1,0,true});
+		assert(mister::native::CheckCoreCompatibility(menu_audio).ok());
+		menu_audio.interfaces.back().required=false;
+		assert(!mister::native::CheckCoreCompatibility(menu_audio).ok());
 		menu.interfaces.erase(menu.interfaces.begin()+1);
 		assert(!mister::native::CheckCoreCompatibility(menu).ok());
 	}

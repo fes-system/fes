@@ -501,15 +501,17 @@ void AppendMenuDisplay(BoundedOutput* output, const MenuDisplayStatus& menu)
 		output->Append(",\"focus\":");
 		output->Append(menu.launcher_focus ? "\"launcher\"" : "\"machine\"");
 		const auto& picture = menu.picture;
-		output->Append(",\"picture\":[");
-		output->Append(std::to_string(picture.x));
-		output->Append(",");
-		output->Append(std::to_string(picture.y));
-		output->Append(",");
-		output->Append(std::to_string(picture.w));
-		output->Append(",");
-		output->Append(std::to_string(picture.h));
-		output->Append("]");
+		if (picture.w != 0 && picture.h != 0) {
+			output->Append(",\"picture\":[");
+			output->Append(std::to_string(picture.x));
+			output->Append(",");
+			output->Append(std::to_string(picture.y));
+			output->Append(",");
+			output->Append(std::to_string(picture.w));
+			output->Append(",");
+			output->Append(std::to_string(picture.h));
+			output->Append("]");
+		}
 	}
 	output->Append(",\"generation\":");
 	output->Append(std::to_string(menu.generation));
@@ -880,14 +882,45 @@ void AppendFrameCapture(BoundedOutput* output, const FrameCaptureReply* frame)
 	output->Append(std::to_string(frame->byte_count));
 	output->Append(",\"sequence\":");
 	output->Append(std::to_string(frame->sequence));
+	output->Append(",\"monotonic_ns\":");
+	output->Append(std::to_string(frame->monotonic_ns));
 	output->Append("}");
+}
+
+void AppendCoreOptions(BoundedOutput* output, const std::vector<CoreOption>* options)
+{
+	if (!options) return;
+	output->Append(",\"core_options\":[");
+	for (const CoreOption& option : *options) {
+		if (&option != options->data()) output->Append(',');
+		output->Append("{\"id\":");
+		output->Append(std::to_string(option.id));
+		if (!option.page.empty()) {
+			output->Append(",\"page\":");
+			AppendQuoted(output, option.page);
+		}
+		output->Append(",\"label\":");
+		AppendQuoted(output, option.label);
+		output->Append(",\"values\":[");
+		for (const std::string& value : option.values) {
+			if (&value != option.values.data()) output->Append(',');
+			AppendQuoted(output, value);
+		}
+		output->Append("],\"value\":");
+		output->Append(std::to_string(option.value));
+		if (option.disabled) output->Append(",\"disabled\":true");
+		if (option.next_launch) output->Append(",\"next_launch\":true");
+		output->Append("}");
+	}
+	output->Append("]");
 }
 
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
 	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
-	const FrameCaptureReply* frame_capture, std::string* response)
+	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
+	const std::vector<CoreOption>* core_options, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -931,6 +964,24 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 	AppendCpuHdmi(&output, cpu_hdmi);
 	AppendHdmiPrShell(&output, hdmi_pr_shell);
 	AppendFrameCapture(&output, frame_capture);
+	if (audio_capture) {
+		output.Append(",\"audio_capture\":{\"source\":");
+		AppendQuoted(&output, audio_capture->source);
+		output.Append(",\"sample_rate\":");
+		output.Append(std::to_string(audio_capture->sample_rate));
+		output.Append(",\"channels\":");
+		output.Append(std::to_string(audio_capture->channels));
+		output.Append(",\"sample_format\":\"s16le\",\"frames\":");
+		output.Append(std::to_string(audio_capture->frames));
+		output.Append(",\"byte_count\":");
+		output.Append(std::to_string(audio_capture->byte_count));
+		output.Append(",\"sequence\":");
+		output.Append(std::to_string(audio_capture->sequence));
+		output.Append(",\"monotonic_ns\":");
+		output.Append(std::to_string(audio_capture->monotonic_ns));
+		output.Append("}");
+	}
+	AppendCoreOptions(&output, core_options);
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -958,11 +1009,12 @@ std::string EncodeDreamcastLaunch(const std::string& path, const std::string& id
 std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const std::string& version, const CorePackageInspection* inspected_package,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
-	const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
-	const FrameCaptureReply* frame_capture)
+	const NativeCaptureStatus* capture, 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
+	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
+	const std::vector<CoreOption>* core_options)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -972,7 +1024,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

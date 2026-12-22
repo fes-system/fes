@@ -462,12 +462,12 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	assert(f.runtime.SetController(id, generation + 1, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(std::string(64, 'b'), generation, 0, 0, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 2, 0, 0).code == ErrorCode::invalid_request);
-	assert(f.runtime.SetController(id, generation, 0, 256, 0).code == ErrorCode::invalid_request);
+	assert(f.runtime.SetController(id, generation, 0, 4096, 0).code == ErrorCode::invalid_request);
 	assert(f.runtime.SetController(id, generation, 0, 0, 4096).code == ErrorCode::invalid_request);
 	assert(f.hardware.controller_calls == 0);
 	f.hardware.on_controller = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
-	assert(f.runtime.SetController(id, generation, 1, 255, 4095).ok());
-	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 255, 4095}));
+	assert(f.runtime.SetController(id, generation, 1, 4095, 4095).ok());
+	assert(f.hardware.controller_snapshot == std::vector<std::uint16_t>({1, 4095, 4095}));
 	f.hardware.controller_result = {ErrorCode::unsupported_interface, "unsupported"};
 	assert(!f.runtime.SetController(id, generation, 0, 0, 0).ok());
 	assert(f.runtime.status().state == State::running_development);
@@ -477,6 +477,36 @@ void TestControllerSnapshotBindingAndFaultCleanup()
 	assert(WaitForState(f.runtime, State::idle));
 	assert(f.runtime.status().error.message == "partial snapshot");
 	assert(f.runtime.SetController(id, generation, 0, 0, 0).code == ErrorCode::busy);
+}
+
+void TestCoreSettingsAreBoundToTheRunningGeneration()
+{
+	Fixture f;
+	Start(f);
+	const std::string id(64, 'a');
+	std::vector<mister::CoreOption> options;
+	assert(f.runtime.CoreOptions(id, 1, nullptr, &options).code == ErrorCode::busy);
+	assert(f.runtime.LoadCore("/packages/custom", id).ok());
+	const auto generation = f.runtime.status().generation;
+	mister::CoreOption region;
+	region.id = 70;
+	region.label = "System Type";
+	region.values = {"NTSC", "PAL"};
+	f.hardware.core_options = {region};
+	assert(f.runtime.CoreOptions(id, generation + 1, nullptr, &options).code == ErrorCode::invalid_request);
+	assert(f.runtime.CoreOptions(std::string(64, 'b'), generation, nullptr, &options).code == ErrorCode::invalid_request);
+	f.hardware.on_core_options = [&] { assert(f.runtime.Stop().code == ErrorCode::busy); };
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).ok());
+	assert(options.size() == 1 && options[0].value == 0 && f.hardware.core_option_changes.empty());
+	const mister::CoreOptionChange pal{70, 1}, none{70, 2};
+	assert(f.runtime.CoreOptions(id, generation, &pal, &options).ok() && options[0].value == 1);
+	// A refused change leaves the core running with its settings.
+	assert(f.runtime.CoreOptions(id, generation, &none, &options).code == ErrorCode::invalid_request);
+	assert(f.runtime.status().state == State::running_development);
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).ok() && options[0].value == 1);
+	f.hardware.on_core_options = {};
+	assert(f.runtime.Stop().ok());
+	assert(f.runtime.CoreOptions(id, generation, nullptr, &options).code == ErrorCode::busy);
 }
 
 void TestUnsupportedPackageLeavesRunningSessionExactlyUntouched()
@@ -2026,6 +2056,14 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	mister::MenuDisplayInfo info;
 	assert(f.runtime.PresentMenuFrame(opened.generation, *frame, &info).ok());
 	assert(f.hardware.menu_present_calls == 1);
+	// The HDMI rate reaches the hardware mid-session and disturbs nothing.
+	assert(f.runtime.SetDisplayRefresh(50).ok());
+	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
+	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
+	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
+	assert(f.runtime.status().state == State::running_development);
+	assert(f.runtime.status().menu_display.generation == opened.generation);
 	assert(f.runtime.SetSessionDisplay(id, generation,false,false).ok());
 	const auto closed = f.runtime.status();
 	assert(closed.state == State::running_development && closed.generation == generation);
@@ -3281,6 +3319,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		hw.menu_status.session = true;
 		hw.menu_status.core_generation = generation;
 		hw.menu_status.package_id = hw.hdmi_pr_shell_status.package_id;
+		hw.menu_status.geometry = {1280, 720, 5120, 3686400, 4194304};
 	};
 	mister_test::CaptureLog log;
 	mister::Runtime runtime(hw, log, std::string(32, 'e'), "/proc/self/exe");
@@ -3337,6 +3376,10 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	mister::CpuHdmiStatus st;
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 1);
+	const auto pong_pic = runtime.status().menu_display.picture;
+	assert(pong_pic.x == mister::CpuHdmiScaler::kPictureLeft && pong_pic.y == 0 &&
+		pong_pic.w == mister::CpuHdmiScaler::kPictureWidth &&
+		pong_pic.h == mister::CpuHdmiScaler::kPictureHeight);
 
 	// 2. Live overlay toggle works while CPU-HDMI runs on the persistent shell.
 	const std::uint64_t pong_gen = runtime.status().generation;
@@ -3386,12 +3429,51 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 3 && state.closes.load() == 2);
 
+	// 4b. Pre-advertised fes.capture.de25-native on fes.application must not duplicate.
+	next_desc = {};
+	next_desc.format = 2;
+	next_desc.core.id = "fes.coleco";
+	next_desc.core.system = "coleco";
+	next_desc.target.platform = "de25_nano";
+	next_desc.target.programming_profile = "de25-hdmi-pr-shell-v1";
+	next_desc.abi = {"fes.application", 1, 0};
+	next_desc.build.id = "000000000000000000000000c003000d";
+	next_desc.interfaces = {
+		{"fes.gamepad.ports", 1, 0, true},
+		{"fes.memory.hps-ddr", 1, 0, true},
+		{"fes.fabric.de25-hps-window", 1, 0, true},
+		{"fes.fabric.de25-scanout", 1, 3, true},
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.capture.de25-native", 1, 0, false},
+	};
+	hw.supported.abis = {{"fes.application", 1, 0, {
+		{"fes.capture.de25-native", 1, 0},
+		{"fes.fabric.de25-hps-window", 1, 0},
+		{"fes.fabric.de25-scanout", 1, 3},
+		{"fes.gamepad.ports", 1, 0},
+		{"fes.memory.hps-ddr", 1, 0},
+		{"fes.video.session-display", 1, 0},
+	}}};
+	req.persona = "coleco";
+	assert(runtime.HdmiPrShell(req, &shell).ok());
+	const auto count_iface = [](const std::vector<mister::SupportedInterface>& ifaces, const char* id) {
+		return std::count_if(ifaces.begin(), ifaces.end(), [&](const mister::SupportedInterface& item) {
+			return item.id == id;
+		});
+	};
+	assert(count_iface(runtime.status().capabilities.active_interfaces, "fes.capture.de25-native") == 1);
+	for (const auto& abi : runtime.status().capabilities.abis) {
+		if (abi.id == "fes.application") {
+			assert(count_iface(abi.interfaces, "fes.capture.de25-native") == 1);
+		}
+	}
+
 	// 5. stop_to_idle stops CPU-HDMI cleanly; shutdown succeeds.
 	req = {};
 	req.action = mister::HdmiPrShellAction::stop_to_idle;
 	assert(runtime.HdmiPrShell(req, &shell).ok());
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
-	assert(st.state == "stopped" && state.closes.load() == 3);
+	assert(st.state == "stopped" && state.closes.load() == 4);
 
 	req = {};
 	req.action = mister::HdmiPrShellAction::shutdown;
@@ -3447,6 +3529,7 @@ int main(int argc, char** argv)
 	TestCompositionUsesExistingLifecycle();
 	TestMediaDataDiscardNeedsAnIdleRuntime();
 	TestControllerSnapshotBindingAndFaultCleanup();
+	TestCoreSettingsAreBoundToTheRunningGeneration();
 	TestStreamBindingCapacityOwnershipAndStop();
 	TestLiveMediaGenerationBindingAndBusy();
 	TestInputFaultDuringFailedSaveCannotDiscardSnapshot();
@@ -3803,11 +3886,268 @@ int main(int argc, char** argv)
 		assert(f.runtime.ConfigureMenuPackage("/tmp/menu", std::string(64, 'a')).ok());
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::raw, &out).code == ErrorCode::unsupported_target);
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select, &out).ok());
-		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5);
+		assert(out.source == "menu" && out.width == 2 && out.height == 1 && out.sequence == 5 && out.monotonic_ns > 0);
 		assert(out.rgb24 == std::string("\x11\x22\x33\x44\x55\x66", 6));
 		assert(f.runtime.CaptureFrame(mister::FrameCaptureSource::display, &out).ok());
 		assert(out.source == "menu");
 	}
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		assert(chunk.sample_rate == 48000 && chunk.channels == 2 && chunk.frames > 0);
+		assert(chunk.pcm.size() == static_cast<std::size_t>(chunk.frames) * 4u);
+		assert(chunk.sequence != 0 && chunk.monotonic_ns != 0);
+		mister::CapturedAudioChunk next;
+		assert(f.runtime.CaptureAudio(chunk.sequence, &next).ok());
+		assert(next.sequence != chunk.sequence);
+	}
+	{
+		// Generic FPGA audio capture FIFO (0x4143): clears on attach, preserves
+		// attachment and buffered samples across busy polls, emits stereo
+		// fpga_fifo chunks, and falls back to silence if unavailable.
+		Fixture f;
+		std::atomic<bool> fifo_present{true};
+		std::atomic<int> clears{0};
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool clear_first) -> mister::Hardware::AudioCaptureFifoRead {
+			if (!fifo_present.load()) {
+				*got = 0;
+				return mister::Hardware::AudioCaptureFifoRead::unavailable;
+			}
+			const int n = calls.fetch_add(1);
+			if (n == 1 || n == 2) {
+				*got = 0;
+				return mister::Hardware::AudioCaptureFifoRead::busy;
+			}
+			if (clear_first) clears.fetch_add(1);
+			if (n == 0 || n == 3) {
+				const std::size_t base = (n == 3) ? 480u : 0u;
+				const std::size_t frames = std::min<std::size_t>(max_frames, 480);
+				for (std::size_t i = 0; i < frames; ++i) {
+					const std::size_t idx = base + i;
+					out[i * 2] = static_cast<std::int16_t>(100 + idx);
+					out[i * 2 + 1] = static_cast<std::int16_t>(-200 - static_cast<int>(idx));
+				}
+				*got = frames;
+			} else {
+				*got = 0;
+			}
+			return mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk live;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		std::uint32_t after = 0;
+		bool saw_fifo = false;
+		while (std::chrono::steady_clock::now() < deadline && !saw_fifo) {
+			if (f.runtime.CaptureAudio(after, &live).ok()) {
+				after = live.sequence;
+				if (live.source == "fpga_fifo") saw_fifo = true;
+			}
+		}
+		assert(saw_fifo && clears.load() == 1);
+		assert(live.frames == 960 && live.pcm.size() == 960u * 4u);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(live.pcm.data());
+		assert(stereo[0] == 100 && stereo[1] == -200);
+		assert(stereo[480 * 2] == 580 && stereo[480 * 2 + 1] == -680);
+
+		fifo_present.store(false);
+		bool saw_silence = false;
+		const auto fb_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (std::chrono::steady_clock::now() < fb_deadline && !saw_silence) {
+			if (f.runtime.CaptureAudio(after, &live).ok()) {
+				after = live.sequence;
+				if (live.source == "silence") saw_silence = true;
+			}
+		}
+		assert(saw_silence);
+	}
+#if defined(__linux__)
+	{
+		Fixture f;
+		const int fd = memfd_create("runtime-audio-window", MFD_CLOEXEC);
+		assert(fd >= 0);
+		assert(ftruncate(fd, 0x01005000 + 64 * 1024 + 4096) == 0);
+		std::atomic<int> dups{0};
+		f.hardware.duplicate_native_capture_window = [&](int* out) {
+			*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+			if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+			dups.fetch_add(1);
+			return mister::Error{};
+		};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		const auto mapped_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() == 0 && std::chrono::steady_clock::now() < mapped_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() >= 1);
+		const int mapped = dups.load();
+		assert(f.runtime.Stop().ok());
+		mister::CapturedAudioChunk after;
+		assert(f.runtime.CaptureAudio(0, &after).ok());
+		const auto remap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() <= mapped && std::chrono::steady_clock::now() < remap_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() > mapped);
+		close(fd);
+	}
+	{
+		Fixture f;
+		const int fd = memfd_create("runtime-audio-stop-window", MFD_CLOEXEC);
+		assert(fd >= 0);
+		assert(ftruncate(fd, 0x01005000 + 64 * 1024 + 4096) == 0);
+		std::atomic<int> dups{0};
+		f.hardware.duplicate_native_capture_window = [&](int* out) {
+			*out = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+			if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+			dups.fetch_add(1);
+			return mister::Error{};
+		};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		mister::CapturedAudioChunk chunk;
+		assert(f.runtime.CaptureAudio(0, &chunk).ok());
+		const auto mapped_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() == 0 && std::chrono::steady_clock::now() < mapped_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() >= 1);
+		const int mapped = dups.load();
+		f.hardware.BlockNextIdle();
+		std::thread stopper([&] { assert(f.runtime.Stop().ok()); });
+		f.hardware.WaitUntilIdleEntered();
+		mister::CapturedAudioChunk blocked;
+		assert(f.runtime.CaptureAudio(0, &blocked).code == ErrorCode::busy);
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		assert(dups.load() == mapped);
+		f.hardware.ReleaseIdle();
+		stopper.join();
+		mister::CapturedAudioChunk after;
+		assert(f.runtime.CaptureAudio(0, &after).ok());
+		const auto remap_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (dups.load() <= mapped && std::chrono::steady_clock::now() < remap_deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		assert(dups.load() > mapped);
+		close(fd);
+	}
+	{
+		struct AudioWindowProbe {
+			int memfd = -1;
+			std::atomic<int> dups{0};
+			std::atomic<int> last_dup_fd{-1};
+
+			explicit AudioWindowProbe(const char* name, mister_test::FakeHardware* hardware)
+			{
+				memfd = memfd_create(name, MFD_CLOEXEC);
+				assert(memfd >= 0);
+				assert(ftruncate(memfd, 0x01005000 + 64 * 1024 + 4096) == 0);
+				hardware->duplicate_native_capture_window = [this](int* out) {
+					*out = fcntl(memfd, F_DUPFD_CLOEXEC, 0);
+					if (*out < 0) return mister::Error{ErrorCode::io_failed, "dup audio window", "capture"};
+					last_dup_fd.store(*out);
+					dups.fetch_add(1);
+					return mister::Error{};
+				};
+			}
+
+			~AudioWindowProbe()
+			{
+				if (memfd >= 0) close(memfd);
+			}
+
+			std::pair<int, int> CaptureAndWaitForMap(mister::Runtime* runtime, int prev_dups)
+			{
+				mister::CapturedAudioChunk chunk;
+				assert(runtime->CaptureAudio(0, &chunk).ok());
+				const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+				while (dups.load() <= prev_dups && std::chrono::steady_clock::now() < deadline)
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				const int mapped = dups.load();
+				const int dup_fd = last_dup_fd.load();
+				assert(mapped > prev_dups);
+				assert(dup_fd >= 0 && fcntl(dup_fd, F_GETFD) != -1);
+				return {mapped, dup_fd};
+			}
+
+			void AssertRetiredDuringTransition(mister::Runtime* runtime, int prev_mapped, int retired_fd)
+			{
+				assert(fcntl(retired_fd, F_GETFD) == -1 && errno == EBADF);
+				mister::CapturedAudioChunk blocked;
+				assert(runtime->CaptureAudio(0, &blocked).code == ErrorCode::busy);
+				std::this_thread::sleep_for(std::chrono::milliseconds(50));
+				assert(dups.load() == prev_mapped);
+			}
+		};
+
+		// Idle -> core launch, then stop -> restarted idle -> core launch.
+		Fixture f;
+		AudioWindowProbe probe("runtime-audio-idle-to-core-window", &f.hardware);
+		assert(f.runtime.Start().ok());
+
+		const auto idle_map = probe.CaptureAndWaitForMap(&f.runtime, 0);
+		f.hardware.BlockLaunch();
+		std::thread first_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, idle_map.first, idle_map.second);
+		f.hardware.ReleaseLaunch();
+		first_launch.join();
+
+		const auto core_map = probe.CaptureAndWaitForMap(&f.runtime, idle_map.first);
+		assert(f.runtime.Stop().ok());
+
+		const auto restarted_map = probe.CaptureAndWaitForMap(&f.runtime, core_map.first);
+		f.hardware.BlockLaunch();
+		std::thread second_launch([&] {
+			assert(f.runtime.LoadCore("/package", std::string(64, 'a')).ok());
+		});
+		f.hardware.WaitUntilLaunchEntered();
+		probe.AssertRetiredDuringTransition(&f.runtime, restarted_map.first, restarted_map.second);
+		f.hardware.ReleaseLaunch();
+		second_launch.join();
+
+		(void)probe.CaptureAndWaitForMap(&f.runtime, restarted_map.first);
+
+		// Idle -> persistent HDMI+PR shell start -> idle -> persona switch.
+		Fixture pr;
+		AudioWindowProbe pr_probe("runtime-audio-pr-shell-idle-window", &pr.hardware);
+		assert(pr.runtime.Start().ok());
+
+		const auto pr_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, 0);
+		bool start_checked = false;
+		pr.hardware.on_hdmi_pr_shell_start = [&] {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, pr_idle_map.first, pr_idle_map.second);
+			start_checked = true;
+		};
+		mister::HdmiPrShellRequest start_req;
+		start_req.action = mister::HdmiPrShellAction::start;
+		start_req.bundle_path = "/tmp/pr-shell";
+		start_req.package_id = std::string(64, 'c');
+		mister::HdmiPrShellStatus shell_status;
+		assert(pr.runtime.HdmiPrShell(start_req, &shell_status).ok());
+		assert(start_checked);
+
+		const auto shell_idle_map = pr_probe.CaptureAndWaitForMap(&pr.runtime, pr_idle_map.first);
+		bool switch_checked = false;
+		pr.hardware.on_hdmi_pr_shell_switch = [&](std::uint64_t) {
+			pr_probe.AssertRetiredDuringTransition(&pr.runtime, shell_idle_map.first, shell_idle_map.second);
+			switch_checked = true;
+		};
+		mister::HdmiPrShellRequest switch_req;
+		switch_req.action = mister::HdmiPrShellAction::switch_persona;
+		switch_req.persona = "486sx";
+		switch_req.requires_hps_window = true;
+		assert(pr.runtime.HdmiPrShell(switch_req, &shell_status).ok());
+		assert(switch_checked);
+
+		(void)pr_probe.CaptureAndWaitForMap(&pr.runtime, shell_idle_map.first);
+	}
+#endif
 	puts("runtime_test: all groups passed");
 	return 0;
 }

@@ -46,17 +46,30 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.CpuHdmi(request.cpu_hdmi, &cpu_hdmi);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
 	}
+	case Operation::core_options:
+	case Operation::set_core_option: {
+		std::vector<CoreOption> options;
+		result = runtime_.CoreOptions(request.expected_package_id, request.expected_generation,
+			request.operation == Operation::set_core_option ? &request.core_option : nullptr, &options);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+			nullptr, nullptr, result.ok() ? &options : nullptr);
+	}
 	case Operation::hdmi_pr_shell: {
 		HdmiPrShellStatus shell;
 		result = runtime_.HdmiPrShell(request.hdmi_pr_shell, &shell);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &shell);
 	}
+ case Operation::menu_audio:
+  result=runtime_.PlayMenuAudio(request.menu_audio_pcm);break;
+ case Operation::display_refresh:
+  result=runtime_.SetDisplayRefresh(request.refresh_hz);break;
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
   result=runtime_.SetSessionDisplay(request.expected_package_id,request.expected_generation,request.visible,request.launcher_focus);break;
  case Operation::dreamcast_framebuffer:
  case Operation::capture_frame:
+ case Operation::capture_audio:
   result={ErrorCode::invalid_request,"framebuffer requires a descriptor exchange","request"};break;
  case Operation::menu_frame_grant:
  case Operation::menu_frame_begin:
@@ -301,11 +314,54 @@ std::string Controller::CaptureFrame(const Request& request, int* fd)
     reply.stride = frame.stride;
     reply.byte_count = static_cast<std::uint32_t>(frame.rgb24.size());
     reply.sequence = frame.sequence;
+    reply.monotonic_ns = frame.monotonic_ns;
     *fd = image;
     return Respond(request.protocol, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
 #else
     (void)request;
     return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 capture requires Linux", "capture"});
+#endif
+}
+
+std::string Controller::CaptureAudio(const Request& request, int* fd)
+{
+    *fd = -1;
+#ifdef __linux__
+    CapturedAudioChunk chunk;
+    auto error = runtime_.CaptureAudio(request.audio_after_seq, &chunk);
+    if (!error.ok()) return Respond(request.protocol, error);
+    if (chunk.pcm.empty() || chunk.frames == 0 || chunk.channels != 2 ||
+        chunk.sample_rate != 48000 ||
+        chunk.pcm.size() != static_cast<std::size_t>(chunk.frames) * chunk.channels * 2u) {
+        return Respond(request.protocol, {ErrorCode::io_failed, "captured audio geometry invalid", "capture"});
+    }
+    const int image = memfd_create("fes-capture-audio", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    std::size_t offset = 0;
+    while (image >= 0 && offset < chunk.pcm.size()) {
+        const ssize_t written = pwrite(image, chunk.pcm.data() + offset,
+            chunk.pcm.size() - offset, static_cast<off_t>(offset));
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        offset += static_cast<std::size_t>(written);
+    }
+    if (image < 0 || offset != chunk.pcm.size() ||
+        fcntl(image, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL) < 0) {
+        if (image >= 0) close(image);
+        return Respond(request.protocol, {ErrorCode::io_failed, "could not seal captured audio", "capture"});
+    }
+    AudioCaptureReply reply;
+    reply.source = chunk.source;
+    reply.sample_rate = chunk.sample_rate;
+    reply.channels = chunk.channels;
+    reply.frames = chunk.frames;
+    reply.byte_count = static_cast<std::uint32_t>(chunk.pcm.size());
+    reply.sequence = chunk.sequence;
+    reply.monotonic_ns = chunk.monotonic_ns;
+    *fd = image;
+    return Respond(request.protocol, {}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
+#else
+    (void)request;
+    return Respond(request.protocol, {ErrorCode::unsupported_target, "DE25 audio capture requires Linux", "capture"});
 #endif
 }
 
@@ -364,11 +420,12 @@ std::string Controller::InvalidRequest(const std::string& message)
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
 	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi,
-	const HdmiPrShellStatus* hdmi_pr_shell, const FrameCaptureReply* frame_capture)
+	const HdmiPrShellStatus* hdmi_pr_shell, const FrameCaptureReply* frame_capture,
+	const AudioCaptureReply* audio_capture, const std::vector<CoreOption>* core_options)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell, frame_capture);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options);
 }
 
 } // namespace daemon

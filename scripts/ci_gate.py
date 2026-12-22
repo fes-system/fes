@@ -12,7 +12,7 @@ from scripts.parent_tests import parent_partitions
 JOB_LANES = {
     'parent-tests': 'parent', 'consistency': 'parent', 'host': 'host',
     'runtime': 'runtime', 'contracts': 'contracts',
-    'fpga-producer': 'fpga', 'tamago': 'tamago',
+    'fpga-producer': 'fpga', 'fesos': 'fesos',
 }
 
 
@@ -41,8 +41,8 @@ def require_success(results, event=None):
     validate_plan(lanes, cores)
     modes = json.loads(outputs.get('test_modes', 'null'))
     validate_test_modes(modes, lanes)
-    if json.loads(outputs.get('parent_partitions', 'null')) != parent_partitions(modes['media']):
-        raise ValueError('Parent matrix does not cover the selected software/media partitions exactly')
+    if json.loads(outputs.get('parent_partitions', 'null')) != parent_partitions(modes):
+        raise ValueError('Parent matrix does not cover the selected software/video/media partitions exactly')
     tier = outputs.get('sim_tier', 'full')
     if tier not in TIERS:
         raise ValueError('Unknown simulation tier')

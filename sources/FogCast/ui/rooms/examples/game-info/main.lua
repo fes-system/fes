@@ -5,6 +5,7 @@
 -- and lists each release paired with a core that runs it, FES native cores
 -- before ports. The focused row is published as that game, so Confirm plays
 -- it through FES; focusing a row remembers it as the pick for next time.
+-- X marks or clears the game as a favourite (Home's Favourites filter).
 
 local retro = require "retro"
 local play_on = require "play_on"
@@ -82,9 +83,22 @@ local function focus(i)
   return true
 end
 
+-- The mark shows at once; a refused change puts it back unless a later
+-- press already changed it again.
+local function toggle_favourite()
+  if not game or not game.id then return true end
+  local want = not game.favorite
+  game.favorite = want
+  library.set_favorite(game.id, want, function(_, e)
+    if e and game.favorite == want then game.favorite = not want end
+  end)
+  return true
+end
+
 function on_input(cmd)
   if cmd == "up" then return focus(sel - 1) or true end
   if cmd == "down" then return focus(sel + 1) or true end
+  if cmd == "sort" then return toggle_favourite() end
   return false
 end
 
@@ -125,7 +139,14 @@ function draw()
   local tx = x + 140
   local tw = w - 148
   retro.text(grid, game.title or "", tx, y + 10, { title = true, color = t.on_accent, on = "raised", max_w = tw })
-  retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = tw })
+  local facts_w = tw
+  if game.favorite then
+    local fw = retro.measure(grid, "FAVOURITE", 8, "pixel") + 6
+    facts_w = tw - fw - 6
+    retro.rect(grid, tx + tw - fw, y + 26, fw, 9, t.highlight)
+    retro.text(grid, "FAVOURITE", tx + tw - fw + 3, y + 27, { face = "pixel", color = t.on_accent, on = "highlight" })
+  end
+  retro.text(grid, facts_line(), tx, y + 26, { color = t.on_accent, on = "raised", max_w = facts_w })
   retro.text(grid, "PLAY ON", tx, y + 50, { title = true, color = t.on_accent, on = "raised" })
   if rows == nil then
     retro.text(grid, "Checking where it plays…", tx, y + 64, { color = t.on_accent, on = "raised" })
@@ -152,5 +173,5 @@ function draw()
       ry = ry + 20
     end
   end
-  retro.footer(grid, "A Play   Y Details   B Back")
+  retro.footer(grid, game.favorite and "A Play   X Unfavourite   Y Details   B Back" or "A Play   X Favourite   Y Details   B Back")
 end

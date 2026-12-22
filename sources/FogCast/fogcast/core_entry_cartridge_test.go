@@ -30,11 +30,11 @@ func TestCreateCoreEntryWithCartridge(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry, err := s.CreateCoreMediaEntry(ctx, "Cartridge title", inspection.PackageID, "cartridge", media.MediaID)
+			entry, err := s.CreateCoreCartridgeEntry(ctx, "Cartridge title", inspection.PackageID, media.MediaID, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if entry.MediaID != "" || entry.MediaRole != "" || entry.FirmwareRequired != tc.firmwareRequired {
+			if entry.HasMedia() || entry.FirmwareRequired != tc.firmwareRequired {
 				t.Fatalf("cartridge was stored as live media or lost firmware requirement: %+v", entry)
 			}
 			binding, got, err := s.readCoreEntryROM(ctx, entry, inspection.Descriptor)
@@ -57,7 +57,7 @@ func TestCreateCoreEntryWithCartridge(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, id := range []string{wrong.MediaID, strings.Repeat("0", 64)} {
-				if _, err := s.CreateCoreMediaEntry(ctx, "Rejected cartridge", inspection.PackageID, "cartridge", id); err == nil {
+				if _, err := s.CreateCoreCartridgeEntry(ctx, "Rejected cartridge", inspection.PackageID, id, false); err == nil {
 					t.Fatalf("accepted invalid cartridge %s", id)
 				}
 				after, err := s.CoreEntries(ctx)
@@ -77,7 +77,7 @@ func TestCreateCartridgeRejectsFirmwareROM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateCoreMediaEntry(ctx, "Not a cartridge", inspection.PackageID, "cartridge", media.MediaID); err == nil {
+	if _, err := s.CreateCoreCartridgeEntry(ctx, "Not a cartridge", inspection.PackageID, media.MediaID, false); err == nil {
 		t.Fatal("accepted firmware as cartridge")
 	}
 }
@@ -94,7 +94,7 @@ func TestCreateCartridgeRejectsFirmwareRequirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.CreateCoreEntryWithFirmware(ctx, "Unready cartridge", inspection.PackageID, "cartridge", media.MediaID, true)
+	_, err = s.CreateCoreCartridgeEntry(ctx, "Unready cartridge", inspection.PackageID, media.MediaID, true)
 	var apiErr *protocol.APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest {
 		t.Fatalf("firmware-required cartridge error = %v, want BAD_REQUEST", err)

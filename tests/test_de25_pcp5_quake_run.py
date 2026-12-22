@@ -34,7 +34,9 @@ LOG = ("execing config.cfg\nexecing mode0.cfg\nbenchready \n3 demo(s) in loop\n\
 CLOCK_A, CLOCK_B = b"Current time is  9:56:21.40 am\r\n", b"Current time is 10:01:58.40 am\r\n"
 CAPTURE_INTERFACE = '[[interfaces]]\nid = "fes.capture.pc386-native"\nmajor = 1\nminor = 0\nrequired = false\n'
 MANIFEST = ('format = 2\n[core]\nid = "{core}"\nname = "FES pcp5"\ndescription = "DE25 Pentium-class PC"\n'
-            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n')
+            '[target]\nplatform = "de25_nano"\n[build]\nrevision = "{head}"\nid = "build"\n'
+            '[[interfaces]]\nid = "fes.media.pc-floppy"\nmajor = 1\nminor = 0\nrequired = true\n'
+            '[[interfaces]]\nid = "fes.media.atapi-cd"\nmajor = 1\nminor = 0\nrequired = true\n')
 
 
 def quiet():
@@ -635,6 +637,43 @@ class Kits(unittest.TestCase):
                       "--branch", "b", "--evidence", "e", "--dry-run"])
         self.assertEqual(run.SERIAL, "TRWU8CBL")
         session.assert_called_once()
+
+    def test_run_dir_alias_and_env_validation(self):
+        import importlib.util
+        import tempfile
+        pool_path = Path(run.__file__).with_name("de25_pool.py")
+        spec = importlib.util.spec_from_file_location("de25_pool_for_quake_test", pool_path)
+        pool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pool)
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run-a"
+            other_dir = Path(tmp) / "run-b"
+            run_dir.mkdir()
+            other_dir.mkdir()
+            argv = ["--package", "p.fcore", "--package-sha256", "x", "--head", HEAD,
+                    "--branch", "b", "--run-dir", str(run_dir), "--dry-run"]
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DE25_RUN_DIR", None)
+                resolved, err = pool._resolve_job_run_dirs(["python3", "de25-pcp5-quake-run.py", *argv])
+                self.assertEqual(err, "")
+                self.assertEqual(resolved, run_dir.resolve())
+                with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                    session.return_value.execute.return_value = 0
+                    self.assertEqual(run.main(argv), 0)
+                    session.assert_called_once()
+                    self.assertEqual(session.call_args.args[0].evidence, run_dir.resolve())
+            with mock.patch.dict(os.environ, {"DE25_RUN_DIR": str(run_dir)}):
+                with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                    session.return_value.execute.return_value = 0
+                    self.assertEqual(run.main(argv), 0)
+                    session.assert_called_once()
+            for bad_env in (str(other_dir), "   "):
+                with self.subTest(env=bad_env), mock.patch.dict(os.environ, {"DE25_RUN_DIR": bad_env}):
+                    with mock.patch.object(run, "Session") as session, mock.patch.object(run.signal, "signal"):
+                        with self.assertRaises(SystemExit) as ctx:
+                            run.main(argv)
+                        self.assertEqual(ctx.exception.code, 2)
+                        session.assert_not_called()
 
 
 class State(Fixture):

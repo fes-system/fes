@@ -502,15 +502,20 @@ func (d StagedDisk) Valid() bool {
 // LibraryMachineBinding keys the staged disks and any machine settings
 // to the same game. A fixed-profile AT uses just the hard disk binding.
 type LibraryMachineBinding struct {
-	GameID      string
-	Disk        *StagedDisk
-	Floppies    []StagedFloppy
-	CD          *StagedCD
-	MidiEnabled *bool
-	SoundFont   *StagedSoundFont
+	GameID         string
+	DreamcastImage string
+	Disk           *StagedDisk
+	Floppies       []StagedFloppy
+	CD             *StagedCD
+	MidiEnabled    *bool
+	SoundFont      *StagedSoundFont
 }
 
 func (b LibraryMachineBinding) Valid() bool {
+	if b.DreamcastImage != "" {
+		return ValidMediaGameID(b.GameID) && ValidateDigest(b.DreamcastImage) == nil &&
+			b.Disk == nil && len(b.Floppies) == 0 && b.CD == nil && b.MidiEnabled == nil && b.SoundFont == nil
+	}
 	if !ValidMediaGameID(b.GameID) || (b.Disk != nil && !b.Disk.Valid()) || len(b.Floppies) > 2 ||
 		(b.CD != nil && !b.CD.Valid()) || (b.SoundFont != nil && !b.SoundFont.Valid()) ||
 		(b.SoundFont != nil && b.MidiEnabled != nil && !*b.MidiEnabled) {
@@ -528,6 +533,9 @@ func (b LibraryMachineBinding) Valid() bool {
 // staged file's; the kit reads it, not a header.
 func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 	h.Set(LibraryGameHeader, b.GameID)
+	if b.DreamcastImage != "" {
+		h.Set(DreamcastImageHeader, b.DreamcastImage)
+	}
 	if b.Disk != nil {
 		h.Set(DiskImageHeader, b.Disk.SHA256)
 		h.Set(DiskGeometryHeader, b.Disk.Geometry.String())
@@ -555,11 +563,22 @@ func (b LibraryMachineBinding) SetHeaders(h http.Header) {
 // Disk.Size, each floppy's Size, CD.Size, and SoundFont.Size are left zero for
 // the kit to fill from its staged files.
 func LibraryMachineHeaders(h http.Header) (*LibraryMachineBinding, bool) {
+	gd := h.Values(DreamcastImageHeader)
 	games, images, geometries := h.Values(LibraryGameHeader), h.Values(DiskImageHeader), h.Values(DiskGeometryHeader)
 	floppies := h.Values(FloppyImageHeader)
 	cds := h.Values(CDImageHeader)
 	midiVals := h.Values(MidiEnabledHeader)
 	soundFonts := h.Values(SoundFontHeader)
+	if len(gd) > 0 {
+		if len(gd) != 1 || len(games) != 1 || len(images)+len(geometries)+len(floppies)+len(cds)+len(midiVals)+len(soundFonts) != 0 || gd[0] == "" {
+			return nil, false
+		}
+		b := &LibraryMachineBinding{GameID: games[0], DreamcastImage: gd[0]}
+		if !b.Valid() {
+			return nil, false
+		}
+		return b, true
+	}
 	if len(games) == 0 && len(images) == 0 && len(geometries) == 0 && len(floppies) == 0 && len(cds) == 0 && len(midiVals) == 0 && len(soundFonts) == 0 {
 		return nil, true
 	}

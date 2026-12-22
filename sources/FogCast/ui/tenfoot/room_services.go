@@ -12,8 +12,6 @@ import (
 
 const roomCoverWorkers = 4
 
-const runningMachineLibraryBlockedStatus = "Stop the running machine before opening the library."
-
 // RoomSnapshot is the frame-loop readable copy of the open room.
 type RoomSnapshot struct {
 	Open   bool
@@ -24,6 +22,10 @@ type RoomSnapshot struct {
 	Err    string
 	// Starting shows the launcher's startup screen while a fresh VM is pending.
 	Starting bool
+	// CachedGames counts the host library entries the room has read.
+	CachedGames int
+	// Setup is a first-run setup step, which shows no library.
+	Setup bool
 	// OffsetX/OffsetY translate room coordinates (0,0 = top-left of the
 	// safe content area) into window pixels.
 	OffsetX, OffsetY int
@@ -47,24 +49,6 @@ type RoomSnapshot struct {
 	ErrHome bool
 	// HomeRetry is the 1-based automatic Home reopen waiting, or 0.
 	HomeRetry int
-}
-
-// RoomPickerRow is one entry of the Home overlay.
-type RoomPickerRow struct {
-	ID      string
-	Label   string
-	Detail  string
-	Kind    string
-	Library bool
-	Invalid bool
-	Pinned  bool
-}
-
-// RoomPickerSnapshot is the Home overlay (pinned / recent / rooms / library).
-type RoomPickerSnapshot struct {
-	Open  bool
-	Index int
-	Rows  []RoomPickerRow
 }
 
 // roomServices adapts the host client for room scripts.
@@ -118,6 +102,13 @@ func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostc
 		return nil, errNoHostClient
 	}
 	return s.client.GameReleases(ctx, gameKey)
+}
+
+func (s roomServices) SetFavorite(ctx context.Context, gameID string, favorite bool) error {
+	if !s.connected() {
+		return errNoHostClient
+	}
+	return s.client.SetFavorite(ctx, gameID, favorite)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {

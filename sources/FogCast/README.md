@@ -62,16 +62,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   [library video preferences](docs/ARCHITECTURE.md#library-video-preferences) and
   [developer parts](docs/ARCHITECTURE.md#developer-video-parts).
 
-- Tenfoot ships **Home** and **Systems** for navigation, plus internal
-  **System setup** and **Sinclair setup** templates. The old demo rooms and
-  separate C64 wrapper are removed. Home links directly to Systems; Menu lists
-  Home, Systems and independently installed rooms, without setup duplicates.
-  Machine names are plain model names. New setups default to those names;
-  package versions/hashes and generated HIL labels do not become headings.
-  Custom game/setup names and exact launch/media identities are preserved.
-  Systems setup offers **Open library** when the source already advertises
-  configured entries. It refreshes the library and preserves ordinary launch
-  checks.
+- Tenfoot ships the GAMES / SYSTEMS **Home**, **Game info** and the
+  **system view** (`example.core`) for navigation, plus internal **System
+  setup** and **Sinclair setup** templates. The old demo rooms, the separate
+  C64 wrapper and the old Systems, Console and Arcade rooms are removed; every
+  machine on SYSTEMS, including a core with no catalog presentation, opens the
+  system view. Machine names are plain model names. New setups default to
+  those names; package versions/hashes and generated HIL labels do not become
+  headings. Custom game/setup names and exact launch/media identities are
+  preserved.
 
   Home includes the ZX81 and Spectrum families, Atari ST, Commodore 64, PC/XT
   and PC 386; first-run setup lists whatever machines the kit has installed.
@@ -86,9 +85,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   **Show all cores** adds the held-back families. Release-plan classifications
   stay separate from launcher visibility.
 
-- The tenfoot **Systems** room lists prepared playable systems, models and
-  editions. **Set up** opens the selected workbench; **Add system** remains
-  available with an empty library. The shared **System setup** groups related
+- The shared **System setup** groups related
   models into one family: Spectrum's 48K, 128K, +3 and Pentagon 128 share a
   **Variant** selector, as do ZX81, ZX80, TS1000 and TS1500. **Next system**
   changes families; title editions remain a separate choice. It chooses
@@ -148,6 +145,10 @@ and content selection; the MiSTer is a small, directly controlled target.
   bound to the active package generation through the native runtime; legacy
   single-pad cores retain their existing uinput path. See
   [shared controller ports](docs/ARCHITECTURE.md#shared-controller-ports).
+
+- [Dreamcast GDI](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
+  uses the package library, private firmware, CPU HDMI and a read-only disc.
+  A standalone entry boots the BIOS with an empty drive.
 
 - [Installed FPGA core packages](docs/core-package-library.md) with explicit
   version and immutable media selection in the normal library, with multiple
@@ -340,9 +341,15 @@ and content selection; the MiSTer is a small, directly controlled target.
   `menu_sounds` preference (`Settings › Display › Menu sounds`). Command-triggered
   sounds are queued under `App.mu` across both `HandleCommand` and Linux
   delegated native keyboard UI dispatch (`handleNativeKeyboardUIOnly`) and
-  invoked after releasing `App.mu`. Hardware HDMI menu-audio playback wiring on
-  DE25/DE10 MENU cores is still pending (#211); without an injected player,
-  playback is a no-op.
+  invoked after releasing `App.mu`. On Linux `menu-display` (`runDirectDisplay`),
+  Tenfoot installs a non-blocking, latest-wins background player that forwards
+  PCM bursts via `menudisplay.Client.PlayMenuAudio` (`menu_audio` protocol-2
+  RPC on `/run/mister-runtime.sock`) into `libmister-runtime`. The runtime
+  plays those bursts on the DE25 HDMI PR-shell `0x1030c` / `0x10308` 48 kHz
+  stereo PCM FIFO (`FesGpTransport::de25_pr_bridge`, magic `0x4d41`, allowing
+  idle and in-session overlay contexts without poisoning the mailbox or
+  mutating `status_.error`); DE10 `fes-menu` / `FesGpTransport::de10_gp`
+  playback remains unsupported until the DE10 PCM FIFO lands (#211).
 - A reproducible target image toolchain with a development image containing
   SSH and curl.
 - A separate reproducible `native-dev` image that packages the native runtime,

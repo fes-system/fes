@@ -42,34 +42,6 @@ const (
 
 const sessionDisplayUnavailableNotice = "HDMI controls unavailable. Back returns to play."
 
-var catalogSorts = []string{"title", "recently_added", "platform"}
-
-// recentsSorts are the orders queryRecents actually applies: last-played,
-// title, and platform. recently_added is omitted because the host ignores it.
-var recentsSorts = []string{"", "title", "platform"}
-
-// recentlyAddedSorts match QueryGames rewriting empty/title to added-date order
-// while still honoring an explicit platform sort.
-var recentlyAddedSorts = []string{"recently_added", "platform"}
-
-// LibraryView is one All / smart-rail / custom collection choice.
-type LibraryView struct {
-	ID     string
-	Label  string
-	Create bool
-	Custom bool
-	Member bool
-}
-
-var smartLibraryViews = []LibraryView{
-	{ID: "", Label: "All"},
-	{ID: "continue", Label: "Continue"},
-	{ID: "favorites", Label: "Favorites"},
-	{ID: "recents", Label: "Recent"},
-	{ID: "unplayed", Label: "Unplayed"},
-	{ID: "recently_added", Label: "Recently added"},
-}
-
 type coverPhase int
 
 const (
@@ -143,17 +115,12 @@ type App struct {
 	cancel      context.CancelFunc
 
 	mu                      sync.Mutex
-	games                   []hostclient.Game
-	grid                    Grid
+	screen                  Screen
 	covers                  map[string]*coverSlot
 	inflight                map[string]workKind
 	status                  string
-	libraryStatus           string // the library's own line; an open room keeps status
 	statusLeaseRefusal      bool
 	launchLeaseRefusal      bool
-	loadErr                 string
-	loading                 bool
-	libraryRetrying         bool // catalog retry is in flight; independent of the Select gate
 	launch                  LaunchSnapshot
 	launchPackageID         string // pending Workshop package selection retained for retry
 	launchExpectedPackageID string
@@ -211,25 +178,11 @@ type App struct {
 	thumbCache       ArtworkThumbCache
 	jobs             chan workItem
 	results          chan workResult
-	maxGames         int
-	pageLimit        int
 
-	platforms                 []hostclient.Platform
-	platformID                string
-	libraryCoreIDs            []string
-	shelfQuery                hostclient.GameListQuery
-	shelfQuerySet             bool
-	shelfGames                []hostclient.Game
-	sort                      string
-	searchField               shared.TextField
-	searchOpen                bool
-	searchPending             bool
-	searchDue                 time.Time
 	details                   map[string]shared.FocusDetail
 	shots                     map[string]*shotSlot
 	shotIDs                   map[string][]string
 	detailOpen                bool
-	libraryDetail             hostclient.Game
 	detailRemoveID            string
 	detailRemoveError         string
 	detailRemoveBusy          bool
@@ -238,45 +191,6 @@ type App struct {
 	shotGen                   int
 	shotCtx                   context.Context
 	shotCancel                context.CancelFunc
-	loadGen                   int
-	loadFinishedGen           int
-	loadFinishedOK            bool
-	keepFocusID               string
-	keepFocusIndex            int
-	navDirty                  bool
-	platformErr               string
-	platformKick              chan struct{}
-	loadCancel                context.CancelFunc
-	jobCtx                    context.Context
-	collectionID              string
-	collections               []hostclient.Collection
-	collectionsErr            string
-	collectionsLoaded         bool
-	collectionsKick           chan struct{}
-	viewPickerOpen            bool
-	viewPickerIndex           int
-	nameEntry                 nameEntryKind
-	nameEntryID               string
-	nameField                 shared.TextField
-	collectionBusy            bool
-	membershipBusy            bool
-	collectionManageOpen      bool
-	collectionManageIndex     int
-	collectionManageID        string
-	collectionManageName      string
-	collectionConfirmOpen     bool
-	filtersOpen               bool
-	filterPane                int
-	filterIndex               int
-	filterGen                 int
-	filtersLoading            bool
-	filterStatus              string
-	filterGenre               string
-	filterYear                string
-	filterRegion              string
-	hidePrerelease            bool
-	hideHacks                 bool
-	facets                    hostclient.FacetValues
 	settingsOpen              bool
 	settingsScopeChanged      bool
 	settingsIndex             int
@@ -315,7 +229,6 @@ type App struct {
 	hostSettings              hostclient.LibrarySettings
 	attractPrefEnabled        bool
 	attractForcedOff          bool
-	favoriteBusy              bool
 	hold                      HoldGate
 	session                   hostclient.SessionResult
 	playingSetupSession       hostclient.SessionResult
@@ -366,25 +279,30 @@ type App struct {
 	stopRetryIdleRelease bool
 	// stopCaptured is a Select+Start or Soft-stop queued while input was
 	// busy. stopExpected is the play from chord time, not from the flush.
-	stopCaptured           bool
-	stopMessage            string
-	gpuParked              bool
-	sessionKick            chan struct{}
-	health                 hostclient.HealthResult
-	healthHave             bool
-	hostUnreachable        bool
-	inputBusy              bool
-	inputAction            string
-	inputMessage           string
-	stopQueued             bool
-	retryStopLock          bool
-	retryStopHint          string
-	retryStopCode          string
-	sessionEvents          []hostclient.SessionEvent
-	sessionEventAfter      uint64
-	flightID               string
-	lastFocusKey           string
-	lastNavKey             string
+	stopCaptured      bool
+	stopMessage       string
+	gpuParked         bool
+	sessionKick       chan struct{}
+	health            hostclient.HealthResult
+	healthHave        bool
+	hostUnreachable   bool
+	inputBusy         bool
+	inputAction       string
+	inputMessage      string
+	stopQueued        bool
+	retryStopLock     bool
+	retryStopHint     string
+	retryStopCode     string
+	sessionEvents     []hostclient.SessionEvent
+	sessionEventAfter uint64
+	flightID          string
+	lastNavKey        string
+	// workGen and workCtx scope cover, presentation and screenshot work.
+	// Parking the menu for play replaces both, so work queued before the
+	// park is dropped and its requests are cancelled.
+	workGen                int
+	workCtx                context.Context
+	workCancel             context.CancelFunc
 	debugHUD               bool
 	kitLease               KitLeaseStatus
 	kitLeaseHave           bool
@@ -393,25 +311,19 @@ type App struct {
 	devLoadPhase           string
 	devLoadMessage         string
 
-	roomsIndex    *rooms.Index
-	roomsDir      string
-	homeRooms     bool
-	homeRoom      string
-	gfxBackend    string
-	pinnedRooms   []string
+	roomsIndex       *rooms.Index
+	roomsDir         string
+	homeRoom         string
 	reducedMotion    bool
 	menuSounds       bool
 	menuAudio        MenuAudioPlayer
 	pendingMenuSound MenuSoundKind
-	allCores      bool // cores outside the v1 release are listed
+	allCores         bool // cores outside the v1 release are listed
 	// coreInfo holds installed cores' catalog entries; release scope comes
 	// from there. Nil when Tenfoot has no preferences directory.
 	coreInfo            *coreinfo.Store
-	homeRecents         []hostclient.Game
-	homeRecentsErr      string
-	homeRecentsLoaded   bool
-	homeRecentsGen      int
 	room                *rooms.Instance
+	roomBudget          rooms.Budget
 	roomStack           []*rooms.Instance
 	roomFrame           rooms.Frame
 	roomErr             string
@@ -429,13 +341,7 @@ type App struct {
 	frameTrace *frameTrace
 	// frameLua is the room Step from the Tick in progress. Tick clears it,
 	// and only a Step that actually ran this iteration fills it again.
-	frameLua      rooms.StepTiming
-	browseActions browseActionState
-	// libraryReturn is the suspended room the Library was opened from.
-	libraryReturn *libraryOrigin
-	// firmwarePickerFromDetail reopens Library Details when the picker is
-	// cancelled, so the requirement stays in front of the player.
-	firmwarePickerFromDetail bool
+	frameLua                 rooms.StepTiming
 	menuDisplay              *gfx.MenuDisplay
 	nativeSessionDisplay     bool
 	nativeSessionPicture     func() image.Rectangle
@@ -462,8 +368,13 @@ type App struct {
 	pcMidiSyncRunning        bool
 	pcMidiSyncDesired        bool
 	displayModesEnabled      bool
-	displayResolution        string
 	displayRefresh           string
+	displayRefreshRevertAt   time.Time
+	displayRefreshSet        DisplayRefreshSetter
+	displayRefreshBusy       bool
+	displayRefreshApplied    string
+	displayRefreshFailed     string
+	displayRefreshRetryAt    time.Time
 	settingsOverrides        SettingsOverrides
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string
@@ -494,8 +405,6 @@ type App struct {
 	playHIDCancel            context.CancelFunc
 	playHIDEpoch             uint64
 	playHIDPending           int
-	roomPickerOpen           bool
-	roomPickerIndex          int
 	roomCoverSem             chan struct{}
 	roomDetail               hostclient.Game
 	roomChoiceOpen           bool
@@ -516,10 +425,14 @@ type App struct {
 	firmwarePickerRows       []FirmwarePickerRow
 	firmwarePickerGame       hostclient.Game
 	tapePickerOpen           bool
+	tapePickerAtSlots        bool
 	tapePickerAtRoots        bool
 	tapePickerBusy           bool
+	tapePickerOpenedDirect   bool
 	// diskChangeBusy is a core screen Next disk in flight.
 	diskChangeBusy     bool
+	tapePickerUnit     uint8
+	tapePickerSlots    map[uint8]*tapePickerSlotState
 	tapePickerIndex    int
 	tapePickerGen      int
 	tapePickerPath     string
@@ -583,6 +496,7 @@ type App struct {
 
 	localCores         rooms.LocalCores
 	localShell         LocalShell
+	desktopSvc         DesktopServices
 	console            consoleState
 	nativeLocalOnly    bool
 	kitHost            bool
@@ -655,6 +569,8 @@ type App struct {
 	settingsWired string
 	// network is the kit's wired address choice in Settings › Network.
 	network settingsNetworkState
+	// coreOptions is the running MiSTer port's menu, shown by Settings → Core settings.
+	coreOptions settingsCoreOptionsState
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
@@ -671,6 +587,8 @@ type App struct {
 	catalogSourceDraftURL   string
 	// bluetooth is the optional local Bluetooth stack for Settings › Bluetooth.
 	bluetooth BluetoothController
+	// padPorts is the optional local controller port reassignment hook for Settings › Controllers.
+	padPorts PlayerPortController
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay       bool
 	kitID            string
@@ -949,40 +867,29 @@ func (a *App) SetCoreRecords(records []corecatalog.CoreRecord) {
 }
 
 // NewApp builds a launcher model bound to the host API client.
-func NewApp(client *Client, width, height, maxGames int) *App {
+func NewApp(client *Client, width, height int) *App {
 	if client == nil {
 		client = NewClient("", nil)
 	}
-	if maxGames <= 0 {
-		maxGames = defaultMaxGames
-	}
-	grid := Grid{}
-	grid.Layout(width, height)
+	screen := Screen{}
+	screen.Layout(width, height)
 	return &App{
 		setup:              setupState{step: -1},
 		client:             client,
-		games:              []hostclient.Game{},
-		grid:               grid,
+		screen:             screen,
 		covers:             map[string]*coverSlot{},
 		inflight:           map[string]workKind{},
 		status:             "connecting to host API",
 		launch:             LaunchSnapshot{Phase: "idle"},
 		jobs:               make(chan workItem, coverJobBuffer),
 		results:            make(chan workResult, coverJobBuffer),
-		maxGames:           maxGames,
-		pageLimit:          defaultPageLimit,
-		sort:               "title",
-		facets:             hostclient.FacetValues{Genres: []string{}, Years: []string{}},
 		details:            map[string]shared.FocusDetail{},
 		shots:              map[string]*shotSlot{},
 		shotIDs:            map[string][]string{},
-		platformKick:       make(chan struct{}, 1),
-		collectionsKick:    make(chan struct{}, 1),
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
-		displayResolution:  "auto",
-		displayRefresh:     "auto",
+		displayRefresh:     displayRefresh60,
 		cpuHdmiMode:        "beam",
 		cpuHdmiCRT:         "none",
 		cpuHdmiScale:       "bilinear",
@@ -994,7 +901,7 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 	}
 }
 
-// Start loads the library in the background and runs cover workers.
+// Start opens Home and runs the background workers.
 func (a *App) Start(parent context.Context) {
 	a.mu.Lock()
 	if a.cancel != nil {
@@ -1004,16 +911,11 @@ func (a *App) Start(parent context.Context) {
 	ctx, cancel := context.WithCancel(parent)
 	a.ctx = ctx
 	a.cancel = cancel
-	a.loading = true
 	a.lastInput = time.Now()
 	a.userInputAt = a.lastInput
 	if a.kitHost && a.kitMenuStartedAt.IsZero() {
 		a.kitMenuStartedAt = time.Now()
 	}
-	a.loadGen++
-	gen := a.loadGen
-	loadCtx := a.replaceLoadContextLocked()
-	a.loadPinnedRoomsLocked()
 	if a.pcMidiSynthExplicit {
 		a.syncPcMidiSynthAsyncLocked(a.pcMidiSynth)
 	}
@@ -1024,12 +926,9 @@ func (a *App) Start(parent context.Context) {
 	for i := 0; i < coverWorkers; i++ {
 		go a.worker(ctx)
 	}
-	go a.loadPlatforms(ctx)
-	go a.loadCollections(ctx)
 	go a.loadEditionPreferences(ctx)
 	go a.pollSession(ctx)
 	go a.pollKitMenuReadiness(ctx)
-	go a.loadLibrary(loadCtx, gen)
 	go a.hydrateAttractIdle(ctx)
 }
 
@@ -1072,7 +971,6 @@ func (a *App) Stop() {
 	a.cancelPlayHIDLocked()
 	a.closeConsoleLocked()
 	a.closeAllRoomsLocked()
-	a.discardLibraryOriginLocked()
 	a.attractClosed = true
 	feed := a.localFeed
 	a.localFeed = nil

@@ -22,9 +22,9 @@ except ImportError:
 # Logical module names survive the monorepo move; update only these roots.
 MODULE_ROOTS = {'host': 'sources/FogCast', 'runtime': 'sources/libmister-runtime',
                 'contracts': 'sources/mister-packages', 'fpga': 'sources/misteross'}
-LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'tamago')
-TAMAGO_CI_ROOTS = (
-    'platform/embedded/tamago',
+LANES = ('parent', 'host', 'runtime', 'contracts', 'fpga', 'fesos')
+FESOS_CI_ROOTS = (
+    'platform/embedded/fesos',
     'platform/embedded/nano',
     'platform/embedded/runtime',
     'sources/misteross/expansion',
@@ -33,11 +33,11 @@ TAMAGO_CI_ROOTS = (
     'sources/libmister-runtime/third_party/toml11',
     'sources/libmister-runtime/third_party/tinysoundfont',
 )
-TAMAGO_CI_INPUTS = frozenset({
+FESOS_CI_INPUTS = frozenset({
     'platform/embedded/experiment.py',
     'scripts/ci_tamago.sh',
-    'scripts/tamago_ci.py',
-    'tests/test_tamago_ci.py',
+    'scripts/fesos_ci.py',
+    'tests/test_fesos_ci.py',
     'sources/FogCast/go.mod',
     'sources/FogCast/go.sum',
     'sources/FogCast/appliance/go.mod',
@@ -269,12 +269,12 @@ def _rel_dir(path, base):
 
 
 @lru_cache(maxsize=1)
-def tamago_fogcast_packages(root=ROOT):
+def fesos_fogcast_packages(root=ROOT):
     """Return (imported_pkgs, known_pkgs) under sources/FogCast, or None on error."""
-    tamago_dir = root / 'platform/embedded/tamago'
+    fesos_dir = root / 'platform/embedded/fesos'
     fg_root = root / 'sources/FogCast'
     embedded_host = fg_root / 'cmd/fogcast-embedded-host'
-    if not tamago_dir.is_dir() or not embedded_host.is_dir():
+    if not fesos_dir.is_dir() or not embedded_host.is_dir():
         return None
     known_pkgs = set()
     for go_file in fg_root.rglob('*.go'):
@@ -305,7 +305,7 @@ def tamago_fogcast_packages(root=ROOT):
                 queue.add(rel)
         return True
 
-    for src in tamago_dir.rglob('*.go'):
+    for src in fesos_dir.rglob('*.go'):
         if not add_imports(src):
             return None
     for src in embedded_host.glob('*.go'):
@@ -331,7 +331,7 @@ def tamago_fogcast_packages(root=ROOT):
     return frozenset(imported), frozenset(known_pkgs)
 
 
-def tamago_fogcast_input(path):
+def fesos_fogcast_input(path):
     """True if a sources/FogCast path reaches TamaGo or fogcast-embedded-host, failing closed."""
     if path == 'sources/FogCast':
         return True
@@ -341,7 +341,7 @@ def tamago_fogcast_input(path):
     parts = Path(rel).parts
     if not rel or '..' in parts or Path(rel).as_posix() != rel:
         return True
-    closure = tamago_fogcast_packages()
+    closure = fesos_fogcast_packages()
     if closure is None:
         return True
     imported_pkgs, known_pkgs = closure
@@ -358,11 +358,11 @@ def tamago_fogcast_input(path):
         cur = cur.parent
 
 
-def tamago_input(path):
+def fesos_input(path):
     """True when path is in the TamaGo CI runner or local Go/Python dependency closure."""
-    return (any(path == root or path.startswith(root + '/') for root in TAMAGO_CI_ROOTS) or
-            path in TAMAGO_CI_INPUTS or
-            tamago_fogcast_input(path))
+    return (any(path == root or path.startswith(root + '/') for root in FESOS_CI_ROOTS) or
+            path in FESOS_CI_INPUTS or
+            fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
@@ -406,7 +406,7 @@ EMBEDDED_ROM_INPUTS = frozenset({
 EMBEDDED_TAPE_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_tape.yaml',
     'platform/embedded/firmware/generated/fes_embedded_tape.h',
-    'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_tape.go',
+    'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_tape.go',
 })
 
 
@@ -417,21 +417,21 @@ def embedded_control_input(path):
 
 
 def native_computer_input(path):
-    return (path.startswith('platform/embedded/tamago/computer/') or path in NATIVE_COMPUTER_CONTRACT_INPUTS)
+    return (path.startswith('platform/embedded/fesos/computer/') or path in NATIVE_COMPUTER_CONTRACT_INPUTS)
 
 
 def native_sd_input(path):
     return (path in EMBEDDED_BRIDGE_INPUTS or
-            path.startswith(('platform/embedded/tamago/sdcontrol/',
-                             'platform/embedded/tamago/packagestore/',
-                             'platform/embedded/tamago/cmd/sdpackages/',
-                             'platform/embedded/tamago/cmd/sdwrite/',
-                             'platform/embedded/tamago/cmd/sdfile/',
-                             'platform/embedded/tamago/fatcheck/',
-                             'platform/embedded/tamago/storagepolicy/',
-                             'platform/embedded/tamago/ext4/',
-                             'platform/embedded/tamago/fat/',
-                             'platform/embedded/tamago/sdhci/')) or
+            path.startswith(('platform/embedded/fesos/sdcontrol/',
+                             'platform/embedded/fesos/packagestore/',
+                             'platform/embedded/fesos/cmd/sdpackages/',
+                             'platform/embedded/fesos/cmd/sdwrite/',
+                             'platform/embedded/fesos/cmd/sdfile/',
+                             'platform/embedded/fesos/fatcheck/',
+                             'platform/embedded/fesos/storagepolicy/',
+                             'platform/embedded/fesos/ext4/',
+                             'platform/embedded/fesos/fat/',
+                             'platform/embedded/fesos/sdhci/')) or
             path in ('platform/embedded/firmware/nano_sd.h',
                      'platform/embedded/firmware/nano_sd.c',
                      'platform/embedded/firmware/nano_owned_sip.inc',
@@ -439,7 +439,7 @@ def native_sd_input(path):
                      'platform/embedded/firmware/nano_bridges.h',
                      'platform/embedded/firmware/tests/nano_sd_rpc.c',
                      'platform/embedded/firmware/tests/nano_sd_test.c',
-                     'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_sd.go'))
+                     'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_sd.go'))
 
 
 def embedded_producer_input(path):
@@ -453,13 +453,13 @@ def embedded_board_control_input(path):
 def embedded_board_control_check_input(path):
     return (embedded_board_control_input(path) or path in EMBEDDED_CONTROL_INPUTS or
             path in EMBEDDED_ROM_INPUTS or
-            path in ('platform/embedded/tamago/nativefabric/producer_integration_test.go',
-                     'platform/embedded/tamago/embeddedcontrol/control.go',
-                     'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_control.go'))
+            path in ('platform/embedded/fesos/nativefabric/producer_integration_test.go',
+                     'platform/embedded/fesos/embeddedcontrol/control.go',
+                     'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_control.go'))
 
 
 def embedded_menu_input(path):
-    return (path.startswith('platform/embedded/tamago/scanout/menu') and path.endswith('.go')) or path in EMBEDDED_CONTROL_INPUTS or path in (
+    return (path.startswith('platform/embedded/fesos/scanout/menu') and path.endswith('.go')) or path in EMBEDDED_CONTROL_INPUTS or path in (
         'sources/misteross/prototypes/embedded_control/fes_embedded_menu_scanout.sv',
         'sources/misteross/prototypes/embedded_control/fes_embedded_menu_control.sv',
         'sources/misteross/prototypes/embedded_control/menu_bench.hpp',
@@ -472,23 +472,23 @@ def embedded_menu_input(path):
         'sources/misteross/prototypes/de25_board_control/fes_de25_read_width.sv',
         'sources/misteross/cores/fes-menu/rtl/fes_menu_video.v',
         'sources/misteross/cores/fes-menu/rtl/fes_menu_reader.v',
-        'platform/embedded/tamago/scanout/surface.go',
-        'platform/embedded/tamago/scanout/testdata/frame/main.go')
+        'platform/embedded/fesos/scanout/surface.go',
+        'platform/embedded/fesos/scanout/testdata/frame/main.go')
 
 
 def embedded_producer_check_input(path):
     return (embedded_control_input(path) or embedded_producer_input(path) or
-            path in ('platform/embedded/tamago/nativefabric/binding.go',
-                     'platform/embedded/tamago/scanout/surface.go',
-                     'platform/embedded/tamago/scanout/testdata/frame/main.go',
-                     'platform/embedded/tamago/nativefabric/binding_test.go',
-                     'platform/embedded/tamago/nativefabric/endpoint.go',
-                     'platform/embedded/tamago/nativefabric/endpoint_test.go',
-                     'platform/embedded/tamago/nativefabric/producer_integration_test.go',
-                     'platform/embedded/tamago/nativefabric/verify_producer.py',
-                     'platform/embedded/tamago/fabricmodel/model.go',
-                     'platform/embedded/tamago/embeddedcontrol/control.go',
-                     'platform/embedded/tamago/embeddedcontrol/generated/fes_embedded_control.go',
+            path in ('platform/embedded/fesos/nativefabric/binding.go',
+                     'platform/embedded/fesos/scanout/surface.go',
+                     'platform/embedded/fesos/scanout/testdata/frame/main.go',
+                     'platform/embedded/fesos/nativefabric/binding_test.go',
+                     'platform/embedded/fesos/nativefabric/endpoint.go',
+                     'platform/embedded/fesos/nativefabric/endpoint_test.go',
+                     'platform/embedded/fesos/nativefabric/producer_integration_test.go',
+                     'platform/embedded/fesos/nativefabric/verify_producer.py',
+                     'platform/embedded/fesos/fabricmodel/model.go',
+                     'platform/embedded/fesos/embeddedcontrol/control.go',
+                     'platform/embedded/fesos/embeddedcontrol/generated/fes_embedded_control.go',
                      'sources/misteross/scripts/export_core_package.py',
                      'sources/misteross/scripts/core_package.py',
                      'sources/misteross/scripts/compiler_read_audit.py',
@@ -498,40 +498,40 @@ def embedded_producer_check_input(path):
 
 def native_fabric_input(path):
     return (embedded_control_input(path) or
-            path.startswith(('platform/embedded/tamago/embeddedcontrol/',
-                             'platform/embedded/tamago/board/arm64map/',
-                             'platform/embedded/tamago/board/de25nano/',
-                             'platform/embedded/tamago/nativefabric/',
-                             'platform/embedded/tamago/storagepolicy/',
-                             'platform/embedded/tamago/ext4/',
-                             'platform/embedded/tamago/packagestore/',
-                             'platform/embedded/tamago/usbcontrol/',
-                             'platform/embedded/tamago/nativefabriccheck/',
-                             'platform/embedded/tamago/fabricmodel/',
-                             'platform/embedded/tamago/framefixture/',
-                             'platform/embedded/tamago/modelbackend/',
-                             'platform/embedded/tamago/runtimeadmission/',
+            path.startswith(('platform/embedded/fesos/embeddedcontrol/',
+                             'platform/embedded/fesos/board/arm64map/',
+                             'platform/embedded/fesos/board/de25nano/',
+                             'platform/embedded/fesos/nativefabric/',
+                             'platform/embedded/fesos/storagepolicy/',
+                             'platform/embedded/fesos/ext4/',
+                             'platform/embedded/fesos/packagestore/',
+                             'platform/embedded/fesos/usbcontrol/',
+                             'platform/embedded/fesos/nativefabriccheck/',
+                             'platform/embedded/fesos/fabricmodel/',
+                             'platform/embedded/fesos/framefixture/',
+                             'platform/embedded/fesos/modelbackend/',
+                             'platform/embedded/fesos/runtimeadmission/',
                              'sources/mister-packages/internal/emitgo/')) or
             path in ('sources/mister-packages/cmd/mister-packages/main.go',
-                     'platform/embedded/tamago/cmd/fabric/main.go'))
+                     'platform/embedded/fesos/cmd/fabric/main.go'))
 
 
 def native_compatibility_input(path):
-    if path.startswith(('platform/embedded/tamago/runtimeadmission/',
-                        'platform/embedded/tamago/admissioncheck/',
+    if path.startswith(('platform/embedded/fesos/runtimeadmission/',
+                        'platform/embedded/fesos/admissioncheck/',
                         'sources/FogCast/corepackage/')):
         return path.endswith('.go')
     return path in (
         'platform/embedded/runtime/verify_compatibility.py',
         'platform/embedded/runtime/admission_oracle.cpp',
-        'platform/embedded/tamago/admission_fixtures.py',
-        'platform/embedded/tamago/cmd/admission/main.go',
-        'platform/embedded/tamago/computer/generated/fes_computer.go',
+        'platform/embedded/fesos/admission_fixtures.py',
+        'platform/embedded/fesos/cmd/admission/main.go',
+        'platform/embedded/fesos/computer/generated/fes_computer.go',
         'sources/libmister-runtime/src/native/core_package.cpp',
         'sources/libmister-runtime/src/native/core_package.hpp',
         'sources/mister-packages/packages/programming/de10_nano.yaml',
         'sources/mister-packages/packages/programming/de25_embedded.yaml',
-        'platform/embedded/tamago/board/de25nano/generated/programming.go',
+        'platform/embedded/fesos/board/de25nano/generated/programming.go',
         *('sources/mister-packages/packages/abi/fes_' + name + '.yaml'
           for name in ('simple_game', 'simple_computer', 'application', 'computer')),
     )
@@ -603,9 +603,11 @@ SHARED_RTL = {
     'fes_computer_gp.v': COLECO_CONSUMERS,
     'fes_application_gp.v': ('application', 'coleco', 'sg1000', 'menu', 'ramtest', 'riscv'),
     'fes_video_720p.v': ('pong', 'ramtest', 'riscv'),
-    'fes_audio_i2s.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
-    'fes_audio_pll.v': ('pcxt', 'pc286'),
-    'fes_audio_output.v': ('application', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_i2s.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_pll.v': ('menu', 'pcxt', 'pc286'),
+    'fes_audio_output.v': ('application', 'menu', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'atari-st', 'pc286', 'pc386', 'pcxt'),
+    'fes_audio_capture_fifo.v': ('application',),
+    'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
@@ -807,11 +809,15 @@ def fpga_cores(path):
                 return ('pc386', 'pcp5', 'de25-x87'), 'shared x87 arithmetic, rounding and transcendental inputs'
             if parts[4:] == ('fes_x87_pipe.sv',):
                 return ('pc386', 'de25-x87'), 'i386 and standalone DE25 x87 pipeline'
+        if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_audio_capture_fifo.v':
+            return ('application',), 'shared audio capture FIFO inputs'
+        if parts[1] == 'fes-common' and '/'.join(parts[2:]) == 'rtl/fes_menu_audio_fifo.v':
+            return ('application', 'menu'), 'shared menu audio FIFO inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
-                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/menu_audio_fifo_tb.cpp',
+                'sim/gp_tb.cpp', 'sim/audio_tb.cpp', 'sim/audio_capture_fifo_tb.cpp',
+                'sim/menu_audio_fifo_tb.cpp',
                 'sim/menu_audio_i2s_top.v', 'sim/menu_audio_i2s_tb.cpp',
-                'rtl/fes_menu_audio_fifo.v', 'generated/exchanges.json',
-                'generated/controller-exchanges.json'):
+                'generated/exchanges.json', 'generated/controller-exchanges.json'):
             return ('application',), 'shared application and audio simulation inputs'
         if parts[1] == 'fes-common' and '/'.join(parts[2:]) in (
                 'sim/native_video_top.v', 'sim/native_video_tb.cpp',
@@ -924,7 +930,7 @@ def fpga_cores(path):
             return (core,), core + ' simulation recipe'
         if parts[1] == 'fes_68070_oracle.py':
             return ('m68070',), 'SCC68070 lockstep oracle provisioning'
-        if parts[1] in ('pcxt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
+        if parts[1] in ('pcxt_bios.py', 'build_fes_xt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):
             return ('pcxt',), 'PC/XT BIOS, floppy and DOS simulation recipes'
@@ -972,7 +978,8 @@ def fpga_cores(path):
 COMMON = 'cores/fes-common/'
 BENCH_INPUTS = {
     'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v',
-                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v'}),
+                              COMMON + 'rtl/fes_audio_output.v', COMMON + 'rtl/fes_menu_audio_fifo.v',
+                              COMMON + 'rtl/fes_audio_capture_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
@@ -1136,8 +1143,8 @@ def plan(paths, producer=True):
             selected.update(LANES)
             reasons.append(f'{path}: software CI infrastructure; RTL unchanged')
             continue
-        if tamago_input(path):
-            selected.add('tamago')
+        if fesos_input(path):
+            selected.add('fesos')
         if path in ('scripts/runtime_tests.py', 'tests/test_runtime_tests.py'):
             selected.update(('parent', 'runtime'))
             reasons.append(f'{path}: runtime check selection and its regressions')

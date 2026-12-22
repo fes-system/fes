@@ -46,7 +46,7 @@ module fes_dreamcast_frame_export_tb (
         .win_response(write_response_error ? 2'b10 : 2'b00)
     );
     fes_dreamcast_video_read reader (
-        .clk, .reset, .guest_address, .guest_valid, .guest_response_ready,
+        .clk, .reset, .guest_address, .guest_length(8'd0), .guest_valid, .guest_response_ready,
         .guest_ready, .guest_response_valid, .video_read(memory_read),
         .video_address(memory_address), .video_beats_after_first(memory_beats_after_first),
         .video_ready(memory_ready), .video_fault(memory_fault), .video_pixels(memory_pixels),

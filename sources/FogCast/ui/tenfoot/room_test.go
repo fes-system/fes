@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"io"
@@ -16,6 +15,8 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
@@ -42,7 +43,6 @@ function on_input(cmd)
     if g then session.launch(g.id) end
     return true
   end
-  if cmd == "search" or cmd == "tab" then rooms.open_library{ platform = "megadrive", layout = "shelf" } return true end
   if cmd == "sort" then rooms.open("nested") return true end
   return false
 end
@@ -139,6 +139,8 @@ func TestWorkshopLaunchRetryRepeatsFailedPackageSelection(t *testing.T) {
 			currentPackage = nextPackage
 			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: gameID, CoreID: "fes.zx81", PackageID: nextPackage})
+		case "/api/v1/games/" + gameID:
+			_ = json.NewEncoder(w).Encode(availableGame(gameID, "Workshop ZX81", "zx81"))
 		case "/api/v1/session/launch":
 			mu.Lock()
 			launches++
@@ -153,7 +155,7 @@ func TestWorkshopLaunchRetryRepeatsFailedPackageSelection(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	game := availableGame(gameID, "Workshop ZX81", "zx81")
-	app := &App{client: NewClient(server.URL, server.Client()), room: &rooms.Instance{}, games: []hostclient.Game{game}}
+	app := &App{client: NewClient(server.URL, server.Client()), room: &rooms.Instance{}}
 	app.mu.Lock()
 	app.startLaunchGameWithPackageLocked(game, nextPackage, oldPackage)
 	app.mu.Unlock()
@@ -240,6 +242,8 @@ func TestWorkshopLaunchRetryRecoversCommittedSelectionWithLostReply(t *testing.T
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"error":{"code":"TEMPORARY","message":"package selection response lost"}}`)
+		case "/api/v1/games/" + gameID:
+			_ = json.NewEncoder(w).Encode(availableGame(gameID, "Workshop ZX81", "zx81"))
 		case "/api/v1/session/launch":
 			mu.Lock()
 			launches++
@@ -254,7 +258,7 @@ func TestWorkshopLaunchRetryRecoversCommittedSelectionWithLostReply(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 	game := availableGame(gameID, "Workshop ZX81", "zx81")
-	app := &App{client: NewClient(server.URL, server.Client()), room: &rooms.Instance{}, games: []hostclient.Game{game}}
+	app := &App{client: NewClient(server.URL, server.Client()), room: &rooms.Instance{}}
 	app.mu.Lock()
 	app.startLaunchGameWithPackageLocked(game, nextPackage, oldPackage)
 	app.mu.Unlock()
@@ -424,7 +428,7 @@ func newRoomHost(t *testing.T) *roomHost {
 			if kind != "" {
 				filtered := make([]hostclient.Game, 0, len(games))
 				for _, game := range games {
-					if game.CoreID != "" && ((kind == "machine") == (game.MediaID == "")) {
+					if game.CoreID != "" && ((kind == "machine") == (len(game.Media) == 0)) {
 						filtered = append(filtered, game)
 					}
 				}
@@ -444,13 +448,17 @@ func newRoomHost(t *testing.T) *roomHost {
 				cores[id] = true
 			}
 			kind := query.Get("core_entry_kind")
+			text := strings.ToLower(query.Get("q"))
 			seen := map[string]bool{}
 			rows := []hostclient.Game{}
 			for _, game := range games {
 				if len(cores) > 0 && !cores[game.CoreID] {
 					continue
 				}
-				if kind != "" && (game.CoreID == "" || (kind == "machine") != (game.MediaID == "")) {
+				if text != "" && !strings.Contains(strings.ToLower(game.Title), text) {
+					continue
+				}
+				if kind != "" && (game.CoreID == "" || (kind == "machine") != (len(game.Media) == 0)) {
 					continue
 				}
 				key := game.GameKey
@@ -681,91 +689,35 @@ func waitForPrefs(t *testing.T, h *roomHost, n int) {
 	t.Fatalf("timed out waiting for %d edition preferences, have %d", n, h.preferenceCount())
 }
 
-func newRoomApp(t *testing.T, h *roomHost, index *rooms.Index, homeRooms bool, paired ...bool) *App {
+func newRoomApp(t *testing.T, h *roomHost, index *rooms.Index, paired ...bool) *App {
+	t.Helper()
+	return newRoomAppHome(t, h, index, "", paired...)
+}
+
+// newRoomAppHome starts an app whose Home is homeRoom (empty: the built-in
+// Home).
+func newRoomAppHome(t *testing.T, h *roomHost, index *rooms.Index, homeRoom string, paired ...bool) *App {
 	t.Helper()
 	client := NewClient(h.server.URL, h.server.Client())
 	if len(paired) > 0 && paired[0] {
 		client.paired = true
 	}
-	app := newTestApp(client, 1280, 720, 50)
+	app := newTestApp(client, 1280, 720)
 	app.SetPrefsPath(t.TempDir() + "/tenfoot.json")
 	app.SetRooms(index, "")
-	app.SetHomeRooms(homeRooms)
+	app.SetHomeRoom(homeRoom)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	return app
 }
 
-func TestBuiltInListRoomsKeepStatusBelowListRows(t *testing.T) {
-	h := newRoomHost(t)
-	h.mu.Lock()
-	h.games = make([]hostclient.Game, 24)
-	for i := range h.games {
-		game := availableGame(fmt.Sprintf("zx81-%02d", i), fmt.Sprintf("Computer %02d", i), "fpga")
-		game.CoreID = "fes.zx81"
-		h.games[i] = game
-	}
-	h.platforms = []hostclient.Platform{{ID: "fpga", Label: "FES", Tags: []string{"vdp:tms9918-family"}}}
-	h.mu.Unlock()
-
-	app := newRoomApp(t, h, rooms.NewIndex(rooms.Examples()), false)
-	for _, id := range []string{"example.computers", "example.coleco-arcade"} {
-		app.mu.Lock()
-		app.openRoomLocked(id)
-		app.mu.Unlock()
-		snap := waitFor(t, app, id, func(s Snapshot) bool {
-			if s.Room.ID != id {
-				return false
-			}
-			if id == "example.coleco-arcade" {
-				return roomFrameHasClip(s.Room.Frame.Ops)
-			}
-			return roomFrameHasTextInsideClip(s.Room.Frame.Ops)
-		})
-		statusY, _ := roomChromeFooterRows(snap.Grid)
-		clips := 0
-		for _, op := range snap.Room.Frame.Ops {
-			if op.Kind != rooms.OpClipPush {
-				continue
-			}
-			clips++
-			bottom := snap.Room.OffsetY + int(op.Y+op.H)
-			if bottom > statusY {
-				t.Fatalf("%s list clip ends at %d, through status row at %d", id, bottom, statusY)
-			}
-		}
-		if clips == 0 {
-			t.Fatalf("%s drew no list viewport", id)
-		}
-	}
-}
-
-func roomFrameHasTextInsideClip(ops []rooms.Op) bool {
-	depth := 0
-	for _, op := range ops {
-		switch op.Kind {
-		case rooms.OpClipPush:
-			depth++
-		case rooms.OpClipPop:
-			if depth > 0 {
-				depth--
-			}
-		case rooms.OpText:
-			if depth > 0 {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func roomFrameHasClip(ops []rooms.Op) bool {
-	for _, op := range ops {
-		if op.Kind == rooms.OpClipPush {
-			return true
-		}
-	}
-	return false
+// openTestRoom opens a room as the root, as a room's own route would.
+func openTestRoom(t *testing.T, app *App, id string) {
+	t.Helper()
+	app.mu.Lock()
+	app.closeAllRoomsLocked()
+	app.openRoomLocked(id)
+	app.mu.Unlock()
 }
 
 func waitFor(t *testing.T, app *App, what string, pred func(Snapshot) bool) Snapshot {
@@ -780,35 +732,26 @@ func waitFor(t *testing.T, app *App, what string, pred func(Snapshot) bool) Snap
 		time.Sleep(5 * time.Millisecond)
 	}
 	snap := app.Snapshot()
-	t.Fatalf("timed out waiting for %s: room=%+v picker=%+v fw=%+v launch=%+v loading=%v status=%q", what, snap.Room.Open, snap.RoomPicker.Open, snap.FirmwarePicker.Open, snap.Launch, snap.Loading, snap.Status)
+	t.Fatalf("timed out waiting for %s: room=%+v fw=%+v launch=%+v status=%q", what, snap.Room.Open, snap.FirmwarePicker.Open, snap.Launch, snap.Status)
 	return snap
 }
 
-func TestRoomPickerOpensRoomAndLaunchesThroughHost(t *testing.T) {
+func TestHomeRoomOpensAndLaunchesThroughHost(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "arcade", testRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomAppHome(t, h, index, "arcade")
 	now := time.Now()
 
-	snap := waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	if !homeHasRow(snap, HomeKindRecents, "recents") || !homeHasRow(snap, HomeKindRoom, "arcade") || !homeHasRow(snap, HomeKindLibrary, "") {
-		t.Fatalf("home rows %+v", snap.RoomPicker.Rows)
-	}
-	if snap.HeaderHint() == "" {
-		t.Fatal("picker hint missing")
-	}
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
-	snap = waitFor(t, app, "room open with grid", func(s Snapshot) bool {
+	snap := waitFor(t, app, "room open with grid", func(s Snapshot) bool {
 		return s.Room.Open && len(s.Room.Frame.Hits) >= 2
 	})
-	if snap.Room.ID != "arcade" || snap.RoomPicker.Open {
-		t.Fatalf("room %+v picker %v", snap.Room.ID, snap.RoomPicker.Open)
+	if snap.Room.ID != "arcade" {
+		t.Fatalf("room %+v", snap.Room.ID)
 	}
-	if snap.Room.OffsetX != snap.Grid.contentLeft() || snap.Room.Width != snap.Grid.contentWidth() {
+	if snap.Room.OffsetX != snap.Screen.contentLeft() || snap.Room.Width != snap.Screen.contentWidth() {
 		t.Fatalf("room geometry %+v", snap.Room)
 	}
 	if !strings.Contains(snap.HeaderHint(), "back") {
@@ -855,7 +798,7 @@ func TestRoomPickerOpensRoomAndLaunchesThroughHost(t *testing.T) {
 	})
 
 	// Nested room, then Back resumes the suspended parent (same VM: load ran
-	// once, on_resume fired again), then Back again returns to the picker.
+	// once, on_resume fired again), then Back again stays on Home.
 	app.mu.Lock()
 	parentBefore := app.room
 	app.mu.Unlock()
@@ -875,11 +818,11 @@ func TestRoomPickerOpensRoomAndLaunchesThroughHost(t *testing.T) {
 	// A safe-area nudge resizes the live room.
 	app.HandleCommand(CmdSafeAreaIn, now)
 	snap = app.Snapshot()
-	if snap.Room.Width != snap.Grid.contentWidth() {
-		t.Fatalf("room width %d != content %d", snap.Room.Width, snap.Grid.contentWidth())
+	if snap.Room.Width != snap.Screen.contentWidth() {
+		t.Fatalf("room width %d != content %d", snap.Room.Width, snap.Screen.contentWidth())
 	}
 	app.mu.Lock()
-	if err := app.room.CheckGlobal("room.width == " + itoa(snap.Grid.contentWidth())); err != nil {
+	if err := app.room.CheckGlobal("room.width == " + itoa(snap.Screen.contentWidth())); err != nil {
 		app.mu.Unlock()
 		t.Fatal(err)
 	}
@@ -916,13 +859,12 @@ func TestRoomPickerOpensRoomAndLaunchesThroughHost(t *testing.T) {
 	waitFor(t, app, "unpark", func(s Snapshot) bool { return !s.GPUParked })
 
 	app.HandleCommand(CmdBack, now)
-	snap = app.Snapshot()
-	if snap.Room.Open || !snap.RoomPicker.Open {
-		t.Fatalf("expected picker after leaving root room: %+v %+v", snap.Room.Open, snap.RoomPicker.Open)
+	if snap = app.Snapshot(); !snap.Room.Open || snap.Room.ID != "arcade" {
+		t.Fatalf("Back on Home left it: %+v", snap.Room)
 	}
 	app.HandleCommand(CmdHome, now)
-	if app.Snapshot().RoomPicker.Open {
-		t.Fatal("home should toggle the picker closed")
+	if snap = app.Snapshot(); !snap.Room.Open || snap.Room.ID != "arcade" {
+		t.Fatalf("Home on Home left it: %+v", snap.Room)
 	}
 }
 
@@ -931,60 +873,17 @@ func luaGlobalNumber(app *App, name string) float64 {
 	return n
 }
 
-func homeHasRow(snap Snapshot, kind, id string) bool {
-	for _, row := range snap.RoomPicker.Rows {
-		if row.Kind == kind && row.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func focusHomeRow(t *testing.T, app *App, kind, id string) RoomPickerRow {
-	t.Helper()
-	app.mu.Lock()
-	defer app.mu.Unlock()
-	rows := app.roomPickerRowsLocked()
-	for i, row := range rows {
-		if row.Kind == kind && row.ID == id {
-			app.roomPickerIndex = i
-			return row
-		}
-	}
-	t.Fatalf("home row kind=%s id=%q missing from %+v", kind, id, rows)
-	return RoomPickerRow{}
-}
-
-func TestRoomOpenLibraryAndBrokenRoom(t *testing.T) {
+func TestBrokenRoomShowsErrorAndBackGoesHome(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "arcade", testRoomScript),
 		testRoomPack(t, "broken", "function draw() error('boom') end"),
 	})
-	app := newRoomApp(t, h, index, false)
+	app := newRoomAppHome(t, h, index, "arcade")
 	now := time.Now()
-	waitFor(t, app, "library", func(s Snapshot) bool { return len(s.Games) == 2 })
-	if app.Snapshot().RoomPicker.Open {
-		t.Fatal("home=library must not open the picker")
-	}
-
-	app.HandleCommand(CmdHome, now)
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
 	waitFor(t, app, "arcade", func(s Snapshot) bool { return s.Room.Open && len(s.Room.Frame.Hits) >= 2 })
-	app.HandleCommand(CmdTab, now)
-	snap := waitFor(t, app, "library from room", func(s Snapshot) bool {
-		return !s.Room.Open && s.PlatformID == "megadrive" && len(s.Games) == 1
-	})
-	if snap.Grid.Mode != LayoutShelf {
-		t.Fatalf("layout %v", snap.Grid.Mode)
-	}
-
-	app.HandleCommand(CmdHome, now)
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
-	snap = waitFor(t, app, "broken room error", func(s Snapshot) bool { return s.Room.Open && s.Room.Err != "" })
+	openTestRoom(t, app, "broken")
+	snap := waitFor(t, app, "broken room error", func(s Snapshot) bool { return s.Room.Open && s.Room.Err != "" })
 	if !strings.Contains(snap.Room.Err, "boom") {
 		t.Fatalf("err %q", snap.Room.Err)
 	}
@@ -993,9 +892,8 @@ func TestRoomOpenLibraryAndBrokenRoom(t *testing.T) {
 	labels := map[string]gpuTexture{}
 	presentFrame(rec, snap, textures, labels, false)
 	app.HandleCommand(CmdBack, now)
-	snap = app.Snapshot()
-	if snap.Room.Open || !snap.RoomPicker.Open {
-		t.Fatalf("back from a failed room should return to the picker: %+v", snap.RoomPicker)
+	if snap = app.Snapshot(); !snap.Room.Open || snap.Room.ID != "arcade" {
+		t.Fatalf("back from a failed room should go Home: %+v", snap.Room)
 	}
 }
 
@@ -1006,7 +904,7 @@ func TestDrawRoomReplaysOpsAndReapsTextures(t *testing.T) {
 	img := testDrawRGBA(4, 4)
 	grid := testDrawGrid()
 	snap := Snapshot{
-		Grid: grid,
+		Screen: grid,
 		Room: RoomSnapshot{
 			Open: true, ID: "r", Title: "R",
 			OffsetX: grid.contentLeft(), OffsetY: grid.contentTop(),

@@ -31,7 +31,7 @@ module fes_sdram_de25_avalon #(
     parameter integer POWERUP_CYCLES = 10000,
     parameter integer OPEN_ROW = 1,
     parameter integer SWEEP = 0,
-    parameter integer PHASE_STEPS = 240,
+    parameter integer PHASE_STEPS = 30,
     parameter integer CLOCK_MIN = 2,
     parameter integer CLOCK_MAX = 3
 ) (

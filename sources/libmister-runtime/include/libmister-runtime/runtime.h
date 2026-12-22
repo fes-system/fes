@@ -240,6 +240,20 @@ struct MediaUnitCapability {
     std::string persistence_mode = "volatile", game_id, base_media_id, revision = "absent";
 };
 
+// One setting of a running MiSTer core's own menu. id is its lowest status
+// bit, value an index into values. A disabled one is shown greyed. A
+// next_launch one shows the user's choice, which the running game does not have.
+struct CoreOption {
+	unsigned id = 0, value = 0;
+	std::string page, label;
+	std::vector<std::string> values;
+	bool disabled = false, next_launch = false;
+};
+
+struct CoreOptionChange {
+	unsigned id = 0, value = 0;
+};
+
 struct Capabilities {
 	std::uint32_t rom_linking = 0;
 	std::vector<std::string> programming_profiles;
@@ -381,6 +395,8 @@ struct MediaDataQuery {
 	std::string game_id;
 	std::string base_media_id;
 	std::uint8_t unit = 0;
+	// The streamed file's extension, lower case without its dot, or empty.
+	std::string extension;
 };
 
 // What is saved for a MediaDataQuery. state is "absent", "present" or
@@ -594,6 +610,10 @@ struct Status {
 	Error error;
 };
 
+// The widest controller snapshot any port takes: Up, Down, Left, Right, A, B,
+// Select, Start, X, Y, L, R from bit 0. A core's contract may take fewer.
+constexpr std::uint16_t kControllerButtonMask = 0xfff;
+
 struct InputRecipe {
 	std::uint8_t player_count = 0;
 	std::uint16_t player_command = 0;
@@ -647,6 +667,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
+// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+struct CapturedAudioChunk {
+	Error error;
+	std::string source;          // "pcm1", "silence"
+	std::uint32_t sample_rate = 48000;
+	std::uint16_t channels = 2;
+	std::uint32_t frames = 0;    // stereo frames in pcm
+	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
+	std::string pcm;             // frames * channels * 2 bytes, little-endian
+};
+
 // Single raw, display, or idle MENU frame copied out as packed RGB24.
 struct CapturedFrame {
 	Error error;
@@ -656,6 +688,7 @@ struct CapturedFrame {
 	std::uint32_t height = 0;
 	std::uint32_t stride = 0;   // width * 3 (packed rgb24)
 	std::uint32_t sequence = 0;
+	std::uint64_t monotonic_ns = 0;
 	std::string rgb24;          // width * height * 3 bytes
 };
 
@@ -667,6 +700,8 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    // A staged library image already contains firmware and the complete TOC.
+    std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
@@ -771,6 +806,37 @@ public:
  virtual Error SetCpuHdmiScanoutCrop(bool crop_960) {
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+ }
+ // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
+ // every later core. unsupported_interface: what is loaded now outputs 60 Hz
+ // only; a later core that offers the rate still gets it.
+ virtual Error SetDisplayRefresh(std::uint32_t hz) {
+  if (hz == 60u) return {};
+  return {ErrorCode::unsupported_interface, "HDMI output is fixed at 60 Hz", "menu"};
+ }
+ // The refresh rate the 720p raster was last given.
+ virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
+ virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
+  (void)pcm48k_stereo;
+  (void)frames;
+  return {ErrorCode::unsupported_interface, "menu audio unavailable", "menu"};
+ }
+ enum class AudioCaptureFifoRead {
+  unavailable,
+  busy,
+  ok,
+ };
+ // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
+ // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
+ // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
+ // were currently queued), `busy` when the shell mutex is temporarily contended
+ // (callers preserve attachment and buffered samples and retry), or
+ // `unavailable` when no capture FIFO is available.
+ virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) {
+  (void)stereo_out; (void)max_frames; (void)clear_first;
+  if (frames_read) *frames_read = 0;
+  return AudioCaptureFifoRead::unavailable;
  }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
@@ -939,6 +1005,15 @@ public:
 	{
 		return {ErrorCode::unsupported_interface, "computer media units are unavailable", "request"};
 	}
+	// The settings a running MiSTer core shows now, and one choice in them.
+	virtual Error CoreOptions(std::vector<CoreOption>*)
+	{
+		return {ErrorCode::unsupported_interface, "the running core has no settings", "request"};
+	}
+	virtual Error SetCoreOption(unsigned, unsigned)
+	{
+		return {ErrorCode::unsupported_interface, "the running core has no settings", "request"};
+	}
 	// Writes a completed BASIC SAVE image. An empty file means no SAVE is pending.
 	virtual Error CaptureZx81Tape(const std::string&)
 	{
@@ -1074,8 +1149,13 @@ public:
   bool permit_frame_mapping=false,bool* frame_mapping=nullptr);
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
+ Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
+ Error SetDisplayRefresh(std::uint32_t hz);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
+    // Copies the next tap chunk after `after_seq` (0 = wait for the next live
+    // chunk). Slow callers skip dropped history; the producer never blocks.
+    Error CaptureAudio(std::uint32_t after_seq, CapturedAudioChunk* result);
     Error CaptureDreamcastFrame(const std::string& instance, const std::string& package_id,
         std::uint64_t generation, std::string* ppm);
     Error LoadDreamcastCore(const std::string& directory, const std::string& package_id,
@@ -1159,6 +1239,9 @@ public:
     Error InsertLibraryMedia(const std::string& path, const std::string& expected_package_id,
         std::uint64_t expected_generation, std::uint8_t unit, std::uint32_t size,
         const std::string& data_root, const MediaDataBinding&);
+	// The settings the running MiSTer core shows, after making *change if any.
+	Error CoreOptions(const std::string& expected_package_id, std::uint64_t expected_generation,
+		const CoreOptionChange* change, std::vector<CoreOption>* options);
 	Error EjectMedia(const std::string& expected_package_id,
 		std::uint64_t expected_generation, std::uint8_t unit);
 	Error Stop();

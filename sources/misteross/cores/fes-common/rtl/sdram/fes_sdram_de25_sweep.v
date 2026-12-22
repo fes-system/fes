@@ -10,7 +10,7 @@
 // both sides). With one-beat reads the bus floats between words and keeps its
 // last level, so a late sample still reads the right word and the window
 // looks too wide. cap_clk runs at
-// clk's rate; something outside (the PLL's dynamic phase shift) moves it so
+// clk's rate; something outside (a live step of the PLL's counter) moves it so
 // that its rising edge sits cap_phase steps of CLK_PS / PHASE_STEPS after a
 // clk rising edge. The word the controller keeps is the one cap_clk samples
 // cap_clock whole clocks plus cap_phase steps after edge 0, the clk edge that
@@ -43,8 +43,8 @@ module fes_sdram_de25_sweep #(
     parameter integer T_MRD_CK = 2,
     parameter integer T_REFI_PS = 7800000,
     parameter integer T_INIT_PS = 100000000,
-    // Phase steps per clock (8 per VCO period: 8 * VCO / clk), a multiple of 4.
-    parameter integer PHASE_STEPS = 240,
+    // Phase steps per clock (one per VCO period: the capture counter's C).
+    parameter integer PHASE_STEPS = 30,
     // The whole clocks after edge 0 that a sample may start in.
     parameter integer CLOCK_MIN = 2,
     parameter integer CLOCK_MAX = 3,
@@ -91,7 +91,7 @@ module fes_sdram_de25_sweep #(
     localparam integer TAKE = CLOCK_MAX + 3;
     localparam integer CHAIN = CLOCK_MAX - CLOCK_MIN + 2;
     generate
-        if (PHASE_STEPS % 4 != 0 || PHASE_STEPS > 256) begin : bad_phase_steps
+        if (PHASE_STEPS < 2 || PHASE_STEPS > 255) begin : bad_phase_steps
             fes_sdram_de25_sweep_phase_steps mismatch ();
         end
         if (PHY_READ_EXTRA < 0 || CLOCK_MIN > CLOCK_MAX || CLOCK_MAX > 13) begin : bad_clock_range
@@ -121,7 +121,17 @@ module fes_sdram_de25_sweep #(
         .sd_dq_out(dq_o), .sd_dq_oe(dq_oe), .sd_dq_in(dq_sample)
     );
     /* verilator lint_on PINCONNECTEMPTY */
+`ifdef QUARTUS
+    // DRAM_CLK leaves through the pin's own DDIO output on the machine clock:
+    // low while clk is high and high while it is low, so it is still the
+    // inverted machine clock, but launched at the pad rather than through
+    // fabric routing (ramtest-clocks.sdc takes DRAM_CLK from this cell).
+    tennm_ph2_ddio_out #(.mode("MODE_DDR"), .asclr_ena("ASCLR_ENA_NONE"), .sclr_ena("SCLR_ENA_NONE"))
+        dram_clk_ddio (.ena(1'b1), .areset(1'b0), .sreset(1'b0),
+                       .datainhi(1'b0), .datainlo(1'b1), .dataout(dram_clk), .clk(clk));
+`else
     assign dram_clk = ~clk;
+`endif
 
     // Which path and load edge the phase picks (registered: the selection is
     // static while reads are in flight).

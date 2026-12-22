@@ -140,6 +140,17 @@ selected snapshot. Selection never rewrites an active session.
 An optional blob declaration is eligible for selection, not a promise that
 every target activates it; missing active support fails launch with cleanup.
 
+Import keeps bytes only, not the file's name. A MiSTer port takes the file's
+type from its name, so give the name for any file that is not the core's first
+type; without it the NES core loads an `.fds` or `.nsf` as a `.nes`:
+
+```sh
+fogcast --api http://127.0.0.1:8787 --json core-entry 'NES tune' PACKAGE_ID blob MEDIA_ID=tune.nsf
+fogcast --api http://127.0.0.1:8787 --json core-media-name GAME_ID PACKAGE_ID MEDIA_ID tune.nsf
+```
+
+Selecting a different file clears the name; set it again with `core-media-name`.
+
 Coleco BIOS and cartridge bytes are imported into the core-media store and
 selected separately for each title against the package's named ROM requirements.
 The current two-ROM packages require an exact 8192-byte BIOS and an exact-size
@@ -236,13 +247,13 @@ fields. No API response exposes the archive's private filesystem location.
 | `GET /api/v1/core-media/{id}` | Verified `{media_id,size}`, no path or bytes |
 | `POST /api/v1/core-packages/{id}/compatibility` | Empty body; `{package_id,descriptor,compatible,compatibility_error,target,target_id,state}` |
 | `GET /api/v1/core-packages/{id}/media-capabilities` | Offline declared-contract projection with separate host import policy and supported role limits |
-| `POST /api/v1/library/core-entries` | `{"title":"Standalone FES Pong","package_id":"..."}`, optionally `media_role:"blob",media_id:"..."`; returns entry |
+| `POST /api/v1/library/core-entries` | `{"title":"Standalone FES Pong","package_id":"..."}`, optionally `media:[{"unit":0,"role":"blob","media_id":"..."}]` (or `cartridge_media_id:"..."`); returns entry |
 | `GET /api/v1/library/core-entries` | `{entries:[...]}` |
-| `GET /api/v1/library/core-entries/{game_id}` | `{game_id,title,core_id,package_id}`, plus `media_role,media_id` when selected, `media_name` when recorded, and `more_media` for disks 2 to N of a [disk set](#disk-sets) |
+| `GET /api/v1/library/core-entries/{game_id}` | `{game_id,title,core_id,package_id}`, plus `media:[{unit,role,media_id,name?,more?}]` ordered by unit for filled slots ([disk sets](#disk-sets) live under each slot's `more`) |
 | `PUT /api/v1/library/core-entries/{game_id}` | `{"package_id":"...","expected_package_id":"..."}`; returns entry |
-| `PUT /api/v1/library/core-entries/{game_id}/media` | `{"expected_package_id":"...","expected_media_id":"","media_role":"blob","media_id":"..."}` (`media_role` is `blob` or, for `fes.computer` disks, `disk`); both expected fields required; empty new role/ID clears |
-| `PUT /api/v1/library/core-entries/{game_id}/media-name` | `{"expected_package_id":"...","media_id":"...","media_name":"GAME.P"}`; records the `.p`/`.o` basename an imported cassette was chosen under, only while that package and media are still selected; any other media selection clears it. `GET /api/v1/library/hardware` shows it as `media_name` for an imported cassette |
-| `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of a [disk set](#disk-sets) while the package, disk 1 and set are still the ones read; all four fields required; `[]` makes the title a single disk again |
+| `PUT /api/v1/library/core-entries/{game_id}/media` | `{"unit":0,"expected_package_id":"...","expected_media_id":"","media_role":"blob","media_id":"..."}`; `unit` (`0..7`) and both expected fields required; empty new role/ID clears only that unit |
+| `PUT /api/v1/library/core-entries/{game_id}/media-name` | `{"unit":0,"expected_package_id":"...","media_id":"...","media_name":"GAME.P"}`; records the basename for that unit while that package and media are still selected; any change to that unit clears it |
+| `PUT /api/v1/library/core-entries/{game_id}/media-set` | `{"unit":0,"expected_package_id":"...","expected_media_id":"DISK_1","expected_more_media":["ID",...],"more_media":[{"media_id":"ID","media_name":"GAME2.D64"},...]}`; replaces disks 2 to N of that unit's [disk set](#disk-sets); all five fields required; `[]` makes that slot a single disk again |
 | `GET /api/v1/library/core-entries/{game_id}/expansions` | Multi-socket shell slot cards: `{game_id,package_id,bus,map,sockets,expansions:[{slot,expansion_id,ready}],ready}` |
 | `PUT /api/v1/library/core-entries/{game_id}/expansions/{slot}` | `{"package_id":"...","expected_expansion_id":"","expansion_id":"..."}`; compare-and-swap on one physical slot; empty `expansion_id` clears |
 | `POST /api/v1/session/launch` | Existing `{"game_id":"..."}` request |
@@ -937,10 +948,34 @@ before idle retirement or retain the machine and its binding in recovery.
 Current validation is host software and RTL simulation; hardware evidence is
 recorded separately.
 
-## Neo Geo .neo cartridges
+## Your own boot ROM for a MiSTer port
+
+Some MiSTer ports read a boot ROM before the game, as Main_MiSTer sends a
+core's `boot.rom`. FES never ships or downloads one: a core either has its
+own open replacement, which it uses until you name yours, or cannot start
+without yours. Name the file under `[firmware.mister]`, by the id its port
+declares:
+
+```toml
+[firmware.mister]
+gba_bios = "/path/to/gba_bios.bin"
+```
+
+| Port | Id | Size | Without it |
+| --- | --- | --- | --- |
+| `mister.gba` (DE25-Nano) | `gba_bios` | 16 KiB | Normmatt's open BIOS, built into the core |
+| `mister.nes` (DE25-Nano) | `nes_fds_bios` | 8 KiB | nothing: a Famicom disk (`.fds`) does not launch; other files don't use it |
+
+At launch FogCast puts the file ahead of the game as one FESBOOT1 stream
+(`fogcast/mister_boot.go`) and the runtime sends it to the core's boot ROM
+download index first. A file of another size is refused at launch. The file
+stays on your host. The boot ROM shares the 32 MiB media stream with the game,
+so a 32 MiB GBA cartridge launches only without `gba_bios`.
+
+## Neo Geo cartridges
 
 On DE25-Nano, install the `mister.neogeo` package. Point a FogCast library
-at your `.neo` cartridges and at the folder holding your own Neo Geo BIOS
+at your `.neo` cartridges or MAME Neo Geo set zips, and at the folder holding your own Neo Geo BIOS
 files, named as MiSTer names them: `sp-s2.sp1` (MVS) or `neo-epo.sp1`
 (AES), `000-lo.lo` and `sfix.sfix` (or `sfix.sfx`). The BIOS files in a MAME
 `neogeo.zip` serve, unpacked into one folder:
@@ -955,10 +990,42 @@ root = "/path/to/NeoGeo"
 neogeo_bios = "/path/to/NeoGeo BIOS"
 ```
 
+A MAME set zip keeps its MAME name (`mslug.zip`, `kof99.zip`). Non-merged
+and merged zips work on their own; a split clone zip needs its parent's zip
+in the same folder. FogCast decrypts encrypted sets (CMC graphics, NEO-PCM2
+sound, SMA and PVC programs) in memory at launch and never writes the
+result to disk. Bootleg, KOF2002-family and KOF98 sets are listed but
+refused, as is any set missing a ROM (the error names it).
+
 The game runs as an MVS when the folder has `sp-s2.sp1`, otherwise as an
-AES. Cartridge and BIOS together must fit one media stream (32 MiB), and
-the cartridge's ROMs one 64 MiB SDRAM chip. FES never ships or uploads the
+AES. The cartridge's P and sprite ROMs load into the Neo Geo core's SDRAM:
+both 64 MiB chips on a DE25 image whose shell drives the second one (1.7 or
+later), which every MAME set fits, among them KOF '99 to 2003, Garou,
+Metal Slug 3 and 5 and SNK vs. Capcom. An older image has one chip and
+refuses a larger cartridge at launch. FES never ships or uploads the
 BIOS.
+
+## Arcade games (MRA)
+
+On DE25-Nano, install the MiSTer port of the arcade board, for example
+`mister.pacman`. Point a FogCast library at a folder laid out as on a MiSTer
+SD card: the `.mra` files, in any subfolders, and your own MAME set zips in a
+`mame` folder (and `hbmame` for MRAs that ask for it) beside them or in a
+folder above them, inside the library:
+
+```toml
+[[libraries]]
+id = "arcade"
+system = "arcade"
+root = "/path/to/Arcade"
+```
+
+Each `.mra` is one game, and its `rbf` name picks the core: `pacman` runs on
+`mister.pacman`. FogCast assembles the ROMs in memory at launch and checks the
+MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
+refused with its name. FES never ships ROMs. The game starts with the MRA's
+default DIP switches; changing them and saving high scores are not supported
+yet.
 
 ## PC Engine CD BIN/CUE and CHD
 
@@ -987,6 +1054,37 @@ Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
 
+## Dreamcast GDI
+
+On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
+`core-install` as above. Configure the host with your own 2 MiB boot ROM.
+The 128 KiB flash dump is optional. Leave its key out for erased flash.
+
+```toml
+[[libraries]]
+id = "dc-discs"
+system = "dc"
+root = "/path/to/Dreamcast"
+
+[firmware]
+dreamcast_bios = "/path/to/dc_boot.bin"
+dreamcast_flash = "/path/to/dc_flash.bin"
+```
+
+Restart the host after editing its configuration, scan the library, then
+choose a GDI in **Dreamcast** and press **Play**. Keep each GDI beside its
+track files. A BIOS-only entry under **FPGA cores** can be created with
+`fogcast --api http://127.0.0.1:8787 --json core-entry 'Dreamcast BIOS' PACKAGE_ID`.
+Use **Stop** before switching games. The first launch transfers a private
+copy of the firmware and disc to the kit's FESDATA3 disk cache. Subsequent
+launches reuse matching contents. The combined image must fit in 2 GiB.
+
+This is a work in progress. Start with one pad on port 1 and use the D-pad,
+A, B and Start. The session is volatile. Changes to flash or game progress
+are lost on Stop. CHD and CDI titles can appear in the catalog but cannot
+launch. The HPS boot profile advances the CD audio position without playing
+CD audio tracks. Game compatibility and rendering speed vary.
+
 ## PlayStation BIN/CUE and CHD
 
 On DE25-Nano, install one `mister.psx` package built for the
@@ -1011,34 +1109,41 @@ card 1 is saved per game on the kit and written back when the game stops.
 
 ## Disk sets
 
-A title whose game comes on several disks or tapes holds them as a set. Disk 1
-is the entry's selected media (`media_id`), and `more_media` lists disks 2 to N
-in order, each with the basename it was imported under. They all go in disk
-1's drive, so every one takes disk 1's role (`disk` or `cassette`) and must fit
-that drive as the installed package declares it: the same size and format
-checks as disk 1. The name must be a disk name for a disk drive and a tape name
-for a cassette deck, because a live change picks its path from the name. A set
-holds at most 16 media and no medium twice.
+A title whose game comes on several disks or tapes holds them as a per-unit set.
+Each slot in `media` holds its primary medium (`media_id`), optional `name`, and
+`more` listing disks 2 to N in order, each with the basename it was imported
+under. All members go in that unit's drive, so every one takes that slot's role
+(`disk`, `cassette`, or `cd`) and must fit that drive as the installed package
+declares it: the same size and format checks as disk 1. The name must be a disk
+name for a disk drive and a tape name for a cassette deck, because a live change
+picks its path from the name. A set holds at most 16 media and no medium twice.
 
 ```sh
-fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64
-fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID DISK_2_ID,DISK_3_ID none
+fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID none DISK_2_ID=GAME2.D64,DISK_3_ID=GAME3.D64 0
+fogcast --api http://127.0.0.1:8787 --json core-disk-set GAME_ID PACKAGE_ID DISK_1_ID DISK_2_ID,DISK_3_ID none 0
 ```
 
 The fourth argument is the media IDs of the set as last read, and a stale one
-is refused with `STALE_REVISION`. The last is the new set; `none` is an empty
-list. Disk 1's name is the entry's `media_name`, set through
-`PUT .../media-name`, which takes any disk or tape name a live change takes.
+is refused with `STALE_REVISION`. The fifth is the new set; `none` is an empty
+list. The optional sixth argument selects the unit (`0..7`, default `0`). Disk
+1's name is the slot's `name`, set through `PUT .../media-name` with an explicit
+`unit`.
 
-- Launch starts from disk 1. The other disks go into the drive during play.
-  A read-only drive takes any library medium through
-  `POST /api/v1/session/live-media`. A writable drive takes a disk of the
-  title's set through `POST /api/v1/session/disk/insert`, which refuses a disk
-  that is not disk 1 or in `more_media`.
+- Launch starts from each slot's disk 1 (pc386/AT stages HDD, A:, B:, and CD
+  together; other cores deliver filled slots in ascending unit order). The
+  other disks go into the drive during play. A read-only drive takes any library
+  medium through `POST /api/v1/session/live-media` with an explicit `"unit"`
+  (`{"unit": <n>, "media_id": "<sha256>", "name": "..."}`);
+  `POST /api/v1/session/live-media/clear` likewise requires `{"unit": <n>}`.
+  A writable drive takes a disk of the title's set through
+  `POST /api/v1/session/disk/insert`, which refuses a disk that is not disk 1
+  or in that unit's `more`.
 - Each disk keeps its own saved changes on the kit: the saved-record key is the
   game, the drive and the disk's own source image.
-- Any change to disk 1 ends the set (catalog schema 26 does this in a trigger).
-  Selecting the same disk 1 again keeps it. Removing the title removes its set.
+- Any change to a unit's disk 1 ends only that unit's set (catalog schema 32
+  scopes `core_entry_media_set` and its triggers to `(game_id, unit)`).
+  Selecting the same disk 1 again keeps it. Removing the title removes all of
+  its slots and sets.
 - A package change checks every disk of the set against the new package's
   drive, as it does disk 1.
 - A disk made on the Atari ST shelf never holds a set: its rename is a copy and

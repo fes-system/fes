@@ -11,6 +11,7 @@ import (
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
 	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func rawDeviceID(n byte) (id localhid.DeviceID) { id[0] = n; return }
@@ -141,7 +142,7 @@ func waitForStopCall(t *testing.T, called <-chan string) {
 
 func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 	client, stopCalled, releaseStop := blockingStopClient(t)
-	a := newTestApp(client, 1280, 720, 20)
+	a := newTestApp(client, 1280, 720)
 	defer a.Stop()
 	defer releaseStop()
 	id := rawDeviceID(1)
@@ -184,7 +185,7 @@ func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 }
 
 func TestNativeUIOnlyRejectsQuarantinedAndStaleActions(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720)
 	defer a.Stop()
 	id := rawDeviceID(1)
 	a.mu.Lock()
@@ -240,7 +241,7 @@ func TestNativeUIOnlyRejectsQuarantinedAndStaleActions(t *testing.T) {
 func TestNativeUIPhysicalReleaseRetiresRepeatWithoutDispatch(t *testing.T) {
 	for _, delayedToken := range []bool{false, true} {
 		t.Run(map[bool]string{false: "consumed", true: "stale-token"}[delayedToken], func(t *testing.T) {
-			a := newTestApp(nil, 1280, 720, 20)
+			a := newTestApp(nil, 1280, 720)
 			defer a.Stop()
 			id := rawDeviceID(1)
 			now := time.Unix(100, 0)
@@ -283,12 +284,13 @@ func TestNativeUIPhysicalReleaseRetiresRepeatWithoutDispatch(t *testing.T) {
 }
 
 func TestNativeUIOSKMovementUsesOnlySharedRepeater(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720)
 	defer a.Stop()
 	id := rawDeviceID(1)
 	now := time.Unix(100, 0)
 	a.mu.Lock()
-	a.delegatedV2Active, a.nativeKeyboardGeneration, a.searchOpen = true, 1, true
+	a.delegatedV2Active, a.nativeKeyboardGeneration, a.settingsOpen = true, 1, true
+	a.openKitNameOSKLocked()
 	if err := a.replaceNativeUIRawLocked(nativeRawBoundary{Publisher: [16]byte{1}, Devices: []nativeRawDevice{{ID: id}}}); err != nil {
 		a.mu.Unlock()
 		t.Fatal(err)
@@ -301,12 +303,12 @@ func TestNativeUIOSKMovementUsesOnlySharedRepeater(t *testing.T) {
 	a.mu.Unlock()
 	a.handleNativeKeyboardUIOnly(id, 106, "right", nativeHIDUsage(106), true, press, now)
 	a.mu.Lock()
-	afterPress := a.searchField.Snapshot().FocusID
+	afterPress := a.settingsOSKField.Snapshot().FocusID
 	repeat := a.issueNativeUIActionLocked(1, id, 106, true, true)
 	a.mu.Unlock()
 	a.handleNativeKeyboardUIOnly(id, 106, "right", nativeHIDUsage(106), true, repeat, now.Add(repeatDelay))
 	a.mu.Lock()
-	afterRawRepeat := a.searchField.Snapshot().FocusID
+	afterRawRepeat := a.settingsOSKField.Snapshot().FocusID
 	a.mu.Unlock()
 	if afterRawRepeat != afterPress {
 		t.Fatal("raw repeat moved OSK outside the shared arbiter")
@@ -317,9 +319,71 @@ func TestNativeUIOSKMovementUsesOnlySharedRepeater(t *testing.T) {
 		a.HandleCommand(cmd, now.Add(repeatDelay+time.Millisecond))
 	}
 	a.mu.Lock()
-	afterTick := a.searchField.Snapshot().FocusID
+	afterTick := a.settingsOSKField.Snapshot().FocusID
 	a.mu.Unlock()
 	if afterTick == afterPress {
 		t.Fatal("shared repeat did not move OSK")
+	}
+}
+
+// A room that takes typed text gets the delegated native keyboard's
+// characters, Backspace and Enter, not their shortcuts.
+func TestNativeUIRoomTextInputTakesKeys(t *testing.T) {
+	a := newTestApp(nil, 1280, 720)
+	defer a.Stop()
+	a.roomsIndex = rooms.NewIndex([]rooms.Pack{testRoomPack(t, "community.typing", `
+typed, done = "", false
+function load() room.text_input(true) room.modal(true) end
+function on_text(s) typed = typed .. s end
+function on_input(cmd)
+  if cmd == "backspace" then typed = string.sub(typed, 1, -2) return true end
+  if cmd == "text_done" then done = true return true end
+  return false
+end
+function draw() end
+`)})
+	id := rawDeviceID(1)
+	now := time.Unix(100, 0)
+	a.mu.Lock()
+	a.openRoomLocked("community.typing")
+	if a.room == nil {
+		a.mu.Unlock()
+		t.Fatalf("room did not open: %s", a.roomErr)
+	}
+	a.delegatedV2Active, a.nativeKeyboardGeneration = true, 1
+	if err := a.replaceNativeUIRawLocked(nativeRawBoundary{Publisher: [16]byte{1}, Devices: []nativeRawDevice{{ID: id}}}); err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	a.mu.Unlock()
+	key := func(code uint16, name string) {
+		a.mu.Lock()
+		if err := a.recordNativeUIRawLocked(id, code, true, true); err != nil {
+			a.mu.Unlock()
+			t.Fatal(err)
+		}
+		token := a.issueNativeUIActionLocked(1, id, code, true, false)
+		a.mu.Unlock()
+		a.handleNativeKeyboardUIOnly(id, code, name, nativeHIDUsage(code), true, token, now)
+		a.mu.Lock()
+		if err := a.recordNativeUIRawLocked(id, code, false, true); err != nil {
+			a.mu.Unlock()
+			t.Fatal(err)
+		}
+		up := a.issueNativeUIActionLocked(1, id, code, false, false)
+		a.mu.Unlock()
+		a.handleNativeKeyboardUIOnly(id, code, name, nativeHIDUsage(code), false, up, now)
+	}
+	key(35, "h") // H, the Home shortcut outside text entry
+	key(23, "i") // I, Details
+	key(14, "backspace")
+	key(28, "return")
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.room == nil || a.room.ID() != "community.typing" {
+		t.Fatal("a typed key acted as a shortcut and left the room")
+	}
+	if err := a.room.CheckGlobal(`typed == "h" and done`); err != nil {
+		t.Fatalf("room text: %v", err)
 	}
 }

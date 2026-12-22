@@ -187,8 +187,14 @@ type FirmwareConfig struct {
 	MegaCDBIOS      string
 	// NeoGeoBIOS is the user's own Neo Geo BIOS folder (sp-s2.sp1 or
 	// neo-epo.sp1, 000-lo.lo, sfix.sfx); empty offers no Neo Geo launch.
-	NeoGeoBIOS string
-	PsxBIOS    string
+	NeoGeoBIOS     string
+	PsxBIOS        string
+	DreamcastBIOS  string
+	DreamcastFlash string
+	// Mister is the user's own boot ROM files for MiSTer ports
+	// ([firmware.mister], keyed as misterBootROMs declares), each a clean
+	// absolute path. A port without one keeps its core's built-in firmware.
+	Mister map[string]string
 }
 
 // FolderWatchConfig is [library] folder_watch_seconds. Off stops the watch:
@@ -256,12 +262,15 @@ type fileConfig struct {
 }
 
 type fileFirmware struct {
-	BundledDir      string `toml:"bundled_dir"`
-	CatalogDir      string `toml:"catalog_dir"`
-	PceCDSystemCard string `toml:"pce_cd_system_card"`
-	MegaCDBIOS      string `toml:"mega_cd_bios"`
-	NeoGeoBIOS      string `toml:"neogeo_bios"`
-	PsxBIOS         string `toml:"psx_bios"`
+	BundledDir      string            `toml:"bundled_dir"`
+	CatalogDir      string            `toml:"catalog_dir"`
+	PceCDSystemCard string            `toml:"pce_cd_system_card"`
+	MegaCDBIOS      string            `toml:"mega_cd_bios"`
+	NeoGeoBIOS      string            `toml:"neogeo_bios"`
+	PsxBIOS         string            `toml:"psx_bios"`
+	DreamcastBIOS   string            `toml:"dreamcast_bios"`
+	DreamcastFlash  string            `toml:"dreamcast_flash"`
+	Mister          map[string]string `toml:"mister"`
 }
 
 // MidiConfig is the optional [midi] section for pc386 MPU-401 General MIDI.

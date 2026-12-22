@@ -11,7 +11,7 @@ import (
 )
 
 type coreFirmwareEntryService interface {
-	CreateCoreEntryWithFirmware(context.Context, string, string, string, string, bool) (catalog.CoreEntry, error)
+	CreateCoreEntryWithFirmware(context.Context, string, string, []catalog.SlotMedia, bool) (catalog.CoreEntry, error)
 }
 
 type bundledFirmwareService interface {

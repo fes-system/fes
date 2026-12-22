@@ -128,8 +128,12 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	if err != nil {
 		return catalog.CoreEntry{}, err
 	}
+	var entryMedia []catalog.SlotMedia
+	if entryMediaID != "" {
+		entryMedia = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: entryMediaID}}
+	}
 	if found {
-		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && entry.MediaRole == role && entry.MediaID == entryMediaID && !entry.FirmwareRequired
+		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && sameSlotMediaSelection(entry.Media, entryMedia) && !entry.FirmwareRequired
 		if matches && pkg.Descriptor.ROM != nil {
 			binding, err := s.CoreEntryROM(ctx, entry.GameID, pkg.Descriptor.ROM.ID)
 			if err != nil {
@@ -199,7 +203,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			kit.ROMMediaID = mediaID
 			kit.ROMSourceSize = pkg.Descriptor.ROM.SourceSize
 		}
-		entry, err = s.writeCoreEntry(ctx, "", candidateTitle, "", packageID, role, entryMediaID, false, kit)
+		entry, err = s.writeCoreEntry(ctx, "", candidateTitle, "", packageID, entryMedia, "", false, kit)
 		if err != nil {
 			reserved, retainedErr := retainedTitle(candidateTitle)
 			if retainedErr != nil {

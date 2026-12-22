@@ -31,7 +31,7 @@ type controllersSheet struct {
 	scale  float64
 }
 
-func newControllersSheet(grid Grid) controllersSheet {
+func newControllersSheet(grid Screen) controllersSheet {
 	w, h := grid.contentWidth(), grid.contentHeight()
 	scale := math.Min(float64(w)/controllersSheetW, float64(h)/controllersSheetH)
 	return controllersSheet{
@@ -177,8 +177,8 @@ func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture
 	if !page.Open {
 		return
 	}
-	s := newControllersSheet(snap.Grid)
-	fillRectI(dev, image.Rect(0, 0, snap.Grid.Width, snap.Grid.Height), loungeBackground)
+	s := newControllersSheet(snap.Screen)
+	fillRectI(dev, image.Rect(0, 0, snap.Screen.Width, snap.Screen.Height), loungeBackground)
 	drawControllersHeader(dev, snap, labels, used, s)
 	hint := ""
 	if page.Learn.Open {
@@ -195,6 +195,10 @@ func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture
 		drawControllerPicker(dev, snap, labels, used, s)
 		hint = fmt.Sprintf("%s  ·  %s choose  ·  %s button default  ·  %s cancel",
 			moveWord(snap.Affinity), selectWord(snap.Affinity), westWord(snap.Affinity), backWord(snap.Affinity))
+	} else if page.PortPicker.Open {
+		drawControllerPortPicker(dev, snap, labels, used, s)
+		hint = fmt.Sprintf("%s  ·  %s choose  ·  %s cancel",
+			moveWord(snap.Affinity), selectWord(snap.Affinity), backWord(snap.Affinity))
 	} else {
 		drawControllerLayout(dev, snap, labels, used, s)
 		hint = fmt.Sprintf("%s  ·  %s change  ·  %s button default", moveWord(snap.Affinity), selectWord(snap.Affinity), westWord(snap.Affinity))
@@ -320,18 +324,34 @@ func drawControllerLayout(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 	if page.SwapAB {
 		swap = "On"
 	}
-	drawControllerButton(dev, labels, used, s, 40, 556, 232, "Swap A / B", swap, page.Focus == controllersFocusSwap)
-	resetX := 286.0
-	if page.CanLearn {
-		drawControllerButton(dev, labels, used, s, 286, 556, 250, "Map step by step", "", page.Focus == controllersFocusLearn)
-		resetX = 550
-	}
-	drawControllerButton(dev, labels, used, s, resetX, 556, 200, "Reset this pad", "", page.Focus == controllersFocusReset)
 	settingsVal := "Guide"
 	if page.SettingsCombo {
 		settingsVal = "Select+Start"
 	}
-	drawControllerButton(dev, labels, used, s, resetX+214, 556, 280, "Settings", settingsVal, page.Focus == controllersFocusSettingsChord)
+	if page.CanAssignPort {
+		drawControllerButton(dev, labels, used, s, 40, 556, 212, "Swap A / B", swap, page.Focus == controllersFocusSwap)
+		resetX := 264.0
+		if page.CanLearn {
+			drawControllerButton(dev, labels, used, s, 264, 556, 232, "Map step by step", "", page.Focus == controllersFocusLearn)
+			resetX = 508
+		}
+		drawControllerButton(dev, labels, used, s, resetX, 556, 196, "Reset this pad", "", page.Focus == controllersFocusReset)
+		drawControllerButton(dev, labels, used, s, resetX+208, 556, 280, "Settings", settingsVal, page.Focus == controllersFocusSettingsChord)
+		portVal := "Menu"
+		if page.Player > 0 {
+			portVal = fmt.Sprintf("P%d", page.Player)
+		}
+		drawControllerButton(dev, labels, used, s, resetX+500, 556, 232, "Player port", portVal, page.Focus == controllersFocusPlayerPort)
+	} else {
+		drawControllerButton(dev, labels, used, s, 40, 556, 232, "Swap A / B", swap, page.Focus == controllersFocusSwap)
+		resetX := 286.0
+		if page.CanLearn {
+			drawControllerButton(dev, labels, used, s, 286, 556, 250, "Map step by step", "", page.Focus == controllersFocusLearn)
+			resetX = 550
+		}
+		drawControllerButton(dev, labels, used, s, resetX, 556, 200, "Reset this pad", "", page.Focus == controllersFocusReset)
+		drawControllerButton(dev, labels, used, s, resetX+214, 556, 280, "Settings", settingsVal, page.Focus == controllersFocusSettingsChord)
+	}
 }
 
 func drawControllerRow(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet, x, y float64, row ControllerRow, focused bool) {
@@ -454,6 +474,57 @@ func drawControllerPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTe
 			sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 14, false, note))/2, y+31, w, 14, false, loungeSecondary, note)
 		}
 		sheetText(dev, labels, used, s, x+(w-sheetTextWidth(s, 21, true, target.Label))/2, labelY, w, 21, true, loungeText, target.Label)
+	}
+}
+
+func drawControllerPortPicker(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}, s controllersSheet) {
+	page := snap.Controllers
+	sheetText(dev, labels, used, s, 40, 96, 440, 34, true, loungeText, "Player port")
+	now := "Now: Menus only."
+	if page.Player > 0 {
+		now = fmt.Sprintf("Now: Player %d.", page.Player)
+	}
+	sheetText(dev, labels, used, s, 40, 152, 440, 19, false, loungeSecondary, now)
+	about := "Choose Player 1 through Player 4 for this controller. Choosing a port another pad already holds swaps the two pads and updates their player LEDs."
+	for i, line := range gfx.WrapText(about, s.n(18), s.n(430), 8) {
+		sheetText(dev, labels, used, s, 40, 220+float64(i)*25, 440, 18, false, loungeSecondary, line)
+	}
+
+	sheetBox(dev, s, 510, 96, 730, 530, 2, loungeSurface, loungeDivider)
+	sheetText(dev, labels, used, s, 536, 118, 680, 17, false, loungeSecondary, "Controller ports")
+	for i, opt := range page.PortPicker.Options {
+		y := 154 + float64(i)*104
+		fill, frame, border := loungeSurface, loungeDivider, 1.0
+		if opt.Now {
+			fill = loungeRaised
+		}
+		if i == page.PortPicker.Index {
+			frame, border = loungeAccent, 3
+		}
+		sheetBox(dev, s, 536, y, 678, 88, border, fill, frame)
+		sheetText(dev, labels, used, s, 560, y+18, 220, 24, true, loungeText, fmt.Sprintf("Player %d", opt.Player))
+		holder := "Empty"
+		switch {
+		case opt.Now:
+			holder = "This controller"
+		case opt.Occupied:
+			holder = gfx.FitTextWeight(opt.Holder, s.n(18), s.n(420), gfx.WeightRegular)
+		}
+		sheetText(dev, labels, used, s, 560, y+50, 440, 18, false, loungeSecondary, holder)
+		badge := "Move here"
+		if opt.Now {
+			badge = "Now"
+		} else if opt.Occupied {
+			badge = "Swap"
+		}
+		badgeW := sheetTextWidth(s, 17, true, badge) + 20
+		badgeX := 536 + 678 - 24 - badgeW
+		chipFill := loungeRaised
+		if opt.Occupied && !opt.Now {
+			chipFill = controllersChanged
+		}
+		fillRectI(dev, s.rect(badgeX, y+29, badgeW, 30), chipFill)
+		sheetText(dev, labels, used, s, badgeX+10, y+34, badgeW, 17, true, loungeText, badge)
 	}
 }
 

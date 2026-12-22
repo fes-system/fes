@@ -49,7 +49,7 @@ func TestCurrentMediaLabel(t *testing.T) {
 func TestUncertainMediaInsertClearsDisplayedName(t *testing.T) {
 	prior := hostclient.SessionResult{ID: "session", Target: "dev", State: "active", CorePackage: &hostclient.SessionCorePackage{PackageID: "package", Generation: 9}, MediaName: "old.d64", MediaEjected: true}
 	app := &App{session: prior, tapePickerGen: 1, tapePickerOpen: true}
-	app.finishTapeArm(1, prior, hostclient.SessionResult{}, true, errors.New("reply lost"))
+	app.finishTapeArm(1, prior, 0, hostclient.SessionResult{}, true, errors.New("reply lost"))
 	if app.session.MediaName != "" || app.session.MediaEjected || app.tapePickerStatus != "reply lost" || !app.tapePickerOpen {
 		t.Fatalf("name=%q ejected=%v status=%q open=%v", app.session.MediaName, app.session.MediaEjected, app.tapePickerStatus, app.tapePickerOpen)
 	}
@@ -58,11 +58,11 @@ func TestUncertainMediaInsertClearsDisplayedName(t *testing.T) {
 func TestPreflightMediaInsertErrorKeepsDisplayedName(t *testing.T) {
 	prior := hostclient.SessionResult{ID: "session", Target: "dev", State: "active", CorePackage: &hostclient.SessionCorePackage{PackageID: "package", Generation: 9}, MediaName: "old.d64"}
 	app := &App{session: prior, tapePickerGen: 1, tapePickerOpen: true}
-	_, dispatched, err := importAndArmTape(context.Background(), &Client{}, prior, filepath.Join(t.TempDir(), "missing.d64"), nil)
+	_, dispatched, err := importAndArmUnit(context.Background(), &Client{}, prior, 0, filepath.Join(t.TempDir(), "missing.d64"), nil)
 	if err == nil || dispatched {
 		t.Fatalf("preflight result dispatched=%v error=%v", dispatched, err)
 	}
-	app.finishTapeArm(1, prior, hostclient.SessionResult{}, dispatched, err)
+	app.finishTapeArm(1, prior, 0, hostclient.SessionResult{}, dispatched, err)
 	if app.session.MediaName != "old.d64" || app.tapePickerStatus == "" || !app.tapePickerOpen {
 		t.Fatalf("name=%q status=%q open=%v", app.session.MediaName, app.tapePickerStatus, app.tapePickerOpen)
 	}
@@ -75,7 +75,7 @@ func TestNoChangeMediaInsertKeepsLegacyEjectedMarker(t *testing.T) {
 	}
 	app := &App{session: prior, tapePickerGen: 1, tapePickerOpen: true}
 	noChange := &protocol.APIError{Code: protocol.CodeBusy, Message: "rejected before mutation", NoChange: true}
-	app.finishTapeArm(1, prior, hostclient.SessionResult{}, true, noChange)
+	app.finishTapeArm(1, prior, 0, hostclient.SessionResult{}, true, noChange)
 	if !app.session.MediaEjected || app.session.MediaName != "" {
 		t.Fatalf("no-change rejection changed media state: name=%q ejected=%v", app.session.MediaName, app.session.MediaEjected)
 	}
@@ -107,7 +107,7 @@ func TestUncertainMediaEjectClearsLegacyEjectedMarker(t *testing.T) {
 		client: NewClient(server.URL, server.Client()), session: prior,
 		tapePickerGen: 1, tapePickerOpen: true,
 	}
-	app.doTapeEject(context.Background(), 1, prior)
+	app.doTapeEject(context.Background(), 1, prior, 0)
 	if attempts != 3 {
 		t.Fatalf("clear attempts = %d, want 3", attempts)
 	}

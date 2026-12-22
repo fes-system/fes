@@ -4,11 +4,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
+
+func testRoomBudget() rooms.Budget {
+	return rooms.Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}
+}
 
 var releaseFixtureDir string
 
@@ -36,8 +42,9 @@ func recordReleaseFixture(store *coreinfo.Store) {
 
 // newTestApp is NewApp with the release plan recorded, so the default view
 // lists the v1 and v2 cores.
-func newTestApp(client *Client, width, height, maxGames int) *App {
-	app := NewApp(client, width, height, maxGames)
+func newTestApp(client *Client, width, height int) *App {
+	app := NewApp(client, width, height)
+	app.roomBudget = testRoomBudget()
 	dir, err := os.MkdirTemp(releaseFixtureDir, "app-*")
 	if err != nil {
 		panic(err)
@@ -54,6 +61,7 @@ func configuredTestApp(opts Options) (*App, error) {
 	if err != nil || app == nil {
 		return app, err
 	}
+	app.roomBudget = testRoomBudget()
 	if app.coreInfo == nil {
 		dir, err := os.MkdirTemp(releaseFixtureDir, "app-*")
 		if err != nil {
@@ -66,7 +74,7 @@ func configuredTestApp(opts Options) (*App, error) {
 }
 
 func TestStrictReleaseScopeHidesCoresWithoutEntries(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := NewApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	if !app.coreReleased("fes.zx81") || !app.coreReleased("fes.sms") {
 		t.Fatal("an app with no catalog store (TamaGo) filtered its cores")

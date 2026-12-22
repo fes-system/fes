@@ -84,10 +84,10 @@ func LinuxImageDescriptor(releaseDir string) (corecatalog.OSImageDescriptor, err
 	return d, validateUnpublished(d)
 }
 
-// TamaGoImageDescriptor describes a DE25 TamaGo dual-boot FIT (the file
+// FesOSImageDescriptor describes a DE25 FesOS dual-boot FIT (the file
 // installed as FES/UPLOAD.BIN). The FIT carries no release record of its own,
 // so the caller names the version and the FES commit it was built from.
-func TamaGoImageDescriptor(fitPath, version, fesRevision string) (corecatalog.OSImageDescriptor, error) {
+func FesOSImageDescriptor(fitPath, version, fesRevision string) (corecatalog.OSImageDescriptor, error) {
 	data, err := readRegularBounded(fitPath, corecatalog.MaxDualBootFITSize)
 	if err != nil {
 		return corecatalog.OSImageDescriptor{}, err
@@ -102,9 +102,9 @@ func TamaGoImageDescriptor(fitPath, version, fesRevision string) (corecatalog.OS
 	d := corecatalog.OSImageDescriptor{
 		Format:        corecatalog.OSImageDescriptorFormat,
 		FormatVersion: fmt.Sprintf("%d.%d", corecatalog.OSImageDescriptorMajor, corecatalog.OSImageDescriptorMinor),
-		Platform:      corecatalog.OSImagePlatform(appliance.BoardDE25, corecatalog.OSTamaGo),
+		Platform:      corecatalog.OSImagePlatform(appliance.BoardDE25, corecatalog.OSFesOS),
 		Board:         appliance.BoardDE25,
-		OS:            corecatalog.OSTamaGo,
+		OS:            corecatalog.OSFesOS,
 		Version:       strings.TrimSpace(version),
 		FESRevision:   strings.TrimSpace(fesRevision),
 		Payload:       corecatalog.OSImagePayload{Kind: corecatalog.PayloadDualBootFIT, SHA256: sha, Size: size},
@@ -121,7 +121,7 @@ func validateUnpublished(d corecatalog.OSImageDescriptor) error {
 }
 
 // checkDualBootFIT applies the kit's own upload check
-// (platform/embedded/tamago/storagepolicy.ValidateDualBootFIT, in a module
+// (platform/embedded/fesos/storagepolicy.ValidateDualBootFIT, in a module
 // this one cannot import) so the catalog never lists a FIT the kit refuses.
 func checkDualBootFIT(data []byte) error {
 	bad := func(format string, args ...any) error {

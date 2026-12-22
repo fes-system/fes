@@ -138,7 +138,7 @@ func TestCoreMediaBytesPersistenceAndIntegrity(t *testing.T) {
 			if _, _, err := s.ImportCoreMedia(ctx, want); !errors.Is(err, ErrInvalidCoreMedia) {
 				t.Fatalf("import silently repaired corruption: %v", err)
 			}
-			if _, err := s.CreateCoreMediaEntry(ctx, "corrupt", "fes.test", strings.Repeat("a", 64), "blob", media.MediaID); !errors.Is(err, ErrInvalidCoreMedia) {
+			if _, err := s.CreateCoreMediaEntry(ctx, "corrupt", "fes.test", strings.Repeat("a", 64), []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}}); !errors.Is(err, ErrInvalidCoreMedia) {
 				t.Fatalf("bind corruption: %v", err)
 			}
 		})
@@ -174,23 +174,23 @@ func TestCoreMediaEntrySelectionAndAtomicity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateCoreMediaEntry(ctx, "Tape", "fes.zx81", pkg, "blob", media.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Tape", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, pair := range [][2]string{{"blob", ""}, {"", media.MediaID}, {"rom", media.MediaID}, {"blob", "bad"}} {
-		if _, err := s.CreateCoreMediaEntry(ctx, "invalid", "fes.zx81", pkg, pair[0], pair[1]); !errors.Is(err, ErrInvalidCoreMedia) {
+		if _, err := s.CreateCoreMediaEntry(ctx, "invalid", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: pair[0], MediaID: pair[1]}}); !errors.Is(err, ErrInvalidCoreMedia) {
 			t.Fatalf("invalid creation %v: %v", pair, err)
 		}
-		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, media.MediaID, pair[0], pair[1]); !errors.Is(err, ErrInvalidCoreMedia) {
+		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, media.MediaID, pair[0], pair[1]); !errors.Is(err, ErrInvalidCoreMedia) {
 			t.Fatalf("invalid selection %v: %v", pair, err)
 		}
 	}
 	missing := strings.Repeat("c", 64)
-	if _, err := s.CreateCoreMediaEntry(ctx, "missing", "fes.zx81", pkg, "blob", missing); !errors.Is(err, ErrCoreMediaNotFound) {
+	if _, err := s.CreateCoreMediaEntry(ctx, "missing", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: "blob", MediaID: missing}}); !errors.Is(err, ErrCoreMediaNotFound) {
 		t.Fatalf("missing creation: %v", err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, media.MediaID, "blob", missing); !errors.Is(err, ErrCoreMediaNotFound) {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, media.MediaID, "blob", missing); !errors.Is(err, ErrCoreMediaNotFound) {
 		t.Fatalf("missing selection: %v", err)
 	}
 	if entries, err := s.CoreEntries(ctx); err != nil || !reflect.DeepEqual(entries, []CoreEntry{entry}) {
@@ -207,22 +207,22 @@ func TestCoreMediaEntrySelectionAndAtomicity(t *testing.T) {
 		t.Fatalf("package selection lost media: %+v, %v", selected, err)
 	}
 	for _, stale := range [][2]string{{pkg, media.MediaID}, {next, ""}} {
-		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, stale[0], stale[1], "", ""); !errors.Is(err, ErrCoreEntryConflict) {
+		if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, stale[0], 0, stale[1], "", ""); !errors.Is(err, ErrCoreEntryConflict) {
 			t.Fatalf("stale selection: %v", err)
 		}
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, "missing", next, "", "", ""); !errors.Is(err, ErrCoreEntryNotFound) {
+	if _, err := s.SelectCoreEntryMedia(ctx, "missing", next, 0, "", "", ""); !errors.Is(err, ErrCoreEntryNotFound) {
 		t.Fatalf("missing entry: %v", err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, "bad", "", ""); !errors.Is(err, ErrInvalidCoreMedia) {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, 0, "bad", "", ""); !errors.Is(err, ErrInvalidCoreMedia) {
 		t.Fatalf("invalid expectation: %v", err)
 	}
-	cleared, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, media.MediaID, "", "")
-	expected.MediaID, expected.MediaRole = "", ""
+	cleared, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, 0, media.MediaID, "", "")
+	expected.Media = nil
 	if err != nil || !reflect.DeepEqual(cleared, expected) {
 		t.Fatalf("clear = %+v, %v", cleared, err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, media.MediaID, "", ""); !errors.Is(err, ErrCoreEntryConflict) {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, 0, media.MediaID, "", ""); !errors.Is(err, ErrCoreEntryConflict) {
 		t.Fatalf("replay: %v", err)
 	}
 	if err := s.Close(); err != nil {
@@ -236,8 +236,8 @@ func TestCoreMediaEntrySelectionAndAtomicity(t *testing.T) {
 	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil || !reflect.DeepEqual(got, expected) {
 		t.Fatalf("reopen clear = %+v, %v", got, err)
 	}
-	attached, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, "", "blob", media.MediaID)
-	expected.MediaID, expected.MediaRole = media.MediaID, "blob"
+	attached, err := s.SelectCoreEntryMedia(ctx, entry.GameID, next, 0, "", "blob", media.MediaID)
+	expected.Media = []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}}
 	if err != nil || !reflect.DeepEqual(attached, expected) {
 		t.Fatalf("attach = %+v, %v", attached, err)
 	}
@@ -301,7 +301,7 @@ func TestSchemaSevenMigratesLegacyEntriesOnce(t *testing.T) {
 	}
 	defer s.Close()
 	seed := "ef9443c2787cd02b6d78d233d015b0bbf3fb21d53d1a5890497cdbb7897f053c"
-	entries[0].MediaID, entries[0].MediaRole = seed, "blob"
+	entries[0].Media = []SlotMedia{{Unit: 0, Role: "blob", MediaID: seed}}
 	for _, e := range entries {
 		if got, err := s.CoreEntry(ctx, e.GameID); err != nil || !reflect.DeepEqual(got, e) {
 			t.Fatalf("migrated = %+v, %v", got, err)
@@ -314,7 +314,7 @@ func TestSchemaSevenMigratesLegacyEntriesOnce(t *testing.T) {
 			t.Fatalf("legacy duplicate: %v", err)
 		}
 		fresh, err := s.CreateCoreEntry(ctx, "Another "+e.Title, e.CoreID, pkg)
-		if err != nil || fresh.GameID == e.GameID || fresh.MediaID != "" || fresh.MediaRole != "" {
+		if err != nil || fresh.GameID == e.GameID || fresh.HasMedia() {
 			t.Fatalf("new title = %+v, %v", fresh, err)
 		}
 		if game, err := s.Game(ctx, fresh.GameID); err != nil || game.RelativePath != fresh.GameID {
@@ -329,7 +329,7 @@ func TestSchemaSevenMigratesLegacyEntriesOnce(t *testing.T) {
 	if _, added, err := s.ImportCoreMedia(ctx, decoded); err != nil || added {
 		t.Fatalf("seed is not ordinary media: %v, %v", added, err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entries[0].GameID, pkg, seed, "", ""); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entries[0].GameID, pkg, 0, seed, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SelectCoreEntry(ctx, entries[0].GameID, "fes.coleco", pkg, strings.Repeat("b", 64)); err != nil {
@@ -343,7 +343,7 @@ func TestSchemaSevenMigratesLegacyEntriesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got, err := s.CoreEntry(ctx, entries[0].GameID); err != nil || got.MediaID != "" || got.MediaRole != "" {
+	if got, err := s.CoreEntry(ctx, entries[0].GameID); err != nil || got.HasMedia() {
 		t.Fatalf("seed rebound on reopen: %+v, %v", got, err)
 	}
 	for _, e := range entries {
@@ -398,7 +398,7 @@ func TestCoreMediaCASAcrossStores(t *testing.T) {
 		go func(i int, store *Store) {
 			defer wg.Done()
 			<-start
-			_, err := store.SelectCoreEntryMedia(ctx, e.GameID, pkg, "", "blob", []string{a.MediaID, b.MediaID}[i])
+			_, err := store.SelectCoreEntryMedia(ctx, e.GameID, pkg, 0, "", "blob", []string{a.MediaID, b.MediaID}[i])
 			results <- err
 		}(i, store)
 	}
@@ -428,18 +428,18 @@ func TestCoreMediaEntryPersistenceAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateCoreMediaEntry(ctx, "Persistent", "fes.zx81", pkg, "blob", media.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Persistent", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	empty, err := s.CreateCoreEntry(ctx, "Fresh Coleco", "fes.coleco", pkg)
-	if err != nil || empty.MediaID != "" || empty.MediaRole != "" {
+	if err != nil || empty.HasMedia() {
 		t.Fatalf("implicit media: %+v, %v", empty, err)
 	}
 	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER reject_entry BEFORE INSERT ON core_entries BEGIN SELECT RAISE(ABORT, 'injected failure'); END;`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateCoreMediaEntry(ctx, "Rollback", "fes.zx81", pkg, "blob", media.MediaID); err == nil {
+	if _, err := s.CreateCoreMediaEntry(ctx, "Rollback", "fes.zx81", pkg, []SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}}); err == nil {
 		t.Fatal("expected injected failure")
 	}
 	var count int
@@ -457,12 +457,44 @@ func TestCoreMediaEntryPersistenceAndRollback(t *testing.T) {
 	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil || !reflect.DeepEqual(got, entry) {
 		t.Fatalf("reopened media entry: %+v, %v", got, err)
 	}
-	got, data, err := s.CoreMedia(ctx, entry.MediaID)
+	slot, _ := entry.PrimaryMedia()
+	got, data, err := s.CoreMedia(ctx, slot.MediaID)
 	if err != nil || got != media || string(data) != "persist this tape" {
 		t.Fatalf("reopened media: %+v, %q, %v", got, data, err)
 	}
 	if got, err := s.CoreEntry(ctx, empty.GameID); err != nil || !reflect.DeepEqual(got, empty) {
 		t.Fatalf("reopened empty entry: %+v, %v", got, err)
+	}
+}
+
+// A file sent to the core as it is keeps any plain name with an extension: a
+// MiSTer core takes its type from it.
+func TestACoreFileKeepsTheNameThatTellsItsType(t *testing.T) {
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	pkg := strings.Repeat("a", 64)
+	disk, _, err := s.ImportCoreMedia(ctx, []byte("disk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.CreateCoreMediaEntry(ctx, "Disk", "mister.nes", pkg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, "", "blob", disk.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "Zelda", "a/Zelda.fds", `a\Zelda.fds`, "Zelda.f-s", "Zelda\n.fds"} {
+		if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, disk.MediaID, name); !errors.Is(err, ErrInvalidCoreMedia) {
+			t.Fatalf("name %q: %v", name, err)
+		}
+	}
+	named, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, disk.MediaID, "Zelda (Japan).FDS")
+	if slot, _ := named.Slot(0); err != nil || slot.Name != "Zelda (Japan).FDS" {
+		t.Fatalf("named = %+v, %v", named, err)
+	}
+	if err := ValidateSlotMedia(SlotMedia{Role: "disk", MediaID: disk.MediaID, Name: "Zelda.fds"}); !errors.Is(err, ErrInvalidCoreMedia) {
+		t.Fatalf("a disk drive took the name: %v", err)
 	}
 }
 
@@ -478,50 +510,58 @@ func TestCoreEntryMediaNameFollowsItsSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := s.CreateCoreMediaEntry(ctx, "Tape", "fes.zx81", pkg, "", "")
+	entry, err := s.CreateCoreMediaEntry(ctx, "Tape", "fes.zx81", pkg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
 		t.Fatalf("name without a selection: %v", err)
 	}
-	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, "", "cassette", tape.MediaID); err != nil {
+	if _, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, "", "cassette", tape.MediaID); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"", "maze.txt", "dir/maze.p", `dir\maze.p`, "../maze.p", "ma\x00ze.p", "ma\nze.p", strings.Repeat("m", 254) + ".p", "\xffmaze.p"} {
-		if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, tape.MediaID, name); !errors.Is(err, ErrInvalidCoreMedia) {
+		if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, tape.MediaID, name); !errors.Is(err, ErrInvalidCoreMedia) {
 			t.Fatalf("name %q: %v", name, err)
 		}
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, other.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, other.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
 		t.Fatalf("stale media: %v", err)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, strings.Repeat("b", 64), tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, strings.Repeat("b", 64), 0, tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryConflict) {
 		t.Fatalf("stale package: %v", err)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, "missing", pkg, tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryNotFound) {
+	if _, err := s.SetCoreEntryMediaName(ctx, "missing", pkg, 0, tape.MediaID, "MAZE.P"); !errors.Is(err, ErrCoreEntryNotFound) {
 		t.Fatalf("missing entry: %v", err)
 	}
-	named, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, tape.MediaID, "MAZE.P")
-	if err != nil || named.MediaName != "MAZE.P" || named.MediaID != tape.MediaID {
+	named, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, tape.MediaID, "MAZE.P")
+	if slot, _ := named.Slot(0); err != nil || slot.Name != "MAZE.P" || slot.MediaID != tape.MediaID {
 		t.Fatalf("named = %+v, %v", named, err)
 	}
-	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil || got.MediaName != "MAZE.P" {
-		t.Fatalf("stored = %+v, %v", got, err)
+	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil {
+		t.Fatal(err)
+	} else if slot, _ := got.Slot(0); slot.Name != "MAZE.P" {
+		t.Fatalf("stored = %+v", got)
 	}
-	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, tape.MediaID, "cassette", tape.MediaID); err != nil || got.MediaName != "MAZE.P" {
-		t.Fatalf("same selection dropped the name: %+v, %v", got, err)
+	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, tape.MediaID, "cassette", tape.MediaID); err != nil {
+		t.Fatal(err)
+	} else if slot, _ := got.Slot(0); slot.Name != "MAZE.P" {
+		t.Fatalf("same selection dropped the name: %+v", got)
 	}
-	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, tape.MediaID, "cassette", other.MediaID); err != nil || got.MediaName != "" {
-		t.Fatalf("other media kept the name: %+v, %v", got, err)
+	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, tape.MediaID, "cassette", other.MediaID); err != nil {
+		t.Fatal(err)
+	} else if slot, _ := got.Slot(0); slot.Name != "" {
+		t.Fatalf("other media kept the name: %+v", got)
 	}
-	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil || got.MediaName != "" {
-		t.Fatalf("stored after reselect = %+v, %v", got, err)
+	if got, err := s.CoreEntry(ctx, entry.GameID); err != nil {
+		t.Fatal(err)
+	} else if slot, _ := got.Slot(0); slot.Name != "" {
+		t.Fatalf("stored after reselect = %+v", got)
 	}
-	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, other.MediaID, "dragons-add.o"); err != nil {
+	if _, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, other.MediaID, "dragons-add.o"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, other.MediaID, "", ""); err != nil || got.MediaName != "" {
+	if got, err := s.SelectCoreEntryMedia(ctx, entry.GameID, pkg, 0, other.MediaID, "", ""); err != nil || got.HasMedia() {
 		t.Fatalf("clear kept the name: %+v, %v", got, err)
 	}
 }
@@ -538,7 +578,7 @@ func TestCoreEntryMediaNameReturnsFollowUpReadErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, strings.Repeat("c", 64), "MAZE.P")
+	_, err = s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, strings.Repeat("c", 64), "MAZE.P")
 	if err == nil || errors.Is(err, ErrCoreEntryConflict) || !strings.Contains(err.Error(), "no such table: games") {
 		t.Fatalf("SetCoreEntryMediaName() error = %v, want wrapped follow-up read error", err)
 	}

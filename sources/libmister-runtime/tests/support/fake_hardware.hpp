@@ -73,6 +73,14 @@ public:
   if (capture_menu_frame) return capture_menu_frame(result);
   return {mister::ErrorCode::unsupported_target, "idle MENU frame capture unavailable", "capture"};
  }
+ std::function<mister::Hardware::AudioCaptureFifoRead(std::int16_t*, std::size_t, std::size_t*, bool)> read_audio_capture_fifo;
+ mister::Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
+  std::size_t* frames_read, bool clear_first = false) override {
+  if (read_audio_capture_fifo)
+   return read_audio_capture_fifo(stereo_out, max_frames, frames_read, clear_first);
+  if (frames_read) *frames_read = 0;
+  return mister::Hardware::AudioCaptureFifoRead::unavailable;
+ }
  mister::Error ShareMenuWindow(int* fd) override {
   ++menu_share_calls;if(!menu_status.available)return {mister::ErrorCode::busy,"menu presentation unavailable","menu"};
   if(menu_window<0) {
@@ -109,6 +117,11 @@ public:
  unsigned menu_present_calls=0;
  mister::Error menu_present_result;
  std::function<void()> on_menu_present;
+ std::vector<std::uint32_t> display_refreshes;
+ mister::Error display_refresh_result;
+ mister::Error SetDisplayRefresh(std::uint32_t hz) override {
+  display_refreshes.push_back(hz);return display_refresh_result;
+ }
  // A failure models a plane whose drain is not proved: launcher focus stays.
  mister::Error SetSessionDisplay(bool visible,bool launcher_focus) override {
   ++session_display_calls;if(on_session_display)on_session_display();
@@ -590,6 +603,26 @@ public:
 	std::string hdmi_pr_shell_last_firmware_path;
 	bool hdmi_pr_shell_last_window = false;
 	std::uint64_t hdmi_pr_shell_last_generation = 0;
+	std::vector<mister::CoreOption> core_options;
+	std::vector<std::pair<unsigned, unsigned>> core_option_changes;
+	mister::Error core_options_result;
+	std::function<void()> on_core_options;
+	mister::Error CoreOptions(std::vector<mister::CoreOption>* options) override
+	{
+		if (on_core_options) on_core_options();
+		if (core_options_result.ok()) *options = core_options;
+		return core_options_result;
+	}
+	mister::Error SetCoreOption(unsigned id, unsigned value) override
+	{
+		core_option_changes.push_back({id, value});
+		for (auto& option : core_options)
+			if (option.id == id && value < option.values.size()) {
+				option.value = value;
+				return {};
+			}
+		return {mister::ErrorCode::invalid_request, "no such setting", "input"};
+	}
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;

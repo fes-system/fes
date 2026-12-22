@@ -79,7 +79,7 @@ func detailReadiness(d rooms.Destination) readinessCopy {
 		return c
 	case rooms.KindFamily:
 		return readinessCopy{State: c.State, Headline: strings.TrimSpace(d.Status), Explain: strings.TrimSpace(d.Action)}
-	case rooms.KindRoom, rooms.KindLibrary, rooms.KindAction, rooms.KindUnresolved:
+	case rooms.KindRoom, rooms.KindAction, rooms.KindUnresolved:
 		if d.Availability != rooms.AvailChecking {
 			return readinessCopy{}
 		}
@@ -154,54 +154,6 @@ func drawDetailReadiness(dev gfx.Device, labels map[string]gpuTexture, used map[
 		height += loungeLine(dev, labels, used, x, y+height, w, 20, false, secondary, c.Explain) + 4
 	}
 	return height
-}
-
-// libraryCellTag is the cover-cell plate. It uses classifyLibraryGame, the
-// same classification as the header, list rows and Details. A catalog
-// reason such as Needs BIOS stays that short name. A playable title the
-// classifier refuses because the kit status is unknown, or another session
-// holds the lease, uses the Details headline.
-func libraryCellTag(game hostclient.Game, k kitPlayState) string {
-	d := classifyLibraryGame(game, k)
-	if tag := libraryGameBlockTag(game); tag != "" {
-		return tag
-	}
-	switch d.Availability {
-	case rooms.AvailUnavailable, rooms.AvailMissing:
-		return strings.TrimSpace(detailReadiness(d).Headline)
-	default:
-		return ""
-	}
-}
-
-// cellBlockTag labels a library cell whose title cannot play: text on a
-// solid plate with a leading bar, so it does not rely on colour.
-func drawCellBlockTag(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, x, y, maxW int, game hostclient.Game, k kitPlayState) {
-	tag := libraryCellTag(game, k)
-	if tag == "" {
-		return
-	}
-	px := 14
-	w := min(maxW, gfx.MeasureTextWeight(tag, px, gfx.WeightBold)+22)
-	h := gfx.TextHeightWeight(px, gfx.WeightBold) + 8
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y - h), W: float32(w), H: float32(h)}, detailPill.unavailable)
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y - h), W: 5, H: float32(h)}, detailPill.bar)
-	loungeLine(dev, labels, used, x+11, y-h+4, w-14, px, true, detailPill.text, tag)
-}
-
-// placeholderSystem is the missing-art label: the platform as the catalog
-// names it, else its id.
-func placeholderSystem(snap Snapshot, game hostclient.Game) string {
-	id := strings.TrimSpace(game.System)
-	for _, p := range snap.Platforms {
-		if p.ID == id && strings.TrimSpace(p.Label) != "" {
-			return strings.TrimSpace(p.Label)
-		}
-	}
-	if s := strings.ToUpper(id); s != "" {
-		return s
-	}
-	return strings.TrimSpace(game.Title)
 }
 
 // kitPlayState is what the launcher knows about the kit for a Library

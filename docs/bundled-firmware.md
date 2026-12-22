@@ -183,6 +183,16 @@ dir = "staged-firmware/emutos-192us"
 
 On a kit, Tenfoot's catalog manager installs a core's firmware entries with the core, and catches up for cores already installed, through the kit host (`PUT /api/v1/library/firmware/catalog/{id}`, body the archive). The host unpacks it under `[firmware] catalog_dir` (`/run/fogcast/fesdata3/firmware` on kits, on FESDATA3 so it outlives a restart), checks it beside any older copy before replacing it, and imports it. A catalog object wins over a bundled one for the same core and ROM; `GET /api/v1/library/firmware/bundled` marks it `"catalog": true`.
 
+### FES XT BIOS
+
+The DE10 XT package contains the locked, original 8 KiB FES XT BIOS.
+DE25 uses the same ROM through its firmware-upload interface, as the
+73,728-byte FES XT BIOS object (system ROM window, CGA and MDA fonts).
+The staged object is GPL-3.0-only with public-domain fonts. Its manifest
+links each corresponding source file at the exact source commit, and
+includes the complete GPL licence text. The DE25 host selects this object
+by default for new PC/XT entries without a saved ROM choice.
+
 ## Host behaviour
 
 At start the host imports every valid object into the core-media store; the
@@ -214,8 +224,16 @@ shows a family, including after **Next system**; the Sinclair setup room,
 which the Systems shelf opens for the ZX81 family, asks on opening. Tenfoot shows it
 once per family: **A** (*Continue to …*) records the family in `tenfoot.json`
 under `firmware_info_seen`; **B** closes the card and leaves the workbench
-without recording it, so it shows again next time. The workbench's
-**Firmware** button in either room reopens it at any time.
+without recording it, so it shows again next time. **Y Menu › Firmware** on
+the system view, and the workbench's **Firmware** button, reopen it at any
+time.
+
+The card is a retro window like the system view's Y menu: a bevelled panel
+with the kicker on a header strip, the pixel face for its title and buttons,
+the terminal face for its copy, and the licence notice in an inset well. The
+primary action sits on the selection bar with the focus frame. Other themes
+draw the same layout in their own colours and faces. Captures:
+`TestFirmwareCardRender` with `FES_ROOM_SCREENSHOT_DIR` set.
 
 The card says which models' firmware is built in, with the licence name and
 notice, or which file each other model needs and that it is chosen in

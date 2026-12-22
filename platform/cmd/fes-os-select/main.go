@@ -95,7 +95,7 @@ type AckResult struct {
 
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mountsPath string, rebootFn func() error) error {
 	if len(args) == 0 {
-		return errors.New("usage: fes-os-select <status|select|ack|rollback> [options]")
+		return errors.New("usage: fes-os-select <status|select|ack|rollback|fsck> [options]")
 	}
 	cmd := args[0]
 	rest := args[1:]
@@ -129,16 +129,16 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		if nextStr == "" {
 			nextStr = "(none)"
 		}
-		fmt.Fprintf(stdout, "boot_dir: %s\ndefault: %s\nnext: %s\nconfig_source: %s\nselector_present: %t\nlinux_available: %t\ntamago_available: %t\n",
-			st.BootDir, st.Default, nextStr, st.ConfigSource, st.SelectorPresent, st.LinuxAvailable, st.TamagoAvailable)
+		fmt.Fprintf(stdout, "boot_dir: %s\ndefault: %s\nnext: %s\nconfig_source: %s\nselector_present: %t\nlinux_available: %t\nfesos_available: %t\n",
+			st.BootDir, st.Default, nextStr, st.ConfigSource, st.SelectorPresent, st.LinuxAvailable, st.FesOSAvailable)
 		if st.ConfigError != "" {
 			fmt.Fprintf(stdout, "config_error: %s\n", st.ConfigError)
 		}
 		if st.LinuxError != "" {
 			fmt.Fprintf(stdout, "linux_error: %s\n", st.LinuxError)
 		}
-		if st.TamagoError != "" {
-			fmt.Fprintf(stdout, "tamago_error: %s\n", st.TamagoError)
+		if st.FesOSError != "" {
+			fmt.Fprintf(stdout, "fesos_error: %s\n", st.FesOSError)
 		}
 		if st.BackupAvailable {
 			fmt.Fprintf(stdout, "backup_available: true\n")
@@ -258,12 +258,168 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 			enc.SetIndent("", "  ")
 			return enc.Encode(st)
 		}
-		fmt.Fprintf(stdout, "rolled_back: true\nboot_dir: %s\ntamago_available: %t\nbackup_available: %t\n",
-			st.BootDir, st.TamagoAvailable, st.BackupAvailable)
+		fmt.Fprintf(stdout, "rolled_back: true\nboot_dir: %s\nfesos_available: %t\nbackup_available: %t\n",
+			st.BootDir, st.FesOSAvailable, st.BackupAvailable)
 		return nil
 
+	case "fsck":
+		return runFSCheck(rest, stdout, stderr, getenv, mountsPath, rebootFn)
+
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected status, select, ack, or rollback)", cmd)
+		return fmt.Errorf("unknown subcommand %q (expected status, select, ack, rollback, or fsck)", cmd)
+	}
+}
+
+func runFSCheck(args []string, stdout, stderr io.Writer, getenv func(string) string, mountsPath string, rebootFn func() error) error {
+	sub := "schedule"
+	rest := args
+	if len(args) > 0 {
+		switch args[0] {
+		case "status", "cancel", "log":
+			sub = args[0]
+			rest = args[1:]
+		}
+	}
+	switch sub {
+	case "status":
+		fs := flag.NewFlagSet("fsck status", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		jsonOut := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		st, err := dualboot.ReadFSCheckStatus(bootDir)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(st)
+		}
+		switch {
+		case st.Pending && st.PendingError != "":
+			fmt.Fprintf(stdout, "pending: invalid (%s)\n", st.PendingError)
+		case st.Pending:
+			fmt.Fprintf(stdout, "pending: yes (target=%s return=%s)\n", st.PendingTarget, st.PendingReturn)
+		default:
+			fmt.Fprintln(stdout, "pending: none")
+		}
+		if !st.HasLastLog {
+			fmt.Fprintln(stdout, "last_log: none")
+			return nil
+		}
+		fmt.Fprintln(stdout, "last_log: /FES/FSCK.LOG")
+		for _, line := range strings.Split(strings.TrimSpace(st.LastLog), "\n") {
+			if line != "" {
+				fmt.Fprintf(stdout, "  %s\n", line)
+			}
+		}
+		return nil
+
+	case "cancel":
+		fs := flag.NewFlagSet("fsck cancel", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		jsonOut := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		cleared, err := dualboot.ClearFSCheckRequestFile(bootDir)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(map[string]any{"boot_dir": bootDir, "cancelled": cleared})
+		}
+		if cleared {
+			fmt.Fprintln(stdout, "cancelled pending offline repair (FES/FSCK.REQ removed)")
+		} else {
+			fmt.Fprintln(stdout, "no pending offline repair request")
+		}
+		return nil
+
+	case "log":
+		fs := flag.NewFlagSet("fsck log", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		text, present, err := dualboot.ReadFSCheckLogFile(bootDir)
+		if err != nil {
+			return err
+		}
+		if !present {
+			fmt.Fprintln(stdout, "no offline repair log found at FES/FSCK.LOG")
+			return nil
+		}
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
+		}
+		_, err = io.WriteString(stdout, text)
+		return err
+
+	default:
+		fs := flag.NewFlagSet("fsck", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		target := fs.String("target", dualboot.FSCheckTargetFAT, "offline repair scope (fat or all)")
+		returnOS := fs.String("return", dualboot.OSLinux, "OS to boot after repair (linux or fesos)")
+		reboot := fs.Bool("reboot", false, "reboot immediately after scheduling repair")
+		jsonOut := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		res, err := dualboot.ScheduleFSCheck(bootDir, *target, *returnOS)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(res); err != nil {
+				return err
+			}
+		} else {
+			fmt.Fprintf(stdout, "scheduled: offline fsck (target=%s return=%s)\ndefault: %s\nnext: %s\n",
+				res.Target, res.Return, res.Default, res.Next)
+		}
+		if *reboot {
+			return rebootFn()
+		}
+		return nil
 	}
 }
 

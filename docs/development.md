@@ -448,7 +448,8 @@ for ordinary diagnostics; coordinate disruptive deployment, service replacement
 or reboot separately.
 
 Route DE25 package, runtime, board, image and FesOS changes to any DE25 kit
-using the [DE25 kit HIL guide](de25-kit-hil.md). Video jobs default to CBL.
+using the [DE25 kit HIL guide](de25-kit-hil.md) and
+[kit provisioning](ops/kit-provisioning.md). Physical HDMI jobs default to J8G.
 Route DE10 paths to any DE10 kit. DE25 remains Quartus Pro 26.3 only, running on either
 Powerboat or `fes-build-3090` under the shared
 [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).
@@ -608,7 +609,8 @@ Use the same committed-source commands with explicit matching DE25 inputs:
 ```sh
 export QUARTUS_ROOTDIR=/absolute/path/to/quartus-pro-26.3
 export FES_DE25_VENDOR_ARCHIVE=/absolute/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
-# When the installation needs an explicit local Quartus license:
+# Optional override. DE25 producers otherwise discover the host license at
+# ~/.altera.quartus/quartus2_lic.dat, or a local file named by LM_LICENSE_FILE.
 export FES_DE25_QUARTUS_LICENSE_FILE=/absolute/private/quartus-license.dat
 make dev BOARD=de25-nano DE25_IMAGE=/absolute/verified-managed-base \
   IMAGE_KERNEL=/absolute/owner-kernel IMAGE_SDK=/absolute/owner-sdk.tar.gz
@@ -623,12 +625,16 @@ the command there. MENU admission requires its timing, independent rebuild and
 target-profile checks; the source command consumes that admitted package.
 
 The optional license path must be absolute. The parent supplies that same file
-to the producer's canonical execution capture and actual build. The producer
-copies it into its private build home and binds its digest to the functional
-cache key; its contents are never copied into a package or receipt. Changing
-the selected license bytes invalidates that key. Ambient license servers do
-not replace this explicit local-file selection. A qualified package is reused
-only when its complete functional inputs, including execution identity, match.
+to the producer's canonical execution capture and actual build. When it is
+unset, the producer discovers a local file named by `LM_LICENSE_FILE` or the
+host default `~/.altera.quartus/quartus2_lic.dat` before the private build
+`HOME` is applied. The producer copies the selected file into its private
+build home and binds its digest to the functional cache key; its contents are
+never copied into a package or receipt. Changing the selected license bytes
+invalidates that key. Ambient license servers do not replace this local-file
+selection. A host with no local license file keeps Quartus online lookup. A
+qualified package is reused only when its complete functional inputs,
+including execution identity, match.
 
 The shared Go/C++ builders compile the selected component commits, including
 the AArch64 data helper and software supervisor required by the image packer.

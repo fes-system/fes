@@ -14,7 +14,7 @@ func TestLaunchOverlayCopyUsesRealPhasesWithoutPercent(t *testing.T) {
 	t.Parallel()
 	grid := testDrawGrid()
 	base := Snapshot{
-		Grid:   grid,
+		Screen: grid,
 		Room:   RoomSnapshot{Open: true, Destination: rooms.Destination{Label: "Donkey Kong"}},
 		Launch: LaunchSnapshot{GameID: "coleco-dk", Phase: "launching", Message: "launching Donkey Kong"},
 	}
@@ -65,7 +65,7 @@ func TestDrawLaunchOverlayCoversRoomWithoutPercent(t *testing.T) {
 	rec := gfx.NewRecorder()
 	grid := testDrawGrid()
 	snap := Snapshot{
-		Grid: grid,
+		Screen: grid,
 		Room: RoomSnapshot{
 			Open:    true,
 			OffsetX: grid.contentLeft(), OffsetY: grid.contentTop(),
@@ -89,10 +89,7 @@ func TestDrawLaunchOverlayCoversRoomWithoutPercent(t *testing.T) {
 
 func openOverworldRoom(t *testing.T, app *App) Snapshot {
 	t.Helper()
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	app.HandleCommand(CmdDown, now)
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "overworld")
 	return waitFor(t, app, "ready dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
 	})
@@ -104,7 +101,7 @@ func TestRoomConfirmShowsLaunchOverlayAndDropsDuplicatePost(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label
@@ -180,7 +177,7 @@ func TestRoomLaunchFailureKeepsFocusAndOffersRetry(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label
@@ -254,7 +251,7 @@ func TestLaunchOverlayPointerRetryAndBackdropDismiss(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label

@@ -37,7 +37,14 @@ module fes_dreamcast_wram_clear_tb;
     wire [1:0] framebuffer_read_beat;
     always @(posedge clk) assert (!framebuffer_read)
         else $fatal(1, "unexpected framebuffer prefetch %0d", framebuffer_read_beat);
+    wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
+    wire [7:0] unused_arlen;
+    wire [3:0] unused_mvc_bus;
     fes_dreamcast_vram_axi adapter (
+        .mvc_bus(unused_mvc_bus),
+        .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
+        .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
+        .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .sys_read_line(1'b0), .sys_r_last(unused_system_last),
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
         .valid(1'b0), .write(1'b0), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,

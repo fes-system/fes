@@ -113,7 +113,7 @@ class ParentWorkflowTests(unittest.TestCase):
         parent = workflow.split('  parent-tests:\n', 1)[1].split('  consistency:\n', 1)[0]
         step = parent.split('      - name: Install embedded model test dependencies\n', 1)[1].split(
             '      - name: Run selected parent partition\n', 1)[0]
-        self.assertIn("if: matrix.partition == 'software'", step)
+        self.assertIn("if: matrix.partition != 'media'", step)
         self.assertIn('timeout --signal=TERM --kill-after=30s 600s', step)
         self.assertIn('install --no-install-recommends -y mtools', step)
         self.assertNotIn('install --no-install-recommends -y mtools verilator', parent)
@@ -320,7 +320,8 @@ class ParentWorkflowTests(unittest.TestCase):
             ('sources/FogCast/ui/rooms/examples/fes-cores/main.lua', False),
             ('sources/FogCast/internal/hostapi/ui_app.js', False),
             ('platform/internal/applianceboot/boot.go', True),
-            ('<new-branch>', True)) for part in parent_partitions(media)]
+            ('<new-branch>', True)) for part in parent_partitions(plan([path])['test_modes'])]
+        self.assertEqual({part for _, _, part in cases}, {'software', 'video', 'media'})
         for path, media, partition in cases:
             with self.subTest(path=path, partition=partition), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -354,7 +355,7 @@ class ParentWorkflowTests(unittest.TestCase):
     def test_parent_capture_tests_have_ffmpeg(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
         parent = workflow.split('  parent-tests:\n', 1)[1].split('  consistency:\n', 1)[0]
-        self.assertIn("if: matrix.partition == 'software'", parent)
+        self.assertIn("if: matrix.partition != 'media'", parent)
         self.assertIn('install --no-install-recommends -y ffmpeg', parent)
         self.assertIn('sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c', parent)
         self.assertLess(parent.index('install --no-install-recommends -y ffmpeg'),
@@ -443,18 +444,18 @@ class ParentWorkflowTests(unittest.TestCase):
                 with self.subTest(dockerfile=name, setting=setting):
                     self.assertIn(setting, dockerfile)
 
-    def test_tamago_job_is_gated_installed_cached_and_wired_into_integration(self):
+    def test_fesos_job_is_gated_installed_cached_and_wired_into_integration(self):
         repository = Path(__file__).resolve().parents[1]
         workflow = (repository / '.github/workflows/check.yml').read_text()
-        job = workflow.split('  tamago:\n', 1)[1].split('  integration:\n', 1)[0]
+        job = workflow.split('  fesos:\n', 1)[1].split('  integration:\n', 1)[0]
         integration = workflow.split('  integration:\n', 1)[1]
-        self.assertIn('if: fromJSON(needs.plan.outputs.lanes).tamago', job)
-        self.assertIn('timeout-minutes: 30', job)
+        self.assertIn('if: fromJSON(needs.plan.outputs.lanes).fesos', job)
+        self.assertIn('timeout-minutes: 40', job)
         self.assertIn('qemu-system-arm mtools dosfstools', job)
         self.assertIn('bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"', job)
-        self.assertIn('python3 scripts/tamago_ci.py --output out/tamago-ci', job)
-        self.assertIn('hashFiles(\'platform/embedded/tamago/toolchain.lock.toml\')', job)
-        self.assertIn('needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]', integration)
+        self.assertIn('python3 scripts/fesos_ci.py --output out/fesos-ci', job)
+        self.assertIn('hashFiles(\'platform/embedded/fesos/toolchain.lock.toml\')', job)
+        self.assertIn('needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, fesos]', integration)
 
     def test_govet_step_forwards_paths_to_real_selector(self):
         repository = Path(__file__).resolve().parents[1]

@@ -284,7 +284,10 @@ module aica_wave_service_deadline_tb;
                     assert(boundary_hits>0 && worst<=DEADLINE);
                     $display("PASS wet PCM16 boundary/deadline alias_sets=%0d frames=%0d boundary=%0d worst=%0d",alias_sets,frames,boundary_hits,worst);
                 end else begin
-                    assert(worst<=DEADLINE && reads==FRAMES*12 && writes==FRAMES*4 && ring_prefetches>0 && ring_hits>0);
+                    assert(worst<=DEADLINE && reads==FRAMES*12 && writes==FRAMES*4);
+                    // The integrated service disables DSP ring prefetch. The
+                    // standalone lookahead bench exercises enabled submission.
+                    assert(!service.look.DSP_RING_PREFETCH && ring_prefetches==0 && ring_hits==0);
                     for(int f=0;f<FRAMES;f++) for(int op=0;op<OPERATIONS;op++) if(ring_write(op)) begin
                         assert(board.chip[0].model.mem[chip_index(RING_BASE+ring_offset(f,op))]==16'h6000)
                             else $fatal(1,"DSP write did not reach pins frame=%0d op=%0d",f+1,op);

@@ -5,6 +5,8 @@ package menudisplay
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,7 +122,7 @@ func receive(conn *net.UnixConn) (reply, []int, error) {
 				if result.Error == nil {
 					return bad(errors.New("menu request rejected without an error"))
 				}
-				return bad(fmt.Errorf("menu request rejected: %s %s", result.Error.Code, result.Error.Message))
+				return bad(rejection{result.Error.Code, result.Error.Message})
 			}
 			return result, fds, nil
 		}
@@ -239,4 +241,77 @@ func startupRuntimePeer(conn *net.UnixConn) (int, string, error) {
 		return 0, "", errors.New("runtime process is not live")
 	}
 	return int(cred.Pid), fields[19], nil
+}
+
+// SetDisplayRefresh gives the local runtime the HDMI refresh rate, 50 or
+// 60 Hz, for this and every later core. ErrUnsupported means what is loaded
+// now outputs 60 Hz only; the runtime still remembers the rate.
+func (c *Client) SetDisplayRefresh(ctx context.Context, hz int) error {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "display_refresh", "refresh_hz": hz}, -1); err != nil {
+		return err
+	}
+	_, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err == nil && len(fds) != 0 {
+		return errors.New("display_refresh returned a descriptor")
+	}
+	return err
+}
+
+// MaxMenuAudioFrames caps a single menu_audio PCM burst to the hardware FIFO depth.
+const MaxMenuAudioFrames = 2048
+
+// PlayMenuAudio sends a short non-blocking 48 kHz interleaved stereo signed
+// 16-bit PCM burst to the local runtime's menu_audio endpoint.
+func (c *Client) PlayMenuAudio(ctx context.Context, pcm48kStereo []int16) error {
+	if c == nil || len(pcm48kStereo) < 2 {
+		return nil
+	}
+	frames := len(pcm48kStereo) / 2
+	if frames > MaxMenuAudioFrames {
+		frames = MaxMenuAudioFrames
+	}
+	raw := make([]byte, frames*4)
+	for i := 0; i < frames*2; i++ {
+		binary.LittleEndian.PutUint16(raw[i*2:], uint16(pcm48kStereo[i]))
+	}
+	b64 := base64.StdEncoding.EncodeToString(raw)
+
+	reqCtx := ctx
+	if reqCtx == nil {
+		reqCtx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(reqCtx, 150*time.Millisecond)
+	defer cancel()
+
+	conn, err := c.dial(reqCtx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{
+		"protocol":  2,
+		"operation": "menu_audio",
+		"pcm_b64":   b64,
+	}, -1); err != nil {
+		return err
+	}
+	_, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return err
+	}
+	if len(fds) != 0 {
+		return errors.New("menu_audio returned a descriptor")
+	}
+	return nil
 }

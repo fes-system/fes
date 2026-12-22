@@ -1,13 +1,11 @@
-# Stage B2 static shell CDC exceptions for fes_hdmi_pr_video_mux (100 MHz <-> 74.25 MHz)
+# Stage B2 static shell CDC exception for fes_hdmi_pr_audio_mux (audio LRCLK -> 100 MHz clk_sys)
 foreach {label source head} {
-    mux_pr_frozen {pr_video_mux_inst|pr_frozen_src} {pr_video_mux_inst|pr_frozen_pix_sync[0]}
-    mux_pix_reset {pr_video_mux_inst|scanout_rst_src} {pr_video_mux_inst|pix_reset_sync[0]}
-    audio_lrclk   {fes_audio_inst|audio|serializer|phase[7]} {pr_video_mux_inst|audio_lrclk_sync[0]}
+    audio_lrclk   {fes_audio_inst|audio|serializer|phase[7]} {pr_audio_mux_inst|audio_lrclk_sync[0]}
 } {
     set launches [get_registers $source]
     set first_d [get_pins -compatibility_mode -nocase "${head}|d"]
     if {[get_collection_size $launches] != 1 || [get_collection_size $first_d] != 1} {
-        error "Stage B2 static video mux $label synchronizer endpoints changed"
+        error "Stage B2 static audio mux $label synchronizer endpoints changed"
     }
     set_false_path -from $launches -to $first_d
 }
@@ -73,3 +71,29 @@ set_false_path -hold -from $i2s_launch -to $i2s_data
 set i2s_lock [get_registers {fes_machine_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg}]
 if {[get_collection_size $i2s_lock] != 1} {error "Stage B2 static I2S lock gate changed"}
 set_false_path -from $i2s_lock -to $i2s_data
+
+# Static PR-base hold guardband (#834):
+# `root_b2.qdb` freezes the static `root_partition` at `pr_base_b2` final
+# snapshot for reuse by every PR persona. Without extra hold margin during
+# fitting, Quartus Router stops padding cross-PLL static transfers (such as
+# `fes_de25_min_scanout` `video_clock -> pll_inst` and the I2S audio paths)
+# at 0.000..0.004 ns slack, so a 1-2 ps Fast-corner shift under a dense PR
+# persona (`persona_486sx_b2`) causes an unroutable frozen-static hold miss
+# (Warning 23166). Ask `quartus_fit` alone for 40 ps of extra hold margin on
+# these static clock crossings; `quartus_sta` sign-off checks the exact
+# constraints above unchanged (same pattern as pc386-clocks.sdc / #422).
+set static_video_clock [get_clocks {fes_video_inst|video_clock|iopll_0_outclk0}]
+set static_sys_clock [get_clocks {pll_inst|iopll_0_outclk0}]
+set static_audio_clock [get_clocks {fes_machine_pll|machine_pll_outclk1}]
+set static_i2s_word_clock [get_clocks {de25_i2s_word_clock}]
+if {[get_collection_size $static_video_clock] != 1 ||
+    [get_collection_size $static_sys_clock] != 1 ||
+    [get_collection_size $static_audio_clock] != 1 ||
+    [get_collection_size $static_i2s_word_clock] != 1} {
+    error "Stage B2 static hold-guardband clocks changed"
+}
+if {$::quartus(nameofexecutable) eq "quartus_fit"} {
+    set_clock_uncertainty -hold -add -enable_same_physical_edge -from $static_video_clock -to $static_sys_clock 0.040
+    set_clock_uncertainty -hold -add -enable_same_physical_edge -from $static_sys_clock -to $static_audio_clock 0.040
+    set_clock_uncertainty -hold -add -enable_same_physical_edge -from $static_i2s_word_clock -to $static_audio_clock 0.040
+}

@@ -190,26 +190,44 @@ def prepare_elaboration_inputs(source: Path, work: Path, *, dos_profile=False) -
     generator.cpu_roms(work)
     core = source / CORE
     metadata = json.loads((core / 'firmware/hardware-dos.json').read_text())
-    bios_spec = json.loads((core / 'sim/bios.lock').read_text())
+    bios_digest = (core / 'firmware/fes_xt/rom.lock').read_text().strip()
     bios_path = core / metadata['bios']['file']
     bios = bios_path.read_bytes()
     if (len(bios) != metadata['bios']['size']
             or sha(bios_path) != metadata['bios']['sha256']
-            or bios_spec['bios']['sha256'] != metadata['bios']['sha256']):
+            or bios_digest != metadata['bios']['sha256']):
         raise ValueError('DOS BIOS differs from its locked provenance')
     firmware = bytes([0xff]) * (65536 - len(bios)) + bios
-    generator.boot_roms(work, firmware, prefix='pcxt_glabios')
+    generator.boot_roms(work, firmware, prefix='pcxt_fes_xt')
     font = generator.cga_font(source)
     (work / 'pcxt_cga_font.hex').write_text(''.join(f'{byte:02x}\n' for byte in font))
     mda = generator.mda_font(source)
     (work / 'pcxt_mda_font.hex').write_text(''.join(f'{byte:02x}\n' for byte in mda))
     return {
-        'glabios_rom_sha256': metadata['bios']['sha256'],
+        'fes_xt_rom_sha256': metadata['bios']['sha256'],
         'cga_font_sha256': hashlib.sha256(font).hexdigest(),
         'mda_font_sha256': hashlib.sha256(mda).hexdigest(),
         'loaded_into_sdram_before_cpu_release': True,
         'guest_disk_reads_use_sdram_media_path': True,
     }
+
+
+def named_records(module, category):
+    """Compare records independently of identifier spelling.
+
+    Current Yosys renames a collected memory's MEMID with its cell name.
+    Require that identifier to refer to its own unique cell on both sides;
+    all memory properties, initial contents and connection bits still match.
+    """
+    records = Counter()
+    for name, value in module[category].items():
+        if category == 'cells' and value['type'] == '$mem_v2':
+            parameters = value['parameters']
+            if parameters.get('MEMID') != '\\' + name:
+                raise ValueError('portable naming changed a memory identifier: ' + name)
+            value = {**value, 'parameters': {**parameters, 'MEMID': '<cell name>'}}
+        records[json.dumps(value, sort_keys=True)] += 1
+    return records
 
 
 def validate_renaming(work: Path, *, package_profile=False, dos_profile=False, capture_pipeline=None) -> dict:
@@ -224,8 +242,7 @@ def validate_renaming(work: Path, *, package_profile=False, dos_profile=False, c
         if old['ports'] != new['ports']:
             raise ValueError('portable naming changed ports: ' + name)
         for category in ('cells', 'netnames'):
-            records = lambda m: Counter(json.dumps(v, sort_keys=True) for v in m[category].values())
-            if records(old) != records(new):
+            if named_records(old, category) != named_records(new, category):
                 raise ValueError('portable naming changed ' + category + ': ' + name)
     cells = after['top']['cells']
     counts = dict(Counter(c['type'] for c in cells.values()))

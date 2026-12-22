@@ -433,6 +433,11 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 	if err != nil {
 		return protocol.Status{}, corePackageRequestFailure(canonicalRemoteError(err, protocol.CodeMiSTerUnavailable))
 	}
+	if selected.typedMedia {
+		if err := requireMediaExtension(ctx, client); err != nil {
+			return protocol.Status{}, corePackageRequestFailure(err)
+		}
+	}
 	var status protocol.Status
 	if selected.entry != nil {
 		library, ok := client.(libraryCoreClient)
@@ -469,13 +474,18 @@ func (s *Service) loadCoreLocked(ctx, parent context.Context, source func(contex
 			if !ok {
 				return protocol.Status{}, corePackageRequestFailure(canonicalError(protocol.CodeUnsupportedOperation, nil))
 			}
+			if gd := selected.dreamcast; gd != nil {
+				if err := stageDiskImage(ctx, machine, gd.Digest, gd.Size, gd); err != nil {
+					return protocol.Status{}, corePackageRequestFailure(err)
+				}
+			}
 			if selected.hardDisk != nil {
 				if err := stageHardDisk(ctx, machine, selected.hardDisk); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}
-			if selected.floppy != nil {
-				if err := stageLaunchFloppy(ctx, machine, selected.floppy); err != nil {
+			for _, f := range selected.floppies {
+				if err := stageLaunchFloppy(ctx, machine, f); err != nil {
 					return protocol.Status{}, corePackageRequestFailure(err)
 				}
 			}

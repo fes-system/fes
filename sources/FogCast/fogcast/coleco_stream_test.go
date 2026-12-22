@@ -36,7 +36,8 @@ func TestColecoApplicationLibraryMediaBoundaries(t *testing.T) {
 						payload[i] = byte(i >> 8)
 					}
 					media := importServiceCoreMedia(t, s, payload)
-					selected, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, entry.MediaID, "blob", media.MediaID)
+					slot, _ := entry.Slot(0)
+					selected, err := s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, 0, slot.MediaID, "blob", media.MediaID)
 					max := 16384
 					if stream {
 						max = 32768
@@ -52,7 +53,7 @@ func TestColecoApplicationLibraryMediaBoundaries(t *testing.T) {
 						// Independently check launch admission against a stale/corrupt catalog
 						// reference, rather than relying only on the selection endpoint.
 						forged := entry
-						forged.MediaRole, forged.MediaID = "blob", media.MediaID
+						forged.Media = []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: media.MediaID}}
 						s.catalog = &capabilitiesMediaCatalog{Store: s.catalog.(*catalog.Store), forged: &forged}
 						if _, err = s.Launch(ctx, entry.GameID, nil); err == nil || client.coreCalls != 0 || client.mediaCalls != 0 {
 							t.Fatalf("oversize launch programmed: err=%v core=%d media=%d", err, client.coreCalls, client.mediaCalls)

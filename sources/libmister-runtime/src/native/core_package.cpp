@@ -1059,7 +1059,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 		if (descriptor.abi.minor > FesApplicationABIMinor || !descriptor.core.system.empty())
 			return CompatibilityError(ErrorCode::unsupported_abi,
 				"unsupported FES application ABI or system declaration");
-		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false;
+		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false, audio = false;
 		bool gamepad = false, ports = false, keypad = false, display = false, plane = false;
 		bool video_socket = false, coleco_bus = false;
 		for (const auto& interface : descriptor.interfaces) {
@@ -1103,6 +1103,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			if (interface.id == FesApplicationInterfaceVideoFixed720p60ID)
 				video = interface.required;
 			if (interface.id == FesApplicationInterfaceMemoryHpsDdrID) ddr = true;
+			if (interface.id == FesApplicationInterfaceAudioPcmS16Stereo48kID) audio = true;
 			if (interface.id == FesApplicationInterfaceVideoMenuDisplayID) menu = true;
 			if (interface.id == FesApplicationInterfaceVideoMenuBlitterID) blitter = true;
 			if (interface.id == FesApplicationInterfaceVideoSessionDisplayID) display = true;
@@ -1123,9 +1124,9 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				"session display requires HPS DDR and excludes the menu display");
 		Error pairing = CheckDisplayPlanePairing(display, plane);
 		if (!pairing.ok()) return pairing;
-		if (menu && (!ddr || descriptor.interfaces.size() != (blitter ? 4u : 3u)))
+		if (menu && (!ddr || descriptor.interfaces.size() != (3u + (blitter ? 1u : 0u) + (audio ? 1u : 0u))))
 			return CompatibilityError(ErrorCode::unsupported_interface,
-				"menu display requires exactly fixed video, HPS DDR, menu display and optionally the menu blitter");
+				"menu display requires exactly fixed video, HPS DDR, menu display and optionally the menu blitter and audio");
 		if ((gamepad && ports) || (keypad && !ports))
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"controller ports exclude single gamepad and keypad requires ports");

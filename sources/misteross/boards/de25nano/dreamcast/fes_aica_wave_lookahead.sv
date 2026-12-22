@@ -13,7 +13,7 @@ module fes_aica_wave_lookahead #(
     input logic [5:0] save_slot,
     input logic [15:0] save_position,
     input logic save_held_key,
-    input logic want,dsp_want,dsp_idle,dsp_program,
+    input logic local_want,want,dsp_want,dsp_idle,dsp_program,
     input logic dsp_cfg_we,
     input logic [2:0] dsp_cfg_bank,
     input logic [8:0] dsp_cfg_addr,
@@ -29,7 +29,7 @@ module fes_aica_wave_lookahead #(
     input logic [16:0] group_accept_line,group_retire_line,
     input logic committed_write,
     input logic [20:2] committed_word,
-    output logic hit,waiting,
+    output logic local_hit,hit,waiting,
     output logic [31:0] data,
     output logic [127:0] demand_fill_data,
     input logic legacy_valid,legacy_write,
@@ -71,7 +71,9 @@ module fes_aica_wave_lookahead #(
     logic [16:0] line_tag[16];
     (* ramstyle = "M20K,no_rw_check" *) logic [127:0] line_data[16];
     logic [5:0] scan,desc_slot;
-    wire desc_key=frame_keys[desc_slot],desc_playing=frame_playing[desc_slot];
+    // Hold the frame snapshot with this descriptor through backpressure
+    // and a second-line request. Cache tags and snoops stay live.
+    logic desc_key,desc_playing;
     wire desc_live=desc_key||desc_playing;
     logic scanning,present,second;
     logic [15:0] ctl_q,lo_q;
@@ -80,8 +82,13 @@ module fes_aica_wave_lookahead #(
                          !(desc_key && !posheld_q[16]) ? posheld_q[15:0] : 16'b0;
     wire [20:0] offset=ctl_q[8] ? {6'b0,position[15:1]} :
                        ctl_q[7] ? {5'b0,position} : {4'b0,position,1'b0};
-    wire [20:0] address={ctl_q[4:0],lo_q}+offset;
-    wire [16:0] planned_line=address[20:4]+17'(second);
+    // A second PCM16 probe starts at byte 14 or 15 of the first line.
+    // The offset is even, so its bit-zero carry is clear. Inject the
+    // extra two bytes at bit one and let the 21-bit sum wrap normally.
+    wire carry1=second || (lo_q[0] && offset[0]);
+    wire [20:1] address_hi={ctl_q[4:0],lo_q[15:1]}+offset[20:1]+20'(carry1);
+    wire [20:0] address={address_hi,lo_q[0]^offset[0]};
+    wire [16:0] planned_line=address[20:4];
     // Speculate next PCM16 sample across a line boundary. A loop/runaway
     // invalidates only utility; exact actual address decides consumption.
     wire want_second=!second && ctl_q[8:7]==0 && address[3:0]>=14;
@@ -208,10 +215,15 @@ module fes_aica_wave_lookahead #(
     logic [3:0] read_index;
     logic [16:0] read_tag;
     logic [127:0] read_q;
-    wire can_read=(want||dsp_want)&&!audio_reset&&!transport_reset&&!write_conflict;
+    // A speculative voice probe can prime the shared read port. Only the
+    // bus owners can complete or stall a transaction on the store queue.
+    wire safe_read=!audio_reset&&!transport_reset&&!write_conflict;
+    wire bus_read=(want||dsp_want)&&safe_read;
+    wire can_read=bus_read||(local_want&&safe_read);
     wire deliver=read_valid&&valid[read_index]&&line_tag[read_index]==read_tag&&read_tag==wanted_line;
-    assign hit=can_read&&deliver;
-    assign waiting=can_read&&(lookup_hit||lookup_busy);
+    assign local_hit=local_want&&safe_read&&deliver;
+    assign hit=bus_read&&deliver;
+    assign waiting=bus_read&&(lookup_hit||lookup_busy);
     assign data=read_q[32*demand_word[3:2]+:32];
     assign demand_fill_data=read_q;
     always_ff @(posedge clk) begin
@@ -255,6 +267,7 @@ module fes_aica_wave_lookahead #(
                     second<=1;
                 end else if(scanning && (!present || can_skip || submit)) begin
                     ctl_q<=cfg_control[scan];lo_q<=cfg_low[scan];posheld_q<=mirror_posheld[scan];
+                    desc_key<=frame_keys[scan];desc_playing<=frame_playing[scan];
                     desc_slot<=scan;present<=1;second<=0;
                     scan<=scan+1'b1;
                     if(&scan)scanning<=0;
@@ -270,7 +283,7 @@ module fes_aica_wave_lookahead #(
                     busy[enqueue_slot]<=1;valid[enqueue_slot]<=0;
                     poison[enqueue_slot]<=snoop_matches(enqueue_line);
                 end
-                if(hit)begin hit_count<=hit_count+1;used[read_index]<=1;end
+                if(hit||local_hit)begin hit_count<=hit_count+1;used[read_index]<=1;end
                 if(committed_write||group_accept||group_retire) begin
                     snoop_count<=snoop_count+1;
                     // Invalidate in-flight as well as completed entries.

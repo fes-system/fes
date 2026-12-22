@@ -26,13 +26,18 @@ func TestCoreMediaCommandsUseHostShapes(t *testing.T) {
 		body         map[string]any
 	}{
 		{[]string{"core-entry", "Core", pkg}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Core", "package_id": pkg}},
-		{[]string{"core-entry", "Core", pkg, "blob", id}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Core", "package_id": pkg, "media_role": "blob", "media_id": id}},
-		{[]string{"core-entry", "Coleco", pkg, "cartridge", id}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Coleco", "package_id": pkg, "media_role": "cartridge", "media_id": id}},
-		{[]string{"core-entry", "Frogger", pkg, "blob", id, "firmware"}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Frogger", "package_id": pkg, "media_role": "blob", "media_id": id, "firmware_required": true}},
-		{[]string{"core-media-select", "core-test", pkg, "none", id}, "PUT", "/api/v1/library/core-entries/core-test/media", map[string]any{"expected_package_id": pkg, "expected_media_id": "", "media_role": "blob", "media_id": id}},
-		{[]string{"core-media-select", "core-test", pkg, id, "none"}, "PUT", "/api/v1/library/core-entries/core-test/media", map[string]any{"expected_package_id": pkg, "expected_media_id": id, "media_role": "", "media_id": ""}},
-		{[]string{"core-disk-set", "core-test", pkg, id, "none", pkg + "=B.ST," + strings.Repeat("c", 64) + "=C.ST"}, "PUT", "/api/v1/library/core-entries/core-test/media-set", map[string]any{"expected_package_id": pkg, "expected_media_id": id, "expected_more_media": []any{}, "more_media": []any{map[string]any{"media_id": pkg, "media_name": "B.ST"}, map[string]any{"media_id": strings.Repeat("c", 64), "media_name": "C.ST"}}}},
-		{[]string{"core-disk-set", "core-test", pkg, id, pkg, "none"}, "PUT", "/api/v1/library/core-entries/core-test/media-set", map[string]any{"expected_package_id": pkg, "expected_media_id": id, "expected_more_media": []any{pkg}, "more_media": []any{}}},
+		{[]string{"core-entry", "Core", pkg, "blob", id}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Core", "package_id": pkg, "media": []any{map[string]any{"unit": float64(0), "role": "blob", "media_id": id}}}},
+		{[]string{"core-entry", "NES tune", pkg, "blob", id + "=Tune = 1.nsf"}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "NES tune", "package_id": pkg, "media": []any{map[string]any{"unit": float64(0), "role": "blob", "media_id": id, "name": "Tune = 1.nsf"}}}},
+		{[]string{"core-media-name", "core-test", pkg, id, "Game.fds"}, "PUT", "/api/v1/library/core-entries/core-test/media-name", map[string]any{"unit": float64(0), "expected_package_id": pkg, "media_id": id, "media_name": "Game.fds"}},
+		{[]string{"core-media-name", "core-test", pkg, id, "Game.d64", "1"}, "PUT", "/api/v1/library/core-entries/core-test/media-name", map[string]any{"unit": float64(1), "expected_package_id": pkg, "media_id": id, "media_name": "Game.d64"}},
+		{[]string{"core-entry", "Coleco", pkg, "cartridge", id}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Coleco", "package_id": pkg, "cartridge_media_id": id}},
+		{[]string{"core-entry", "Frogger", pkg, "blob", id, "firmware"}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "Frogger", "package_id": pkg, "media": []any{map[string]any{"unit": float64(0), "role": "blob", "media_id": id}}, "firmware_required": true}},
+		{[]string{"core-entry", "PC", pkg, "0:hard-disk", id, "1:floppy", pkg, "3:cd", strings.Repeat("c", 64)}, "POST", "/api/v1/library/core-entries", map[string]any{"title": "PC", "package_id": pkg, "media": []any{map[string]any{"unit": float64(0), "role": "hard-disk", "media_id": id}, map[string]any{"unit": float64(1), "role": "floppy", "media_id": pkg}, map[string]any{"unit": float64(3), "role": "cd", "media_id": strings.Repeat("c", 64)}}}},
+		{[]string{"core-media-select", "core-test", pkg, "none", id}, "PUT", "/api/v1/library/core-entries/core-test/media", map[string]any{"unit": float64(0), "expected_package_id": pkg, "expected_media_id": "", "media_role": "blob", "media_id": id}},
+		{[]string{"core-media-select", "core-test", pkg, id, "none"}, "PUT", "/api/v1/library/core-entries/core-test/media", map[string]any{"unit": float64(0), "expected_package_id": pkg, "expected_media_id": id, "media_role": "", "media_id": ""}},
+		{[]string{"core-media-select", "core-test", pkg, id, "none", "1:none"}, "PUT", "/api/v1/library/core-entries/core-test/media", map[string]any{"unit": float64(1), "expected_package_id": pkg, "expected_media_id": id, "media_role": "", "media_id": ""}},
+		{[]string{"core-disk-set", "core-test", pkg, id, "none", pkg + "=B.ST," + strings.Repeat("c", 64) + "=C.ST"}, "PUT", "/api/v1/library/core-entries/core-test/media-set", map[string]any{"unit": float64(0), "expected_package_id": pkg, "expected_media_id": id, "expected_more_media": []any{}, "more_media": []any{map[string]any{"media_id": pkg, "media_name": "B.ST"}, map[string]any{"media_id": strings.Repeat("c", 64), "media_name": "C.ST"}}}},
+		{[]string{"core-disk-set", "core-test", pkg, id, pkg, "none", "1"}, "PUT", "/api/v1/library/core-entries/core-test/media-set", map[string]any{"unit": float64(1), "expected_package_id": pkg, "expected_media_id": id, "expected_more_media": []any{pkg}, "more_media": []any{}}},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			calls := 0
@@ -67,7 +72,7 @@ func TestCoreMediaCommandArguments(t *testing.T) {
 			for len(args) < n {
 				args = append(args, "x")
 			}
-			want := name == "core-entry" && (n == 3 || n == 4 || n == 5 || n == 6) ||
+			want := name == "core-entry" && n == 3 ||
 				(name == "core-media-install" || name == "core-media-capabilities") && n == 2 ||
 				name == "core-media-select" && n == 5
 			if validCommand(args) != want || !coreLibraryCommand(name) {

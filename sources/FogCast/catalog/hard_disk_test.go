@@ -35,7 +35,7 @@ func TestHardDiskImportBoundsAndGeometryOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg := strings.Repeat("a", 64)
-	entry, err := s.CreateCoreMediaEntry(ctx, "Ultima VI", "fes.pc386", pkg, protocol.HardDiskRole, media.MediaID)
+	entry, err := s.CreateCoreMediaEntry(ctx, "Ultima VI", "fes.pc386", pkg, []SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: media.MediaID}})
 	if err != nil || entry.DiskGeometry != nil {
 		t.Fatalf("entry %+v %v", entry, err)
 	}
@@ -64,14 +64,14 @@ func TestHardDiskImportBoundsAndGeometryOverride(t *testing.T) {
 	}
 	// Selecting the same image again keeps the override; selecting other
 	// media drops it.
-	again, err := reopened.SelectCoreEntryMedia(ctx, entry.GameID, pkg, media.MediaID, protocol.HardDiskRole, media.MediaID)
+	again, err := reopened.SelectCoreEntryMedia(ctx, entry.GameID, pkg, protocol.AtaDiskUnit, media.MediaID, protocol.HardDiskRole, media.MediaID)
 	if err != nil || again.DiskGeometry == nil || *again.DiskGeometry != *g {
 		t.Fatalf("reselection dropped geometry: %+v %v", again, err)
 	}
 	if got, err := reopened.CoreEntry(ctx, entry.GameID); err != nil || got.DiskGeometry == nil || *got.DiskGeometry != *g {
 		t.Fatalf("reselection stored %+v %v", got, err)
 	}
-	cleared, err := reopened.SelectCoreEntryMedia(ctx, entry.GameID, pkg, media.MediaID, "", "")
+	cleared, err := reopened.SelectCoreEntryMedia(ctx, entry.GameID, pkg, protocol.AtaDiskUnit, media.MediaID, "", "")
 	if err != nil || cleared.DiskGeometry != nil {
 		t.Fatalf("media change kept geometry: %+v %v", cleared, err)
 	}

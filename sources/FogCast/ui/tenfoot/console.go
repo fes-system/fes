@@ -19,7 +19,7 @@ const (
 	consoleInputCap   = 4096
 )
 
-// ConsoleSnapshot is the renderer-facing state of the on-screen local shell overlay.
+// ConsoleSnapshot is the renderer-facing state of the on-screen local shell / Workbench Desktop.
 type ConsoleSnapshot struct {
 	Open         bool
 	Running      bool
@@ -27,6 +27,7 @@ type ConsoleSnapshot struct {
 	CursorRow    int
 	CursorCol    int
 	ScrollOffset int
+	Desktop      DesktopSnapshot
 }
 
 type consoleState struct {
@@ -37,6 +38,7 @@ type consoleState struct {
 	io           *consoleIO
 	screen       *termScreen
 	scrollOffset int
+	desktop      desktopState
 }
 
 type consoleIO struct {
@@ -362,25 +364,38 @@ func (a *App) openConsoleLocked(now time.Time) {
 	}
 	a.settingsOpen = false
 	a.closeRoomOverlaysLocked()
-	a.closeFiltersLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	a.noteActivityLocked(now)
 
 	screen := newTermScreen(consoleCols, consoleRows, consoleScrollback)
+	a.console.gen++
+	a.console.open = true
+	a.console.running = false
+	a.console.cancel = nil
+	a.console.io = nil
+	a.console.screen = screen
+	a.console.scrollOffset = 0
+	a.initDesktopLocked(now)
+}
+
+func (a *App) startLocalShellLocked() {
+	if a.localShell == nil {
+		return
+	}
+	screen := a.console.screen
+	if screen == nil {
+		screen = newTermScreen(consoleCols, consoleRows, consoleScrollback)
+		a.console.screen = screen
+	}
 	cio := newConsoleIO(screen)
 	baseCtx := a.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
 	ctx, cancel := context.WithCancel(baseCtx)
-	a.console.gen++
 	gen := a.console.gen
-	a.console.open = true
 	a.console.running = true
 	a.console.cancel = cancel
 	a.console.io = cio
-	a.console.screen = screen
 	a.console.scrollOffset = 0
 	fn := a.localShell
 
@@ -389,11 +404,20 @@ func (a *App) openConsoleLocked(now time.Time) {
 			cancel()
 			cio.close()
 			a.mu.Lock()
-			if a.console.gen == gen {
+			if a.console.gen == gen && a.console.io == cio {
 				a.console.running = false
-				a.console.open = false
 				a.console.cancel = nil
 				a.console.io = nil
+				for _, w := range a.console.desktop.windows {
+					if w.Kind == winShell {
+						a.closeDesktopWindowLocked(w.ID)
+						break
+					}
+				}
+				if len(a.console.desktop.windows) == 0 {
+					a.console.open = false
+					a.console.desktop.initialized = false
+				}
 			}
 			a.mu.Unlock()
 		}()
@@ -424,6 +448,12 @@ func (a *App) closeConsoleLocked() {
 	a.console.cancel = nil
 	a.console.io = nil
 	a.console.scrollOffset = 0
+	a.console.desktop.initialized = false
+	a.console.desktop.windows = nil
+	a.console.desktop.prompt = nil
+	a.console.desktop.openMenu = ""
+	a.console.desktop.dragWinID = 0
+	a.console.desktop.leftDown = false
 	if cancel != nil {
 		cancel()
 	}
@@ -432,21 +462,23 @@ func (a *App) closeConsoleLocked() {
 	}
 }
 
-// FeedConsoleBytes forwards raw terminal bytes to the active local shell overlay.
+// FeedConsoleBytes forwards raw terminal bytes to the active Workbench focus
+// target (inline prompt, Text Editor, File Manager, or Shell terminal).
 func (a *App) FeedConsoleBytes(b []byte, now time.Time) {
 	if a == nil || len(b) == 0 {
 		return
 	}
 	a.mu.Lock()
 	a.noteActivityLocked(now)
-	cio := a.console.io
-	open := a.console.open
-	if open {
-		a.console.scrollOffset = 0
+	if !a.console.open {
+		a.mu.Unlock()
+		return
 	}
+	shellFeed := a.routeDesktopBytesLocked(b, now)
+	cio := a.console.io
 	a.mu.Unlock()
-	if open && cio != nil {
-		cio.feed(b)
+	if len(shellFeed) > 0 && cio != nil {
+		cio.feed(shellFeed)
 	}
 }
 
@@ -478,5 +510,6 @@ func (a *App) consoleSnapshotLocked() ConsoleSnapshot {
 		CursorRow:    crow,
 		CursorCol:    ccol,
 		ScrollOffset: scroll,
+		Desktop:      a.desktopSnapshotLocked(time.Now()),
 	}
 }

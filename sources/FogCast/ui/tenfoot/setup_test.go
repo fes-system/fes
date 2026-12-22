@@ -2,7 +2,6 @@ package tenfoot
 
 import (
 	"fmt"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -31,13 +30,12 @@ func startFirstRunWithHost(t *testing.T, host *roomHost, dir string, w, h int) *
 // startFirstRunThemed is startFirstRunWithHost in th (nil keeps the default).
 func startFirstRunThemed(t *testing.T, host *roomHost, dir string, w, h int, th *theme.Theme) *App {
 	t.Helper()
-	app := newTestApp(NewClient(host.server.URL, host.server.Client()), w, h, 50)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), w, h)
 	if th != nil {
 		app.SetTheme(*th)
 	}
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	// A kit with an address skips the Network step; tests that need it
@@ -267,22 +265,21 @@ func TestFirstRunMarkerOpensHomeAndRunSetupAgainStartsOver(t *testing.T) {
 	}
 }
 
-func TestKitRoomsHomeEnablesTheFirstRunGate(t *testing.T) {
+func TestKitEnablesTheFirstRunGate(t *testing.T) {
 	for _, tc := range []struct {
-		gfx, home string
-		want      bool
+		gfx  string
+		want bool
 	}{
-		{"menu-display", "rooms", true},
-		{"menu-display", "library", false},
-		{"sdl", "rooms", false},
+		{"menu-display", true},
+		{"sdl", false},
 	} {
-		opts := Options{GFX: tc.gfx, APIBase: "http://127.0.0.1:9", Home: tc.home, HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
+		opts := Options{GFX: tc.gfx, APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
 		app, err := configuredTestApp(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if app.setup.firstRun != tc.want {
-			t.Fatalf("%s %s: first run %v", tc.gfx, tc.home, app.setup.firstRun)
+			t.Fatalf("%s: first run %v", tc.gfx, app.setup.firstRun)
 		}
 	}
 }
@@ -306,7 +303,6 @@ func TestSetupWaitsForRunningOrStartingSession(t *testing.T) {
 			dir := t.TempDir()
 			app := startFirstRun(t, dir, 1280, 720)
 			waitRoom(t, app, "example.setup-controllers")
-			waitFor(t, app, "library loaded", func(s Snapshot) bool { return !s.Loading })
 			app.mu.Lock()
 			// The fake host keeps reporting idle; stop its poll and invalidate
 			// an in-flight response before injecting the busy state.
@@ -344,129 +340,6 @@ func TestSetupWaitsForRunningOrStartingSession(t *testing.T) {
 	}
 }
 
-func TestSetupBlockedStatusSurvivesLibraryResponse(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		httpStatus int
-		library    string
-	}{
-		{"success", 0, "2 titles · All · All · Title"},
-		{"failure", http.StatusInternalServerError, "Can't reach the library right now."},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			host := newRoomHost(t)
-			gate := make(chan struct{})
-			arrived := make(chan struct{}, 1)
-			host.mu.Lock()
-			host.state, host.gamesGate, host.gamesArrived, host.gamesStatus = "launching", gate, arrived, tc.httpStatus
-			host.mu.Unlock()
-			t.Cleanup(func() { close(gate) })
-			app := startFirstRunWithHost(t, host, t.TempDir(), 1280, 720)
-			waitRoom(t, app, "example.setup-controllers")
-			select {
-			case <-arrived:
-			case <-time.After(5 * time.Second):
-				t.Fatal("library request did not arrive")
-			}
-			waitFor(t, app, "busy host session", func(s Snapshot) bool { return s.Session.State == "launching" })
-			app.mu.Lock()
-			app.runSetupActionLocked("setup_continue")
-			app.mu.Unlock()
-			if snap := app.Snapshot(); snap.Status != setupBlockedStatus {
-				t.Fatalf("blocked status = %q", snap.Status)
-			}
-			// Release the real in-flight response after the warning is set.
-			close(gate)
-			gate = make(chan struct{}) // cleanup closes this only on success
-			snap := waitFor(t, app, "library response", func(s Snapshot) bool { return !s.Loading })
-			if got := renderRoomLabelSource(t, snap, "nopanel-status"); got != setupBlockedStatus {
-				t.Fatalf("footer after library response = %q, want %q", got, setupBlockedStatus)
-			}
-			host.mu.Lock()
-			host.state = "idle"
-			host.mu.Unlock()
-			select {
-			case app.sessionKick <- struct{}{}:
-			default:
-			}
-			snap = waitFor(t, app, "idle host session", func(s Snapshot) bool { return s.Session.State == "idle" })
-			// The block is over: setup shows the library result deferred while
-			// the session was busy.
-			app.mu.Lock()
-			library := app.libraryStatus
-			app.mu.Unlock()
-			if snap.Status != tc.library {
-				t.Fatalf("status after idle = %q, want the library's %q", snap.Status, tc.library)
-			}
-			if library != tc.library {
-				t.Fatalf("library status = %q, want %q", library, tc.library)
-			}
-			if got := renderRoomLabelSource(t, snap, "nopanel-status"); got == setupBlockedStatus {
-				t.Fatalf("footer remains blocked after idle: %q", got)
-			}
-			if snap.Room.ID != "example.setup-controllers" {
-				t.Fatalf("blocked setup advanced to %q", snap.Room.ID)
-			}
-		})
-	}
-}
-
-func TestSetupDeferredOfflineShelfRetainsRefreshFailureNotice(t *testing.T) {
-	host := newRoomHost(t)
-	host.mu.Lock()
-	host.state = "launching"
-	host.mu.Unlock()
-	app := startFirstRunWithHost(t, host, t.TempDir(), 1280, 720)
-	waitRoom(t, app, "example.setup-controllers")
-	waitFor(t, app, "initial library and busy session", func(s Snapshot) bool {
-		return !s.Loading && len(s.Games) > 0 && s.Session.State == "launching"
-	})
-	host.mu.Lock()
-	host.gamesStatus = http.StatusInternalServerError
-	host.mu.Unlock()
-	const want = "Saved. Couldn't refresh the library."
-	app.mu.Lock()
-	app.runSetupActionLocked("setup_continue")
-	app.reloadCatalogWithNoticeLocked("Saved.")
-	app.mu.Unlock()
-	waitFor(t, app, "deferred offline refresh notice", func(s Snapshot) bool {
-		app.mu.Lock()
-		defer app.mu.Unlock()
-		return !s.Loading && app.setup.deferredNotice == want
-	})
-	host.mu.Lock()
-	host.state = "idle"
-	host.mu.Unlock()
-	select {
-	case app.sessionKick <- struct{}{}:
-	default:
-	}
-	snap := waitFor(t, app, "idle session", func(s Snapshot) bool { return s.Session.State == "idle" })
-	if snap.Status != want {
-		t.Fatalf("status after idle = %q, want %q", snap.Status, want)
-	}
-}
-
-func TestSetupOfflineNoticeAfterIdleBeforeSnapshot(t *testing.T) {
-	app := startFirstRun(t, t.TempDir(), 1280, 720)
-	waitRoom(t, app, "example.setup-controllers")
-	waitFor(t, app, "library loaded", func(s Snapshot) bool { return !s.Loading })
-	app.mu.Lock()
-	app.cancel()
-	app.sessionGen++
-	app.session.State = "launching"
-	app.runSetupActionLocked("setup_continue")
-	app.setLibraryStatusLocked(savedListOfflineCopy)
-	app.session.State = "idle"
-	// The refresh goroutine's notice arrives before any idle Snapshot.
-	app.setLibraryRefreshNoticeLocked("Saved.")
-	app.mu.Unlock()
-	const want = "Saved. Couldn't refresh the library."
-	if got := app.Snapshot().Status; got != want {
-		t.Fatalf("status = %q, want %q", got, want)
-	}
-}
-
 func TestSkippingLaterStepRecordsCurrentStep(t *testing.T) {
 	dir := t.TempDir()
 	app := startFirstRun(t, dir, 1280, 720)
@@ -501,8 +374,8 @@ func TestSetupBlockedStatusClearsWhenSessionStops(t *testing.T) {
 	}
 }
 
-func TestSetupWaitsForRunningOrStartingSessionPreservesLibraryStatus(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 50)
+func TestSetupWaitsForRunningOrStartingSessionDefersNotice(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.mu.Lock()
@@ -512,21 +385,17 @@ func TestSetupWaitsForRunningOrStartingSessionPreservesLibraryStatus(t *testing.
 	}
 	app.session.State = "active"
 	app.runSetupActionLocked("setup_continue")
-	app.setLibraryStatusLocked("Can't reach the library right now.")
+	app.setLibraryNoticeLocked("Title removed. Saved data was kept.")
 	app.mu.Unlock()
 
 	if got := renderRoomLabelSource(t, app.Snapshot(), "nopanel-status"); got != setupBlockedStatus {
-		t.Fatalf("setup footer during refresh = %q, want %q", got, setupBlockedStatus)
+		t.Fatalf("setup footer while busy = %q, want %q", got, setupBlockedStatus)
 	}
 	app.mu.Lock()
 	app.session.State = "idle"
-	library := app.libraryStatus
 	app.mu.Unlock()
-	if got := app.Snapshot().Status; got != library {
-		t.Fatalf("status after session stops = %q, want the library's %q", got, library)
-	}
-	if library != "Can't reach the library right now." {
-		t.Fatalf("library status = %q", library)
+	if got := app.Snapshot().Status; got != "Title removed. Saved data was kept." {
+		t.Fatalf("status after session stops = %q, want the deferred notice", got)
 	}
 }
 
@@ -755,9 +624,9 @@ func TestSkippingRunSetupAgainKeepsTheFinishedSetup(t *testing.T) {
 	}
 }
 
-func TestLibraryStatusOutsideSetupRemainsImmediate(t *testing.T) {
+func TestLibraryNoticeOutsideSetupRemainsImmediate(t *testing.T) {
 	app := &App{status: "previous"}
-	app.setLibraryStatusLocked("library updated")
+	app.setLibraryNoticeLocked("library updated")
 	if app.status != "library updated" || app.setup.deferredNotice != "" {
 		t.Fatalf("status = %q, deferred = %q", app.status, app.setup.deferredNotice)
 	}

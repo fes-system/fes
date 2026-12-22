@@ -219,7 +219,7 @@ def validate_selector_build(selector_dir):
     return fit_data, receipt
 
 
-def validate_tamago_fit(raw, receipt=None):
+def validate_fesos_fit(raw, receipt=None):
     nodes = parse_fdt(raw)
     cfg = nodes.get("/configurations/board-0")
     if cfg is None:
@@ -256,15 +256,15 @@ def validate_tamago_fit(raw, receipt=None):
     return meta
 
 
-def validate_tamago_build(tamago_dir):
-    tamago_dir = Path(tamago_dir)
-    if tamago_dir.is_symlink() or not tamago_dir.is_dir():
-        raise ValueError(f"TamaGo U-Boot directory required: {tamago_dir}")
-    receipt = json.loads(read_regular(tamago_dir / "result.json", 4 << 20).decode())
+def validate_fesos_build(fesos_dir):
+    fesos_dir = Path(fesos_dir)
+    if fesos_dir.is_symlink() or not fesos_dir.is_dir():
+        raise ValueError(f"TamaGo U-Boot directory required: {fesos_dir}")
+    receipt = json.loads(read_regular(fesos_dir / "result.json", 4 << 20).decode())
     if not isinstance(receipt.get("native_handoff"), dict):
         raise ValueError("TamaGo result.json lacks native_handoff")
-    fit_data = read_regular(_resolve_uboot_fit(tamago_dir), MAX_FIT_BYTES)
-    meta = validate_tamago_fit(fit_data, receipt)
+    fit_data = read_regular(_resolve_uboot_fit(fesos_dir), MAX_FIT_BYTES)
+    meta = validate_fesos_fit(fit_data, receipt)
     return fit_data, receipt, meta
 
 
@@ -342,14 +342,14 @@ def non_fat_digests(image_path, layout):
     }
 
 
-def load_tamago_staging(staging_dir):
+def load_fesos_staging(staging_dir):
     staging_dir = Path(staging_dir)
     if staging_dir.is_symlink() or not staging_dir.is_dir():
         raise ValueError(f"regular staging directory required: {staging_dir}")
     payload = {}
     for path in sorted(staging_dir.rglob("*")):
         if path.is_symlink():
-            raise ValueError(f"symlink not allowed in TamaGo staging: {path}")
+            raise ValueError(f"symlink not allowed in FesOS staging: {path}")
         if path.is_dir():
             continue
         rel = path.relative_to(staging_dir).as_posix()
@@ -497,10 +497,10 @@ def ensure_fat_dir(fat_spec, rel_dir, existing_dirs_cf):
 def assemble(
     linux_image,
     selector_uboot_build,
-    tamago_uboot_build,
+    fesos_uboot_build,
     output,
     *,
-    tamago_staging=None,
+    fesos_staging=None,
     default_os="linux",
     boot_splash=None,
     no_boot_splash=False,
@@ -510,7 +510,7 @@ def assemble(
         raise ValueError("--boot-splash and --no-boot-splash are mutually exclusive")
     linux_image = Path(linux_image).resolve()
     selector_uboot_build = Path(selector_uboot_build).resolve()
-    tamago_uboot_build = Path(tamago_uboot_build).resolve()
+    fesos_uboot_build = Path(fesos_uboot_build).resolve()
     output = Path(output).resolve()
     if ".." in Path(output).parts or output.is_symlink() or output.exists():
         raise ValueError(f"output must be a fresh non-symlink directory: {output}")
@@ -518,8 +518,8 @@ def assemble(
     layout = parse_mbr(linux_image)
     before_non_fat = non_fat_digests(linux_image, layout)
     selector_fit, selector_receipt = validate_selector_build(selector_uboot_build)
-    tamago_fit, tamago_receipt, tamago_meta = validate_tamago_build(tamago_uboot_build)
-    staged_files = load_tamago_staging(tamago_staging.resolve()) if tamago_staging else {}
+    fesos_fit, fesos_receipt, fesos_meta = validate_fesos_build(fesos_uboot_build)
+    staged_files = load_fesos_staging(fesos_staging.resolve()) if fesos_staging else {}
     boot_cfg = canonical_boot_cfg(default_os)
 
     output.mkdir(mode=0o755, parents=True)
@@ -564,7 +564,7 @@ def assemble(
         dualboot_writes = {
             "u-boot.itb": selector_fit,
             "FES/LINUX.ITB": linux_fit,
-            "FES/UPLOAD.BIN": tamago_fit,
+            "FES/UPLOAD.BIN": fesos_fit,
             "FES/BOOT.CFG": boot_cfg,
         }
         if splash_bytes is not None:
@@ -595,8 +595,8 @@ def assemble(
     manifest_inputs = {
         "linux_image_sha256": sha256_file(linux_image),
         "selector_uboot_fit_sha256": sha256_bytes(selector_fit),
-        "tamago_uboot_fit_sha256": sha256_bytes(tamago_fit),
-        "tamago_staging_sha256": {
+        "fesos_uboot_fit_sha256": sha256_bytes(fesos_fit),
+        "fesos_staging_sha256": {
             rel: sha256_bytes(data) for rel, data in sorted(staged_files.items())
         },
     }
@@ -615,12 +615,12 @@ def assemble(
         "non_fat_digests": after_non_fat,
         "inputs": manifest_inputs,
         "selector": selector_receipt["dualboot_selector"],
-        "tamago_handoff": tamago_meta,
+        "fesos_handoff": fesos_meta,
         "dualboot_files": {
             rel: {"bytes": len(data), "sha256": sha256_bytes(data)}
             for rel, data in sorted(dualboot_writes.items())
         },
-        "tamago_staged_files": {
+        "fesos_staged_files": {
             rel: {"bytes": len(data), "sha256": sha256_bytes(data)}
             for rel, data in sorted(staged_files.items())
         },
@@ -637,8 +637,8 @@ def parse_args(description):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--linux-image", required=True, type=Path)
     parser.add_argument("--selector-uboot-build", required=True, type=Path)
-    parser.add_argument("--tamago-uboot-build", required=True, type=Path)
-    parser.add_argument("--tamago-staging", type=Path)
+    parser.add_argument("--fesos-uboot-build", required=True, type=Path)
+    parser.add_argument("--fesos-staging", type=Path)
     splash_group = parser.add_mutually_exclusive_group()
     splash_group.add_argument("--boot-splash", type=Path)
     splash_group.add_argument("--no-boot-splash", action="store_true")
@@ -648,8 +648,8 @@ def parse_args(description):
     return dict(
         linux_image=args.linux_image,
         selector_uboot_build=args.selector_uboot_build,
-        tamago_uboot_build=args.tamago_uboot_build,
-        tamago_staging=args.tamago_staging,
+        fesos_uboot_build=args.fesos_uboot_build,
+        fesos_staging=args.fesos_staging,
         boot_splash=args.boot_splash,
         no_boot_splash=args.no_boot_splash,
         default_os=args.default_os,

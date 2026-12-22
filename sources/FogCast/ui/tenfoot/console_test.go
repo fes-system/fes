@@ -39,7 +39,7 @@ func TestTermScreenVT100Basics(t *testing.T) {
 }
 
 func TestAppConsoleLifecycleAndDrawing(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 100)
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
 		_, _ = io.WriteString(rw, "READY\r\n")
 		r := bufio.NewReader(rw)
@@ -138,7 +138,7 @@ func TestHomeUtilitiesAndDiagnosticsShellTriggers(t *testing.T) {
 	app.openSettingsSectionLocked(settingsSectionDiagnostics)
 	app.mu.Unlock()
 	row := settingsRowByID(t, app, "local-shell")
-	if row.Label != "System shell" {
+	if row.Label != "FesOS Workbench" {
 		t.Fatalf("unexpected row: %+v", row)
 	}
 	focusSettingsRow(t, app, "local-shell", now)
@@ -151,4 +151,106 @@ func TestHomeUtilitiesAndDiagnosticsShellTriggers(t *testing.T) {
 	}
 	app.CloseConsole(now)
 	waitFor(t, app, "shell ran", func(s Snapshot) bool { return !s.Console.Open && shellCalls.Load() == 1 })
+}
+
+func TestHomeGamesRailWorkbenchTrigger(t *testing.T) {
+	t.Run("hidden without local shell", func(t *testing.T) {
+		dir := t.TempDir()
+		host := newRoomHost(t)
+		host.games = newHomeGames()
+		app := startHomeLoungeOn(t, host, dir, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, false)
+		app.mu.Lock()
+		app.openRoomLocked("example.home")
+		app.mu.Unlock()
+		snap := waitFor(t, app, "games tab", func(s Snapshot) bool {
+			return s.Room.ID == "example.home" && roomTextHas(s, "Arcade")
+		})
+		if roomTextHas(snap, "Workbench") {
+			t.Fatal("expected Workbench rail entry to be hidden without SetLocalShell")
+		}
+		for _, h := range snap.Room.Frame.Hits {
+			if h.ID == "filter:9" {
+				t.Fatalf("unexpected filter:9 hit without SetLocalShell: %+v", h)
+			}
+		}
+	})
+
+	t.Run("keyboard and pointer open Workbench", func(t *testing.T) {
+		dir := t.TempDir()
+		host := newRoomHost(t)
+		host.games = newHomeGames()
+		app := startHomeLoungeOn(t, host, dir, &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, false)
+		var shellCalls atomic.Int32
+		app.SetLocalShell(func(ctx context.Context, _ io.ReadWriter) int {
+			shellCalls.Add(1)
+			<-ctx.Done()
+			return 0
+		})
+
+		app.mu.Lock()
+		app.openRoomLocked("example.home")
+		app.mu.Unlock()
+		waitFor(t, app, "games rail Workbench", func(s Snapshot) bool {
+			return s.Room.ID == "example.home" && roomTextHas(s, "Arcade") && roomTextHas(s, "Workbench")
+		})
+
+		now := time.Now()
+		app.HandleCommand(CmdLeft, now) // to filter rail (All)
+		for i := 0; i < 7; i++ {        // All (2) -> Workbench (9)
+			app.HandleCommand(CmdDown, now)
+		}
+		snap := waitFor(t, app, "Workbench destination published", func(s Snapshot) bool {
+			return s.Room.Destination.Kind == "action" &&
+				s.Room.Destination.LauncherAction == "local_shell" &&
+				roomTextHas(s, "A Open Workbench")
+		})
+		app.HandleCommand(CmdSelect, now)
+		if !app.ConsoleOpen() {
+			t.Fatal("expected Select on Workbench rail entry to open FesOS Workbench")
+		}
+		app.CloseConsole(now)
+		waitFor(t, app, "returned to Home GAMES after closing Workbench", func(s Snapshot) bool {
+			return !s.Console.Open && s.Room.ID == "example.home" && roomTextHas(s, "Workbench") && shellCalls.Load() == 1
+		})
+
+		// Return to All (filter:2), click Workbench (filter:9) directly, close
+		// it, and confirm returning to the shelf keeps All active (pagination
+		// and on_resume still refresh the shelf instead of sticking on action).
+		clickRoomHit(t, app, snap, "filter:2")
+		snap = waitFor(t, app, "All filter games ready", func(s Snapshot) bool {
+			return s.Room.Destination.Kind != "action" && roomTextHas(s, "Ready")
+		})
+		clickRoomHit(t, app, snap, "filter:9")
+		if !app.ConsoleOpen() {
+			t.Fatal("expected clicking filter:9 to open FesOS Workbench")
+		}
+		app.CloseConsole(now)
+		waitFor(t, app, "second shell run finished", func(s Snapshot) bool {
+			return !s.Console.Open && shellCalls.Load() == 2
+		})
+
+		app.HandleCommand(CmdRight, now)
+		snap = waitFor(t, app, "returned to All shelf with game ready", func(s Snapshot) bool {
+			return s.Room.Destination.Kind != "action" && roomTextHas(s, "Ready")
+		})
+
+		// Clicking Workbench while Search is the active library filter must
+		// open Workbench rather than re-activating Search typing.
+		clickRoomHit(t, app, snap, "filter:1")
+		snap = waitFor(t, app, "Search typing open", func(s Snapshot) bool {
+			return roomTextHas(s, "DONE")
+		})
+		app.HandleCommand(CmdBack, now)
+		waitFor(t, app, "Search typing closed", func(s Snapshot) bool {
+			return !roomTextHas(s, "DONE") && s.Room.Destination.Label == "Search"
+		})
+		clickRoomHit(t, app, snap, "filter:9")
+		if !app.ConsoleOpen() {
+			t.Fatal("expected clicking filter:9 with Search active to open FesOS Workbench")
+		}
+		app.CloseConsole(now)
+		waitFor(t, app, "third shell run finished", func(s Snapshot) bool {
+			return !s.Console.Open && shellCalls.Load() == 3
+		})
+	})
 }

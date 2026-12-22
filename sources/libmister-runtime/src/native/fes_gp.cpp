@@ -273,6 +273,32 @@ bool FesGp::Poisoned()
 	return poisoned_;
 }
 
+Error FesGp::PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames)
+{
+	if (!pcm48k_stereo || frames == 0u) return {};
+	if (frames > 2048u) frames = 2048u;
+	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return {};
+	if (poisoned_)
+		return {ErrorCode::unsupported_interface, "GP mailbox poisoned", "menu"};
+	if (transport_ != FesGpTransport::de25_pr_bridge)
+		return {ErrorCode::unsupported_interface, "menu audio unsupported on transport", "menu"};
+	std::uint32_t csr = 0;
+	Error err = mmio_.Read32(0x0cu, &csr);
+	if (!err.ok()) return err;
+	if ((csr >> 16) != 0x4d41u)
+		return {ErrorCode::unsupported_interface, "PR shell lacks menu audio FIFO", "menu"};
+	err = mmio_.Write32(0x08u, 0x01u);
+	if (!err.ok()) return err;
+	for (std::size_t i = 0; i < frames; ++i) {
+		const std::uint32_t left = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u]);
+		const std::uint32_t right = static_cast<std::uint16_t>(pcm48k_stereo[i * 2u + 1u]);
+		err = mmio_.Write32(0x0cu, (left << 16) | right);
+		if (!err.ok()) return err;
+	}
+	return {};
+}
+
 Error FesGp::WaitVideoReady(std::uint64_t deadline)
 {
  std::lock_guard<std::mutex> lock(mutex_);
@@ -1721,10 +1747,10 @@ Error FesGpCoreDriver::CaptureZx81Tape(Clock& clock, std::uint64_t deadline,
 	const std::uint16_t initial_known = FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask |
 		FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask;
 	if ((initial_flags & ~initial_known) != 0) return Io("invalid ZX81 tape snapshot state");
-	// A fresh machine has no completed SAVE, so save_ready is false and Freeze
-	// is rejected by the mailbox. The all-clear flags are already a complete
-	// answer: there are no bytes to capture.
-	if (initial_flags == 0) return {};
+	// A fresh machine (or a PR-slot wake-up / overflowed SAVE with !save_ready
+	// and !save_busy) has no completed SAVE, so Freeze is rejected by the
+	// mailbox with E_STATE (4). Treat !ready && !busy as no bytes to capture.
+	if ((initial_flags & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotBusyMask)) == 0) return {};
 	error = ComputerCommand(FesComputerOpcodeMediaSnapshotControl, 0, FesComputerMediaSnapshotFreeze, deadline);
 	if (!error.ok()) return error;
 	auto resume = [&]() {
@@ -1984,9 +2010,11 @@ Error FesGpCoreDriver::CheckZx81SnapshotSaved(std::uint64_t deadline)
 	const std::uint16_t initial_known = FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotDirtyMask |
 		FesComputerMediaSnapshotFrozenMask | FesComputerMediaSnapshotBusyMask;
 	if ((initial_flags & ~initial_known) != 0) return Io("invalid ZX81 tape snapshot state");
-	// Freeze is valid only after SAVE completed. With no snapshot, there is
-	// nothing to persist and Stop can proceed without touching the mailbox.
-	if (initial_flags == 0) return {};
+	// Freeze is valid only after SAVE completed. With !save_ready and !save_busy
+	// (including stale PR-slot dirty/frozen wake-up bits or an overflowed SAVE),
+	// there is no completed snapshot to persist and Stop can proceed without
+	// hitting E_STATE (4). Keep failing if SAVE is busy or ready && dirty.
+	if ((initial_flags & (FesComputerMediaSnapshotReadyMask | FesComputerMediaSnapshotBusyMask)) == 0) return {};
 	error = ComputerCommand(FesComputerOpcodeMediaSnapshotControl, 0,
 		FesComputerMediaSnapshotFreeze, deadline);
 	if (!error.ok()) return error;

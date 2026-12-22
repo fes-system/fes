@@ -91,8 +91,10 @@ type Action struct {
 	FlightID          string
 	MediaBinding      protocol.DevelopmentMediaBinding
 	// MediaID and MediaName name the library medium ActionChangeDisk puts in.
-	MediaID   string
-	MediaName string
+	MediaID      string
+	MediaName    string
+	MediaUnit    uint8
+	HasMediaUnit bool
 }
 
 // ActionKind names a launcher request.
@@ -102,7 +104,6 @@ const (
 	ActionLaunch ActionKind = iota + 1
 	ActionOpenRoom
 	ActionBack
-	ActionOpenLibrary
 	ActionStop
 	ActionOpenTape
 	ActionResumeSession
@@ -125,4 +126,7 @@ const (
 	// ActionLaunchCartridge starts a scanned cartridge (GameID) on one
 	// installed kit core (CoreID) that boots a cartridge image.
 	ActionLaunchCartridge
+	// ActionLaunchCore starts an installed kit core (PackageID) that no
+	// library entry names, such as an arcade core; FamilyLabel names it.
+	ActionLaunchCore
 )

@@ -37,6 +37,7 @@ public:
 		std::uint64_t deadline) = 0;
 	virtual Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info) = 0;
 	virtual Error Revoke() = 0;
+	virtual bool NeedsRecovery() const { return false; }
 };
 
 class LinuxDe25MenuShellScanout final : public De25ShellScanout {
@@ -51,6 +52,7 @@ public:
 		std::uint64_t deadline) override;
 	Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info) override;
 	Error Revoke() override;
+	bool NeedsRecovery() const override;
 
 private:
 	LinuxDe25Menu& menu_;
@@ -64,6 +66,7 @@ struct De25HdmiPrShellSessionStatus {
 	bool core_running = false;
 	std::uint32_t active_persona_id = 0;
 	std::uint64_t hot_swap_count = 0;
+	std::uint64_t scanout_recovery_count = 0;
 	std::string control_build_id;
 };
 
@@ -106,6 +109,7 @@ public:
 	Error PollScanout(std::uint64_t deadline, MenuDisplayInfo* info);
 	Error SubmitScanoutFrame(std::uint8_t slot, std::uint32_t sequence,
 		std::uint64_t deadline);
+	Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames);
 	Error Shutdown(std::uint64_t deadline);
 	De25HdmiPrShellSessionStatus Status() const;
 	bool ActiveDescriptor(CoreDescriptor* out) const;
@@ -130,6 +134,7 @@ private:
 	CoreDescriptor active_descriptor_;
 	std::uint32_t active_persona_id_ = 0;
 	std::uint64_t hot_swap_count_ = 0;
+	std::uint64_t scanout_recovery_count_ = 0;
 };
 
 } // namespace native

@@ -142,8 +142,7 @@ func TestC64RoomShowsSavedSocketsAndDiskThenLaunches(t *testing.T) {
 	pkg := strings.Repeat("12", 32)
 	base := preparedComputer("fpga-c64-game", "Impossible Mission", "fes.c64")
 	base.PackageID = pkg
-	base.MediaID = disk
-	base.MediaRole = "disk"
+	base.Media = []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: disk}}
 	base.SlotExpansions = []hostclient.SlotExpansion{{Slot: 1, ExpansionID: slot, Ready: true}}
 	base.VariantCount = 2
 	japan := preparedComputer("fpga-c64-jp", "Impossible Mission", "fes.c64")
@@ -157,7 +156,7 @@ func TestC64RoomShowsSavedSocketsAndDiskThenLaunches(t *testing.T) {
 	})
 	text := frameText(frame)
 	for _, want := range []string{
-		"Socket 1", "Selected expansion cards", shortID(slot), "ready",
+		"Socket 1", "SELECTED EXPANSION CARDS", shortID(slot), "ready",
 		"Disk .d64", shortID(disk),
 		"1541", "unit 0",
 		"Tape .tap and .t64: not on this core",

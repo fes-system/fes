@@ -285,7 +285,8 @@ func pumpSDL(app *App, pads *sdlPadSet, now time.Time, renderer *C.SDL_Renderer)
 
 func padDump(app *App, pads *sdlPadSet) string {
 	snap := app.Snapshot()
-	return fmt.Sprintf("games=%d cols=%d focus=%d pads=%d", len(snap.Games), snap.Grid.Columns, snap.Grid.Focus, pads.len())
+	d := snap.Room.Destination
+	return fmt.Sprintf("room=%s games=%d focus=%s:%s availability=%s matches=%d pads=%d", snap.Room.ID, snap.Room.CachedGames, d.Kind, d.Label, d.Availability, len(d.Matches), pads.len())
 }
 
 func pollGamepads(app *App, pads *sdlPadSet, held map[Command]bool, stick *stickTracker, now time.Time) bool {
@@ -459,6 +460,39 @@ func takeEventText(ev *C.FogcastEvent) string {
 	return text
 }
 
+func sdlDesktopKeyBytes(code C.SDL_Keycode, mods C.SDL_Keymod) []byte {
+	switch code {
+	case C.SDLK_RETURN, C.SDLK_KP_ENTER:
+		return []byte{'\r'}
+	case C.SDLK_BACKSPACE:
+		return []byte{0x7f}
+	case C.SDLK_TAB:
+		return []byte{'\t'}
+	case C.SDLK_UP:
+		return []byte("\x1b[A")
+	case C.SDLK_DOWN:
+		return []byte("\x1b[B")
+	case C.SDLK_RIGHT:
+		return []byte("\x1b[C")
+	case C.SDLK_LEFT:
+		return []byte("\x1b[D")
+	case C.SDLK_HOME:
+		return []byte("\x1b[H")
+	case C.SDLK_END:
+		return []byte("\x1b[F")
+	case C.SDLK_DELETE:
+		return []byte("\x1b[3~")
+	case C.SDLK_PAGEUP:
+		return []byte("\x1b[5~")
+	case C.SDLK_PAGEDOWN:
+		return []byte("\x1b[6~")
+	}
+	if mods&C.SDL_KMOD_CTRL != 0 && code >= 'a' && code <= 'z' {
+		return []byte{byte(code - 'a' + 1)}
+	}
+	return nil
+}
+
 func dispatchSyntheticSDL(app *App, kind, which int) bool {
 	ev := C.FogcastEvent{kind: C.int(kind), which: C.int(which)}
 	return handleSDLEvent(app, newSDLPadSet(), &ev, time.Now(), nil)
@@ -481,6 +515,10 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		return true
 	case evText:
 		text := takeEventText(ev)
+		if app.ConsoleOpen() {
+			app.FeedConsoleBytes([]byte(text), now)
+			return false
+		}
 		if app.OSKOpen() {
 			app.TypeText(text, now)
 		}
@@ -490,6 +528,24 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		}
 		if ev.down != 0 {
 			app.NoteInput(InputKeyboard, int(ev.which))
+		}
+		if app.ConsoleOpen() {
+			if ev.down != 0 {
+				mods := C.SDL_GetModState()
+				switch {
+				case ev.code == C.SDLK_ESCAPE:
+					app.HandleDesktopEscape(now)
+				case ev.code == C.SDLK_TAB && mods&C.SDL_KMOD_ALT != 0:
+					app.CycleDesktopWindow(now)
+				case ev.code == C.SDLK_RIGHTBRACKET && mods&C.SDL_KMOD_CTRL != 0:
+					app.CloseConsole(now)
+				default:
+					if raw := sdlDesktopKeyBytes(C.SDL_Keycode(ev.code), mods); len(raw) > 0 {
+						app.FeedConsoleBytes(raw, now)
+					}
+				}
+			}
+			return false
 		}
 		if app.OSKOpen() {
 			return handleSearchKey(app, ev, now)
@@ -531,8 +587,22 @@ func handleSDLEvent(app *App, pads *sdlPadSet, ev *C.FogcastEvent, now time.Time
 		if ev.code != C.SDL_BUTTON_LEFT {
 			return false
 		}
+		if app.ConsoleOpen() {
+			app.PointerButtonFrom(int(ev.which), int(ev.x), int(ev.y), 1, ev.down != 0, now)
+			return false
+		}
 		if ev.down != 0 {
 			app.PointerClickFrom(int(ev.which), int(ev.x), int(ev.y), now)
+		}
+	case evMouseWheel:
+		if app.ConsoleOpen() {
+			dy := int(ev.dy)
+			if dy == 0 && ev.dy > 0 {
+				dy = 1
+			} else if dy == 0 && ev.dy < 0 {
+				dy = -1
+			}
+			app.PointerWheel(dy, now)
 		}
 	case evPadAdded:
 		id := C.SDL_JoystickID(ev.which)
@@ -743,4 +813,8 @@ func sdlPadSentCode(pads *sdlPadSet, id uint32, btn remoteinput.Code) remoteinpu
 	default:
 		return 0
 	}
+}
+
+func sdlPadForTest(pads *sdlPadSet, id uint32) *sdlPad {
+	return pads.pads[C.SDL_JoystickID(id)]
 }

@@ -14,6 +14,7 @@ import subprocess
 
 PROFILE = 'image/kernel/de25-platform'
 DRIVER = 'image/kernel/de25-dma'
+PERSISTENT_SHELL_CONTRACT = 'de25-hdmi-pr-shell-v1'
 
 
 def _regular(path):
@@ -63,4 +64,11 @@ def kernel_matches_tree(directory, root):
         changed = sorted(name for name in set(recorded) | set(current) if recorded.get(name) != current.get(name))
         raise ValueError('owner kernel driver sources differ from this tree: ' + ', '.join(changed[:8])
                          + (' ...' if len(changed) > 8 else ''))
+    if (record.get('static_expansion_enabled') is not True or
+            record.get('hdmi_pr_shell_contract') != PERSISTENT_SHELL_CONTRACT or
+            inputs.get('static_expansion_enabled') is not True):
+        raise ValueError(
+            'owner kernel lacks persistent HDMI+PR shell capability '
+            '(de25-hdmi-pr-shell-v1); rebuild with de25_kernel_platform.py'
+        )
     return record

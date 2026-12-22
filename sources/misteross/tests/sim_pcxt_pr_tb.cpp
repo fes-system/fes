@@ -96,8 +96,6 @@ int main(int argc, char** argv)
     auto* top = new Vhdmi_pr_realcore_slot_pcxt;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -108,8 +106,8 @@ int main(int argc, char** argv)
     top->win_writeresponsevalid = 0;
     top->eval();
 
-    // 2 MiB HPS DDR window backing store (bytes 0..0x1FFFFF).
-    std::vector<uint8_t> ddr(2u * 1024u * 1024u, 0);
+    // 16 MiB HPS DDR window backing store (bytes 0..0xFFFFFF; capture ring at 0x00A00000).
+    std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0);
     // Pre-seed BIOS warm-boot word 0040:0072 with nonzero to verify clear.
     ddr[0x00472] = 0x34u;
     ddr[0x00473] = 0x12u;
@@ -122,20 +120,14 @@ int main(int argc, char** argv)
         uint16_t be;
     };
     std::deque<Pending> inflight;
-    uint64_t next_sys = 0, next_pix = 0, sys_cycle = 0;
-    bool prev_sys = false, prev_pix = false;
-    bool video_active_seen = false, prev_de = false, prev_vs = false;
-    uint64_t active_px = 0, lit_px = 0, completed_frames = 0, lit_in_done_frame = 0, lit_ever = 0;
-    uint64_t ddr_reads = 0, ddr_writes = 0;
+    uint32_t wburst_addr = 0;
+    uint8_t wburst_rem = 0;
+    uint64_t sys_cycle = 0;
+    bool prev_sys = false;
+    uint64_t ddr_reads = 0, ddr_writes = 0, cap_writes = 0;
 
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;
-            top->pixel_clk = !top->pixel_clk;
-        }
+        top->clk = !top->clk;
         top->eval();
 
         if (top->clk && !prev_sys) {
@@ -168,56 +160,61 @@ int main(int argc, char** argv)
                 }
             }
 
-            const bool stall = ((sys_cycle % 7u) == 3u) || !inflight.empty();
+            const bool stall = ((sys_cycle % 7u) == 3u) || (!inflight.empty() && wburst_rem == 0);
             top->win_waitrequest = stall ? 1 : 0;
             if (!stall && (top->win_read || top->win_write)) {
                 if (top->win_read && top->win_write) fail("simultaneous win_read and win_write", sys_cycle);
-                if (top->win_burstcount != 1u) fail("unexpected win_burstcount != 1", sys_cycle);
-                const uint32_t addr = (top->win_address & ~0xfu);
-                if (addr + 16u > ddr.size()) fail("win_address out of 2 MiB bench range", sys_cycle);
-                Pending p{};
-                p.is_write = top->win_write != 0;
-                p.addr = addr;
-                p.countdown = p.is_write ? 1u : 2u;
-                p.be = static_cast<uint16_t>(top->win_byteenable & 0xffffu);
-                if (p.is_write) {
+                if (top->win_read) {
+                    if (wburst_rem != 0) fail("win_read issued mid write burst", sys_cycle);
+                    if (top->win_burstcount != 1u) fail("unexpected read win_burstcount != 1", sys_cycle);
+                    const uint32_t addr = (top->win_address & ~0xfu);
+                    if (addr + 16u > ddr.size()) fail("win_address out of 16 MiB bench range", sys_cycle);
+                    Pending p{};
+                    p.is_write = false;
+                    p.addr = addr;
+                    p.countdown = 2u;
+                    ++ddr_reads;
+                    inflight.push_back(p);
+                } else {
+                    const uint8_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                    const uint32_t beat_addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                    if (beat_addr + 16u > ddr.size()) fail("win_address out of 16 MiB bench range", sys_cycle);
                     ++ddr_writes;
+                    if (beat_addr >= 0x00a00000u) ++cap_writes;
+                    const uint16_t be = static_cast<uint16_t>(top->win_byteenable & 0xffffu);
+                    std::array<uint8_t, 16> bytes{};
                     for (int w = 0; w < 4; ++w) {
                         const uint32_t word = top->win_writedata[w];
                         for (int b = 0; b < 4; ++b)
-                            p.wdata[static_cast<size_t>(w * 4 + b)] = static_cast<uint8_t>((word >> (b * 8)) & 0xffu);
+                            bytes[static_cast<size_t>(w * 4 + b)] = static_cast<uint8_t>((word >> (b * 8)) & 0xffu);
                     }
-                } else {
-                    ++ddr_reads;
+                    if (wburst_rem == 0) {
+                        wburst_addr = beat_addr + 16u;
+                        wburst_rem = static_cast<uint8_t>(bc - 1u);
+                    } else {
+                        wburst_addr = beat_addr + 16u;
+                        --wburst_rem;
+                    }
+                    if (wburst_rem == 0) {
+                        for (uint32_t i = 0; i < 16; ++i) {
+                            if ((be >> i) & 1u) ddr[beat_addr + i] = bytes[i];
+                        }
+                        Pending p{};
+                        p.is_write = true;
+                        p.addr = beat_addr;
+                        p.countdown = 1u;
+                        p.be = 0;
+                        inflight.push_back(p);
+                    } else {
+                        for (uint32_t i = 0; i < 16; ++i) {
+                            if ((be >> i) & 1u) ddr[beat_addr + i] = bytes[i];
+                        }
+                    }
                 }
-                inflight.push_back(p);
             }
         }
 
-        if (top->pixel_clk && !prev_pix) {
-            if (top->video_active) video_active_seen = true;
-            const uint32_t v = top->machine_video;
-            const bool de = (v >> 24) & 1u;
-            const bool vs = (v >> 26) & 1u;
-            const uint32_t rgb = v & 0xffffffu;
-            if (de) {
-                ++active_px;
-                if (rgb != 0u) { ++lit_px; ++lit_ever; }
-            }
-            if (vs && !prev_vs) {
-                if (active_px == 1280u * 720u) {
-                    ++completed_frames;
-                    if (lit_px > lit_in_done_frame) lit_in_done_frame = lit_px;
-                }
-                active_px = 0;
-                lit_px = 0;
-            }
-            prev_de = de;
-            prev_vs = vs;
-            (void)prev_de;
-        }
         prev_sys = top->clk;
-        prev_pix = top->pixel_clk;
     };
 
     auto run_sys = [&](uint64_t n) {
@@ -267,7 +264,6 @@ int main(int argc, char** argv)
 
     run_sys(24);
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys(16);
 
     // 1. PR ID + initial idle state.
@@ -291,6 +287,7 @@ int main(int argc, char** argv)
 
     // 3. Probe GP identity and verify EXECUTION_RELEASE fails before firmware upload.
     if (gp(1, 0, 0) != 0x4546u) fail("identity magic mismatch", sys_cycle);
+    if ((gp(1, 7, 0) & 0x1000u) == 0u) fail("missing HPS DDR capability bit (0x1000)", sys_cycle);
     gp(2, 0, 1, true, 4);
 
     // 4. Upload 73,728-byte firmware (64 KiB ROM + 4 KiB CGA + 4 KiB MDA font) + commit.
@@ -319,30 +316,28 @@ int main(int argc, char** argv)
         if (ddr[0x0f0000u + i] != firmware[i]) fail("DDR ROM byte mismatch", sys_cycle);
     }
 
-    // 5. Release 8088 execution -> wait for RAM markers at [0500h..0501h] and lit CGA 720p frame.
+    // 5. Release 8088 execution -> wait for RAM markers at [0500h..0501h] and FVI1 raw capture writes.
     gp(2, 0, 1);
+    auto ddr_u32 = [&](uint32_t off) -> uint32_t {
+        return uint32_t(ddr[off]) | (uint32_t(ddr[off + 1]) << 8) |
+               (uint32_t(ddr[off + 2]) << 16) | (uint32_t(ddr[off + 3]) << 24);
+    };
     bool ram_ok = false;
+    bool cap_frame_ok = false;
     for (uint64_t i = 0; i < 7000000ull; ++i) {
         run_sys(1);
         if (ddr[0x00500] == 0x5au && ddr[0x00501] == 0xa5u) ram_ok = true;
-        if (ram_ok && video_active_seen && completed_frames >= 2 && lit_in_done_frame > 0) break;
+        for (uint32_t slot = 0; slot < 3u; ++slot) {
+            const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u;
+            if (ddr_u32(tr + 44u) == 0x31495646u && ddr_u32(tr) != 0u) cap_frame_ok = true;
+        }
+        if (ram_ok && cap_frame_ok) break;
     }
     if (!ram_ok) fail("8088 did not write 5A/A5 to DDR 0000:0500", sys_cycle);
-    if (!video_active_seen) fail("video_active never asserted", sys_cycle);
-    if (completed_frames < 2) fail("fewer than 2 complete 1280x720 frames observed", sys_cycle);
-    if (lit_in_done_frame == 0) {
-        auto* r = top->rootp;
-        std::fprintf(stderr,
-            "diag: frames=%llu st1=%08x capturing=%d bad=%d front_valid=%d sent=%d recv=%d hold_src=%d lit_ever=%llu\n",
-            static_cast<unsigned long long>(completed_frames), read_pr(1),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video__DOT__capturing),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video__DOT__bad),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video__DOT__front_valid),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video__DOT__sent),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video__DOT__received),
-            int(r->hdmi_pr_realcore_slot_pcxt__DOT__video_hold_src),
-            static_cast<unsigned long long>(lit_ever));
-        fail("no lit CGA pixels observed in completed frame", sys_cycle);
+    if (cap_writes == 0 || !cap_frame_ok) {
+        std::fprintf(stderr, "diag: cap_writes=%llu st1=%08x st2=%08x\n",
+                     static_cast<unsigned long long>(cap_writes), read_pr(1), read_pr(2));
+        fail("no committed FVI1 raw capture frame observed at 0x00A00000", sys_cycle);
     }
 
     // 6. Assert PR reset mid-run and confirm window_idle returns cleanly to 1.
@@ -363,12 +358,11 @@ int main(int argc, char** argv)
     if (top->win_read || top->win_write || !inflight.empty())
         fail("Avalon-MM transactions did not drain cleanly on PR reset", sys_cycle);
 
-    std::printf("PASS[pcxt-pr]: DDR r=%llu w=%llu, RAM [0500]=%02x %02x, frames=%llu lit_px=%llu\n",
+    std::printf("PASS[pcxt-pr]: DDR r=%llu w=%llu cap_w=%llu, RAM [0500]=%02x %02x, FVI1=1\n",
                 static_cast<unsigned long long>(ddr_reads),
                 static_cast<unsigned long long>(ddr_writes),
-                ddr[0x00500], ddr[0x00501],
-                static_cast<unsigned long long>(completed_frames),
-                static_cast<unsigned long long>(lit_in_done_frame));
+                static_cast<unsigned long long>(cap_writes),
+                ddr[0x00500], ddr[0x00501]);
     delete top;
     return 0;
 }

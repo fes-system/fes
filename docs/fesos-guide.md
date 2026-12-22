@@ -8,10 +8,10 @@ live in [DE25 embedded OS](design/de25-embedded-os.md). Dual-boot with
 Linux is [de25-dualboot.md](de25-dualboot.md). The SD launcher build is
 [platform/embedded/nano/launcher.md](../platform/embedded/nano/launcher.md).
 The System Shell command list is
-[platform/embedded/tamago/shell/README.md](../platform/embedded/tamago/shell/README.md).
+[platform/embedded/fesos/shell/README.md](../platform/embedded/fesos/shell/README.md).
 
 FesOS is the intended primary DE25 OS
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). DE25 Linux
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). DE25 Linux
 stays the backup and recovery path.
 
 ## Build interlock
@@ -24,7 +24,7 @@ These Makefile targets call that check:
 
 | Target | Interlock |
 | --- | --- |
-| `make embedded` | `experiment.py`, then `platform/embedded/tamago/run.py` |
+| `make embedded` | `experiment.py`, then `platform/embedded/fesos/run.py` |
 | `make de25-embedded-image` | `experiment.py`, then `launcher_image.py` |
 | `make de25-dualboot-image` | `experiment.py`, then `dualboot_image.py` |
 | `make verify-de25-dualboot-image` | `dualboot_image_verify.py` calls `require_experiment` |
@@ -40,7 +40,7 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 make embedded EMBEDDED_ARGS="--help"
 ## Building and booting
 
 Toolchain setup (TamaGo Go 1.26.5, modules, FogCast embedded host) is in
-[platform/embedded/tamago/README.md](../platform/embedded/tamago/README.md).
+[platform/embedded/fesos/README.md](../platform/embedded/fesos/README.md).
 `run.py` requires Python 3, `qemu-system-aarch64` with `ramfb`, and
 `mtools`. It writes only under a fresh `out/` directory.
 
@@ -77,12 +77,16 @@ when the profile's SD control is `fes-owned-sd-pio-v1`. Shared USB then
 defaults to `multi` unless `--c64-disk-swap` is set, in which case it
 defaults to `boot-keyboard`. `--pr-shell` alone opts in to the persistent
 HDMI+PR shell (`de25-hdmi-pr-shell-v1`). Persona switching is
-[DE25 PR-shell personas](de25-pr-shell-personas.md).
+[DE25 PR-shell personas](de25-pr-shell-personas.md). `--display-modes` offers
+the experimental 50 Hz output setting in Tenfoot. It cannot be
+combined with `--hdmi-bus`, whose driver announces 60 Hz.
 
 SD boot trials need no separate human approval. Flash, JTAG and QSPI
 writes still need the owner's direct message. Exact-head DE25 kit HIL
 for `platform/embedded/` changes claims a kit through
 `de25_pool.py --wait --run` ([DE25 kit HIL](de25-kit-hil.md)).
+Card build, dual-boot slot update and kit registration:
+[kit provisioning](ops/kit-provisioning.md).
 
 ## Local UART and HDMI System Shell
 
@@ -106,7 +110,7 @@ prints on that console while Tenfoot runs.
 Useful shell commands include `status` (`diag`), `dmesg`, `net`, `ntp`,
 `usb`, `hdmi`, `core`, `packages`, `boot`, `screenshot` and `reboot`.
 The full command list is in the
-[shell README](../platform/embedded/tamago/shell/README.md).
+[shell README](../platform/embedded/fesos/shell/README.md).
 
 ## Kit lease, diagnostics and dual-boot HTTP
 
@@ -116,7 +120,7 @@ unauthenticated. FogCast discovers `_fogcast._tcp.local.`, authenticates
 health, matches the target UUID, then reads `GET /v1/kit/lease` and
 `GET /v1/status`. The local launcher reports owner `native-tenfoot`.
 
-Kit control routes on FesOS (`platform/embedded/tamago/agentapi/`):
+Kit control routes on FesOS (`platform/embedded/fesos/agentapi/`):
 
 | Route | Effect |
 | --- | --- |
@@ -148,7 +152,7 @@ Dual-boot selector:
 | Route | Effect |
 | --- | --- |
 | `GET /v1/boot/os` | Active, default and next OS |
-| `POST /v1/boot/os` | Select `linux` or `tamago` (`target`, `persist`, `reboot`) |
+| `POST /v1/boot/os` | Select `linux` or `fesos` (`target`, `persist`, `reboot`) |
 | `POST /v1/boot/upload` | A/B upload trial, when that path is wired |
 
 HDMI+PR shell and CPU-HDMI routes are listed in
@@ -159,11 +163,11 @@ install is [kit core library](kit-core-library.md)
 ## Catalog client
 
 FesOS runs an in-process Catalog v2 client
-(`platform/embedded/tamago/nativecatalog`). On a networked `fpgaload`
+(`platform/embedded/fesos/nativecatalog`). On a networked `fpgaload`
 boot it starts with the official source
 `https://catalog.fes-system.org/v2/{channel}` (`stable`, `nightly` or
 `experimental`). Extra sources persist on writable FESDATA3 as
-`tamago/catalog-sources.json`. Installed rooms live under `rooms/`;
+`fesos/catalog-sources.json`. Installed rooms live under `rooms/`;
 themes under `themes/`.
 
 The client refuses to fetch until the wall clock is synchronized

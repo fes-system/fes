@@ -1,4 +1,5 @@
 import copy
+import itertools
 import json
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ def results_for(selected=(), cores=(), modes=None, tier='full', full=()):
     results = {'plan': {'result': 'success', 'outputs': {
         'lanes': json.dumps(lanes), 'cores': json.dumps(list(cores)),
         'test_modes': json.dumps(modes),
-        'parent_partitions': json.dumps(parent_partitions(modes['media'])),
+        'parent_partitions': json.dumps(parent_partitions(modes)),
         'sim_tier': tier, 'full_tier_cores': json.dumps(list(full)),
         'simulations': json.dumps(simulation_matrix(list(cores), tier, list(full)))}}}
     results.update({job: {'result': 'success' if lanes[lane] else 'skipped'}
@@ -29,16 +30,20 @@ def results_for(selected=(), cores=(), modes=None, tier='full', full=()):
 
 class TierTests(unittest.TestCase):
     def test_parent_partition_matrix_cannot_omit_duplicate_or_add_work(self):
-        for media in (False, True):
-            modes = dict(video=False, media=media, full_race=False)
+        for video, media in itertools.product((False, True), repeat=2):
+            modes = dict(video=video, media=media, full_race=False)
             results = results_for(['parent'], modes=modes)
             require_success(results)
-            for partitions in (None, [], ['media'], ['software', 'software'], ['software', 'unexpected']):
-                with self.subTest(media=media, partitions=partitions):
+            for partitions in (None, [], ['media'], ['software', 'software'], ['software', 'unexpected'],
+                               ['software'], ['software', 'video'], ['software', 'media'],
+                               ['software', 'video', 'media']):
+                if partitions == parent_partitions(modes):
+                    continue
+                with self.subTest(video=video, media=media, partitions=partitions):
                     results['plan']['outputs']['parent_partitions'] = json.dumps(partitions)
                     with self.assertRaisesRegex(ValueError, 'Parent matrix'):
                         require_success(results)
-            results['plan']['outputs']['parent_partitions'] = json.dumps(parent_partitions(media))
+            results['plan']['outputs']['parent_partitions'] = json.dumps(parent_partitions(modes))
             results['parent-tests']['result'] = 'cancelled'
             with self.assertRaises(ValueError): require_success(results)
 
@@ -147,14 +152,14 @@ class GateTests(unittest.TestCase):
         all_modes = {'video': True, 'media': True, 'full_race': True}
         for selected, cores, modes in [((), (), None), (('parent', 'fpga'), (), None),
                                        (('host', 'parent'), (), None),
-                                       (('parent', 'tamago'), (), None),
+                                       (('parent', 'fesos'), (), None),
                                        (LANES, CORES, all_modes)]:
             with self.subTest(selected=selected):
                 require_success(results_for(selected, cores, modes))
-        skipped_tamago = results_for(('parent', 'tamago'))
-        skipped_tamago['tamago']['result'] = 'skipped'
+        skipped_fesos = results_for(('parent', 'fesos'))
+        skipped_fesos['fesos']['result'] = 'skipped'
         with self.assertRaises(ValueError):
-            require_success(skipped_tamago)
+            require_success(skipped_fesos)
 
     def test_selected_modes_must_be_valid_and_lane_consistent(self):
         baseline = results_for(LANES, CORES,
@@ -269,7 +274,7 @@ class SimulationMatrixTests(unittest.TestCase):
         smoke = [row['target'] for row in simulation_matrix(['pcxt'], 'smoke')['include']]
         self.assertEqual(full, ['sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                 'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
-                                'sim-fes-pcxt-video'])
+                                'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'])
         self.assertEqual(smoke, ['sim-fes-pcxt-smoke', 'sim-fes-pcxt-machine', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
                                  'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox'])
         self.assertNotIn('sim-fes-pcxt-dos', smoke)

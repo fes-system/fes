@@ -16,15 +16,29 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+	case protocol.DreamcastPlatform:
+		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
 	case protocol.PsxPlatform:
 		core, profile, name, bios = protocol.MisterPsxCore, protocol.MisterShellProfile, "MiSTer PSX", s.psxBIOS
 	}
-	if bios == "" {
+	if bios == "" && game.System != protocol.ArcadePlatform {
 		return catalog.CoreEntry{}, protocol.FirmwareAdmissionError("configure firmware for " + name)
 	}
 	if game.Kind != catalog.SourceKindRaw || game.State != catalog.SourceStateAvailable ||
 		!game.RootOnline || !directMediaFile(game) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
+	}
+	if game.System == protocol.ArcadePlatform {
+		root, ok := s.libraryRoot(game.LibraryID)
+		if !ok {
+			return catalog.CoreEntry{}, canonicalError(protocol.CodeROMNotFound, nil)
+		}
+		id, err := catalog.ArcadeCoreID(root.Path, game.RelativePath)
+		if err != nil {
+			return catalog.CoreEntry{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+				Message: "could not read the arcade game: " + err.Error(), Cause: err}
+		}
+		core, profile, name, media = id, protocol.MisterShellProfile, id, "arcade game"
 	}
 	if s.corePackages == nil {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -52,8 +66,13 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 
 // directMediaFile is a game file its platform's direct launch reads.
 func directMediaFile(game catalog.Game) bool {
-	if game.System == protocol.NeoGeoPlatform {
+	switch game.System {
+	case protocol.DreamcastPlatform:
+		return catalog.IsDreamcastImage(game.RelativePath)
+	case protocol.NeoGeoPlatform:
 		return catalog.IsNeoGeoCartridge(game.RelativePath)
+	case protocol.ArcadePlatform:
+		return catalog.IsArcadeGame(game.RelativePath)
 	}
 	return catalog.IsPceCDImage(game.RelativePath)
 }
@@ -61,6 +80,9 @@ func directMediaFile(game catalog.Game) bool {
 // directCDPackageTakesDisc accepts an application that requires its media,
 // or a MiSTer shell port that streams its files, as the PSX and Neo Geo ports do.
 func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
+	if d.Core.ID == protocol.DreamcastCore {
+		return protocol.DeclaresDreamcast(d)
+	}
 	if d.ABI.ID == "fes.mister-shell" {
 		for _, capability := range protocol.DeclaredCoreMediaCapabilities(d) {
 			if capability.Interface == protocol.MediaStreamInterface() {
@@ -76,6 +98,29 @@ func directCDPackageError(message string) error {
 	return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Phase: "prepare", Message: message}
 }
 
+func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*catalog.PceCDImage, error) {
+	if s.dreamcastBIOS == "" {
+		return nil, protocol.FirmwareAdmissionError("configure firmware.dreamcast_bios")
+	}
+	var folder, name string
+	if disc {
+		game, err := s.Game(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		root, ok := s.libraryRoot(game.LibraryID)
+		if !ok || root.System != protocol.DreamcastPlatform || game.System != root.System || game.Kind != catalog.SourceKindRaw || !game.RootOnline || game.State != catalog.SourceStateAvailable || !directMediaFile(game) {
+			return nil, canonicalError(protocol.CodeROMNotFound, nil)
+		}
+		folder, name = root.Path, game.RelativePath
+	}
+	image, err := catalog.OpenDreamcast(ctx, folder, name, s.dreamcastBIOS, s.dreamcastFlash)
+	if err != nil {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare", Message: err.Error(), Cause: err}
+	}
+	return image, nil
+}
+
 func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia, string, error) {
 	game, err := s.Game(ctx, id)
 	if err != nil {
@@ -87,19 +132,23 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 		!game.RootOnline || !directMediaFile(game) {
 		return nil, "", canonicalError(protocol.CodeROMNotFound, nil)
 	}
-	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCard, "CD disc"
+	open, bios, what := catalog.OpenPceCD, s.pceCDSystemCard, "CD disc and BIOS"
 	switch game.System {
 	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
-		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge"
+		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge and BIOS"
+	case protocol.DreamcastPlatform:
+		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
 		open, bios = catalog.OpenPsxCD, s.psxBIOS
+	case protocol.ArcadePlatform:
+		open, bios, what = catalog.OpenArcade, "", "arcade game"
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {
 		return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
-			Message: "could not prepare " + what + " and BIOS", Cause: err}
+			Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
 	}
 	return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
 }

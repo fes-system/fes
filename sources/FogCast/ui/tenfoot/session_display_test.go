@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"io"
 	"net/http"
@@ -19,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -70,7 +71,7 @@ func (f *transitionPadFeed) CloseBound(localfeed.Binding) {}
 
 func kitDisplayApp(t *testing.T, server *httptest.Server) (*App, *transitionPadFeed) {
 	t.Helper()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	feed := &transitionPadFeed{}
@@ -1087,7 +1088,7 @@ func TestKitTapePickerArmsSavedZX81ProgramWithoutReimport(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.mu.Lock()
 	app.session = prior
@@ -1612,6 +1613,76 @@ func TestKitC64DiskMediaSwapsAndEjectsOverPlay(t *testing.T) {
 	for i := range wantVisible {
 		if visibleSnapshot[i] != wantVisible[i] {
 			t.Fatalf("display handoff = %v", visibleSnapshot)
+		}
+	}
+}
+
+func TestKitSurroundRetriesTransientBusyAndSucceeds(t *testing.T) {
+	prevDelay := transientBusyRetryDelay
+	transientBusyRetryDelay = 5 * time.Millisecond
+	defer func() { transientBusyRetryDelay = prevDelay }()
+
+	prior := computerTapeDisplaySession()
+	kit := &surroundKit{presenter: &countingSessionMenu{}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/session/display" {
+			http.NotFound(w, r)
+			return
+		}
+		display := readSessionDisplay(t, r)
+		kit.mu.Lock()
+		kit.displays = append(kit.displays, display)
+		n := len(kit.displays)
+		kit.mu.Unlock()
+		if display == protocol.SessionDisplayShown && n <= 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"BUSY","message":"busy"}}`))
+			return
+		}
+		status := menudisplay.Status{Available: display.Visible, Session: true, PackageID: prior.CorePackage.PackageID,
+			CoreGeneration: prior.CorePackage.Generation, Width: 1280, Height: 720, Stride: 5120, ByteCount: menudisplay.FrameBytes,
+			Picture: []int{312, 90, 656, 540}}
+		if display.Visible {
+			status.Generation = 4
+		}
+		kit.presenter.set(status)
+		writeKitDisplaySession(w, prior)
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	display, err := gfx.NewMenuDisplayWithPresenter(kit.presenter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(display.Close)
+	app.SetMenuDisplay(display)
+	app.SetSurround(true)
+	app.mu.Lock()
+	app.session = prior
+	app.syncGPUParkLocked()
+	app.mu.Unlock()
+
+	waitFor(t, app, "surround active after transient 409 BUSY", func(s Snapshot) bool {
+		app.mu.Lock()
+		busy := app.sessionDisplayBusy
+		app.mu.Unlock()
+		return s.Surround.Active && !busy
+	})
+	app.mu.Lock()
+	failed := app.surroundFailed
+	app.mu.Unlock()
+	if failed {
+		t.Fatal("surroundFailed latched true on transient 409 BUSY")
+	}
+	got := kit.requests()
+	if len(got) != 3 {
+		t.Fatalf("display requests = %+v, want 3 SessionDisplayShown attempts", got)
+	}
+	for i, d := range got {
+		if d != protocol.SessionDisplayShown {
+			t.Fatalf("display request[%d] = %+v, want SessionDisplayShown", i, d)
 		}
 	}
 }

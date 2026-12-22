@@ -714,6 +714,12 @@ public:
 	{ keyboard = rows; ++keyboard_calls; return control_error; }
 	mister::Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++media_calls; return control_error; }
+	void NameMedia(const std::string& name) override { extension = name; }
+	bool KeepsSave(const std::vector<std::uint8_t>&) override { return keeps_save; }
+	mister::Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ media = bytes; backup = *save; ++cartridge_calls; return control_error; }
+	mister::Error ReadBackup(std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ *save = backup; return control_error; }
 	mister::Error LoadMediaLive(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++live_media_calls; return control_error; }
 	mister::Error ClearMedia(std::uint64_t) override
@@ -738,7 +744,10 @@ public:
 	unsigned unit_insert_calls = 0, unit_eject_calls = 0;
 	mister::KeyboardHidRows keyboard{};
 	std::vector<std::uint8_t> media;
-	unsigned keyboard_calls = 0, media_calls = 0, live_media_calls = 0, clear_calls = 0;
+	std::vector<std::uint8_t> backup;
+	bool keeps_save = false;
+	std::string extension;
+	unsigned keyboard_calls = 0, media_calls = 0, cartridge_calls = 0, live_media_calls = 0, clear_calls = 0;
 	mister::Error control_error;
 	std::vector<std::uint16_t> live_data{1, 0};
 	std::vector<std::vector<std::uint16_t>> restored_data;
@@ -2498,6 +2507,10 @@ void TestNativeMenuBlitterPresent(std::uint16_t declared_minor)
  assert(hardware.menu_display().blitter_minor==(has_blitter?declared_minor:0));
  assert((operations.granted==std::vector<std::uint64_t>{8388608,has_blitter?83886080u:8388608u})&&
   operations.Granted()&&operations.cleans==0);
+ {
+  const std::int16_t sample[2]={123,123};
+  assert(hardware.PlayMenuAudio(sample,1).code==mister::ErrorCode::unsupported_interface);
+ }
  if(!has_blitter) {
   // Minor 0 remains a CPU-only menu grant. No peer can opt the shared window
   // into list-only commits, so CPU presentation remains available afterwards.
@@ -7219,6 +7232,12 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  const auto started=runtime.Start(menu.path,menu_package.package_id);
  if(!started.ok())fprintf(stderr,"DE25 allocated MENU startup: %s (%s)\n",started.message.c_str(),started.phase.c_str());
  assert(started.ok());
+ CapturedFrame safe_black;
+ assert(runtime.CaptureFrame(FrameCaptureSource::display,&safe_black).ok());
+ assert(safe_black.source=="menu"&&safe_black.capture_format=="bgrx8888"&&
+  safe_black.width==1280&&safe_black.height==720&&safe_black.stride==1280u*3u&&
+  safe_black.sequence==0&&safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(safe_black.rgb24.begin(),safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
  // Export the real serialized production capabilities for the independent
  // agent decoder regression; the regular test needs no output file.
  if(!clean_shutdown) {
@@ -7244,6 +7263,17 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1,
   ProgrammingProfile::de25_hps_first_v1,ProgrammingProfile::de25_linux_menu_v1}));
  assert(base.fpga.hps_ddr_calls==0&&base.i2c.write_calls==0&&base.input.open_calls==0);
+ assert(runtime.LoadCore(menu.path,menu_package.package_id).ok());
+ CapturedFrame active_menu_safe_black;
+ const Error active_capture=runtime.CaptureFrame(FrameCaptureSource::display,&active_menu_safe_black);
+ if(!active_capture.ok())fprintf(stderr,"DE25 active MENU capture: %s (%s)\n",active_capture.message.c_str(),active_capture.phase.c_str());
+ assert(active_capture.ok());
+ assert(active_menu_safe_black.source=="menu"&&active_menu_safe_black.capture_format=="bgrx8888"&&
+  active_menu_safe_black.width==1280&&active_menu_safe_black.height==720&&
+  active_menu_safe_black.stride==1280u*3u&&active_menu_safe_black.sequence==0&&
+  active_menu_safe_black.rgb24.size()==1280u*720u*3u&&
+  std::all_of(active_menu_safe_black.rgb24.begin(),active_menu_safe_black.rgb24.end(),[](char pixel){return pixel==0;}));
+ assert(runtime.Stop().ok());
  if(clean_shutdown) {
   // No release while a computer owns the context. A normal Stop returns to
   // MENU; the final shutdown must prove drain and OWNER_IDLE before release.
@@ -7887,6 +7917,38 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    if(files)
     assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
      capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
+   if(files&&!windowed) {
+    // A library cartridge: the file behind the user's boot ROM is the one its
+    // digest names, and its save is kept from one launch to the next.
+    TempDirectory saves,upload;
+    const std::string rom="cartridge";
+    std::string stream=std::string("FESBOOT1")+std::string("\1\0\0\0\0\0\0\0\4\0\0\0",12)+"BIOS"+rom;
+    upload.File("stream",stream);
+    Sha256 hash;hash.Update(rom.data(),rom.size());
+    MediaDataQuery binding{saves.path,"mister.nes","a-game",Sha256Hex(hash.Final()),0,{}};
+    const auto launch=[&](const MediaDataQuery& query) {
+     return runtime.LoadComputerMediaStream(upload.path+"/stream",port_package.package_id,
+      runtime.status().generation,std::uint32_t(stream.size()),query);
+    };
+    assert(launch(binding).ok()&&shell.media_calls==1&&shell.cartridge_calls==0);
+    assert(shell.extension.empty());
+    shell.keeps_save=true;binding.extension="fds";
+    auto other=binding;other.base_media_id=std::string(64,'a');
+    assert(launch(other).code==mister::ErrorCode::invalid_request&&shell.cartridge_calls==0);
+    assert(launch(binding).ok()&&shell.cartridge_calls==1&&shell.backup.empty()&&shell.extension=="fds");
+    assert(shell.media==std::vector<std::uint8_t>(stream.begin(),stream.end()));
+    const MediaDataIdentity identity{binding.core_id,binding.game_id,binding.base_media_id,0};
+    MediaDataInspection saved;
+    // Stop leaves no record for a game that never saved.
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="absent");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    shell.backup.assign(1536,0x5a);
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="present");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    assert(shell.backup==std::vector<std::uint8_t>(1536,0x5a));
+    assert(runtime.Stop().ok()&&DiscardMediaData(saves.path,identity,saved.revision,&saved).ok());
+    continue;
+   }
    assert(runtime.Stop().ok());
   }
  }
@@ -8165,6 +8227,113 @@ void TestPersistentShellDriverAttachDetachAndFloppyIO()
 		mister::ErrorCode::unsupported_interface);
 }
 
+void TestPersistentShellReportsMediaStreamCapability()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+
+	struct StreamMmio final : Mmio {
+		std::uint32_t gpo = 0;
+		bool ack = false;
+		std::uint16_t abi_tag = FesSimpleComputerAbiTag;
+		std::uint32_t caps = FesSimpleComputerCapabilityKeyboard |
+			FesSimpleComputerCapabilityVideoFixed720p60 |
+			FesSimpleComputerCapabilityMediaBlob |
+			FesSimpleComputerCapabilityMediaBlobStream |
+			FesSimpleComputerCapabilityAudioPcmS16Stereo48k |
+			FesSimpleComputerCapabilityMemoryHpsDdr |
+			FesSimpleComputerCapabilityVideoSessionDisplay;
+		const std::uint16_t build_words[8] = {0, 0, 0, 0, 0, 0, 0x03c0, 0x0e00};
+		mister::Error Read32(std::uint32_t addr, std::uint32_t* val) override
+		{
+			if (addr != kSpiGpiAddress) return {mister::ErrorCode::io_failed, "bad read", "test"};
+			const std::uint8_t opcode = static_cast<std::uint8_t>((gpo & FesGpOpcodeMask) >> 24);
+			const std::uint8_t index = static_cast<std::uint8_t>((gpo & FesGpIndexMask) >> 16);
+			std::uint16_t rsp = 0;
+			bool err = false;
+			if (opcode == FesGpOpcodeIdentity) {
+				if (index == 0) rsp = FesGpIdentityMagic0;
+				else if (index == 1) rsp = FesGpIdentityMagic1;
+				else if (index == 2) rsp = FesGpTransportMajor;
+				else if (index == 3) rsp = FesGpTransportMinor;
+				else if (index == 4) rsp = abi_tag;
+				else if (index == 5) rsp = 1;
+				else if (index == 6) rsp = 0;
+				else if (index == 7) rsp = static_cast<std::uint16_t>(caps);
+				else if (index >= 8 && index < 16) rsp = build_words[index - 8];
+			} else if (opcode == FesSimpleComputerOpcodeMediaStreamInfo) {
+				const std::uint16_t vals[5] = {
+					FesSimpleComputerMediaStreamMinBytes, 0,
+					32768u, 0,
+					FesSimpleComputerMediaStreamChunkMaxBytes};
+				rsp = index < 5 ? vals[index] : 0;
+			} else if (opcode == FesGpOpcodeGameplay ||
+				opcode == FesSimpleComputerOpcodeKeyboard ||
+				opcode == FesSimpleComputerOpcodeMenuControl) {
+				rsp = 0;
+			} else if (opcode == FesSimpleComputerOpcodeMenuInfo &&
+				index == FesSimpleComputerMenuInfoStateIndex) {
+				rsp = FesSimpleComputerMenuStateQuiesced;
+			} else {
+				err = true;
+				rsp = FesComputerErrorInvalidOpcode;
+			}
+			*val = FesGpSignature | (ack ? FesGpAckMask : 0u) | (err ? FesGpErrorMask : 0u) | rsp;
+			return {};
+		}
+		mister::Error Write32(std::uint32_t addr, std::uint32_t val) override
+		{
+			if (addr != kSpiGpoAddress) return {mister::ErrorCode::io_failed, "bad write", "test"};
+			gpo = val;
+			ack = (val & FesGpRequestMask) != 0;
+			return {};
+		}
+	};
+
+	Fixture base;
+	De25VideoBringup video;
+	NativeHardware hw(base.opener, base.fpga, video, video, base.input, base.input_identity,
+		base.clock, base.log, base.idle, {30000, 10000, 10000}, nullptr, {"/tmp"},
+		SplashIdle(), nullptr, nullptr, nullptr, NativePlatform::de25_nano);
+	StreamMmio mmio;
+	FesGp tp(mmio, base.clock);
+	FesGpCoreDriver sms_driver(tp);
+	CoreDescriptor sms_desc;
+	sms_desc.format = 2;
+	sms_desc.core.id = "fes.sms";
+	sms_desc.core.system = "sms";
+	sms_desc.abi = {FesSimpleComputerABIID, 1, 0};
+	sms_desc.build.id = "000000000000000000000000c003000e";
+	sms_desc.interfaces = {
+		{FesSimpleComputerInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+		{FesSimpleComputerInterfaceKeyboardID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobID, 1, 0, true},
+		{FesSimpleComputerInterfaceMediaBlobStreamID, 1, 0, true},
+		{FesSimpleComputerInterfaceMemoryHpsDdrID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoFixed720p60ID, 1, 0, true},
+		{FesSimpleComputerInterfaceVideoSessionDisplayID, 1, 0, true},
+	};
+	CoreDriverContext ctx{&sms_desc, sms_desc.core.id, 1, {}};
+	sms_driver.BeginSession();
+	const auto id_res = sms_driver.Identify(ctx, 1000);
+	if (!id_res.error.ok()) {
+		std::fprintf(stderr, "sms_driver.Identify failed: %s\n", id_res.error.message.c_str());
+	}
+	assert(id_res.error.ok());
+	assert(sms_driver.Start(ctx, 1000).error.ok());
+	hw.SetPrShellDriver(&sms_driver);
+	assert(hw.AttachPersistentShellDriver(&sms_driver, sms_desc, 14).ok());
+	const auto hw_caps = hw.capabilities();
+	assert(hw_caps.media_stream.interface.id == FesSimpleComputerInterfaceMediaBlobStreamID);
+	assert(hw_caps.media_stream.interface.major == FesSimpleComputerInterfaceMediaBlobStreamMajor);
+	assert(hw_caps.media_stream.interface.minor == FesSimpleComputerInterfaceMediaBlobStreamMinor);
+	assert(hw_caps.media_stream.min_bytes == FesSimpleComputerMediaStreamMinBytes);
+	assert(hw_caps.media_stream.max_bytes == 32768u);
+	assert(hw_caps.media_stream.chunk_bytes == FesSimpleComputerMediaStreamChunkMaxBytes);
+	assert(hw.DetachPersistentShellDriver(1000).ok());
+	assert(hw.capabilities().media_stream.interface.id.empty());
+}
+
 void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 {
 	using namespace mister::native;
@@ -8283,6 +8452,9 @@ void TestPersistentShellCaptureSessionDisplayAndCapabilities()
 	assert(hw.menu_display().available && hw.menu_display().session);
 	assert(hw.menu_display().core_generation == 21 && hw.menu_display().package_id == pkg_id);
 	assert(hw.menu_display().displayed_sequence == 7);
+	assert(hw.menu_display().picture.w > 0 && hw.menu_display().picture.h > 0);
+	assert(hw.menu_display().picture.x + hw.menu_display().picture.w <= hw.menu_display().geometry.width);
+	assert(hw.menu_display().picture.y + hw.menu_display().picture.h <= hw.menu_display().geometry.height);
 
 	int fd = -1;
 	assert(hw.ShareMenuWindow(&fd).ok() && fd == 42 && memory.share_calls == 1);
@@ -8472,6 +8644,7 @@ int main(int argc,char** argv)
 	TestActivationRechecksRetainedPayloadIdentityBeforeMutation();
 	TestLiveComputerStatusResponsesMatchRuntime();
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
+	TestPersistentShellReportsMediaStreamCapability();
 	TestPersistentShellCaptureSessionDisplayAndCapabilities();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();

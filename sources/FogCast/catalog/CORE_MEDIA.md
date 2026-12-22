@@ -4,9 +4,11 @@ The catalog stores immutable media bytes in SQLite, addressed by lowercase
 SHA-256. The public comparable values expose IDs and metadata, never filesystem
 paths:
 
-- CoreEntry adds MediaID and MediaRole, both omitted from JSON when empty, and
-  optional FirmwareRequired for titles that need firmware. BIOS-free
-  diagnostics omit the flag.
+- CoreEntry holds `Media []SlotMedia` (omitted from JSON when empty), optional
+  `FirmwareRequired` for titles that need firmware, and optional `DiskGeometry`
+  for hard-disk overrides. Each `SlotMedia` binds one explicit `(unit, role)`
+  slot (units `0..7`) to a `media_id`, optional `name`, and optional `more`
+  disk/disc set.
 - ROM bindings identify each title, package and named ROM requirement. Coleco
   BIOS and cartridge selections are independent; the catalog verifies the
   selected object's exact size and content, and the service checks the named
@@ -27,14 +29,17 @@ paths:
   the reader positioned at zero. Close removes the snapshot and is idempotent.
 - These streaming operations use O(chunk) memory. ImportCoreMedia(ctx, data)
   and CoreMedia(ctx, id) remain allocating compatibility/test helpers.
-- CreateCoreMediaEntry(ctx, title, coreID, packageID, mediaRole, mediaID)
-  returns (CoreEntry, error). A selection is ("blob", digest), ("disk", digest)
-  for a `fes.computer` removable disk, or ("", ""). The catalog checks only the
-  role name; the service checks the package's declared role and size.
+- CreateCoreMediaEntry(ctx, title, coreID, packageID, media) returns
+  (CoreEntry, error), inserting zero or more explicit `SlotMedia` rows in
+  `core_entry_media` (and any `more` rows in unit-scoped
+  `core_entry_media_set`). The catalog checks role names and unit bounds; the
+  service checks each slot against the package's declared contract and size.
   Referenced bytes must exist and pass integrity validation in the transaction.
-- SelectCoreEntryMedia(ctx, gameID, expectedPackageID, expectedMediaID,
-  mediaRole, mediaID) returns (CoreEntry, error). Both expected IDs must match;
-  an empty replacement pair clears media. The package and game identity remain.
+- SelectCoreEntryMedia(ctx, gameID, expectedPackageID, unit, expectedMediaID,
+  mediaRole, mediaID) returns (CoreEntry, error). Both expected IDs must match
+  for `unit`; an empty replacement pair clears only that unit (and clears
+  `disk_*` geometry only when `unit` is `AtaDiskUnit`). The package, game
+  identity, and all other units remain untouched.
 
 CreateCoreEntry delegates with empty media. SelectCoreEntry changes only the
 package, retaining media. Distinct titles for one core coexist; duplicate
@@ -93,3 +98,11 @@ deletes, under the writer transaction, every object that nothing references
 imported within `UnusedMediaGrace` (15 minutes), so bytes imported for a title
 that is still being created survive. SQLite keeps the freed pages for later
 imports; the file does not shrink.
+
+Schema 32 moves per-entry media selections out of `core_entries` into
+`core_entry_media` keyed by `(game_id, unit)` and scopes `core_entry_media_set`
+to `(game_id, unit)`, dropping the legacy `media_role`, `media_id` and
+`media_name` columns from `core_entries`. Existing rows are migrated once to
+their explicit unit (`cd -> 3`, `floppy -> 1`, Spectrum `disk -> 1`, all others
+`-> 0`). All kit-host, remote-origin, remote-cache adoption, and set-ending
+triggers are recreated on `core_entry_media` and `core_entry_media_set`.

@@ -39,24 +39,46 @@ CORE = 'fes.pc386'
 TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py',
           'fes.c64': 'boards/de25nano/c64/signoff_bases.py',
           'fes.atari-st': 'boards/de25nano/atari-st/signoff_bases.py',
-          'fes.spectrum': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum128': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.spectrum-plus3': 'boards/de25nano/spectrum/signoff_bases.py',
-          'fes.pentagon': 'boards/de25nano/spectrum/signoff_bases.py',
           'fes.pcxt-dos': 'boards/de25nano/pcxt/signoff_bases.py',
           'fes.ramtest': 'boards/de25nano/ramtest_managed/signoff_bases.py',
           # The CD-i 490 (Deano, 20 Dec 2026): the minimal scanout's bases and two core advisories.
           'fes.cdi': 'boards/de25nano/cdi/signoff_bases.py'}
+# A native family names its own table in its fes/core.toml [de25] (ADR 0015:
+# fes keeps tables only for the cores it holds).
+
+
+def table_path(core):
+    """The core's basis table, from fes's TABLES or its family's fes/core.toml; None if it has none."""
+    if core in TABLES:
+        return TABLES[core]
+    from scripts import core_family
+    from scripts.functional_execution import read_execution_data
+    try:
+        family = core_family.de25_cores(REPOSITORY, reader=read_execution_data).get(core)
+    except core_family.FamilyError as error:
+        raise BuildError('DE25 signoff findings: ' + str(error)) from error
+    return family and family['signoff_bases']
+
+
+def reviewed(core):
+    """Whether the core's records select the reviewed findings policy."""
+    return table_path(core) is not None
+
+
 # MiSTer ports (ADR 0011). Deano chose (11 Dec 2026) to admit a port's own
-# findings, those inside its core (emu), by a reviewed table per port in fes,
-# beside its config/cores.toml row and reviewed in the PR that pins the port.
+# findings, those inside its core (emu), by a reviewed table per port. Since
+# fes became a leaf (ADR 0015) the table is in the port's fork, fes/signoff.toml
+# (Deano, 21 Dec 2026), reviewed in the fork PR that changes it; the build
+# copies the bytes it pinned into the project, and the review reads that copy.
 # The shell's own findings, the upstream hps_io it supplies included, are in
 # the shell's table. Every row of a port table's basis names nodes only inside
 # emu, and each basis's row count is exact. A bus a rule names (FLP-40006's
 # Bus Name) is a node column too (Deano, 16 Dec 2026).
 PORT_POLICY = 'de25-mister-port-reviewed-signoff-findings-v1'
 PORT_SHELL_TABLE = 'boards/de25nano/mister_shell/signoff_bases.py'
-PORT_TABLES = 'config/port-signoff'
+PORT_TABLE = 'fes/signoff.toml'
+PORT_TABLE_COPY_NAME = 'fes-port-signoff.toml'
+PORT_TABLE_COPY = 'combined/hps/project/' + PORT_TABLE_COPY_NAME
 REPOSITORY = HERE.parents[4]
 EMU_TOKEN = '<emu>'
 # A port basis may leave out its count only for these rules, whose rows change
@@ -120,26 +142,19 @@ def port_core(core_id):
     return re.fullmatch(r'mister\.[a-z0-9][a-z0-9-]*', str(core_id)) is not None
 
 
-def port_table(core_id):
-    """A port's reviewed table: config/port-signoff/<core_id>.toml in the fes repository."""
-    require(port_core(core_id), 'not a MiSTer port: ' + str(core_id))
-    return REPOSITORY / PORT_TABLES / (core_id + '.toml')
+def port_table_bytes(tree):
+    """A port's reviewed table, fes/signoff.toml in its fork tree, or None when it has none."""
+    path = Path(tree) / PORT_TABLE
+    require(not path.is_symlink(), PORT_TABLE + ' is a link')
+    return path.read_bytes() if path.is_file() else None
 
 
-def port_table_sha256(core_id):
-    """The digest of a port's table, or None when it has none (its findings stay unreviewed)."""
-    path = port_table(core_id)
-    if not path.is_file() or path.is_symlink():
-        return None
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def port_bases(core_id):
+def port_bases(core_id, text):
     """The bases a port's table admits; each names only nodes inside the core's emu."""
-    path = port_table(core_id)
-    require(path.is_file() and not path.is_symlink(), 'no reviewed table ' + PORT_TABLES + '/' + core_id + '.toml')
+    require(port_core(core_id), 'not a MiSTer port: ' + str(core_id))
+    require(text is not None, core_id + ' has no reviewed table ' + PORT_TABLE)
     try:
-        data = tomllib.loads(path.read_text())
+        data = tomllib.loads(text.decode() if isinstance(text, bytes) else text)
     except tomllib.TOMLDecodeError as error:
         raise BuildError('DE25 MiSTer port reviewed signoff findings: ' + str(error)) from error
     require(set(data) <= {'version', 'basis'} and data.get('version') == 1, core_id + ' table must be version 1')
@@ -177,8 +192,9 @@ def port_bases(core_id):
 
 def bases(core=CORE):
     """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
-    require(core in TABLES, 'no reviewed basis table for ' + str(core))
-    path = HERE.parents[2] / TABLES[core]
+    table = table_path(core)
+    require(table is not None, 'no reviewed basis table for ' + str(core))
+    path = HERE.parents[2] / table
     spec = importlib.util.spec_from_file_location('de25_%s_signoff_bases' % core.removeprefix('fes.'), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -197,7 +213,7 @@ def selected(directory):
     if policy == PORT_POLICY:
         require(port_core(record['parameters']['core_id']), 'port policy selected for another core')
         return True
-    require(policy is None or record['parameters']['core_id'] in TABLES, 'policy selected for another core')
+    require(policy is None or reviewed(record['parameters']['core_id']), 'policy selected for another core')
     return policy == POLICY
 
 
@@ -302,11 +318,14 @@ def port_findings(directory, drc, record):
     core_id = record['parameters']['core_id']
     shell = table_module(PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
     bound = sources(record, shell)
-    digest = port_table_sha256(core_id)
-    require(digest is not None and record['parameters'].get('port_signoff_sha256') == digest,
+    copy = directory / PORT_TABLE_COPY
+    require(copy.is_file() and not copy.is_symlink(), 'the build kept no copy of the port table')
+    table_bytes = copy.read_bytes()
+    digest = hashlib.sha256(table_bytes).hexdigest()
+    require(record['parameters'].get('port_signoff_sha256') == digest,
             'the port table is not the one the record captured')
     sdc = directory / SDC
     require(sdc.is_file() and not sdc.is_symlink(), 'missing/linked compiled SDC')
-    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id)), PORT_POLICY)
+    entries = review(drc, sdc.read_text(), (*shell.BASES, *port_bases(core_id, table_bytes)), PORT_POLICY)
     sdc_digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=sdc_digest, sources_sha256=bound, port_table_sha256=digest) for entry in entries]

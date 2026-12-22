@@ -15,15 +15,22 @@ static void test_c64_window(void);
 #endif
 #ifdef FES_NANO_MAC_STANDARD_SCOPE_TEST
 static void test_standard_window(void);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+static unsigned dreamcast_case;
+static uint32_t dc_regs[32]={[0]=0x44325748,[1]=0x10000,[2]=6,[16]=0x44434731,[17]=0x18,[20]=0x44434231};
+#endif
 #endif
 static unsigned test_problem,fetch_reads,gp_error,changed_scanout_build;
 static uint32_t gp_read(uint64_t address)
 {
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL && defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
+ assert(!dreamcast_case);
+#endif
 #ifdef FES_NANO_MAC_MISTER_SHELL_TEST
  switch(address-0x20010300U){
  case FES_MISTER_SHELL_ID_OFFSET:return FES_MISTER_SHELL_IDENTITY;
  case FES_MISTER_SHELL_VERSION_OFFSET:return FES_MISTER_SHELL_VERSION;
- case FES_MISTER_SHELL_STATUS_OFFSET:return FES_MISTER_SHELL_STATUS_VIDEO_READY|FES_MISTER_SHELL_STATUS_PICTURE_VALID|(gp_error ? FES_MISTER_SHELL_STATUS_FAULT:0U);
+ case FES_MISTER_SHELL_STATUS_OFFSET:return FES_MISTER_SHELL_STATUS_VIDEO_READY|FES_MISTER_SHELL_STATUS_PICTURE_VALID|FES_MISTER_SHELL_STATUS_FILE_READY|FES_MISTER_SHELL_STATUS_FILE_BUSY|FES_MISTER_SHELL_STATUS_SDRAM_TWO_CHIPS|(gp_error ? FES_MISTER_SHELL_STATUS_FAULT:0U);
  case FES_MISTER_SHELL_FAULT_OFFSET:return gp_error;
  default:assert(0);return 0;
  }
@@ -161,6 +168,9 @@ static void window(unsigned problem)
  assert(!call(&model.base,FES_EMBEDDED_SD_STOP) && fes_nano_owned_bridges.state.generation==10);
 #ifdef FES_NANO_MAC_STANDARD_SCOPE_TEST
  reconfigure(FES_NANO_PROGRAM_ROLE_STANDARD,10);
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
+ configuration_program.dreamcast=dreamcast_case;
+#endif
 #else
  reconfigure(FES_NANO_PROGRAM_ROLE_SPECTRUM48,10);
 #endif
@@ -168,6 +178,7 @@ static void window(unsigned problem)
  lifecycle_active_reader=1;lifecycle_return();
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
  assert(fes_nano_owned_bridges.state.generation==16 && !fes_nano_menu_mac_admit() && !pr_state.scanout_ste_live && test_mac_load(0x94010000+832)==1ULL);
+ configuration_program.dreamcast=0;
  reconfigure(FES_NANO_PROGRAM_ROLE_MENU,16);
 #else
  assert(fes_nano_owned_bridges.state.generation==15 && !fes_nano_menu_mac_admit());
@@ -210,6 +221,11 @@ int main(void)
  const unsigned grants=4,faults=6;
 #else
  const unsigned grants=3,faults=4;
+#endif
+#if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL && defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
+ pid_t dc=fork();assert(dc>=0);
+ if(!dc){dreamcast_case=1;window(0);_exit(0);}
+ int result;assert(waitpid(dc,&result,0)==dc && WIFEXITED(result) && !WEXITSTATUS(result));
 #endif
  for(unsigned n=0;n<=faults;n++){
   pid_t pid=fork();assert(pid>=0);if(!pid){window(n);_exit(0);}

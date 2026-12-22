@@ -41,28 +41,43 @@ func (s *coreMediaAPIService) CoreMedia(_ context.Context, id string) (catalog.C
 	s.calls++
 	return catalog.CoreMedia{MediaID: id, Size: 3}, s.err
 }
-func (s *coreMediaAPIService) CreateCoreMediaEntry(_ context.Context, title, pkg, role, id string) (catalog.CoreEntry, error) {
+func (s *coreMediaAPIService) CreateCoreMediaEntry(_ context.Context, title, pkg string, media []catalog.SlotMedia) (catalog.CoreEntry, error) {
 	s.calls++
-	s.args = []string{title, pkg, role, id}
-	return catalog.CoreEntry{Title: title, PackageID: pkg, MediaRole: role, MediaID: id}, s.err
+	s.args = []string{title, pkg}
+	for _, m := range media {
+		s.args = append(s.args, strconv.Itoa(int(m.Unit))+":"+m.Role+":"+m.MediaID)
+	}
+	return catalog.CoreEntry{Title: title, PackageID: pkg, Media: media}, s.err
 }
-func (s *coreMediaAPIService) SelectCoreEntryMedia(_ context.Context, game, pkg, expected, role, id string) (catalog.CoreEntry, error) {
+func (s *coreMediaAPIService) CreateCoreCartridgeEntry(_ context.Context, title, pkg, id string, fw bool) (catalog.CoreEntry, error) {
 	s.calls++
-	s.args = []string{game, pkg, expected, role, id}
-	return catalog.CoreEntry{GameID: game, PackageID: pkg, MediaRole: role, MediaID: id}, s.err
+	s.args = []string{title, pkg, "cartridge", id}
+	if fw {
+		s.args = append(s.args, "firmware")
+	}
+	return catalog.CoreEntry{Title: title, PackageID: pkg, Media: []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: id}}, FirmwareRequired: fw}, s.err
 }
-func (s *coreMediaAPIService) SetCoreEntryMediaName(_ context.Context, game, pkg, id, name string) (catalog.CoreEntry, error) {
+func (s *coreMediaAPIService) SelectCoreEntryMedia(_ context.Context, game, pkg string, unit uint8, expected, role, id string) (catalog.CoreEntry, error) {
 	s.calls++
-	s.args = []string{game, pkg, id, name}
-	return catalog.CoreEntry{GameID: game, PackageID: pkg, MediaID: id, MediaName: name}, s.err
+	s.args = []string{game, pkg, strconv.Itoa(int(unit)), expected, role, id}
+	var media []catalog.SlotMedia
+	if id != "" {
+		media = []catalog.SlotMedia{{Unit: unit, Role: role, MediaID: id}}
+	}
+	return catalog.CoreEntry{GameID: game, PackageID: pkg, Media: media}, s.err
 }
-func (s *coreMediaAPIService) SetCoreEntryMediaSet(_ context.Context, game, pkg, first string, expectedMore []string, more []catalog.SetMedia) (catalog.CoreEntry, error) {
+func (s *coreMediaAPIService) SetCoreEntryMediaName(_ context.Context, game, pkg string, unit uint8, id, name string) (catalog.CoreEntry, error) {
 	s.calls++
-	s.args = []string{game, pkg, first, strings.Join(expectedMore, ",")}
+	s.args = []string{game, pkg, strconv.Itoa(int(unit)), id, name}
+	return catalog.CoreEntry{GameID: game, PackageID: pkg, Media: []catalog.SlotMedia{{Unit: unit, Role: "cassette", MediaID: id, Name: name}}}, s.err
+}
+func (s *coreMediaAPIService) SetCoreEntryMediaSet(_ context.Context, game, pkg string, unit uint8, first string, expectedMore []string, more []catalog.SetMedia) (catalog.CoreEntry, error) {
+	s.calls++
+	s.args = []string{game, pkg, strconv.Itoa(int(unit)), first, strings.Join(expectedMore, ",")}
 	for _, m := range more {
 		s.args = append(s.args, m.MediaID+"="+m.MediaName)
 	}
-	return catalog.CoreEntry{GameID: game, PackageID: pkg, MediaRole: "disk", MediaID: first, MoreMedia: more}, s.err
+	return catalog.CoreEntry{GameID: game, PackageID: pkg, Media: []catalog.SlotMedia{{Unit: unit, Role: "disk", MediaID: first, More: more}}}, s.err
 }
 func (s *coreMediaAPIService) TargetConnection() fogcast.TargetConnection {
 	return fogcast.TargetConnection{TargetID: launcherID, State: "ready"}
@@ -157,10 +172,10 @@ func TestCoreMediaEntryCreateAndSelectShapes(t *testing.T) {
 		args                     []string
 	}{
 		{"legacy", "POST", "", `{"title":"Core","package_id":"` + pkg + `"}`, 201, nil},
-		{"create", "POST", "", `{"title":"Core","package_id":"` + pkg + `","media_role":"blob","media_id":"` + id + `"}`, 201, []string{"Core", pkg, "blob", id}},
-		{"create cartridge", "POST", "", `{"title":"Core","package_id":"` + pkg + `","media_role":"cartridge","media_id":"` + id + `"}`, 201, []string{"Core", pkg, "cartridge", id}},
-		{"set", "PUT", "/core-test/media", `{"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"blob","media_id":"` + id + `"}`, 200, []string{"core-test", pkg, "", "blob", id}},
-		{"clear", "PUT", "/core-test/media", `{"expected_package_id":"` + pkg + `","expected_media_id":"` + id + `","media_role":"","media_id":""}`, 200, []string{"core-test", pkg, id, "", ""}},
+		{"create", "POST", "", `{"title":"Core","package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":"` + id + `"}]}`, 201, []string{"Core", pkg, "0:blob:" + id}},
+		{"create cartridge", "POST", "", `{"title":"Core","package_id":"` + pkg + `","cartridge_media_id":"` + id + `"}`, 201, []string{"Core", pkg, "cartridge", id}},
+		{"set", "PUT", "/core-test/media", `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"blob","media_id":"` + id + `"}`, 200, []string{"core-test", pkg, "0", "", "blob", id}},
+		{"clear", "PUT", "/core-test/media", `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"` + id + `","media_role":"","media_id":""}`, 200, []string{"core-test", pkg, "0", id, "", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &coreMediaAPIService{}
@@ -170,8 +185,16 @@ func TestCoreMediaEntryCreateAndSelectShapes(t *testing.T) {
 			}
 			if tc.args != nil {
 				var got catalog.CoreEntry
-				if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil || got.MediaID != tc.args[len(tc.args)-1] {
+				if err := json.Unmarshal(out.Body.Bytes(), &got); err != nil {
 					t.Fatalf("entry=%+v err=%v", got, err)
+				}
+				wantID := ""
+				if tc.name == "create" || tc.name == "create cartridge" || tc.name == "set" {
+					wantID = id
+				}
+				slot, _ := got.Slot(0)
+				if slot.MediaID != wantID {
+					t.Fatalf("entry=%+v want media=%q", got, wantID)
 				}
 			}
 		})
@@ -185,12 +208,14 @@ func TestCoreMediaEntryCreateAndSelectShapes(t *testing.T) {
 
 func TestCoreMediaSelectionRejectsIncompleteOrMalformedCAS(t *testing.T) {
 	pkg, id := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	base := map[string]any{"expected_package_id": pkg, "expected_media_id": "", "media_role": "blob", "media_id": id}
+	base := map[string]any{"unit": 0, "expected_package_id": pkg, "expected_media_id": "", "media_role": "blob", "media_id": id}
 	for _, tc := range []struct {
 		name, key string
 		value     any
 		remove    bool
 	}{
+		{"missing unit", "unit", nil, true},
+		{"bad unit", "unit", 8, false},
 		{"missing package", "expected_package_id", nil, true},
 		{"null package", "expected_package_id", nil, false},
 		{"empty package", "expected_package_id", "", false},
@@ -223,10 +248,12 @@ func TestCoreMediaSelectionRejectsIncompleteOrMalformedCAS(t *testing.T) {
 		})
 	}
 	for _, body := range []string{
-		`{"package_id":"` + pkg + `","media_id":"` + id + `"}`,
-		`{"package_id":"` + pkg + `","media_role":"blob"}`,
-		`{"package_id":"` + pkg + `","media_role":"cartridge","media_id":"bad"}`,
-		`{"package_id":"` + pkg + `","media_role":"blob","media_id":"bad"}`,
+		`{"package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":""}]}`,
+		`{"package_id":"` + pkg + `","media":[{"unit":0,"role":"","media_id":"` + id + `"}]}`,
+		`{"package_id":"` + pkg + `","cartridge_media_id":"bad"}`,
+		`{"package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":"bad"}]}`,
+		`{"package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":"` + id + `"}],"cartridge_media_id":"` + id + `"}`,
+		`{"package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":"` + id + `"},{"unit":0,"role":"disk","media_id":"` + pkg + `"}]}`,
 	} {
 		s := &coreMediaAPIService{}
 		out := mediaRequest(hostapi.New(s), "POST", "/api/v1/library/core-entries", body, "application/json")
@@ -255,7 +282,7 @@ func TestCoreMediaClearRequiresExplicitNonNullPair(t *testing.T) {
 	} {
 		t.Run(suffix, func(t *testing.T) {
 			s := &coreMediaAPIService{}
-			body := `{"expected_package_id":"` + pkg + `","expected_media_id":"` + pkg + `"` + suffix + `}`
+			body := `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"` + pkg + `"` + suffix + `}`
 			out := mediaRequest(hostapi.New(s), "PUT", "/api/v1/library/core-entries/core-test/media", body, "application/json")
 			wantStatus, wantCalls := 400, 0
 			if suffix == `,"media_role":"","media_id":""` {
@@ -264,7 +291,7 @@ func TestCoreMediaClearRequiresExplicitNonNullPair(t *testing.T) {
 			if out.Code != wantStatus || s.calls != wantCalls {
 				t.Fatalf("status=%d calls=%d body=%s", out.Code, s.calls, out.Body)
 			}
-			if wantCalls == 1 && !reflect.DeepEqual(s.args, []string{"core-test", pkg, pkg, "", ""}) {
+			if wantCalls == 1 && !reflect.DeepEqual(s.args, []string{"core-test", pkg, "0", pkg, "", ""}) {
 				t.Fatalf("clear args=%v", s.args)
 			}
 		})
@@ -287,8 +314,8 @@ func TestCoreMediaErrorsAreReturnedWithoutReplay(t *testing.T) {
 		for _, op := range []struct{ method, path, body, content string }{
 			{"POST", "/api/v1/core-media", "abc", "application/octet-stream"},
 			{"GET", "/api/v1/core-media/" + pkg, "", ""},
-			{"POST", "/api/v1/library/core-entries", `{"title":"Core","package_id":"` + pkg + `","media_role":"blob","media_id":"` + pkg + `"}`, "application/json"},
-			{"PUT", "/api/v1/library/core-entries/core-test/media", `{"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"","media_id":""}`, "application/json"},
+			{"POST", "/api/v1/library/core-entries", `{"title":"Core","package_id":"` + pkg + `","media":[{"unit":0,"role":"blob","media_id":"` + pkg + `"}]}`, "application/json"},
+			{"PUT", "/api/v1/library/core-entries/core-test/media", `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"","media_id":""}`, "application/json"},
 		} {
 			s := &coreMediaAPIService{err: tc.err}
 			out := mediaRequest(hostapi.New(s), op.method, op.path, op.body, op.content)
@@ -306,11 +333,11 @@ func TestLauncherAdmitsCoreMediaSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg, media := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	body := `{"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"cassette","media_id":"` + media + `"}`
+	body := `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"","media_role":"cassette","media_id":"` + media + `"}`
 	req := launcherRequest(http.MethodPut, "http://192.0.2.1:8789/api/v1/library/core-entries/fpga-zx81/media", strings.NewReader(body))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-zx81", pkg, "", "cassette", media}) {
+	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-zx81", pkg, "0", "", "cassette", media}) {
 		t.Fatalf("selection status=%d calls=%d args=%v body=%s", response.Code, s.calls, s.args, response.Body)
 	}
 	// Media reads and malformed selection routes stay outside the launcher.
@@ -335,11 +362,11 @@ func TestLauncherAdmitsCoreMediaName(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg, media := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	body := `{"expected_package_id":"` + pkg + `","media_id":"` + media + `","media_name":"MAZE.P"}`
+	body := `{"unit":0,"expected_package_id":"` + pkg + `","media_id":"` + media + `","media_name":"MAZE.P"}`
 	req := launcherRequest(http.MethodPut, "http://192.0.2.1:8789/api/v1/library/core-entries/fpga-zx81/media-name", strings.NewReader(body))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-zx81", pkg, media, "MAZE.P"}) {
+	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-zx81", pkg, "0", media, "MAZE.P"}) {
 		t.Fatalf("name status=%d calls=%d args=%v body=%s", response.Code, s.calls, s.args, response.Body)
 	}
 	for _, path := range []string{
@@ -359,20 +386,24 @@ func TestCoreEntryMediaNameRoute(t *testing.T) {
 	pkg, id := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	path := "/api/v1/library/core-entries/test-zx81/media-name"
 	body := func(name string) string {
-		return `{"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":` + strconv.Quote(name) + `}`
+		return `{"unit":0,"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":` + strconv.Quote(name) + `}`
 	}
 	s := &coreMediaAPIService{}
 	out := mediaRequest(hostapi.New(s), "PUT", path, body("MAZE.P"), "application/json")
 	var got catalog.CoreEntry
-	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || got.MediaName != "MAZE.P" ||
-		!reflect.DeepEqual(s.args, []string{"test-zx81", pkg, id, "MAZE.P"}) {
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil ||
+		!reflect.DeepEqual(s.args, []string{"test-zx81", pkg, "0", id, "MAZE.P"}) {
 		t.Fatalf("status=%d body=%s args=%v", out.Code, out.Body, s.args)
 	}
+	if slot, ok := got.Slot(0); !ok || slot.Name != "MAZE.P" {
+		t.Fatalf("entry=%+v", got)
+	}
 	for _, bad := range []string{
-		body(""), body("maze.txt"), body("dir/maze.p"), body("ma\nze.p"),
-		`{"expected_package_id":"` + pkg + `","media_id":"` + id + `"}`,
-		`{"expected_package_id":"` + pkg + `","media_id":"","media_name":"MAZE.P"}`,
-		`{"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":"MAZE.P","extra":1}`,
+		body(""), body("maze"), body("dir/maze.p"), body("ma\nze.p"),
+		`{"unit":0,"expected_package_id":"` + pkg + `","media_id":"` + id + `"}`,
+		`{"unit":0,"expected_package_id":"` + pkg + `","media_id":"","media_name":"MAZE.P"}`,
+		`{"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":"MAZE.P"}`,
+		`{"unit":0,"expected_package_id":"` + pkg + `","media_id":"` + id + `","media_name":"MAZE.P","extra":1}`,
 	} {
 		s := &coreMediaAPIService{}
 		if out := mediaRequest(hostapi.New(s), "PUT", path, bad, "application/json"); out.Code != 400 || s.calls != 0 {
@@ -388,15 +419,18 @@ func TestCoreEntryMediaSetRoute(t *testing.T) {
 	pkg, first, two, three := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
 	path := "/api/v1/library/core-entries/test-st/media-set"
 	body := func(expected, more string) string {
-		return `{"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","expected_more_media":` + expected + `,"more_media":` + more + `}`
+		return `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","expected_more_media":` + expected + `,"more_media":` + more + `}`
 	}
 	s := &coreMediaAPIService{}
 	item := func(id, name string) string { return `{"media_id":"` + id + `","media_name":"` + name + `"}` }
 	out := mediaRequest(hostapi.New(s), "PUT", path, body(`["`+two+`"]`, `[`+item(three, "C.ST")+`,`+item(two, "B.ST")+`]`), "application/json")
 	var got catalog.CoreEntry
-	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got.MoreMedia, []catalog.SetMedia{{MediaID: three, MediaName: "C.ST"}, {MediaID: two, MediaName: "B.ST"}}) ||
-		!reflect.DeepEqual(s.args, []string{"test-st", pkg, first, two, three + "=C.ST", two + "=B.ST"}) {
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &got) != nil ||
+		!reflect.DeepEqual(s.args, []string{"test-st", pkg, "0", first, two, three + "=C.ST", two + "=B.ST"}) {
 		t.Fatalf("status=%d body=%s args=%v", out.Code, out.Body, s.args)
+	}
+	if slot, ok := got.Slot(0); !ok || !reflect.DeepEqual(slot.More, []catalog.SetMedia{{MediaID: three, MediaName: "C.ST"}, {MediaID: two, MediaName: "B.ST"}}) {
+		t.Fatalf("entry=%+v", got)
 	}
 	for _, bad := range []string{
 		body(`[]`, `[`+item(first, "A.ST")+`]`),
@@ -408,8 +442,9 @@ func TestCoreEntryMediaSetRoute(t *testing.T) {
 		body(`["disk"]`, `[]`),
 		body(`null`, `[]`),
 		body(`[]`, `null`),
-		`{"expected_package_id":"` + pkg + `","expected_media_id":"","expected_more_media":[],"more_media":[]}`,
-		`{"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","more_media":[]}`,
+		`{"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","expected_more_media":[],"more_media":[]}`,
+		`{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"","expected_more_media":[],"more_media":[]}`,
+		`{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","more_media":[]}`,
 		body(`[]`, `[]`)[:len(body(`[]`, `[]`))-1] + `,"extra":1}`,
 	} {
 		s := &coreMediaAPIService{}
@@ -429,11 +464,11 @@ func TestLauncherAdmitsCoreEntryMediaSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	pkg, first, two := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
-	body := `{"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","expected_more_media":[],"more_media":[{"media_id":"` + two + `","media_name":"B.ST"}]}`
+	body := `{"unit":0,"expected_package_id":"` + pkg + `","expected_media_id":"` + first + `","expected_more_media":[],"more_media":[{"media_id":"` + two + `","media_name":"B.ST"}]}`
 	req := launcherRequest(http.MethodPut, "http://192.0.2.1:8789/api/v1/library/core-entries/fpga-st-game/media-set", strings.NewReader(body))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, req)
-	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-st-game", pkg, first, "", two + "=B.ST"}) {
+	if response.Code != http.StatusOK || s.calls != 1 || !reflect.DeepEqual(s.args, []string{"fpga-st-game", pkg, "0", first, "", two + "=B.ST"}) {
 		t.Fatalf("set status=%d calls=%d args=%v body=%s", response.Code, s.calls, s.args, response.Body)
 	}
 }

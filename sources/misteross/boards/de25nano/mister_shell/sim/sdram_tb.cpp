@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.5 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.7 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it
@@ -8,7 +8,9 @@
 //
 // The model checks what the shell is responsible for: the pins carry the
 // core's commands, addresses and masks, DQ passes both ways through the one
-// inout and is never driven by both ends, the second chip stays deselected,
+// inout and is never driven by both ends, the second chip stays deselected
+// in a one-chip build and takes the inverse of the core's nCS in a two-chip
+// one (FES_SDRAM_CHIPS, the build's SDRAM_CHIPS; STATUS bit 7 says which),
 // and DRAM_CLK is CLK_50M inverted (the probe's clock is the bench PLL's
 // pass-through of it). It answers a READ with zero delay: tAC, tOH and the
 // board's flight times are the pins' STA constraints, not the bench's.
@@ -18,9 +20,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#ifndef FES_SDRAM_CHIPS
+#define FES_SDRAM_CHIPS 1
+#endif
 #include <map>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -61,7 +67,10 @@ struct Chip {
 			driving = pending;
 			held = 1;
 		}
-		check((t.dram_cs_n & 2) != 0, "the second SDRAM chip was selected");
+		if (FES_SDRAM_CHIPS == 2)
+			check(((t.dram_cs_n >> 1) & 1) == !(t.dram_cs_n & 1), "DRAM_CS_n[1] is not the core's nCS inverted");
+		else
+			check((t.dram_cs_n & 2) != 0, "the second SDRAM chip was selected");
 		if (t.dram_cs_n & 1) return;
 		const unsigned code = t.dram_ras_n << 2 | t.dram_cas_n << 1 | t.dram_we_n;
 		const unsigned bank = t.dram_ba, address = t.dram_addr;
@@ -379,6 +388,19 @@ int main(int argc, char** argv)
 	}
 	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
+	// AUDIO_L and AUDIO_R stay apart, blended as each AUDIO_MIX setting asks.
+	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
+	unsigned blends_seen = 0;
+	for (int i = 0; i < 40000 && blends_seen != 0xfu; ++i) {
+		b.step();
+		const std::pair<int, int> heard(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
+		unsigned match = 0;
+		for (unsigned mix = 0; mix < 4; ++mix)
+			if (heard == blends[mix]) match = 1u << mix;
+		check(match != 0, "unexpected audio pair " + std::to_string(heard.first) + ", " + std::to_string(heard.second));
+		blends_seen |= match;
+	}
+	check(blends_seen == 0xfu, "not every AUDIO_MIX setting was heard");
 	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
 	const uint32_t prev_reply = b.read(kReply);
 	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");
@@ -399,6 +421,7 @@ int main(int argc, char** argv)
 	while (b.pixel_edges < target_pixels) b.step();
 	check(b.hs_periods >= 1500ull, "too few continuous HS periods observed");
 	check(b.read(kStatus) & 8u, "PICTURE_VALID not set during FV56 capture");
+	check(((b.read(kStatus) >> 7) & 1) == (FES_SDRAM_CHIPS == 2), "STATUS SDRAM_TWO_CHIPS differs from the build");
 	const uint32_t picture = b.read(kPicture);
 	const unsigned cap_w = (picture >> 16) & 0xfffu, cap_h = picture & 0xfffu;
 	check(cap_w == 320u && cap_h == 240u, "unexpected SdramProbe capture size: " +

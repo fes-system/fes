@@ -241,13 +241,17 @@ func displayStreamHandler(controller Controller) http.Handler {
 					return err
 				}
 			} else {
+				monoNS := f.Meta.MonotonicNS
+				if monoNS == 0 {
+					monoNS = monotonicNowNS()
+				}
 				hdr, err := protocol.EncodeRawStreamFrameHeader(protocol.RawStreamFrameHeader{
 					Width:        uint16(f.Meta.Width),
 					Height:       uint16(f.Meta.Height),
 					PixelFormat:  protocol.DisplayFramePixelFormatRGB24,
 					Source:       f.Meta.Source,
 					Sequence:     f.Meta.Sequence,
-					MonoNS:       uint64(time.Now().UnixNano()),
+					MonoNS:       monoNS,
 					PayloadBytes: uint32(len(f.Data)),
 				})
 				if err != nil {

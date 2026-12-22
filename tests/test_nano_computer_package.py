@@ -77,7 +77,7 @@ print(json.dumps(out))
             env = dict(os.environ, GOWORK='off', FES_NANO_COMPUTER_FIXTURES=str(destination))
             for key in ('GOOS', 'GOARCH', 'GOARM', 'GOFLAGS', 'GOOSPKG'):
                 env.pop(key, None)
-            consumer = subprocess.run(['go', '-C', str(ROOT / 'platform/embedded/tamago'), 'test', '-count=1',
+            consumer = subprocess.run(['go', '-C', str(ROOT / 'platform/embedded/fesos'), 'test', '-count=1',
                                        '-run', '^TestNanoComputerProducerMetadataAndROMConsumption$', './runtimeadmission'],
                                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=90)
             self.assertEqual(consumer.returncode, 0, consumer.stdout + consumer.stderr)

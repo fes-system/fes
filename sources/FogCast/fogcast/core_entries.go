@@ -213,15 +213,19 @@ func (s *Service) cleanupRetainedEntry(ctx context.Context, gameID string) error
 }
 
 func (s *Service) CreateCoreEntry(parent context.Context, title, id string) (catalog.CoreEntry, error) {
-	return s.writeCoreEntry(parent, "", title, "", id, "", "", false, nil)
+	return s.writeCoreEntry(parent, "", title, "", id, nil, "", false, nil)
 }
 
-func (s *Service) CreateCoreMediaEntry(parent context.Context, title, id, role, mediaID string) (catalog.CoreEntry, error) {
-	return s.writeCoreEntry(parent, "", title, "", id, role, mediaID, false, nil)
+func (s *Service) CreateCoreMediaEntry(parent context.Context, title, id string, media []catalog.SlotMedia) (catalog.CoreEntry, error) {
+	return s.writeCoreEntry(parent, "", title, "", id, media, "", false, nil)
 }
 
-func (s *Service) CreateCoreEntryWithFirmware(parent context.Context, title, id, role, mediaID string, firmwareRequired bool) (catalog.CoreEntry, error) {
-	return s.writeCoreEntry(parent, "", title, "", id, role, mediaID, firmwareRequired, nil)
+func (s *Service) CreateCoreEntryWithFirmware(parent context.Context, title, id string, media []catalog.SlotMedia, firmwareRequired bool) (catalog.CoreEntry, error) {
+	return s.writeCoreEntry(parent, "", title, "", id, media, "", firmwareRequired, nil)
+}
+
+func (s *Service) CreateCoreCartridgeEntry(parent context.Context, title, id, mediaID string, firmwareRequired bool) (catalog.CoreEntry, error) {
+	return s.writeCoreEntry(parent, "", title, "", id, nil, mediaID, firmwareRequired, nil)
 }
 
 func (s *Service) SelectCoreEntry(parent context.Context, gameID, expected, id string) (catalog.CoreEntry, error) {
@@ -231,10 +235,10 @@ func (s *Service) SelectCoreEntry(parent context.Context, gameID, expected, id s
 	if !packageIDPattern.MatchString(expected) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
-	return s.writeCoreEntry(parent, gameID, "", expected, id, "", "", false, nil)
+	return s.writeCoreEntry(parent, gameID, "", expected, id, nil, "", false, nil)
 }
 
-func (s *Service) writeCoreEntry(parent context.Context, gameID, title, expected, id, role, mediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+func (s *Service) writeCoreEntry(parent context.Context, gameID, title, expected, id string, media []catalog.SlotMedia, cartridgeMediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	release, err := s.acquireLifecycle(ctx)
@@ -242,17 +246,16 @@ func (s *Service) writeCoreEntry(parent context.Context, gameID, title, expected
 		return catalog.CoreEntry{}, err
 	}
 	defer release()
-	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, role, mediaID, firmwareRequired, kit)
+	return s.writeCoreEntryLocked(ctx, gameID, title, expected, id, media, cartridgeMediaID, firmwareRequired, kit)
 }
 
 // Caller holds lifecycle admission.
-func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id, role, mediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
+func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expected, id string, media []catalog.SlotMedia, cartridgeMediaID string, firmwareRequired bool, kit *catalog.KitHostEntryIdentity) (catalog.CoreEntry, error) {
 	store, ok := s.catalog.(coreEntryCatalog)
 	if !ok {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	var current *CoreCompatibility
-	var more []catalog.SetMedia
 	if gameID != "" {
 		entry, err := store.CoreEntry(ctx, gameID)
 		if err != nil {
@@ -261,7 +264,7 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 		if entry.PackageID != expected {
 			return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
 		}
-		role, mediaID, more = entry.MediaRole, entry.MediaID, entry.MoreMedia
+		media = entry.Media
 		old, err := s.inspectInstalledCore(ctx, entry.PackageID)
 		if err != nil {
 			return catalog.CoreEntry{}, err
@@ -283,8 +286,8 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	var cartridge *corepackage.ROM
-	if gameID == "" && kit == nil && role == "cartridge" {
-		if protocol.ValidateDigest(mediaID) != nil || !linkedCartridge(check.Descriptor) {
+	if gameID == "" && kit == nil && cartridgeMediaID != "" {
+		if len(media) > 0 || protocol.ValidateDigest(cartridgeMediaID) != nil || !linkedCartridge(check.Descriptor) {
 			return catalog.CoreEntry{}, romAdmissionError()
 		}
 		if err := validateROMMediaContract(check.Descriptor); err != nil {
@@ -300,24 +303,18 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 		if !ok {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 		}
-		media, reader, err := mediaStore.OpenCoreMedia(ctx, mediaID)
+		stored, reader, err := mediaStore.OpenCoreMedia(ctx, cartridgeMediaID)
 		if err != nil {
 			return catalog.CoreEntry{}, romSelectionError(err)
 		}
 		if err := reader.Close(); err != nil {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeInternal, safeContextError(err))
 		}
-		if media.MediaID != mediaID || media.Size != cartridge.SourceSize {
+		if stored.MediaID != cartridgeMediaID || stored.Size != cartridge.SourceSize {
 			return catalog.CoreEntry{}, romAdmissionError()
 		}
-	} else if err := s.validateCoreEntryMedia(ctx, check.Descriptor, role, mediaID); err != nil {
+	} else if err := s.validateCoreEntrySlots(ctx, check.Descriptor, media); err != nil {
 		return catalog.CoreEntry{}, err
-	}
-	// The new package must still have a compatible drive for each disk.
-	for _, m := range more {
-		if err := s.validateCoreMediaForEntry(ctx, check.Descriptor, role, m.MediaID, false); err != nil {
-			return catalog.CoreEntry{}, err
-		}
 	}
 	if current != nil && current.PersistenceLayout != nil && !reflect.DeepEqual(current.PersistenceLayout, check.PersistenceLayout) {
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeIncompatibleData, nil)
@@ -346,7 +343,7 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 		}
 		if kit != nil {
 			kitStore, ok := s.catalog.(interface {
-				CreateKitHostEntry(context.Context, string, string, string, string, string, catalog.KitHostEntryIdentity) (catalog.CoreEntry, error)
+				CreateKitHostEntry(context.Context, string, string, string, []catalog.SlotMedia, catalog.KitHostEntryIdentity) (catalog.CoreEntry, error)
 			})
 			if !ok {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
@@ -354,7 +351,7 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 			if kit.ROMID != "" && (check.Descriptor.ROM == nil || check.Descriptor.ROM.ID != kit.ROMID || check.Descriptor.ROM.Role != "cartridge" || check.Descriptor.ROM.SourceSize != kit.ROMSourceSize) {
 				return catalog.CoreEntry{}, romAdmissionError()
 			}
-			entry, err = kitStore.CreateKitHostEntry(ctx, title, check.Descriptor.Core.ID, id, role, mediaID, *kit)
+			entry, err = kitStore.CreateKitHostEntry(ctx, title, check.Descriptor.Core.ID, id, media, *kit)
 		} else if cartridge != nil {
 			romStore, ok := s.catalog.(interface {
 				CreateCoreROMEntry(context.Context, string, string, string, string, int64, string, bool) (catalog.CoreEntry, error)
@@ -362,20 +359,20 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 			if !ok {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 			}
-			entry, err = romStore.CreateCoreROMEntry(ctx, title, check.Descriptor.Core.ID, id, cartridge.ID, cartridge.SourceSize, mediaID, firmwareRequired)
+			entry, err = romStore.CreateCoreROMEntry(ctx, title, check.Descriptor.Core.ID, id, cartridge.ID, cartridge.SourceSize, cartridgeMediaID, firmwareRequired)
 			if err != nil {
 				return catalog.CoreEntry{}, romSelectionError(err)
 			}
 		} else if firmwareRequired {
 			if mediaStore, ok := s.catalog.(coreFirmwareCatalog); ok {
-				entry, err = mediaStore.CreateFirmwareRequiredEntry(ctx, title, check.Descriptor.Core.ID, id, role, mediaID)
+				entry, err = mediaStore.CreateFirmwareRequiredEntry(ctx, title, check.Descriptor.Core.ID, id, media)
 			} else {
 				return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 			}
-		} else if role == "" && mediaID == "" {
+		} else if len(media) == 0 {
 			entry, err = store.CreateCoreEntry(ctx, title, check.Descriptor.Core.ID, id)
 		} else if mediaStore, ok := s.catalog.(coreMediaCatalog); ok {
-			entry, err = mediaStore.CreateCoreMediaEntry(ctx, title, check.Descriptor.Core.ID, id, role, mediaID)
+			entry, err = mediaStore.CreateCoreMediaEntry(ctx, title, check.Descriptor.Core.ID, id, media)
 		} else {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 		}

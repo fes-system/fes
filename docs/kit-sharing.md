@@ -66,12 +66,11 @@ activation. The stable supervisor owns the complete service group.
 
 Each DE25 kit follows the same claim, lock, exact-head HIL, restore and recovery rules
 as A/B, with its own serial-bound ledger and restore baseline in
-[the DE25 kit HIL guide](de25-kit-hil.md). Claim that kit's
-`~/kit-status/de25-<SERIAL>-STATUS.lock` and
-`~/kit-status/de25-<SERIAL>-STATUS.md.lock`, append the in-use record,
-and hold the locks through restore verification. HDMI capture uses the shared
-switch, normally routed to CBL, through `/dev/v4l/by-id/fes-ms2109-hil`. The
-raw MS2109 device is prohibited. Release the kit only after runtime idle,
+[the DE25 kit HIL guide](de25-kit-hil.md). Every DE25 claim goes through
+`de25_pool.py --wait --run` ([kit provisioning](ops/kit-provisioning.md)).
+HDMI capture uses the shared switch, normally routed to J8G, through
+`/dev/v4l/by-id/fes-ms2109-hil`. CBL has no usable HDMI capture. The
+raw capture device is prohibited. Release the kit only after runtime idle,
 lease-free state, image and bundle identity, and the recorded restore diff
 all pass. On restore failure, use that kit's own serial-by-id console and the
 documented serial-checked reboot/reimage path. Keep the J8G promotion timer

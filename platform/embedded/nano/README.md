@@ -22,7 +22,7 @@ receipt before an SD or QSPI image is emitted:
 flowchart LR
   Export["Sealed core + menu\nexports (CORESEL.JSN)"]
   Stage["cmd/stage-installer\n(MENU.*, PREFS.JSON)"]
-  SDK["tamago/run.py fpgaload\n(EL1 FesOS ELF)"]
+  SDK["fesos/run.py fpgaload\n(EL1 FesOS ELF)"]
   Entry["entry/build.py\n(EL2->EL1 gzip stub)"]
   BL31["firmware/build_terasic.py\n(EL3 BL31 + cold profile)"]
   UBoot["build_terasic_uboot.py\n(SPL + U-Boot fesboot FIT)"]
@@ -52,7 +52,7 @@ flowchart LR
 | Matched boot-chain builders | `hps_boot.py`, `hps_context.py`, `hps_io.py`, `cold_profile.py`, `prepare_uboot.py`, `fit_layout.py`, `sof_hps.py`, `package.py`, `native_admission.py`, `spectrum48.py` | Derive HPS/DDR/pinmux/control/ROM/tape/shared-shell contracts, compose HPS-first SPL+SOF images, and enforce source-bound file admission before any board run. |
 | Recovery, upload & restoration | `recovery.py`, `recovery_package.py`, `recovery_return_package.py`, `recovery_reset_package.py`, `upload.py`, `reset_recovery.py`, `reset_restoration.py`, `preferences_recovery.py`, `installer_recovery.py`, `installer_boot_refresh.py` | Build volatile Ethernet TFTP recovery images, perform claim-bound SD uploads/readbacks (`--purpose` fixed destinations), emit nonce-bound reset witnesses, and restore single-file boot FITs. |
 | JTAG programming gate | `jtag_scan.cpp`, `jtag_clock.py`, `jtag_probe.py`, `jtag_programming.py`, `native_program_dispatch.py`, `pinned_files.py` | Enforce fixed 3 MHz (`auto=0`) fresh forced-scan identity (`4362C0DD`) and one-use durable reservations (adapter discovery uses `jtagconfig --listhardware`, never `--enum`). |
-| Serial & firmware observers | `native_trace.py`, `paired_tenfoot_trace.py`, `tenfoot_trace.py`, `installer_client.py`, `installer_cycle.py`, `configuration_trace.py`, `sdm_trace/*` | Read-only trace decoders and bounded test controllers for paired Tenfoot, installer, and SDM configuration sequences (zero device or programming authority). |
+| Serial & firmware observers | `native_trace.py`, `configuration_trace.py`, `sdm_trace/*` | Read-only trace decoders for native boot and SDM configuration sequences (zero device or programming authority). |
 
 ## Key packaging stages
 
@@ -77,9 +77,7 @@ flowchart LR
   `package.py`, and `hps_boot.py` accept a `multi` build. The header does not
   depend on the protocol. SD assembly and verification accept each shared
   protocol when the native SDK and entry agree. The optional
-  `--initial-tape` accepts `boot-keyboard`, `gamepad`, or `multi`, and the serial
-  observers (`shared_input_trace.py` and its callers) do not parse `multi`
-  runs yet.
+  `--initial-tape` accepts `boot-keyboard`, `gamepad`, or `multi`.
 
 ### 2. Opt-in R1 cold-boot QSPI JIC packaging
 Quartus Pro 26.3 maps `A5EB013BB23BR1` to JTAG ID `0x4362C0DD` (the generic
@@ -126,7 +124,7 @@ linking per-core admission records into BL31:
   `reset_restoration.py` separate JTAG audits from live serial ownership during
   single-file FIT restoration (see
   [de25-restoration-phase-ownership.md](../../../docs/design/de25-restoration-phase-ownership.md)).
-- **Observers:** `paired_tenfoot_trace.PairedTenfootClient`, `tenfoot_trace.py`,
-  `installer_client.py`, and `installer_cycle.py` validate ordered serial
-  lifecycle/firmware/USB/SD records under strict per-phase deadlines (`20 s`/
-  `25 s` config, `100 s` launch, `5 s` close/park).
+- **Observers:** `native_trace.py` and `configuration_trace.py` decode native
+  boot and configuration records. The grid-era serial Tenfoot and installer
+  clients were removed when Tenfoot moved to Home; nothing drives Tenfoot's
+  serial state from Python now.

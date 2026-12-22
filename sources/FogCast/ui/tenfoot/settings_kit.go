@@ -189,7 +189,6 @@ func (a *App) factoryResetLocked() {
 	if a.preferenceStore != nil {
 		resetPrefs := tenfootPrefs{
 			SafeAreaPct: DefaultSafeAreaPct,
-			Layout:      LayoutGrid.String(),
 			KitName:     a.kitName,
 		}
 		data, err := encodeTenfootPrefs(resetPrefs)
@@ -227,12 +226,10 @@ func (a *App) factoryResetLocked() {
 	}
 	a.themeSpec = ""
 	a.setSafeAreaPctLocked(DefaultSafeAreaPct, false)
-	a.setLayoutLocked(LayoutGrid, false)
 	a.setReducedMotionLocked(false, false)
 	a.setSurroundLocked(true, false)
 	a.setPcMidiSynthLocked(true, false)
-	a.setDisplayResolutionLocked("auto", false)
-	a.setDisplayRefreshLocked("auto", false)
+	a.setDisplayRefreshLocked(displayRefresh60)
 	a.setCpuHdmiModeLocked("beam", false)
 	a.setCpuHdmiCRTLocked("none", false)
 	a.setCpuHdmiScaleLocked("bilinear", false)
@@ -244,14 +241,12 @@ func (a *App) factoryResetLocked() {
 	if !a.attractForcedOff {
 		a.setAttractPrefLocked(true, false)
 	}
-	a.pinnedRooms = nil
 	a.firmwareCardSeen = map[string]bool{}
 	a.setup.done = false
 	a.setup.skipped = nil
 	a.setup.resume, a.setup.guided, a.setup.offline = "", false, false
 	a.setup.loaded = true
 	a.closeSettingsLocked()
-	a.discardLibraryOriginLocked()
 	a.status = "Settings erased"
 	if a.setup.firstRun && a.openSetupStepLocked(0) {
 		return

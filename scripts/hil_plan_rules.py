@@ -46,7 +46,7 @@ RULES = [
     *[(path, 'none', None) for path in (
         'scripts/affected.py', 'scripts/test_changed.py', 'scripts/ci_gate.py',
         'scripts/ci_simulations.py', 'scripts/ci_verilator.sh',
-        'scripts/ci_tamago.sh', 'scripts/tamago_ci.py',
+        'scripts/ci_tamago.sh', 'scripts/fesos_ci.py',
         'scripts/test_policy.py', 'scripts/parent_tests.py', 'scripts/host_tests.py',
         'scripts/check_deadcode.py', 'scripts/check_govet.py', 'scripts/check_diff.py', 'scripts/changed_paths.py',
         'scripts/check_doc_links.py', 'scripts/coordination.py', 'scripts/de25_runtime.py',
@@ -60,8 +60,16 @@ RULES = [
         'scripts/bundle.py', 'scripts/core_catalog.py', 'scripts/nightly_qualification.py',
         'scripts/archive_validation.py',
     )],
-    # This offline capture classifier reads saved frames and does not access a kit.
-    ('scripts/de25_boot_screen.py', 'none', None),
+    # Host-side HIL capture, conformance, smoke, and benchmark tools: they read
+    # frames/audio or drive the FogCast CLI/API from the host and deploy zero
+    # bytes to kit images, bundles, or core packages.
+    *[(path, 'none', None) for path in (
+        'scripts/de25_boot_screen.py',
+        'scripts/de25_conformance.py',
+        'scripts/de25_pc386_smoke.py',
+        'scripts/de25_quake_benchmark.py',
+        'scripts/pcxt_game_audio_capture.py',
+    )],
     # Powerboat's HILQ seal and D25 run scripts, and the plan that picks which
     # registered DE25 packages a head seals. They drive Quartus and the kit
     # from the host and deploy no bytes themselves; the packages they build are
@@ -105,7 +113,7 @@ RULES = [
     ('platform/embedded/**/*_test.cpp', 'none', None),
     ('platform/embedded/**/tests/**', 'none', None),
     ('platform/embedded/**/testdata/**', 'none', None),
-    ('platform/embedded/**', 'overlay', 'tamago'),
+    ('platform/embedded/**', 'overlay', 'fesos'),
     ('scripts/media*.py', 'full', 'boot-media'), ('platform/**', 'full', 'platform'),
     ('sources/FogCast/build/**', 'full', 'image'),
     ('sources/FogCast/Makefile', 'full', 'build-system'),
@@ -200,10 +208,10 @@ RULES = [
     # disks in fogcast-api.
     ('sources/FogCast/cmd/fes-spectrum-restore/**', 'none', None),
     ('sources/FogCast/cmd/fes-spectrum-disk/**', 'none', None),
-    # RetainArchive and Archive ship on the TamaGo kit path. The callsite
+    # RetainArchive and Archive ship on the FesOS kit path. The callsite
     # boundary is guarded in test_hil_plan.py. Import reachability must not
     # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
-    ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),
+    ('sources/FogCast/corepackage/archive.go', 'overlay', 'fesos'),
     ('sources/FogCast/cmd/*/**', 'full', 'fogcast-unmapped-command'),
     # ui/** is compiled into fogcast-kit, fogcast-tenfoot and fogcast-api, so it
     # falls through to kit-go+host below.

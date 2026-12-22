@@ -1289,6 +1289,7 @@ void TestCaptureFrameSocketExchange()
 		dst->height = 1;
 		dst->stride = 6;
 		dst->sequence = 9;
+		dst->monotonic_ns = 555666777ull;
 		dst->rgb24.assign("\xaa\xbb\xcc\x11\x22\x33", 6);
 		return {};
 	};
@@ -1303,7 +1304,7 @@ void TestCaptureFrameSocketExchange()
 		assert(ReceiveFrame(socket, deadline, &frame).ok());
 		assert(close(socket) == 0);
 		Contains(frame.line, "\"ok\":true");
-		Contains(frame.line, R"("frame_capture":{"source":"menu","capture_format":"bgrx8888","pixel_format":"rgb24","width":2,"height":1,"stride":6,"byte_count":6,"sequence":9})");
+		Contains(frame.line, R"("frame_capture":{"source":"menu","capture_format":"bgrx8888","pixel_format":"rgb24","width":2,"height":1,"stride":6,"byte_count":6,"sequence":9,"monotonic_ns":555666777})");
 		assert(frame.fds.size() == 1u);
 		char buf[16]{};
 		assert(read(frame.fds[0], buf, sizeof(buf)) == 6);
@@ -1320,6 +1321,35 @@ void TestCaptureFrameSocketExchange()
 		Contains(frame.line, "\"ok\":false");
 		assert(frame.fds.empty());
 	}
+#endif
+}
+
+void TestCaptureAudioSocketExchange()
+{
+#ifdef __linux__
+	using namespace mister::daemon;
+	TempDirectory temporary;
+	Fixture fixture;
+	fixture.Start();
+	const auto path = temporary.Entry("runtime.sock");
+	RunningServer server(fixture.runtime, path);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+	const int socket = Connect(path);
+	assert(SendFrame(socket, R"({"protocol":2,"operation":"capture_audio"})", -1, deadline).ok());
+	ReceivedFrame frame;
+	assert(ReceiveFrame(socket, deadline, &frame).ok());
+	assert(close(socket) == 0);
+	Contains(frame.line, "\"ok\":true");
+	Contains(frame.line, "\"audio_capture\":");
+	Contains(frame.line, "\"sample_format\":\"s16le\"");
+	Contains(frame.line, "\"sample_rate\":48000");
+	Contains(frame.line, "\"channels\":2");
+	assert(frame.fds.size() == 1u);
+	char buf[4096]{};
+	const auto n = read(frame.fds[0], buf, sizeof(buf));
+	assert(n > 0 && (n % 4) == 0);
+	assert(pwrite(frame.fds[0], buf, 1, 0) < 0 && ftruncate(frame.fds[0], 0) < 0);
+	close(frame.fds[0]);
 #endif
 }
 
@@ -1774,6 +1804,7 @@ int main()
  TestMenuMultipleAndTruncatedDescriptorsClose();
  TestDreamcastFrameExchange();
  TestCaptureFrameSocketExchange();
+ TestCaptureAudioSocketExchange();
  TestMenuGrantAndSlotExchange();
  TestMenuBlitterGrantTakesCpuCommitsUntilAList();
  TestMenuPreparationDeadlineAndCommitDisconnect();

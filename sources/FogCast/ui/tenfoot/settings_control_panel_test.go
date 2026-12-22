@@ -59,7 +59,7 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(prefsPath)
 	app.SetKitDisplay("kit-0084")
@@ -76,16 +76,16 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 		t.Fatal("refresh-rate must be hidden when display modes flag is off")
 	}
 
-	// With experimental display modes enabled, Resolution and Refresh rate cycle and override.
+	// With experimental display modes enabled, Refresh rate cycles and overrides; Resolution stays fixed.
 	app.SetDisplayModesEnabled(true)
 	focusSettingsRow(t, app, "resolution", now)
-	app.HandleCommand(CmdRight, now) // auto -> 720p
-	app.HandleCommand(CmdRight, now) // 720p -> 1080p
-	if got := settingsRowByID(t, app, "resolution").Value; got != "1920×1080" {
-		t.Fatalf("default resolution = %q, want 1920×1080", got)
+	app.HandleCommand(CmdRight, now)
+	if got := settingsRowByID(t, app, "resolution").Value; got != "1280×720" {
+		t.Fatalf("resolution = %q, want fixed 1280×720", got)
 	}
 	focusSettingsRow(t, app, "refresh-rate", now)
-	app.HandleCommand(CmdRight, now) // auto -> 50hz
+	app.HandleCommand(CmdRight, now)  // 60hz -> 50hz
+	app.HandleCommand(CmdSelect, now) // keep
 	if got := settingsRowByID(t, app, "refresh-rate").Value; got != "50 Hz (PAL)" {
 		t.Fatalf("default refresh = %q, want 50 Hz (PAL)", got)
 	}
@@ -94,15 +94,9 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	app.SetSettingsScope(SettingsScopeSystem, "pc386", "")
 	focusSettingsRow(t, app, "refresh-rate", now)
 	app.HandleCommand(CmdRight, now) // 50hz -> 60hz
-	app.HandleCommand(CmdRight, now) // 60hz -> 70hz
 	hzRow := settingsRowByID(t, app, "refresh-rate")
-	if hzRow.Value != "70 Hz (VGA)" || !hzRow.IsCustom {
+	if hzRow.Value != "60 Hz" || !hzRow.IsCustom {
 		t.Fatalf("pc386 refresh row = %#v", hzRow)
-	}
-	// Resolution is still inherited from Default.
-	resRow := settingsRowByID(t, app, "resolution")
-	if resRow.IsCustom || resRow.InheritedFrom != "Default" {
-		t.Fatalf("pc386 inherited resolution = %#v", resRow)
 	}
 
 	focusSettingsRow(t, app, "cpu-hdmi-crt", now)
@@ -112,7 +106,7 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 		t.Fatalf("pc386 crt = %#v", got)
 	}
 
-	// Switch to Game scope (pc386::doom): inherits 70 Hz & Aperture grille from pc386,
+	// Switch to Game scope (pc386::doom): inherits 60 Hz & Aperture grille from pc386,
 	// then overrides CRT to Off and Surround to Off.
 	app.SetSettingsScope(SettingsScopeGame, "pc386", "doom")
 	if got := settingsRowByID(t, app, "cpu-hdmi-crt"); got.Value != "Aperture grille" || got.IsCustom || got.InheritedFrom != "386 PC" {
@@ -129,13 +123,13 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	defEff := app.EffectiveDisplaySettings("", "")
 	sysEff := app.EffectiveDisplaySettings("pc386", "")
 	gameEff := app.EffectiveDisplaySettings("pc386", "doom")
-	if defEff.DisplayResolution != "1080p" || defEff.DisplayRefresh != "50hz" || defEff.CpuHdmiCRT != "none" {
+	if defEff.DisplayRefresh != "50hz" || defEff.CpuHdmiCRT != "none" {
 		t.Fatalf("default effective = %+v", defEff)
 	}
-	if sysEff.DisplayResolution != "1080p" || sysEff.DisplayRefresh != "70hz" || sysEff.CpuHdmiCRT != "grille" {
+	if sysEff.DisplayRefresh != "60hz" || sysEff.CpuHdmiCRT != "grille" {
 		t.Fatalf("system effective = %+v", sysEff)
 	}
-	if gameEff.DisplayResolution != "1080p" || gameEff.DisplayRefresh != "70hz" || gameEff.CpuHdmiCRT != "none" {
+	if gameEff.DisplayRefresh != "60hz" || gameEff.CpuHdmiCRT != "none" {
 		t.Fatalf("game effective = %+v", gameEff)
 	}
 
@@ -144,7 +138,7 @@ func TestSettingsDisplayModesAndOverridesCascadeAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load tenfoot.json: %v", err)
 	}
-	if saved.DisplayResolution != "1080p" || saved.DisplayRefresh != "50hz" {
+	if saved.DisplayRefresh != "50hz" {
 		t.Fatalf("saved display defaults = %+v", saved)
 	}
 	if saved.Overrides.ScopeCount() != 2 {
@@ -178,12 +172,11 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 	app.SetTheme(theme.Retro())
 	app.SetKitName("Kit 0084")
 	app.SetDisplayModesEnabled(true)
-	app.SetDisplayResolution("1080p")
-	app.SetDisplayRefresh("auto")
+	app.SetDisplayRefresh("60hz")
 	app.SetCpuHdmiCRT("crt_full")
 	app.SetCpuHdmiScale("bilinear")
 	app.SetCpuHdmiMode("beam")
-	app.SetSystemOverride("pc386", SettingsOverride{DisplayRefresh: "70hz", CpuHdmiCRT: "grille"})
+	app.SetSystemOverride("pc386", SettingsOverride{DisplayRefresh: "50hz", CpuHdmiCRT: "grille"})
 	app.SetGameOverride("pc386", "DOOM", SettingsOverride{CpuHdmiCRT: "none", Surround: boolPtr(false)})
 
 	now := time.Now()
@@ -241,15 +234,15 @@ func TestSettingsControlPanelRenderSnapshots(t *testing.T) {
 			t.Run(fmt.Sprintf("%s-%dx%d", sc.name, size[0], size[1]), func(t *testing.T) {
 				sc.setup()
 				snap := app.Snapshot()
-				snap.Grid.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
-				snap.Grid.Layout(size[0], size[1])
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
 				lay, ok := settingsControlPanelLayout(snap)
 				if !ok {
 					t.Fatal("settingsControlPanelLayout returned false")
 				}
-				if lay.Frame.X < snap.Grid.contentLeft() || lay.Frame.Y < snap.Grid.contentTop() ||
-					lay.Frame.X+lay.Frame.W > snap.Grid.Width-snap.Grid.Safe.Right ||
-					lay.Frame.Y+lay.Frame.H > snap.Grid.Height-snap.Grid.Safe.Bottom {
+				if lay.Frame.X < snap.Screen.contentLeft() || lay.Frame.Y < snap.Screen.contentTop() ||
+					lay.Frame.X+lay.Frame.W > snap.Screen.Width-snap.Screen.Safe.Right ||
+					lay.Frame.Y+lay.Frame.H > snap.Screen.Height-snap.Screen.Safe.Bottom {
 					t.Fatalf("layout escapes safe area: %+v", lay.Frame)
 				}
 				dev, err := gfx.NewSoftware(size[0], size[1])
@@ -341,7 +334,7 @@ func TestSettingsOverridesApplyToActiveSessionCpuHdmiAndSurround(t *testing.T) {
 }
 
 func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
-	app := catalogSettingsApp(t, 4)
+	app := catalogSettingsApp(t)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetAllCores(true)
 	now := time.Now()
@@ -349,8 +342,8 @@ func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
 	waitSnapshot(t, app, func(s Snapshot) bool { return s.Settings.Open && !s.Settings.Loading })
 
 	snap := app.Snapshot()
-	snap.Grid.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
-	snap.Grid.Layout(1280, 720)
+	snap.Screen.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
+	snap.Screen.Layout(1280, 720)
 	lay, ok := settingsControlPanelLayout(snap)
 	if !ok {
 		t.Fatal("settingsControlPanelLayout returned false")
@@ -358,7 +351,7 @@ func TestSettingsControlPanelRendersAllSevenLibrarySystemTiles(t *testing.T) {
 	if len(lay.Tiles) != len(snap.Settings.Rows) {
 		t.Fatalf("rendered %d tiles for %d rows (dropped tiles!)", len(lay.Tiles), len(snap.Settings.Rows))
 	}
-	// Verify the last tile (Library & rooms) is inside the safe area and pointer-clickable.
+	// Verify the last tile (Attract) is inside the safe area and pointer-clickable.
 	lastTile := lay.Tiles[len(lay.Tiles)-1]
 	if snap.Settings.Rows[lastTile.Index].ID != settingsSectionRowPrefix+settingsSectionBrowse {
 		t.Fatalf("last tile = %q, want section-browse", snap.Settings.Rows[lastTile.Index].ID)

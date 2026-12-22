@@ -28,13 +28,14 @@ For each model:
   the model generates. The shared FIFO reset derivation checks it.
 
 A sweep model ("sweep" present) measures the read window on the kit instead
-of sampling at one fixed point (sweep_control.v): its capture clock starts in
-phase with the machine clock (capture_ps 0, no read_sample_ps) and moves at
-run time through the PLL's HVIO reconfiguration bus, which its IP enables
-(gui_en_hvio_reconf) and the board top wires to the tester (pll_outputs). Its
-"sweep" holds phase_steps, the phase steps per clock (8 per VCO period: 8 x
-the capture output's C counter), and clock_min and clock_max, the whole clocks
-after a READ that the sample may start in. parent_sha256 is None until the
+of sampling at one fixed point (sweep_control.v): its capture clock, output 2
+of the machine PLL, starts in phase with the machine clock (capture_ps 0, no
+read_sample_ps) and moves at run time by whole VCO periods, live, through the
+PLL's HVIO reconfiguration bus (capture_step.v), which its IP enables
+(gui_en_hvio_reconf) and the board top wires to the tester on the capture
+clock (pll_outputs). Its "sweep" holds phase_steps, the phase steps per clock
+(one per VCO period: the capture output's C counter), and clock_min and
+clock_max, the whole clocks after a READ that the sample may start in. parent_sha256 is None until the
 model's parent is generated and reviewed; the board flow refuses such a model.
 
 ramtest_managed/build.py, scanout/audio_reference.py and
@@ -50,11 +51,12 @@ PLL_OUTPUTS = ".outclk_2(machine_sdram_cap_clk),"
 # Stage A's parent with the SDRAM conduit's cap_clk input added. No model's clock names a module in it.
 PARENT_SHA256 = "ef1886576985f104450e36691e2616c441761fe3bea01489f7423ba760fa62ab"
 
-# A sweep model's capture clock comes from a second instance of its PLL
-# (machine/board.py, fes_capture_pll), which also takes the HVIO
-# reconfiguration bus: the machine PLL leaves output 2 open and its bus idle.
-SWEEP_PLL_OUTPUTS = (".outclk_2(), .core_avl_clk(machine_clk), .core_avl_address(9'd0), .core_avl_read(1'b0),"
-                     " .core_avl_readdata(), .core_avl_write(1'b0), .core_avl_writedata(8'd0),")
+# A sweep model's capture clock is the machine PLL's output 2, which also
+# clocks the PLL's HVIO reconfiguration bus that moves it (machine/board.py).
+SWEEP_PLL_OUTPUTS = (".outclk_2(machine_sdram_cap_clk), .core_avl_clk(machine_sdram_cap_clk),"
+                     " .core_avl_address(capture_pll_avl_address), .core_avl_read(capture_pll_avl_read),"
+                     " .core_avl_readdata(capture_pll_avl_readdata), .core_avl_write(capture_pll_avl_write),"
+                     " .core_avl_writedata(capture_pll_avl_writedata),")
 
 
 def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):
@@ -62,6 +64,12 @@ def sweep_model(hz, mhz, clk_ps, cas, phase_steps, audio_mhz, pll, pll_sha256):
             "sweep": {"phase_steps": phase_steps, "clock_min": cas, "clock_max": cas + 2},
             "audio_mhz": audio_mhz, "pll_ip": f"machine_pll_{pll}.ip", "pll_ip_sha256": pll_sha256,
             "pll_outputs": SWEEP_PLL_OUTPUTS, "parent_sha256": None}
+
+
+# A fixed-capture model: a sweep model's PHY and PLL with the capture clock's
+# phase in the IP and the PHY's sample cell fixed (build.py checks they agree).
+def fixed_model(model, capture_ps, clock, phase):
+    return dict(model, capture_ps=capture_ps, fixed={"clock": clock, "phase": phase})
 
 
 MODEL_CLOCKS = {
@@ -94,11 +102,25 @@ MODEL_CLOCKS = {
                    "pll_ip_sha256": "4437837fb0b31b5060c10c754e10832917c6ea59166d8e0065038a2cd12639a6",
                    "pll_outputs": PLL_OUTPUTS, "parent_sha256": PARENT_SHA256},
     # Read-window sweeps (#2451 S3, the DE25 SDRAM's IS42VM16320G-6): 100 MHz at
-    # CAS 2 and 3. Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
-    # 30; the two models share one IP. Faster sweeps cannot hold the capture
-    # clock's half-clock handoff across the two PLLs' clock trees.
-    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 240, "12.295082", "sweep100",
+    # CAS 2 and 3 (Quartus Pro 26.3 ip-deploy: VCO 3000 MHz, output 2's C counter
+    # 30; the two models share one IP), and 112 MHz at CAS 3, which
+    # measures how far the read path closes for MiSTer ports: VCO 2800 MHz with
+    # N 1, as the 100 MHz IP has, output 2's C counter 25. The 120 and 126 MHz
+    # live sweeps are gone: at those rates a live capture step broke the SDRAM
+    # read path on most launches, and a re-init did not recover it
+    # (docs/de25-sdram.md); fixed126c3 below stands in for them.
+    "sweep100c2": sweep_model(100000000, "100.0", 10000, 2, 30, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
-    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 240, "12.295082", "sweep100",
+    "sweep100c3": sweep_model(100000000, "100.0", 10000, 3, 30, "12.295082", "sweep100",
                               "8177cd0fa4c3d07ec854606299ca5ae17ce4bb512a120134ee8876a50320bb7a"),
+    "sweep112c3": sweep_model(112000000, "112.0", 8928, 3, 25, "12.280702", "sweep112",
+                              "e42ed998a636829b3ad2fa5be34a47e3ce8b5b57d83fe35c12cd21e0e0015bd2"),
+    # 126 MHz CAS 3 (Archie's SDRAM rate) on a fixed capture phase: the sweep
+    # PHY and clocks of a 126 MHz sweep (VCO 3150 MHz, N 1, output 2's C counter
+    # 25, so one step is 317.4 ps), with output 2 set 2540 ps (8 VCO periods)
+    # after the machine clock in the IP and the PHY sampling clock 4, phase 8:
+    # 14443 ps after the DRAM_CLK edge that launches the word, the middle of
+    # what the 126 MHz sweeps chose on the kit. Nothing moves it at run time.
+    "fixed126c3": fixed_model(sweep_model(126000000, "126.0", 7936, 3, 25, "12.304688", "fixed126",
+                                          "404f3902879d36873bbe642fd67a5995d268747dd4f0b1a19fa1826c37cad384"), 2540, 4, 8),
 }

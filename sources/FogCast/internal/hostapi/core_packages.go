@@ -121,11 +121,11 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 	}))
 	mux.HandleFunc("POST /api/v1/library/core-entries", withService(func(w http.ResponseWriter, r *http.Request, s coreLibraryService) {
 		var request struct {
-			Title            string `json:"title"`
-			PackageID        string `json:"package_id"`
-			MediaRole        string `json:"media_role"`
-			MediaID          string `json:"media_id"`
-			FirmwareRequired bool   `json:"firmware_required"`
+			Title            string              `json:"title"`
+			PackageID        string              `json:"package_id"`
+			Media            []catalog.SlotMedia `json:"media"`
+			CartridgeMediaID string              `json:"cartridge_media_id"`
+			FirmwareRequired bool                `json:"firmware_required"`
 		}
 		if decodeSingleJSON(w, r, &request) != nil {
 			return
@@ -134,26 +134,43 @@ func registerCoreLibrary(mux *http.ServeMux, service Service) {
 			writeError(w, 400, "BAD_REQUEST", "package ID is invalid")
 			return
 		}
-		if !validCoreMediaPair(request.MediaRole, request.MediaID) && !(request.MediaRole == "cartridge" && corePackageIDRE.MatchString(request.MediaID)) {
-			writeError(w, 400, "BAD_REQUEST", "media role and ID are invalid")
+		if request.CartridgeMediaID != "" && (len(request.Media) > 0 || !corePackageIDRE.MatchString(request.CartridgeMediaID)) {
+			writeError(w, 400, "BAD_REQUEST", "cartridge media selection is invalid")
 			return
+		}
+		seenUnits := map[uint8]bool{}
+		for _, slot := range request.Media {
+			if catalog.ValidateSlotMedia(slot) != nil || seenUnits[slot.Unit] {
+				writeError(w, 400, "BAD_REQUEST", "media slot selection is invalid")
+				return
+			}
+			seenUnits[slot.Unit] = true
 		}
 		var value catalog.CoreEntry
 		var err error
-		if request.FirmwareRequired {
+		if request.CartridgeMediaID != "" {
+			cart, ok := service.(interface {
+				CreateCoreCartridgeEntry(context.Context, string, string, string, bool) (catalog.CoreEntry, error)
+			})
+			if !ok {
+				writeError(w, 501, "UNSUPPORTED_OPERATION", "core cartridge entry creation is unavailable")
+				return
+			}
+			value, err = cart.CreateCoreCartridgeEntry(r.Context(), request.Title, request.PackageID, request.CartridgeMediaID, request.FirmwareRequired)
+		} else if request.FirmwareRequired {
 			firmware, ok := service.(coreFirmwareEntryService)
 			if !ok {
 				writeError(w, 501, "UNSUPPORTED_OPERATION", "core firmware setup is unavailable")
 				return
 			}
-			value, err = firmware.CreateCoreEntryWithFirmware(r.Context(), request.Title, request.PackageID, request.MediaRole, request.MediaID, true)
-		} else if request.MediaID != "" {
+			value, err = firmware.CreateCoreEntryWithFirmware(r.Context(), request.Title, request.PackageID, request.Media, true)
+		} else if len(request.Media) > 0 {
 			media, ok := service.(coreMediaLibraryService)
 			if !ok {
 				writeError(w, 501, "UNSUPPORTED_OPERATION", "core media library is unavailable")
 				return
 			}
-			value, err = media.CreateCoreMediaEntry(r.Context(), request.Title, request.PackageID, request.MediaRole, request.MediaID)
+			value, err = media.CreateCoreMediaEntry(r.Context(), request.Title, request.PackageID, request.Media)
 		} else {
 			value, err = s.CreateCoreEntry(r.Context(), request.Title, request.PackageID)
 		}

@@ -497,6 +497,26 @@ def pcxt_glabios_post(raw: bytes, width: int = WIDTH, height: int = HEIGHT) -> t
     return True, "GLaBIOS POST: " + ", ".join(f"{name} {value:.2f}" for name, value in share.items())
 
 
+def pcxt_default_rom(selection, expected_sha256):
+    """Prove the host selected the bundled ROM without storing a user choice."""
+    return (selection.get("bundled_default") is True
+            and selection.get("media_id") == ""
+            and selection.get("bundled_media_id") == expected_sha256)
+
+
+def pcxt_fes_xt_dos(raw: bytes, width=1280, height=720):
+    """Match the actual FreeDOS prompt using the XT package's CGA font."""
+    if __package__:
+        from . import pcxt_dos_hil_acceptance as dos
+    else:
+        import pcxt_dos_hil_acceptance as dos
+    try:
+        proof = dos.find_prompt(width, height, raw, dos.load_font())
+        return True, f"FES XT DOS prompt at row {proof['row']} column {proof['column']}, score {proof['score']}"
+    except ValueError as error:
+        return False, str(error)
+
+
 CHECKS = {
     "fes.atari-st": gem_desktop,
     "fes.ramtest": ramtest_screen,
@@ -518,16 +538,27 @@ SIZES = {"fes.ramtest": RAMTEST_SIZE}
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--core", required=True)
+    parser.add_argument("--pcxt-fes-xt", action="store_true", help="check the FES XT default boot to FreeDOS")
     parser.add_argument("frames", nargs="+")
     args = parser.parse_args(argv)
-    check = CHECKS.get(args.core)
+    check = pcxt_fes_xt_dos if args.pcxt_fes_xt and args.core == "fes.pcxt-dos" else CHECKS.get(args.core)
+    size = SIZES.get(args.core, (WIDTH, HEIGHT))
     if check is None:
         print(json.dumps({"core": args.core, "checked": False}))
         return 3
     results = {}
     try:
         for frame in args.frames:
-            ok, detail = check(decode(frame, *SIZES.get(args.core, (WIDTH, HEIGHT))))
+            if check is pcxt_fes_xt_dos:
+                # Match glyph centers at the capture's native resolution.
+                if __package__:
+                    from . import pcxt_dos_hil_acceptance as dos
+                else:
+                    import pcxt_dos_hil_acceptance as dos
+                width, height, rgb, _ = dos.decode_capture(frame)
+                ok, detail = check(rgb, width, height)
+            else:
+                ok, detail = check(decode(frame, *size))
             results[frame] = {"ok": ok, "detail": detail}
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"core": args.core, "checked": False, "error": str(error)[:300]}))

@@ -29,7 +29,7 @@ func TestRoomStopRestoresSameLocation(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label
@@ -52,8 +52,8 @@ func TestRoomStopRestoresSameLocation(t *testing.T) {
 	if snap.Room.Destination.Label != focus {
 		t.Fatalf("return moved location %q → %q", focus, snap.Room.Destination.Label)
 	}
-	if len(snap.Room.Parents) != 0 || snap.RoomPicker.Open {
-		t.Fatalf("return left the root room: parents=%v picker=%v", snap.Room.Parents, snap.RoomPicker.Open)
+	if len(snap.Room.Parents) != 0 {
+		t.Fatalf("return left the root room: parents=%v", snap.Room.Parents)
 	}
 	if snap.Room.Destination.History.Completed || snap.Room.Destination.History.Line() == "Completed" {
 		t.Fatalf("return claimed Completed: %+v", snap.Room.Destination.History)
@@ -72,7 +72,7 @@ func TestNestedRoomPlayReturnKeepsParentStack(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openOverworldRoom(t, app)
 	app.HandleCommand(CmdRight, now)
@@ -119,8 +119,8 @@ func TestNestedRoomPlayReturnKeepsParentStack(t *testing.T) {
 	snap = waitFor(t, app, "parent after nested back", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.ID == "overworld"
 	})
-	if snap.RoomPicker.Open || len(snap.Room.Parents) != 0 {
-		t.Fatalf("Back from nested must restore the parent room: picker=%v parents=%v", snap.RoomPicker.Open, snap.Room.Parents)
+	if len(snap.Room.Parents) != 0 {
+		t.Fatalf("Back from nested must restore the parent room: parents=%v", snap.Room.Parents)
 	}
 	if snap.Room.Destination.Label != parentFocus {
 		t.Fatalf("Back from nested moved parent location %q → %q", parentFocus, snap.Room.Destination.Label)
@@ -137,7 +137,7 @@ func TestRoomSaveFailedStaysVisibleUntilRetryStop(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label

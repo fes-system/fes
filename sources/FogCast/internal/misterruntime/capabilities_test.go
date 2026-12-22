@@ -63,7 +63,7 @@ func TestRuntimeCapabilitiesDE10DE25AndFailClosed(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("DE25 Capabilities failed: %+v", apiErr)
 	}
-	if caps.Platform != "de25_nano" || len(caps.ProgrammingProfiles) != 2 || caps.ABIs[0].ID != "fes.computer" {
+	if caps.Platform != "de25_nano" || !caps.MediaExtension || len(caps.ProgrammingProfiles) != 2 || caps.ABIs[0].ID != "fes.computer" {
 		t.Fatalf("unexpected DE25 capabilities: %+v", caps)
 	}
 

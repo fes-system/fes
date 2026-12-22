@@ -147,7 +147,8 @@ VIDEO_FILES = frozenset({
     'scripts/recipes.py', 'scripts/bundle.py',
     'scripts/artifact_cache.py', 'scripts/inputs.py', 'scripts/build.py',
     'scripts/native_dev.py', 'scripts/environment.py',
-    'config/core-recipes.toml', 'config/cores.toml', 'scripts/cores.py',
+    'config/core-recipes.toml', 'config/cores.toml', 'config/mister-port-producer.toml',
+    'scripts/cores.py',
     'tests/test_factory_video_parts.py',
     'tests/test_factory_video_publication.py',
 })
@@ -294,14 +295,36 @@ def validate_test_modes(modes, lanes=None):
             raise ValueError('full_race test mode requires the host lane')
 
 
+EXHAUSTIVE_RACE_LABEL = 'host exhaustive race suite'
+ORDINARY_RACE_LABEL = 'host race suite excluding race-expensive packages'
+# Packages whose exhaustive -race suites dominate wall time; place them first
+# so round-robin sharding spreads them evenly across CI shards (#701).
+HEAVY_FULL_RACE_PACKAGES = (
+    'github.com/fes-system/fes/sources/software/fogcast',
+    'github.com/fes-system/fes/sources/software/corepackage',
+    'github.com/fes-system/fes/sources/software/ui/tenfoot',
+    'github.com/fes-system/fes/sources/software/ui/rooms',
+    'github.com/fes-system/fes/sources/software/catalog',
+)
+
+
 def host_test_commands(full=False, packages=None):
     """Ordered host Go commands; routine splits cost, --full races everything."""
     if type(full) is not bool:
         raise ValueError('full must be a boolean')
     race = ['go', 'test', '-race', '-timeout', '30m', './...']
     if full:
+        if packages is not None:
+            if not packages:
+                raise ValueError('sharded full host tests require the go-list package set')
+            heavy = [pkg for pkg in HEAVY_FULL_RACE_PACKAGES if pkg in packages]
+            heavy_set = set(heavy)
+            ordered = [*heavy, *(pkg for pkg in packages if pkg not in heavy_set)]
+            fogcast_argv = ['go', 'test', '-race', '-timeout', '30m', *ordered]
+        else:
+            fogcast_argv = list(race)
         return [
-            {'cwd': FOGCAST_MODULE, 'label': 'host exhaustive race suite', 'argv': list(race)},
+            {'cwd': FOGCAST_MODULE, 'label': EXHAUSTIVE_RACE_LABEL, 'argv': fogcast_argv},
             {'cwd': APPLIANCE_MODULE, 'label': 'appliance exhaustive race suite', 'argv': list(race)},
             {'cwd': EXPANSION_MODULE, 'label': 'expansion exhaustive race suite', 'argv': list(race)},
         ]
@@ -317,7 +340,7 @@ def host_test_commands(full=False, packages=None):
         # packages non-race here, all ordinary packages under race next.
         {'cwd': FOGCAST_MODULE, 'label': 'host artifact functional suites',
          'argv': ['go', 'test', '-short', '-timeout', '30m', './fogcast', './corepackage']},
-        {'cwd': FOGCAST_MODULE, 'label': 'host race suite excluding race-expensive packages',
+        {'cwd': FOGCAST_MODULE, 'label': ORDINARY_RACE_LABEL,
          'argv': [*short_race, *ordinary]},
         {'cwd': FOGCAST_MODULE, 'label': 'host concurrency-focused race checks',
          'argv': [*short_race, '-run', HOST_RACE_FOCUS, './fogcast', './corepackage']},
@@ -330,23 +353,33 @@ def host_test_commands(full=False, packages=None):
     ]
 
 
-ORDINARY_RACE_LABEL = 'host race suite excluding race-expensive packages'
-
-
 def shard_host_commands(commands, index, count):
     """Return shard ``index`` of ``count`` for parallel CI host jobs.
 
-    The ordinary-package race command is split round-robin by package so
-    every shard takes part of the largest suite; the other commands are dealt
-    round-robin. The union over all shards is exactly the input set.
+    Explicit package lists in the primary FogCast race commands are split
+    round-robin by package so every shard takes part of the largest suite;
+    the other commands are dealt round-robin. The union over all shards is
+    exactly the input set.
     """
     if type(index) is not int or type(count) is not int or not 0 <= index < count:
         raise ValueError('shard index must be within the shard count')
     selected, dealt = [], 0
     for command in commands:
-        if command['label'] == ORDINARY_RACE_LABEL:
+        if command['label'] in (ORDINARY_RACE_LABEL, EXHAUSTIVE_RACE_LABEL):
             argv = command['argv']
-            split = next(i for i, arg in enumerate(argv) if arg.startswith(('github.com/', './')))
+            split = next((i for i, arg in enumerate(argv) if arg.startswith('github.com/')), None)
+            if split is not None:
+                packages = argv[split:][index::count]
+                if packages:
+                    selected.append({**command, 'label': f'{command["label"]} ({index + 1}/{count})',
+                                     'argv': [*argv[:split], *packages]})
+                continue
+            if any(arg == './...' for arg in argv):
+                if dealt % count == index:
+                    selected.append(command)
+                dealt += 1
+                continue
+            split = next(i for i, arg in enumerate(argv) if arg.startswith('./'))
             packages = argv[split:][index::count]
             if packages:
                 selected.append({**command, 'label': f'{command["label"]} ({index + 1}/{count})',

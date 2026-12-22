@@ -4,8 +4,6 @@
 module hdmi_pr_realcore_slot_486sx (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -23,8 +21,6 @@ module hdmi_pr_realcore_slot_486sx (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
     output reg  [15:0]  audio_sample
 );
     localparam [31:0]  PERSONA_ID = 32'hc0030003;
@@ -39,7 +35,6 @@ module hdmi_pr_realcore_slot_486sx (
     reg [31:0] counter;
     reg        display_rsp_valid;
 
-    (* preserve, dont_merge *) reg pix_reset_n_q;
 
     wire [31:0]  sys_gpi;
     wire         exec_reset, ddr_hold;
@@ -77,8 +72,8 @@ module hdmi_pr_realcore_slot_486sx (
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(clk),
-        .pixel_clk(pixel_clk),
-        .pixel_locked(pix_reset_n_q),
+        .pixel_clk(clk),
+        .pixel_locked(!reset_q),
         .gpo(gpo_q),
         .build_id(PC386_BUILD_ID),
         .gpi(sys_gpi),
@@ -100,7 +95,7 @@ module hdmi_pr_realcore_slot_486sx (
         .display_response_error(1'b0),
         .display_response_data(16'd0),
         .display_quiesced(1'b1),
-        .suppress_presenter(1'b0),
+        .suppress_presenter(1'b1),
         .compact_index8(1'b0),
         .beacon_valid(1'b0),
         .beacon_word(32'd0),
@@ -197,7 +192,7 @@ module hdmi_pr_realcore_slot_486sx (
     );
     assign win_address = arb_address[27:0];
 
-    wire unused_486 = ^{arb_address[31:28], sys_status[383:64], debug_valid_unused, debug_byte_unused,
+    wire unused_486 = ^{arb_address[31:28], sys_status[383:64], sys_video, debug_valid_unused, debug_byte_unused,
                         display_opcode, display_index, display_argument, p0_drained, p1_drained, p2_drained};
 
     always @(posedge clk) begin
@@ -236,17 +231,6 @@ module hdmi_pr_realcore_slot_486sx (
             end
             gpi          <= sys_gpi;
             audio_sample <= sys_sample;
-        end
-    end
-
-    always @(posedge pixel_clk) begin
-        pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            machine_video <= sys_video;
-            video_active  <= 1'b1;
         end
     end
 endmodule

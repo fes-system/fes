@@ -42,27 +42,27 @@ func pcxtWritableFloppyPackage(d corepackage.Descriptor) bool {
 		corepackage.DeclaresWritablePcxtFloppy(d)
 }
 
-func snapshotInitialPcxtDisk(entry catalog.CoreEntry, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
+func snapshotInitialPcxtDisk(gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
 	if media.size != protocol.PcxtFloppyBytes {
 		return nil, protocol.DiskMediaRequestError()
 	}
 	data, err := io.ReadAll(io.LimitReader(media, media.size+1))
-	if err != nil || int64(len(data)) != media.size || fmt.Sprintf("%x", sha256.Sum256(data)) != entry.MediaID {
+	if err != nil || int64(len(data)) != media.size || fmt.Sprintf("%x", sha256.Sum256(data)) != media.mediaID {
 		return nil, protocol.DiskMediaRequestError()
 	}
-	return &corepackage.InitialMedia{InterfaceID: protocol.PcxtFloppyInterface().ID, GameID: entry.GameID, BaseMediaID: entry.MediaID, Unit: *media.unit, Bytes: data}, nil
+	return &corepackage.InitialMedia{InterfaceID: protocol.PcxtFloppyInterface().ID, GameID: gameID, BaseMediaID: media.mediaID, Unit: *media.unit, Bytes: data}, nil
 }
 
 // Snapshot the selected immutable disk before any target mutation. The ROM
 // envelope carries explicit library context; the runtime restores saved bytes
 // and commits drive A before releasing execution.
-func snapshotInitialSTDisk(entry catalog.CoreEntry, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
+func snapshotInitialSTDisk(gameID string, media *coreEntryMedia) (*corepackage.InitialMedia, error) {
 	if !protocol.AdmitAtariStFloppySize(media.size) {
 		return nil, protocol.DiskMediaRequestError()
 	}
 	data, err := io.ReadAll(io.LimitReader(media, media.size+1))
-	if err != nil || int64(len(data)) != media.size || fmt.Sprintf("%x", sha256.Sum256(data)) != entry.MediaID {
+	if err != nil || int64(len(data)) != media.size || fmt.Sprintf("%x", sha256.Sum256(data)) != media.mediaID {
 		return nil, protocol.DiskMediaRequestError()
 	}
-	return &corepackage.InitialMedia{GameID: entry.GameID, BaseMediaID: entry.MediaID, Unit: *media.unit, Bytes: data}, nil
+	return &corepackage.InitialMedia{GameID: gameID, BaseMediaID: media.mediaID, Unit: *media.unit, Bytes: data}, nil
 }

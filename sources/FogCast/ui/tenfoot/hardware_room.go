@@ -24,7 +24,6 @@ const colecoArcadeRoomID = "example.coleco-arcade"
 // gameInfoRoomID is the Game info screen the GAMES Home opens on a game.
 const gameInfoRoomID = "example.game-info"
 const colecoCoreID = "fes.coleco"
-const hardwareRoomFooterHeight = 52
 const maxPendingPlayHID = 128
 const colecoCartridgeSessionStatus = "Coleco cartridges are fixed for this launch. Stop and choose another title from the library."
 const colecoSelectorUnavailableStatus = "The Coleco title selector is unavailable."
@@ -275,7 +274,6 @@ func (a *App) openPlayingHardwareRoomLocked() {
 		return
 	}
 	a.playingSetupRoom = a.room
-	a.roomPickerOpen = false
 	a.roomDuringPlay = true
 	a.roomWasParked = false // This visit already loaded or resumed the room.
 	a.syncGPUParkLocked()
@@ -314,7 +312,6 @@ func (a *App) finishRoomSessionResumeLocked() {
 	a.suppressHeldSessionPadLocked()
 	a.closeTapePickerLocked()
 	a.closeRoomOverlaysLocked()
-	a.roomPickerOpen = false
 	a.roomDuringPlay = false
 	a.mediaControlsDirect = false
 	a.repeat.Clear()
@@ -685,8 +682,8 @@ func hardwareRoomButton(snap Snapshot) (rectI, bool) {
 	if !snap.GPUParked || !snap.Session.HardwareRoom || snap.TapePicker.Open || snap.OSK.Open {
 		return rectI{}, false
 	}
-	w := min(360, snap.Grid.contentWidth()-32)
-	return rectI{X: snap.Grid.contentLeft() + 16, Y: snap.Grid.contentTop() + snap.Grid.contentHeight() - 62, W: w, H: 46}, w > 0
+	w := min(360, snap.Screen.contentWidth()-32)
+	return rectI{X: snap.Screen.contentLeft() + 16, Y: snap.Screen.contentTop() + snap.Screen.contentHeight() - 62, W: w, H: 46}, w > 0
 }
 
 func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {

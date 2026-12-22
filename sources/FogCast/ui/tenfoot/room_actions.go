@@ -40,24 +40,28 @@ func (a *App) applyRoomActionsLocked() {
 			a.launchFromRoomWithPackageLocked(act.GameID, act.PackageID, act.ExpectedPackageID)
 		case rooms.ActionLaunchCartridge:
 			a.launchCartridgeFromRoomLocked(act.GameID, act.CoreID)
+		case rooms.ActionLaunchCore:
+			a.launchCoreFromRoomLocked(act.PackageID, act.FamilyLabel)
 		case rooms.ActionStop:
 			if a.roomSessionMatchesLocked(act) {
 				a.startStopLocked()
 			}
 		case rooms.ActionOpenTape:
 			if a.roomSessionMatchesLocked(act) {
-				a.openTapePickerLocked()
+				if act.HasMediaUnit {
+					a.openTapePickerForUnitLocked(act.MediaUnit)
+				} else {
+					a.openTapePickerLocked()
+				}
 			}
 		case rooms.ActionChangeDisk:
 			if a.roomSessionMatchesLocked(act) {
-				a.changeSessionDiskLocked(act.MediaID, act.MediaName)
+				a.changeSessionDiskLocked(act.MediaUnit, act.MediaID, act.MediaName)
 			}
 		case rooms.ActionResumeSession:
 			a.resumeRoomSessionLocked()
 		case rooms.ActionHome:
-			if !a.openHomeRoomAsRootLocked() {
-				a.openRoomPickerLocked()
-			}
+			a.openHomeRoomAsRootLocked()
 			return
 		case rooms.ActionOpenRoom:
 			a.openNestedRoomLocked(act.RoomID, act.InitialGameID, act.InitialCoreID)
@@ -68,9 +72,6 @@ func (a *App) applyRoomActionsLocked() {
 				return
 			}
 			a.leaveRoomLocked()
-			return
-		case rooms.ActionOpenLibrary:
-			a.openLibraryFromRoomLocked(act)
 			return
 		}
 		if a.room == nil {
@@ -87,26 +88,6 @@ func (a *App) dropRoomNavActionsLocked() {
 		return
 	}
 	_ = a.room.TakeActions()
-}
-
-func (a *App) openLibraryFromRoomLocked(act rooms.Action) {
-	if a.sessionStopOfferedLocked() {
-		a.status = runningMachineLibraryBlockedStatus
-		return
-	}
-	a.suspendRoomsForLibraryLocked()
-	a.roomDuringPlay = false
-	a.syncGPUParkLocked()
-	a.roomPickerOpen = false
-	a.platformID = strings.TrimSpace(act.Platform)
-	a.libraryCoreIDs = append([]string(nil), act.CoreIDs...)
-	a.collectionID = strings.TrimSpace(act.Collection)
-	a.normalizeSortForCollectionLocked()
-	if layout := strings.TrimSpace(act.Layout); layout != "" {
-		a.setLayoutLocked(parseLayout(layout), false)
-	}
-	a.stampNavLocked("room-library")
-	a.reloadLocked()
 }
 
 func (a *App) launchFromRoomLocked(gameID string) {
@@ -126,12 +107,8 @@ func (a *App) launchFromRoomWithPackageLocked(gameID, packageID, expectedPackage
 		a.status = "Stop the running machine before starting a new hardware setup."
 		return
 	}
-	if game, ok := a.room.CachedGame(gameID); ok {
-		a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
-		return
-	}
-	for _, game := range a.games {
-		if game.ID == gameID {
+	if a.room != nil {
+		if game, ok := a.room.CachedGame(gameID); ok {
 			a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 			return
 		}
@@ -178,6 +155,27 @@ func (a *App) launchCartridgeFromRoomLocked(gameID, coreID string) {
 		return
 	}
 	a.startKitHostEntryLocked(packageID, game.ID, game.Title)
+}
+
+// launchCoreFromRoomLocked starts an installed kit core that no library
+// entry names (an arcade core with its game built in) from its package.
+func (a *App) launchCoreFromRoomLocked(packageID, label string) {
+	if a.leaseReleaseBusy {
+		a.status = "Releasing the kit"
+		return
+	}
+	if a.sessionStopOfferedLocked() {
+		a.status = "Stop the running machine before starting another."
+		return
+	}
+	if !a.kitHost {
+		a.status = "The kit host is required to start this core."
+		return
+	}
+	if label == "" {
+		label = "the core"
+	}
+	a.startKitHostEntryLocked(packageID, "", label)
 }
 
 func (a *App) resolveRoomLaunch(ctx context.Context, gameID, packageID, expectedPackageID string) {

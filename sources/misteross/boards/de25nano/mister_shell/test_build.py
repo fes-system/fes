@@ -108,25 +108,14 @@ def shell_sources():
     return sources
 
 
-class Repository:
-    """build.REPOSITORY swapped for a temporary one holding reviewed port files."""
-
-    def __init__(self, files):
-        self.files = files
-
-    def __enter__(self):
-        self.directory = tempfile.TemporaryDirectory()
-        root = Path(self.directory.name)
-        for name, data in self.files.items():
-            path = root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data.encode() if isinstance(data, str) else data)
-        self.saved, build.REPOSITORY = build.REPOSITORY, root
-        return root
-
-    def __exit__(self, *exc):
-        build.REPOSITORY = self.saved
-        self.directory.cleanup()
+def with_tables(root, files):
+    """A port tree with reviewed files (fes/port.sdc, fes/sdram.toml) written into it."""
+    root = Path(root)
+    for name, data in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+    return root
 
 
 SDRAM_TABLE = "version = 1\ncas_latency = 2\nread_clock = 3\ncontroller_clock = 0\n"
@@ -190,6 +179,7 @@ class PortSpecTest(unittest.TestCase):
         self.assertIn("port-pll/rtl/pll/pll_0002.v", spec.EXTERNAL_SHA256)
         self.assertEqual(spec.MACHINE_HZ, 50000000)
         self.assertTrue(spec.BOARD_SDRAM)
+        self.assertTrue(build.board.stereo_audio(spec))
         self.assertEqual(spec.SDRAM_PADS, "bidir")
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
         self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
@@ -205,21 +195,15 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
 
     def test_appends_a_ports_reviewed_constraints_to_the_shells(self):
-        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as repository:
+        with tempfile.TemporaryDirectory() as directory:
             reviewed = b'set_false_path -to [get_registers "${base}|emu|core|sync[0]"]\n'
-            (Path(repository) / build.PORT_SDC).mkdir(parents=True)
-            (Path(repository) / build.PORT_SDC / "mister.core.sdc").write_bytes(reviewed)
-            saved, build.REPOSITORY = build.REPOSITORY, Path(repository)
-            try:
-                spec = build.port_spec(tree(directory), "mister.core")
-                other = build.port_spec(tree(Path(directory) / "other"), "mister.other")
-            finally:
-                build.REPOSITORY = saved
+            spec = build.port_spec(with_tables(tree(directory), {build.PORT_SDC: reviewed}), "mister.core")
+            other = build.port_spec(tree(Path(directory) / "other"), "mister.other")
         sources = shell_sources()
         shell = sources[build.SDC]
         combined = spec.sdc_bytes(sources)
         self.assertTrue(combined.startswith(shell))
-        self.assertTrue(combined.endswith(b"(config/port-sdc/mister.core.sdc).\n" + reviewed))
+        self.assertTrue(combined.endswith(b"(its fes/port.sdc).\n" + reviewed))
         self.assertEqual(other.sdc_bytes(sources), shell)
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
         self.assertNotIn("port_sdc_sha256", build.record_parameters(other))
@@ -245,7 +229,7 @@ class PortSpecTest(unittest.TestCase):
             self.assertIn(name, text)
         sources = shell_sources()
         combined = spec.sdc_bytes(sources)
-        marker = b"# mister.sdram-probe's reviewed constraints (config/port-sdc/mister.sdram-probe.sdc).\n"
+        marker = b"# mister.sdram-probe's reviewed constraints (its fes/port.sdc).\n"
         self.assertTrue(combined.startswith(sources[build.SDC]))
         self.assertTrue(combined.endswith(marker + reviewed))
         self.assertEqual(build.record_parameters(spec)["port_sdc_sha256"], build.sha(reviewed))
@@ -257,7 +241,7 @@ proc get_registers {args} {return [lindex $args end]}
 proc get_collection_size {collection} {return $::width}
 proc set_false_path {args} {lappend ::cuts $args}
 """
-        sdc_path = build.REPOSITORY / build.PORT_SDC / "mister.sdram-probe.sdc"
+        sdc_path = HERE / "sim/sdram_probe" / build.PORT_SDC
         script = harness + "source {" + str(sdc_path) + "}\nforeach cut $::cuts {puts $cut}\n"
 
         def run_tcl(body):
@@ -277,15 +261,11 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("synchroniser passed_sync[0] changed", refused.stderr)
 
     def test_refuses_a_linked_reviewed_sdc(self):
-        with tempfile.TemporaryDirectory() as repository:
-            (Path(repository) / build.PORT_SDC).mkdir(parents=True)
-            (Path(repository) / build.PORT_SDC / "mister.core.sdc").symlink_to("/dev/null")
-            saved, build.REPOSITORY = build.REPOSITORY, Path(repository)
-            try:
-                with self.assertRaisesRegex(build.PortSpecError, "is a link"):
-                    build.port_sdc("mister.core")
-            finally:
-                build.REPOSITORY = saved
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / build.PORT_SDC).parent.mkdir(parents=True)
+            (Path(directory) / build.PORT_SDC).symlink_to("/dev/null")
+            with self.assertRaisesRegex(build.PortSpecError, "is a link"):
+                build.port_sdc(directory)
 
     def test_refuses_a_port_sdc_that_needs_review(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -393,6 +373,18 @@ proc set_false_path {args} {lappend ::cuts $args}
                                            "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
             self.assertIn("more than one", build.check_port(root)[0])
 
+    def test_refuses_a_core_that_lists_emus_ports_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            text = core.read_text()
+            core.write_text(text.replace("module emu;", "module emu\n(\n\t`include \"sys/emu_ports.vh\"\n);"))
+            self.assertEqual(build.check_port(root), [])
+            core.write_text(text.replace("module emu;", "module emu\n(\n\tinput CLK_50M,\n\tinout  [48:0] HPS_BUS\n);"))
+            problems = build.check_port(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sys/emu_ports.vh", problems[0])
+
     def test_accepts_a_core_that_uses_ddram(self):
         # 1.4 connects DDRAM_* to the HPS window: a core may drive them.
         with tempfile.TemporaryDirectory() as directory:
@@ -403,14 +395,30 @@ proc set_false_path {args} {lappend ::cuts $args}
             self.assertEqual(build.check_port(root), [])
 
     def test_accepts_sdram_through_upstreams_clock_cell(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
-            root = sdram_port(directory)
+        with tempfile.TemporaryDirectory() as directory:
+            root = with_tables(sdram_port(directory), {build.PORT_SDRAM: SDRAM_TABLE})
             self.assertEqual(build.check_port(root), [])
             spec = build.port_spec(root, "mister.core")
         # The cell is the port's own source, unchanged; the shell brings the module.
         self.assertIn(b"sdramclk_ddr", spec.port_files["rtl/core.sv"][1])
         self.assertEqual(spec.GUEST_MEMORY, "board-sdram")
+
+    def test_sdram_chips_sets_the_component_parameter(self):
+        # 1.7: a table's chips (1 when absent) becomes the component's
+        # SDRAM_CHIPS, which drives DRAM_CS_n[1] from the core's nCS with 2.
+        for extra, chips in (("", 1), ("chips = 1\n", 1), ("chips = 2\n", 2)):
+            with self.subTest(chips=chips), tempfile.TemporaryDirectory() as directory:
+                spec = build.port_spec(with_tables(sdram_port(directory), {build.PORT_SDRAM: SDRAM_TABLE + extra}),
+                                       "mister.core")
+                files, _ = build.component_files(spec, shell_sources())
+                tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+                self.assertEqual(build.sdram_chips(spec.PORT_SDRAM), chips)
+                self.assertEqual(tcl.count("add_parameter SDRAM_CHIPS INTEGER"), 1)
+                self.assertIn(f"add_parameter SDRAM_CHIPS INTEGER {chips}\n", tcl)
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+            files, _ = build.component_files(spec, shell_sources())
+            self.assertIn("add_parameter SDRAM_CHIPS INTEGER 1\n", files["fes_de25_mister_shell_hw.tcl"].decode())
 
     def test_refuses_sdram_without_the_clock_cell(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -463,7 +471,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.5 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.7 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -867,21 +875,22 @@ class SdramReadTest(unittest.TestCase):
                 build.sdram_read_multicycle(table(latency, read), "t")
 
     def test_sdram_port_without_a_table_is_refused(self):
-        with tempfile.TemporaryDirectory() as directory, Repository({}):
+        with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(build.PortSpecError,
-                                        "drives SDRAM_\\* and has no reviewed config/port-sdram/mister.core.toml"):
+                                        "drives SDRAM_\\* and has no reviewed fes/sdram.toml"):
                 build.port_spec(sdram_port(directory), "mister.core")
 
     def test_a_table_for_a_core_without_sdram_is_refused(self):
-        with tempfile.TemporaryDirectory() as directory, \
-                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
+        with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(build.PortSpecError, "ties SDRAM_\\* off"):
-                build.port_spec(tree(directory), "mister.core")
+                build.port_spec(with_tables(tree(directory), {build.PORT_SDRAM: SDRAM_TABLE}), "mister.core")
 
     def test_malformed_tables_are_refused(self):
         for text, message in (
-                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "exactly the keys"),
-                (SDRAM_TABLE + "extra = 1\n", "exactly the keys"),
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "may have chips"),
+                (SDRAM_TABLE + "extra = 1\n", "may have chips"),
+                (SDRAM_TABLE + "chips = 3\n", "chips is 1 or 2"),
+                (SDRAM_TABLE + "chips = true\n", "chips is a whole"),
                 (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = 1"), "cas_latency is one of 2, 3"),
                 (SDRAM_TABLE.replace("cas_latency = 2", "cas_latency = true"), "cas_latency is a whole"),
@@ -889,19 +898,15 @@ class SdramReadTest(unittest.TestCase):
                 (SDRAM_TABLE.replace("read_clock = 3", "read_clock = \"3\""), "whole or half"),
                 (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 1"), "before CAS latency"),
                 (SDRAM_TABLE.replace("controller_clock = 0", "controller_clock = -1"), "PLL output index"),
-                ("version = ", "port-sdram/mister.core.toml: ")):
-            with self.subTest(text=text), Repository({build.PORT_SDRAM + "/mister.core.toml": text}):
+                ("version = ", "fes/sdram.toml: ")):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaisesRegex(build.PortSpecError, message):
-                    build.port_sdram("mister.core")
+                    build.port_sdram(with_tables(directory, {build.PORT_SDRAM: text}))
         with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / build.PORT_SDRAM).mkdir(parents=True)
-            (Path(directory) / build.PORT_SDRAM / "mister.core.toml").symlink_to("/dev/null")
-            saved, build.REPOSITORY = build.REPOSITORY, Path(directory)
-            try:
-                with self.assertRaisesRegex(build.PortSpecError, "is a link"):
-                    build.port_sdram("mister.core")
-            finally:
-                build.REPOSITORY = saved
+            (Path(directory) / build.PORT_SDRAM).parent.mkdir(parents=True)
+            (Path(directory) / build.PORT_SDRAM).symlink_to("/dev/null")
+            with self.assertRaisesRegex(build.PortSpecError, "is a link"):
+                build.port_sdram(directory)
 
     def test_sdram_timing_is_the_boards_part(self):
         """The shell's chip figures are parts.toml's de25-board entry, the fitted IS42VM16320G-6."""
@@ -927,18 +932,18 @@ class SdramReadTest(unittest.TestCase):
     def test_a_reviewed_port_sdc_may_not_time_the_sdram_pins(self):
         for line in ("set_multicycle_path -from [get_clocks DRAM_CLK] -to $c -setup -end 2\n",
                      "set_input_delay -clock x 1 [get_ports {DRAM_DQ[*]}]\n"):
-            with self.subTest(line=line), Repository({build.PORT_SDC + "/mister.core.sdc": line}):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaisesRegex(build.PortSpecError, "names the SDRAM pins"):
-                    build.port_sdc("mister.core")
-        with Repository({build.PORT_SDC + "/mister.core.sdc": "# about DRAM_CLK\nset_false_path -to $x\n"}):
-            self.assertIsNotNone(build.port_sdc("mister.core"))
+                    build.port_sdc(with_tables(directory, {build.PORT_SDC: line}))
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNotNone(build.port_sdc(with_tables(
+                directory, {build.PORT_SDC: "# about DRAM_CLK\nset_false_path -to $x\n"})))
 
     def test_read_constraints_follow_the_shells_and_precede_the_ports(self):
         reviewed = 'set_false_path -to [get_registers "${base}|emu|core|sync[0]"]\n'
-        with tempfile.TemporaryDirectory() as directory, \
-                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
-                            build.PORT_SDC + "/mister.core.sdc": reviewed}):
-            spec = build.port_spec(sdram_port(directory), "mister.core")
+        with tempfile.TemporaryDirectory() as directory:
+            root = with_tables(sdram_port(directory), {build.PORT_SDRAM: SDRAM_TABLE, build.PORT_SDC: reviewed})
+            spec = build.port_spec(root, "mister.core")
         sources = shell_sources()
         combined = spec.sdc_bytes(sources).decode()
         shell = sources[build.SDC].decode()
@@ -995,27 +1000,29 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         self.assertIn("SDRAM controller clock not found", refused.stderr)
 
     def test_check_reviewed_reports_what_port_spec_would_refuse(self):
-        with tempfile.TemporaryDirectory() as directory, Repository({}):
+        with tempfile.TemporaryDirectory() as directory:
             root = sdram_port(directory)
             self.assertEqual(len(build.check_reviewed(root, "mister.core")), 1)
             self.assertIn("has no reviewed", build.check_reviewed(root, "mister.core")[0])
-        with tempfile.TemporaryDirectory() as directory, \
-                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE,
-                            build.PORT_SDC + "/mister.core.sdc": "set_x DRAM_DQ\n"}):
-            root = sdram_port(directory)
+        with tempfile.TemporaryDirectory() as directory:
+            root = with_tables(sdram_port(directory), {build.PORT_SDRAM: SDRAM_TABLE, build.PORT_SDC: "set_x DRAM_DQ\n"})
             problems = build.check_reviewed(root, "mister.core")
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("names the SDRAM pins", problems[0])
-        with tempfile.TemporaryDirectory() as directory, \
-                Repository({build.PORT_SDRAM + "/mister.core.toml": SDRAM_TABLE}):
-            self.assertEqual(build.check_reviewed(sdram_port(directory), "mister.core"), [])
-            self.assertIn("ties SDRAM_* off", build.check_reviewed(tree(directory + "/b"), "mister.core")[0])
+        with tempfile.TemporaryDirectory() as directory:
+            root = with_tables(sdram_port(directory), {build.PORT_SDRAM: SDRAM_TABLE})
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+            self.assertIn("ties SDRAM_* off", build.check_reviewed(
+                with_tables(tree(directory + "/b"), {build.PORT_SDRAM: SDRAM_TABLE}), "mister.core")[0])
 
     def test_reviewed_tables_build_with_their_ports(self):
-        # The repository's own tables: NES (CAS 3, word 4 clocks after READ)
-        # and the probe (CAS 2, falling edge 2.5 clocks after).
-        nes = build.port_sdram("mister.nes")[1]
-        self.assertEqual(build.sdram_read_multicycle(nes, "t"), (2, 0, False))
+        # A port's table (here NES's shape: CAS 3, word 4 clocks after READ;
+        # port tables are in the fork's fes/ folder, ADR 0015) and fes's own
+        # probe (CAS 2, falling edge 2.5 clocks after).
+        nes_shape = "version = 1\ncas_latency = 3\nread_clock = 4\ncontroller_clock = 0\n"
+        with tempfile.TemporaryDirectory() as directory:
+            table = build.port_sdram(with_tables(directory, {build.PORT_SDRAM: nes_shape}))[1]
+        self.assertEqual(build.sdram_read_multicycle(table, "t"), (2, 0, False))
         probe = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
         self.assertEqual(build.sdram_read_multicycle(probe.PORT_SDRAM[1], "t"), (1, 0, True))
         self.assertIn(b"-fall_to $sdram_controller", probe.sdc_bytes(shell_sources()))
@@ -1154,6 +1161,14 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|clear_toggle": ["r16"],
                 f"{base}|audio_toggle": ["audio_toggle"],
                 f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|file_burst|commit_a": ["fca"],
+                f"{base}|file_burst|commit_b": ["fcb"],
+                f"{base}|file_burst|done_a": ["fda"],
+                f"{base}|file_burst|done_b": ["fdb"],
+                f"{base}|file_burst|count_a[*]": ["fna" + str(i) for i in range(11)],
+                f"{base}|file_burst|count_b[*]": ["fnb" + str(i) for i in range(11)],
+                f"{base}|file_burst|held_a[*]": ["fha" + str(i) for i in range(11)],
+                f"{base}|file_burst|held_b[*]": ["fhb" + str(i) for i in range(11)],
                 f"{base}|emu|*|video_calc|vid_htime[*]": ["w0"],
                 f"{base}|emu|*|video_calc|dout[*]": ["d0"],
                 f"{base}|gp_crossing|request_payload[*]": ["p" + str(i) for i in range(32)],
@@ -1169,9 +1184,11 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|core_signed": [f"{base}|core_signed"],
                 f"{base}|core_left[*]": [f"{base}|core_left[{i}]" for i in range(16)],
                 f"{base}|core_right[*]": [f"{base}|core_right[{i}]" for i in range(16)],
+                f"{base}|core_mix[*]": [f"{base}|core_mix[{i}]" for i in range(2)],
                 f"{base}|signed_q": [f"{base}|signed_q"],
                 f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
                 f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
+                f"{base}|mix_q[*]": [f"{base}|mix_q[{i}]" for i in range(2)],
                 f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
                 f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
                 f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
@@ -1211,6 +1228,10 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
                 f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|file_burst|commit_a_sync[0]|d": ["fca0d"],
+                f"{base}|file_burst|commit_b_sync[0]|d": ["fcb0d"],
+                f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
+                f"{base}|file_burst|done_b_sync[0]|d": ["fdb0d"],
                 f"{base}|audio_ack_sync[0]|d": ["aa0d"],
                 f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
                 f"{base}|link|core_vs_sync[0]|d": ["cv0d"],
@@ -1260,7 +1281,8 @@ proc get_keepers {args} {return [_resolve ::_REGS_LUT {*}$args]}
 proc get_pins {args} {return [_resolve ::_PINS_LUT {*}$args]}
 proc get_ports {args} {return [lindex $args end]}
 proc get_fanouts {col} {return {}}
-proc foreach_in_collection {var col body} {}
+proc foreach_in_collection {var col body} {upvar 1 $var item; foreach item $col {uplevel 1 $body}}
+proc get_object_info {args} {return [lindex $args end]}
 proc get_node_info {args} {return ""}
 proc get_collection_size {col} {return [llength $col]}
 proc set_false_path {args} {lappend ::CALLS [list set_false_path $args]}
@@ -1292,7 +1314,11 @@ foreach c $::CALLS {puts $c}
         self.assertEqual(len(audio_mc), 1, single_out)
         self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
         self.assertFalse(any("locked_sync" in l for l in single_out))
-        self.assertEqual([l for l in single_out if "cv0d" in l], ["set_false_path {-to cv0d}"])
+        # One PLL module: CLK_VIDEO is clk_sys, so the core vsync path is timed.
+        self.assertFalse(any("cv0d" in l for l in single_out))
+        self.assertFalse(any("cv0d" in l for l in run_sdc({}, {}, {f"{base}|emu|pll|*": ["c1x"]})))
+        self.assertEqual([l for l in run_sdc({}, {}, {f"{base}|emu|pll|*": ["c1x"], f"{base}|emu|pll2|*": ["cvid"]})
+                          if "cv0d" in l], ["set_false_path {-to cv0d}"])
         # One PLL module: no clock groups. Two: pll and pll2 asynchronous, whole.
         self.assertFalse(any("set_clock_groups" in l for l in run_sdc({}, {}, {
             f"{base}|emu|pll|*": ["c1x", "c2x"]})))
@@ -1300,49 +1326,57 @@ foreach c $::CALLS {puts $c}
             f"{base}|emu|pll|*": ["c1x", "c2x"], f"{base}|emu|pll2|*": ["cvid"]}) if "set_clock_groups" in l]
         self.assertEqual(groups, ["set_clock_groups {-asynchronous -group {c1x c2x} -group cvid}"])
 
-        for mode, regs, pins, expect_from in (
+        # Each wrapper's locked_sync[0] is cut from that wrapper's own ready
+        # register only: ready_q, else u_avl|init_done.
+        pll, pll2 = f"{base}|emu|pll", f"{base}|emu|pll2"
+        locked_d = f"{base}|emu|*|locked_sync[0]|d"
+        cascade = {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
+                   f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
+                   f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
+                   f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]}
+        hvio = {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"]}
+        for mode, regs, pins, expect in (
             ("cascade",
-             {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
-              f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
-              f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
-              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
-              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
-             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
-              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
-              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             "ready_q_reg"),
+             {**cascade, f"{pll}|ready_q": ["ready_q_reg"], f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
+             [("ready_q_reg", pll)]),
             ("hvio-cdiv",
-             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
-              f"{base}|emu|*|u_avl|lock_sync[0]": ["al"],
-              f"{base}|emu|*|u_avl|init_done": ["avl_init_reg"]},
-             {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"],
-              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
-              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             "avl_init_reg"),
+             {**hvio, f"{base}|emu|*|u_avl|lock_sync[0]": ["al"], f"{pll}|u_avl|init_done": ["avl_init_reg"]},
+             {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
+             [("avl_init_reg", pll)]),
+            # A first stage's u_casc|cascade_locked feeds ready_q, not locked_sync
+            # (NES): only ready_q is cut, or the cut covers no paths (TMC-20025).
             ("hvio-reconfig-stage1",
-             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
-              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
-              f"{base}|emu|*|ready_q": ["ready_q_reg"]},
-             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
-              f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
-              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             "ready_q_reg"),
+             {**hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"], f"{pll}|ready_q": ["ready_q_reg"],
+              f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
+             [("ready_q_reg", pll)]),
             ("hvio-reconfig-nostage1",
-             {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"],
-              f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]},
-             {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"],
-              f"{base}|emu|*|locked_sync[0]|d": ["ls0_d"]},
-             None),
+             {**hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]},
+             {locked_d: [f"{pll}|locked_sync[0]|d"]},
+             []),
+            # Two PLL modules, each cut from its own ready register.
+            ("cascade-and-stage1",
+             {**cascade, **hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
+              f"{pll}|ready_q": ["casc_ready_reg"], f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"],
+              f"{pll2}|ready_q": ["ready_q_reg"], f"{pll2}|u_casc|cascade_locked": ["s1_ready_reg"]},
+             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+              locked_d: [f"{pll}|locked_sync[0]|d", f"{pll2}|locked_sync[0]|d"]},
+             [("casc_ready_reg", pll), ("ready_q_reg", pll2)]),
         ):
             with self.subTest(mode=mode):
+                pins = {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"], **pins}
                 out = run_sdc(regs, pins)
                 self.assertTrue(any("set_false_path" in l and "ls_aclr0" in l for l in out))
-                d_cuts = [l for l in out if "set_false_path" in l and "ls0_d" in l]
-                if expect_from is None:
-                    self.assertEqual(d_cuts, [])
-                else:
-                    self.assertEqual(len(d_cuts), 1)
-                    self.assertIn(expect_from, d_cuts[0])
+                d_cuts = [l for l in out if "set_false_path" in l and "locked_sync" in l and "aclr" not in l]
+                self.assertEqual(len(d_cuts), len(expect), out)
+                for (launch, wrapper), cut in zip(expect, d_cuts):
+                    self.assertIn(f"-from {launch} -to ", cut)
+                    self.assertIn(f"{wrapper}|locked_sync", cut)
+                self.assertFalse(any("s1_ready_reg" in l for l in out))
+        bad = {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0"], locked_d: [f"{pll}|locked_sync[0]~DUP|d"]}
+        with self.assertRaises(AssertionError):
+            run_sdc({}, bad)
 
     def test_signoff_bases_cover_audio_sample_crossings_and_hold_multicycle(self):
         from boards.de25nano.scanout import machine_findings as mf
@@ -1362,7 +1396,7 @@ foreach c $::CALLS {puts $c}
             "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ; Medium ; 1 ; 0 ; timing ;\n"
             "; TMC-20019 - Hold Multicycle Exceptions Found Without Setup Multicycle ;\n"
             "; Exception ; Message ; Waived ;\n"
-            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*] {prefix}core_mix[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*] {prefix}mix_q[*]}}] ; "
             "Hold multicycle for this path exists but no setup multicycle was set. ; ;\n"
         )
         tmc21 = (
@@ -1370,7 +1404,7 @@ foreach c $::CALLS {puts $c}
             "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
             "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
             "; Exception ; Message ; Waived ;\n"
-            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*]}}] ; "
+            f"; -from [get_registers {{{prefix}core_signed {prefix}core_left[*] {prefix}core_right[*] {prefix}core_mix[*]}}] -to [get_registers {{{prefix}signed_q {prefix}left_q[*] {prefix}right_q[*] {prefix}mix_q[*]}}] ; "
             "Max delay for this path exists but no min delay was set. ; ;\n"
         )
         audio_bases = [b for b in signoff_bases.BASES if b["name"].startswith("audio-sample")]
@@ -1382,6 +1416,37 @@ foreach c $::CALLS {puts $c}
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
 
+
+    def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        core_clk = prefix + "emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk1"
+        # The rows as a Neo Geo fit reported them (20 Dec 2026).
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50006 - CDC Bus Constructed with Unsynchronized Registers ; High ; 2 ; 0 ; synchronizer, cdc-bus ;\n"
+            "; CDC-50006 - CDC Bus Constructed with Unsynchronized Registers ;\n"
+            "; Source Nodes ; Synchronization Nodes ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            f"; {prefix}file_burst|count_a[*] ; {prefix}file_burst|held_a[*] ; pll_inst|iopll_0_outclk0 ; {core_clk} ; 1 ; ;\n"
+            f"; {prefix}file_burst|count_b[*] ; {prefix}file_burst|held_b[*] ; pll_inst|iopll_0_outclk0 ; {core_clk} ; 1 ; ;\n"
+        )
+        tmc19 = (
+            "Status: Failed\n"
+            "; TMC-20019 - Partial Multicycle Assignment ; High ; 1 ; 0 ; sdc ;\n"
+            "; TMC-20019 - Partial Multicycle Assignment ;\n"
+            "; Assignment ; Reason ; Location ; Waived ;\n"
+            f"; -from [get_registers {{{{{prefix}file_burst|count_a[*]}} {{{prefix}file_burst|count_b[*]}}}}] "
+            f"-to [get_registers {{{{{prefix}file_burst|held_a[*]}} {{{prefix}file_burst|held_b[*]}}}}] ; "
+            "Hold multicycle for this path exists but no setup multicycle was set. ; machine-clocks.sdc:156 ; ;\n"
+        )
+        bases = [b for b in signoff_bases.BASES if b["name"].startswith("file-count")]
+        entries = mf.review(cdc + tmc19, sdc_text, bases, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule, {
+            "CDC-50006": {"file-count-a": 1, "file-count-b": 1},
+            "TMC-20019": {"file-count-hold-multicycle": 1},
+        })
 
     def test_signoff_bases_cover_gp_request_ce_transfer(self):
         from boards.de25nano.scanout import machine_findings as mf

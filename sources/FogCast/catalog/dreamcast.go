@@ -1,0 +1,133 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/fes-system/fes/sources/software/dreamcast"
+)
+
+// Other Dreamcast formats remain catalog-only until a drive supports them.
+func IsDreamcastImage(name string) bool { return strings.EqualFold(path.Ext(name), ".gdi") }
+
+// OpenDreamcast creates a single content-addressed, read-only staging stream.
+// No host path crosses the wire. An empty discPath selects the BIOS menu.
+func OpenDreamcast(ctx context.Context, libraryRoot, discPath, bios, flash string) (_ *PceCDImage, resultErr error) {
+	image := &PceCDImage{}
+	defer func() {
+		if resultErr != nil {
+			_ = image.Close()
+		}
+	}()
+	header := make([]byte, dreamcast.HeaderSize)
+	copy(header, "FESGDI1\x00")
+	firmware := bytes.Repeat([]byte{0xff}, dreamcast.BIOSSize+dreamcast.FlashSize)
+	readFirmware := func(name string, dst []byte) error {
+		f, err := os.OpenFile(name, os.O_RDONLY|pceOpenNonblock, 0)
+		if err != nil {
+			return errors.New("cannot open Dreamcast firmware")
+		}
+		defer f.Close()
+		st, err := f.Stat()
+		if err != nil || !st.Mode().IsRegular() || st.Size() != int64(len(dst)) {
+			return errors.New("Dreamcast requires a 2 MiB BIOS and optional 128 KiB flash")
+		}
+		if _, err = io.ReadFull(f, dst); err != nil {
+			return errors.New("cannot read Dreamcast firmware")
+		}
+		return nil
+	}
+	if err := readFirmware(bios, firmware[:dreamcast.BIOSSize]); err != nil {
+		return nil, err
+	}
+	if flash != "" {
+		if err := readFirmware(flash, firmware[dreamcast.BIOSSize:]); err != nil {
+			return nil, err
+		}
+	}
+
+	files := make(map[string]*os.File)
+	var tracks []dreamcast.Track
+	if discPath != "" {
+		if !IsDreamcastImage(discPath) {
+			return nil, errors.New("select a Dreamcast GDI disc")
+		}
+		root, err := os.OpenRoot(libraryRoot)
+		if err != nil {
+			return nil, errors.New("Dreamcast library is unavailable")
+		}
+		defer root.Close()
+		dir, err := root.OpenRoot(path.Dir(discPath))
+		if err != nil {
+			return nil, errors.New("Dreamcast disc folder is unavailable")
+		}
+		defer dir.Close()
+		open := func(name string) (*os.File, error) {
+			info, err := dir.Lstat(name)
+			if err != nil || !info.Mode().IsRegular() {
+				return nil, errors.New("Dreamcast requires a regular GDI and adjacent regular tracks")
+			}
+			f, err := openPceRegular(dir, name)
+			if err != nil {
+				return nil, errors.New("cannot open Dreamcast disc file")
+			}
+			return f, nil
+		}
+		gdi, err := open(path.Base(discPath))
+		if err != nil {
+			return nil, err
+		}
+		body, err := io.ReadAll(io.LimitReader(gdi, dreamcast.MaxGDIBytes+1))
+		_ = gdi.Close()
+		if err != nil {
+			return nil, errors.New("cannot read Dreamcast GDI")
+		}
+		tracks, err = dreamcast.ParseGDI(body, func(name string) (int64, error) {
+			f, err := open(name)
+			if err != nil {
+				return 0, err
+			}
+			image.files = append(image.files, f)
+			files[name] = f
+			st, err := f.Stat()
+			if err != nil {
+				return 0, errors.New("cannot inspect Dreamcast track")
+			}
+			return st.Size(), nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Little-endian count, reserved word, then 16 bytes per track. Sectors
+	// follow firmware in TOC order, independent of how the GDI shared files.
+	binary.LittleEndian.PutUint32(header[8:], uint32(len(tracks)))
+	image.Size = int64(len(header) + len(firmware))
+	for i, t := range tracks {
+		row := header[16*(i+1):]
+		binary.LittleEndian.PutUint32(row, t.Start)
+		binary.LittleEndian.PutUint32(row[4:], t.End)
+		binary.LittleEndian.PutUint32(row[8:], t.Control)
+		binary.LittleEndian.PutUint32(row[12:], t.Stride)
+		image.Size += int64(t.End-t.Start) * int64(t.Stride)
+	}
+	padding := make([]byte, (-image.Size)&511)
+	image.Size += int64(len(padding))
+	if image.Size > dreamcast.MaxImageBytes {
+		return nil, errors.New("Dreamcast image exceeds 2 GiB")
+	}
+	return hashDisc(ctx, image, func() io.Reader {
+		parts := []io.Reader{bytes.NewReader(header), bytes.NewReader(firmware)}
+		for _, t := range tracks {
+			parts = append(parts, io.NewSectionReader(files[t.Name], t.Offset, int64(t.End-t.Start)*int64(t.Stride)))
+		}
+		return io.MultiReader(append(parts, bytes.NewReader(padding))...)
+	})
+}

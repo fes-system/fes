@@ -84,7 +84,7 @@ jobs:
               output.write('sim_tier=' + tier + '\n')
               output.write('test_modes=' + json.dumps(plan['test_modes']) + '\n')
               output.write('producer_tests=' + json.dumps(plan['producer_tests']) + '\n')
-              output.write('parent_partitions=' + json.dumps(parent_partitions(plan['test_modes']['media'])) + '\n')
+              output.write('parent_partitions=' + json.dumps(parent_partitions(plan['test_modes'])) + '\n')
               output.write('paths_artifact=fes-ci-plan-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'] + '\n')
           with open('/tmp/changed-paths.json', 'w') as output:
               json.dump(plan['paths'], output)
@@ -110,7 +110,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ]; then BASE=0000000000000000000000000000000000000000; fi
-          python3 -m unittest tests.test_affected tests.test_check_diff tests.test_ci_gate tests.test_test_policy tests.test_test_changed tests.test_ci_workflow tests.test_tamago_ci -v
+          python3 -m unittest tests.test_affected tests.test_check_diff tests.test_ci_gate tests.test_test_policy tests.test_test_changed tests.test_ci_workflow tests.test_fesos_ci -v
           python3 scripts/check_diff.py --base "$BASE" --head "$HEAD" --fallback-base "refs/remotes/origin/$DEFAULT_BRANCH"
       - name: Documentation links and doc-reading checks
         # Documentation-only changes select no lane, so the fast parent tests
@@ -145,7 +145,7 @@ jobs:
             sources/FogCast/go.sum
             platform/go.sum
       - name: Use official Ubuntu HTTPS mirrors
-        if: matrix.partition == 'software'
+        if: matrix.partition != 'media'
         run: |
           # Avoid a stalled regional mirror without changing signed suites or caps.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
@@ -157,7 +157,7 @@ jobs:
           # Avoid intermittent 403 Forbidden from unused third-party Microsoft apt repo.
           (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
       - name: Install capture test dependencies
-        if: matrix.partition == 'software'
+        if: matrix.partition != 'media'
         run: |
           if ! command -v ffmpeg >/dev/null; then
             sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c '
@@ -171,7 +171,7 @@ jobs:
           fi
           ffmpeg -version
       - name: Install embedded model test dependencies
-        if: matrix.partition == 'software'
+        if: matrix.partition != 'media'
         run: |
           sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c '
             apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
@@ -180,20 +180,20 @@ jobs:
           mformat -V
       - name: Cache pinned simulation compiler
         id: verilator-cache
-        if: matrix.partition == 'software'
+        if: matrix.partition != 'media'
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ${{ runner.temp }}/fes-verilator
           key: fes-verilator-ubuntu24-${{ runner.arch }}-${{ hashFiles('scripts/ci_verilator.sh') }}
       - name: Install Verilator build dependencies on cache miss
-        if: matrix.partition == 'software' && steps.verilator-cache.outputs.cache-hit != 'true'
+        if: matrix.partition != 'media' && steps.verilator-cache.outputs.cache-hit != 'true'
         run: |
           sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c '
             apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update
             apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install --no-install-recommends -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev
           '
       - name: Select pinned simulation compiler
-        if: matrix.partition == 'software'
+        if: matrix.partition != 'media'
         run: |
           bash scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"
           echo "$RUNNER_TEMP/fes-verilator/bin" >> "$GITHUB_PATH"
@@ -443,11 +443,11 @@ jobs:
           name: fes-de25-x87-build-log-${{ github.run_id }}-${{ github.run_attempt }}
           path: sources/misteross/build/sim/de25-x87-pipeline/build.log
           if-no-files-found: warn
-  tamago:
+  fesos:
     needs: plan
-    if: fromJSON(needs.plan.outputs.lanes).tamago
+    if: fromJSON(needs.plan.outputs.lanes).fesos
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -458,7 +458,7 @@ jobs:
           go-version-file: sources/FogCast/go.mod
           cache-dependency-path: |
             sources/FogCast/go.sum
-            platform/embedded/tamago/go.sum
+            platform/embedded/fesos/go.sum
       - name: Use official Ubuntu HTTPS mirrors
         run: |
           if [ -f /etc/apt/apt-mirrors.txt ]; then
@@ -483,7 +483,7 @@ jobs:
           path: |
             out/embedded-base-tools/tamago/usr
             out/embedded-base-tools/tamago/toolchain-sha256
-          key: fes-tamago-compiler-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml') }}
+          key: fes-tamago-compiler-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}
       - name: Install pinned TamaGo compiler
         run: bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"
       - name: Cache TamaGo Go modules and build cache
@@ -492,14 +492,14 @@ jobs:
           path: |
             out/embedded-base-tools/tamago/mod
             out/embedded-base-tools/tamago/cache
-          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml', 'platform/embedded/tamago/go.sum') }}
+          key: fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml', 'platform/embedded/fesos/go.sum') }}
           restore-keys: |
-            fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/tamago/toolchain.lock.toml') }}-
-      - name: Prepare TamaGo module cache and embedded FogCast host
+            fes-tamago-gomod-ubuntu24-${{ runner.arch }}-${{ hashFiles('platform/embedded/fesos/toolchain.lock.toml') }}-
+      - name: Prepare FesOS module cache and embedded FogCast host
         run: |
           mkdir -p out/embedded-base-tools/tamago/mod out/embedded-base-tools/tamago/cache
           (
-            cd platform/embedded/tamago
+            cd platform/embedded/fesos
             GOTOOLCHAIN=local GOENV=off GOWORK=off \
               GOMODCACHE="$PWD/../../../out/embedded-base-tools/tamago/mod" \
               "$PWD/../../../out/embedded-base-tools/tamago/usr/local/tamago-go/bin/go" mod download
@@ -508,26 +508,26 @@ jobs:
             cd sources/FogCast
             GOWORK=off go build -o ../../out/embedded-base-tools/fogcast-host ./cmd/fogcast-embedded-host
           )
-      - name: Run TamaGo host tests, dual-board builds, and QEMU regressions
-        run: python3 scripts/tamago_ci.py --output out/tamago-ci
-      - name: Retain TamaGo CI logs on failure
+      - name: Run FesOS host tests, dual-board builds, and QEMU regressions
+        run: python3 scripts/fesos_ci.py --output out/fesos-ci
+      - name: Retain FesOS CI logs on failure
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: fes-tamago-ci-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fes-fesos-ci-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            out/tamago-ci/**/result.json
-            out/tamago-ci/**/build.log
-            out/tamago-ci/**/console.log
-            out/tamago-ci/**/qemu.log
-            out/tamago-ci/summary.json
+            out/fesos-ci/**/result.json
+            out/fesos-ci/**/build.log
+            out/fesos-ci/**/console.log
+            out/fesos-ci/**/qemu.log
+            out/fesos-ci/summary.json
           retention-days: 7
           if-no-files-found: warn
   integration:
     outputs:
       producers_sha: ${{ needs.plan.result == 'success' && needs.plan.outputs.sim_tier == 'full' && needs.fpga-producer.result == 'success' && github.sha || '' }}
     if: always()
-    needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]
+    needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, fesos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

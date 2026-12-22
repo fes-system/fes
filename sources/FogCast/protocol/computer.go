@@ -457,11 +457,12 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
 	}
 	if DeclaresPcFloppy(descriptor) {
-		// A: by default; the image's size picks the drive it goes in.
-		unit := PcFloppyUnitA
-		result = append(result, CoreMediaCapability{Role: FloppyRole, Format: "pc-floppy-raw",
-			MinBytes: PcFloppyMinBytes, MaxBytes: PcFloppyMaxBytes, Interface: PcFloppyInterface(),
-			Transport: ComputerMediaTransport, Unit: &unit, Extensions: []string{".img", ".ima", ".vfd"}})
+		for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
+			u := unit
+			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: "pc-floppy-raw",
+				MinBytes: PcFloppyMinBytes, MaxBytes: PcFloppyMaxBytes, Interface: PcFloppyInterface(),
+				Transport: ComputerMediaTransport, Unit: &u, Extensions: []string{".img", ".ima", ".vfd"}})
+		}
 	}
 	if DeclaresAtapiCd(descriptor) {
 		unit := AtapiCdUnit

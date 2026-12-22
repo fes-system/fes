@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -53,7 +54,7 @@ func TestListTapePickerDirMarksPFiles(t *testing.T) {
 	if err := os.WriteFile(oversized, bytes.Repeat([]byte{1}, int(protocol.MaxDevelopmentMediaBytes)+1), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := listTapePickerDir(tapeTestPackage(), dir)
+	rows, err := listTapePickerDir(tapeTestPackage(), 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestListTapePickerDirMarksPFiles(t *testing.T) {
 }
 
 func TestTapePickerDriveRowsKeepActionsAndFilterFiles(t *testing.T) {
-	rows := tapePickerDriveRows(tapeTestPackage(), []FirmwarePickerRow{
+	rows := tapePickerDriveRows(tapeTestPackage(), 0, []FirmwarePickerRow{
 		{Name: "..", Kind: tapePickerKindParent},
 		{Name: "ZX81/", Kind: tapePickerKindDir},
 		{Name: "maze.p", Kind: tapePickerKindFile, Size: 10},
@@ -117,10 +118,10 @@ func TestOpenTapeFileRejectsWrongClass(t *testing.T) {
 	if err := os.WriteFile(path, []byte("nope"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := importAndArmTape(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, path, nil); err == nil {
+	if _, _, err := importAndArmUnit(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, 0, path, nil); err == nil {
 		t.Fatalf("tzx err = %v", err)
 	}
-	if _, _, err := importAndArmTape(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, dir, nil); err == nil {
+	if _, _, err := importAndArmUnit(context.Background(), NewClient("", nil), hostclient.SessionResult{CorePackage: tapeTestPackage()}, 0, dir, nil); err == nil {
 		t.Fatalf("directory err = %v", err)
 	}
 }
@@ -137,19 +138,16 @@ func TestAppActiveZX81OpensTapePickerAndArms(t *testing.T) {
 	}
 	h := newTapeHost(t)
 	h.computerTape = true
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool {
-		return len(s.Games) == 1 && !s.Loading
-	})
 	app.mu.Lock()
 	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "zx81", Root: dir}}
 	app.mu.Unlock()
 
 	now := time.Now()
-	app.HandleCommand(CmdSelect, now)
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "zx81 active", func(s Snapshot) bool {
 		return s.Session.State == "active" && s.Session.LoadTape
 	})
@@ -214,17 +212,16 @@ func TestAppTapePickerSurfacesBusyReject(t *testing.T) {
 	h.busy = true
 	h.computerTape = true
 	h.mediaName = "first.p"
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
 	app.mu.Lock()
 	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "zx81", Root: dir}}
 	app.mu.Unlock()
 
 	now := time.Now()
-	app.HandleCommand(CmdSelect, now)
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, now)
 	selectTapeLibraryRoot(t, app, dir)
@@ -246,14 +243,13 @@ func TestAppTapePickerSurfacesBusyReject(t *testing.T) {
 
 func TestAppTapePickerEjectClearsMailbox(t *testing.T) {
 	h := newTapeHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
 
 	now := time.Now()
-	app.HandleCommand(CmdSelect, now)
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, now)
 	selectTapeNamedRow(t, app, tapePickerEjectLabel)
@@ -269,12 +265,11 @@ func TestAppTapePickerEjectClearsMailbox(t *testing.T) {
 func TestAppTapePickerEjectRetriesBusyAndKeepsSession(t *testing.T) {
 	h := newTapeHost(t)
 	h.clearBusyLeft = 2
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, time.Now())
 	selectTapeNamedRow(t, app, tapePickerEjectLabel)
@@ -292,12 +287,11 @@ func TestAppTapePickerEjectUnavailableKeepsSession(t *testing.T) {
 	h.clearUnavailable = true
 	h.computerTape = true
 	h.mediaName = "old.p"
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, time.Now())
 	selectTapeNamedRow(t, app, tapePickerEjectLabel)
@@ -318,12 +312,11 @@ func TestAppTapePickerEjectBusyRejectionKeepsMediaName(t *testing.T) {
 	h.clearBusyLeft = 3
 	h.computerTape = true
 	h.mediaName = "old.p"
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, time.Now())
 	selectTapeNamedRow(t, app, tapePickerEjectLabel)
@@ -341,12 +334,11 @@ func TestAppTapePickerEjectRetryAfterUncertainAttemptClearsName(t *testing.T) {
 	h.computerTape = true
 	h.mediaName = "old.p"
 	h.clearErrorSequence = []bool{false, true, true}
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, time.Now())
 	selectTapeNamedRow(t, app, tapePickerEjectLabel)
@@ -367,17 +359,16 @@ func TestDismissedTapeArmDoesNotReviveSession(t *testing.T) {
 	h := newTapeHost(t)
 	h.armStarted = make(chan struct{}, 1)
 	h.armRelease = make(chan struct{})
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
 	app.mu.Lock()
 	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "zx81", Root: dir}}
 	app.mu.Unlock()
 
 	now := time.Now()
-	app.HandleCommand(CmdSelect, now)
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "active", func(s Snapshot) bool { return s.Session.State == "active" && s.Session.LoadTape })
 	app.HandleCommand(CmdSearch, now)
 	selectTapeLibraryRoot(t, app, dir)
@@ -407,7 +398,7 @@ func TestDismissedTapeArmDoesNotReviveSession(t *testing.T) {
 }
 
 func TestPlayHIDSlashOpensLoadTape(t *testing.T) {
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.NoteInput(InputKeyboard, 2)
 	app.session = zx81LiveSession()
 	if !app.HandlePlayHIDKey("/", true, time.Now()) {
@@ -442,7 +433,7 @@ func TestPlayHIDLetterStaysCoreKeyWhileLoadTapeOffered(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(server.Close)
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.client = NewClient(server.URL, server.Client())
 	app.session = zx81LiveSession()
 	if !app.HandlePlayHIDKey("s", true, time.Now()) {
@@ -757,7 +748,7 @@ func TestEmptyDirectoryDoesNotHideTapePicker(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("not a tape"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := listTapePickerDir(zx81ComputerTapePackage(), dir)
+	rows, err := listTapePickerDir(zx81ComputerTapePackage(), 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -816,7 +807,7 @@ func TestTapePickerBrowsesAccessibleDirectoriesAndFiltersSystemFiles(t *testing.
 	if !saw {
 		t.Fatalf("configured accessible library missing from roots: %+v", app.tapePickerRows)
 	}
-	top, err := listTapePickerDir(zx81ComputerTapePackage(), root)
+	top, err := listTapePickerDir(zx81ComputerTapePackage(), 0, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -836,7 +827,7 @@ func TestTapePickerBrowsesAccessibleDirectoriesAndFiltersSystemFiles(t *testing.
 	if !bios || !shelf || files["linux.img"] || files["core.rbf"] {
 		t.Fatalf("directories must stay navigable while system files are filtered: %+v", top)
 	}
-	rows, err := listTapePickerDir(zx81ComputerTapePackage(), games)
+	rows, err := listTapePickerDir(zx81ComputerTapePackage(), 0, games)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -862,7 +853,7 @@ func TestMediaPickerUsesRunningDiskFormat(t *testing.T) {
 	p := &hostclient.SessionCorePackage{ABI: hostclient.SessionCoreABI{ID: "fes.computer", Major: 1},
 		ActiveInterfaces: []hostclient.SessionCoreInterface{{ID: contract.ID, Major: 1}},
 		MediaUnits:       []protocol.MediaUnitStatus{{Unit: 0, Interface: contract, MinBytes: 174848, MaxBytes: 174848, ChunkBytes: 512, State: "empty"}}}
-	rows, err := listTapePickerDir(p, dir)
+	rows, err := listTapePickerDir(p, 0, dir)
 	if err != nil {
 		t.Fatal(err)
 	}

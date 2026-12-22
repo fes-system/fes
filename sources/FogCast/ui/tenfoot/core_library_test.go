@@ -3,9 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/corepackage"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 func waitCoreLibrary(t *testing.T, a *App) {
@@ -55,7 +56,7 @@ func TestInstalledSetupUsesPlainSystemNameWithoutChangingPackageChoice(t *testin
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	ref := hostclient.CoreReference{CoreID: "fes.spectrum-plus3", PackageID: pkg}
 	app.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, FilterCoreID: ref.CoreID,
 		Cores: []hostclient.AvailableCore{{CoreReference: ref, Label: decorated, ArtifactState: "installed"}}}
@@ -76,7 +77,7 @@ func TestInstalledSetupUsesPlainSystemNameWithoutChangingPackageChoice(t *testin
 }
 
 func TestCoreLibraryBusyActionReportsThatItWasNotStarted(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	var started atomic.Bool
 	a.mu.Lock()
 	a.coreLibrary.Busy = true
@@ -92,12 +93,11 @@ func TestCoreLibraryBusyActionReportsThatItWasNotStarted(t *testing.T) {
 }
 
 func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
-	installed := false
-	offline := false
-	posts := 0
+	var installed, offline atomic.Bool
+	var posts atomic.Int32
 	pid := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if offline {
+		if offline.Load() {
 			http.Error(w, "offline", 503)
 			return
 		}
@@ -105,23 +105,26 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/core-catalog":
 			state := "available"
-			if installed {
+			if installed.Load() {
 				state = "installed"
 			}
 			json.NewEncoder(w).Encode(map[string]any{"cores": []any{map[string]any{"source_id": "pub", "library_source_id": "library", "core_id": "fes.sms", "package_id": pid, "label": "SMS", "standing": "supported", "artifact_state": state}}})
 		case "/api/v1/core-catalog/install":
-			posts++
-			installed = true
+			posts.Add(1)
+			installed.Store(true)
 			json.NewEncoder(w).Encode(map[string]string{"package_id": pid})
 		case "/api/v1/core-catalog/fes.sms/setup":
 			json.NewEncoder(w).Encode(map[string]any{"source_id": "pub", "library_source_id": "library", "core_id": "fes.sms", "package_id": pid, "roms": []any{map[string]any{"id": "cart", "role": "cartridge", "source_size": 32768, "binding": "entry"}}})
+		case "/api/v1/games":
+			// The install reloads the catalog: the core's entries are playable now.
+			json.NewEncoder(w).Encode(map[string]any{"games": []any{}})
 		default:
 			t.Errorf("unexpected request %s", r.URL)
 			http.Error(w, "unexpected", 500)
 		}
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	// SMS and Coleco are held back from the v1 release.
 	a.SetAllCores(true)
@@ -139,7 +142,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 	a.mu.Unlock()
 	waitCoreLibrary(t, a)
 	a.mu.Lock()
-	if !installed || posts != 1 || a.coreLibrary.Setup == nil {
+	if !installed.Load() || posts.Load() != 1 || a.coreLibrary.Setup == nil {
 		t.Fatal("install/setup failed")
 	}
 	a.mu.Unlock()
@@ -152,7 +155,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		t.Fatal("installed system asks for a redundant install")
 	}
 	a.mu.Unlock()
-	offline = true
+	offline.Store(true)
 	a.mu.Lock()
 	a.refreshCoreLibraryLocked()
 	a.mu.Unlock()
@@ -163,7 +166,7 @@ func TestCoreLibraryInstallAndOfflineBrowse(t *testing.T) {
 		t.Fatal("offline browse lost")
 	}
 	a.handleCoreLibraryLocked(CmdSelect)
-	if posts != 1 {
+	if posts.Load() != 1 {
 		t.Fatal("offline write")
 	}
 }
@@ -188,7 +191,7 @@ func TestCoreLibraryVideoInventoryErrorBlocksInstall(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	// SMS and Coleco are held back from the v1 release.
 	a.SetAllCores(true)
@@ -243,7 +246,7 @@ func TestCoreLibraryROMCreationKeepsSourceAndDoesNotLaunch(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	ref := hostclient.CoreReference{LibrarySourceID: "library", SourceID: "pub", CoreID: "fes.sg1000", PackageID: pid}
 	a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &ref, Setup: &hostclient.CoreSetup{CoreReference: ref, ROMs: []hostclient.SetupROM{{ID: "cart", Role: "cartridge", SourceSize: 16384, Binding: "entry"}}}, ROMs: map[string]string{}, Title: "Synthetic", PickID: "rom:cart"}
@@ -280,7 +283,7 @@ func TestCoreLibraryROMCreationKeepsSourceAndDoesNotLaunch(t *testing.T) {
 }
 
 func TestCoreLibraryRequiresEachNamedROM(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	ref := hostclient.CoreReference{}
 	a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &ref, Setup: &hostclient.CoreSetup{ROMs: []hostclient.SetupROM{
 		{ID: "coleco-bios", Role: "firmware", SourceSize: 8192, Binding: "entry"},
@@ -312,15 +315,19 @@ func TestCoreLibraryInstalledCreationReportsOnlyTheAddedSetup(t *testing.T) {
 						json.NewEncoder(w).Encode(map[string]any{"entries": []any{}})
 						return
 					}
-					var entry hostclient.CoreEntry
-					if err := json.NewDecoder(r.Body).Decode(&entry); err != nil {
+					var req struct {
+						Title     string                 `json:"title"`
+						PackageID string                 `json:"package_id"`
+						Media     []hostclient.SlotMedia `json:"media"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
 					}
-					if entry.PackageID != pkg || entry.Title != "My setup" || entry.MediaID != mediaID || (entry.MediaRole == "") != (mediaID == "") {
-						t.Errorf("creation lost selections: %+v", entry)
+					if req.PackageID != pkg || req.Title != "My setup" || (mediaID == "" && len(req.Media) != 0) || (mediaID != "" && (len(req.Media) != 1 || req.Media[0].MediaID != mediaID || req.Media[0].Role == "")) {
+						t.Errorf("creation lost selections: %+v", req)
 					}
 					creates.Add(1)
-					entry.GameID, entry.CoreID = "my-setup", "fes.pong"
+					entry := hostclient.CoreEntry{GameID: "my-setup", CoreID: "fes.pong", Title: req.Title, PackageID: req.PackageID, Media: req.Media}
 					w.WriteHeader(http.StatusCreated)
 					json.NewEncoder(w).Encode(entry)
 				case "/api/v1/core-packages":
@@ -335,13 +342,13 @@ func TestCoreLibraryInstalledCreationReportsOnlyTheAddedSetup(t *testing.T) {
 			defer server.Close()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			a.ctx = ctx
 			ref := hostclient.CoreReference{CoreID: "fes.pong", PackageID: pkg}
 			setup := hostclient.CoreSetup{CoreReference: ref, Descriptor: corepackage.Descriptor{ABI: corepackage.Contract{ID: "fes.simple-game", Major: 1}}}
-			a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, Ref: &ref, Setup: &setup, Title: "My setup", MediaID: mediaID}
+			a.coreLibrary = coreLibraryState{Open: true, Online: true, InstalledSetup: true, Ref: &ref, Setup: &setup, Title: "My setup"}
 			if mediaID != "" {
-				a.coreLibrary.MediaRole = "blob"
+				a.coreLibrary.MediaByUnit = map[uint8]setupSlotSelection{0: {Unit: 0, Role: "blob", MediaID: mediaID}}
 			}
 			a.mu.Lock()
 			a.createCoreLibraryGameLocked()
@@ -357,7 +364,7 @@ func TestCoreLibraryInstalledCreationReportsOnlyTheAddedSetup(t *testing.T) {
 }
 
 func TestCoreLibraryNavigationOwnsInputAndPointer(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	a.coreLibrary = coreLibraryState{Open: true, Online: true, Cores: []hostclient.AvailableCore{{CoreReference: hostclient.CoreReference{CoreID: "fes.c64"}, Label: "C64"}}}
 	a.HandleCommand(CmdDown, time.Now())
 	if a.Snapshot().CoreLibrary.Index != 1 {
@@ -388,36 +395,12 @@ func TestCoreLibraryNavigationOwnsInputAndPointer(t *testing.T) {
 	}
 }
 
-func TestConfiguredCoreLibraryLinkRequiresEntriesAndAnIdleSession(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
-	setup := &hostclient.CoreSetup{}
-	a.coreLibrary = coreLibraryState{Open: true, Online: true, Ref: &hostclient.CoreReference{}, Setup: setup}
-	a.mu.Lock()
-	for _, row := range a.coreLibraryRowsLocked() {
-		if row.Kind == "library" {
-			t.Fatal("unconfigured package offered an existing library entry")
-		}
-	}
-	setup.Entries = []hostclient.CoreEntry{{GameID: "configured", Title: "Configured"}}
-	rows := a.coreLibraryRowsLocked()
-	if rows[0].Kind != "library" || rows[0].Name != "Open library" {
-		t.Fatal("configured setup has no library route", rows)
-	}
-	a.session.State = "active"
-	a.handleCoreLibraryLocked(CmdSelect)
-	open, status := a.coreLibrary.Open, a.coreLibrary.Status
-	a.mu.Unlock()
-	if !open || status != runningMachineLibraryBlockedStatus {
-		t.Fatal("library navigation escaped a running machine", open, status)
-	}
-}
-
 func TestCoreLibraryPendingRequestAllowsCancel(t *testing.T) {
 	entered := make(chan struct{})
 	cancelled := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done(); close(cancelled) }))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.mu.Lock()
 	a.openCoreLibraryLocked()
 	a.mu.Unlock()
@@ -438,7 +421,7 @@ func TestCoreLibraryPendingRequestAllowsCancel(t *testing.T) {
 }
 
 func TestCoreLibraryRowsCarryCatalogIdentity(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	a.coreLibrary.Cores = []hostclient.AvailableCore{{CoreReference: hostclient.CoreReference{CoreID: "fes.spectrum", PackageID: "a"}, Label: "same"}, {CoreReference: hostclient.CoreReference{CoreID: "fes.c64", PackageID: "b"}, Label: "same"}}
 	rows := a.coreLibraryRowsLocked()
 	if rows[1].Core == nil || rows[2].Core == nil || rows[1].Core.CoreID != "fes.spectrum" || rows[2].Core.CoreID != "fes.c64" {
@@ -447,7 +430,7 @@ func TestCoreLibraryRowsCarryCatalogIdentity(t *testing.T) {
 }
 
 func TestCoreLibraryRequiresStartupBlob(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	setup := &hostclient.CoreSetup{}
 	if err := json.Unmarshal([]byte(`{"abi":{"id":"fes.application","major":1,"minor":0},"interfaces":[{"id":"fes.media.blob","major":1,"minor":0,"required":true}]}`), &setup.Descriptor); err != nil {
 		t.Fatal(err)
@@ -460,7 +443,7 @@ func TestCoreLibraryRequiresStartupBlob(t *testing.T) {
 }
 
 func TestSystemsSettingsHint(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	a.settingsSection = settingsSectionUpdates
 	for i, row := range a.settingsRowsLocked() {
 		if row.ID == "systems" {

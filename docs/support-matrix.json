@@ -2121,7 +2121,7 @@
       "router": "No nextpnr producer or toolchain lock.",
       "quartus": "Quartus Pro 26.3 builds the standalone SH-4 and combined DE25-Nano diagnostics.",
       "features": "SH-4 CPU, SH7091 peripherals and Dreamcast system bus. The BIOS probe models the GD-ROM task file and reads a single Mode 1 data track through G1 DMA.",
-      "notes": "Dreamcast diagnostic RTL. Simulation evidence covers BIOS rendering. Physical boot and board timing qualification remain open.",
+      "notes": "The DE25 CPU HDMI package uses this shared RTL. On 2026-12-21 the Linux library launched the BIOS and Soul Calibur on CBL using sealed diagnostic build 8239895393dc966533bab8a687a335e6. Qualification of a new FPGA build remains open.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/sh4/README.md",
         "sources/misteross/boards/de25nano/dreamcast/README.md"
@@ -2167,7 +2167,7 @@
       "router": "No nextpnr producer or toolchain lock.",
       "quartus": "Quartus Pro 26.3 builds a standalone tile diagnostic and the combined DE25-Nano system.",
       "features": "Tile Accelerator, opaque and textured translucent rasterization, and RGB565 framebuffer output. The combined diagnostic maps VRAM to FPGA-side LPDDR4.",
-      "notes": "Dreamcast diagnostic RTL. Simulation evidence covers BIOS rendering. Physical boot and board timing qualification remain open.",
+      "notes": "The DE25 CPU HDMI package uses this shared RTL. On 2026-12-21 the Linux library launched the BIOS and Soul Calibur on CBL using sealed diagnostic build 8239895393dc966533bab8a687a335e6. Qualification of a new FPGA build remains open.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/holly/README.md",
         "sources/misteross/boards/de25nano/dreamcast/README.md"

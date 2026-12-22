@@ -41,7 +41,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 5)
+INTERFACE = ("fes.mister-shell", 1, 7)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -51,6 +51,8 @@ ASSIGNMENTS = ()
 # The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
 # and its output enable itself, through one inout. DDRAM is not offered.
 BOARD_SDRAM = True
+# AUDIO_L and AUDIO_R reach the board's PCM path as separate channels.
+STEREO_AUDIO = True
 SDRAM_PADS = "bidir"
 # The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
@@ -78,7 +80,7 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 SYS_HELPERS = ("iir_filter.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
+               "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
@@ -97,7 +99,7 @@ IP_FILES = ("fes_mister_core_pll.ip",)
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -108,14 +110,15 @@ PORT_FILES_MARKER = "# fes.mister-shell port files\n"
 # already provides. Anything else names the core's hierarchy under sys_top
 # and needs its own review before the shell can apply it.
 SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_clock_uncertainty\s*$")
-# A port's reviewed constraints: config/port-sdc/<core_id>.sdc in the fes
-# repository, beside its signoff table and reviewed in the PR that adds or
-# changes it. The shell appends it to its own, so it reads the shell's $base
-# and names the core's nodes as "${base}|emu|...". A port's own SDC stays
-# refused: upstream's names sys_top paths and cuts clock groups wholesale.
-PORT_SDC = "config/port-sdc"
+# A port's reviewed constraints: fes/port.sdc in its fork, beside its signoff
+# table (fes/signoff.toml) and reviewed in the fork PR that adds or changes it
+# and again in the pin PR that moves to it (ADR 0015: per-core facts come from
+# the core). The shell appends it to its own, so it reads the shell's $base
+# and names the core's nodes as "${base}|emu|...". A port's own upstream SDC
+# stays refused: upstream's names sys_top paths and cuts clock groups wholesale.
+PORT_SDC = "fes/port.sdc"
 # A port that drives SDRAM_* says how its controller reads, in a reviewed
-# table beside those: config/port-sdram/<core_id>.toml. The shell writes the
+# table beside those: fes/sdram.toml in its fork. The shell writes the
 # read's constraints from it, so a port's own SDC never names the SDRAM pins.
 #   version = 1
 #   cas_latency = 2 or 3        the CAS latency the controller programs
@@ -123,8 +126,16 @@ PORT_SDC = "config/port-sdc"
 #                               the pins to the edge whose register takes the word;
 #                               a half (2.5) is a falling-edge register
 #   controller_clock = N        the core PLL output that clocks the controller
-PORT_SDRAM = "config/port-sdram"
+#   chips = 1 or 2              optional, 1 if absent (1.7): with 2 the core's
+#                               SDRAM_nCS picks one of the board's two chips, as
+#                               on MiSTer's 128 MB module, and the runtime tells
+#                               the core it has 128 MB
+PORT_SDRAM = "fes/sdram.toml"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
+SDRAM_TABLE_OPTIONAL = {"chips"}
+SDRAM_CHIPS = (1, 2)
+# The component parameter build.py sets from a port's table (1.7).
+SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
 # The board's two ISSI IS42VM16320G-6BLI chips (data sheet Rev. 0A, Table 11;
 # the de25-board entry in the shared SDRAM part table, parts.toml, which
 # test_build.py keeps equal; docs/de25-sdram.md): by CAS latency, the shortest
@@ -134,7 +145,6 @@ SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 6.0, "tac_ns": 5.
 SDRAM_TOH_NS = 2.5
 # What a reviewed port SDC may not name: the shell times the SDRAM pins.
 PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
-REPOSITORY = HERE.parents[4]
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
 # PLL is generated as this module, and the one line of the core that
@@ -258,6 +268,8 @@ DDIO_REQUIRED = ("datain_h", "datain_l", "outclock", "dataout")
 EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
+# emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
+OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -420,7 +432,11 @@ def _inspect(tree, *, reconfig_profiles=None):
     except port.PortError as error:
         problems.append(str(error))
     try:
-        port.vhdl_input_version(_emu_tie_offs(tree)[0])
+        top = _emu_tie_offs(tree)[0]
+        if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+            problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
+                            "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        port.vhdl_input_version(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
@@ -1043,13 +1059,12 @@ def record_parameters(spec, provenance=None):
         parameters[f"core_{clock.name}_request"] = json.dumps(clock.request, sort_keys=True, separators=(",", ":"))
     for field, value in (provenance or {}).items():
         parameters["port_" + field] = value
-    # The port's own reviewed findings (config/port-signoff/<core_id>.toml);
-    # without a table, its findings stay unreviewed and the package gate refuses.
+    # The port's own reviewed findings (its fork's fes/signoff.toml); without
+    # a table, its findings stay unreviewed and the package gate refuses.
     from boards.de25nano.scanout import machine_findings
     parameters["signoff_findings_review_policy"] = machine_findings.PORT_POLICY
-    table = machine_findings.port_table_sha256(spec.CORE_ID)
-    if table is not None:
-        parameters["port_signoff_sha256"] = table
+    if spec.PORT_SIGNOFF is not None:
+        parameters["port_signoff_sha256"] = sha(spec.PORT_SIGNOFF)
     if spec.PORT_SDC is not None:
         parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
     if getattr(spec, "PORT_SDRAM", None) is not None:
@@ -1057,25 +1072,25 @@ def record_parameters(spec, provenance=None):
     return parameters
 
 
-def port_sdc(core_id):
-    """A port's reviewed constraints (config/port-sdc/<core_id>.sdc), or None when it has none."""
-    path = REPOSITORY / PORT_SDC / (core_id + ".sdc")
+def port_sdc(tree):
+    """A port's reviewed constraints (its fork's fes/port.sdc), or None when it has none."""
+    path = Path(tree) / PORT_SDC
     if path.is_symlink():
-        raise PortSpecError(f"{PORT_SDC}/{core_id}.sdc is a link")
+        raise PortSpecError(f"{PORT_SDC} is a link")
     if not path.is_file():
         return None
     data = path.read_bytes()
     text = re.sub(r"#[^\n]*", "", data.decode(errors="replace"))
     if PORT_SDC_SDRAM.search(text):
-        raise PortSpecError(f"{PORT_SDC}/{core_id}.sdc names the SDRAM pins; the shell times the read "
-                            f"from {PORT_SDRAM}/{core_id}.toml")
+        raise PortSpecError(f"{PORT_SDC} names the SDRAM pins; the shell times the read "
+                            f"from {PORT_SDRAM}")
     return data
 
 
-def port_sdram(core_id):
-    """(bytes, table) of a port's reviewed SDRAM table (config/port-sdram/<core_id>.toml), or None."""
-    where = f"{PORT_SDRAM}/{core_id}.toml"
-    path = REPOSITORY / PORT_SDRAM / (core_id + ".toml")
+def port_sdram(tree):
+    """(bytes, table) of a port's reviewed SDRAM table (its fork's fes/sdram.toml), or None."""
+    where = PORT_SDRAM
+    path = Path(tree) / PORT_SDRAM
     if path.is_symlink():
         raise PortSpecError(f"{where} is a link")
     if not path.is_file():
@@ -1085,8 +1100,9 @@ def port_sdram(core_id):
         table = tomllib.loads(data.decode())
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise PortSpecError(f"{where}: {error}") from error
-    if set(table) != SDRAM_TABLE_KEYS:
-        raise PortSpecError(f"{where} has exactly the keys {', '.join(sorted(SDRAM_TABLE_KEYS))}")
+    if not SDRAM_TABLE_KEYS <= set(table) <= SDRAM_TABLE_KEYS | SDRAM_TABLE_OPTIONAL:
+        raise PortSpecError(f"{where} has the keys {', '.join(sorted(SDRAM_TABLE_KEYS))} and may have "
+                            f"{', '.join(sorted(SDRAM_TABLE_OPTIONAL))}")
     def whole(name):
         value = table[name]
         if isinstance(value, bool) or not isinstance(value, int):
@@ -1096,6 +1112,8 @@ def port_sdram(core_id):
         raise PortSpecError(f"{where}: version 1 is the only one")
     if whole("cas_latency") not in SDRAM_CAS:
         raise PortSpecError(f"{where}: cas_latency is one of {', '.join(map(str, SDRAM_CAS))}")
+    if "chips" in table and whole("chips") not in SDRAM_CHIPS:
+        raise PortSpecError(f"{where}: chips is 1 or 2, the board's SDRAM chips the core addresses")
     if whole("controller_clock") < 0:
         raise PortSpecError(f"{where}: controller_clock is a core PLL output index")
     read = table["read_clock"]
@@ -1103,6 +1121,11 @@ def port_sdram(core_id):
         raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
     sdram_read_multicycle(table, where)
     return data, table
+
+
+def sdram_chips(sdram):
+    """The board SDRAM chips a port's core addresses: its table's chips, 1 without one."""
+    return 1 if sdram is None else sdram[1].get("chips", 1)
 
 
 def sdram_read_multicycle(table, where):
@@ -1144,7 +1167,7 @@ def sdram_controller_problems(pll, table, profiles, where):
 
 def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles):
     """Why a port's SDRAM table does not fit its core: missing, unneeded, or too fast a controller."""
-    where = f"{PORT_SDRAM}/{core_id}.toml"
+    where = PORT_SDRAM
     if drives_sdram and sdram is None:
         return [f"the core drives SDRAM_* and has no reviewed {where}: the shell cannot time its read without it"]
     if not drives_sdram and sdram is not None:
@@ -1153,17 +1176,17 @@ def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles):
 
 
 def check_reviewed(tree, core_id):
-    """Every reason the port's reviewed files in fes (config/port-sdc, config/port-sdram) refuse it.
+    """Every reason the port's reviewed files (its fes/port.sdc and fes/sdram.toml) refuse it.
 
     The producer's --check-only calls this beside check_port, which reads the tree alone."""
     tree = Path(tree).resolve()
     problems = []
     try:
-        port_sdc(core_id)
+        port_sdc(tree)
     except PortSpecError as error:
         problems.append(str(error))
     try:
-        sdram = port_sdram(core_id)
+        sdram = port_sdram(tree)
         drives = not set(SDRAM_OUTPUTS) <= _emu_tie_offs(tree)[1]
         pll = port.core_pll(tree) if sdram is not None and drives else None
         profiles = load_reconfig_profiles(tree) if pll is not None and pll.has_reconfig else ()
@@ -1180,7 +1203,7 @@ def sdram_read_sdc(core_id, table):
     edge, to = ("falling", "-fall_to") if falling else ("rising", "-rise_to")
     tac = SDRAM_CAS[latency]["tac_ns"]
     return f"""
-# {core_id}'s SDRAM read ({PORT_SDRAM}/{core_id}.toml): CAS latency {latency}; the
+# {core_id}'s SDRAM read (its {PORT_SDRAM}): CAS latency {latency}; the
 # controller takes the word on the {edge} edge {read:g} clocks after the edge
 # that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
@@ -1206,7 +1229,7 @@ def shell_sdc(shell, core_id, reviewed, sdram=None):
         shell += sdram_read_sdc(core_id, sdram[1])
     if reviewed is None:
         return shell
-    return (shell + f"\n# {core_id}'s reviewed constraints ({PORT_SDC}/{core_id}.sdc).\n".encode()
+    return (shell + f"\n# {core_id}'s reviewed constraints (its {PORT_SDC}).\n".encode()
             + reviewed)
 
 
@@ -1264,8 +1287,8 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
-                 "BOARD_SDRAM", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS",
-                 "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
+                 "BOARD_SDRAM", "STEREO_AUDIO", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS",
+                 "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     # Where the core keeps its memory, as the build record names it: its own
@@ -1291,13 +1314,18 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
                 json.dumps(clock.plan["hvio_reconfig"]["profiles"], sort_keys=True, separators=(",", ":")).encode()
             )
     spec.component_files = lambda sources: component_files(spec, sources)
+    from boards.de25nano.scanout import machine_findings
+    spec.PORT_SIGNOFF = machine_findings.port_table_bytes(tree)
+    # The signoff table travels with the project, so the findings review reads
+    # the bytes this build pinned (machine_findings.PORT_TABLE_COPY).
+    signoff = {machine_findings.PORT_TABLE_COPY_NAME: spec.PORT_SIGNOFF} if spec.PORT_SIGNOFF is not None else {}
     # Quartus reads a memory initialisation file named relative to the project,
     # as an upstream MiSTer project's own directory holds them: put the port's
     # data files there at the paths its HDL names.
-    spec.project_files = lambda sources: {name: data for name, (kind, data) in files.items()
-                                          if PurePosixPath(name).suffix.lower() in DATA_SUFFIXES}
-    spec.PORT_SDC = port_sdc(core_id)
-    spec.PORT_SDRAM = port_sdram(core_id)
+    spec.project_files = lambda sources: {**{name: data for name, (kind, data) in files.items()
+                                             if PurePosixPath(name).suffix.lower() in DATA_SUFFIXES}, **signoff}
+    spec.PORT_SDC = port_sdc(tree)
+    spec.PORT_SDRAM = port_sdram(tree)
     # The SDRAM table's controller clock is an output of the core's `pll`.
     pll = plls["pll"]
     problems = _sdram_problems(core_id, spec.PORT_SDRAM, spec.GUEST_MEMORY == "board-sdram", pll,
@@ -1359,7 +1387,12 @@ def component_files(spec, sources):
     template = sources[SHELL + "fes_de25_mister_shell_hw.tcl"].decode()
     if template.count(PORT_FILES_MARKER) != 1:
         raise ValueError("MiSTer shell component template lost its port-file marker")
-    files["fes_de25_mister_shell_hw.tcl"] = template.replace(PORT_FILES_MARKER, fileset(port_files)).encode()
+    template = template.replace(PORT_FILES_MARKER, fileset(port_files))
+    if template.count(SDRAM_CHIPS_PARAMETER) != 1:
+        raise ValueError("MiSTer shell component template lost its SDRAM_CHIPS parameter")
+    template = template.replace(SDRAM_CHIPS_PARAMETER,
+                                f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
+    files["fes_de25_mister_shell_hw.tcl"] = template.encode()
     derived["fes_de25_mister_shell_hw.tcl"] = {
         "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
         "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),

@@ -8,31 +8,6 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
-func TestSystemsControlsFitViewport(t *testing.T) {
-	for _, viewport := range [][2]int{{1024, 600}, {1280, 720}} {
-		w, h := viewport[0], viewport[1]
-		t.Run(fmt.Sprintf("%dx%d", w, h), func(t *testing.T) {
-			r := newRoom(t, examplePack(t, "example.computers"), Options{Services: &fakeServices{}, Width: w, Height: h})
-			if err := r.Load(); err != nil {
-				t.Fatal(err)
-			}
-			f := stepUntil(t, r, func(f Frame) bool { return len(focusedHit(f, "setup")) == 1 })
-			for _, hit := range f.Hits {
-				if hit.ID == "setup" && (hit.X < 0 || hit.X+hit.W > float32(w) || hit.Y < 0 || hit.Y+hit.H > 124) {
-					t.Fatalf("setup outside header: %+v", hit)
-				}
-			}
-			if !r.Input("right") || !r.Input("select") {
-				t.Fatal("header action no longer reachable by direction and confirm")
-			}
-			actions := r.TakeActions()
-			if len(actions) != 1 || actions[0].Kind != ActionOpenRoom || actions[0].RoomID != "example.system" {
-				t.Fatalf("add system actions %+v", actions)
-			}
-		})
-	}
-}
-
 // Installed rooms use these public widgets independently of the built-in packs.
 const visualGridFixture = `
 local Grid = require "widgets.grid"
@@ -109,7 +84,7 @@ func TestGridLabelsKeepControlledSurface(t *testing.T) {
 			if plate.Kind != OpRect || plate.Color.A != 255 || op.X < plate.X || op.Y < plate.Y || op.X+float32(op.MaxW) > plate.X+plate.W || op.Y+th > plate.Y+plate.H {
 				t.Fatalf("title lacks a controlled surface: title=%+v plate=%+v", op, plate)
 			}
-			if contrastRatio(op.Color, plate.Color) < 4.5 {
+			if ContrastRatio(op.Color, plate.Color) < 4.5 {
 				t.Fatalf("title contrast changed with selected card: title=%+v plate=%+v", op, plate)
 			}
 			return

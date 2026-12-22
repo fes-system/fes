@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Minimal DE25 allocated-buffer HDMI scanout (`clk_sys` CSR/DMA + M20K DCFIFO -> `pixel_clk` 720p60 raster).
+// Minimal DE25 allocated-buffer HDMI scanout (`clk_sys` CSR/DMA + M20K DCFIFO -> `pixel_clk` 720p60/720p50 raster).
 // Runs Avalon-MM CSR and F2SDRAM burst reader on the 100 MHz peripheral clock so Qsys needs zero
 // Avalon clock-crossing bridges; crosses only through the M20K pixel FIFO and small synchronizers.
 `include "generated/fes_de25_scanout.vh"
@@ -7,7 +7,7 @@ module fes_de25_min_scanout #(
     parameter [127:0] BUILD_ID = 128'd0,
     parameter [7:0] MAX_BURST_BEATS = 8'd64,
     parameter [8:0] MAX_OUTSTANDING_BEATS = 9'd511,
-    parameter integer FIFO_ADDR_BITS = 11,
+    parameter integer FIFO_ADDR_BITS = 12,
     parameter [31:0] FIXED_GRANT_BASE = 32'd0,
     parameter [0:0] COMPLETE_FRAME_ACK = 1'b0,
     parameter [0:0] CROP_RESET_SYNC = 1'b0
@@ -144,6 +144,7 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge *) reg drain_req_toggle_sys = 1'b0;
     (* preserve, dont_merge *) reg frame_arm_toggle_sys = 1'b0;
     (* preserve, dont_merge *) reg arm_crop_sys = 1'b0;
+    (* preserve, dont_merge *) reg mode_50_sys = 1'b0;
 
     // Synchronizers in clk_sys (<- pixel_clk)
     (* preserve, dont_merge, async_reg = "true",
@@ -167,6 +168,9 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge, async_reg = "true",
        altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] drain_ack_sync = 2'b00;
+    (* preserve, dont_merge, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] mode_active_sync = 2'b00;
 
     reg frame_started_seen = 1'b0;
     reg frame_end_seen = 1'b0;
@@ -194,6 +198,7 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge *) reg [9:0]  fault_v_pix = 10'd0;
     (* preserve, dont_merge *) reg [1:0]  fault_lane_pix = 2'd0;
     (* preserve, dont_merge *) reg drain_ack_toggle_pix = 1'b0;
+    (* preserve, dont_merge *) reg mode_50_pix = 1'b0;
 
     // Synchronizers in pixel_clk (<- clk_sys)
     (* preserve, dont_merge, async_reg = "true",
@@ -208,6 +213,9 @@ module fes_de25_min_scanout #(
     (* preserve, dont_merge, async_reg = "true",
        altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] frame_arm_sync = 2'b00;
+    (* preserve, dont_merge, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] mode_50_sync = 2'b00;
 
     reg drain_req_seen = 1'b0;
     reg frame_arm_seen = 1'b0;
@@ -227,6 +235,12 @@ module fes_de25_min_scanout #(
     wire stop_command     = command_write && enabled_command == `FES_DE25_SCANOUT_COMMAND_STOP;
     wire clear_command    = command_write && enabled_command == `FES_DE25_SCANOUT_COMMAND_CLEAR;
     wire snapshot_command = command_write && enabled_command == `FES_DE25_SCANOUT_COMMAND_SNAPSHOT;
+
+    wire mode_60_command  = command_write && enabled_command == `FES_DE25_SCANOUT_COMMAND_MODE720P60;
+    wire mode_50_command  = command_write && enabled_command == `FES_DE25_SCANOUT_COMMAND_MODE720P50;
+    wire [31:0] live_mode = `FES_DE25_SCANOUT_MODE_SUPPORTED |
+        (mode_50_sys ? `FES_DE25_SCANOUT_MODE_REQUESTED720P50 : 32'd0) |
+        (mode_active_sync[1] ? `FES_DE25_SCANOUT_MODE_ACTIVE720P50 : 32'd0);
 
     wire display_ready_sys = display_ready_sync[1];
     wire stream_ready_sys  = stream_ready_sync[1];
@@ -294,7 +308,8 @@ module fes_de25_min_scanout #(
         end
         if (sys_state == SYS_ACTIVE && frame_end_fire && frame_underflow_cap)
             new_errors = new_errors | `FES_DE25_SCANOUT_ERROR_UNDERFLOW;
-        if (command_write && !submit_command && !stop_command && !clear_command && !snapshot_command)
+        if (command_write && !submit_command && !stop_command && !clear_command && !snapshot_command &&
+            !mode_60_command && !mode_50_command)
             new_errors = new_errors | `FES_DE25_SCANOUT_ERROR_COMMAND;
         if (clear_command && (!drained || retired))
             new_errors = new_errors | `FES_DE25_SCANOUT_ERROR_COMMAND;
@@ -359,7 +374,7 @@ module fes_de25_min_scanout #(
     wire [15:0] diag_cmd_eff_max  = (diag_cmd_next > diag_cmd_max) ? diag_cmd_next : diag_cmd_max;
 
     wire [FIFO_ADDR_BITS+12:0] fifo_used_ext = {12'd0, fifo_used_sys};
-    wire [11:0] fifo_used_cap = fifo_used_ext[11:0];
+    wire [11:0] fifo_used_cap = (|fifo_used_ext[FIFO_ADDR_BITS+12:12]) ? 12'hfff : fifo_used_ext[11:0];
     wire        submit_accepted_now = submit_command && (new_errors == 32'd0);
     wire        will_enable = video_enable || submit_accepted_now;
 
@@ -416,6 +431,8 @@ module fes_de25_min_scanout #(
             wr_gray_sys <= 0;
             stop_now_sys <= 1'b1;
             drain_req_toggle_sys <= 1'b0;
+            mode_50_sys <= 1'b0;
+            mode_active_sync <= 2'b00;
             frame_arm_toggle_sys <= 1'b0;
             rd_gray_sync0 <= 0;
             rd_gray_sync1 <= 0;
@@ -445,6 +462,9 @@ module fes_de25_min_scanout #(
             frame_started_sync <= {frame_started_sync[0], frame_started_toggle_pix};
             frame_end_sync     <= {frame_end_sync[0], frame_end_toggle_pix};
             drain_ack_sync     <= {drain_ack_sync[0], drain_ack_toggle_pix};
+            mode_active_sync   <= {mode_active_sync[0], mode_50_pix};
+            if (mode_60_command) mode_50_sys <= 1'b0;
+            if (mode_50_command) mode_50_sys <= 1'b1;
             frame_started_seen <= frame_started_sync[1];
             frame_end_seen     <= frame_end_sync[1];
             drain_ack_seen     <= drain_ack_sync[1];
@@ -470,6 +490,7 @@ module fes_de25_min_scanout #(
                     `FES_DE25_SCANOUT_ID_OFFSET:                    readdata <= `FES_DE25_SCANOUT_IDENTITY;
                     `FES_DE25_SCANOUT_VERSION_OFFSET:               readdata <= `FES_DE25_SCANOUT_VERSION;
                     `FES_DE25_SCANOUT_STATUS_OFFSET:                readdata <= live_status;
+                    `FES_DE25_SCANOUT_COMMAND_OFFSET:               readdata <= live_mode;
                     `FES_DE25_SCANOUT_GRANT_LO_OFFSET:              readdata <= staged[0];
                     `FES_DE25_SCANOUT_GRANT_HI_OFFSET:              readdata <= staged[1];
                     `FES_DE25_SCANOUT_GRANT_SPAN_OFFSET:            readdata <= staged[2];
@@ -745,7 +766,7 @@ module fes_de25_min_scanout #(
         end
     endgenerate
 
-    // ---- pixel_clk 720p60 raster, M20K FWFT consumer, and CDC drain ----
+    // ---- pixel_clk CEA-861 raster (VIC 4 720p60, VIC 19 720p50), M20K FWFT consumer, and CDC drain ----
     reg [10:0] h = 11'd0;
     reg [9:0]  v = 10'd720;
     reg [2:0]  pix_state = PIX_IDLE;
@@ -760,10 +781,12 @@ module fes_de25_min_scanout #(
     wire [FIFO_ADDR_BITS:0] wr_bin_pix = gray2bin(wr_gray_sync1);
     wire fifo_empty_pix = (wr_bin_pix == rd_bin_pix);
     wire raw_de = (h < 11'd1280) && (v < 10'd720);
-    wire raw_hs = (h >= 11'd1390) && (h < 11'd1430);
+    // Both modes use 74.25 MHz and 750 lines; only the horizontal front porch differs.
+    wire raw_hs = mode_50_pix ? (h >= 11'd1720 && h < 11'd1760) : (h >= 11'd1390 && h < 11'd1430);
+    wire line_end_pix = (h == (mode_50_pix ? 11'd1979 : 11'd1649));
     wire raw_vs = (v >= 10'd725) && (v < 10'd730);
     wire blank_start_pix = (h == 11'd1279) && (v == 10'd719);
-    wire frame_end_pix   = (h == 11'd1649) && (v == 10'd749);
+    wire frame_end_pix   = line_end_pix && (v == 10'd749);
     wire active_de_pix   = raw_de && (!disp_crop_pix || (h >= 11'd160 && h < 11'd1120));
     wire pillarbox_pix   = raw_de && disp_crop_pix && (h < 11'd160 || h >= 11'd1120);
 
@@ -805,6 +828,8 @@ module fes_de25_min_scanout #(
             frame_arm_sync <= 2'b00;
             drain_req_seen <= 1'b0;
             frame_arm_seen <= 1'b0;
+            mode_50_sync <= 2'b00;
+            mode_50_pix <= 1'b0;
             video_rgb <= 24'd0;
             video_de <= 1'b0;
             video_hs <= 1'b0;
@@ -818,14 +843,16 @@ module fes_de25_min_scanout #(
             stop_now_sync  <= {stop_now_sync[0], stop_now_sys};
             drain_req_sync <= {drain_req_sync[0], drain_req_toggle_sys};
             frame_arm_sync <= {frame_arm_sync[0], frame_arm_toggle_sys};
+            mode_50_sync   <= {mode_50_sync[0], mode_50_sys};
+            if (frame_end_pix) mode_50_pix <= mode_50_sync[1];
             drain_req_seen <= drain_req_sync[1];
             frame_arm_seen <= frame_arm_sync[1];
 
             display_ready_src_pix <= display_ready;
             stream_ready_src_pix  <= stream_ready;
 
-            // Free-running CEA-861 720p60 raster + beacon toggles
-            if (h == 11'd1649) begin
+            // Free-running CEA-861 raster + beacon toggles
+            if (line_end_pix) begin
                 h <= 11'd0;
                 v <= (v == 10'd749) ? 10'd0 : (v + 10'd1);
             end else begin

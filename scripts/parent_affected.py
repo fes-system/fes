@@ -12,10 +12,10 @@ import subprocess
 
 try:
     from scripts import host_affected
-    from scripts.affected import documentation as affected_documentation, tamago_fogcast_input
+    from scripts.affected import documentation as affected_documentation, fesos_fogcast_input
 except ImportError:
     import host_affected
-    from affected import documentation as affected_documentation, tamago_fogcast_input
+    from affected import documentation as affected_documentation, fesos_fogcast_input
 
 
 DOCS_PATH_LITERAL = re.compile(r'(?<![\w/.-])docs/[\w./-]*[\w/-]')
@@ -28,7 +28,7 @@ def names(text):
 GROUPS = {
     'policy': names('''affected archive_validation check_deadcode check_diff check_doc_links check_govet ci_gate
         ci_workflow consistency generate hil_plan hil_go_inventory host_affected
-        image_assembly parent_affected tamago_ci test_changed test_policy
+        image_assembly parent_affected fesos_ci test_changed test_policy
         v1_firmware_licensing_doc'''),
     'build': names('''build_diagnostics dev_snapshot import_modules inputs
         image_artifacts kit_software module_sources native_dev receipt source_status staging status'''),
@@ -65,9 +65,22 @@ PARENT_INPUT_GROUPS = {
 PARENT_INPUT_GROUPS.update({
     path: frozenset({'policy'}) for path in (
         'scripts/affected.py', 'scripts/archive_validation.py', 'scripts/ci_gate.py', 'scripts/check_diff.py',
-        'scripts/ci_tamago.sh', 'scripts/tamago_ci.py',
+        'scripts/ci_tamago.sh', 'scripts/fesos_ci.py',
         'tests/test_affected.py', 'tests/test_archive_validation.py', 'tests/test_ci_gate.py',
-        'tests/test_check_diff.py', 'tests/test_tamago_ci.py', 'tests/test_test_changed.py',
+        'tests/test_check_diff.py', 'tests/test_fesos_ci.py', 'tests/test_test_changed.py',
+    )
+})
+
+# Host-side DE25 HIL capture, conformance, smoke, and audio tools.
+# nightly_qualification.py hashes DE10_PC386_CHECK_INPUTS and acceptance/platform
+# suites exercise them; media/appliance suites do not.
+PARENT_INPUT_GROUPS.update({
+    path: frozenset({'packages', 'acceptance'}) for path in (
+        'scripts/de25_boot_screen.py',
+        'scripts/de25_conformance.py',
+        'scripts/de25_pc386_smoke.py',
+        'scripts/de25_quake_benchmark.py',
+        'scripts/pcxt_game_audio_capture.py',
     )
 })
 
@@ -78,12 +91,12 @@ PARENT_INPUT_GROUPS['tests/test_v1_firmware_licensing_doc.py'] = frozenset({'pol
 # (sources/FogCast) and run for every other change exactly as unassigned
 # modules do, so a change that touches only sources/FogCast leaves them out.
 PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cache hil_de25_core_restore
-    de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_hilq
+    de25_board de25_boot_screen de25_computer_cli de25_computer_model de25_conformance de25_hilq
     de25_pc386_smoke de25_physical_memory_evidence de25_seal_plan de25_zx81_hardware_evidence
     pc386_bundle_evidence pc386_native_capture pc386_native_capture_reader
     pc386_native_capture_receiver pc386_pitch_record pc386_si_reload_record
     pcxt_selected_source spectrum_game_acceptance nativefabric_phases
-    tamago_build_agent tamago_build_network tamago_hdmi_build tamago_watchdog_build
+    fesos_build_agent fesos_build_network fesos_hdmi_build fesos_watchdog_build
     embedded_board_profile embedded_cpu_features embedded_entry embedded_firmware
     embedded_nano_handoff embedded_opt_in embedded_qmp
     entry_map entry_memory entry_payload entry_startup
@@ -92,30 +105,28 @@ PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cac
     call_trace coherent_snapshot cold combined_program computer computer_package concurrent
     configuration configuration_budgets cpu_mapping decode_log derivation dualboot_image
     exit_cache fault_ras fault_status firmware_mmu firmware_ram firmware_selection flash_trial
-    hps_boot hps_context hps_io identity initial_tape initial_tape_memory input_action_trace
-    installer_boot_refresh installer_catalog installer_client installer_cycle
-    installer_recovery installer_trace isolation_io jitter jitter_adapter jitter_capture
+    hps_boot hps_context hps_io identity initial_tape initial_tape_memory
+    installer_boot_refresh installer_recovery isolation_io jitter jitter_adapter jitter_capture
     jtag_clock jtag_probe jtag_programming jtag_scan launcher_ethernet launcher_image
     loader_progress mac mac_admission mac_bidirectional_replay mac_channel mac_dispatch
     mac_flp mac_handoff_profile mac_phy mac_positive mac_rx mac_spl mailbox menu_boot
     menu_service_trace menu_trace mixed_catalog mixed_cold mmu_boot mmu_logging
     mmu_mailbox_view mmu_runtime mmu_status mmu_transition native_admission
-    native_program_dispatch native_trace owned_sip paired_captured_launch
-    paired_retained_reader paired_source_rearm paired_tenfoot_trace percpu_placement
+    native_program_dispatch native_trace owned_sip percpu_placement
     pinned_files power_on_trace preferences_recovery program program_control recovery
     recovery_reset_elf recovery_reset_probe recovery_return recovery_return_package
     remap_trace reset_recovery reset_restoration rom_build rom_compile rom_context rom_owner
     runtime_startup sd sd_platform sdm_continuation sdm_input_observation sdm_input_profile
     sdm_queue_observation sdm_reader_profile sdm_reader_trace sdm_rearm_profile
     sdm_rearm_trace sdm_recovery_profile sdm_retire_observation sdm_timing secure_mailbox
-    secure_mmio secure_reset selected_program shared_tenfoot_trace shared_usb_selection
+    secure_mmio secure_reset selected_program shared_usb_selection
     sof_hps source_retirement spectrum48 start_observation start_trace startup tape
-    tape_service tenfoot_serial tenfoot_trace transport upload usb_board usb_composition
+    tape_service tenfoot_serial transport upload usb_board usb_composition
     usb_master usb_platform usb_probe usb_selection'''.split()))
 # Platform suites that compile the TamaGo module (or the host Go compiler on
 # its packages). That module links FogCast packages, so a FogCast change that
 # reaches TamaGo keeps these.
-TAMAGO_GO_MODULES = names('''nano_computer_package nano_input_action_trace nano_menu_service_trace
+FESOS_GO_MODULES = names('''nano_computer_package nano_menu_service_trace
     nano_native_trace nano_rom_build nano_source_retirement''')
 
 
@@ -134,8 +145,8 @@ def platform_modules(paths):
                              not platform_reads_doc(path, references))
                         for path in paths):
         return PLATFORM_MODULES
-    if any(not affected_documentation(path) and tamago_fogcast_input(path) for path in paths):
-        return TAMAGO_GO_MODULES
+    if any(not affected_documentation(path) and fesos_fogcast_input(path) for path in paths):
+        return FESOS_GO_MODULES
     return frozenset()
 
 

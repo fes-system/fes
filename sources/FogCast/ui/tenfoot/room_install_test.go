@@ -49,9 +49,10 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 	root := t.TempDir()
 	first := installedTestRoom(t, root, "live", "First", "function load() store.set('keep', 'v1') end; function unload() store.set('on_exit', 'saved') end; function draw() gfx.text('old', 1, 1) end")
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{first}), root)
+	app.SetHomeRoom("live")
 	t.Cleanup(func() { app.mu.Lock(); defer app.mu.Unlock(); app.closeAllRoomsLocked() })
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -67,8 +68,7 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 		t.Fatal("room replacement disturbed active play")
 	}
 	app.session.State = "idle"
-	app.openRoomPickerLocked()
-	app.activateHomeRowLocked(RoomPickerRow{ID: "live", Kind: HomeKindRoom})
+	app.openHomeRoomAsRootLocked()
 	if app.room == original || app.room.Revision() != second.Revision {
 		t.Fatalf("not reloaded: %s", app.status)
 	}
@@ -78,8 +78,7 @@ func TestInstalledRoomLiveUpdateAndFailedUpdateKeepWorkingInstance(t *testing.T)
 	working := app.room
 	for _, script := range []string{"function load() store.set('bad', true); error('broken load') end", "function draw() error('broken draw') end"} {
 		installedTestRoom(t, root, "live", "Broken", script)
-		app.openRoomPickerLocked()
-		app.activateHomeRowLocked(RoomPickerRow{ID: "live", Kind: HomeKindRoom})
+		app.openHomeRoomAsRootLocked()
 		if app.room != working || !strings.Contains(app.status, "Room update failed") {
 			t.Fatalf("working instance lost: %s", app.status)
 		}
@@ -99,9 +98,8 @@ func TestInstalledRoomStartupFailureRestoresPreviousWithoutRestart(t *testing.T)
 	first := installedTestRoom(t, root, "home", "Working", "function draw() end")
 	bad := installedTestRoom(t, root, "home", "Bad", "function load() error('oops') end")
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{bad}), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("home")
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -120,9 +118,8 @@ func TestHomeRefreshesUpdatedRoomAndKeepsWorkingInstanceOnFailedTrial(t *testing
 		t.Fatal(err)
 	}
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex(packs), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("home-update")
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -163,9 +160,8 @@ func TestInstalledHomeKeepsChildOpenedDuringLoad(t *testing.T) {
 	home := installedTestRoom(t, root, "home-nav", "Home", "function load() rooms.open('home-nav-child') end; function draw() end")
 	child := installedTestRoom(t, root, "home-nav-child", "Child", "function draw() end")
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{home, child}), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("home-nav")
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -188,7 +184,7 @@ func TestRollbackRevealsLooseRoomAndPlayGuardKeepsCurrentRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex(packs), root)
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -202,14 +198,15 @@ func TestRollbackRevealsLooseRoomAndPlayGuardKeepsCurrentRoom(t *testing.T) {
 	if err := rooms.Rollback(root, "live", ""); err != nil {
 		t.Fatal(err)
 	}
-	app.openRoomPickerLocked()
-	row := app.homeRoomRowLocked("live")
-	if row.Invalid || row.Label != "Loose" {
-		t.Fatalf("rollback did not restore loose room: %#v", row)
+	if !app.refreshInstalledRoomsLocked() {
+		t.Fatal(app.status)
 	}
-	app.activateHomeRowLocked(row)
-	if app.room != working || !app.roomPickerOpen || !strings.Contains(app.status, "Stop the running machine") {
-		t.Fatalf("loose selection disturbed live room or picker: %s", app.status)
+	if pack, ok := app.roomsIndex.Find("live"); !ok || !pack.Valid() || pack.Title != "Loose" {
+		t.Fatalf("rollback did not restore loose room: %#v", pack)
+	}
+	app.openInstalledRoomLocked(app.mustFindPack(t, "live"), true, "")
+	if app.room != working || !strings.Contains(app.status, "Stop the running machine") {
+		t.Fatalf("loose room disturbed the live room during play: %s", app.status)
 	}
 }
 
@@ -218,7 +215,7 @@ func TestInstalledNestedRoomKeepsParent(t *testing.T) {
 	parent := installedTestRoom(t, root, "parent", "Parent", "function draw() end")
 	child := installedTestRoom(t, root, "child", "Child", "function draw() end")
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{parent, child}), root)
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -236,7 +233,7 @@ func TestNestedRoomReceivesInitialGameID(t *testing.T) {
 	parent := installedTestRoom(t, root, "parent", "Parent", "function on_input(cmd) if cmd == 'select' then rooms.open('child', {game_id = 'c64-second'}) return true end return false end; function draw() end")
 	child := installedTestRoom(t, root, "child", "Child", "function draw() end")
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{parent, child}), root)
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -278,10 +275,9 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 		return pack
 	}
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), root)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("example.home")
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -296,8 +292,7 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 	}
 	reopen := func(want rooms.Pack, label string) {
 		t.Helper()
-		app.openRoomPickerLocked()
-		app.activateHomeRowLocked(RoomPickerRow{ID: "example.home", Kind: HomeKindRoom})
+		app.openHomeRoomAsRootLocked()
 		if app.room == nil || app.room.Revision() != want.Revision {
 			t.Fatalf("Home did not load installed snapshot: %s", app.status)
 		}
@@ -325,4 +320,13 @@ func TestFirstPartyHomeUpdatesLuaAndAssetsInTheSameLauncher(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopen(first, "first")
+}
+
+func (a *App) mustFindPack(t *testing.T, id string) rooms.Pack {
+	t.Helper()
+	pack, ok := a.roomsIndex.Find(id)
+	if !ok {
+		t.Fatalf("room %q is not installed", id)
+	}
+	return pack
 }

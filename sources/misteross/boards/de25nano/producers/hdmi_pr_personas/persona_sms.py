@@ -24,16 +24,21 @@ SPEC = {
     "core_id": "fes.sms",
     "revision": "persona_sms_b2",
     "entity": "hdmi_pr_realcore_slot_sms",
+    "capture": "de25-native",
 }
 SHELL_FILES = ("persona_sms_wrapper.v",)
 
 
 def source_roots() -> set[str]:
     return {
+        "boards/de25nano/pc386/derive.py",
+        "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
+        "boards/de25nano/shared-rtl/fes_de25_raw_capture.v",
         "cores/fes-common/rtl/coleco_dpram.v",
         "cores/fes-common/rtl/coleco_vdp.sv",
         "cores/fes-common/rtl/coleco_video_dpram.v",
         "cores/fes-common/rtl/fes_computer_gp.v",
+        "cores/fes-common/rtl/fes_hps_ddr_guard.v",
         "cores/fes-common/rtl/fes_z80_ce.sv",
         "cores/fes-common/rtl/t80pa.v",
         "cores/fes-common/rtl/tv80",
@@ -146,10 +151,17 @@ def retarget_sms_machine_100mhz(source: bytes) -> bytes:
 
 
 def retarget_fes_computer_gp_sync_reset(source: bytes) -> bytes:
-    """Add synchronous PR-slot reset to fes_computer_gp so Agilex 5 PR clears retained state."""
+    """Add synchronous PR-slot reset and HPS DDR capability bit to fes_computer_gp for PR capture."""
     replacements = (
         (b"    input  wire         clk,\n",
          b"    input  wire         clk,\n    input  wire         reset,\n", 1),
+        (b"        ((ENABLE_AUDIO != 0) ?\n"
+         b"         `FES_SIMPLE_COMPUTER_INTERFACE_AUDIO_PCM_S16_STEREO_48K_CAPABILITY_MASK :\n"
+         b"         32'h00000000);\n",
+         b"        ((ENABLE_AUDIO != 0) ?\n"
+         b"         `FES_SIMPLE_COMPUTER_INTERFACE_AUDIO_PCM_S16_STEREO_48K_CAPABILITY_MASK :\n"
+         b"         32'h00000000) |\n"
+         b"        `FES_SIMPLE_COMPUTER_INTERFACE_MEMORY_HPS_DDR_CAPABILITY_MASK;\n", 1),
         (b"    always @(posedge clk) begin\n"
          b"        request_meta <= request_toggle;\n"
          b"        request_sync <= request_meta;\n",
@@ -189,10 +201,11 @@ def retarget_fes_computer_gp_sync_reset(source: bytes) -> bytes:
 
 
 def stage_sources(project: Path, output: Path) -> str:
-    """Stage derived SMS RTL (100 MHz machine + M20K VDP/media RAM) into project/fes_sms/."""
+    """Stage derived SMS RTL (100 MHz machine + FVI1 raw capture + M20K media RAM) into project/fes_sms/."""
     del output
     dst = project / "fes_sms"
     dst.mkdir(parents=True, exist_ok=True)
+    board_dir = _common.BOARD
     common_rtl = ROOT / "sources/misteross/cores/fes-common/rtl"
     sms_rtl = ROOT / "sources/misteross/cores/fes-sms/rtl"
 
@@ -205,6 +218,11 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "fes_computer_gp.v").write_bytes(
         retarget_fes_computer_gp_sync_reset((common_rtl / "fes_computer_gp.v").read_bytes())
     )
+    pc386_derive = _common.load(board_dir / "pc386/derive.py", "explore_pc386_derive_sms")
+    guard_derived, _ = pc386_derive.retarget_window_guard(
+        (common_rtl / "fes_hps_ddr_guard.v").read_bytes()
+    )
+    (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
     for rel in (
         ROOT / "sources/misteross/cores/fes-sms/generated/fes_simple_computer.vh",
@@ -216,7 +234,8 @@ def stage_sources(project: Path, output: Path) -> str:
         common_rtl / "coleco_vdp.sv",
         sms_rtl / "sms_vdp.sv",
         sms_rtl / "sms_psg.sv",
-        sms_rtl / "sms_video_720p.v",
+        board_dir / "shared-rtl/fes_de25_raw_capture.v",
+        board_dir / "shared-rtl/fes_de25_hps_window_capture.v",
         SHELL_RTL / "persona_sms_wrapper.v",
     ):
         shutil.copyfile(rel, dst / rel.name)
@@ -224,6 +243,7 @@ def stage_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_sms',
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
+        'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
     for sv in (
         "tv80_alu.v",
@@ -237,8 +257,10 @@ def stage_sources(project: Path, output: Path) -> str:
         "coleco_vdp.sv",
         "sms_vdp.sv",
         "sms_psg.sv",
-        "sms_video_720p.v",
         "fes_computer_gp.v",
+        "fes_de25_raw_capture.v",
+        "fes_hps_ddr_guard.v",
+        "fes_de25_hps_window_capture.v",
         "sms_machine.sv",
         "persona_sms_wrapper.v",
     ):

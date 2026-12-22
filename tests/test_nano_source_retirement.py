@@ -248,7 +248,7 @@ class SourceRetirementTests(unittest.TestCase):
         binary = self.build_model("lifecycle_rpc", joined=True)
         env = dict(os.environ, GOWORK="off", FES_NANO_LIFECYCLE_RPC=str(binary))
         result = subprocess.run(["go", "test", "./nativefabric", "-run", "^TestSecureLifecycle", "-count=1", "-timeout=120s", "-v"],
-                                cwd=ROOT / "platform/embedded/tamago", env=env,
+                                cwd=ROOT / "platform/embedded/fesos", env=env,
                                 capture_output=True, text=True, timeout=150)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         print(result.stdout, end="")

@@ -3,8 +3,6 @@ package rooms
 import (
 	"testing"
 	"time"
-
-	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func hasZX81Artwork(f Frame) bool {
@@ -26,7 +24,10 @@ func TestHardwareRoomArtworkReadyStagesRepaint(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(7000, 0)
+	if r.elapsed >= 5 {
+		t.Fatalf("openWorkshop advanced room.time to %.3fs while waiting for artwork", r.elapsed)
+	}
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	now = now.Add(16 * time.Millisecond)
@@ -73,13 +74,13 @@ func TestHardwareRoomArtworkRepaintRestartsAfterFocusReturns(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(10000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
 	r.Step(now.Add(32 * time.Millisecond))
-	r.Hover("back")
+	r.Hover("firmware")
 	r.Step(now.Add(48 * time.Millisecond)) // discard the unfinished scene
 	r.Hover("socket")                      // return to its focus
 	r.Step(now.Add(64 * time.Millisecond))
@@ -99,17 +100,17 @@ func TestHardwareRoomArtworkAndFocusChangeRedrawTogether(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(11000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
-	r.Hover("back")
+	r.Hover("firmware")
 	redrawn := r.Step(now.Add(32 * time.Millisecond))
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !hasZX81Artwork(redrawn) || !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
+	if !hasZX81Artwork(redrawn) || !workshopFocused(t, redrawn, "Firmware") || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("artwork and focus change did not appear together")
 	}
 }
@@ -121,7 +122,7 @@ func TestHardwareRoomArtworkRepaintKeepsVisibleControls(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(8000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
@@ -142,19 +143,19 @@ func TestHardwareRoomArtworkRepaintDiscardsStaleScene(t *testing.T) {
 	if art == nil || art.Img == nil || !art.Ready {
 		t.Fatal("workbench artwork did not load")
 	}
-	now := time.Unix(9000, 0)
+	now := r.last.Add(16 * time.Millisecond)
 	art.Ready = false
 	r.Step(now)
 	r.Step(now.Add(16 * time.Millisecond))
 	art.Ready = true
 	r.Step(now.Add(32 * time.Millisecond))
-	r.Hover("back")
+	r.Hover("firmware")
 	r.Step(now.Add(48 * time.Millisecond))
 	redrawn := r.Step(now.Add(64 * time.Millisecond))
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !(workshopText(t, redrawn, "Back").Face == gfx.WeightBold) || !frameHas(redrawn, "Import expansion") {
+	if !workshopFocused(t, redrawn, "Firmware") || !frameHas(redrawn, "Import expansion") {
 		t.Fatal("staged stale picture replaced the new focus")
 	}
 }

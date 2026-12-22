@@ -1,5 +1,5 @@
 // Collect little-endian TA parameters and assemble ISP parameter strips.
-module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
+module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) (
     input  logic clk, reset, new_list,
     input  logic valid, last,
     output logic ready, idle,
@@ -37,6 +37,14 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     logic color_second, float_vertex_second;
     logic [3:0] strip_limit, next_strip_limit;
     logic opaque_mode, texture_mode, translucent_mode, finite_position;
+    // The binner uses the clamped tile and two pixel-centre tests.
+    // For non-negative coordinates preserve the tile and represent
+    // offsets 0..7, 8..504 and 505..511 by 0, 504 and 511.
+    // Negative positions behave exactly like zero for these tests.
+    function automatic logic [15:0] tile_bound(input logic [15:0] p);
+        if (!TILE_BOUNDS_ONLY) return p;
+        return p[15] ? 16'b0 : {1'b0,p[14:9],{6{|p[8:3]}},{3{p[8:0]>9'd504}}};
+    endfunction
     logic [15:0] scaled_x, scaled_y;
     logic [8:0] vertex_intensity, offset_intensity;
     logic [31:0] face_color, decoded_argb, intensity_color;
@@ -53,18 +61,15 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     logic sprite_mode, sprite_never, sprite_second;
     logic [1:0] sprite_point;
     logic [31:0] vert_x, vert_y, vert_z, vert_uv;
-    logic [3:0][25:0] sprite_x, sprite_y;
     logic [3:1][31:0] sprite_z;
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
     plane_t sprite_plane;
-    logic signed [32:0] plane_vertex, plane_ab, plane_ac;
+    logic signed [32:0] plane_vertex, plane_a;
     logic signed [53:0] cross_product, previous_cross_product;
     logic signed [54:0] area, weight_b, weight_c;
-    logic signed [87:0] plane_product;
-    logic signed [88:0] plane_partial;
     logic [2:0] product_index;
     logic signed [26:0] cross_lhs, cross_rhs;
-    logic signed [54:0] plane_lhs;
+    logic signed [52:0] plane_lhs;
     logic signed [32:0] plane_rhs;
     logic [89:0] quotient;
     logic [54:0] denominator, remainder;
@@ -290,24 +295,93 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
         assign intensity_color[lane*8+:8] = 8'(product >> 8);
         assign intensity_offset[lane*8+:8] = 8'(offset_product >> 8);
     end
-    // Q4 binner position and the Q14 sprite-plane position use the same
-    // overflow rail. Keep the low guard bit only for the rounded Q14 result.
-    function automatic logic [41:0] ta_xy(input logic [31:0] bits);
-        logic [7:0] exponent;
-        logic [26:0] twice;
-        logic signed [25:0] q14;
-        logic signed [15:0] q4;
-        exponent = bits[30:23];
-        if (exponent < 112) return 42'd0;
-        if (exponent >= 138)
-            return bits[31] ? {26'sh2000000,16'h8000} : {26'sh1ffffff,16'h7fff};
-        twice = {1'b1,bits[22:0],3'b0} >> (8'd138 - exponent);
-        q14 = 26'((twice + 1'b1) >> 1);
-        q4 = $signed({1'b0,twice[25:11]});
-        return bits[31] ? {-q14,-q4} : {q14,q4};
-    endfunction
-    wire [41:0] converted_x = ta_xy(vert_x);
-    wire [41:0] converted_y = ta_xy(vert_y);
+    // Each accepted word carries at most one coordinate. The eight-word
+    // packets place A.xyz, B.xyz, C.xyz, D.xy at offsets 1 through 11.
+    // The second half of a split float vertex contains only colours.
+    logic [31:0] coord_word, shifted;
+    logic [3:0] coord_index, shifted_index, position_index;
+    logic coord_valid, shifted_valid, position_valid;
+    logic below_range, above_range, coord_negative;
+    wire [7:0] coord_exp = coord_word[30:23];
+    wire is_z = coord_index inside {4'd3, 4'd6, 4'd9};
+    wire [4:0] shift_count = (is_z ? 5'd6 : 5'd10) - coord_exp[4:0];
+
+    // Align the leading one to bit 31 for Q8.24 depth. For X/Y, discard
+    // the bottom five bits after shifting to recover the Q15 magnitude.
+    always_ff @(posedge clk) begin
+        coord_valid <= ready && valid && !float_vertex_second;
+        coord_word <= data;
+        coord_index <= {sprite_second,beat};
+        shifted_valid <= coord_valid;
+        shifted_index <= coord_index;
+        shifted <= {1'b1,coord_word[22:0],8'b0} >> shift_count;
+        below_range <= coord_exp < (is_z ? 8'd103 : 8'd112);
+        above_range <= coord_exp >= (is_z ? 8'd135 : 8'd138);
+        coord_negative <= coord_word[31];
+    end
+
+    // Q14 rounds magnitude to nearest with ties away from zero. For
+    // negative values -(m+g) is ~m+!g. Q4 truncates independently.
+    wire [25:0] rounded = (shifted[31:6] ^ {26{coord_negative}}) +
+                          26'(shifted[5] ^ coord_negative);
+    wire signed [25:0] q14 = below_range ? 26'sd0 :
+                              above_range ? (coord_negative ? 26'sh2000000 : 26'sh1ffffff) : rounded;
+    wire [15:0] trunc_q4 = {1'b0,shifted[30:16]};
+    wire [15:0] bound = tile_bound(below_range ? 16'd0 :
+                        above_range ? (coord_negative ? 16'h8000 : 16'h7fff) :
+                        coord_negative ? -trunc_q4 : trunc_q4);
+    wire [31:0] depth_q24 = coord_negative || below_range ? 32'd0 :
+                             above_range ? 32'hffff_ffff : shifted;
+    logic [3:0][15:0] tile_x, tile_y;
+    logic signed [25:0] position, ax, ay;
+    always_ff @(posedge clk) begin
+        position_valid <= shifted_valid;
+        position_index <= shifted_index;
+        position <= q14;
+        if (shifted_valid) case (shifted_index)
+            1: begin tile_x[0] <= bound; ax <= q14; end
+            2: begin tile_y[0] <= bound; ay <= q14; end
+            3: sprite_z[2] <= depth_q24;
+            4: tile_x[1] <= bound;
+            5: tile_y[1] <= bound;
+            6: sprite_z[3] <= depth_q24;
+            7: tile_x[2] <= bound;
+            8: tile_y[2] <= bound;
+            9: sprite_z[1] <= depth_q24;
+            10: tile_x[3] <= bound;
+            11: tile_y[3] <= bound;
+            default: ;
+        endcase
+    end
+
+    // A is available before B, C and D. The last difference retires
+    // before INTERPRET, even for consecutive input words without gaps.
+    wire y_axis = position_index inside {4'd5, 4'd8, 4'd11};
+    wire signed [25:0] origin = y_axis ? ay : ax;
+    wire signed [26:0] delta = 27'(position) - 27'(origin);
+    always_ff @(posedge clk) begin
+        if (position_valid) case (position_index)
+            4: abx <= delta;
+            5: aby <= delta;
+            7: acx <= delta;
+            8: acy <= delta;
+            10: adx <= delta;
+            11: ady <= delta;
+            default: ;
+        endcase
+    end
+
+    logic [1:0] tile_point;
+    always_comb begin
+        if (state == CONVERT) tile_point = 0;
+        else if (modifier_mode) tile_point = sprite_point;
+        else case (sprite_point)
+            0: tile_point = 3;
+            1: tile_point = 2;
+            2: tile_point = 0;
+            3: tile_point = 1;
+        endcase
+    end
 
     // TA supplies A.xyz, B.xyz, C.xyz, and D.xy in two 32-byte transfers.
     // Strip order D,C,A,B gives coverage of both halves on the A-C diagonal.
@@ -329,7 +403,44 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
         end
     end
     wire signed [54:0] cross_difference = 55'(previous_cross_product) - 55'(cross_product);
-    wire signed [89:0] plane_numerator = 90'(plane_partial) + 90'(plane_product);
+    // Each determinant is twice a triangle area in a square of side
+    // 2^26-1. Its magnitude is strictly below 2^52. Use signed 53x33
+    // split at bit 26, with zero-extended low limbs. Sum three terms
+    // in the DSPs before propagating carries between limbs.
+    wire signed [26:0] xl = {1'b0,plane_lhs[25:0]}, xh = plane_lhs[52:26];
+    wire signed [26:0] yl = {1'b0,plane_rhs[25:0]};
+    wire signed [6:0] yh = plane_rhs[32:26];
+    wire first_mac = state==SPRITE_PLANE && product_index==1;
+    wire mac_step = (state==SPRITE_PLANE && product_index!=0) ||
+                    (state==SPRITE_WEIGHT_PLANE && product_index==0);
+    (* multstyle="dsp" *) logic signed [54:0] ll, hl;
+    (* multstyle="dsp" *) logic signed [34:0] lh, hh;
+    logic signed [55:0] middle;
+    logic signed [87:0] joined;
+    always_ff @(posedge clk) begin
+        if (mac_step) begin
+            ll <= xl*yl + (first_mac ? 55'sd0 : ll);
+            hl <= xh*yl + (first_mac ? 55'sd0 : hl);
+            lh <= xl*yh + (first_mac ? 35'sd0 : lh);
+            hh <= xh*yh + (first_mac ? 35'sd0 : hh);
+        end
+        middle <= 56'(hl) + 56'(lh) + 56'($signed(ll[54:26]));
+        joined <= {36'(hh)+36'($signed(middle[55:26])),middle[25:0],ll[25:0]};
+    end
+    wire signed [89:0] plane_numerator = 90'(joined);
+`ifdef VERILATOR
+    logic signed [89:0] model;
+    always_ff @(posedge clk) if (!reset) begin
+        if (state==SPRITE_PLANE && product_index==0) begin
+            assert(area[54:52]=={3{area[52]}} && weight_b[54:52]=={3{weight_b[52]}} &&
+                   weight_c[54:52]=={3{weight_c[52]}});
+            model <= area*plane_vertex;
+        end
+        if (state==SPRITE_PLANE && product_index!=0)
+            model <= model + (product_index==1 ? 90'(weight_b) : 90'(weight_c)) * 33'(plane_vertex-plane_a);
+        if (state==SPRITE_DIV_LOAD) assert(model==plane_numerator);
+    end
+`endif
     wire [55:0] divide_shifted = {remainder, quotient[89]};
     wire [56:0] divide_trial = {1'b0,divide_shifted} - {2'b0,denominator};
     wire divide_bit = !divide_trial[56];
@@ -386,20 +497,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     // planes as A/B/C. Reuse the cross products and divider for each plane.
     always_ff @(posedge clk) begin
         case (state)
-            SPRITE_CONVERT: begin
-                sprite_x[sprite_point] <= converted_x[41:16];
-                sprite_y[sprite_point] <= converted_y[41:16];
-                if (sprite_point != 0) sprite_z[sprite_point] <= depth_fixed(vert_z);
-            end
-            SPRITE_DIFF: begin
-                abx <= $signed({sprite_x[3][25],sprite_x[3]}) - $signed({sprite_x[2][25],sprite_x[2]});
-                aby <= $signed({sprite_y[3][25],sprite_y[3]}) - $signed({sprite_y[2][25],sprite_y[2]});
-                acx <= $signed({sprite_x[1][25],sprite_x[1]}) - $signed({sprite_x[2][25],sprite_x[2]});
-                acy <= $signed({sprite_y[1][25],sprite_y[1]}) - $signed({sprite_y[2][25],sprite_y[2]});
-                adx <= $signed({sprite_x[0][25],sprite_x[0]}) - $signed({sprite_x[2][25],sprite_x[2]});
-                ady <= $signed({sprite_y[0][25],sprite_y[0]}) - $signed({sprite_y[2][25],sprite_y[2]});
-                product_index <= 0;
-            end
+            SPRITE_DIFF: product_index <= 0;
             SPRITE_PRODUCTS: begin
                 // Each determinant uses the two preceding products.
                 cross_product <= cross_lhs * cross_rhs;
@@ -413,29 +511,17 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                 product_index <= 0;
             end
             SPRITE_PLANE: begin
-                case (product_index)
-                    // Preload the first multiply. Keep A in the RHS register
-                    // until both differences have been formed.
-                    0: begin
-                        plane_lhs <= area;
-                        plane_rhs <= plane_vertex;
-                    end
-                    1: plane_ab <= plane_vertex - plane_rhs;
-                    default: plane_ac <= plane_vertex - plane_rhs;
-                endcase
+                // Register one pair per vertex. A remains available
+                // for both full-width differences.
+                if (product_index==0) plane_a <= plane_vertex;
+                plane_lhs <= product_index==0 ? area[52:0] :
+                             product_index==1 ? weight_b[52:0] : weight_c[52:0];
+                plane_rhs <= product_index==0 ? plane_vertex : plane_vertex-plane_a;
                 product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
             end
             SPRITE_WEIGHT_PLANE: begin
-                // Accumulate the previous product while issuing the next.
-                // DIV_LOAD sees the first two terms in partial and the last in product.
-                plane_product <= plane_lhs * plane_rhs;
-                // Select the next operands in parallel with this multiply.
-                case (product_index)
-                    0: {plane_lhs, plane_rhs} <= {weight_b, plane_ab};
-                    1: {plane_lhs, plane_rhs} <= {weight_c, plane_ac};
-                    default: ;
-                endcase
-                plane_partial <= product_index == 0 ? '0 : 89'(plane_numerator);
+                // Final MAC, middle carry, then high carry. DIV_LOAD
+                // still sees the complete numerator on its original edge.
                 product_index <= product_index + 1'b1;
             end
             SPRITE_DIV_LOAD: begin
@@ -506,8 +592,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
                 if (sprite_header) decoded_argb <= words[4];
                 float_color_mode <= words[0][5:4] == 1;
             end else begin
-                scaled_x <= converted_x[15:0];
-                scaled_y <= converted_y[15:0];
+                scaled_x <= tile_x[tile_point];
+                scaled_y <= tile_y[tile_point];
                 finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
                                    vert_z[30:23] != 8'hff;
                 if (state == CONVERT && !split_float_vertex) begin

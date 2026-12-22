@@ -4,13 +4,11 @@
 `include "spectrum_model.vh"
 // Real ZX Spectrum 48K core wrapper inside the Stage B2 DE25 PR slot
 // (`de25-hdmi-pr-shell-v1`). Uses uploaded 16 KiB firmware (fes.fabric.firmware-upload),
-// an M20K 128 KiB tape/snapshot store, and direct 720p60 spectrum_video via
-// fes_hdmi_pr_video_mux with zero HPS DDR window or board SDRAM dependence.
+// an M20K 128 KiB tape/snapshot store, and raw-frame FVI1 (INDEX8) HPS DDR capture
+// (320x240) for Cortex-A76 CPU-HDMI scaling, CRT filters, and overlay compositing.
 module hdmi_pr_realcore_slot_spectrum (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -18,18 +16,16 @@ module hdmi_pr_realcore_slot_spectrum (
     input  wire [31:0]  gpo,
     output reg  [31:0]  gpi,
     input  wire         win_grant_valid,
-    output reg  [27:0]  win_address,
-    output reg  [7:0]   win_burstcount,
-    output reg          win_read,
-    output reg          win_write,
-    output reg  [127:0] win_writedata,
-    output reg  [15:0]  win_byteenable,
+    output wire [27:0]  win_address,
+    output wire [7:0]   win_burstcount,
+    output wire         win_read,
+    output wire         win_write,
+    output wire [127:0] win_writedata,
+    output wire [15:0]  win_byteenable,
     input  wire         win_waitrequest,
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
     output reg  [15:0]  audio_sample
 );
     localparam [31:0]  PERSONA_ID = 32'hc0030006;
@@ -37,15 +33,14 @@ module hdmi_pr_realcore_slot_spectrum (
     localparam [31:0]  FIRMWARE_BYTES = 32'd16384;
     localparam [31:0]  TAPE_MAX_BYTES = 32'd131072;
 
-    (* preserve, dont_merge *) reg         req_q, reset_q, grant_q;
-    (* preserve, dont_merge *) reg [7:0]   addr_q;
-    (* preserve, dont_merge *) reg [31:0]  gpo_q;
-    (* preserve, dont_merge *) reg         win_wait_q, win_rvalid_q, win_wresp_q;
-    (* preserve, dont_merge *) reg [127:0] win_rdata_q;
-    reg         pipe1_valid;
-    reg [7:0]   pipe1_addr;
-    reg [31:0]  counter;
-    reg         display_rsp_valid;
+    (* preserve, dont_merge *) reg        req_q, reset_q, grant_q;
+    (* preserve, dont_merge *) reg [7:0]  addr_q;
+    (* preserve, dont_merge *) reg [31:0] gpo_q;
+    reg        pipe1_valid;
+    reg [7:0]  pipe1_addr;
+    reg [31:0] counter;
+    reg        display_rsp_valid;
+    reg [63:0] machine_clocks;
 
     wire [31:0] firmware_gpi, mailbox_gpo, mailbox_gpi;
     wire        exec_reset, firmware_ready_unused;
@@ -84,8 +79,8 @@ module hdmi_pr_realcore_slot_spectrum (
         .ENABLE_PORTS(1),
         .ENABLE_AUDIO(1),
         .ENABLE_SPECTRUM_TAPE(1),
-        .ENABLE_SESSION_DISPLAY(0),
-        .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_HPS_DDR_WINDOW(1),
         .ENABLE_SPECTRUM_DISK(0),
         .ENABLE_MEDIA_BACKPRESSURE(0),
         .MEDIA_AW(17),
@@ -250,97 +245,175 @@ module hdmi_pr_realcore_slot_spectrum (
         .sample(core_audio)
     );
 
-    wire [7:0] v_r, v_g, v_b;
-    wire       v_de, v_hs, v_vs;
-    spectrum_video video (
-        .clk_sys(clk),
-        .pixel_we(pixel_we),
-        .pixel_row(pixel_row),
-        .pixel_chunk(pixel_chunk),
-        .pixel_data(pixel_data),
-        .frame_done(frame_done),
-        .pixel_clk(pixel_clk),
-        .red(v_r),
-        .green(v_g),
-        .blue(v_b),
-        .de(v_de),
-        .hsync(v_hs),
-        .vsync(v_vs)
+    function automatic [63:0] expand_chunk(input [15:0] chunk);
+        integer p;
+        reg [7:0] bits;
+        reg [3:0] ink, paper;
+        begin
+            bits = chunk[15:8];
+            ink = chunk[7:4];
+            paper = chunk[3:0];
+            expand_chunk = 64'd0;
+            for (p = 0; p < 8; p = p + 1)
+                expand_chunk[p*8 +: 8] = {4'd0, bits[7 - p] ? ink : paper};
+        end
+    endfunction
+
+    function automatic [31:0] spectrum_palette_entry(input [3:0] c);
+        reg [7:0] level;
+        begin
+            level = c[3] ? 8'hFF : 8'hCD;
+            spectrum_palette_entry = {8'h00, c[1] ? level : 8'h00, c[2] ? level : 8'h00, c[0] ? level : 8'h00};
+        end
+    endfunction
+
+    reg [63:0]  cap_lo_qword;
+    reg         cap_line_we;
+    reg [9:0]   cap_line_y;
+    reg [5:0]   cap_line_beat;
+    reg [127:0] cap_line_data;
+    reg         cap_frame_done;
+
+    always @(posedge clk) begin
+        if (reset_q) begin
+            cap_lo_qword   <= 64'd0;
+            cap_line_we    <= 1'b0;
+            cap_line_y     <= 10'd0;
+            cap_line_beat  <= 6'd0;
+            cap_line_data  <= 128'd0;
+            cap_frame_done <= 1'b0;
+        end else begin
+            cap_line_we    <= 1'b0;
+            cap_frame_done <= frame_done;
+            if (pixel_we) begin
+                if (!pixel_chunk[0]) begin
+                    cap_lo_qword <= expand_chunk(pixel_data);
+                end else begin
+                    cap_line_we   <= 1'b1;
+                    cap_line_y    <= {2'd0, pixel_row};
+                    cap_line_beat <= {1'b0, pixel_chunk[5:1]};
+                    cap_line_data <= {expand_chunk(pixel_data), cap_lo_qword};
+                end
+            end
+        end
+    end
+
+    wire [5:0] pal_beat;
+    wire [127:0] pal_data = {
+        spectrum_palette_entry({pal_beat[1:0], 2'd3}),
+        spectrum_palette_entry({pal_beat[1:0], 2'd2}),
+        spectrum_palette_entry({pal_beat[1:0], 2'd1}),
+        spectrum_palette_entry({pal_beat[1:0], 2'd0})
+    };
+
+    wire         p0_reset, p0_drained;
+    wire [27:0]  p0_address;
+    wire [7:0]   p0_burstcount;
+    wire         p0_write, p0_waitrequest;
+    wire [127:0] p0_writedata;
+    wire [15:0]  p0_byteenable;
+
+    fes_de25_raw_capture #(
+        .FRAME_WIDTH(320),
+        .FRAME_HEIGHT(240),
+        .CAPTURE_BASE(28'h000A0000),
+        .SLOT_WORDS(28'h00020000),
+        .STRIDE_WORDS(16'd50),
+        .PALETTE_WORDS(7'd4),
+        .LINE_BEAT_BITS(5)
+    ) raw_capture (
+        .clk(clk),
+        .reset(p0_reset),
+        .line_we(cap_line_we),
+        .line_y(cap_line_y),
+        .line_beat(cap_line_beat),
+        .line_data(cap_line_data),
+        .frame_done(cap_frame_done),
+        .pal_beat(pal_beat),
+        .pal_data(pal_data),
+        .beacon_valid(1'b0),
+        .beacon_word(32'd0),
+        .clocks(machine_clocks),
+        .avm_address(p0_address),
+        .avm_burstcount(p0_burstcount),
+        .avm_write(p0_write),
+        .avm_writedata(p0_writedata),
+        .avm_byteenable(p0_byteenable),
+        .avm_waitrequest(p0_waitrequest)
     );
 
-    wire unused_spectrum = ^{firmware_ready_unused, display_opcode, display_index, display_argument,
-                             unit0_size[31:25], edge_bus_unused, pad1[7:6]};
-    wire [31:0] win_rdata_fold = win_rdata_q[31:0] ^ win_rdata_q[63:32] ^
-                                 win_rdata_q[95:64] ^ win_rdata_q[127:96];
+    wire [31:0] cap_win_address;
+    wire [2:0]  fault_port;
+    wire        fault_no_grant, fault_outside, window_idle;
+    fes_de25_hps_window_capture window (
+        .reset_n(!reset_q),
+        .hold(machine_reset),
+        .grant_valid(grant_q),
+        .grant_base(32'd0),
+        .fault_clear(reset_q),
+        .fault_port(fault_port),
+        .fault_no_grant(fault_no_grant),
+        .fault_outside(fault_outside),
+        .p0_clk(clk),
+        .p0_reset(p0_reset),
+        .p0_drained(p0_drained),
+        .p0_address(p0_address),
+        .p0_burstcount(p0_burstcount),
+        .p0_waitrequest(p0_waitrequest),
+        .p0_write(p0_write),
+        .p0_writedata(p0_writedata),
+        .p0_byteenable(p0_byteenable),
+        .win_address(cap_win_address),
+        .win_burstcount(win_burstcount),
+        .win_read(win_read),
+        .win_write(win_write),
+        .win_writedata(win_writedata),
+        .win_byteenable(win_byteenable),
+        .win_waitrequest(win_waitrequest),
+        .win_writeresponsevalid(win_writeresponsevalid),
+        .window_idle(window_idle)
+    );
+    assign win_address = cap_win_address[27:0];
+
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_spectrum = ^{cap_win_address[31:28], win_readdata, win_readdatavalid,
+                             firmware_ready_unused, display_opcode, display_index, display_argument,
+                             unit0_size[31:25], edge_bus_unused, pad1[7:6], p0_drained};
+    /* verilator lint_on UNUSEDSIGNAL */
 
     always @(posedge clk) begin
         req_q             <= pr_req;
         reset_q           <= reset;
-        grant_q           <= win_grant_valid;
+        grant_q           <= reset ? 1'b0 : win_grant_valid;
         addr_q            <= pr_address;
         gpo_q             <= reset ? 32'd0 : gpo;
-        win_wait_q        <= win_waitrequest;
-        win_rvalid_q      <= win_readdatavalid;
-        win_wresp_q       <= win_writeresponsevalid;
-        win_rdata_q       <= win_readdata;
         display_rsp_valid <= !reset_q && display_request;
 
         if (reset_q) begin
             counter        <= 32'd0;
+            machine_clocks <= 64'd0;
             pipe1_valid    <= 1'b0;
             pipe1_addr     <= 8'd0;
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
             audio_sample   <= 16'd0;
-            win_address    <= 28'd0;
-            win_burstcount <= 8'd0;
-            win_read       <= 1'b0;
-            win_write      <= 1'b0;
-            win_writedata  <= 128'd0;
-            win_byteenable <= 16'd0;
         end else begin
-            pipe1_valid  <= req_q;
-            pipe1_addr   <= addr_q;
-            pr_rsp_valid <= pipe1_valid;
+            machine_clocks <= machine_clocks + 64'd1;
+            pipe1_valid    <= req_q;
+            pipe1_addr     <= addr_q;
+            pr_rsp_valid   <= pipe1_valid;
             if (req_q) counter <= counter + 32'd1;
             if (pipe1_valid) begin
-                if (pipe1_addr == 8'd0) begin
-                    pr_rsp_data <= PERSONA_ID;
-                end else if (pipe1_addr == 8'd1) begin
-                    pr_rsp_data <= {16'd0, cpu_pc};
-                end else if (pipe1_addr == 8'hfe) begin
-                    pr_rsp_data <= win_rdata_fold ^ {28'd0, grant_q, win_wait_q, win_rvalid_q, win_wresp_q};
-                end else begin
-                    pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_spectrum ? 32'd0 : 32'd0);
-                end
+                case (pipe1_addr)
+                    8'd0:    pr_rsp_data <= PERSONA_ID;
+                    8'd1:    pr_rsp_data <= {16'd0, cpu_pc};
+                    8'd2:    pr_rsp_data <= {26'd0, window_idle, fault_no_grant, fault_outside, fault_port};
+                    default: pr_rsp_data <= PERSONA_ID ^ counter ^ (unused_spectrum ? 32'd0 : 32'd0);
+                endcase
             end
             gpi          <= firmware_gpi;
             audio_sample <= core_audio;
-
-            if (req_q && addr_q == 8'hff) begin
-                win_address    <= gpo_q[27:0] ^ counter[27:0];
-                win_burstcount <= addr_q;
-                win_read       <= grant_q && gpo_q[0];
-                win_write      <= grant_q && gpo_q[1];
-                win_writedata  <= {win_rdata_q[95:0], gpo_q};
-                win_byteenable <= gpo_q[15:0] ^ counter[15:0];
-            end else begin
-                win_read  <= 1'b0;
-                win_write <= 1'b0;
-            end
-        end
-    end
-
-    (* preserve, dont_merge *) reg pix_reset_n_q;
-    always @(posedge pixel_clk) begin
-        pix_reset_n_q <= pixel_reset_n;
-        if (!pix_reset_n_q) begin
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            machine_video <= {1'b1, v_vs, v_hs, v_de, v_r, v_g, v_b};
-            video_active  <= 1'b1;
         end
     end
 endmodule

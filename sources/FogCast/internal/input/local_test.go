@@ -64,7 +64,7 @@ func newPortsFixture(t *testing.T, keypad bool) (*controllerPortsSink, *[]portWr
 	t.Helper()
 	var mu sync.Mutex
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypadMask uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypadMask uint16) error {
 		mu.Lock()
 		writes = append(writes, portWrite{id, generation, port, buttons, keypadMask})
 		mu.Unlock()
@@ -753,7 +753,7 @@ func TestLocalFeedLoopbackSocketMapsStartWithoutALease(t *testing.T) {
 	var writes []portWrite
 	var mu sync.Mutex
 	ready := make(chan struct{}, 1)
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		mu.Lock()
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		mu.Unlock()
@@ -815,7 +815,7 @@ func TestLocalFeedLoopbackSocketMapsStartWithoutALease(t *testing.T) {
 func TestLocalFeedDropsFramesWhenNoCoreIsBound(t *testing.T) {
 	path := localSocketPath(t, "local-input.sock")
 	writes := 0
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(context.Context, string, uint64, uint8, uint8, uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(context.Context, string, uint64, uint8, uint16, uint16) error {
 		writes++
 		return nil
 	}}
@@ -853,7 +853,7 @@ func TestLocalFeedDropsFramesWhenNoCoreIsBound(t *testing.T) {
 
 func TestHostDetachKeepsLocalHoldAndReplacementClearsIt(t *testing.T) {
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
@@ -893,16 +893,16 @@ func TestHostDetachKeepsLocalHoldAndReplacementClearsIt(t *testing.T) {
 	}
 }
 
-func (s *controllerPortsSink) mergedButtons(port uint8) (uint8, uint16) {
+func (s *controllerPortsSink) mergedButtons(port uint8) (buttons, keypad uint16) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	keypad := s.binding != nil && s.binding.Keypad
-	return controllerSnapshot(s.mergedSnapshotLocked(port), keypad)
+	keypadPorts := s.binding != nil && s.binding.Keypad
+	return controllerSnapshot(s.mergedSnapshotLocked(port), keypadPorts)
 }
 
 func TestLocalFrameDuringCoreReplacementDoesNotRebindRetiredGeneration(t *testing.T) {
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
@@ -1029,7 +1029,7 @@ func fixtureCoreArchive(t *testing.T) []byte {
 func TestLocalFrameDuringPackageLaunchDoesNotRebindRetiredGeneration(t *testing.T) {
 	var mu sync.Mutex
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		mu.Lock()
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		mu.Unlock()
@@ -1172,7 +1172,7 @@ func hungStatusRuntime(t *testing.T) *misterruntime.Runtime {
 
 func TestStalledLocalStatusCannotWedgeLifecycle(t *testing.T) {
 	runtime := hungStatusRuntime(t)
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(context.Context, string, uint64, uint8, uint8, uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(context.Context, string, uint64, uint8, uint16, uint16) error {
 		return nil
 	}}
 	controller := newTargetControllerWithSink("127.0.0.1:0", sink)
@@ -1353,7 +1353,7 @@ func TestStalledLocalKeyboardCannotWedgeLifecycle(t *testing.T) {
 func TestStalledLocalControllerWriteCannotWedgeLifecycle(t *testing.T) {
 	started := make(chan time.Duration, 1)
 	var writes atomic.Int32
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(ctx context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(ctx context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		if writes.Add(1) != 1 {
 			return nil
 		}
@@ -1433,7 +1433,7 @@ func TestStalledLocalControllerWriteCannotWedgeLifecycle(t *testing.T) {
 
 func TestLeaseReleaseClearsLocalSource(t *testing.T) {
 	var writes []portWrite
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port, buttons uint8, keypad uint16) error {
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, id string, generation uint64, port uint8, buttons, keypad uint16) error {
 		writes = append(writes, portWrite{id, generation, port, buttons, keypad})
 		return nil
 	}}
@@ -1490,8 +1490,8 @@ func TestRemoteSetControllerDoesNotStarveLocalSocket(t *testing.T) {
 	var remotePosts atomic.Int32
 	var localPosts atomic.Int32
 	var recordMu sync.Mutex
-	var last [controllerPortCount]uint8
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(ctx context.Context, _ string, _ uint64, port, buttons uint8, _ uint16) error {
+	var last [controllerPortCount]uint16
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(ctx context.Context, _ string, _ uint64, port uint8, buttons, _ uint16) error {
 		if _, ok := ctx.Deadline(); !ok {
 			n := remotePosts.Add(1)
 			if n <= storm {
@@ -1624,8 +1624,8 @@ func TestStalePortRepublishesWhileOtherPortInFlight(t *testing.T) {
 
 	var port0Posts atomic.Int32
 	var recordMu sync.Mutex
-	var last0 uint8
-	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, _ string, _ uint64, port, buttons uint8, _ uint16) error {
+	var last0 uint16
+	sink := &controllerPortsSink{fallback: &recordingSink{}, poster: func(_ context.Context, _ string, _ uint64, port uint8, buttons, _ uint16) error {
 		if port == 1 {
 			select {
 			case enteredPort1 <- struct{}{}:

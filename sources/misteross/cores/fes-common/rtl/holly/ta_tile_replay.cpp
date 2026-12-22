@@ -106,6 +106,7 @@ bool too_small(const Vertex& a, const Vertex& b, const Vertex& c, double area_li
 } // namespace
 
 int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
     if (argc != 1 && argc != 3 && argc != 4) {
         std::cerr << "Usage: ta_tile_replay [tile-origin-x tile-origin-y [cull-size]] < packets.hex\n";
         return 1;

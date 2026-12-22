@@ -123,7 +123,7 @@ func TestHardwareRoomEmptyExpansionShelfFollowsSocket(t *testing.T) {
 			if err := r.Load(); err != nil {
 				t.Fatal(err)
 			}
-			f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Expansion shelf") && !r.hardwareReading })
+			f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "EXPANSION SHELF") && !r.hardwareReading })
 			if supported {
 				if !frameHas(f, "RAM, Zon X and QS expansions supported.") || !frameHas(f, "Import a card archive") || !frameHas(f, "Import expansion") || !frameHas(f, "1 rear connector") {
 					t.Fatalf("supported socket lost import guidance:\n%s", frameText(f))
@@ -147,11 +147,11 @@ func TestHardwareRoomEmptyExpansionShelfFollowsSocket(t *testing.T) {
 				if got := hardwareFocus(t, r); got != "refresh" {
 					t.Fatalf("unsupported initial focus = %q, want refresh", got)
 				}
-				if !r.Input("down") || hardwareFocus(t, r) != "library" || !r.Input("select") {
-					t.Fatal("unsupported room could not navigate to Library using direction and select")
+				if !r.Input("down") {
+					t.Fatal("unsupported room did not take a direction")
 				}
-				if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary {
-					t.Fatalf("unsupported room did not open library: %+v", acts)
+				if got := hardwareFocus(t, r); got != "resume" {
+					t.Fatalf("down from refresh = %q", got)
 				}
 			}
 		})
@@ -171,11 +171,11 @@ func TestHardwareRoomFocusFallsBackWhenSocketDisappears(t *testing.T) {
 	if got := hardwareFocus(t, r); got != "refresh" {
 		t.Fatalf("focus after socket disappeared = %q, want refresh", got)
 	}
-	if !r.Input("down") || hardwareFocus(t, r) != "library" || !r.Input("select") {
-		t.Fatal("room could not navigate after socket disappeared")
+	if !r.Input("down") {
+		t.Fatal("room did not take a direction after socket disappeared")
 	}
-	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary {
-		t.Fatalf("post-refresh navigation did not open library: %+v", acts)
+	if got := hardwareFocus(t, r); got != "resume" {
+		t.Fatalf("down from refresh after socket disappeared = %q", got)
 	}
 }
 
@@ -334,20 +334,14 @@ func TestSinclairWorkshopUsesSelectedModel(t *testing.T) {
 				t.Fatal(err)
 			}
 			frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Set up "+tc.mark) })
-			if !frameHas(frame, tc.label+" setup") || !frameHas(frame, strings.ToUpper(tc.label)) ||
-				(tc.core != "fes.zx81" && frameHas(frame, "Sinclair ZX81 setup")) {
+			if !frameHas(frame, strings.ToUpper(tc.label+" setup")) || !frameHas(frame, "My "+tc.label) ||
+				(tc.core != "fes.zx81" && frameHas(frame, "SINCLAIR ZX81 SETUP")) {
 				t.Fatalf("wrong model branding:\n%s", frameText(frame))
 			}
 			r.Activate("setup_library")
 			acts := r.TakeActions()
 			if len(acts) != 1 || acts[0].Kind != ActionHardwareSetup || acts[0].CoreID != tc.core {
 				t.Fatalf("wrong model setup action: %+v", acts)
-			}
-			r.Activate("library")
-			acts = r.TakeActions()
-			if len(acts) != 1 || acts[0].Kind != ActionOpenLibrary || acts[0].Platform != "fpga" ||
-				len(acts[0].CoreIDs) != 1 || acts[0].CoreIDs[0] != tc.core {
-				t.Fatalf("wrong model library filters: %+v", acts)
 			}
 		})
 	}
@@ -471,15 +465,13 @@ func TestHardwareRoomRestoresFocusAndUsesOrdinaryLaunch(t *testing.T) {
 		t.Fatalf("focus/launch lost on return: %+v", acts)
 	}
 	// A direction route reaches another control; pointer isn't required.
-	// Along the machine row to Set up ZX81, up into the setup tools to
-	// Import expansion, then right to Library.
-	for _, dir := range []string{"right", "right", "right", "right", "up", "right"} {
+	// Up onto the shelf's first card, right to More cards, then right to
+	// Refresh on the shelf heading.
+	for _, dir := range []string{"up", "right", "right"} {
 		r.Input(dir)
 	}
-	r.Input("select")
-	if acts = r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionOpenLibrary || acts[0].Platform != "fpga" ||
-		len(acts[0].CoreIDs) != 1 || acts[0].CoreIDs[0] != "fes.zx81" {
-		t.Fatalf("direction navigation failed: %+v", acts)
+	if got := hardwareFocus(t, r); got != "refresh" {
+		t.Fatalf("direction navigation reached %q", got)
 	}
 }
 
@@ -777,7 +769,10 @@ func TestHardwareRoomEveryControlReachableByDirection(t *testing.T) {
 	f := r.Step(time.Unix(50, 0))
 	var ids []string
 	for _, hit := range f.Hits {
-		ids = append(ids, hit.ID)
+		// The footer's B Back is a pointer target, not a focus stop.
+		if hit.ID != "back" {
+			ids = append(ids, hit.ID)
+		}
 	}
 	edges := map[string][]string{}
 	for _, id := range ids {
@@ -804,12 +799,16 @@ func TestHardwareRoomEveryControlReachableByDirection(t *testing.T) {
 			t.Fatalf("%s is not reachable by Direction from Start: %v", id, edges)
 		}
 	}
-	// The tools are a grid: Import sits under More cards, Library under Refresh.
+	// The shelf tools sit in a row on the shelf heading, above the machine
+	// buttons: More cards, Refresh, Import expansion, then Return to play.
 	step := func(from, dir string) string { r.Hover(from); r.Input(dir); return hardwareFocus(t, r) }
-	if got := step("shelf_page", "down"); got != "import_card" {
-		t.Fatalf("Down from More cards = %s", got)
+	if got := step("shelf_page", "right"); got != "refresh" {
+		t.Fatalf("Right from More cards = %s", got)
 	}
-	if got := step("refresh", "down"); got != "library" {
+	if got := step("refresh", "right"); got != "import_card" {
+		t.Fatalf("Right from Refresh = %s", got)
+	}
+	if got := step("refresh", "down"); got != "resume" {
 		t.Fatalf("Down from Refresh = %s", got)
 	}
 }
@@ -1017,17 +1016,17 @@ func openWorkshop(t *testing.T, w, h int, active bool) *Instance {
 	}
 	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Fits this machine") })
 	deadline := time.Now().Add(testwait.Timeout)
-	now := time.Unix(2000, 0)
 	for len(r.Images()) == 0 && time.Now().Before(deadline) {
-		now = now.Add(16 * time.Millisecond)
-		r.Step(now)
+		// Keep simulated room.time still while waiting for background decode so
+		// CPU contention cannot trip the room's 15 s periodic refresh.
+		r.Step(r.last)
 		if r.Err() != nil {
 			t.Fatal(r.Err())
 		}
 		time.Sleep(time.Millisecond)
 	}
-	r.Step(now.Add(16 * time.Millisecond))
-	r.Step(now.Add(32 * time.Millisecond))
+	r.Step(r.last.Add(16 * time.Millisecond))
+	r.Step(r.last.Add(16 * time.Millisecond))
 	return r
 }
 
@@ -1071,7 +1070,7 @@ func TestHardwareRoomColdOpenIsStaged(t *testing.T) {
 	if r.Err() != nil {
 		t.Fatal(r.Err())
 	}
-	if len(first.Ops) > 8 || frameHas(first, "Import expansion") || frameHas(first, "Setup preview") || !frameHas(first, "Sinclair ZX81 setup") {
+	if len(first.Ops) > 8 || frameHas(first, "Import expansion") || frameHas(first, "Setup preview") || !frameHas(first, "SINCLAIR ZX81 SETUP") {
 		t.Fatalf("cold first draw built the workshop: ops=%d", len(first.Ops))
 	}
 	var sawUpper bool
@@ -1145,12 +1144,12 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 	if !frameHas(stale, "Setup preview") {
 		t.Fatal("upper half did not appear")
 	}
-	if workshopText(t, stale, "Back").Face == gfx.WeightBold {
-		t.Fatal("Back started focused")
+	if !workshopFocused(t, stale, "Rear expansion") {
+		t.Fatal("Rear expansion did not start focused")
 	}
 	r.Resize(nw, nh)
-	r.Hover("back")
-	wantX, wantY := workshopPoint(nw, nh, 40, 154)
+	r.Hover("fit")
+	wantX, wantY := workshopPoint(nw, nh, 14, 60)
 	var rebuilt bool
 	var full Frame
 	for steps := 0; steps < 8; steps++ {
@@ -1161,7 +1160,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 		}
 		if frameHas(f, "Setup preview") && !frameHas(f, "Import expansion") {
 			preview := workshopText(t, f, "Setup preview")
-			if nearPoint(preview.X, preview.Y, wantX, wantY) && (workshopText(t, f, "Back").Face == gfx.WeightBold) {
+			if nearPoint(preview.X, preview.Y, wantX, wantY) && workshopFocused(t, f, "Fit & save setup") && !workshopFocused(t, f, "Rear expansion") {
 				rebuilt = true
 			}
 			continue
@@ -1181,7 +1180,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 	if !nearPoint(preview.X, preview.Y, wantX, wantY) {
 		t.Fatalf("full picture kept the old layout: got (%.2f,%.2f) want (%.2f,%.2f)", preview.X, preview.Y, wantX, wantY)
 	}
-	if !(workshopText(t, full, "Back").Face == gfx.WeightBold) || (workshopText(t, full, "Rear expansion").Face == gfx.WeightBold) {
+	if !workshopFocused(t, full, "Fit & save setup") || workshopFocused(t, full, "Rear expansion") {
 		t.Fatal("focus stayed on the upper half's old control")
 	}
 	now = now.Add(16 * time.Millisecond)
@@ -1190,7 +1189,7 @@ func TestHardwareRoomStagingRebuildsTheUpperHalf(t *testing.T) {
 		t.Fatal(r.Err())
 	}
 	againPreview := workshopText(t, again, "Setup preview")
-	if againPreview.X != preview.X || againPreview.Y != preview.Y || !(workshopText(t, again, "Back").Face == gfx.WeightBold) || !frameHas(again, "Import expansion") {
+	if againPreview.X != preview.X || againPreview.Y != preview.Y || !workshopFocused(t, again, "Fit & save setup") || !frameHas(again, "Import expansion") {
 		t.Fatal("the following draw did not reuse the rebuilt picture")
 	}
 }
@@ -1206,10 +1205,22 @@ func workshopText(t *testing.T, f Frame, label string) Op {
 	return Op{}
 }
 
+// workshopFocused reports whether the ▶ focus mark sits just before label.
+func workshopFocused(t *testing.T, f Frame, label string) bool {
+	t.Helper()
+	at := workshopText(t, f, label)
+	for _, op := range f.Ops {
+		if op.Kind == OpText && op.Text == "▶" && op.X < at.X && at.X-op.X <= 48 && math.Abs(float64(op.Y-at.Y)) <= 12 {
+			return true
+		}
+	}
+	return false
+}
+
 func workshopPoint(w, h int, x, y float64) (float32, float32) {
-	scale := math.Min(float64(w)/1120, float64(h)/630)
-	ox := (float64(w) - 1120*scale) / 2
-	oy := (float64(h) - 630*scale) / 2
+	scale := math.Max(1, math.Floor(math.Min(float64(w)/512, float64(h)/300)))
+	ox := math.Floor((float64(w) - math.Floor(float64(w)/scale)*scale) / 2)
+	oy := math.Floor((float64(h) - math.Floor(float64(h)/scale)*scale) / 2)
 	return float32(ox + x*scale), float32(oy + y*scale)
 }
 
@@ -1408,16 +1419,8 @@ func BenchmarkHardwareRoomRedraw(b *testing.B) {
 	}
 }
 
-// Colours the light appearance owns and the overlay must not draw: dark ink
-// and green on a dimmed machine would be near 1:1 contrast.
-var lightOnlyColours = map[gfx.Color]string{
-	gfx.RGB(244, 240, 232): "paper", gfx.RGB(255, 252, 245): "panel", gfx.RGB(233, 230, 220): "raised",
-	gfx.RGB(36, 54, 49): "ink", gfx.RGB(83, 98, 90): "muted", gfx.RGB(206, 207, 192): "line",
-	gfx.RGB(35, 90, 70): "accent", gfx.RGB(246, 235, 203): "warm",
-}
-
 func overlayScrim(f Frame) bool {
-	return f.HasClear && f.Clear == gfx.RGBA(20, 25, 24, 200)
+	return f.HasClear && f.Clear == gfx.RGBA(8, 8, 16, 200)
 }
 
 // Over a running machine on the kit plane the workshop clears to a
@@ -1436,7 +1439,7 @@ func TestHardwareRoomOverlayDrawsOverTheRunningMachine(t *testing.T) {
 		return false
 	})
 	now := time.Unix(5000, 0)
-	if !opaque.HasClear || opaque.Clear != gfx.RGB(244, 240, 232) {
+	if !opaque.HasClear || opaque.Clear.A != 255 {
 		t.Fatalf("host room clear = %+v", opaque.Clear)
 	}
 	r.SetOverlay(true)
@@ -1452,15 +1455,14 @@ func TestHardwareRoomOverlayDrawsOverTheRunningMachine(t *testing.T) {
 		if op.Kind == OpImage {
 			t.Fatalf("overlay drew artwork %q over the machine", op.Image)
 		}
-		if name, light := lightOnlyColours[op.Color]; light && (op.Kind == OpRect || op.Kind == OpText) {
-			t.Fatalf("overlay drew the light %s colour: %+v", name, op)
-		}
 	}
 	if len(f.Ops) > len(opaque.Ops) {
 		t.Fatalf("overlay costs more ops than the opaque room: %d > %d", len(f.Ops), len(opaque.Ops))
 	}
+	// Text over the dimmed machine stays light: dark ink on the scrim would
+	// be near 1:1 contrast.
 	running := workshopText(t, f, "Running: Empty socket")
-	if running.Color != gfx.RGB(237, 243, 233) {
+	if c := running.Color; int(c.R)+int(c.G)+int(c.B) < 3*160 {
 		t.Fatalf("overlay text colour %+v", running.Color)
 	}
 	// The settled overlay reuses its picture like the opaque room.
@@ -1476,7 +1478,7 @@ func TestHardwareRoomOverlayDrawsOverTheRunningMachine(t *testing.T) {
 	}
 	r.SetOverlay(false)
 	back := r.Step(now.Add(16 * time.Millisecond))
-	if !back.HasClear || back.Clear != gfx.RGB(244, 240, 232) {
+	if !back.HasClear || back.Clear != opaque.Clear {
 		t.Fatalf("leaving the overlay kept clear %+v", back.Clear)
 	}
 	var art bool

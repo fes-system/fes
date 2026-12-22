@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/agent"
@@ -229,7 +230,7 @@ func testMediaEndToEnd(t *testing.T, stream bool) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := service.CreateCoreMediaEntry(ctx, "Stream integration", installed.PackageID, "blob", asset.MediaID)
+		entry, err := service.CreateCoreMediaEntry(ctx, "Stream integration", installed.PackageID, []catalog.SlotMedia{{Unit: 0, Role: "blob", MediaID: asset.MediaID}})
 		if err != nil {
 			t.Fatal(err)
 		}

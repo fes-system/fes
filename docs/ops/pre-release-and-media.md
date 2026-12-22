@@ -65,7 +65,8 @@ room installer separation.
   Change `media/current` only through these leased commands. Writing a physical
   card needs an explicit device path plus the kit lease. An SD reburn of a
   designated test kit is pre-approved. Verify the device path is that kit's
-  SD card before writing.
+  SD card before writing. End-to-end flash, re-image and update steps:
+  [kit provisioning](kit-provisioning.md).
 - Versioned appliance images follow [appliance releases](../../docs/appliance-releases.md):
   preserve factory, known-good, previous and loop-referenced images, and verify
   the booted image identity after reboot.

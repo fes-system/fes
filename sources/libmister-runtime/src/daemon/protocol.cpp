@@ -31,6 +31,22 @@ using detail::StringMember;
 Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 {
 	Error error;
+	if (Find(root, "image_path")) {
+		const char* const keys[] = {"protocol", "operation", "package_path", "package_id", "image_path"};
+		const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+		if (!HasOnly(root, keys, 5, &error) ||
+			!StringMember(root, "package_path", &path, &error) ||
+			!StringMember(root, "package_id", &id, &error) ||
+			!StringMember(root, "image_path", &image, &error))
+			return error;
+		if (!Path(*path) || !PackageID(*id) || !Path(*image))
+			return Invalid("invalid staged Dreamcast launch request");
+		parsed->operation = Operation::load_dreamcast_core;
+		parsed->package_path = *path;
+		parsed->package_id = *id;
+		parsed->dreamcast = {"", "", "", *image};
+		return {};
+	}
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"bios_path", "gdi_path", "flash_path"};
 	if (!HasOnly(root, fields, 7, &error)) return error;
@@ -68,6 +84,18 @@ Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "refresh_hz"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	std::uint64_t hz = 0;
+	if (!Generation(Find(root, "refresh_hz"), &hz) || (hz != 50 && hz != 60))
+		return Invalid("display_refresh refresh_hz must be 50 or 60");
+	parsed->refresh_hz = static_cast<std::uint32_t>(hz);
+	parsed->operation = Operation::display_refresh;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -140,6 +168,70 @@ Error ParseMenuFrameCommit(const json::Value& root, Request* parsed)
 	return {};
 }
 
+int MenuAudioBase64Value(unsigned char c)
+{
+	if (c >= 'A' && c <= 'Z') return static_cast<int>(c - 'A');
+	if (c >= 'a' && c <= 'z') return static_cast<int>(c - 'a' + 26);
+	if (c >= '0' && c <= '9') return static_cast<int>(c - '0' + 52);
+	if (c == '+') return 62;
+	if (c == '/') return 63;
+	return -1;
+}
+
+bool DecodeMenuAudioBase64(const std::string& input, std::vector<std::uint8_t>* out)
+{
+	if (!out || input.empty() || (input.size() % 4u) != 0u) return false;
+	out->clear();
+	out->reserve((input.size() / 4u) * 3u);
+	for (std::size_t i = 0; i < input.size(); i += 4u) {
+		const unsigned char c0 = static_cast<unsigned char>(input[i]);
+		const unsigned char c1 = static_cast<unsigned char>(input[i + 1u]);
+		const unsigned char c2 = static_cast<unsigned char>(input[i + 2u]);
+		const unsigned char c3 = static_cast<unsigned char>(input[i + 3u]);
+		const int a = MenuAudioBase64Value(c0);
+		const int b = MenuAudioBase64Value(c1);
+		if (a < 0 || b < 0) return false;
+		const bool pad2 = (c2 == '=');
+		const bool pad3 = (c3 == '=');
+		if (pad2 && !pad3) return false;
+		if ((pad2 || pad3) && (i + 4u) != input.size()) return false;
+		const int c = pad2 ? 0 : MenuAudioBase64Value(c2);
+		const int d = pad3 ? 0 : MenuAudioBase64Value(c3);
+		if (c < 0 || d < 0) return false;
+		const std::uint32_t triple = (static_cast<std::uint32_t>(a) << 18) |
+			(static_cast<std::uint32_t>(b) << 12) |
+			(static_cast<std::uint32_t>(c) << 6) |
+			static_cast<std::uint32_t>(d);
+		out->push_back(static_cast<std::uint8_t>((triple >> 16) & 0xffu));
+		if (!pad2) out->push_back(static_cast<std::uint8_t>((triple >> 8) & 0xffu));
+		if (!pad3) out->push_back(static_cast<std::uint8_t>(triple & 0xffu));
+	}
+	return true;
+}
+
+Error ParseMenuAudio(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "pcm_b64"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	const std::string* b64 = nullptr;
+	if (!StringMember(root, "pcm_b64", &b64, &error)) return error;
+	std::vector<std::uint8_t> bytes;
+	if (!DecodeMenuAudioBase64(*b64, &bytes))
+		return Invalid("menu_audio pcm_b64 is not valid base64");
+	if (bytes.size() < 4u || bytes.size() > 8192u || (bytes.size() % 4u) != 0u)
+		return Invalid("menu_audio pcm_b64 must contain 1..2048 stereo 16-bit frames");
+	parsed->menu_audio_pcm.clear();
+	parsed->menu_audio_pcm.reserve(bytes.size() / 2u);
+	for (std::size_t i = 0; i < bytes.size(); i += 2u) {
+		const std::uint16_t raw = static_cast<std::uint16_t>(bytes[i]) |
+			(static_cast<std::uint16_t>(bytes[i + 1u]) << 8);
+		parsed->menu_audio_pcm.push_back(static_cast<std::int16_t>(raw));
+	}
+	parsed->operation = Operation::menu_audio;
+	return {};
+}
+
 Error ParseSimpleLifecycle(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	Error error;
@@ -169,7 +261,7 @@ Error ParseSetController(const json::Value& root, Request* parsed)
 		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
 		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
 		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
-		buttons->integer_value > FesApplicationControllerButtonMask ||
+		buttons->integer_value > kControllerButtonMask ||
 		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
 		keypad->integer_value > FesApplicationControllerKeypadMask)
 		return Invalid("invalid controller snapshot");
@@ -212,8 +304,14 @@ Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
 	Error error;
 	const char* const fields[] = {"protocol", "operation", "path",
 		"expected_package_id", "expected_generation", "size",
-		"game_id", "base_media_id", "data_root"};
-	if (!HasOnly(root, fields, 9, &error)) return error;
+		"game_id", "base_media_id", "data_root", "extension"};
+	if (!HasOnly(root, fields, 10, &error)) return error;
+	if (Find(root, "extension")) {
+		const std::string* extension = nullptr;
+		if (!StringMember(root, "extension", &extension, &error)) return error;
+		if (!native::ValidMediaExtension(*extension)) return Invalid("invalid media file extension");
+		parsed->media_query.extension = *extension;
+	}
 	if (Find(root, "game_id") || Find(root, "base_media_id") || Find(root, "data_root")) {
 		const std::string *game = nullptr, *base = nullptr, *directory = nullptr;
 		if (!StringMember(root, "game_id", &game, &error) ||
@@ -407,6 +505,30 @@ Error ParseMediaUnitOperation(const json::Value& root, const std::string& operat
 		: insert ? Operation::insert_media : Operation::eject_media;
 	parsed->expected_package_id = *package;
 	parsed->media_unit = static_cast<std::uint8_t>(unit->integer_value);
+	return {};
+}
+
+Error ParseCoreOptions(const json::Value& root, bool set, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "expected_package_id",
+		"expected_generation", "id", "value"};
+	if (!HasOnly(root, fields, set ? 6 : 4, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+	if (!PackageID(*package) || !Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		parsed->expected_generation == 0)
+		return Invalid("invalid core settings binding");
+	if (set) {
+		const auto* id = Find(root, "id");
+		const auto* value = Find(root, "value");
+		if (!BoundedInteger(id, 1, 127) || !BoundedInteger(value, 0, 255))
+			return Invalid("invalid core setting");
+		parsed->core_option.id = static_cast<unsigned>(id->integer_value);
+		parsed->core_option.value = static_cast<unsigned>(value->integer_value);
+	}
+	parsed->operation = set ? Operation::set_core_option : Operation::core_options;
+	parsed->expected_package_id = *package;
 	return {};
 }
 
@@ -674,6 +796,23 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
+	if (operation == "capture_audio") {
+		const char* const fields[] = {"protocol", "operation", "after_seq"};
+		Error e;
+		if (!HasOnly(root, fields, 3, &e)) return e;
+		parsed->audio_after_seq = 0;
+		if (const json::Value* after = Find(root, "after_seq")) {
+			if (after->type == json::Type::unsigned_integer && after->unsigned_value <= 0xffffffffull)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->unsigned_value);
+			else if (after->type == json::Type::integer && after->integer_value >= 0 &&
+				after->integer_value <= 0xffffffffll)
+				parsed->audio_after_seq = static_cast<std::uint32_t>(after->integer_value);
+			else
+				return Invalid("capture_audio after_seq must be a uint32");
+		}
+		parsed->operation = Operation::capture_audio;
+		return {};
+	}
 	if (operation == "capture_frame") {
 		const char* const fields[] = {"protocol", "operation", "source"};
 		Error e;
@@ -724,6 +863,10 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "display_refresh")
+		return ParseDisplayRefresh(root, parsed);
+	if (operation == "menu_audio")
+		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
 		return ParseSimpleLifecycle(root, operation, parsed);
 	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
@@ -755,6 +898,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseSetKeyboardHid(root, parsed);
 	if (operation == "acknowledge_zx81_tape" || operation == "capture_zx81_tape")
 		return ParseZx81TapeOperation(root, operation == "capture_zx81_tape", parsed);
+	if (operation == "core_options" || operation == "set_core_option")
+		return ParseCoreOptions(root, operation == "set_core_option", parsed);
 	if (operation == "insert_media" || operation == "eject_media" ||
 		operation == "insert_library_media" || operation == "save_media")
 		return ParseMediaUnitOperation(root, operation, parsed);

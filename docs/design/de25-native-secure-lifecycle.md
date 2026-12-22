@@ -174,8 +174,8 @@ Relevant implementations: [source supplier](../../platform/embedded/firmware/nan
 [release supplier](../../platform/embedded/firmware/nano_sdm_release_platform.inc),
 [transfer service](../../platform/embedded/firmware/input_transfer_service.c),
 [role dispatcher](../../platform/embedded/firmware/nano_program_control.inc),
-[native reservation](../../platform/embedded/tamago/nativefabric/source_reservation.go),
-[arena](../../platform/embedded/tamago/nativefabric/configuration_arena.go).
+[native reservation](../../platform/embedded/fesos/nativefabric/source_reservation.go),
+[arena](../../platform/embedded/fesos/nativefabric/configuration_arena.go).
 
 ## Physical memory and reuse contract
 
@@ -225,7 +225,7 @@ OCRAM usage and stack frames; host tests do not qualify that image.
 
 Sources: [firmware RAM](../../platform/embedded/firmware/nano_firmware_ram.py),
 [EL3 tables](../../platform/embedded/firmware/nano_firmware_mmu.py),
-[board resources](../../platform/embedded/tamago/board/de25nano/resources.go),
+[board resources](../../platform/embedded/fesos/board/de25nano/resources.go),
 [tape layout](../../platform/embedded/nano/initial_tape.py),
 [FIT layout](../../platform/embedded/nano/fit_layout.py),
 [entry contract](../../platform/embedded/entry/README.md).
@@ -298,7 +298,7 @@ validation. A nonzero mismatch address identifies the first already-read
 register/table value; zero means none was recorded. These are observations,
 not an alternate success or retry interface.
 
-The [native test](../../platform/embedded/tamago/nativefabric/secure_lifecycle_test.go)
+The [native test](../../platform/embedded/fesos/nativefabric/secure_lifecycle_test.go)
 connects actual `ProgramService`, store/loader, retained arena, ROM handling,
 independent tape publisher and MENU/computer sessions to the
 [C fixture](../../platform/embedded/firmware/tests/sdm_retire/lifecycle_rpc.c).

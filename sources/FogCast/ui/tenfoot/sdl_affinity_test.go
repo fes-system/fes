@@ -30,7 +30,7 @@ func drainSDLKeyQueue(t *testing.T, app *App) {
 }
 
 func TestSDLHotplugEventsClaimAndRestoreAffinity(t *testing.T) {
-	app := pointerCatalog(4)
+	app := pointerApp()
 
 	if dispatchSyntheticSDL(app, int(evKeyAdded), 11) {
 		t.Fatal("keyboard add quit")

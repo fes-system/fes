@@ -148,7 +148,7 @@ class Pcp5PolicyTests(unittest.TestCase):
             self.selected('fes.zx81')
         self.assertEqual(mf.TABLES['fes.pcp5'], TABLE.TABLE)
         self.assertEqual(mf.TABLES['fes.pc386'], PC386.TABLE)
-        self.assertIn('fes.spectrum', mf.TABLES)
+        self.assertEqual(mf.table_path('fes.spectrum'), 'boards/de25nano/spectrum/signoff_bases.py')
         self.assertIn('fes.atari-st', mf.TABLES)
         self.assertIn('fes.pcxt-dos', mf.TABLES)
         with self.assertRaisesRegex(mf.BuildError, 'no reviewed basis table'):

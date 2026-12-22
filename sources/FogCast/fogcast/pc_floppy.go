@@ -27,38 +27,37 @@ func (f *floppySource) Close() error {
 	return nil
 }
 
-func validateLaunchFloppySize(size int64) error {
-	drive, ok := protocol.PcFloppyDrive(size)
-	if !ok {
-		return protocol.PcFloppySizeError(protocol.PcFloppyUnitA, size)
+func validatePcFloppyUnitSize(unit uint8, size int64) error {
+	if !protocol.PcFloppyUnit(unit) {
+		return protocol.MediaUnitRequestError()
 	}
-	if drive == protocol.PcFloppyUnitB {
-		return &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
-			Message: "pc386 boots from A: or C:. Choose a 720K, 1.44M or 1.68M boot floppy, or insert this image in B: during play."}
+	drive, ok := protocol.PcFloppyDrive(size)
+	if !ok || drive != unit {
+		return protocol.PcFloppySizeError(unit, size)
 	}
 	return nil
 }
 
-// readLaunchFloppy opens a floppy entry's boot disk for drive A:.
-func (s *Service) readLaunchFloppy(ctx context.Context, entry catalog.CoreEntry) (*floppySource, error) {
-	if entry.MediaRole != protocol.FloppyRole || protocol.ValidateDigest(entry.MediaID) != nil {
+// readLaunchFloppy opens a floppy slot's image for its explicit drive (A: or B:).
+func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia) (*floppySource, error) {
+	if slot.Role != protocol.FloppyRole || !protocol.PcFloppyUnit(slot.Unit) || protocol.ValidateDigest(slot.MediaID) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	store, ok := s.catalog.(coreMediaCatalog)
 	if !ok {
 		return nil, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	media, reader, err := store.OpenCoreMedia(ctx, entry.MediaID)
+	media, reader, err := store.OpenCoreMedia(ctx, slot.MediaID)
 	if err != nil {
 		return nil, mapCoreMediaError(err)
 	}
-	if media.MediaID != entry.MediaID {
+	if media.MediaID != slot.MediaID {
 		return nil, joinClose(canonicalError(protocol.CodeInternal, nil), reader)
 	}
-	if err := validateLaunchFloppySize(media.Size); err != nil {
+	if err := validatePcFloppyUnitSize(slot.Unit, media.Size); err != nil {
 		return nil, joinClose(err, reader)
 	}
-	return &floppySource{floppy: protocol.StagedFloppy{Unit: protocol.PcFloppyUnitA, SHA256: media.MediaID, Size: media.Size}, reader: reader}, nil
+	return &floppySource{floppy: protocol.StagedFloppy{Unit: slot.Unit, SHA256: media.MediaID, Size: media.Size}, reader: reader}, nil
 }
 
 func joinClose(err error, c io.Closer) error {

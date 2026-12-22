@@ -6,7 +6,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-CPU_FILES = tuple('platform/embedded/tamago/' + name for name in (
+CPU_FILES = tuple('platform/embedded/fesos/' + name for name in (
     'nativefabric/source_reservation.go', 'nativefabric/configuration_arena.go',
     'nativefabric/stored_configuration.go', 'nativefabric/menu_storage.go',
     'nativefabric/computer.go', 'embeddedcontrol/generated/fes_embedded_bridges.go'))

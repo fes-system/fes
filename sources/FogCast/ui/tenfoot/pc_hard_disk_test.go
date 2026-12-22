@@ -70,7 +70,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: next, Size: size})
 				case "/api/v1/library/core-entries/pc/media":
 					json.NewDecoder(r.Body).Decode(&selected)
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, MediaRole: protocol.HardDiskRole, MediaID: next})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "pc", CoreID: "fes.pc386", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: protocol.AtaDiskUnit, Role: protocol.HardDiskRole, MediaID: next}}})
 				case "/api/v1/games":
 					io.WriteString(w, `{"games":[]}`)
 				default:
@@ -79,7 +79,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			t.Cleanup(a.Stop)
 			a.ctx = context.Background()
 			a.coreLibrary = coreLibraryState{Open: true, Online: true, HardwareGameID: "pc", HardwarePackageID: pkg, ExpectedMediaID: prior, PickID: "media:" + protocol.HardDiskRole,
@@ -116,7 +116,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 				if selected["expected_package_id"] != pkg || selected["expected_media_id"] != prior || selected["media_role"] != protocol.HardDiskRole || selected["media_id"] != next {
 					t.Fatalf("selection=%+v", selected)
 				}
-			} else if a.coreLibrary.MediaRole != protocol.HardDiskRole || a.coreLibrary.MediaID != next || selected != nil {
+			} else if sel := a.coreLibrary.MediaByUnit[0]; sel.Role != protocol.HardDiskRole || sel.MediaID != next || selected != nil {
 				t.Fatalf("initial setup=%+v selection=%+v", a.coreLibrary, selected)
 			}
 		})

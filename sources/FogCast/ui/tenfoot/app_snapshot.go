@@ -34,19 +34,15 @@ func layoutDetailMeta(d shared.FocusDetail, x, maxWidth, sizePx int) (facts stri
 	return facts, x, factsW, attr, x + factsW + detailMetaGap, attrW
 }
 
-// Snapshot copies renderer-facing state. The games slice is shared: loadLibrary
-// replaces it rather than mutating elements. Visible labels project prepared
+// Snapshot copies renderer-facing state. Visible labels project prepared
 // names while drawing. Cover images are shared; the cover map is copied.
 func (a *App) Snapshot() Snapshot {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	games := a.games
 	covers := make(map[string]*image.RGBA, len(a.covers))
-	hits := 0
 	for id, slot := range a.covers {
 		if slot != nil && slot.image != nil {
 			covers[id] = slot.image
-			hits++
 		}
 	}
 	status := a.status
@@ -100,58 +96,27 @@ func (a *App) Snapshot() Snapshot {
 			status = kitLocalKeyboardUnavailableStatus
 		}
 	}
-	if a.platformErr != "" {
-		if status == "" {
-			status = "platform list failed"
-		} else {
-			status = status + " · platform list failed"
-		}
-	}
-	if a.collectionsErr != "" {
-		if status == "" {
-			status = "collection list failed"
-		} else {
-			status = status + " · collection list failed"
-		}
-	}
 	health := a.healthSnapshotLocked()
 	if health.Line != "" && (status == "" || status == "connecting to host API") {
 		status = health.Line
 	}
 	snap := Snapshot{
-		Games:               games,
-		Grid:                a.grid,
-		Status:              status,
-		LoadErr:             a.loadErr,
-		Loading:             a.loading,
-		Covers:              covers,
-		Launch:              a.launch,
-		Gamepads:            a.gamepads,
-		Keyboards:           a.keyboards,
-		Mice:                a.mice,
-		Affinity:            a.affinity.current.Kind,
-		AffinityID:          a.affinity.current.ID,
-		Prompts:             a.affinityPromptsLocked(),
-		CoverHits:           hits,
-		Platforms:           a.platforms,
-		PlatformID:          a.platformID,
-		Sort:                a.sort,
-		Query:               a.searchField.Buffer,
-		SearchOpen:          a.searchOpen,
-		FocusDetail:         a.focusDetailLocked(),
-		DetailPlay:          a.detailPlayLocked(),
-		KitPlay:             a.kitPlayStateLocked(),
-		LibraryBackTo:       a.libraryBackToLocked(),
-		Collection:          a.collectionID,
-		ViewLabel:           a.viewLabelLocked(),
-		ViewPicker:          a.viewPickerOpen,
-		ViewPickerIndex:     a.viewPickerIndex,
-		Views:               a.viewChoicesLocked(),
-		PickerRows:          a.pickerRowsLocked(),
-		CollectionMenu:      a.collectionMenuSnapshotLocked(),
-		Controllers:         a.controllersSnapshotLocked(),
-		Session:             session,
-		GPUParked:           a.gpuParked,
+		Screen:      a.screen,
+		Status:      status,
+		Covers:      covers,
+		Launch:      a.launch,
+		Gamepads:    a.gamepads,
+		Keyboards:   a.keyboards,
+		Mice:        a.mice,
+		Affinity:    a.affinity.current.Kind,
+		AffinityID:  a.affinity.current.ID,
+		Prompts:     a.affinityPromptsLocked(),
+		FocusDetail: a.focusDetailLocked(),
+		DetailPlay:  a.detailPlayLocked(),
+		KitPlay:     a.kitPlayStateLocked(),
+		Controllers: a.controllersSnapshotLocked(),
+		Session:     session,
+		GPUParked:   a.gpuParked,
 		Surround: func() SurroundSnapshot {
 			surround := SurroundSnapshot{Active: a.surroundShownLocked()}
 			if surround.Active && a.nativeSessionPicture != nil {
@@ -162,12 +127,6 @@ func (a *App) Snapshot() Snapshot {
 		Attract:             a.attractSnapshotLocked(),
 		SafeAreaPct:         a.safeAreaPct,
 		Settings:            a.settingsSnapshotLocked(),
-		Filters:             a.filtersSnapshotLocked(),
-		Genre:               a.filterGenre,
-		Year:                a.filterYear,
-		Region:              a.filterRegion,
-		HidePrerelease:      a.hidePrerelease,
-		HideHacks:           a.hideHacks,
 		OSK:                 a.oskSnapshotLocked(),
 		Health:              health,
 		KitLease:            a.kitLeaseSnapshotLocked(),
@@ -178,7 +137,6 @@ func (a *App) Snapshot() Snapshot {
 		DebugHUD:            a.debugHUDSnapshotLocked(),
 		Console:             a.consoleSnapshotLocked(),
 		Room:                a.roomSnapshotLocked(true),
-		RoomPicker:          a.roomPickerSnapshotLocked(),
 		Storage:             a.driveSettingsSnapshotLocked(),
 		CoreLibrary:         a.coreLibrarySnapshotLocked(),
 		FirmwarePicker:      a.firmwarePickerSnapshotLocked(),
@@ -191,13 +149,7 @@ func (a *App) Snapshot() Snapshot {
 		HostPresentsPaused:  a.hostPresentsPaused || (a.kitHost && (a.session.State == "launching" || a.session.State == "stopping" || (a.session.State == "active" && !a.sessionDisplayLocked().Visible))),
 		HostLateAdopt:       (a.kitHost && (a.hostAwaitStatus || a.session.State == "active" || a.session.State == "launching" || a.session.State == "stopping")),
 	}
-	destination := snap.DetailPlay
-	if snap.Room.Open {
-		destination = snap.Room.Destination
-	}
-	snap.BrowseActions = a.browseActionsSnapshotLocked(destination)
 	return snap
-
 }
 
 func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
@@ -259,38 +211,12 @@ func (a *App) oskSnapshotLocked() shared.OSKSnapshot {
 		}
 		return a.withOSKHintLocked(snap)
 	}
-	if a.nameEntryOpenLocked() {
-		snap := a.nameField.Snapshot()
-		snap.Open = true
-		snap.Prompt = "Collection name"
-		return a.withOSKHintLocked(snap)
-	}
-	if !a.searchOpen {
-		return shared.OSKSnapshot{}
-	}
-	snap := a.searchField.Snapshot()
-	snap.Open = true
-	snap.Prompt = "Search"
-	return a.withOSKHintLocked(snap)
+	return shared.OSKSnapshot{}
 }
 
 func (a *App) withOSKHintLocked(snap shared.OSKSnapshot) shared.OSKSnapshot {
 	snap.Hint = oskHintFor(a.affinity.current.Kind, snap.Page)
 	return snap
-}
-
-// SearchOpen reports whether the on-screen search field is active.
-func (a *App) SearchOpen() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.searchOpen
-}
-
-// ViewPickerOpen reports whether the library view list is on screen.
-func (a *App) ViewPickerOpen() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.viewPickerOpen
 }
 
 func (a *App) browseHoldEnabled() bool {
@@ -331,44 +257,7 @@ func (s Snapshot) chromeBody() string {
 		}
 		return line
 	}
-	view := strings.TrimSpace(s.ViewLabel)
-	if view == "" {
-		view = "All"
-	}
-	platform := "All"
-	if s.PlatformID != "" {
-		platform = s.PlatformID
-		for _, row := range s.Platforms {
-			if row.ID == s.PlatformID {
-				if label := strings.TrimSpace(row.Label); label != "" {
-					platform = label
-				}
-				break
-			}
-		}
-	}
-	search := "Search"
-	if s.OSK.Open && s.OSK.Prompt != "" && s.OSK.Prompt != "Search" {
-		search = s.OSK.Prompt + ": " + s.OSK.Buffer + "_"
-	} else if s.SearchOpen {
-		search = "Search: " + s.Query + "_"
-	} else if strings.TrimSpace(s.Query) != "" {
-		search = "Search: " + s.Query
-	}
-	parts := []string{view, platform, sortLabel(s.Collection, s.Sort)}
-	parts = append(parts, filterSummaryParts(s.Genre, s.Year, s.Region, s.HidePrerelease, s.HideHacks)...)
-	parts = append(parts, search)
-	if s.Grid.Focus >= 0 && s.Grid.Focus < len(s.Games) {
-		play := classifyLibraryGame(s.Games[s.Grid.Focus], s.KitPlay)
-		if label := play.Availability.Label(); label != "" {
-			parts = append(parts, label)
-		}
-	}
-	status := s.Status
-	if health := strings.TrimSpace(s.Health.Line); health != "" && status == health {
-		return strings.Join(parts, "  ·  ")
-	}
-	return strings.Join(append(parts, status), "  ·  ")
+	return s.Status
 }
 
 // NowPlayingLine is the compact active-session chrome.
@@ -449,20 +338,8 @@ func sessionSaveFailedVisible(s Snapshot) bool {
 		strings.Contains(blob, "save fail")
 }
 
-// Selected returns the focused game, if any.
-func (a *App) Selected() (hostclient.Game, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.grid.Focus < 0 || a.grid.Focus >= len(a.games) {
-		return hostclient.Game{}, false
-	}
-	return a.games[a.grid.Focus], true
-}
-
-// detailPlayLocked classifies the title Details describes. In a room it is
-// the room's own destination. In the Library it is the refused launch when
-// that title is not the focused row, and otherwise the focused row, with the
-// kit lease applied as Confirm would see it.
+// detailPlayLocked classifies the title Details describes: the chosen
+// edition when Details shows one, otherwise the room's own destination.
 func (a *App) detailPlayLocked() rooms.Destination {
 	var game hostclient.Game
 	switch {
@@ -477,14 +354,8 @@ func (a *App) detailPlayLocked() rooms.Destination {
 		return d
 	case a.room != nil:
 		return a.roomDestinationLocked()
-	case strings.TrimSpace(a.libraryDetail.ID) != "":
-		game = a.libraryDetail
-	case a.grid.Focus < 0 || a.grid.Focus >= len(a.games):
-		return rooms.Destination{}
-	default:
-		game = a.games[a.grid.Focus]
 	}
-	return a.gamePlayDestinationLocked(game)
+	return rooms.Destination{}
 }
 
 // gamePlayDestinationLocked classifies one title as Confirm will treat it.
@@ -506,13 +377,7 @@ func (a *App) focusDetailLocked() shared.FocusDetail {
 	if a.room != nil && strings.TrimSpace(a.roomDetail.ID) != "" {
 		return a.detailForGameLocked(a.roomDetail)
 	}
-	if a.room == nil && strings.TrimSpace(a.libraryDetail.ID) != "" {
-		return a.detailForGameLocked(a.libraryDetail)
-	}
-	if a.grid.Focus < 0 || a.grid.Focus >= len(a.games) {
-		return shared.FocusDetail{}
-	}
-	return a.detailForGameLocked(a.games[a.grid.Focus])
+	return shared.FocusDetail{}
 }
 
 func (a *App) detailForGameLocked(game hostclient.Game) shared.FocusDetail {
@@ -546,58 +411,7 @@ func (a *App) detailForGameLocked(game hostclient.Game) shared.FocusDetail {
 
 func (a *App) platformLabelLocked(system string) string {
 	system = strings.TrimSpace(system)
-	for _, platform := range a.platforms {
-		if platform.ID == system {
-			if label := strings.TrimSpace(platform.Label); label != "" {
-				return label
-			}
-			return platform.ID
-		}
-	}
-	if a.platformID != "" && a.platformID == system {
-		return a.platformID
-	}
 	return system
-}
-
-func (a *App) moveFocusLocked(dx, dy int) {
-	if dy > 0 && a.detailEnterFromBrowseLocked() && a.enterBrowseActionsLocked(0) {
-		return
-	}
-	before := a.grid.Focus
-	a.grid.Move(dx, dy)
-	if a.grid.Focus != before {
-		a.navDirty = true
-		a.carouselIndex = 0
-		a.stampFocusLocked()
-		return
-	}
-	if dy > 0 {
-		a.enterBrowseActionsLocked(0)
-	}
-}
-
-func (a *App) focusIndex(i int) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.focusIndexLocked(i)
-}
-
-func (a *App) focusIndexLocked(i int) bool {
-	if i < 0 || i >= len(a.games) {
-		return false
-	}
-	if a.grid.Focus != i {
-		a.navDirty = true
-		a.carouselIndex = 0
-		a.grid.Focus = i
-		a.grid.ensureVisible()
-		a.stampFocusLocked()
-		return true
-	}
-	a.grid.Focus = i
-	a.grid.ensureVisible()
-	return true
 }
 
 func wrapWords(text string, maxChars, maxLines int) []string {

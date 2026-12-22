@@ -10,27 +10,24 @@ import (
 	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
-// The official spec carries release scope as catalog data, which Tenfoot
-// reads from each installed core's saved entry. The release plan: the v1
-// families and the v2 PC lane; every other core is held back.
-var officialReleasePlan = map[string]corecatalog.ReleaseScope{
-	"fes.zx81": corecatalog.ReleaseV1, "fes.zx80": corecatalog.ReleaseV1,
-	"fes.ts1000": corecatalog.ReleaseV1, "fes.ts1500": corecatalog.ReleaseV1,
-	"fes.spectrum": corecatalog.ReleaseV1, "fes.spectrum128": corecatalog.ReleaseV1,
-	"fes.spectrum-plus3": corecatalog.ReleaseV1, "fes.pentagon": corecatalog.ReleaseV1,
-	"fes.c64": corecatalog.ReleaseV1, "fes.atari-st": corecatalog.ReleaseV1,
-	"fes.pc386": corecatalog.ReleaseV2, "fes.pcxt-dos": corecatalog.ReleaseV2,
-}
-
-func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
-	if _, err := os.Stat(path); err != nil {
-		t.Skipf("official spec not in this checkout: %v", err)
+// officialSpec loads the official catalog spec from the distribution
+// checkout FES_DISTRIBUTION names (ADR 0015), whose checks run these tests
+// with fes's own spec parser at its pinned fes commit. fes alone has no spec.
+func officialSpec(t *testing.T) Spec {
+	t.Helper()
+	root := os.Getenv("FES_DISTRIBUTION")
+	if root == "" {
+		t.Skip("FES_DISTRIBUTION does not name a distribution checkout")
 	}
-	spec, err := LoadSpec(path)
+	spec, err := LoadSpec(filepath.Join(root, "config", "catalog-v2", "official.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return spec
+}
+
+func TestOfficialSpecValidates(t *testing.T) {
+	spec := officialSpec(t)
 	if spec.PublisherID != corecatalog.OfficialSourceID {
 		t.Fatalf("publisher_id = %q", spec.PublisherID)
 	}
@@ -41,12 +38,10 @@ func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
 			t.Fatalf("%s listed twice", key)
 		}
 		seen[key] = true
-		want, ok := officialReleasePlan[c.CoreID]
-		if !ok {
-			want = corecatalog.ReleaseHeldBack
-		}
-		if corecatalog.ReleaseScope(c.ReleaseScope) != want {
-			t.Errorf("%s release_scope = %q, release plan says %q", c.CoreID, c.ReleaseScope, want)
+		switch corecatalog.ReleaseScope(c.ReleaseScope) {
+		case corecatalog.ReleaseV1, corecatalog.ReleaseV2, corecatalog.ReleaseHeldBack:
+		default:
+			t.Errorf("%s release_scope %q", c.CoreID, c.ReleaseScope)
 		}
 		switch corecatalog.CoreStanding(c.Standing) {
 		case corecatalog.StandingTier1, corecatalog.StandingSupported, corecatalog.StandingExperimental, corecatalog.StandingDiagnostic:
@@ -57,22 +52,10 @@ func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
 			t.Errorf("%s is missing archive, license, core_class, system or label", c.CoreID)
 		}
 	}
-	for id := range officialReleasePlan {
-		if !seen[id+"@de10_nano"] {
-			t.Errorf("release core %s missing from the official spec", id)
-		}
-	}
 }
 
 func TestOfficialSpecCarriesPresentation(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
-	if _, err := os.Stat(path); err != nil {
-		t.Skipf("official spec not in this checkout: %v", err)
-	}
-	spec, err := LoadSpec(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	spec := officialSpec(t)
 	// A kit lists only its own platform's rows, so Home order is unique
 	// per platform.
 	orders := map[string]string{}
@@ -91,14 +74,7 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 
 // The paired rows share names, family, scope, licence and presentation across kits.
 func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
-	if _, err := os.Stat(path); err != nil {
-		t.Skipf("official spec not in this checkout: %v", err)
-	}
-	spec, err := LoadSpec(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	spec := officialSpec(t)
 	de10 := map[string]CoreSpec{}
 	for _, c := range spec.Cores {
 		if specPlatform(c) == "de10_nano" {
@@ -121,9 +97,6 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 			continue
 		}
 		base.Archive, base.Compatibility = c.Archive, c.Compatibility
-		if c.CoreID == "fes.pc386" && c.License != "GPL-3.0-only" {
-			t.Errorf("pc386 licence = %q, want GPL-3.0-only", c.License)
-		}
 		if !reflect.DeepEqual(base, c) {
 			t.Errorf("%s DE25 row differs from its DE10 row beyond the expected platform-specific fields", c.CoreID)
 		}

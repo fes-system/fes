@@ -1,8 +1,12 @@
 package tenfoot
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,18 +18,38 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
-// recordCatalogIcons stores the official family icons for the four v1
-// computers, as the catalog manager does after downloading them, and returns
-// the room image key each one draws under.
+// testIcon is a catalog-sized (320x200) RGBA family icon: a filled
+// silhouette block on a transparent field, in a colour of its own. The
+// official icons are catalog data and live with the catalog spec, not in
+// this tree (ADR 0015).
+func testIcon(t *testing.T, fill color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	for y := 40; y < 160; y++ {
+		for x := 40; x < 280; x++ {
+			img.SetRGBA(x, y, fill)
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// recordCatalogIcons stores family icons for the four v1 computers, as the
+// catalog manager does after downloading them, and returns the room image
+// key each one draws under.
 func recordCatalogIcons(t *testing.T, store *coreinfo.Store) map[string]string {
 	t.Helper()
 	files := map[string]string{"fes.zx81": "zx81.png", "fes.spectrum": "spectrum.png", "fes.atari-st": "atari-st.png", "fes.c64": "c64.png"}
+	fills := map[string]color.RGBA{
+		"fes.zx81": {0x20, 0x20, 0x20, 0xff}, "fes.spectrum": {0xd0, 0x30, 0x30, 0xff},
+		"fes.atari-st": {0xc8, 0xc0, 0xa8, 0xff}, "fes.c64": {0x90, 0x78, 0x58, 0xff},
+	}
 	keys := map[string]string{}
 	for id, name := range files {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "icons", name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		data := testIcon(t, fills[id])
 		e, ok, err := store.Get(id)
 		if err != nil || !ok {
 			t.Fatalf("no catalog entry for %s: %v", id, err)
@@ -57,11 +81,10 @@ func TestHomeRendersFourV1FamilyCatalogIconsAtBothResolutions(t *testing.T) {
 	}
 	for _, size := range []struct{ w, h int }{{1280, 720}, {1024, 600}} {
 		host := newRoomHost(t)
-		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h, 50)
+		app := newTestApp(NewClient(host.server.URL, host.server.Client()), size.w, size.h)
 		iconKeys := recordCatalogIcons(t, app.coreInfo)
 		app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 		app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-		app.SetHomeRooms(true)
 		app.SetHomeRoom(defaultHomeID)
 		app.SetKitLocal(&fakeLocalCores{cores: cores}, &fakePadFeed{})
 		app.Start(t.Context())

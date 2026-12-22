@@ -226,8 +226,8 @@ class SelectTestModesTests(unittest.TestCase):
                      'sources/misteross/prototypes/embedded_control/embedded_producer_top.sv',
                      'sources/misteross/prototypes/de25_board_control/fes_de25_embedded.sv',
                      'sources/misteross/prototypes/de25_board_control/verify.py',
-                     'platform/embedded/tamago/nativefabric/producer_integration_test.go',
-                     'platform/embedded/tamago/nativefabric/verify_producer.py'):
+                     'platform/embedded/fesos/nativefabric/producer_integration_test.go',
+                     'platform/embedded/fesos/nativefabric/verify_producer.py'):
             with self.subTest(path=path):
                 self.assertEqual(test_policy.select_test_modes([path]), ALL_FALSE)
         self.assertTrue(test_policy.select_test_modes(['sources/misteross/cores/fes-common/rtl/unknown.sv'])['video'])
@@ -239,8 +239,8 @@ class SelectTestModesTests(unittest.TestCase):
                  'sources/mister-packages/packages/fabric/fes_fabric_embedded_sd.yaml',
                  'sources/mister-packages/testdata/oracles/fes-embedded-sd.json',
                  'platform/embedded/firmware/nano_sd.c',
-                 'platform/embedded/tamago/sdcontrol/session.go',
-                 'platform/embedded/tamago/sdhci/sdhci.go',
+                 'platform/embedded/fesos/sdcontrol/session.go',
+                 'platform/embedded/fesos/sdhci/sdhci.go',
                  'platform/embedded/nano/cold_profile.py',
                  'platform/embedded/entry/build.py']
         self.assertEqual(test_policy.select_test_modes(paths), ALL_FALSE)
@@ -360,6 +360,41 @@ class HostCommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             test_policy.host_test_commands(
                 packages=list(test_policy.EXPENSIVE_HOST_PACKAGES))
+        with self.assertRaises(ValueError):
+            test_policy.host_test_commands(full=True, packages=[])
+
+    def test_sharded_full_mode_partitions_packages_and_spreads_heavy_suites(self):
+        heavy = list(test_policy.HEAVY_FULL_RACE_PACKAGES)
+        extra = [f'github.com/fes-system/fes/sources/software/p{i}' for i in range(6)]
+        # Shuffle heavy packages to the tail to verify they are placed first.
+        packages = [*extra, *reversed(heavy)]
+        commands = test_policy.host_test_commands(full=True, packages=packages)
+        shards = [test_policy.shard_host_commands(commands, i, 3) for i in range(3)]
+        seen = []
+        heavy_per_shard = []
+        for idx, shard in enumerate(shards):
+            primary = next(c for c in shard if c['label'].startswith(test_policy.EXHAUSTIVE_RACE_LABEL))
+            self.assertEqual(primary['label'], f'{test_policy.EXHAUSTIVE_RACE_LABEL} ({idx + 1}/3)')
+            self.assertNotIn('-short', primary['argv'])
+            self.assertEqual(primary['argv'][:4], ['go', 'test', '-race', '-timeout'])
+            shard_pkgs = primary['argv'][5:]
+            seen.extend(shard_pkgs)
+            heavy_per_shard.append(sum(1 for pkg in shard_pkgs if pkg in heavy))
+        self.assertCountEqual(seen, packages)
+        self.assertEqual(sorted(heavy_per_shard), [1, 2, 2])
+        others = [(c['cwd'], c['argv']) for shard in shards for c in shard
+                  if not c['label'].startswith(test_policy.EXHAUSTIVE_RACE_LABEL)]
+        self.assertCountEqual(others, [(c['cwd'], c['argv']) for c in commands
+                                       if c['label'] != test_policy.EXHAUSTIVE_RACE_LABEL])
+
+        listing = '\n'.join(packages) + '\n'
+        with patch.object(host_tests.subprocess, 'check_output', return_value=listing), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(host_tests.main(['--full', '--plan-only', '--shard', '2/3']), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report['mode'], 'full')
+        self.assertEqual(report['shard'], '2/3')
+        self.assertEqual(report['commands'], shards[1])
 
     def test_race_focus_matches_concurrency_names_only(self):
         pattern = re.compile(test_policy.HOST_RACE_FOCUS)
@@ -467,13 +502,16 @@ class ParentFilterTests(unittest.TestCase):
                         def ids(partition):
                             return set(parent_tests.filter_suite(_synthetic_suite(), video=video,
                                 media=media, modules=modules, partition=partition)[1])
-                        all_ids, software, real_media = [ids(p) for p in ('all', 'software', 'media')]
-                        self.assertFalse(software & real_media)
-                        self.assertEqual(software | real_media, all_ids)
+                        all_ids, software, real_video, real_media = [
+                            ids(p) for p in ('all', 'software', 'video', 'media')]
+                        self.assertEqual(len(software) + len(real_video) + len(real_media), len(all_ids))
+                        self.assertEqual(software | real_video | real_media, all_ids)
                         self.assertEqual(bool(real_media), media)
-        self.assertEqual(parent_tests.parent_partitions(False), ['software'])
-        self.assertEqual(parent_tests.parent_partitions(True), ['software', 'media'])
-        with self.assertRaises(ValueError): parent_tests.parent_partitions('false')
+                        self.assertEqual(bool(real_video), video and modules is None)
+                modes = {'video': video, 'media': media}
+                self.assertEqual(parent_tests.parent_partitions(modes),
+                                 ['software'] + ['video'] * video + ['media'] * media)
+        with self.assertRaises(ValueError): parent_tests.parent_partitions({'video': 'false', 'media': False})
         with self.assertRaises(ValueError): parent_tests.filter_suite(_synthetic_suite(), partition='unknown')
 
     def test_software_partition_does_not_require_or_execute_media_setup(self):
@@ -495,16 +533,15 @@ class ParentFilterTests(unittest.TestCase):
         script = str(ROOT / 'scripts/parent_tests.py')
         for media in (False, True):
             reports = {}
-            for partition in ('all', *parent_tests.parent_partitions(media)):
+            for partition in ('all', *parent_tests.parent_partitions({'video': True, 'media': media})):
                 result = subprocess.run([sys.executable, script, '--plan-only', '--video', 'true',
                     '--media', str(media).lower(), '--partition', partition],
                     capture_output=True, text=True, check=True)
                 reports[partition] = set(json.loads(result.stdout)['selected'])
-            software = reports['software']; real_media = reports.get('media', set())
-            self.assertEqual(software | real_media, reports['all'])
-            self.assertFalse(software & real_media)
-            self.assertTrue(software)
-            self.assertEqual(bool(real_media), media)
+            combined = reports.pop('all')
+            self.assertEqual(set().union(*reports.values()), combined)
+            self.assertEqual(sum(map(len, reports.values())), len(combined))
+            self.assertTrue(all(reports.values()))
 
     def test_fast_modes_omit_heavy_classes_before_any_setup(self):
         suite, selected, omitted = parent_tests.filter_suite(

@@ -366,7 +366,7 @@ FDC_DIVERGENCES = CORE / 'sim/fdc_divergences.toml'
 ATAPI_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_atapi.sv')
 ATAPI_DIVERGENCES = CORE / 'sim/atapi_divergences.toml'
 CDDA_RTL = (CORE / 'rtl/pc386_rate.sv', CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_cdda.sv')
-MPU401_RTL = (CORE / 'rtl/pc386_mpu401.sv',)
+MPU401_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv')
 MPU401_BRIDGE_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_mpu401.sv', CORE / 'rtl/pc386_mpu401_bridge.sv')
 PORT2_RTL = (CORE / 'rtl/pc386_ram.sv', CORE / 'rtl/pc386_port2.sv')
 LIBMISTER_RUNTIME_SRC = ROOT.parent / 'libmister-runtime/src'
@@ -695,6 +695,11 @@ def run_machine(testbench: Path, suite: str, arguments: list[str], images: dict,
     directory = OUTPUT / suite
     directory.mkdir(parents=True, exist_ok=True)
     command = [str(testbench), '--bios', str(images['bios']), '--vgabios', str(images['vgabios']), *arguments]
+    if '--boot-device' not in arguments and '--floppy' not in arguments:
+        # HDD-only suites mount no media in A:; boot C: first so POST skips
+        # the authentic ~1.05 s empty-floppy timeout (#749). Floppy suites
+        # pass --floppy or --boot-device 1; CD suites pass --boot-device 2.
+        command += ['--boot-device', '0']
     if 'fes_at' in images:
         # Press Enter during POST, before the DOS command queue starts.
         command += ['--boot-key', '0.1:\n']
@@ -2391,7 +2396,7 @@ def run_cdda(args) -> dict:
 
 def run_mpu401(args) -> dict:
     mpu_tb = verilate(args.verilator, 'mpu401', 'pc386_mpu401', MPU401_RTL, CORE / 'sim/mpu401_tb.cpp', [],
-                      args.jobs)
+                      args.jobs, defines=('PC386_RAM_COLLISION',))
     mpu_dir = OUTPUT / 'mpu401'
     mpu_log = mpu_dir / 'mpu401.log'
     mpu_log.write_text('')

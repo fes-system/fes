@@ -28,7 +28,7 @@ func (e *coreRemoveAdmissionError) Error() string { return "core entry removal b
 
 func coreLibraryCommand(name string) bool {
 	switch name {
-	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-disk-geometry", "core-media-select", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
+	case "video-parts", "video-part-install", "video-profile", "core-video", "core-media-capabilities", "core-media-install", "core-hard-disk-install", "core-cd-install", "core-disk-geometry", "core-media-select", "core-media-name", "core-disk-set", "core-settings", "core-progress", "core-settings-set", "core-install", "core-list", "core-check", "core-entry", "core-select", "core-remove", "create-blank-st-disk", "shelf", "shelf-new", "shelf-copy", "shelf-revert", "shelf-rename", "shelf-delete":
 		return true
 	}
 	return false
@@ -115,9 +115,17 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(parsed.GameID)+"/disk-geometry"
 		data, _ = json.Marshal(map[string]any{"expected_package_id": parsed.PackageID, "expected_media_id": parsed.MediaID, "geometry": parsed.Geometry})
 	case "core-disk-set":
+		unit := uint8(0)
+		if len(args) == 7 {
+			parsedUnit, err := parseMediaUnitArg(args[6])
+			if err != nil {
+				return commandResult{err: err, exit: 1}
+			}
+			unit = parsedUnit
+		}
 		expected, next := diskSetArg(args[4]), diskSetMediaArg(args[5])
 		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(args[1])+"/media-set"
-		data, _ = json.Marshal(map[string]any{"expected_package_id": args[2], "expected_media_id": args[3], "expected_more_media": expected, "more_media": next})
+		data, _ = json.Marshal(map[string]any{"unit": unit, "expected_package_id": args[2], "expected_media_id": args[3], "expected_more_media": expected, "more_media": next})
 	case "core-media-select":
 		expected, next := args[3], args[4]
 		if expected == "none" {
@@ -126,15 +134,30 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 		if next == "none" {
 			next = ""
 		}
+		unit := uint8(0)
 		role := ""
-		if next != "" {
-			role = "blob"
-			if len(args) == 6 {
-				role = args[5]
+		if len(args) == 6 {
+			u, r, err := parseSlotRoleArg(args[5], next == "")
+			if err != nil {
+				return commandResult{err: err, exit: 1}
 			}
+			unit, role = u, r
+		} else if next != "" {
+			role = "blob"
 		}
 		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(args[1])+"/media"
-		data, _ = json.Marshal(map[string]string{"expected_package_id": args[2], "expected_media_id": expected, "media_role": role, "media_id": next})
+		data, _ = json.Marshal(map[string]any{"unit": unit, "expected_package_id": args[2], "expected_media_id": expected, "media_role": role, "media_id": next})
+	case "core-media-name":
+		unit := uint8(0)
+		if len(args) == 6 {
+			parsedUnit, err := parseMediaUnitArg(args[5])
+			if err != nil {
+				return commandResult{err: err, exit: 1}
+			}
+			unit = parsedUnit
+		}
+		method, path = http.MethodPut, "/api/v1/library/core-entries/"+url.PathEscape(args[1])+"/media-name"
+		data, _ = json.Marshal(map[string]any{"unit": unit, "expected_package_id": args[2], "media_id": args[3], "media_name": args[4]})
 	case "core-settings", "core-progress", "core-settings-set":
 		if protocol.ValidateGameID(args[1]) != nil {
 			return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "game ID is invalid"}, exit: 1}
@@ -170,10 +193,22 @@ func runCoreLibraryCommand(ctx context.Context, origin string, args []string) (r
 			entry["firmware_required"] = true
 			rest = rest[:n-1]
 		}
-		if len(rest) == 2 {
-			entry["media_role"], entry["media_id"] = rest[0], rest[1]
-		} else if len(rest) != 0 {
-			return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core entry is title, package ID, optional media, optional firmware"}, exit: 1}
+		if len(rest)%2 != 0 {
+			return commandResult{err: &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core entry is title, package ID, optional media slot pairs, optional firmware"}, exit: 1}
+		}
+		if len(rest) == 2 && rest[0] == "cartridge" {
+			entry["cartridge_media_id"] = rest[1]
+		} else if len(rest) > 0 {
+			media := make([]catalog.SlotMedia, 0, len(rest)/2)
+			for i := 0; i < len(rest); i += 2 {
+				u, r, err := parseSlotRoleArg(rest[i], false)
+				if err != nil {
+					return commandResult{err: err, exit: 1}
+				}
+				id, name, _ := strings.Cut(rest[i+1], "=")
+				media = append(media, catalog.SlotMedia{Unit: u, Role: r, MediaID: id, Name: name})
+			}
+			entry["media"] = media
 		}
 		data, _ = json.Marshal(entry)
 	case "core-select":
@@ -386,12 +421,20 @@ func (cmd diskGeometryCommand) matches(body []byte) error {
 	var entry struct {
 		GameID       string                 `json:"game_id"`
 		PackageID    string                 `json:"package_id"`
-		MediaID      string                 `json:"media_id"`
-		MediaRole    string                 `json:"media_role"`
+		Media        []catalog.SlotMedia    `json:"media"`
 		DiskGeometry *protocol.DiskGeometry `json:"disk_geometry"`
 	}
-	if json.Unmarshal(body, &entry) != nil || entry.GameID != cmd.GameID || entry.PackageID != cmd.PackageID || entry.MediaID != cmd.MediaID ||
-		entry.MediaRole != protocol.HardDiskRole || !reflect.DeepEqual(entry.DiskGeometry, cmd.Geometry) {
+	if json.Unmarshal(body, &entry) != nil || entry.GameID != cmd.GameID || entry.PackageID != cmd.PackageID || !reflect.DeepEqual(entry.DiskGeometry, cmd.Geometry) {
+		return &protocol.APIError{Code: protocol.CodeInternal, Message: "disk geometry response differs from the request"}
+	}
+	var unit0 *catalog.SlotMedia
+	for i := range entry.Media {
+		if entry.Media[i].Unit == protocol.AtaDiskUnit {
+			unit0 = &entry.Media[i]
+			break
+		}
+	}
+	if unit0 == nil || unit0.MediaID != cmd.MediaID || unit0.Role != protocol.HardDiskRole {
 		return &protocol.APIError{Code: protocol.CodeInternal, Message: "disk geometry response differs from the request"}
 	}
 	return nil
@@ -463,10 +506,9 @@ func (cmd blankAtariStCommand) matches(body []byte) error {
 		Heads   int    `json:"heads"`
 		Sectors int    `json:"sectors"`
 		Entry   *struct {
-			GameID    string `json:"game_id"`
-			PackageID string `json:"package_id"`
-			MediaID   string `json:"media_id"`
-			MediaRole string `json:"media_role"`
+			GameID    string              `json:"game_id"`
+			PackageID string              `json:"package_id"`
+			Media     []catalog.SlotMedia `json:"media"`
 		} `json:"entry"`
 	}
 	want := int64(geometry.Tracks) * int64(geometry.Heads) * int64(geometry.Sectors) * 512
@@ -474,13 +516,54 @@ func (cmd blankAtariStCommand) matches(body []byte) error {
 		return &protocol.APIError{Code: protocol.CodeInternal, Message: "blank ST disk response does not match the request"}
 	}
 	if cmd.Bind {
-		if result.Entry == nil || result.Entry.GameID != cmd.GameID || result.Entry.PackageID != cmd.PackageID || result.Entry.MediaRole != protocol.DiskRole || result.Entry.MediaID != result.MediaID {
+		var unit0 *catalog.SlotMedia
+		if result.Entry != nil {
+			for i := range result.Entry.Media {
+				if result.Entry.Media[i].Unit == protocol.AtariStFloppyUnit {
+					unit0 = &result.Entry.Media[i]
+					break
+				}
+			}
+		}
+		if result.Entry == nil || result.Entry.GameID != cmd.GameID || result.Entry.PackageID != cmd.PackageID || unit0 == nil || unit0.Role != protocol.DiskRole || unit0.MediaID != result.MediaID {
 			return &protocol.APIError{Code: protocol.CodeInternal, Message: "blank ST disk response does not match the request"}
 		}
 	} else if result.Entry != nil {
 		return &protocol.APIError{Code: protocol.CodeInternal, Message: "blank ST disk response does not match the request"}
 	}
 	return nil
+}
+
+func parseMediaUnitArg(s string) (uint8, error) {
+	v, err := strconv.ParseUint(s, 10, 8)
+	if err != nil || !protocol.ValidMediaUnit(uint8(v)) {
+		return 0, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "media unit must be 0..7"}
+	}
+	return uint8(v), nil
+}
+
+func parseSlotRoleArg(spec string, allowEmpty bool) (uint8, string, error) {
+	if unitStr, role, ok := strings.Cut(spec, ":"); ok {
+		unit, err := parseMediaUnitArg(unitStr)
+		if err != nil {
+			return 0, "", err
+		}
+		if allowEmpty && (role == "" || role == "none") {
+			return unit, "", nil
+		}
+		return unit, role, nil
+	}
+	if allowEmpty && (spec == "" || spec == "none") {
+		return 0, "", nil
+	}
+	switch spec {
+	case protocol.CDRole:
+		return protocol.AtapiCdUnit, spec, nil
+	case protocol.FloppyRole:
+		return protocol.PcFloppyUnitA, spec, nil
+	default:
+		return 0, spec, nil
+	}
 }
 
 // diskSetMediaArg reads disks 2 to N as comma-separated MEDIA_ID=NAME pairs,

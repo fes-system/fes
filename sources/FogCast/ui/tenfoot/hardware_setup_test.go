@@ -3,7 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
@@ -77,7 +78,7 @@ func TestInstalledCoreSetupKeepsUsableSiblingPackages(t *testing.T) {
 					return transport.RoundTrip(r)
 				})
 			}
-			a := newTestApp(NewClient(server.URL, httpClient), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, httpClient), 1280, 720)
 			a.ctx = ctx
 			a.coreLibrary.Cores = []hostclient.AvailableCore{{Label: "cached"}}
 			a.mu.Lock()
@@ -130,19 +131,24 @@ func TestHardwareCassetteSelectsNextLaunchAndKeepsExpectedBinding(t *testing.T) 
 				"interface": map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
 			}}})
 		case "/api/v1/library/core-entries/test-zx81/media":
-			var body map[string]string
+			var body struct {
+				ExpectedPackageID string `json:"expected_package_id"`
+				ExpectedMediaID   string `json:"expected_media_id"`
+				MediaRole         string `json:"media_role"`
+				MediaID           string `json:"media_id"`
+			}
 			json.NewDecoder(r.Body).Decode(&body)
 			mu.Lock()
-			selection = body
+			selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 		default:
 			t.Errorf("unexpected lifecycle/catalog request: %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx81", CoreID: "fes.zx81", PackageID: pkg, ExpectedMediaID: expected})
@@ -199,30 +205,39 @@ func TestHardwareTapeRoleFollowsDeclaredPackage(t *testing.T) {
 					body, _ := io.ReadAll(r.Body)
 					json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: mediaID, Size: int64(len(body))})
 				case "/api/v1/library/core-entries/test-zx81/media":
-					var body map[string]string
+					var body struct {
+						ExpectedPackageID string `json:"expected_package_id"`
+						ExpectedMediaID   string `json:"expected_media_id"`
+						MediaRole         string `json:"media_role"`
+						MediaID           string `json:"media_id"`
+					}
 					json.NewDecoder(r.Body).Decode(&body)
 					mu.Lock()
-					selection = body
+					selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 					mu.Unlock()
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 				case "/api/v1/library/core-entries/test-zx81/media-name":
 					if tc.oldHost {
 						http.NotFound(w, r)
 						return
 					}
-					var body map[string]string
+					var body struct {
+						ExpectedPackageID string `json:"expected_package_id"`
+						MediaID           string `json:"media_id"`
+						MediaName         string `json:"media_name"`
+					}
 					json.NewDecoder(r.Body).Decode(&body)
 					mu.Lock()
-					named = body
+					named = map[string]string{"expected_package_id": body.ExpectedPackageID, "media_id": body.MediaID, "media_name": body.MediaName}
 					mu.Unlock()
-					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, MediaID: body["media_id"], MediaName: body["media_name"]})
+					json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: tc.role, MediaID: body.MediaID, Name: body.MediaName}}})
 				default:
 					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 					http.Error(w, "unexpected", 500)
 				}
 			}))
 			defer server.Close()
-			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			app.ctx = context.Background()
 			app.mu.Lock()
 			app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx81", CoreID: "fes.zx81", PackageID: pkg, ExpectedMediaID: ""})
@@ -289,7 +304,7 @@ func TestHardwarePickerOmitsZX81StartersForZX80(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"tapes": []hostclient.HardwareTape{}})
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: "test-zx80", CoreID: "fes.zx80", PackageID: strings.Repeat("a", 64), ExpectedMediaID: ""})
@@ -362,23 +377,31 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 				"interface": map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
 			}}})
 		case "/api/v1/library/core-entries/test-zx80/media":
-			var body map[string]string
+			var body struct {
+				ExpectedPackageID string `json:"expected_package_id"`
+				ExpectedMediaID   string `json:"expected_media_id"`
+				MediaRole         string `json:"media_role"`
+				MediaID           string `json:"media_id"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode cassette selection: %v", err)
 			}
 			mu.Lock()
-			selection = body
+			selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, MediaID: body["media_id"], MediaRole: body["media_role"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
 		case "/api/v1/library/core-entries/test-zx80/media-name":
-			var body map[string]string
+			var body struct {
+				MediaID   string `json:"media_id"`
+				MediaName string `json:"media_name"`
+			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Errorf("decode cassette name: %v", err)
 			}
 			mu.Lock()
-			named = body["media_name"]
+			named = body.MediaName
 			mu.Unlock()
-			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, MediaID: body["media_id"], MediaName: body["media_name"]})
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx80", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: "cassette", MediaID: body.MediaID, Name: body.MediaName}}})
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			http.Error(w, "unexpected", http.StatusInternalServerError)
@@ -386,7 +409,7 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 	}))
 	defer server.Close()
 	defer releaseFileResponse()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.coreLibrary.Open = true
@@ -442,7 +465,7 @@ func TestHardwarePickerShowsSavedTimexPrograms(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"tapes": []hostclient.HardwareTape{saved}})
 			}))
 			defer server.Close()
-			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			app.ctx = context.Background()
 			app.mu.Lock()
 			app.openHardwarePickerLocked(rooms.Action{Kind: rooms.ActionHardwareTapes, GameID: gameID, CoreID: coreID, PackageID: strings.Repeat("a", 64), ExpectedMediaID: ""})
@@ -465,7 +488,7 @@ func TestHardwarePickerShowsSavedTimexPrograms(t *testing.T) {
 }
 
 func TestHardwarePickerDoesNotOpenDuringPlay(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	app.session = hostclient.SessionResult{State: "active"}
 	app.roomsIndex = rooms.NewIndex(rooms.Examples())
 	app.mu.Lock()

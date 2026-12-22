@@ -125,7 +125,7 @@ NO_PYTHON_GUI_OPTIONS = {
 # normalized argv digest (slot, synth, output and GPU are fixed test values).
 # The search vectors follow the former search_placer_qor._run_nextpnr order;
 GOLDENS = {
-    "fes.menu": ("2dab30da3b734c32b1ff52bfd0cdc035cca4bfe1fcc3989461bf3432be25e958", "b840cd3425c9582751f1a7847d988db554f889f0a27f7a234ad25077ccd473df"),
+    "fes.menu": ("4919e1c1e6b21cd7734b292479f2e767236106859689d3886e68836b3d48651e", "f8c7b9761fd3c4d2951552d32230161c130df9549a60ea3f4ec3ec69a7c754a0"),
     "fes.pong": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
     "fes.zx81": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
     "fes.zx80": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
@@ -154,7 +154,7 @@ GOLDENS = {
 # seed/weight pair. These are independent of the recipe hash and protect the
 # migrated argv layout and each production combination.
 ARGV_MATRIX_GOLDENS = {
-    "fes.menu": "d356ffdf406928e2d588be6e41f92ef4a51dd6b02fce5e660f123c97d2cd7bcb",
+    "fes.menu": "349d06a09bf76fc03a01c417b32e1560472b438ebe57c7cfb6459d969da17a3a",
     "fes.pong": "177f0476e55e89727fd172de68e2a08b4c684e2a0c99184e4330acfaa4efa85c",
     "fes.zx81": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",
     "fes.zx80": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",

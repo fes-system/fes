@@ -10,8 +10,8 @@ import (
 )
 
 type sessionLiveMediaLoader interface {
-	ReplaceLiveMedia(context.Context, string, string, protocol.DevelopmentMediaBinding) (protocol.Status, error)
-	ClearLiveMedia(context.Context, protocol.DevelopmentMediaBinding) (protocol.Status, error)
+	ReplaceLiveMedia(context.Context, uint8, string, string, protocol.DevelopmentMediaBinding) (protocol.Status, error)
+	ClearLiveMedia(context.Context, uint8, protocol.DevelopmentMediaBinding) (protocol.Status, error)
 }
 
 func registerLiveMediaSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
@@ -19,24 +19,26 @@ func registerLiveMediaSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 	mux.HandleFunc("POST /api/v1/session/live-media", func(w http.ResponseWriter, r *http.Request) {
 		b, valid := protocol.DevelopmentMediaHeaders(r.Header)
 		ids := r.Header.Values(protocol.HostSessionIDHeader)
-		types := r.Header.Values("Content-Type")
 		if !valid || len(ids) != 1 || ids[0] == "" || b.Target == "" ||
 			len(r.Header.Values(protocol.HostTargetHeader)) != 1 ||
 			len(r.Header.Values(protocol.HostTargetIDHeader)) > 1 ||
-			len(types) != 1 || types[0] != "application/json" || len(r.TransferEncoding) != 0 ||
+			!exactMediaJSON(r) || len(r.TransferEncoding) != 0 ||
 			r.ContentLength < 1 || r.ContentLength > 1<<20 {
 			writeSessionError(w, protocol.LiveMediaRequestError())
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		var req protocol.LiveMediaRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil ||
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+			req.Unit == nil || !protocol.ValidMediaUnit(*req.Unit) ||
 			protocol.ValidateDigest(req.MediaID) != nil || req.Name != "" && !protocol.AdmitLiveMediaName(req.Name) {
 			writeSessionError(w, protocol.LiveMediaRequestError())
 			return
 		}
 		coordinator := s.forSessionID(ids[0])
-		result, err := coordinator.replaceLiveMedia(r.Context(), ids[0], req.MediaID, req.Name, b)
+		result, err := coordinator.replaceLiveMedia(r.Context(), ids[0], *req.Unit, req.MediaID, req.Name, b)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -46,17 +48,25 @@ func registerLiveMediaSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 	mux.HandleFunc("POST /api/v1/session/live-media/clear", func(w http.ResponseWriter, r *http.Request) {
 		b, valid := protocol.DevelopmentMediaHeaders(r.Header)
 		ids := r.Header.Values(protocol.HostSessionIDHeader)
-		r.Body = http.MaxBytesReader(w, r.Body, 1)
-		body, err := io.ReadAll(r.Body)
 		if !valid || len(ids) != 1 || ids[0] == "" || b.Target == "" ||
 			len(r.Header.Values(protocol.HostTargetHeader)) != 1 ||
 			len(r.Header.Values(protocol.HostTargetIDHeader)) > 1 ||
-			err != nil || len(body) != 0 || len(r.TransferEncoding) != 0 {
+			!exactMediaJSON(r) || len(r.TransferEncoding) != 0 ||
+			r.ContentLength < 1 || r.ContentLength > 1024 {
+			writeSessionError(w, protocol.LiveMediaRequestError())
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1024)
+		var req protocol.LiveMediaClearRequest
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil || decoder.Decode(&struct{}{}) != io.EOF ||
+			req.Unit == nil || !protocol.ValidMediaUnit(*req.Unit) {
 			writeSessionError(w, protocol.LiveMediaRequestError())
 			return
 		}
 		coordinator := s.forSessionID(ids[0])
-		result, err := coordinator.clearLiveMedia(r.Context(), ids[0], b)
+		result, err := coordinator.clearLiveMedia(r.Context(), ids[0], *req.Unit, b)
 		if err != nil {
 			writeSessionError(w, err)
 			return
@@ -65,7 +75,7 @@ func registerLiveMediaSessionRoutes(mux *http.ServeMux, s *sessionCoordinator) {
 	})
 }
 
-func (s *sessionCoordinator) replaceLiveMedia(ctx context.Context, id, mediaID, name string, b protocol.DevelopmentMediaBinding) (sessionResult, error) {
+func (s *sessionCoordinator) replaceLiveMedia(ctx context.Context, id string, unit uint8, mediaID, name string, b protocol.DevelopmentMediaBinding) (sessionResult, error) {
 	if !s.matchesSessionTargetBinding(ctx, b) {
 		return sessionResult{}, protocol.LiveMediaIdentityError()
 	}
@@ -85,25 +95,25 @@ func (s *sessionCoordinator) replaceLiveMedia(ctx context.Context, id, mediaID, 
 	if !ok {
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
-	status, err := loader.ReplaceLiveMedia(ctx, mediaID, name, b)
+	status, err := loader.ReplaceLiveMedia(ctx, unit, mediaID, name, b)
 	if err != nil {
 		if !protocol.LiveMediaNoChange(err) {
 			s.mu.Lock()
-			s.clearLiveMediaNameLocked()
+			s.clearLiveMediaUnitNameLocked(unit)
 			s.mu.Unlock()
 		}
 		return sessionResult{}, err
 	}
 	s.ensureFlight()
 	s.mu.Lock()
-	s.liveMediaName, s.liveMediaBinding, s.liveMediaFlightID, s.liveMediaEjected = name, b, s.flightID, false
+	s.setLiveMediaUnitNameLocked(unit, name, b, s.flightID)
 	s.mu.Unlock()
 	result := s.publicCurrentSession(status)
 	s.recordStamp("session.live_media", result, nil, clientStamp{})
 	return result, nil
 }
 
-func (s *sessionCoordinator) clearLiveMedia(ctx context.Context, id string, b protocol.DevelopmentMediaBinding) (sessionResult, error) {
+func (s *sessionCoordinator) clearLiveMedia(ctx context.Context, id string, unit uint8, b protocol.DevelopmentMediaBinding) (sessionResult, error) {
 	if !s.matchesSessionTargetBinding(ctx, b) {
 		return sessionResult{}, protocol.LiveMediaIdentityError()
 	}
@@ -123,20 +133,25 @@ func (s *sessionCoordinator) clearLiveMedia(ctx context.Context, id string, b pr
 	if !ok {
 		return sessionResult{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "requested operation is unsupported"}
 	}
-	status, err := loader.ClearLiveMedia(ctx, b)
+	status, err := loader.ClearLiveMedia(ctx, unit, b)
 	if err != nil {
 		if !protocol.LiveMediaNoChange(err) {
 			s.mu.Lock()
-			s.clearLiveMediaNameLocked()
+			s.clearLiveMediaUnitNameLocked(unit)
 			s.mu.Unlock()
 		}
 		return sessionResult{}, err
 	}
 	s.mu.Lock()
-	s.liveMediaName = ""
-	s.liveMediaBinding = b
-	s.liveMediaFlightID = s.flightID
-	s.liveMediaEjected = true
+	if s.liveMediaBinding != b || s.liveMediaFlightID != s.flightID {
+		s.liveMediaNames = nil
+		s.liveMediaBinding = b
+		s.liveMediaFlightID = s.flightID
+	}
+	s.clearLiveMediaUnitNameLocked(unit)
+	if unit == 0 {
+		s.liveMediaEjected = true
+	}
 	s.mu.Unlock()
 	result := s.publicCurrentSession(status)
 	s.recordStamp("session.live_media_clear", result, nil, clientStamp{})

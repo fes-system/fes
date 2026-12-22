@@ -3,6 +3,7 @@
 
 #include "native/linux/mmio.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
+#include "native/linux/de25_pr_bridge_mmio.hpp"
 #include "native/linux/de25_pr_mmio.hpp"
 #include "native/de25_pr_control.hpp"
 #include "native/hardware.hpp"
@@ -227,6 +228,42 @@ void TestPrClientOperatesThroughPhysicalAddressTranslation()
     assert(!write.ok() && write.message=="injected rejected write");
 }
 
+void TestPrBridgeMenuAudioAllowlist()
+{
+	Operations operations;
+	{
+		mister::native::LinuxMmio physical(operations);
+		mister::native::De25PrBridgeMmio bridge(physical);
+		operations.values[0x30cu] = 0x4d411000u;
+		std::uint32_t value = 0;
+		assert(bridge.Read32(0x0cu, &value).ok() && value == 0x4d411000u);
+		assert(bridge.Write32(0x08u, 0x01u).ok());
+		assert(bridge.Write32(0x0cu, 0x80007fffu).ok());
+		assert(!bridge.Write32(0x08u, 0x02u).ok());
+		assert(!bridge.Write32(0x08u, 0x00u).ok());
+		assert(!bridge.Write32(0x04u, 0x01u).ok());
+		assert(!bridge.Write32(0x10u, 0x01u).ok());
+		assert(!bridge.Read32(0x20u, &value).ok());
+		assert(!bridge.Read32(0x24u, &value).ok());
+		assert(!bridge.Read32(0x30u, &value).ok());
+		operations.values[0x328u] = 0x41431000u;
+		operations.values[0x32cu] = 0x1234abcdU;
+		assert(bridge.Read32(0x28u, &value).ok() && value == 0x41431000u);
+		assert(bridge.Read32(0x2cu, &value).ok() && value == 0x1234abcdU);
+		assert(bridge.Write32(0x28u, 0x01u).ok());
+		assert(!bridge.Write32(0x28u, 0x02u).ok());
+		assert(!bridge.Write32(0x28u, 0x00u).ok());
+		assert(!bridge.Write32(0x2cu, 0x01u).ok());
+		const std::vector<std::pair<std::size_t, std::uint32_t>> expected = {
+			{0x308u, 0x01u},
+			{0x30cu, 0x80007fffu},
+			{0x328u, 0x01u},
+		};
+		assert(operations.writes == expected);
+	}
+	assert(operations.unmap_calls == 1 && operations.close_calls == 1);
+}
+
 } // namespace
 
 int main()
@@ -240,6 +277,7 @@ int main()
     TestPrReadsAndWritesUseOnlyTheAuditedCpuResource();
     TestPrRefusesOtherRegistersBeforeOpeningOrMapping();
     TestPrClientOperatesThroughPhysicalAddressTranslation();
-	puts("mmio_test: 9 passed");
+	TestPrBridgeMenuAudioAllowlist();
+	puts("mmio_test: 10 passed");
 	return 0;
 }

@@ -24,7 +24,7 @@ struct Machine {
     // write-back data cache's modified lines and queued victims read in place
     // of DDR, which they are not yet in (at_memory_peek.vlt exposes them).
     // Writes through mem go to DDR, as DMA's would.
-    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 24, 0);
+    std::vector<uint8_t> dram = std::vector<uint8_t>(1u << 25, 0);
     uint8_t program_byte(uint32_t a) {
         const auto& r=*rtl.rootp;
         const uint32_t line=a>>4, set=line&8191;
@@ -87,7 +87,7 @@ struct Machine {
         dma_done = rtl.dma_done;
         data = dma_done ? rtl.dma_rdata : rtl.cpu_rdata;
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
-            check(rtl.av_address >= 0x3400000 && rtl.av_address < 0x3500000, "guest DDR escaped physical window");
+            check(rtl.av_address >= 0x3400000 && rtl.av_address < 0x3600000, "guest DDR escaped physical window");
             auto address = (rtl.av_address - 0x3400000) << 4;
             check(address < 0xa0000 || address >= 0xc0000, "VGA went through the cache");
             if (rtl.av_write)
@@ -518,10 +518,140 @@ static void two_way_data_cache(Machine& m) {
     std::cout<<"PASS group refill leaves resident lines in their ways\n";
 }
 
+// The early port, announcements and committed stores, which only the integer
+// pipes use, with the same RAM mapped to itself or paging off.
+static void early_port(bool paged) {
+    Machine m;
+    constexpr uint32_t ram=0x20000, other=ram+0x3000, code=0x30000;
+    auto put = [&](uint32_t a, uint32_t v) { for (unsigned i=0;i<4;i++) m.mem[a+i]=v>>(8*i); };
+    auto word = [&](uint32_t a) {
+        return uint32_t(m.mem[a]) | uint32_t(m.mem[a+1])<<8 | uint32_t(m.mem[a+2])<<16 | uint32_t(m.mem[a+3])<<24;
+    };
+    m.no_ram_wait=true;
+    m.rtl.reset=1; m.step(); m.rtl.reset=0;
+    put(0x4000,0x5067); put(0x4004,0x6067);
+    for (uint32_t p=0;p<0x800;p++) put(0x5000+4*p,p<<12 | 0x67);   // 0 to 8 MiB
+    m.rtl.paging=paged; m.rtl.directory=4; m.rtl.fetch_required=4;
+    m.rtl.pc=m.rtl.fetch_eip=code;
+    m.fetch(code,0);
+    for (unsigned i=0;i<8;i++) put(ram+4*i,0x11110000+i);
+    auto settle = [&](unsigned n=40) { while (n--) m.step(); };
+    // Sends one early access and gives its answer, which has a fixed clock.
+    struct Answer { bool hit, pair; uint32_t data, second; };
+    auto early = [&](uint32_t a, unsigned be, bool store=false, bool intent=false, bool pair=false, unsigned second=0) {
+        m.rtl.cpu_early=1; m.rtl.cpu_early_addr=a; m.rtl.cpu_early_be=be; m.rtl.cpu_early_write=store;
+        m.rtl.cpu_early_intent=intent; m.rtl.cpu_early_pair=pair; m.rtl.cpu_early_second=second;
+        m.step();
+        m.rtl.cpu_early=0;
+        m.rtl.clk=0; m.rtl.eval();
+        Answer r{bool(m.rtl.cpu_early_hit),bool(m.rtl.cpu_early_pair_done),m.rtl.cpu_rdata,m.rtl.cpu_second_rdata};
+        m.step();
+        return r;
+    };
+    // An announced access: its request follows one clock later.
+    auto announce = [&](uint32_t a, bool store, bool pair, unsigned second) {
+        m.rtl.cpu_announce=1; m.rtl.cpu_announce_write=store; m.rtl.cpu_announce_addr=a; m.rtl.cpu_announce_be=15;
+        m.rtl.cpu_announce_pair=pair; m.rtl.cpu_announce_second=second;
+        m.step();
+        m.rtl.cpu_announce=0;
+    };
+    auto commit = [&](uint32_t a, uint32_t v, bool pair=false, unsigned second=0, uint32_t v2=0) {
+        check(early(a,15,true,false,pair,second).hit,"no promise for a store about to be committed");
+        announce(a,true,pair,second);
+        m.rtl.cpu_valid=1; m.rtl.cpu_write=1; m.rtl.cpu_addr=a; m.rtl.cpu_be=15; m.rtl.cpu_span=0;
+        m.rtl.cpu_wdata=v; m.rtl.cpu_second_wdata=v2; m.rtl.cpu_commit=1;
+        m.step();
+        m.rtl.cpu_valid=0; m.rtl.cpu_commit=0; m.rtl.cpu_write=0; m.rtl.cpu_wdata=0xdeadbeef; m.rtl.cpu_second_wdata=0xdeadbeef;
+    };
+    auto warm = [&](uint32_t a) { const auto v=m.transfer(a,15); check(!m.cpu_faulted,"warming read faulted"); settle(); return v; };
+
+    // A line in the cache is answered, with its second dword; one that is
+    // not, or that crosses out of its line, is not.
+    m.transfer(ram,15,true,0x11110000); settle();
+    warm(ram);
+    Answer r=early(ram+4,15,false,false,true,12);
+    check(r.hit && r.pair && r.data==0x11110001 && r.second==0x11110003,"early pair in the cache was not answered");
+    check(early(ram+2,15).data==0x00011111,"early misaligned load in its line read wrong bytes");
+    check(!early(ram+14,15).hit,"early load across two lines was answered");
+    check(!early(other,15).hit,"early load of an absent line was answered");
+    // Promises, and what is refused both.
+    check(early(ram+8,15,true).hit && early(ram+8,15,false,true).hit,"store to a written RAM page was not promised");
+    check(!early(ram+14,15,true).hit,"store across two lines was promised");
+    for (uint32_t a : {0xa0000u,0xb8000u,0xc0000u,0xf0000u,0xffff0u}) {
+        warm(a); warm(a);
+        check(!early(a,15,true).hit && !early(a,15,false,true).hit,"a store that is not RAM's was promised");
+        check(!early(a,15).hit,"an early load that is not RAM's was answered");
+    }
+    if (!paged) for (uint32_t a : {0x2000000u,0x80000000u,0xfffffff0u})
+        check(!early(a,15,true).hit && !early(a,15).hit,"an address beyond RAM was answered early");
+    // Announced accesses complete, pairs included.
+    announce(ram+4,false,true,8);
+    check(m.transfer(ram+4,15)==0x11110001,"announced load read wrong data");
+    announce(ram+4,true,false,0);
+    m.transfer(ram+4,15,true,0x22220001);
+    check(m.transfer(ram+4,15)==0x22220001,"announced store was lost");
+    // A committed store, alone and as a pair, is seen by the next load.
+    commit(ram+4,0x33330001);
+    check(m.transfer(ram+4,15)==0x33330001,"committed store was lost");
+    commit(ram+8,0x33330002,true,12,0x33330003);
+    check(m.transfer(ram+8,15)==0x33330002 && m.transfer(ram+12,15)==0x33330003,"committed pair was lost");
+    // One committed to an absent line with the bus stalled, then a DMA read.
+    warm(other+0xf00);      // its translation, from a line of its own
+    for (unsigned i=0;i<6;i++) {
+        m.force_ram_wait=true;
+        commit(other+0x100*i,0x44440000+i);
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=other+0x100*i;
+        for (unsigned n=0;n<4;n++) { m.step(); check(!m.dma_done,"DMA passed a committed store"); }
+        m.force_ram_wait=false;
+        for (unsigned n=0;n<200 && !m.dma_done;n++) m.step();
+        check(m.dma_done && (m.data&255)==i,"DMA read before the committed store it followed");
+        m.rtl.dma_valid=0;
+        settle();
+        check(word(other+0x100*i)==0x44440000+i,"committed store did not reach memory");
+    }
+    // Committed into a line held for decode: its bytes are withdrawn, then
+    // fetched as written.
+    m.transfer(code+0x18,15,true,0); settle();
+    m.fetch(code+0x10,0);
+    check(early(code+0x10,15,true).hit,"no promise for a store near the held code");
+    announce(code+0x10,true,false,0);
+    m.rtl.cpu_valid=1; m.rtl.cpu_write=1; m.rtl.cpu_addr=code+0x10; m.rtl.cpu_be=15; m.rtl.cpu_wdata=0x90909090; m.rtl.cpu_commit=1;
+    m.step(); bool withdrawn=m.fetch_invalidated;
+    m.rtl.cpu_valid=0; m.rtl.cpu_commit=0; m.rtl.cpu_write=0;
+    for (unsigned i=0;i<12;i++) { m.step(); withdrawn|=m.fetch_invalidated; }
+    check(withdrawn,"committed store left stale code to decode");
+    m.fetch(code+0x10,0x90909090);
+    // The address line gate folds an odd megabyte on the even one below.
+    m.transfer(0x100000+ram,15,true,0x55550001);
+    m.transfer(ram,15,true,0x55550000); settle(); warm(0x100000+ram); warm(ram);
+    check(early(0x100000+ram,15).data==0x55550001,"open address line gate folded an early load");
+    m.rtl.a20m=1; m.step(); m.step(); settle();
+    if (paged) warm(0x100000+ram);
+    warm(0x100000+ram);
+    r=early(0x100000+ram,15);
+    check(r.hit && r.data==0x55550000,"closed address line gate did not fold an early load");
+    if (paged) m.transfer(0x100000+ram,15,true,0x55550000);
+    commit(0x100000+ram,0x66660000);
+    check(m.transfer(ram,15)==0x66660000,"closed address line gate did not fold a committed store");
+    m.rtl.a20m=0; settle();
+    check(m.transfer(0x100000+ram,15)==0x55550001,"folded store also reached the odd megabyte");
+    // A flush, as a write of CR0 makes, voids what is in flight and
+    // promises nothing on its own clock.
+    m.transfer(ram,15,true,0x77770000);
+    m.rtl.cpu_early=1; m.rtl.cpu_early_write=1; m.rtl.cpu_early_addr=ram; m.rtl.cpu_early_be=15; m.step();
+    m.rtl.cpu_early=0; m.rtl.paging=!paged; m.rtl.tlb_flush=1; m.rtl.clk=0; m.rtl.eval();
+    check(!m.rtl.cpu_early_hit && m.rtl.cpu_early_void,"promise survived a change of paging");
+    m.step(); m.rtl.tlb_flush=0;
+    check(m.transfer(ram,15)==0x77770000 && !m.cpu_faulted,"read after a change of paging was wrong");
+    std::cout<<"PASS early loads, promises and committed stores, paging "<<(paged ? "on" : "off")<<"\n";
+}
+
 int main() {
     try {
         paged_l1_latency();
         paging();
+        early_port(true);
+        early_port(false);
         Machine m;
         m.rtl.pc = m.rtl.fetch_eip = 0xfffffff0;
         m.mem[0xffff0]=0xea;
@@ -581,7 +711,23 @@ int main() {
         std::cout<<"PASS data store keeps the instruction line of its set\n";
         two_way_data_cache(m);
         m.rtl.a20m=0;
-        check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
+        // Verify 16-32 MiB is real RAM (no alias to 0-16 MiB, not VGA/ROM) and >=32 MiB is open bus.
+        const uint32_t low_word = m.transfer(0x0000200,15);
+        m.transfer(0x1000200,15,true,0x55aa1234);
+        m.transfer(0x1000000,15,true,0x12345678);
+        m.transfer(0x1fffffc,15,true,0x89abcdef);
+        check(m.transfer(0x1000200,15)==0x55aa1234,"16-32 MiB RAM readback failed");
+        check(m.transfer(0x0000200,15)==low_word,"16-32 MiB RAM aliased 0-16 MiB");
+        check(m.transfer(0x1000000,15)==0x12345678,"16 MiB boundary RAM readback failed");
+        check(m.transfer(0x1fffffc,15)==0x89abcdef,"32 MiB top RAM readback failed");
+        const unsigned io_before_high = m.io_cycles;
+        for (const uint32_t addr : {0x10a0000u, 0x10b0000u, 0x10c0000u, 0x10f0000u}) {
+            const uint32_t pattern = 0xa5000000u ^ addr;
+            m.transfer(addr,15,true,pattern);
+            check(m.transfer(addr,15)==pattern,"high RAM region misclassified as VGA/ROM");
+        }
+        check(m.io_cycles==io_before_high,"16-32 MiB RAM access reached VGA MMIO");
+        check(m.transfer(0x2000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
         m.rtl.hold=1;
         for (unsigned i=0; i!=20; ++i) m.step();

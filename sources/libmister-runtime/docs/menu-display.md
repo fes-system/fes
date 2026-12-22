@@ -9,7 +9,8 @@ a described menu package for daemon startup. The sealed splash remains the boot
 and failure fallback. A daemon started without a menu selection stays on splash.
 
 Only `fes.menu` format 2 with required fixed video, HPS DDR and menu-display
-1.0 interfaces, and optionally menu-blitter 1.0 or 1.1, can be configured. It is idle
+1.0 interfaces, optionally menu-blitter 1.0 or 1.1, and optionally
+`fes.audio.pcm-s16-stereo-48k` 1.0, can be configured. It is idle
 firmware, not a game. A minor 1 or later declaration receives the larger
 blitter grant; a minor 0 declaration receives only the ordinary two-slot CPU
 grant. Normal package programming, build identity and boot-latched DDR
@@ -102,6 +103,13 @@ slots, so the slot rules below are the client's contract: the runtime checks a
 slot only when a commit names it, and refuses the displayed one.
 
 ### Frames
+
+After activation, DE25 MENU has a validated black scanout before its presenter
+submits a frame. `capture_frame` exposes that initial state as an all-black
+RGB24 image with logical sequence `0` while MENU is idle or loaded as the active
+`fes.menu` package. The two hardware bootstrap frames are hidden from the
+logical sequence. Sequence `0` therefore means the safe-black initial frame is
+displayed, not that no frame can be captured.
 
 A frame uses two JSON lines on **one connection**:
 
@@ -404,6 +412,18 @@ that misses completion, trips the underflow limit or faults the blitter
 reactivates the menu within the budget above before using the splash path. A
 blitter fault holds until execution reset, so reprogramming is its recovery.
 Failed containment requires reboot.
+
+## Output refresh rate
+
+```json
+{"protocol":2,"operation":"display_refresh","refresh_hz":50}
+```
+
+Takes 50 or 60 at any time, including during a session, and changes no frame
+or generation. The runtime remembers the rate and gives it to each DE25 core it
+loads, since every FPGA configuration starts at 60 Hz. `unsupported_interface`
+means what is loaded now, its kernel or a DE10 outputs 60 Hz only; the rate is
+still kept for a later DE25 core that offers it.
 
 ## In-session display
 

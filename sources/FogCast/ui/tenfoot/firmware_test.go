@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -178,77 +179,12 @@ func TestZX81FirmwarePickerUsesDeclaredROMSizeAndClearsAfterBinding(t *testing.T
 	}
 }
 
-func TestAppMissingFirmwareOpensPickerAndBecomesReady(t *testing.T) {
-	dir := t.TempDir()
-	bios := filepath.Join(dir, "coleco.bios")
-	payload := bytes.Repeat([]byte{0x55, 0xaa}, int(protocol.FirmwareBytes/2))
-	if err := os.WriteFile(bios, payload, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "readme.txt"), []byte("not bios"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h := newFirmwareHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitFor(t, app, "frogger catalog", func(s Snapshot) bool {
-		return len(s.Games) == 1 && !s.Loading
-	})
-	app.mu.Lock()
-	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "coleco", Root: dir}}
-	focusBefore := app.grid.Focus
-	app.mu.Unlock()
-
-	now := time.Now()
-	app.HandleCommand(CmdSelect, now)
-	snap := app.Snapshot()
-	if !snap.FirmwarePicker.Open || h.launchCount() != 0 {
-		t.Fatalf("picker=%v launches=%d status=%q", snap.FirmwarePicker.Open, h.launchCount(), snap.Status)
-	}
-	if snap.Grid.Focus != focusBefore {
-		t.Fatalf("focus moved %d → %d", focusBefore, snap.Grid.Focus)
-	}
-
-	selectLibraryRoot(t, app, dir)
-	selectNamedRow(t, app, "readme.txt")
-	app.HandleCommand(CmdSelect, now)
-	snap = app.Snapshot()
-	if !snap.FirmwarePicker.Open || h.importCount() != 0 {
-		t.Fatalf("wrong-size imported picker=%v imports=%d status=%q", snap.FirmwarePicker.Open, h.importCount(), snap.FirmwarePicker.Status)
-	}
-	if !strings.Contains(snap.FirmwarePicker.Status, "8192") {
-		t.Fatalf("wrong-size status %q", snap.FirmwarePicker.Status)
-	}
-
-	selectNamedRow(t, app, "coleco.bios")
-	app.HandleCommand(CmdSelect, time.Now())
-	snap = waitFor(t, app, "bios imported", func(s Snapshot) bool {
-		return !s.FirmwarePicker.Open && !s.Loading && len(s.Games) == 1 && s.Games[0].FirmwareReady
-	})
-	if h.importCount() != 1 || h.selectCount() != 1 || h.launchCount() != 0 {
-		t.Fatalf("import=%d select=%d launches=%d", h.importCount(), h.selectCount(), h.launchCount())
-	}
-	if snap.Games[0].LaunchBlock() != "" {
-		t.Fatalf("ready catalog %+v status=%q", snap.Games[0], snap.Status)
-	}
-
-	app.HandleCommand(CmdSelect, time.Now())
-	waitFor(t, app, "launch after BIOS", func(s Snapshot) bool { return s.Launch.Phase == "ok" })
-	if h.launchCount() != 1 {
-		t.Fatalf("launches %d", h.launchCount())
-	}
-}
-
 func TestBusyKitPreservesFirmwareImportAndCatalogBlocks(t *testing.T) {
 	h := newFirmwareHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitFor(t, app, "frogger catalog", func(s Snapshot) bool {
-		return len(s.Games) == 1 && !s.Loading
+	app := newRoomApp(t, h.asRoomHost(), froggerRoomIndex(t))
+	openTestRoom(t, app, "coleco")
+	waitFor(t, app, "frogger unavailable", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware
 	})
 	now := time.Now()
 	app.HandleCommand(CmdDetails, now)
@@ -273,16 +209,13 @@ func TestBusyKitPreservesFirmwareImportAndCatalogBlocks(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	snap = app.Snapshot()
 	if !snap.FirmwarePicker.Open || strings.Contains(snap.Launch.Message, "in use") || h.launchCount() != 0 {
-		t.Fatalf("library confirm while busy: picker=%v launch=%+v launches=%d", snap.FirmwarePicker.Open, snap.Launch, h.launchCount())
+		t.Fatalf("room confirm while busy: picker=%v launch=%+v launches=%d", snap.FirmwarePicker.Open, snap.Launch, h.launchCount())
 	}
 	app.HandleCommand(CmdBack, now)
 
 	app.mu.Lock()
 	blocked := availableGame("snes-bad", "Bad", "snes")
 	blocked.State = "invalid"
-	app.games = []hostclient.Game{blocked}
-	app.grid.SetCount(1)
-	app.grid.Focus = 0
 	app.launch = LaunchSnapshot{}
 	app.startLaunchGameLocked(blocked)
 	phase, message := app.launch.Phase, app.launch.Message
@@ -294,8 +227,6 @@ func TestBusyKitPreservesFirmwareImportAndCatalogBlocks(t *testing.T) {
 
 	app.mu.Lock()
 	ready := availableGame("snes-mario", "Mario", "snes")
-	app.games = []hostclient.Game{ready}
-	app.grid.SetCount(1)
 	app.launch = LaunchSnapshot{}
 	app.startLaunchGameLocked(ready)
 	phase, message = app.launch.Phase, app.launch.Message
@@ -313,24 +244,12 @@ func TestRoomConfirmImportBIOSKeepsLocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newFirmwareHost(t)
-	index := rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, "coleco", `
-function load()
-  library.query({ q = "Frogger" }, function(games, err)
-    destination.set{ kind = "game", label = "Frogger", query = "Frogger", platform = "fpga", matches = games }
-  end)
-end
-function draw() gfx.rect(0,0,10,10,'#fff') end
-`),
-	})
-	app := newRoomApp(t, h.asRoomHost(), index, true)
+	app := newRoomApp(t, h.asRoomHost(), froggerRoomIndex(t))
 	app.mu.Lock()
 	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "coleco", Root: dir}}
 	app.mu.Unlock()
 	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "coleco")
-	app.HandleCommand(CmdSelect, now)
+	openTestRoom(t, app, "coleco")
 	snap := waitFor(t, app, "frogger unavailable", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware
 	})
@@ -366,82 +285,6 @@ function draw() gfx.rect(0,0,10,10,'#fff') end
 	}
 }
 
-func TestSuspendedRoomRefreshesFirmwareBeforeResume(t *testing.T) {
-	dir := t.TempDir()
-	bios := filepath.Join(dir, "coleco.bios")
-	payload := bytes.Repeat([]byte{0x55, 0xaa}, int(protocol.FirmwareBytes/2))
-	if err := os.WriteFile(bios, payload, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h := newFirmwareHost(t)
-	index := rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, "coleco", `
-function load()
-  library.query({ q = "Frogger" }, function(games, err)
-    held = games
-    destination.set{ kind = "game", label = "Frogger", query = "Frogger", platform = "fpga", matches = games }
-  end)
-end
-function on_resume()
-  if held then
-    destination.set{ kind = "game", label = "Frogger", query = "Frogger", platform = "fpga", matches = held }
-  end
-end
-function draw() gfx.rect(0,0,10,10,'#fff') end
-`),
-	})
-	app := newRoomApp(t, h.asRoomHost(), index, true)
-	app.mu.Lock()
-	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "coleco", Root: dir}}
-	app.mu.Unlock()
-	now := time.Now()
-	waitFor(t, app, "picker", func(s Snapshot) bool { return s.RoomPicker.Open })
-	focusHomeRow(t, app, HomeKindRoom, "coleco")
-	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "frogger unavailable", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware
-	})
-
-	app.mu.Lock()
-	app.suspendRoomsForLibraryLocked()
-	app.mu.Unlock()
-	if app.Snapshot().Room.Open {
-		t.Fatal("Library did not suspend the room")
-	}
-
-	waitFor(t, app, "library catalog after room suspend", func(s Snapshot) bool {
-		return !s.Loading && len(s.Games) == 1
-	})
-	app.HandleCommand(CmdSelect, now)
-	if !app.Snapshot().FirmwarePicker.Open {
-		t.Fatal("selecting the focused library title did not open the BIOS picker")
-	}
-	selectLibraryRoot(t, app, dir)
-	selectNamedRow(t, app, "coleco.bios")
-	app.HandleCommand(CmdSelect, now)
-	waitFor(t, app, "bios imported", func(s Snapshot) bool {
-		return !s.FirmwarePicker.Open && len(s.Games) == 1 && s.Games[0].FirmwareReady
-	})
-	app.mu.Lock()
-	suspended := app.libraryReturn
-	var before rooms.Destination
-	if suspended != nil && suspended.room != nil {
-		before = suspended.room.Destination()
-	}
-	app.mu.Unlock()
-	if suspended == nil || before.Availability != rooms.AvailReady || before.Confirm() != rooms.ConfirmLaunch {
-		t.Fatalf("suspended room was not refreshed: origin=%v dest=%+v", suspended != nil, before)
-	}
-
-	app.HandleCommand(CmdBack, now)
-	snap := waitFor(t, app, "resumed ready", func(s Snapshot) bool {
-		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady
-	})
-	if snap.Room.Destination.Confirm() != rooms.ConfirmLaunch || snap.Room.Destination.Label != "Frogger" {
-		t.Fatalf("resume republished the stale BIOS block: %+v", snap.Room.Destination)
-	}
-}
-
 func TestDismissedFirmwarePickerStillRefreshes(t *testing.T) {
 	dir := t.TempDir()
 	bios := filepath.Join(dir, "coleco.bios")
@@ -452,12 +295,10 @@ func TestDismissedFirmwarePickerStillRefreshes(t *testing.T) {
 	h := newFirmwareHost(t)
 	h.importStarted = make(chan struct{}, 1)
 	h.importRelease = make(chan struct{})
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitFor(t, app, "frogger catalog", func(s Snapshot) bool {
-		return len(s.Games) == 1 && !s.Loading
+	// The Frogger room is Home, so Home dismisses the picker and stays there.
+	app := newRoomAppHome(t, h.asRoomHost(), froggerRoomIndex(t), "coleco")
+	waitFor(t, app, "frogger unavailable", func(s Snapshot) bool {
+		return s.Room.Open && s.Room.Destination.Confirm() == rooms.ConfirmImportFirmware
 	})
 	app.mu.Lock()
 	app.hostSettings.Libraries = []hostclient.LibraryRoot{{ID: "usb", System: "coleco", Root: dir}}
@@ -474,15 +315,32 @@ func TestDismissedFirmwarePickerStillRefreshes(t *testing.T) {
 	}
 	app.HandleCommand(CmdHome, time.Now())
 	if app.Snapshot().FirmwarePicker.Open {
+		close(h.importRelease)
 		t.Fatal("Home did not dismiss the BIOS picker")
 	}
 	close(h.importRelease)
 	snap := waitFor(t, app, "dismissed picker refresh", func(s Snapshot) bool {
-		return len(s.Games) == 1 && s.Games[0].FirmwareReady && !s.FirmwarePicker.Open
+		return s.Room.Destination.Availability == rooms.AvailReady && !s.FirmwarePicker.Open
 	})
-	if h.importCount() != 1 || h.selectCount() != 1 || snap.Games[0].LaunchBlock() != "" {
-		t.Fatalf("dismissed import did not refresh: games=%+v imports=%d selects=%d", snap.Games, h.importCount(), h.selectCount())
+	if h.importCount() != 1 || h.selectCount() != 1 || snap.Room.Destination.Action != "Play" {
+		t.Fatalf("dismissed import did not refresh: dest=%+v imports=%d selects=%d", snap.Room.Destination, h.importCount(), h.selectCount())
 	}
+}
+
+// froggerRoomIndex is one room that publishes Frogger, a ColecoVision title
+// that needs its BIOS.
+func froggerRoomIndex(t *testing.T) *rooms.Index {
+	t.Helper()
+	return rooms.NewIndex([]rooms.Pack{
+		testRoomPack(t, "coleco", `
+function load()
+  library.query({ q = "Frogger" }, function(games, err)
+    destination.set{ kind = "game", label = "Frogger", query = "Frogger", platform = "fpga", matches = games }
+  end)
+end
+function draw() gfx.rect(0,0,10,10,'#fff') end
+`),
+	})
 }
 
 type firmwareHost struct {

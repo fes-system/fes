@@ -24,8 +24,9 @@ module fes_sh4 #(
     output logic        mem_lock,
     output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
-    input  logic        mem_ready,
+    input  logic        mem_ready, mem_sq_ready,
     output logic [31:0] mem_addr,
+    output logic        mem_io_page,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
     input  logic        mem_rvalid, mem_r_last,
@@ -119,6 +120,7 @@ module fes_sh4 #(
     logic [4:0] system_source;
     logic dec_fp_mem, dec_fp_pair, fp_mem, fp_pair, fp_second, fp_commit_register;
     logic fp_opcode, fp_instruction, fp_system, fp_format_error, fp_write_register, fp_write_fpul, fp_write_fpscr;
+    logic fp_read_pair_q;
     logic [3:0] fp_decode_register, fp_lhs_register, fp_read_number, fp_write_number;
     logic [63:0] fp_read_value, fp_source, fp_result;
     logic [31:0] system_load_value, fp_system_value, fp_addend;
@@ -205,7 +207,7 @@ module fes_sh4 #(
     logic [2:0] unused_pc_p4_lane_low;
     logic pc_operand_bit3, pc_operand_page_carry;
     logic [7:0] pc_operand_page_next;
-    logic [3:0] effective_array;
+    logic [2:0] effective_array;
     logic [21:0] pc_p4_high;
     logic [1:0] pc_p4_page;
     logic [2:0] align_mask, align_base;
@@ -966,6 +968,9 @@ module fes_sh4 #(
             op <= fp_format_error ? BAD : decoded;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
+            // Keep the opcode comparison off the registered FR read path.
+            // A rejected vector decodes as BAD and must not force a pair.
+            fp_read_pair_q <= dec_fp_pair || (!fp_format_error && decoded == FLOAT_VECTOR);
             fp_transfer <= dec_fp_transfer;
             fp_mem <= dec_fp_mem;
             fp_commit_register <= !fp_format_error &&
@@ -1178,7 +1183,7 @@ module fes_sh4 #(
     fes_sh4_fpu_regs fpu_regs (
         .clk, .reset(core_reset), .read_number(fp_read_number),
         .read_pair(in_stage(stage, DECODE) ? (dec_fp_pair || fp_decoded == FLOAT_VECTOR) :
-                                               (fp_pair || op == FLOAT_VECTOR)), .read_value(fp_read_value),
+                                               fp_read_pair_q), .read_value(fp_read_value),
         .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
         .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair || fp_matrix_op), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
@@ -1456,7 +1461,9 @@ gapc_cpu_roles gapc_roles (
 );
 
 `endif
-    assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
+    // SQ addresses have [31:29] clear and cannot select a local device.
+    // Accept only on the shared bus edge with the external grant.
+    assign sq_word_accepted = mem_valid && mem_sq_ready && bus_sq;
 
     // The SQ state authorizes consumption. Keep global exception and
     // request arbitration out of the scratch address capture. On an MMU
@@ -1576,9 +1583,14 @@ gapc_cpu_roles gapc_roles (
     assign fetch_cacheable = ic_enable && (fetch_mapped ? fetch_page_cacheable : !fetch_region_uncached);
     assign fetch_lookup = !in_stage(stage, STOP) && !in_stage(stage, EXCEPTION) && !sleeping && !fetch_pc[0] && !bad_fetch_region && !ic_array_active &&
                           (fetch_mapped ? fetch_tlb_valid : fetch_cacheable || in_stage(stage, ISSUE));
-    assign fetch_flush = redirect || store_accepted || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
+    // A store is accepted only in BUS_SEND; a fetch response is valid
+    // only in BUS_REPLY. Keep the late accepted-store decode out of
+    // the refill RAM write strobe while preserving the general flush.
+    logic fetch_refill_flush;
+    assign fetch_refill_flush = redirect || mmu_reg_write || mmu_ldtlb || ccr_write || mmu_array_write || cache_array_barrier ||
                          privilege_write || exception_present || take_interrupt || ubc_trap ||
                          (in_stage(stage, COMMIT) && op == SLEEP) || in_stage(stage, EXCEPTION) || in_stage(stage, STOP);
+    assign fetch_flush = fetch_refill_flush || store_accepted;
     // Only PREF can retire with the operand cache busy. In that case the
     // I-cache is already holding the independent FTRV. Even if an interrupt
     // prevents its issue, no subsequent instruction can pass the refill.
@@ -1591,11 +1603,11 @@ gapc_cpu_roles gapc_roles (
     assign mmu_register_index = data_addr[5:2];
     assign mmu_register = ccn_register_page &&
                           (mmu_register_index inside {4'd0, 4'd1, 4'd2, 4'd3, 4'd4, 4'd13});
-    function automatic logic [3:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
+    function automatic logic [2:0] classify_operand_array(input logic [7:0] page, input logic associative_selector);
         logic is_cache, is_mmu;
         is_cache = page inside {8'hf0, 8'hf1, 8'hf4, 8'hf5};
         is_mmu = page inside {8'hf2, 8'hf3, 8'hf6, 8'hf7};
-        return {is_cache, is_cache && !page[2], is_cache && !page[0] && associative_selector, is_mmu};
+        return {is_cache, is_cache && !page[0] && associative_selector, is_mmu};
     endfunction
 
     // Prepare page classes before selecting the upper address byte. A
@@ -1609,6 +1621,9 @@ gapc_cpu_roles gapc_roles (
         (operand_low[24] ? classify_operand_array(operand_high_carry, operand_low[3]) :
                            classify_operand_array(operand_high, operand_low[3]));
 
+    // The F0/F1 and F4/F5 array pages differ in bit 26. The address
+    // and cache classification are captured together on every update.
+    assign ic_array = cache_array && !data_addr[26];
     assign cache_data_array = data_addr[24];
     assign cache_assoc = cache_assoc_addr && data_store;
     assign ic_array_active = ic_array && (in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_TLB_WAIT) || in_stage(stage, DATA_REQ) || in_stage(stage, DATA_WAIT));
@@ -1661,7 +1676,8 @@ gapc_cpu_roles gapc_roles (
     );
 
     fes_sh4_icache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) icache (
-        .clk, .reset(core_reset), .flush(fetch_flush), .invalidate_all(ccr_write && data_wdata[11]),
+        .clk, .reset(core_reset), .flush(fetch_flush), .refill_flush(fetch_refill_flush),
+        .invalidate_all(ccr_write && data_wdata[11]),
         .invalidate(store_accepted), .invalidate_index(bus_ic_index),
         .lookup(fetch_lookup), .lookup_pc(fetch_mapped ? physical_fetch_pc : fetch_pc), .lookup_index({ic_index_mode ? fetch_pc[25] : fetch_pc[12], fetch_pc[11:5]}),
         .array_request(in_stage(stage, DATA_REQ) && ic_array), .array_data(cache_data_array),
@@ -1728,6 +1744,8 @@ gapc_cpu_roles gapc_roles (
         endcase
     end
 
+    // All SH7091 peripheral pages have an FF prefix and bits 17:12 clear.
+    // Capture that common decode with the address, including on retries.
     // Sample the selected payload before BUS_SEND, independently of fetch
     // cancellation. Only the sequencer may publish the candidate, and both
     // a pending request and an unused locked payload remain stable.
@@ -1736,11 +1754,13 @@ gapc_cpu_roles gapc_roles (
             mem_read_line <= !sq_request && (data_bus_request ? data_bus_read_line : fetch_read_line);
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
+                mem_io_page <= 1'b0;
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
                 mem_wstrb <= 4'b1111;
                 mem_wdata <= sq_wdata;
             end else if (data_bus_request) begin
                 mem_addr <= data_bus_addr;
+                mem_io_page <= &data_bus_addr[31:24] && ~|data_bus_addr[17:12];
                 if (ic_index_mode && !data_bus_writeback)
                     bus_ic_index <= {data_va25, data_index[11:5]};
                 else
@@ -1750,6 +1770,7 @@ gapc_cpu_roles gapc_roles (
                 mem_wdata <= data_bus_wdata;
             end else begin
                 mem_addr <= fetch_read_addr;
+                mem_io_page <= &fetch_read_addr[31:24] && ~|fetch_read_addr[17:12];
                 mem_wstrb <= 4'b0;
                 mem_rmask <= 4'b1111;
                 mem_wdata <= 32'b0;
@@ -1919,14 +1940,14 @@ gapc_cpu_roles gapc_roles (
             {ccn_register_page, ubc_register_page} <= effective_p4_page;
             // Sample the array selects alongside the address. Ranges do
             // not wait on the wide data-address update and decode path.
-            {cache_array, ic_array, cache_assoc_addr, mmu_array} <= effective_array;
+            {cache_array, cache_assoc_addr, mmu_array} <= effective_array;
             data_index <= effective_addr[13:2];
             data_va25 <= effective_addr[25];
         end else if (mac_addr_capture) begin
             {data_addr, data_addr_lane} <= mac_second_addr;
             data_region <= classify_operand_region(mac_second_addr[31:26]);
             {ccn_register_page, ubc_register_page} <= mac_p4_page;
-            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
+            {cache_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(mac_second_addr[31:24], mac_second_addr[3]);
             data_index <= mac_second_addr[13:2];
             data_va25 <= mac_second_addr[25];
@@ -1941,7 +1962,7 @@ gapc_cpu_roles gapc_roles (
             data_addr <= translated_data_addr;
             data_region <= classify_operand_region(translated_data_addr[31:26]);
             {ccn_register_page, ubc_register_page} <= classify_p4_page(translated_data_addr[31:6]);
-            {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
+            {cache_array, cache_assoc_addr, mmu_array} <=
                 classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
         end
 

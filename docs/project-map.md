@@ -8,7 +8,7 @@ ownership stays explicit.
 The live tree is [fes-system/fes](https://github.com/fes-system/fes).
 **DE25-Nano** is the primary board; bare-metal FesOS is the intended primary
 DE25 OS and DE25 Linux is the backup
-([ADR 0004](adr/0004-de25-tamago-primary-linux-backup.md)). **DE10-Nano**
+([ADR 0004](adr/0004-de25-fesos-primary-linux-backup.md)). **DE10-Nano**
 remains supported. Native core families are moving to
 `fes-system/fes-<family>` ([ADR 0013](adr/0013-native-cores-in-family-repositories.md));
 MiSTer ports are pinned forks in [config/cores.toml](../config/cores.toml)
@@ -126,7 +126,7 @@ lists that family under `families`. No native family repository is pinned in
 | `scripts/generate.py` | Mapped contract generation and fixture copies | FES generation tooling |
 | `config/source-imports.toml` | Original URLs, gitlinks, imported commits and trees | Historical import provenance |
 | `docs/` | Current guides and dated validation evidence | Keep current instructions distinct from history |
-| `docs/ops/` | Shared kits, GPUs, Quartus, timing and media runbooks | With ops-rule changes |
+| `docs/ops/` | Shared kits, kit provisioning, GPUs, Quartus, timing and media runbooks | With ops-rule changes |
 
 `out/` is ignored by Git. Shared compiler and functional-artifact caches default
 to the primary FES checkout's `out/cache` (override with absolute `FES_CACHE_ROOT`).

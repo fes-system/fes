@@ -213,6 +213,11 @@ remain unqualified.
 startup, surfacing a Settings › Bluetooth section only on platforms that provide
 one: the bare-metal DE25-Nano multi-input USB/Bluetooth hub and Linux kits
 talking to the base-image `fes-bluetooth` daemon over `/run/fes-bluetooth.sock`.
+`App.SetPlayerPortController` similarly attaches an optional local
+`PlayerPortController` before startup, surfacing a **Player port** (`P1`–`P4`)
+selector in **Settings › Controllers** so players can swap or reassign attached
+pads between Player 1..4 (updating physical player LEDs on the backend;
+implementations must never call back into `App`).
 Rendering reads a nonblocking cached `BluetoothStatus` snapshot; selecting
 `Pair a device` requires confirmation before opening a bounded 30-second
 pairing window (SSP on DE25-Nano; BlueZ discovery and input-policy pairing in
@@ -317,35 +322,71 @@ timer goroutines progress during rendering; they do not change pixel
 calculations or promise a frame deadline. Other Go targets retain their normal
 preemptive behavior.
 
-### On-screen local system shell (Tenfoot)
+### On-screen FesOS Workbench desktop & local shell (Tenfoot)
 
-Tenfoot exposes an optional local command-shell overlay (`ui/tenfoot/console.go`,
-`console_draw.go`) for no-password, no-SSH, no-network diagnostics and repair:
+Tenfoot exposes an Amiga Workbench 2.0-inspired local desktop OS view
+(`ui/tenfoot/desktop_types.go`, `desktop.go`, `desktop_input.go`,
+`desktop_draw.go`, `console.go`, `console_draw.go`) replacing the plain modal
+shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text):
 
-- **Registration & gating:** Platforms register a `LocalShell` callback
-  (`func(ctx context.Context, rw io.ReadWriter) int`) via `App.SetLocalShell`.
-  When unset, no UI entry point is shown. Opening is refused while a game/core
-  session is active (`sessionStopOfferedLocked`).
+- **Registration & gating:** Platforms register `LocalShell` via
+  `App.SetLocalShell` and optional filesystem/command callbacks via
+  `App.SetDesktopServices(DesktopServices)` (`Exec`, `Writable`, `ReadDir`,
+  `ReadFile`, `WriteFile`, `Mkdir`, `Remove`, `CopyFile`, `StatMounts`).
+  When `LocalShell` is unset, no UI entry point is shown. Opening is refused
+  while a game/core session is active (`sessionStopOfferedLocked`).
 - **Entry points:** `rooms.Options.LocalShell` sets `room.has_local_shell`, which
-  adds the allowlisted `local_shell` launcher action tile (**System Shell**,
-  `>_`) under **Home → Systems → Utilities**. **Settings → About → Diagnostics**
-  also exposes a **System shell** row when registered. On DE25-Nano multi-input
-  keyboards, `Ctrl-Alt-T` opens the overlay outside active gameplay.
-- **Input routing:** While `App.ConsoleOpen()` is true, `App.handleCommandLocked`
-  consumes all navigation commands (only `CmdBack` closes and `CmdUp`/`CmdDown`
-  scroll the 200-line scrollback buffer) and `App.typeTextLocked` forwards text
-  directly into the console input buffer. Platform layers (`ProgramMultiInputPlatform`
-  and QEMU `cmd/tenfoot`) bypass `CommandFromKey` while open, forwarding raw
-  VT100 terminal bytes (`FeedConsoleBytes`) and closing on `Escape` (USB) or
-  `Ctrl-]` (USB/UART) so keys like `q` and `Space` never trigger navigation or quit.
-- **Session lifecycle & rendering:** `openConsoleLocked` closes other overlays,
-  allocates a 74×30 VT100-subset `termScreen` and bounded `consoleIO` pipe, and
-  runs the registered `LocalShell` callback on a goroutine under a cancelable
-  context guarded by a monotonic generation counter. Exiting the shell,
-  closing the overlay, or calling `App.Stop` cancels the context and closes
-  `consoleIO` (unblocking reads with `io.EOF`); stale exits cannot clobber a
-  newer session. `drawConsole` renders the screen over the frame using
-  `gfx.Device.DebugText` and a solid block cursor when scrolled to the bottom.
+  adds the allowlisted `local_shell` launcher action both as a bottom-pinned
+  **Workbench** entry in the **Home → GAMES** filter rail (below **Computers**,
+  **Consoles**, **Handhelds**, and **Arcade**) and as the **FesOS Workbench**
+  (`>_`) tile under **Home → Systems → Utilities**. **Settings → About →
+  Diagnostics** also exposes a **FesOS Workbench** row when registered. On
+  DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
+  gameplay.
+- **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
+  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
+  second column on shorter displays; top menu bar (`Workbench`, `Window`,
+  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
+  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
+  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
+  - **Shell Terminal:** opens by default running the live `LocalShell` session
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+  - **File Manager:** async directory browser with navigation, name/size sort,
+    `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
+    `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
+    `Copy`, confirmation-gated `Del`, and `Unzip`.
+  - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
+    files as read-only hex, gates editing/saving on successful load, and
+    serializes saves with `EditRev` tracking.
+  - **PNG Image Viewer:** opens `.png` files up to 2 MiB (pre-checked via
+    `png.DecodeConfig` with a 2048×2048 cap), uploads textures via
+    `syncDesktopTextures` under `wb-img:<winID>` with automatic eviction on
+    window/desktop close, and supports `Fit`, `1:1`, `Reload`, and `Open Hex`.
+  - **Prefs & Control Panel:** tabbed management for Network (`net`), SSH
+    (`ssh`, with live `ssh <user>@<ip>` hint), Boot (`boot` / reboot /
+    poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
+    gating destructive actions behind confirmation-only requesters.
+  - **Packages & Cores:** parses `packages list` alongside `core status`, with
+    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+  - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
+    substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
+    `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
+    (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
+    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
+    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
+- **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
+  (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
+  route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
+  and drags (`PointerMoveFrom`, `PointerButtonFrom`), and keyboard input
+  (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
+  prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
+  windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+- **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
+  Workbench automatically when no other windows remain open; closing the
+  Workbench cancels the shell goroutine and restores Tenfoot navigation.
 
 ## Normal FPGA game launch
 
@@ -363,6 +404,15 @@ Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
 The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
+
+For a `dc` library, a scanned GDI selects the single installed Dreamcast
+CPU HDMI package. A package entry boots the BIOS with the drive empty.
+`catalog.OpenDreamcast` resolves regular sibling tracks under the library
+root, validates their boundaries and streams one digest over firmware and
+media. The agent stages that image by digest before the library load.
+Only its digest and the game ID cross in the binding. The agent rechecks
+the cached bytes, resolves the local path and sends `load_dreamcast_core`
+to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
 
 For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
 games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
@@ -392,11 +442,64 @@ The `psx` library does the same for the `mister.psx` port behind the DE25
 MiSTer shell (`de25-mister-shell-v1`), with the configured `firmware.psx_bios`.
 The runtime mounts the disc, BIOS and the game's memory card for the PSX core.
 
-The `neogeo` library launches `.neo` cartridges the same way, on the
-installed `mister.neogeo` package (DE25 MiSTer shell). The host joins the
-cartridge with the user's own BIOS from `firmware.neogeo_bios` into one
-FESNEO1 stream (`catalog/neogeo.go`); the runtime loads it through
-Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host.
+The `neogeo` library launches `.neo` cartridges and MAME Neo Geo set zips
+the same way, on the installed `mister.neogeo` package (DE25 MiSTer shell).
+The scanner lists a zip named after a set in MAME's `neogeo.cpp` (for
+example `mslug.zip`) as a raw game titled with MAME's description, and marks
+it invalid when the set table already shows the launch would refuse it. At
+launch `catalog/neogeo_set.go` reads the zip (and, for a split clone, its
+parent's zip beside it), finds each ROM by CRC and then by name, and has
+`third_party/mameneogeo` lay the ROMs out into MAME's cartridge regions and
+decrypt CMC42/CMC50 sprites and fix layer, CMC50 M1, NEO-PCM2 V ROMs and SMA
+or PVC programs in memory, as MAME's cartridge devices do. The result is the
+same bytes a `.neo` holds; nothing is written to disk. Bootleg,
+KOF2002-family and KOF98 sets are refused. The set table is generated from
+the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
+host joins the cartridge with the user's own BIOS from
+`firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
+runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+launch binds the stream to its library game (`protocol.MisterShellActive`),
+as every MiSTer port's does; here that only lets the container pass the unbound
+stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
+save, and it still refuses a cartridge whose P and sprites do not fit the shell's
+SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
+an older one. The host refuses a `.neo` past 128 MiB before sending it
+(`NeoGeoCartridgeFits`); every MAME set it knows fits.
+
+The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
+zips they read. A launch resolves the installed `mister.<rbf>` package from
+the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
+in memory as Main_MiSTer's `mra_loader.cpp` does: parts by CRC and then by
+name from the zips, inline hex, offset, length and repeat, interleave maps,
+patches, md5 checks with the fallback to a second index 0 ROM, and the default
+DIP switches last (index 254). The result is one FESMRA1 stream, with the
+MRA's own button names and defaults and its NVRAM index and size, which the
+runtime sends to the core while holding it in reset. An unbound stream limits
+a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
+are not saved.
+
+A MiSTer port's library launch can also carry the user's own boot ROMs,
+named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
+declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
+files only and required there). `readCoreEntrySlot` puts them ahead
+of the streamed file as one FESBOOT1 stream, and the runtime's
+`MisterBootPlan` sends each to its download index before the file, as
+Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
+is the file alone and the core keeps its built-in firmware. The ROMs count
+against the stream's 32 MiB limit, so a file that fills it is refused with
+them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+
+A MiSTer core takes a file as the type its extension names (the NES core:
+`.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
+under, and the launch sends its extension with the stream
+(`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
+picked; from the command line, `core-entry` takes `MEDIA_ID=NAME` and
+`core-media-name` names a selected file. A file without a known name goes as
+the core's first type. Kit software that reads the extension reports
+`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
+in `misterTypedFiles`, the host checks it and refuses a kit without it, since
+that kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -890,7 +993,7 @@ falls back. Settings > System image downloads an image, or restarts into a
 staged one, on request.
 
 On a DE25 FesOS kit there is no kit host or catalog manager. The kit
-firmware (`platform/embedded/tamago/osimage`, started by `cmd/fpgaload`)
+firmware (`platform/embedded/fesos/osimage`, started by `cmd/fpgaload`)
 sets its own `OSImageService` with `App.SetOSImageService`, reads the
 channel with `App.UpdateChannel` (restored from the saved preferences by
 `App.SetPreferenceStore`, as `run.go` does on Linux) and applies the same idle rule through
@@ -938,7 +1041,7 @@ on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
 When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
-media paths or input authority. Only the local launcher can restart this profile.
+media paths or input authority. After recovery, Play starts a fresh session.
 
 The runtime retains the loader diagnostic after a successful return to
 MENU. The input observer accepts this as evidence of retirement only for a
@@ -1154,7 +1257,14 @@ validates and relinks the retained source bytes.
 The target package lifecycle uses runtime protocol 2. A read-only
 `inspect_package` exchange negotiates the exact ABI registry and programming
 profiles before mutation. The ABI registry may include multiple versions of
-one ID; each row describes one exact version and its interfaces. Protocol 1 is
+one ID; each row describes one exact version and its interfaces. A package
+matches the row of its exact ABI version, with two ranges. A `fes.computer`
+package matches a supported row of the same or a later minor. A
+`fes.mister-shell` package declaring 1.3 or later matches the runtime's shell
+row of the same or a later minor (`protocol.MisterShellABIServes`), because
+each port carries its own shell image and the runtime drives every minor from
+1.3 up to its own. The catalog's readiness check uses the same rule. Required
+interfaces are still checked against the matched row. Protocol 1 is
 rejected without mutation; there is no negotiation fallback.
 The strict status decoder accepts the runtime's optional `menu_display`
 evidence, including a failed menu, so physical idle can still be confirmed
@@ -1426,9 +1536,11 @@ Factory Coleco format-4 packages link the 8 KiB BIOS and 16 KiB cartridge into
 the RBF at launch and do not expose a live media unit. Home and F12 during
 Coleco play open the `example.coleco-arcade` title selector over the running
 session. On a kit display plane, the room is drawn and accepts pointer input
-while it has focus. A selected title says that the running cartridge is fixed
-and that Stop is required before choosing another; Confirm cannot launch over the active
-session. This catalog route remains the Home/F12 action and Coleco does not fall
+while it has focus. It draws in the retro look with its own legend
+(`destination_panel = "none"`); the launcher's status goes on the right of
+the room's retro footer bar (`drawRetroFooterStatus`, as for every no-panel
+room) and says that the running cartridge is fixed and that Stop is required
+before choosing another; Confirm cannot launch over the active session. This catalog route remains the Home/F12 action and Coleco does not fall
 through to the ZX81-only `example.hardware` workbench. With the Coleco room
 closed, Guide opens **Change media** directly on the kit display plane as a
 cartridge picker. Back at the picker roots returns to play in one step without
@@ -1554,19 +1666,23 @@ TR-DOS, or through the +3 menu's Loader), and gives a TR-DOS disk without a
 13) validates the size and source offline. Writable ST initial disks are
 restored and inserted before CPU release; other home computers program the
 package and then insert their selected medium into unit 0. A failed insertion
-is a failed launch and follows existing library-slot Stop/recovery. The same session accepts later swaps:
-`POST /api/v1/session/live-media` with a `.dsk`/`.do`, `.d64` or `.st` name inserts a
-household disk, and `…/live-media/clear` ejects the unit-0 medium the active
-generation declares (Apple II floppy, C64 disk, Atari ST floppy, Spectrum tape, or ZX81 tape). `.p` names
-insert `fes.media.zx81-tape` when that unit is active, and otherwise keep the
-legacy ZX81 blob path. A `.tzx`, `.tap`, `.pzx`, `.csw`, `.z80`, `.sna` or
-`.szx` name, or no name, inserts the Spectrum cassette on unit 0. A `.trd`
-or `.scl` name inserts the TR-DOS disk on unit 1, and a `.dsk` name the +3
-disk there when the package has a +3 drive. Clear does not eject the Spectrum
-disk, and neither does `fogcast eject-disk`; a live insert replaces it.
-Library disk inserts retain the confirmed session filename on failures before
-target dispatch. After dispatch, the target's `no_change` result determines
-whether the host can retain that filename.
+is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
+(`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
+`protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+`POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
+and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
+dispatch is driven solely by the runtime's observed interface for that unit (or
+legacy unit 0 `fes.media.blob`); extension-based cross-unit routing and the
+fixed eject order are removed, so file extensions only select the admitted
+format or converter within the addressed unit's interface. `live-media/clear`
+ejects that explicit unit (including Spectrum disk unit 1 and pc386 floppies
+A:/B:), and refuses fixed ATA hard disks (unit 0) with `no_change:true`. The
+CLI `fogcast eject-disk` targets unit 1 on a Spectrum with a disk drive and
+unit 0 on single-disk home computers.
+`sessionCoordinator` tracks confirmed live media filenames per unit so
+inserting or ejecting unit 1 does not overwrite or clear unit 0's `media_name`.
+
 The CLI equivalents are `fogcast change-disk MEDIA_ID_OR_DISK_PATH` and
 `fogcast eject-disk` for a disk, and `fogcast change-cassette` and
 `fogcast eject-cassette` for a Spectrum tape. `fogcast change-disk` also
@@ -1854,8 +1970,11 @@ Stop. A rejected changed-session action triggers a refresh; a subsequent
 explicit Stop uses the refreshed identity. Returning to a reused room calls
 its resume hook immediately, retaining navigation focus while refreshing the
 host snapshot. Failed saves and lost Stop responses retain their existing
-retry behavior. Before its first full picture, the workbench prewarms its
-standard description wrapping at the same text size used for display.
+retry behavior. It draws in the retro look on stdlib retro's integer grid
+(`destination_panel = "none"`, its own FES header and A Choose / B Back
+legend). Before its first full picture, the workbench prewarms its standard
+description wrapping and dry-runs its upper half once, so the first presented
+upper half measures no text.
 See [hardware rooms](../../../docs/hardware-rooms.md) for the complete scope.
 
 When an entry has no selected expansion and its package lacks session display,
@@ -1872,12 +1991,7 @@ reply is ambiguous, Tenfoot reads the saved entry: the requested package
 confirms the selection, the old package keeps retry available, and a different
 package reports a conflict without overwriting it.
 
-The embedded **Systems** room (`example.computers`) lists prepared playable
-library systems and their grouped editions. Confirm uses `session.launch`.
-**Set up** opens the selected entry's workbench with `room.initial_game_id`
-and `room.initial_core_id`; a loaded empty library offers **Add system**. Setup
-navigation stays unavailable while the shelf or its editions are loading. ZX81-family
-entries use `example.hardware`; Commodore 64 and other families use
+ZX81-family setup uses `example.hardware`; Commodore 64 and other families use
 `example.system` with the selected core and game IDs. The shared
 `widgets.system_workbench` implementation covers every registered playable
 system and model, including the Spectrum models, PC/XT, PC 386, Apple II,
@@ -1971,8 +2085,13 @@ The hardware room drops an in-flight snapshot when a newer read is queued, so
 the older result cannot replace the requested machine before the follow-up read.
 Closing the room saves the current navigation selection. Unsupported core IDs
 are shown as unsupported instead of being treated as ZX81.
-All three workbench room IDs reserve the native 52 px status/hint footer
-below their Lua content, keeping that chrome clear of the action rows.
+The workbench draws in the retro look (`destination_panel = "none"`): a
+three-column action grid with Start first and its own legend (A Choose,
+B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
+Disabled actions are sunk rather than faded. The rooms get the whole content
+box; `roomFooterStatus` gives the system and hardware rooms
+`hardwareRoomStatus` (session, health, lease and media feedback such as Tape
+armed), drawn on the right of the retro footer bar.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
@@ -2134,14 +2253,18 @@ could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
 budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
-TV overscan insets, sofa layout (`grid`, `shelf`, or `list`), the local
-attract on/off gate, reduced motion, the look name, the optional debug HUD, and
-Home (`home` start screen, optional `home_room` id, plus `pinned_rooms`) are
-local to the tenfoot process (CLI `-safe-area` / `-layout` / `-no-attract` /
-`-theme` / `-debug-hud` / `-home` / `-home-room` and optional `tenfoot.json`
-prefs). When `home` is `rooms` and `home_room` names an openable pack, start and
-Home open it as the root. If the selected Home room cannot open, the room
-picker is the fallback.
+TV overscan insets, the local attract on/off gate, reduced motion, the look
+name, the optional debug HUD, and Home (optional `home_room` id) are local to
+the tenfoot process (CLI `-safe-area` / `-no-attract` / `-theme` /
+`-debug-hud` / `-home-room` and optional `tenfoot.json` prefs). Every screen
+is a room; Tenfoot has no Library grid, so an old `tenfoot.json` `layout` is
+ignored. Start and Home open
+`home_room` as the root; if it is unset or cannot open, the built-in Home
+(`example.home`) opens. There is no room picker. The old `tenfoot.json`
+`home` choice is not read, and `-home` accepts only `rooms`, which older kit
+images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
+`home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
+`"home":"library"` opens `example.home` too.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -2176,9 +2299,9 @@ The retry does not launch a title. On `menu-display`, a rooms home with no room
 selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
 GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
 everything itself (`destination_panel = "none"`); Back at its root keeps it
-open in the default scope, and a kit inventory change refreshes it in place
-(`builtinHomeRoom`). In the default scope Settings is the only header route;
-Show all cores adds the Library and Systems routes and the remaining families.
+open in every scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). Settings (and Get More with a catalog) are its header
+routes; Show all cores adds the remaining families.
 Home reuses the presented frame and its pointer targets until navigation,
 library or inventory results, visible artwork, cursor phase, kit name or
 screen size changes. The header and filter rail can also reuse their drawing
@@ -2212,7 +2335,7 @@ display list before the renderer draws it. The DE25 Linux MENU runtime
 accepts pixel frames only. Tenfoot rasterizes them on the CPU and the FPGA
 scans them out. Runtimes that offer a blitter can accept drawing commands.
 
-Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from a root room opens the picker, except release-scoped Home stays open. Opening the Library from a room, the Home overlay's Library row or Recents suspends that room and its nested parents instead of closing them (`ui/tenfoot/library_return.go`); Back from the Library resumes the same instance with its selection, and Home reclaims a suspended home room and resumes it; either way the Library's Details, filters and view overlays close first. The Library's Back prompt names the suspended room both while readiness loads and after Play/Details actions appear. A Library refusal is cleared on that return, so the resumed room does not show it as a launch failure. Opening another room discards the suspended one. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused, including a Home recent that is not the focused Library row. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. A Coleco BIOS import also refreshes a suspended room's cached titles, so Back shows the updated readiness. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
+Every room callback error names its callback: the main chunk (`main.lua chunk`), `load`, `unload`, `update`, `draw`, `on_input`, `on_hover`, `on_activate`, `on_resume`, `on_resize`, and asynchronous results with the API that produced them (`async library.query callback`, `async kit.cores callback`); the name wraps the underlying error, so `errors.Is` still reaches it. An `unload` error, which does not fail the closing room, is logged. Deadline-expiry errors also report elapsed wall time and, on Linux, the script run's wall time with, over that run, the callback thread's own CPU time, its voluntary/involuntary context switches and its major/minor page faults and KiB read from storage (`ru_inblock`, 512-byte units; faults and reads only when non-zero). Those come from one `clock_gettime` and one `getrusage` before and after the script, the only usage reads inside elapsed. A reported overrun (past its soft budget or deadline) adds a second, labelled window: from a baseline read before elapsed starts (once per Step and shared by its callbacks, or before a callback outside a Step) to a read taken after elapsed is measured, only for that overrun. It gives that window's thread CPU and run-queue wait from `/proc/thread-self/schedstat` where the kernel has it (the locked DE10-Nano 5.15 kernel has `CONFIG_SCHED_INFO`), the process-wide Go GC cycles and GC stop-the-world time (a close estimate: `/cpu/classes/gc/pause` divided by GOMAXPROCS, which understates the runtime's unscaled stopping phase), the longest sampled Go scheduler wait of any goroutine (from `runtime/metrics`, read without stopping the world; from 1ms), and the window's unaccounted rest (wall time minus that thread CPU and run-queue wait; GC stop-the-world is shown beside it, not subtracted, because a process-wide pause can overlap the thread's own time), or `thread changed` without the per-thread fields when the callback ran on another OS thread than the baseline. So a kit report separates slow script work from waiting for a CPU, waiting for storage and waiting for the Go runtime, and states what none of those explain, without the costly reads counting against any budget (`ui/rooms/thread_usage.go`, `docs/rooms.md`). A hard deadline miss, at the context deadline or found after a Go call returned late, also appends what else wanted a CPU (`ui/rooms/contention.go`): on Linux the room error gains `/proc/loadavg`, system CPU busy over the window and the three busiest processes by CPU, and the launcher log gets the busiest eight with pids and CPU time. A process is matched across the two reads by pid and start time (`/proc/<pid>/stat` field 22), never by name, because a kernel worker renames itself for each workqueue it runs and pids are reused; a process absent from the baseline counts all its CPU only if it started after the baseline read (by `/proc/uptime`), and is otherwise skipped rather than charged its lifetime CPU. Room steps request a background `/proc` baseline at most once a second, read at normal priority (a niced thread could hold a Go P while starved and stall garbage collection); the miss reads `/proc` again with its own reader, so it never waits on a background read, and diffs against a baseline whose read finished before the callback started, preferring one at least 0.5 s old because process CPU is counted in 10 ms ticks, so the window covers the callback and the second or so before it. Other platforms add nothing. Elapsed covers the whole callback, including pinning and sampling its OS thread and the cleanup after the script; the callback deadline starts with it and the soft and hard budget checks compare it. A room retired after consecutive soft overruns gives the process-wide Go GC cycles completed during that streak (context beside the times that follow; GC inside one callback is in its own usage) and the most images the launcher had already been asked to fetch, then lists each overrun's elapsed time with that script-run usage and window (the short context leads because the room error panel shows a bounded number of wrapped lines), so a kit report can correlate GC or decode contention with the script's own work (`ui/rooms/overrun_streak.go`). Scheduler pauses count against the unchanged callback deadline. Installed-core listing retries transient startup socket/time-out and catalog-warming failures for up to 60 seconds; leaving the room cancels those reads. Back from a nested room resumes its parent; Back from another root room opens Home, and Home stays open. No room opens the Library. Library Details shows the focused title's readiness pill, block headline and the launcher's own reason (`classifyLibraryGame` with the snapshot's `KitPlay`: `libraryPlayDestination` plus the paired kit's unknown status or foreign lease, checked in the same order as Confirm; in a room, a chosen edition is classified itself). The Library header's readiness word, list rows and cover cells use the same classifier. A Ready title on a paired client also says "Plays on this TV", because a paired launch targets that kit, the creator beside the title, and offers A only for what Confirm will do (play, or import the Coleco BIOS). A blocked Confirm opens Details for the title that was refused. Favorite, pointer confirm, and presentation for that Details follow the same title. When a paired kit cannot report its status, the headline is that unknown status. Cancelling the BIOS picker returns to that Details. Library cells that cannot play carry a labelled tag from that classifier, keeping a catalog reason such as Needs BIOS, and missing art names the platform. Other backends keep their existing defaults. A room may publish an allowlisted `settings` action; Confirm opens Settings when the launcher can, and otherwise shows a short status. There is no host
 safe-area or layout API. Host attract idle, preferred regions, selected target, library roots, and
 targets use the existing public library settings endpoints. Tenfoot can add,
 edit, and remove targets from the sofa settings overlay. Agent secrets are
@@ -2220,9 +2343,8 @@ write-only: GET exposes `agent_configured` only, the sofa never echoes a
 stored agent, and PATCH sends `agent` only when the operator edited or
 cleared it.
 
-The Home overlay's Library row clears any room-specific core filter and
-reloads the full title list for the selected platform. Cycling platforms also
-clears that filter before reloading the library.
+Cycling platforms in the bare library clears any core filter before
+reloading it.
 
 Attract starts after the host's idle time on Home, which is the configured
 Home room at the root of the room stack, and never over another room, a room
@@ -2273,10 +2395,17 @@ theme, draw on the same `retro` grid through the stdlib `setup` module, and rout
 that way (games grouped across systems by `game_key`; Confirm on a game
 with several releases opens the nested `example.game-info` Play-on list; X
 (`sort`) on GAMES jumps the shelf to the next letter that has games, from the
-`letter_offsets` every `library.window` page returns). Its header
-routes publish the same destinations as the cover Home's: Settings (an
-`action` destination), plus Library (`library`) and Systems (`room`
-`example.computers`) unless `room.release_only`, and Get More (`room`
+`letter_offsets` every `library.window` page returns; Search on GAMES reads
+`library.window{q = text}`, and Game info's X sets a favourite through
+`library.set_favorite`). Room text entry: while a room has called
+`room.text_input(true)`, `App.textEntryOpenLocked` is true (unless a launcher
+overlay is above the room), so every keyboard path (SDL text events,
+`linuxfb` keys and the delegated native keyboard in
+`native_keyboard_ui_dispatch_linux.go`) treats keys as text, as for the
+launcher's own fields: characters go to the room's `on_text`, Backspace to
+`on_input("backspace")` and Enter to `on_input("text_done")`. The room draws
+its own field and on-screen keys. Its header
+routes are Settings (an `action` destination) and Get More (`room`
 `example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
 its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`). The glyph cache copies OpenType
@@ -2291,10 +2420,10 @@ in `ui/tenfoot/sdl.go`, while events, gamepad, mouse, key mapping, and smoke hel
 are split across `ui/tenfoot/sdl_events.go`, `ui/tenfoot/sdl_keys.go`, and
 `ui/tenfoot/sdl_smoke.go` (sharing `ui/tenfoot/sdl_cgo.h`). USB keyboard is first-class browse/nav on that
 path (`CommandFromKey` in `ui/tenfoot/keyboard.go`): arrows, Enter, Esc, and
-Tab drive shelf, detail, and search without a gamepad. USB mouse/pointer is
+Tab drive Home and its rooms without a gamepad. USB mouse/pointer is
 first-class on the same path (`PointerMove` / `PointerClick` in
 `ui/tenfoot/pointer.go`): hover moves focus, primary click activates
-select/launch/confirm on shelf, detail, and search, and it coexists with
+Confirm in rooms, and it coexists with
 keyboard nav. Hints and focus ownership follow the last-used keyboard, mouse,
 or gamepad (`ui/tenfoot/affinity.go`). SDL keyboard, mouse, and gamepad
 add/remove events claim affinity on plug without restarting the process, and
@@ -2349,16 +2478,12 @@ frame without a checkpoint invalidates reuse. Identical whole frames keep
 the last overlay damage and still do no pixel copies. Other devices
 replay their normal commands; the Device and runtime wire contracts are
 unchanged.
-The grid CLI and tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
+The tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
 to a 96 MiB soft Go memory limit; the target agent defaults to 64 MiB. An
 explicit `GOMEMLIMIT` overrides either default. These limits make Go collect
 and scavenge temporary decode heaps sooner; they are not hard RSS caps. Desktop
-SDL retains the normal runtime policy. Wheel summaries are rebuilt on
-catalog replacement and volatile-field refresh; idle prefetch reads those
-representatives without catalog scans, and frame construction follows the paint
-gate. Bounded wheel refreshes compare the complete frame content and reuse
-the rendered revision when it is identical; motion bypasses reuse and forces
-a final settled paint. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
+SDL retains the normal runtime policy. Frame construction follows the paint
+gate. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
 The runtime menu backend is selected as `menu-display` or `menudisplay`.
 Its kit frame trace records the duration and outcome of actual `FrameCache`
 scene-command comparisons separately from whole-render and worker-present timings; see
@@ -2407,16 +2532,6 @@ profiles. On exit, CPU sampling stops before heap GC and serialization.
 Benchmark recipes and measurement limits are in
 [native CPU rendering](native-tenfoot-launcher/CPU.md).
 
-The Linux direct-display kit-host launcher provides the kit-local diagnostic
-`fogcast-tenfoot library-reload`. It triggers the same asynchronous library
-reload while a session is busy and exits successfully only after that exact
-generation has completed successfully. A failed, superseded, stopped or
-timed-out reload reports an error. The command talks to the running launcher
-over a Linux abstract Unix socket, so no stale socket file survives a crash;
-the listener is absent for smoke and non-kit hosts. Completion describes the
-library load, not display presentation: HIL should wait for the command and
-capture the footer separately while the session is still busy.
-
 The framebuffer shell reads native-width evdev records for US keyboard text
 and gamepad buttons plus range-normalized stick/hat axes, merges held commands across devices,
 and applies each pad's saved profile and the shared hold gate. `nativeInputs.poll` takes those
@@ -2437,8 +2552,10 @@ Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke
-uses no physical input and only verifies library loading and rendering; it
-is separate from the broader SDL smoke.
+uses no physical input and only verifies that Home (or first-run setup)
+opened, read the library and rendered; it is separate from the broader SDL
+smoke, which drives Home with keyboard, mouse and a virtual gamepad and then
+launches a title with Confirm.
 
 | Backend | Construction | Role |
 | --- | --- | --- |
@@ -2470,12 +2587,12 @@ browse-only. This option does not install or select menu firmware in an image.
 
 The built-in room set contains Home, Systems, System setup and Sinclair setup.
 The last two are internal templates opened with an exact model/entry, excluded
-from room and default-home pickers. Home (GAMES / SYSTEMS)
+from default-home selection. Home (GAMES / SYSTEMS)
 presents the game shelf with a Continue row and the machine wall; opening a
 family enters its system view, while Confirm on a game
-plays it. Settings is its only header route in the default scope. Show all
-cores adds the Library and Systems routes and the remaining families. Back at release Home's root keeps Home open; the room picker is the
-fallback when Home cannot open. The old Lobby, Amiga Workbench, Mario, SNES,
+plays it. Settings is its header route; Show all cores adds the remaining
+families. Back at Home's root keeps Home open, and Back from any other root
+room opens Home. The old Lobby, Amiga Workbench, Mario, SNES,
 TMS and Coleco demo rooms and redundant C64 wrapper are removed; the
 installed-room framework and public widgets stay. Systems rereads its
 playable shelf on resume after nested setup and ignores callbacks from earlier
@@ -2686,7 +2803,7 @@ preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
 of the Ethernet MAC) to an atomic value, and every room reads it through
 `rooms.Options.KitName` as `room.kit_name()`. On Linux kits `tenfoot` reads the
 wire status and MAC from Linux network state; bare-metal FesOS
-(`platform/embedded/tamago/cmd/fpgaload`) supplies them through Tenfoot's
+(`platform/embedded/fesos/cmd/fpgaload`) supplies them through Tenfoot's
 runtime-injected `SetKitDisplay`, `SetKitWiredStatus`, and `SetKitDefaultName`
 hooks backed by the active FesOS network interface. `stdlib/families.lua`'s header
 draws it after the screen name, so Home and the setup screens show it.
@@ -2924,7 +3041,9 @@ before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
 runtime Stop. Ownership becomes available only after successful cleanup;
 failed recovery leaves it blocked. Agent startup performs the same cleanup.
-The retained uinput device survives lease release.
+The retained uinput device survives lease release. Its event records follow the
+target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
+keeps the button tracked as pressed, and then blocks this cleanup.
 
 Signal cancellation stops agent serving before deferred lease cleanup. The
 Coordinator operation lifetime remains live until lease Close has drained
@@ -3487,7 +3606,7 @@ coverage; physical reboot and DHCP acceptance belongs to the selected FES image.
 
 ## Native kit launcher
 
-The kit UI is `fogcast-tenfoot -gfx menu-display -home rooms`. The base-image
+The kit UI is `fogcast-tenfoot -gfx menu-display`. The base-image
 supervisor starts it after the runtime and agent, and starts the kit host during
 activation so the launcher can check for an existing session before its first
 frame. `ui/launcherconfig` reads the
@@ -3498,13 +3617,7 @@ FogCast host ([kit mode](#kit-mode)), and `--print-kit-ui` still prints
 `tenfoot` for bases whose supervisor probes it before starting the launcher.
 
 The DE10-Nano has two CPUs, and room callbacks run against a wall-clock
-budget, so while a room is open the launcher stops library grid cover work:
-the hidden grid queues no new cover requests, and opening a room or resuming
-one suspended for the Library drops grid cover jobs still queued (before the
-room's callbacks run), so they are requested again when the grid returns.
-Each frame with a room on screen repeats that drop, which covers the other
-paths that show a room. Decodes a worker already started finish and are kept.
-Room covers use their own workers and are unaffected.
+budget. Room covers use their own workers.
 
 `POST /v1/launcher/pairing` updates the fixed
 `/media/fat/fogcast/launcher.json` through the authenticated target agent. It
@@ -3696,7 +3809,7 @@ listeners.
 ### Kit games page
 
 A Linux kit host (`fogcast-kit host`, which adds `-content-listen :8080`) and
-the bare-metal DE25 FesOS runtime (`platform/embedded/tamago/contentpage`,
+the bare-metal DE25 FesOS runtime (`platform/embedded/fesos/contentpage`,
 wired in `cmd/fpgaload/tenfoot.go`) serve the same web page on the LAN for
 adding, replacing and deleting games on the card from a browser
 (`sources/FogCast/contentpage` holds the shared HTML page `content_page.html`
@@ -4114,8 +4227,7 @@ release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
-presentation order and restores the Library and Systems routes. The host Library remains
-complete in either scope.
+presentation order. The host Library remains complete in either scope.
 
 The families and their per-core copy (mark, model, media hints, drive,
 facts) come from each installed core's saved catalog entry: Tenfoot passes
@@ -4420,6 +4532,12 @@ Coleco package omits `fes.keyboard`, so its pad does not pass through the old
 controller-to-ZX81-matrix translation. Packages that still declare
 `fes.keyboard` retain that translation.
 
+A MiSTer port (`fes.mister-shell`) declares `fes.gamepad` 1.0 and takes the same
+two ports: port 0 is the core's joystick 0 and port 1 its joystick 1. Its pads
+have twelve buttons, so X, Y, L and R reach it too; on every other ports core
+those four are unsupported controls. `protocol.ControllerPorts` decides this
+from the shell ABI, never from the core ID.
+
 `remoteinput.Event.Player` and the existing binary frame's `Player` carry port
 0 or 1. Omitting the JSON field preserves port 0. The public
 `POST /api/v1/session/input/event` and paired launcher's existing NDJSON stream
@@ -4465,7 +4583,8 @@ The native target controller selects `controllerPortsSink` from a fresh runtime
 capability observation under its existing input lifecycle lock. For ports cores
 it bypasses uinput and sends the local protocol-2 `set_controller` full snapshot:
 `package_id`, `expected_generation`, `port`, `buttons`, and `keypad`. Digital
-bits are Up, Down, Left, Right, A, B, Select, Start; keypad bits are 0–9, `*`, `#`.
+bits are Up, Down, Left, Right, A, B, Select, Start, then X, Y, L, R for a
+MiSTer port only; keypad bits are 0–9, `*`, `#`.
 The runtime validates the complete request and owns the physical GP writes.
 The kit-local feed is a unix socket at `/run/fogcast/local-input.sock` (mode 0600),
 not another network endpoint, and there is no additional virtual-device discovery rule.
@@ -4756,10 +4875,18 @@ Streamed library launches bind the ROM digest and game ID for persistent
 cartridge or console backup memory for the DE10 upstream-binary programming
 profiles `mister-megadrive-v1`, `mister-gameboy-v1`, `mister-snes-v1`,
 `mister-nes-v1`, `mister-pce-v1`, and `mister-megacd-v1`, and for
-`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. A MiSTer port
-using `de25-mister-shell-v1` can share those core IDs but does not receive
-that per-game cartridge save binding. For the applicable DE10 profiles, the
-runtime checks the exact cartridge header and ROM length. Unknown
+`mister-gba-v1` at the 8 MiB retail or 16 MiB flash size. For these DE10
+profiles, the runtime checks the exact cartridge header and ROM length.
+Every MiSTer port on `de25-mister-shell-v1` gets the same binding
+(`protocol.MisterShellActive`), decided by the profile and not the core ID. The
+runtime mounts the game's save on the core's SD slot 0 at the end of the
+download, when the core's own configuration string offers "Save Backup RAM", and
+a PSX disc gets its memory card. Stop collects the save before the core is
+unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
+that cannot be collected or stored is a reported failure, never a silent loss.
+Nothing is written during play: a power loss loses progress since the last
+Stop. The record layout is `mister.save.image` in
+`sources/mister-packages/docs/media-data.md`. Unknown
 stream versions do not widen legacy delivery. The raw `core-media PATH`
 CLI and its host development endpoint retain their original 16 KiB limit.
 
@@ -5395,25 +5522,37 @@ the runtime confirms launcher focus. After a refusal it follows the focus that
 the session's reply reports, and after an unconfirmed failure it stays focused.
 The paired listener admits only
 that kit's captured session, hardware/starter reads, exact starter imports,
-media imports of at most the largest image the media selector inserts
-(839,680 bytes, a declared-geometry Atari ST floppy) and live
-replace/clear/display operations. The unit still checks its exact format and
+media imports up to `MaxRemovableMediaBytes` (32 MiB, covering tapes, PC
+floppies, and home-computer disks), dedicated `/api/v1/core-media/hard-disk`
+and `/api/v1/core-media/cd` imports, and paired live
+replace/clear/display, `/api/v1/session/disk/{insert,eject}`, and
+`/api/v1/session/cd/{insert,eject}` operations. The unit still checks its exact format and
 size on insert. These do not change the library's next-start media selection.
-The Change media selector header shows `media_name` from the last confirmed
-live-media insert, retained by the target's session coordinator for that package
-generation. Eject, library disk insertion, and development-media loading clear
-it because they can replace unit 0 without providing a live-media filename; disk
-save preserves it. Preflight failures and explicit no-change rejections retain
-the confirmed name; an uncertain reply after dispatch clears the cached name
-and prior confirmed-eject marker rather than reporting old media state as
-current. Status clears the cached name and binding after
-it observes an inactive or changed session, preventing a restarted runtime from
+The Change media selector lists each observed removable media unit as a slot
+on multi-unit cores (for example Spectrum +3 cassette and disk, or pc386 floppy
+A:, floppy B:, and CD-ROM), showing each slot's label and observed state/name.
+Opening a slot filters filesystem and saved-drive rows strictly by that slot's
+interface and limits, loads that slot's own disk set from `entry.Slot(unit)`,
+and preserves per-slot navigation state while switching between slots. On
+single-unit cores it opens directly into that slot. The selector header shows
+`media_names[unit]` (with legacy unit-0 fallback to `media_name`) from the last
+confirmed live-media insert, retained by the target's session coordinator for
+that package generation. Eject, library disk insertion, and development-media
+loading clear only the mutated unit's confirmed name because they can replace
+that unit without providing a live-media filename; disk save preserves it.
+Preflight failures and explicit no-change rejections retain the confirmed
+name; an uncertain reply after dispatch clears only the target unit's cached
+name (and unit 0's prior confirmed-eject marker) rather than reporting old
+media state as current. Status clears the cached names and binding after it
+observes an inactive or changed session, preventing a restarted runtime from
 reviving a filename when it reuses a package generation. Existing launch
 selections and adopted sessions have no recorded original filename and display
 that the name is unavailable. A confirmed eject also carries `media_ejected` in
 the session projection for legacy `fes.simple-computer` media, so tenfoot can
 show no media without treating an unknown launch filename as an empty unit.
-Empty and loading units show their observed state. Numeric GP rejections from a
+Empty and loading units show their observed state. Core setup and next-start
+media selection likewise address each slot by `(unit, role)` so selecting or
+clearing one slot leaves all other slots intact. Numeric GP rejections from a
 dispatched insert do not retain the prior filename: the runtime cannot
 distinguish a `MediaBegin` rejection from a later data or commit rejection.
 Completed busy rejections from media-unit insert or eject retain the prior
@@ -5561,6 +5700,26 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
+the settings of the core's own menu across `POST /v1/session/core-options`
+(target agent under kit-lease and maintenance guards) and `POST
+/api/v1/session/core-options` (host API, bound as for CPU HDMI and open to the
+paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
+one choice first. Both answer with every setting the core shows now, because one
+choice can show, hide or grey others. They are backed by Protocol 2
+`core_options` and `set_core_option`. The agent keeps each choice that is not the
+core's default under the kit's core-data root in `options/<core_id>.json`, by
+page, label and value, not by status bit. For a streamed file on such a package
+it sets them before `load_media_stream` and again after it, for settings the core
+shows only once a game is loaded. The driver refuses a setting while the core
+greys it out, and the replay skips one until another choice or the game enables
+it. One marked `next_launch` (the region of a
+core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+reported, but reaches the core only before the next launch's file, because a
+game does not survive the change. A setting that is gone, refused or unreadable
+is recorded in diagnostics and never fails the launch. Tenfoot lists them in
+**Settings › Core settings**, which is present only while a MiSTer port runs.
+
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
@@ -5589,7 +5748,46 @@ transition lock:
   by `hostapi` with per-write deadline and flushing) and exposed by
   `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`.
   Host unit/race tests cover this path; live DE25 kit HIL remains pending.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`.
+- **Network audio stream**: `Client.CaptureAudio` sends Protocol 2
+  `capture_audio` (`after_seq`), receives a sealed `memfd` over
+  `SCM_RIGHTS` plus `audio_capture` metadata, and reads 48 kHz stereo
+  `s16le` bytes. `GET /v1/audio/stream?format=pcm|wav|raw|fesa` is
+  Bearer-authenticated, outside `guardKitLease`, capped at 4 concurrent
+  streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
+  and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
+  header; `fesa` prefixes each chunk with a 32-byte little-endian header
+  whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
+  (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
+  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
+  before publish; core retirement unmaps the tap. When `PCM1` is absent,
+  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
+  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `targetclient.Client.OpenAudioStream` backs
+  `fogcast.Service.OpenAudioStream` and
+  `GET /api/v1/session/audio/stream`.
+- **Multiplexed live A/V stream**: `GET /api/v1/session/av/stream?target=NAME&source=auto|raw|display&format=mkv&fps=N&quality=N`
+  (`internal/hostapi/av_stream.go`, `internal/avmux`) opens raw `FESF` video
+  and `FESA` audio upstream on the host (keeping the kit lightweight), reads
+  both initial packets before committing HTTP 200, and multiplexes them into a
+  live-streaming Matroska (`video/x-matroska`) stream with `V_MJPEG` video and
+  `A_PCM/INT/LIT` 16-bit PCM audio aligned to millisecond presentation
+  timestamps derived from the shared `mono_ns` origin. Unknown-size `Segment`
+  and `Cluster` elements rotate at least every 1 s on video frames, and each
+  handler caps concurrency at 4 streams with 10 s startup and per-block write
+  timeouts.
+- **Multi-kit monitoring & stream recording CLI**:
+  `fogcast.Service.ConfiguredTargets` returns cloned configured targets with
+  credentials stripped, exposed at `GET /api/v1/targets` (returning only
+  `name`, `target_id`, `enabled`, and `selected` — never `address` or agent
+  tokens). `hostapi.MonitorHandler` (mounted at `GET /monitor` by
+  `fogcast-api`, linked from `/` and protected by loopback `Host` validation,
+  `no-store`, `nosniff`, and CSP) serves a dependency-free multi-kit live grid
+  showing per-target `/api/v1/status` badges, live MJPEG streams, lazy WAV
+  audio toggles, PNG snapshot links, and MKV record links across all enabled
+  kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
+  streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
+  clean duration/interrupt termination.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores; the row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -6065,6 +6263,14 @@ folder or suggestion, with host suggestions, OSK editing, `X`
 removal, and `Rescan all folders` with `Tick` polling while a scan runs (left
 out on paired kit launchers where `client.paired` is true).
 
+`example.catalog` (**Get More**) draws in the retro look with
+`destination_panel = "none"` and publishes no destination (`destination.clear`),
+so Confirm (install, apply or cancel) and Y (remove an installed core, or
+cancel its job) reach the room instead of the launcher's destination and
+details card. LB/RB (`filter_prev`/`filter_next`) change tab, X (`sort`)
+refreshes the snapshot, and tabs, core filters and list rows are pointer hit
+regions (`tab:N`, `filter:N`, `row:N`; a click on the focused row acts).
+
 ### Unified themes and built-in game-core rooms
 `ui/theme` unifies built-in palettes (`default`, `paper`, `arcade`, `night`)
 with installed `.toml`/`.json` theme packs in `themes_dir` or RAM-preloaded
@@ -6078,9 +6284,8 @@ a kernel VFS mount resolve persisted custom theme IDs identically.
 
 `ui/rooms` adds `rooms.LoadFS(fsys, sourcePrefix)` (sharing `loadFromFS` /
 `.installed/selected.json` selection rules with `rooms.LoadDir`) alongside scalable
-built-in game rooms (`example.console` and `example.arcade` using
-`core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
-options alongside `example.home`). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
+the built-in rooms (`example.home` and the system view `example.core`, which
+every core on SYSTEMS opens). On bare-metal DE25 FesOS, `nativefabric.ReadProgramStartup`
 preloads bounded shared-SD assets into RAM while the card is owned:
 
 - **Rooms** (`ReadStartupRooms`): loads `fesdata3/rooms` overridden by `fogcast/state/FogCast/rooms` (loose packs and `.installed/selected.json`) via `rooms.LoadFS`, merged onto `rooms.Examples()` via `App.SetRooms`.
@@ -6264,6 +6469,18 @@ Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
 the existing single-image `core_media` store and multi-disc `core_entry_media_set`
 entries; migration from prior schemas disables foreign-key cascades around the
 `core_entries` rebuild and checks `PRAGMA foreign_key_check` before commit.
+
+Catalog schema v32 replaces the single-slot `media_role`, `media_id`, and
+`media_name` columns on `core_entries` with `core_entry_media` keyed by
+`(game_id, unit)` and unit-scoped `core_entry_media_set` keyed by
+`(game_id, unit, position)`. Existing single-slot rows migrate once to their
+explicit unit (`cd -> 3`, `floppy -> 1`, Spectrum `disk -> 1`, others `-> 0`).
+`CoreEntry.Media []SlotMedia` carries all filled slots ordered by unit;
+`POST /api/v1/library/core-entries` accepts `media` (or `cartridge_media_id`),
+and `PUT .../media`, `PUT .../media-name`, and `PUT .../media-set` require an
+explicit `unit` (`0..7`). Multi-slot launches stage every filled pc386/AT slot
+(HDD unit 0, floppy A: unit 1, floppy B: unit 2, CD unit 3) into
+`LibraryMachineBinding`, and deliver non-machine slots in ascending unit order.
 The `pc386` runtime service runs the MMC-1 packet responder and CD-DA ring producer on an uncached RW
 grant (`FES_WINDOW_GRANT_RW_NC`) fenced with ARM `dsb sy` barriers and checks
 guest medium-removal locks (`PREVENT/ALLOW MEDIUM REMOVAL`) inside the serialized

@@ -14,14 +14,16 @@ ADAPTER = Path(__file__).resolve().parents[1] / "scripts/powerboat/nightly-de25-
 
 class NightlyDe25SmokeTest(unittest.TestCase):
     def test_records_claim_software_and_runs_checker_on_required_frames(self):
-        for kit in ("D25", "CBL"):
+        for kit in ("D25", "CBL", "K03"):
             with self.subTest(kit=kit):
                 self.check_kit(kit)
 
     def test_refuses_a_kit_that_is_not_de25(self):
-        with (patch.dict(os.environ, dict(C_KIT="B", C_OUT="/nonexistent"), clear=True),
-              self.assertRaisesRegex(SystemExit, "C_KIT=D25 or CBL")):
-            runpy.run_path(str(ADAPTER))
+        for bad in ("A", "B", "bad-kit", ""):
+            with (self.subTest(kit=bad),
+                  patch.dict(os.environ, dict(C_KIT=bad, C_OUT="/nonexistent"), clear=True),
+                  self.assertRaisesRegex(SystemExit, "DE25 kit short name")):
+                runpy.run_path(str(ADAPTER))
 
     def check_kit(self, kit):
         with tempfile.TemporaryDirectory() as directory:
