@@ -20,6 +20,10 @@ const NeoGeoPlatform System = "neogeo"
 const MisterNeoGeoCore = "mister.neogeo"
 const MisterShellProfile = "de25-mister-shell-v1"
 
+// ArcadePlatform games are MiSTer .mra files. Each names the MiSTer port it
+// runs on and the MAME zips the host assembles that core's downloads from.
+const ArcadePlatform System = "arcade"
+
 // MisterShellABIServes reports a runtime's fes.mister-shell ABI that runs a
 // package built for the shell 1.x minor it declares. Each package carries
 // its own shell image, and the runtime drives every minor from 3 up to its
@@ -51,9 +55,10 @@ func MisterShellActive(p *CorePackageStatus) bool {
 }
 
 // IsDirectMediaPlatform is a platform whose scanned games launch straight on
-// an installed core package, the host building the media with firmware.
+// an installed core package, the host building the media with firmware or, for
+// an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == ArcadePlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_arcade.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/sha256.hpp"
 
@@ -281,6 +282,12 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(joystick("SMS;;J1,Fire 1,Fire 2,Pause;", kMisterShellPadA | kMisterShellPadStart) == 0);
 	assert(joystick("GB;;J1,A,B,Select,Start;", kMisterShellPadStart | kMisterShellPadB) == 0xa0);
 	assert(joystick("X;;J,a,b;", kMisterShellPadB) == 0x20);
+	// A "-" button keeps its bit and takes no jn entry; C is the third button.
+	const std::string gaps = "GAPS;;J1,Fire,-,-,Start,Coin;jn,A,Start,C;";
+	assert(joystick(gaps, kMisterShellPadA) == 0x10 && joystick(gaps, kMisterShellPadStart) == 0x80);
+	assert(joystick(gaps, kMisterShellPadX) == 0x100);
+	// jn entries past the core's buttons drive nothing.
+	assert(joystick("X;;J1,Fire;jn,A,B;", kMisterShellPadB) == 0);
 	// The SNES core's own list: notes in brackets, and LT and RT for L and R.
 	const std::string snes = "SNES;;J1,A(SS Fire),B(SS Cursor),X(SS TurboSw),Y(SS Pause),LT(SS Cursor),RT(SS Fire),Select,Start;V,v1";
 	const std::uint16_t snes_pad[] = {kMisterShellPadA, kMisterShellPadB, kMisterShellPadX, kMisterShellPadY,
@@ -1026,6 +1033,74 @@ void TestATwoChipImageGivesTheNeoGeoCore128MB()
 	assert(shell.SdramChips(&chips).ok() && chips == 1);
 }
 
+// An FESMRA1 stream of the given downloads.
+std::vector<std::uint8_t> ArcadeStream(const std::string& names, const std::string& defaults,
+	const std::vector<std::pair<std::uint32_t, std::vector<std::uint8_t>>>& downloads)
+{
+	std::vector<std::uint8_t> stream(kMisterArcadeHeaderBytes + 8 * downloads.size(), 0);
+	std::memcpy(stream.data(), kMisterArcadeMagic, 8);
+	PutLe32(&stream, 8, std::uint32_t(downloads.size()));
+	PutLe32(&stream, 12, std::uint32_t(names.size()));
+	PutLe32(&stream, 16, std::uint32_t(defaults.size()));
+	stream.insert(stream.end(), names.begin(), names.end());
+	stream.insert(stream.end(), defaults.begin(), defaults.end());
+	for (std::size_t i = 0; i < downloads.size(); ++i) {
+		PutLe32(&stream, kMisterArcadeHeaderBytes + 8 * i, downloads[i].first);
+		PutLe32(&stream, kMisterArcadeHeaderBytes + 8 * i + 4, std::uint32_t(downloads[i].second.size()));
+		stream.insert(stream.end(), downloads[i].second.begin(), downloads[i].second.end());
+	}
+	return stream;
+}
+
+void TestAnArcadeCoreLoadsItsMraInResetAndRuns()
+{
+	FakeShell fake;
+	// An arcade core names no file entry, and its own buttons.
+	fake.config = "A.PACMAN;;J1,Fire,Start 1P,Start 2P,Coin;jn,A,Start,Select,R;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	fake.status_words.clear();
+	const auto stream = ArcadeStream("Jump,-,Start,Coin", "B,Start,R",
+		{{1, {5}}, {0, {1, 2, 3}}, {254, {0xc9, 0xff, 0, 0, 0, 0, 0, 0}}});
+	assert(driver.LoadMedia(stream, 100).ok());
+	assert((fake.files == std::vector<std::vector<std::uint16_t>>{
+		{0x55, 1}, {0x53, 0xff}, {0x54, 5}, {0x53, 0},
+		{0x55, 0}, {0x53, 0xff}, {0x54, 1, 2, 3}, {0x53, 0},
+		{0x55, 254}, {0x53, 0xff}, {0x54, 0xc9, 0xff, 0, 0, 0, 0, 0, 0}, {0x53, 0}}));
+	// Reset is held from before the first download until after the last.
+	assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.SetButtons(context, kMisterShellPadB | kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
+	assert(fake.joystick == (0x10 | 0x40 | 0x80));
+}
+
+void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
+{
+	MisterArcadeLoad load;
+	const auto good = ArcadeStream("Fire", "A", {{0, {1, 2}}});
+	assert(MisterArcadePlan(good, &load).ok());
+	assert(load.button_names == "Fire" && load.button_defaults == "A");
+	assert(load.downloads.size() == 1 && load.downloads[0].offset == good.size() - 2 && load.downloads[0].size == 2);
+	// A game without ROMs still sends its switches, or nothing.
+	assert(MisterArcadePlan(ArcadeStream("", "", {}), &load).ok() && load.downloads.empty());
+	for (std::size_t size = 0; size < good.size(); ++size)
+		assert(!MisterArcadePlan({good.begin(), good.begin() + std::ptrdiff_t(size)}, &load).ok());
+	auto bad = good;
+	bad.push_back(0);
+	assert(!MisterArcadePlan(bad, &load).ok());
+	for (const std::size_t word : {8u, 12u, 16u, 28u, 36u}) {
+		bad = good;
+		PutLe32(&bad, word, 0xffffffffu);
+		assert(!MisterArcadePlan(bad, &load).ok());
+	}
+	assert(!MisterArcadePlan(ArcadeStream("", "", {{256, {1}}}), &load).ok());
+	assert(!MisterArcadePlan(ArcadeStream("", "", {{0, {}}}), &load).ok());
+}
+
 // A one-track FESPSX1 disc: the BIOS, then ten data sectors.
 std::unique_ptr<RawCdFile> PsxDisc(std::vector<std::uint8_t>* bios)
 {
@@ -1370,6 +1445,8 @@ int main()
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
+	TestAnArcadeCoreLoadsItsMraInResetAndRuns();
+	TestAnArcadeStreamIsCheckedBeforeAnyDownload();
 	TestThePsxCoreMountsItsDiscAndSavesItsCard();
 	TestOnlyThePsxCoreTakesAPsxDisc();
 	puts("de25_mister_shell_test: PASS");
