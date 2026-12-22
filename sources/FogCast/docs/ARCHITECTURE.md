@@ -1960,8 +1960,11 @@ Stop. A rejected changed-session action triggers a refresh; a subsequent
 explicit Stop uses the refreshed identity. Returning to a reused room calls
 its resume hook immediately, retaining navigation focus while refreshing the
 host snapshot. Failed saves and lost Stop responses retain their existing
-retry behavior. Before its first full picture, the workbench prewarms its
-standard description wrapping at the same text size used for display.
+retry behavior. It draws in the retro look on stdlib retro's integer grid
+(`destination_panel = "none"`, its own FES header and A Choose / B Back
+legend). Before its first full picture, the workbench prewarms its standard
+description wrapping and dry-runs its upper half once, so the first presented
+upper half measures no text.
 See [hardware rooms](../../../docs/hardware-rooms.md) for the complete scope.
 
 When an entry has no selected expansion and its package lacks session display,
@@ -2075,12 +2078,10 @@ are shown as unsupported instead of being treated as ZX81.
 The workbench draws in the retro look (`destination_panel = "none"`): a
 three-column action grid with Start first and its own legend (A Choose,
 B Back, Hold B Home; Back and Home are pointer targets, not focus stops).
-Disabled actions are sunk rather than faded. The system room gets the whole
-content box; `roomFooterStatus` gives it `hardwareRoomStatus` (session,
-health, lease and media feedback such as Tape armed), drawn on the right of
-the retro footer bar. The hardware room (ZX81 Expansions) still reserves the
-native 52 px status/hint footer below its Lua content, clear of its action
-rows.
+Disabled actions are sunk rather than faded. The rooms get the whole content
+box; `roomFooterStatus` gives the system and hardware rooms
+`hardwareRoomStatus` (session, health, lease and media feedback such as Tape
+armed), drawn on the right of the retro footer bar.
 
 Live media, Stop and Return to play use the captured active session. A failed
 hardware refresh disables live controls until a later read succeeds. The kit
