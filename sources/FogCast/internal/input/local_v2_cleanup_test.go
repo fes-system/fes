@@ -127,8 +127,8 @@ func TestDelegatedV2FailedCleanupStillNeutralizesGamepad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buttons []uint8
-	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, value uint8, _ uint16) error {
+	var buttons []uint16
+	f.c.ports.poster = func(_ context.Context, _ string, _ uint64, _ uint8, value uint16, _ uint16) error {
 		buttons = append(buttons, value)
 		return nil
 	}

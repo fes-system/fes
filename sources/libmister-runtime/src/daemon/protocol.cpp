@@ -233,7 +233,7 @@ Error ParseSetController(const json::Value& root, Request* parsed)
 		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
 		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
 		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
-		buttons->integer_value > FesApplicationControllerButtonMask ||
+		buttons->integer_value > kControllerButtonMask ||
 		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
 		keypad->integer_value > FesApplicationControllerKeypadMask)
 		return Invalid("invalid controller snapshot");

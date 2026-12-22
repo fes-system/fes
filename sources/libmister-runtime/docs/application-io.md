@@ -82,7 +82,8 @@ The local protocol-2 operation is:
 {"protocol":2,"operation":"set_controller","package_id":"<64 lowercase hex>","expected_generation":1,"port":0,"buttons":0,"keypad":0}
 ```
 
-Every field is required. Masks are bounded to eight/twelve bits and the entire
+Every field is required. Masks are bounded to twelve bits each; a
+`fes.gamepad.ports` core refuses buttons beyond its eight. The entire
 request is validated before its first exchange. A zero keypad is permitted for
 digital-only ports; a nonzero keypad requires the declared live interface.
 The existing lifecycle busy boundary serializes each snapshot against media,
@@ -93,7 +94,10 @@ is introduced. These packages do not open the legacy virtual-gamepad evdev
 worker. FogCast owns physical source assignment and sends neutral snapshots on
 disconnect/release. The runtime neutralizes both ports before Start and after
 holding execution during Stop/replacement. Existing one-gamepad packages retain
-their worker and wire commands unchanged.
+their worker and wire commands unchanged, except a MiSTer port: behind
+`fes.mister-shell` the same operation carries `fes.gamepad` 1.0 for both ports.
+Bits 8 to 11 are X, Y, L and R, and the shell driver sends ports 0 and 1 to the
+core as its joysticks 0 and 1. Opposite directions held together are dropped.
 
 ## HPS DDR
 

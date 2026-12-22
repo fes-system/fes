@@ -136,6 +136,8 @@ public:
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
 			if (command == 0x02 && count == 2) joystick_high = word;
+			if (command == 0x03 && count == 1) second = word;
+			if (command == 0x03 && count == 2) second_high = word;
 		}
 		gpi = base | (strobe ? FesMisterShellGpAckMask : 0) | dout;
 	}
@@ -193,6 +195,7 @@ public:
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
+	std::uint16_t second = 0xffff, second_high = 0xffff;
 	std::vector<std::uint16_t> status_words;
 	std::array<std::uint16_t, 8> status{};
 	bool dropped = false, video_ready = true;
@@ -285,6 +288,11 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(joystick(gaps, kMisterShellPadX) == 0x100);
 	// jn entries past the core's buttons drive nothing.
 	assert(joystick("X;;J1,Fire;jn,A,B;", kMisterShellPadB) == 0);
+	// The SNES core's own list: notes in brackets, and LT and RT for L and R.
+	const std::string snes = "SNES;;J1,A(SS Fire),B(SS Cursor),X(SS TurboSw),Y(SS Pause),LT(SS Cursor),RT(SS Fire),Select,Start;V,v1";
+	const std::uint16_t snes_pad[] = {kMisterShellPadA, kMisterShellPadB, kMisterShellPadX, kMisterShellPadY,
+		kMisterShellPadL, kMisterShellPadR, kMisterShellPadSelect, kMisterShellPadStart};
+	for (unsigned button = 0; button < 8; ++button) assert(joystick(snes, snes_pad[button]) == 0x10u << button);
 
 	FakeShell fake;
 	fake.config = nes;
@@ -297,8 +305,18 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.Identify(context, 100).error.ok());
 	assert(driver.SetButtons(context, kMisterShellPadStart | kMisterShellPadR, 100).error.ok());
 	assert(fake.joystick == 0x0480 && fake.joystick_high == 0);
+	assert(fake.second == 0xffff);
+	// The second port is the core's joystick 1, with the same buttons.
+	assert(driver.SetController(1, kMisterShellPadA | kMisterShellPadL, 0, 100).ok());
+	assert(fake.second == 0x0110 && fake.second_high == 0 && fake.joystick == 0x0480);
+	// Opposite directions cancel.
+	assert(driver.SetController(1, kMisterShellPadLeft | kMisterShellPadRight | kMisterShellPadUp, 0, 100).ok());
+	assert(fake.second == 0x0008);
+	assert(driver.SetController(2, 0, 0, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetController(0, 0x1000, 0, 100).code == ErrorCode::invalid_request);
+	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
-	assert(fake.joystick == 0 && fake.joystick_high == 0);
+	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()

@@ -1212,7 +1212,7 @@ public:
 		using namespace native::generated;
 		if (!ValidPackageId(package_id) || generation == 0 ||
 			port >= FesApplicationControllerPortCount ||
-			(buttons & ~FesApplicationControllerButtonMask) != 0 ||
+			(buttons & ~kControllerButtonMask) != 0 ||
 			(keypad & ~FesApplicationControllerKeypadMask) != 0)
 			return Invalid("invalid controller snapshot");
 		{

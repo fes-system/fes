@@ -147,11 +147,13 @@ struct MisterBootLoad {
 	std::size_t file_offset = 0;
 };
 Error MisterBootPlan(const std::vector<std::uint8_t>& stream, MisterBootLoad* load);
-// The FES gamepad bits of the shell's input recipe (fes.gamepad 1.0).
+// The FES controller bits of a pad on one of the shell's ports.
 constexpr std::uint16_t kMisterShellPadUp = 0x1, kMisterShellPadDown = 0x2, kMisterShellPadLeft = 0x4,
 	kMisterShellPadRight = 0x8, kMisterShellPadA = 0x10, kMisterShellPadB = 0x20, kMisterShellPadSelect = 0x40,
 	kMisterShellPadStart = 0x80, kMisterShellPadX = 0x100, kMisterShellPadY = 0x200, kMisterShellPadL = 0x400,
 	kMisterShellPadR = 0x800;
+// Main_MiSTer's players the shell passes on, one FES controller port each.
+constexpr std::uint8_t kMisterShellPorts = 2;
 // One setting of the core's own menu: O (or o, the upper 32 bits) in its
 // configuration string, a field of the 128 status bits.
 struct MisterOption {
@@ -167,13 +169,14 @@ struct MisterOption {
 // Entries for what FES does not have (savestates, SNAC and the like) or
 // decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
 std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
-// Each FES gamepad bit and the MiSTer joystick bit it sets for a core. The
+// Each FES controller bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
 // standard pad button (A, B, X, Y, L, R, Select, Start) that drives it, as
-// Main_MiSTer maps a pad; without a jn line the J1 names are matched. A J1
-// button named "-" takes no jn entry. An arcade game's MRA brings its own
-// button names and defaults in place of the core's J1 and jn lines.
+// Main_MiSTer maps a pad; without a jn line the J1 names are matched, up to a
+// bracket, with LT and RT as L and R. A J1 button named "-" takes no jn entry.
+// An arcade game's MRA brings its own button names and defaults in place of the
+// core's J1 and jn lines.
 std::vector<std::pair<std::uint16_t, std::uint32_t>> MisterJoystickMap(const std::string& config,
 	const std::string& button_names = "", const std::string& button_defaults = "");
 
@@ -192,6 +195,8 @@ public:
 	CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult NeutralizeButtons(const CoreDriverContext&, std::uint64_t) override;
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
+	// One player's pad: port 0 is the core's joystick 0, port 1 its joystick 1.
+	Error SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, std::uint64_t deadline);
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 	// The lines the core has finished on UART_TXD since the last step. A
 	// step that finds the driver in another call takes nothing.
