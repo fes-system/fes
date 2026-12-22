@@ -190,10 +190,18 @@ module fes_de25_ramtest_standard #(
     // A fixed-capture model: the PLL IP sets the capture clock's phase, the
     // PHY samples one cell, and nothing moves it. The sweep never starts and
     // the stepper is never asked to step or home; it still polls the PLL
-    // after lock, which is its ready.
+    // after lock, which is its ready. The PHY takes the cell from registers
+    // loaded once the stepper is ready, as a sweep's cell is, so its capture
+    // path is the sweep models' whole, both edges' handoffs included; the
+    // SDRAM leaves reset 2^17 clocks later (sdram_reset_n above).
     localparam integer FIXED_CAPTURE = 1;
-    wire [7:0] cap_phase_use = `FES_RAMTEST_FIXED_PHASE;
-    wire [3:0] cap_clock_use = `FES_RAMTEST_FIXED_CLOCK;
+    reg [7:0] cap_phase_use = 8'd0;
+    reg [3:0] cap_clock_use = 4'd0;
+    always @(posedge machine_clk)
+        if (pll_ready) begin
+            cap_phase_use <= `FES_RAMTEST_FIXED_PHASE;
+            cap_clock_use <= `FES_RAMTEST_FIXED_CLOCK;
+        end
 `else
     localparam integer FIXED_CAPTURE = 0;
     wire [7:0] cap_phase_use = cap_phase;
@@ -246,6 +254,11 @@ module fes_de25_ramtest_standard #(
     wire sweep_done, sweep_found, sweep_quiet, step_req, step_ack, home_req, home_ack;
     // A fixed model's sweep never runs: done from the start.
     wire sweep_ran = FIXED_CAPTURE != 0 || sweep_done;
+`ifdef FES_RAMTEST_FIXED_CLOCK
+    localparam integer FIXED_INDEX = (`FES_RAMTEST_FIXED_CLOCK - `FES_RAMTEST_SWEEP_CLOCK_MIN) *
+                                     `FES_RAMTEST_SWEEP_PHASE_STEPS + `FES_RAMTEST_FIXED_PHASE;
+    localparam [2*SWEEP_CELLS-1:0] FIXED_EYE = {{(2*SWEEP_CELLS-2){1'b0}}, 2'b11} << (2 * FIXED_INDEX);
+`endif
     wire [2*SWEEP_CELLS-1:0] sweep_eye;
     wire [19:0] window_start_ps, window_width_ps, sample_ps;
     wire [31:0] sweep_address;
@@ -304,12 +317,14 @@ module fes_de25_ramtest_standard #(
     assign sdram_writedata = sweep_ran ? scan_writedata : sweep_writedata;
     assign sdram_byteenable = sweep_ran ? scan_byteenable : sweep_byteenable;
     // The result the screen shows below the scan's: held from done until reset.
-    // A fixed model shows its one sample (BCD, decimal ps after DRAM_CLK).
+    // A fixed model shows its one cell: lit in the grid, its span from its
+    // sample, and the sample (BCD, decimal ps after DRAM_CLK).
     (* preserve, dont_merge *) reg [2*SWEEP_CELLS+60:0] sweep_result = 0;
     (* preserve, dont_merge *) reg sweep_result_valid = 1'b0;
     always @(posedge machine_clk) begin
 `ifdef FES_RAMTEST_FIXED_CLOCK
-        sweep_result <= {1'b1, {2*SWEEP_CELLS{1'b0}}, 20'd0, 20'd0, `FES_RAMTEST_FIXED_SAMPLE_BCD};
+        sweep_result <= {1'b1, FIXED_EYE, `FES_RAMTEST_FIXED_SAMPLE_BCD, `FES_RAMTEST_FIXED_STEP_BCD,
+                         `FES_RAMTEST_FIXED_SAMPLE_BCD};
 `else
         sweep_result <= {sweep_found, sweep_eye, window_start_ps, window_width_ps, sample_ps};
 `endif

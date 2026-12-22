@@ -42,11 +42,12 @@ class ManagedRamtestBuildTests(unittest.TestCase):
         self.assertNotIn('sweep120c3', spec.MODELS)
         self.assertNotIn('sweep126c3', spec.MODELS)
         timing = spec.sdram_timing('fixed126c3')
-        self.assertEqual(timing['fixed'], {'clock': 4, 'phase': 8, 'sample_ps': 14443})
+        self.assertEqual(timing['fixed'], {'clock': 4, 'phase': 8, 'sample_ps': 14443, 'step_ps': 317})
         self.assertIsNone(spec.sdram_timing('sweep100c3')['fixed'])
         header = spec.sdram_header('fixed126c3').decode()
         for line in ('`define FES_RAMTEST_SDRAM_SWEEP 1', '`define FES_RAMTEST_FIXED_CLOCK 4',
-                     '`define FES_RAMTEST_FIXED_PHASE 8', "`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h14443"):
+                     '`define FES_RAMTEST_FIXED_PHASE 8', "`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h14443",
+                     "`define FES_RAMTEST_FIXED_STEP_BCD 20'h00317"):
             self.assertIn(line, header)
         self.assertNotIn('FIXED', spec.sdram_header('sweep112c3').decode())
         self.assertEqual(spec.model_clock('fixed126c3')['pll_parameters']['gui_phase_shift2'], '2540.0')

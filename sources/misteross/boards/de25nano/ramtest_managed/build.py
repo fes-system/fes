@@ -110,7 +110,7 @@ def sdram_timing(model=None):
             # Where the cell samples, as sweep_control.v reports a chosen cell: ps after
             # the DRAM_CLK edge that launches the word, CAS - 0.5 clocks after the READ.
             fixed = dict(fixed, sample_ps=(fixed["clock"] * clk * 2 * steps - (2 * entry["cas"] - 1) * clk * steps +
-                                           fixed["phase"] * clk * 2) // (2 * steps))
+                                           fixed["phase"] * clk * 2) // (2 * steps), step_ps=clk // steps)
         access, hold = READ_WINDOW_PS[entry["cas"]]
         return {"clk_ps": clk, "cas": entry["cas"], "read_sample_ps": None, "capture_ps": 0,
                 "powerup_cycles": -(-POWERUP_PS // clk), "access_ps": access, "hold_ps": hold,
@@ -156,7 +156,8 @@ def sdram_header(model=None):
              f"`define FES_RAMTEST_SWEEP_CLOCK_MAX {sweep['clock_max']}\n" if sweep else "") +
             (f"`define FES_RAMTEST_FIXED_CLOCK {fixed['clock']}\n"
              f"`define FES_RAMTEST_FIXED_PHASE {fixed['phase']}\n"
-             f"`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h{fixed['sample_ps']:05d}\n" if fixed else "")).encode()
+             f"`define FES_RAMTEST_FIXED_SAMPLE_BCD 20'h{fixed['sample_ps']:05d}\n"
+             f"`define FES_RAMTEST_FIXED_STEP_BCD 20'h{fixed['step_ps']:05d}\n" if fixed else "")).encode()
 
 
 def sdram_constraints(model=None):

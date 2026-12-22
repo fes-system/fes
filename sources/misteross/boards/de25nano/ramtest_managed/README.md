@@ -72,8 +72,10 @@ after the `DRAM_CLK` edge that launches the word, the middle of what the
 126 MHz sweeps chose on the kit. `build.py` refuses the model if that cell and
 the IP's phase disagree. The sweep never starts and the stepper is never asked
 to move, so the PLL's reconfiguration bus is never written; then the normal
-four scans run. The screen says `FIXED READ PHASE NO SWEEP` and the sample in
-place of the eye. It keeps the sweep models' constraints, so it is diagnostic
+four scans run. The PHY takes the cell from registers loaded once the stepper
+is ready, so its capture path is the sweep models' whole. The screen says
+`FIXED READ PHASE NO SWEEP`, lights that one cell in the grid, and shows its
+span and the sample. It keeps the sweep models' constraints, so it is diagnostic
 in the same way.
 
 These models are diagnostic only. By the owner's decisions of 2026-12-19 and

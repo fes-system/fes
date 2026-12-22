@@ -18,7 +18,8 @@
 // sample, in decimal picoseconds after the DRAM_CLK edge that launches the
 // word. The machine side holds the result from sweep_valid until reset; this
 // side copies it while the synchronised sweep_valid is high. A fixed-capture
-// model (FIXED) runs no sweep: it says so and shows its one sample instead.
+// model (FIXED) runs no sweep: it says so, and its result marks its one cell
+// in the grid, with that cell's span and the sample below.
 module fes_de25_ramtest_video #(
     // The board SDRAM's rate and CAS latency, 14 characters (" 52 MHZ CAS 2").
     parameter [8*14-1:0] LABEL = " 52 MHZ CAS 2 ",
@@ -91,9 +92,7 @@ module fes_de25_ramtest_video #(
     generate
         if (SWEEP_CELLS > 0) begin : sweep_view
             (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] sweep_sync = 0;
-            // Whole even when FIXED shows only the sample (noprune): the
-            // result's crossing constraints check every bit.
-            (* preserve, noprune *) reg [SWEEP_W-1:0] sweep = 0;
+            (* preserve *) reg [SWEEP_W-1:0] sweep = 0;
             always @(posedge pixel_clk) begin
                 sweep_sync <= {sweep_sync[0], sweep_valid};
                 if (sweep_sync[1]) sweep <= sweep_result;
@@ -194,7 +193,7 @@ module fes_de25_ramtest_video #(
     wire glyph_ink = x >= 16 && x < 304 && glyph[7 - x[2:0]];
     // The eye: rows 24 on, one per capture clock, cells from column 4.
     wire [4:0] eye_row = row - 5'd24;
-    wire eye_cell = SWEEP_CELLS > 0 && FIXED == 0 && sweep_shown && row >= 5'd24 &&
+    wire eye_cell = SWEEP_CELLS > 0 && sweep_shown && row >= 5'd24 &&
                     eye_row < SWEEP_CELLS / SWEEP_ROW_CELLS && x >= 16 && column >= 6'd4 &&
                     column < 6'd4 + SWEEP_ROW_CELLS;
     wire [9:0] eye_index = eye_row * SWEEP_ROW_CELLS + (column - 6'd4);
@@ -234,10 +233,12 @@ module fes_de25_ramtest_video #(
                 line = sweep_shown ? {"READ WINDOW SWEEP", {19{8'd32}}} :
                                        {"READ WINDOW SWEEP RUNNING", {11{8'd32}}};
             5'd24, 5'd25, 5'd26, 5'd27:
-                if (SWEEP_CELLS > 0 && FIXED == 0 && sweep_shown && eye_row < SWEEP_CELLS / SWEEP_ROW_CELLS)
+                if (SWEEP_CELLS > 0 && sweep_shown && eye_row < SWEEP_CELLS / SWEEP_ROW_CELLS)
                     line = {"CK", hex(SWEEP_CLOCK_MIN[3:0] + eye_row[3:0]), {33{8'd32}}};
-            5'd28: if (SWEEP_CELLS > 0 && FIXED == 0 && sweep_shown) begin
-                if (sweep_found)
+            5'd28: if (SWEEP_CELLS > 0 && sweep_shown) begin
+                if (FIXED != 0)
+                    line = {"CELL ", decimal5(window_width), " PS FROM ", decimal5(window_start), " PS", {9{8'd32}}};
+                else if (sweep_found)
                     line = {"WINDOW ", decimal5(window_width), " PS FROM ", decimal5(window_start), " PS", {7{8'd32}}};
                 else begin
                     line = {"NO READ WINDOW FOUND", {16{8'd32}}};
