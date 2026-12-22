@@ -3945,6 +3945,111 @@ int main(int argc, char** argv) {
         clocks_min = (MISTEROSS / 'boards/de25nano/scanout/clocks_min.sdc').read_text(encoding='utf-8')
         self.assertIn('set_min_delay 0.000 -from $launches -to $captures', clocks_min)
 
+    def test_stereo_pr_slot_audio_boundary(self):
+        import re
+        import shutil
+        import subprocess
+        import tempfile
+
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        audio_mux = (shell_dir / 'pr_audio_mux.v').read_text(encoding='utf-8')
+        self.assertIn('slot_audio_left', audio_mux)
+        self.assertIn('slot_audio_right', audio_mux)
+        self.assertNotIn('slot_audio_sample', audio_mux)
+
+        explore = (MISTEROSS / 'boards/de25nano/link-proof/hdmi-shell-explore/explore.py').read_text(encoding='utf-8')
+        self.assertIn('.slot_audio_left(slot_audio_left),', explore)
+        self.assertIn('.slot_audio_right(slot_audio_right),', explore)
+        self.assertIn('.audio_left(slot_audio_left),', explore)
+        self.assertIn('.audio_right(slot_audio_right)', explore)
+        self.assertNotIn('slot_audio_sample', explore)
+
+        wrappers = [
+            shell_dir / 'personas_realcore.v',
+            shell_dir / 'persona_zx81_wrapper.v',
+            shell_dir / 'persona_486sx_wrapper.v',
+            shell_dir / 'persona_pong_wrapper.v',
+            shell_dir / 'persona_riscv_wrapper.v',
+            MISTEROSS / 'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_wrapper.v',
+            shell_dir / 'persona_c64_wrapper.v',
+            shell_dir / 'persona_pcxt_wrapper.v',
+            shell_dir / 'persona_atari_st_wrapper.v',
+            shell_dir / 'persona_apple2_wrapper.v',
+            shell_dir / 'persona_pc286_wrapper.v',
+            shell_dir / 'persona_sg1000_wrapper.v',
+            shell_dir / 'persona_coleco_wrapper.v',
+            shell_dir / 'persona_sms_wrapper.v',
+        ]
+        for wp in wrappers:
+            with self.subTest(wrapper=wp.name):
+                text = wp.read_text(encoding='utf-8')
+                m = re.search(r'module\s+\w+\s*(?:#\s*\(.*?\)\s*)?\((.*?)\);', text, re.S)
+                self.assertIsNotNone(m, msg=f'no module header in {wp.name}')
+                ports = m.group(1)
+                self.assertIn('audio_left', ports, msg=f'{wp.name} missing audio_left')
+                self.assertIn('audio_right', ports, msg=f'{wp.name} missing audio_right')
+                self.assertNotIn('audio_sample', ports, msg=f'{wp.name} still declares audio_sample')
+
+        sx_text = (shell_dir / 'persona_486sx_wrapper.v').read_text(encoding='utf-8')
+        self.assertIn('.sample_left(sys_sample_left),', sx_text)
+        self.assertIn('.sample_right(sys_sample_right),', sx_text)
+        self.assertIn('audio_left   <= sys_sample_left;', sx_text)
+        self.assertIn('audio_right  <= sys_sample_right;', sx_text)
+
+        verilator = shutil.which('verilator')
+        if not verilator:
+            self.skipTest('verilator not installed')
+        with tempfile.TemporaryDirectory(prefix='fes-pr-audio-mux-') as tmp:
+            tdir = Path(tmp)
+            tb = tdir / 'tb.cpp'
+            tb.write_text(
+                '#include "Vfes_hdmi_pr_audio_mux.h"\n'
+                '#include <cstdint>\n'
+                '#include <cstdlib>\n'
+                '#include <iostream>\n'
+                'static void tick(Vfes_hdmi_pr_audio_mux& m) {\n'
+                '    m.clk_sys = 0; m.eval();\n'
+                '    m.clk_sys = 1; m.eval();\n'
+                '}\n'
+                'static void check(bool ok, const char* msg) {\n'
+                '    if (!ok) { std::cerr << "FAIL: " << msg << "\\n"; std::exit(1); }\n'
+                '}\n'
+                'int main() {\n'
+                '    Vfes_hdmi_pr_audio_mux m;\n'
+                '    m.pr_frozen = 0; m.menu_audio_active = 0; m.audio_lrclk = 0;\n'
+                '    m.slot_audio_left = 0x1234; m.slot_audio_right = 0x5678;\n'
+                '    m.menu_audio_left = 0xaaaa; m.menu_audio_right = 0xbbbb;\n'
+                '    tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0x1234, "slot left passthrough");\n'
+                '    check(m.latched_audio_right == 0x5678, "slot right passthrough");\n'
+                '    check(m.menu_audio_pop == 0, "no pop while lrclk low");\n'
+                '    m.pr_frozen = 1; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0xaaaa && m.latched_audio_right == 0xbbbb, "frozen selects menu stereo");\n'
+                '    m.pr_frozen = 0; m.menu_audio_active = 1; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0xaaaa && m.latched_audio_right == 0xbbbb, "menu_audio_active selects menu stereo");\n'
+                '    m.menu_audio_active = 0; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0x1234 && m.latched_audio_right == 0x5678, "unfrozen returns slot stereo");\n'
+                '    m.audio_lrclk = 1;\n'
+                '    int pops = 0;\n'
+                '    for (int i = 0; i < 6; ++i) { tick(m); pops += m.menu_audio_pop; }\n'
+                '    check(pops == 1, "single-cycle menu_audio_pop on lrclk rising edge");\n'
+                '    std::cout << "PASS\\n";\n'
+                '    return 0;\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            subprocess.run(
+                [verilator, '--cc', '--exe', '--build', '--quiet', '-Wall',
+                 '-Wno-UNUSED', '-Wno-SYNCASYNCNET', '-Wno-DECLFILENAME',
+                 '--prefix', 'Vfes_hdmi_pr_audio_mux',
+                 '--Mdir', str(tdir / 'obj'),
+                 str(shell_dir / 'pr_audio_mux.v'), str(tb),
+                 '-o', str(tdir / 'sim')],
+                check=True,
+            )
+            out = subprocess.run([str(tdir / 'sim')], check=True, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), 'PASS')
+
 
 if __name__ == '__main__':
     unittest.main()

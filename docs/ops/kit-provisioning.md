@@ -76,6 +76,12 @@ Claim and run:
 ~/lander-hilq/de25_pool.py --owner <name> --needs-video no --wait --run -- <command>
 ```
 
+Before it claims a FREE kit, the pool reads `fogcast/dev-mode.json` from the
+kit over SSH. If the person at the kit holds it, or has turned developer mode
+off, the kit takes no new job and a waiting job stays in the queue. A kit
+without that file, or one that does not answer, is claimed as before. While the
+job runs, the kit's Home screen shows the `--owner` name.
+
 `--needs-video` values, from `de25_pool.py`:
 
 | Value | Routing |

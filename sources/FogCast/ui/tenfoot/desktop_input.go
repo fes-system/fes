@@ -28,6 +28,10 @@ func winTitleRect(w *desktopWindow) wbRect {
 	return wbRect{X: w.X + wbBorder + 22, Y: w.Y + wbBorder, W: w.W - 2*wbBorder - 65, H: wbTitleBarH}
 }
 
+func winResizeRect(w *desktopWindow) wbRect {
+	return wbRect{X: w.X + w.W - wbBorder - 16, Y: w.Y + w.H - wbBorder - 16, W: 16, H: 16}
+}
+
 func winBodyRect(w *desktopWindow) wbRect {
 	top := w.Y + wbBorder + wbTitleBarH
 	bottom := w.Y + w.H - wbBorder
@@ -153,6 +157,13 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 			{"img-reload", "Reload"},
 			{"img-hex", "Open Hex"},
 		}
+	case winHardware:
+		defs = [][2]string{
+			{"hw-bt", "Bluetooth"},
+			{"hw-hdmi", "HDMI"},
+			{"hw-usb", "USB/Input"},
+			{"hw-refresh", "Refresh"},
+		}
 	default:
 		return nil
 	}
@@ -239,6 +250,52 @@ func prefsActionButtons(w *desktopWindow, writable bool) []desktopButton {
 	return out
 }
 
+func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
+	if w == nil || w.Kind != winHardware {
+		return nil
+	}
+	_ = writable
+	body := winBodyRect(w)
+	var defs [][2]string
+	switch w.Tab {
+	case "bt":
+		defs = [][2]string{
+			{"hw-bt-pair", "Pair 30s"},
+			{"hw-bt-stop", "Stop Pair"},
+			{"hw-bt-forget", "Forget MAC"},
+		}
+	case "hdmi":
+		defs = [][2]string{
+			{"hw-hdmi-pattern", "Test Pattern"},
+			{"hw-hdmi-reinit", "Reinit HDMI"},
+		}
+	case "usb":
+		defs = [][2]string{
+			{"hw-refresh", "Refresh USB"},
+		}
+	}
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]desktopButton, 0, len(defs))
+	x := body.X + 4
+	y := body.Y + 3
+	h := 20
+	for _, d := range defs {
+		bw := len(d[1])*8 + 14
+		if x+bw > body.X+body.W-4 {
+			break
+		}
+		out = append(out, desktopButton{
+			ID:    d[0],
+			Label: d[1],
+			Rect:  wbRect{X: x, Y: y, W: bw, H: h},
+		})
+		x += bw + 4
+	}
+	return out
+}
+
 func desktopAboutOKRect(w *desktopWindow) wbRect {
 	return wbRect{X: w.X + w.W/2 - 44, Y: w.Y + w.H - 42, W: 88, H: 26}
 }
@@ -288,6 +345,8 @@ func (a *App) FeedDesktopMouseDelta(dx, dy int, buttons uint8, now time.Time) {
 	d.cursorY = ny
 	if d.leftDown && d.dragWinID != 0 {
 		a.updateDragLocked(nx, ny)
+	} else if d.leftDown && d.resizeWinID != 0 {
+		a.updateResizeLocked(nx, ny)
 	}
 	newLeft := buttons&1 != 0
 	if newLeft != d.leftDown {
@@ -296,6 +355,7 @@ func (a *App) FeedDesktopMouseDelta(dx, dy int, buttons uint8, now time.Time) {
 			a.desktopLeftDownLocked(nx, ny, now)
 		} else {
 			d.dragWinID = 0
+			d.resizeWinID = 0
 		}
 	}
 }
@@ -329,6 +389,7 @@ func (a *App) PointerButtonFrom(id, x, y, button int, down bool, now time.Time) 
 		a.desktopLeftDownLocked(d.cursorX, d.cursorY, now)
 	} else {
 		d.dragWinID = 0
+		d.resizeWinID = 0
 	}
 }
 
@@ -342,6 +403,105 @@ func (a *App) desktopPointerMoveLocked(x, y int) {
 	d.cursorY = clampInt(y, 0, maxInt(0, d.screenH-1))
 	if d.leftDown && d.dragWinID != 0 {
 		a.updateDragLocked(d.cursorX, d.cursorY)
+	} else if d.leftDown && d.resizeWinID != 0 {
+		a.updateResizeLocked(d.cursorX, d.cursorY)
+	}
+}
+
+func (a *App) updateResizeLocked(x, y int) {
+	d := &a.console.desktop
+	w, _ := a.findWindowLocked(d.resizeWinID)
+	if w == nil || w.Zoomed || w.Kind == winAbout {
+		return
+	}
+	nw := d.resizeOrigW + (x - d.resizeStartX)
+	nh := d.resizeOrigH + (y - d.resizeStartY)
+	maxW := maxInt(320, d.screenW-w.X)
+	maxH := maxInt(180, d.screenH-w.Y)
+	w.W = clampInt(nw, 320, maxW)
+	w.H = clampInt(nh, 180, maxH)
+}
+
+func (a *App) handleDesktopCommandLocked(cmd Command, now time.Time) {
+	d := &a.console.desktop
+	switch cmd {
+	case CmdUp:
+		d.lastPadCmd = "Up"
+	case CmdDown:
+		d.lastPadCmd = "Down"
+	case CmdLeft:
+		d.lastPadCmd = "Left"
+	case CmdRight:
+		d.lastPadCmd = "Right"
+	case CmdSelect:
+		d.lastPadCmd = "A"
+	case CmdBack:
+		d.lastPadCmd = "B"
+	case CmdFilterNext:
+		d.lastPadCmd = "RB"
+	case CmdFilterPrev:
+		d.lastPadCmd = "LB"
+	case CmdSortCycle:
+		d.lastPadCmd = "X"
+	case CmdDetails, CmdSearch, CmdFilters:
+		d.lastPadCmd = "Y"
+	}
+
+	switch cmd {
+	case CmdUp, CmdDown, CmdLeft, CmdRight:
+		step := 18
+		if d.lastPadDir == cmd && now.Sub(d.lastPadAt) <= 250*time.Millisecond {
+			step = 32
+		}
+		d.lastPadDir = cmd
+		d.lastPadAt = now
+		d.cursorVis = true
+		switch cmd {
+		case CmdUp:
+			d.cursorY = clampInt(d.cursorY-step, 0, maxInt(0, d.screenH-1))
+		case CmdDown:
+			d.cursorY = clampInt(d.cursorY+step, 0, maxInt(0, d.screenH-1))
+		case CmdLeft:
+			d.cursorX = clampInt(d.cursorX-step, 0, maxInt(0, d.screenW-1))
+		case CmdRight:
+			d.cursorX = clampInt(d.cursorX+step, 0, maxInt(0, d.screenW-1))
+		}
+	case CmdSelect:
+		d.cursorVis = true
+		a.desktopLeftDownLocked(d.cursorX, d.cursorY, now)
+		d.leftDown = false
+		d.dragWinID = 0
+		d.resizeWinID = 0
+	case CmdBack:
+		if d.prompt != nil {
+			d.prompt = nil
+			return
+		}
+		if d.openMenu != "" {
+			d.openMenu = ""
+			return
+		}
+		a.closeConsoleLocked()
+	case CmdFilterNext:
+		if len(d.windows) >= 2 {
+			d.openMenu = ""
+			a.bringToFrontLocked(d.windows[0].ID)
+		}
+	case CmdFilterPrev:
+		if active := a.activeWindowLocked(); active != nil && len(d.windows) >= 2 {
+			d.openMenu = ""
+			a.sendToBackLocked(active.ID)
+		}
+	case CmdSortCycle:
+		if active := a.activeWindowLocked(); active != nil && active.Kind != winAbout {
+			a.toggleZoomWindowLocked(active.ID)
+		}
+	case CmdDetails, CmdSearch, CmdFilters:
+		if d.openMenu == "workbench" {
+			d.openMenu = ""
+		} else {
+			d.openMenu = "workbench"
+		}
 	}
 }
 
@@ -423,6 +583,13 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 				return
 			}
 		}
+		for _, pill := range a.desktopTaskbarLocked(menus) {
+			if pill.Rect.contains(x, y) {
+				d.openMenu = ""
+				a.bringToFrontLocked(pill.WinID)
+				return
+			}
+		}
 		d.openMenu = ""
 		return
 	}
@@ -465,6 +632,14 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 				return
 			}
 		}
+		if w.Kind != winAbout && !w.Zoomed && winResizeRect(w).contains(x, y) {
+			d.resizeWinID = w.ID
+			d.resizeOrigW = w.W
+			d.resizeOrigH = w.H
+			d.resizeStartX = x
+			d.resizeStartY = y
+			return
+		}
 		if winBodyRect(w).contains(x, y) {
 			a.clickWindowBodyLocked(w, x, y, now)
 		}
@@ -498,6 +673,8 @@ func (a *App) activateDesktopIconLocked(ic desktopIcon) {
 		a.openDesktopWindowLocked(winLogs, "")
 	case "system":
 		a.openDesktopWindowLocked(winSystem, "")
+	case "hardware":
+		a.openDesktopWindowLocked(winHardware, "")
 	case "fsck":
 		a.openDesktopWindowLocked(winFSCheck, "")
 	}
@@ -521,6 +698,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 				a.loadPackagesWindowLocked(w.ID)
 			case winLogs:
 				a.loadLogsWindowLocked(w.ID)
+			case winHardware:
+				a.loadHardwareTabLocked(w.ID, w.Tab)
 			}
 		}
 		a.setDesktopToastLocked("Desktop refreshed", now)
@@ -540,6 +719,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winPackages, "")
 	case "win-logs":
 		a.openDesktopWindowLocked(winLogs, "")
+	case "win-hardware":
+		a.openDesktopWindowLocked(winHardware, "")
 	case "win-system":
 		a.openDesktopWindowLocked(winSystem, "")
 	case "win-fsck":
@@ -791,6 +972,31 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 	case "img-hex":
 		target := w.FilePath
 		a.openDesktopWindowLocked(winEditor, target)
+	case "hw-bt":
+		a.loadHardwareTabLocked(w.ID, "bt")
+	case "hw-hdmi":
+		a.loadHardwareTabLocked(w.ID, "hdmi")
+	case "hw-usb":
+		a.loadHardwareTabLocked(w.ID, "usb")
+	case "hw-refresh":
+		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-bt-pair":
+		a.runHardwareExecLocked(w.ID, "bt pair 30", now)
+	case "hw-bt-stop":
+		a.runHardwareExecLocked(w.ID, "bt stop", now)
+	case "hw-bt-forget":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "hw-exec", Title: "Forget BT MAC (AA:BB:CC:DD:EE:FF):", ExecCmd: "bt forget", WinID: w.ID}
+	case "hw-hdmi-pattern":
+		w.TestPattern = !w.TestPattern
+		if w.TestPattern {
+			w.Status = "Test pattern active"
+		} else {
+			w.Status = "Updated (hdmi)"
+		}
+	case "hw-hdmi-reinit":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Re-initialize HDMI output?", ExecCmd: "hdmi reinit", WinID: w.ID, ConfirmOnly: true,
+		}
 	}
 }
 
@@ -849,6 +1055,13 @@ func (a *App) clickWindowBodyLocked(w *desktopWindow, x, y int, now time.Time) {
 		line := strings.TrimSpace(w.Output[idx])
 		if strings.HasPrefix(line, "/") && a.isDoubleClickLocked(fmt.Sprintf("find:%d:%s", w.ID, line), x, y, now) {
 			a.openDesktopFileLocked(line)
+		}
+	case winHardware:
+		for _, btn := range hardwareActionButtons(w, a.desktopWritableLocked()) {
+			if btn.Rect.contains(x, y) {
+				a.runWindowButtonLocked(w, btn.ID, now)
+				return
+			}
 		}
 	case winEditor:
 		if w.HexMode || len(w.Lines) == 0 {
@@ -1071,7 +1284,7 @@ func (a *App) handleDesktopCSILocked(w *desktopWindow, final byte, param string)
 			}
 		}
 		ensureEditorCursorVisible(w)
-	case winSystem, winFSCheck, winPrefs, winLogs:
+	case winSystem, winFSCheck, winPrefs, winLogs, winHardware:
 		lines := w.Output
 		switch final {
 		case 'A':
@@ -1190,7 +1403,7 @@ func (a *App) PointerWheel(deltaY int, now time.Time) {
 		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(lines)-1))
 	case winPackages:
 		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(target.Packages)-1))
-	case winSystem, winFSCheck, winPrefs, winLogs:
+	case winSystem, winFSCheck, winPrefs, winLogs, winHardware:
 		target.Scroll = clampInt(target.Scroll-step, 0, maxInt(0, len(target.Output)-1))
 	}
 }
