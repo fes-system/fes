@@ -172,6 +172,33 @@ records why ports are forks behind one versioned shell. The contract is
   bits, through the F2SDRAM bridge, so a read waits several hundred
   nanoseconds where a DE10's DDR3 answers in about a hundred: a core that
   stalls on each read runs slower. `sim.py --ddram` is its bench.
+- **DDRAM on the FPGA's own memory.** The board has 1 GiB of LPDDR4 wired to
+  the FPGA alone. A port whose core waits on every DDRAM read (N64) asks for
+  it with a reviewed `fes/ddram.toml` in its fork:
+
+  ```toml
+  version = 1
+  memory = "fpga"
+  clock = 2      # the core PLL output that is DDRAM_CLK
+  ```
+
+  [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
+  [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
+  It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
+  straight to the vendor's memory controller in the board top
+  ([`fes_mister_lpddr_board.v`](fes_mister_lpddr_board.v)), so a read crosses
+  no clock and no interconnect. A read waits only for earlier writes to the
+  same beats, and a write only for earlier reads of them. The core's port is
+  the same; its byte address below 1 GiB is the memory's. `DDRAM_BUSY` stays
+  high until the memory has calibrated, and a hold completes what the core has
+  sent before the shell reports itself drained. `DDRAM_CLK` must come from a
+  PLL that is never retuned.
+
+  **The HPS cannot reach this memory.** A core whose host loads files straight
+  into DDRAM, or reads them back, must not ask for it. Capture keeps the HPS
+  window either way. A port without the file has none of this in its build: the
+  same sources, pins and constraints as before. `sim.py --fpga-ddr` is the
+  bench.
 
 ## What a port may contain
 

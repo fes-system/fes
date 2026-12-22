@@ -832,6 +832,111 @@ class SecondPllTest(unittest.TestCase):
         self.assertTrue(any("exactly one instance of module pll2; found 2" in p for p in problems), problems)
 
 
+DRIVES_DDRAM = "assign DDRAM_CLK = clk_sys;\n"
+
+
+class FpgaDdrTest(unittest.TestCase):
+    """fes/ddram.toml: the core's DDRAM_* on the board's FPGA-only LPDDR4."""
+    TABLE = 'version = 1\nmemory = "fpga"\nclock = 1\n'
+
+    def port(self, directory, table=None, *, drives=True):
+        root = tree(directory)
+        if drives:
+            text = (root / "Core.sv").read_text()
+            (root / "Core.sv").write_text(text.replace("{DDRAM_CLK, ", "{").replace("pll pll", DRIVES_DDRAM + "pll pll"))
+        if table is not None:
+            (root / "fes").mkdir()
+            (root / "fes/ddram.toml").write_text(table)
+        return root
+
+    def sources(self, spec):
+        return {path: (ROOT / path).read_bytes() for path in spec.SOURCES if (ROOT / path).is_file()}
+
+    def test_a_port_without_the_table_has_none_of_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.port(directory)
+            spec = build.port_spec(root, "mister.core", pll_mode="single")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+        self.assertIs(spec.board, build.board)
+        self.assertEqual(spec.SOURCES, build.SOURCES)
+        self.assertFalse(build.SOURCES & build.fpga_ddr.SOURCES)
+        self.assertNotIn("port_ddram_sha256", build.record_parameters(spec))
+        sources = self.sources(spec)
+        files, _ = build.component_files(spec, sources)
+        self.assertEqual(files["fes_de25_mister_shell.v"], sources[build.SHELL + "fes_de25_mister_shell.v"])
+        self.assertEqual(files["fes_mister_ddram.v"], sources[build.SHELL + "fes_mister_ddram.v"])
+        self.assertEqual(spec.sdc_bytes(sources), sources[build.SDC])
+        for name, data in files.items():
+            self.assertNotIn(b"lpddr", data.lower() + name.encode(), name)
+            self.assertNotIn(b"fpga_ddr", data, name)
+
+    def test_the_table_swaps_the_shells_ddram_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.port(directory, self.TABLE)
+            spec = build.port_spec(root, "mister.core", pll_mode="single")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+        self.assertEqual(spec.SOURCES, build.SOURCES | build.fpga_ddr.SOURCES)
+        self.assertEqual(spec.FPGA_DDR_HZ, 42954545)
+        self.assertEqual(build.record_parameters(spec)["port_ddram_sha256"], build.sha(self.TABLE.encode()))
+        sources = self.sources(spec)
+        files, derived = build.component_files(spec, sources)
+        self.assertNotIn("fes_mister_ddram.v", files)
+        self.assertIn("fes_mister_lpddr.v", files)
+        shell = files["fes_de25_mister_shell.v"].decode()
+        self.assertIn("fes_mister_lpddr ddram (", shell)
+        self.assertNotIn("ddram_flushing)", shell)
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertNotIn("fes_mister_ddram.v", tcl)
+        self.assertEqual(tcl.count("add_interface_port fpga_ddr "), len(build.fpga_ddr.CONDUIT))
+        for name in ("fes_de25_mister_shell.v", "fes_de25_mister_shell_hw.tcl"):
+            self.assertEqual(derived[name]["derived_sha256"], build.sha(files[name]))
+        sdc = spec.sdc_bytes(sources)
+        self.assertTrue(sdc.startswith(sources[build.SDC]))
+        self.assertIn(b"lpddr_calibrated", sdc)
+
+    def test_the_board_top_and_script_carry_the_conduit(self):
+        ddr = build.fpga_ddr
+        script = ("set_interface_property fes_scanout_audio EXPORT_OF fes_scanout.audio\n"
+                  "set_interface_property fes_scanout_audio EXPORT_OF subsys_periph.fes_scanout_audio\n")
+        result = ddr.board_script(script)
+        self.assertIn("EXPORT_OF fes_scanout.fpga_ddr\n", result)
+        self.assertIn("EXPORT_OF subsys_periph.fes_scanout_fpga_ddr\n", result)
+        top = "//`define ENABLE_LPDDR4B\nmodule golden_top;\nqsys_top soc_inst (\n.a(b));\nendmodule\n"
+        result = ddr.board_top(top)
+        self.assertTrue(result.startswith("`define ENABLE_LPDDR4B\n"))
+        board = (HERE / ddr.BOARD_RTL).read_text()
+        for name, _, _ in ddr.CONDUIT:
+            self.assertIn(f".fes_scanout_fpga_ddr_{name}(fpga_ddr_{name})", result)
+            self.assertRegex(board, r"\b" + ("ddram_clk" if name == "clk" else name) + r"\b[,\n]")
+        for pin in ddr.PINS:
+            self.assertIn(f".LPDDR4B_{pin}(LPDDR4B_{pin})", result)
+        for broken in (top.replace("//`define", "`define"), top + "endmodule\n"):
+            with self.assertRaisesRegex(ValueError, "anchor changed"):
+                ddr.board_top(broken)
+
+    def test_refuses_a_table_that_does_not_fit(self):
+        for table, drives, message in (
+                (self.TABLE, False, "ties DDRAM_\\* off"),
+                (self.TABLE.replace("clock = 1", "clock = 5"), True, "has no output 5"),
+                (self.TABLE.replace("clock = 1", "clock = true"), True, "whole number"),
+                (self.TABLE.replace("version = 1", "version = 2"), True, "version 1"),
+                (self.TABLE.replace("fpga", "hps"), True, "HPS DDR window"),
+                (self.TABLE + "extra = 1\n", True, "has the keys"),
+                ("version", True, "fes/ddram.toml")):
+            with self.subTest(table=table, drives=drives), tempfile.TemporaryDirectory() as directory:
+                root = self.port(directory, table, drives=drives)
+                with self.assertRaisesRegex(build.PortSpecError, message):
+                    build.port_spec(root, "mister.core", pll_mode="single")
+                self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
+
+    def test_refuses_a_retuned_ddram_clock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            problems = build.fpga_ddr.problems((b"", {"version": 1, "memory": "fpga", "clock": 0}), True,
+                                               build.port.core_pll(root))
+        self.assertRegex(problems[0], "retunes the PLL")
+
+
 class PortInterfacesTest(unittest.TestCase):
     def test_a_port_that_names_file_types_requires_the_file_pair(self):
         shell = [item[:3] for item in build.port_interfaces()]

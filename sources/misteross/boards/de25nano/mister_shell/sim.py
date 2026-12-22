@@ -16,6 +16,10 @@ by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random.
 --ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
 fes_mister_window) between a randomised core and a model of the HPS window,
 then sim/ddram_probe_tb.cpp: the DDRAM probe fixture's work on the same path.
+
+--fpga-ddr runs sim/lpddr_tb.cpp: fes_mister_lpddr (a port with fes/ddram.toml)
+between a randomised core and an AXI4 memory that reorders all it may, then
+elaborates the shell fpga_ddr.py derives for such a port, with the DDRAM probe.
 """
 from pathlib import Path
 import argparse
@@ -54,11 +58,14 @@ def core_sources(core):
     return shell.core_sources(core)
 
 
-def run(core, bench="shell_tb.cpp", sdram_chips=1):
-    parent = ROOT / "build/sim/de25-mister-shell"
-    parent.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix=core.name.lower() + "-", dir=parent))
-    print(f"DE25 MiSTer shell simulation directory: {output}", flush=True)
+def optional_waivers():
+    return [w for w in OPTIONAL_WAIVERS
+            if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+
+
+def shell_sources(core, output):
+    """The shell's sources and includes with `core`'s, writing its build_id.v into `output`."""
     (output / "build_id.v").write_text('`define BUILD_DATE "000000"\n')
     sources = [*(HERE / name for name in SHELL_RTL), HERE / "sim/models.v", HERE / "sys/hps_io.sv",
                HERE / "sys/altddio_out.v",
@@ -72,9 +79,16 @@ def run(core, bench="shell_tb.cpp", sdram_chips=1):
     includes = [output, HERE, HERE / "sys", core, COMMON, COMMON / "generated", COMMON / "rtl",
                 SHARED, SHARED / "generated", BOARD / "pc386", BOARD / "pc386/generated",
                 BOARD / "scanout", BOARD / "scanout/generated"]
-    extra = [w for w in OPTIONAL_WAIVERS
-             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+    return sources, includes
+
+
+def run(core, bench="shell_tb.cpp", sdram_chips=1):
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix=core.name.lower() + "-", dir=parent))
+    print(f"DE25 MiSTer shell simulation directory: {output}", flush=True)
+    sources, includes = shell_sources(core, output)
+    extra = optional_waivers()
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
                     *["-Wno-" + name for name in (*WAIVERS, *extra)],
                     "--top-module", "fes_de25_mister_shell", f"-GSDRAM_CHIPS={sdram_chips}", "--Mdir", str(output),
@@ -82,6 +96,35 @@ def run(core, bench="shell_tb.cpp", sdram_chips=1):
                     "-CFLAGS", f"-DFES_SDRAM_CHIPS={sdram_chips}",
                     *map(str, sources), str(HERE / "sim" / bench)], cwd=ROOT, check=True)
     subprocess.run([str(output / "Vfes_de25_mister_shell")], cwd=output, check=True)
+
+
+def run_fpga_ddr():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="fpga-ddr-", dir=parent))
+    print(f"DE25 MiSTer shell FPGA DDR simulation directory: {output}", flush=True)
+    waivers = ["-Wno-" + name for name in (*WAIVERS, *optional_waivers())]
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", *waivers,
+                    "--top-module", "fes_mister_lpddr", "--Mdir", str(output / "lpddr"), "-CFLAGS", "-O2",
+                    str(HERE / "fes_mister_lpddr.v"), str(HERE / "sim/lpddr_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "lpddr/Vfes_mister_lpddr")], cwd=output, check=True)
+    derived = output / "fes_de25_mister_shell.v"
+    derived.write_bytes(load(HERE / "fpga_ddr.py", "mister_shell_fpga_ddr").shell_rtl(
+        (HERE / "fes_de25_mister_shell.v").read_bytes()))
+    sources, includes = shell_sources(HERE / "sim/ddram_probe", output)
+    sources = [derived if path.name == derived.name else
+               HERE / "fes_mister_lpddr.v" if path.name == "fes_mister_ddram.v" else path for path in sources]
+    lint = subprocess.run(["verilator", "--lint-only", "-Wall", "-Wno-fatal",
+                           *(name for name in waivers if name not in ("-Wno-PINMISSING", "-Wno-IMPLICIT", "-Wno-WIDTH",
+                                                                      "-Wno-WIDTHTRUNC", "-Wno-WIDTHEXPAND")),
+                           "--top-module", "fes_de25_mister_shell", *("-I" + str(path) for path in includes),
+                           *map(str, sources)], cwd=ROOT, stderr=subprocess.PIPE, text=True)
+    # A pin the derivation left out, misnamed or missized is an error, in that file alone.
+    found = [line for line in lint.stderr.splitlines() if line.startswith("%Error") or
+             line.startswith("%Warning") and derived.name in line]
+    if lint.returncode or found:
+        raise SystemExit("the derived shell does not elaborate cleanly:\n" + "\n".join(found or [lint.stderr]))
+    print("the shell with the FPGA's own DDR elaborates", flush=True)
 
 
 def run_ddram():
@@ -135,9 +178,12 @@ def main():
     choice.add_argument("--sdram", action="store_true",
                         help="the SDRAM bench, with the shell's own fixture core, one chip then two")
     choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
+    choice.add_argument("--fpga-ddr", action="store_true", help="the DDRAM path bench on the FPGA-only LPDDR4")
     choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
     args = parser.parse_args()
-    if args.ddram:
+    if args.fpga_ddr:
+        run_fpga_ddr()
+    elif args.ddram:
         run_ddram()
     elif args.file:
         run_file()
