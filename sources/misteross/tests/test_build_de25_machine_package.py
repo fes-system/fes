@@ -423,6 +423,116 @@ class MachineProducerTests(unittest.TestCase):
         import inspect
         self.assertEqual(inspect.signature(shared.Machine.build).parameters['seed'].default, 1)
 
+    def test_atari_st_and_c64_packages_carry_source_notices_and_provenance(self):
+        store = Path(tempfile.mkdtemp(prefix='de25-notices-store-'))
+
+        def discard():
+            subprocess.run(['chmod', '-R', 'u+w', str(store)], check=True)
+            shutil.rmtree(store)
+
+        self.addCleanup(discard)
+        work = self.root / 'build/notices'
+        work.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
+        payload = work / 'core.rbf'
+        payload.write_bytes(b'unqualified payload fixture')
+
+        cases = (
+            (atari_st, '520st', (
+                'FX68K 68000 (Jorge Cwik, GPL-3.0-or-later',
+                'Hatari v2.5.0',
+                'Copyright 2012 Paulo Simoes',
+            )),
+            (c64, 'pal', (
+                'verilog-6502 (Arlet Ottens)',
+                '(C) Arlet Ottens, <arlet@c-scape.nl>',
+                'keep this message, and the copyright notice',
+                'reSID-derived SID RTL',
+                'VICE 3.10-derived CIA RTL',
+            )),
+        )
+        records = {}
+        for producer, model, required_text in cases:
+            with self.subTest(core=producer.MACHINE.core_id):
+                record = self.record(producer, model)
+                records[producer] = record
+                inputs = json.loads(record)['source_inputs']
+                for path in producer.SOURCE_NOTICE.verified_paths():
+                    self.assertIn(path, inputs)
+                encoded = producer.manifest(record, payload, root=self.root)
+                (work / 'build-inputs.json').write_bytes(record)
+                mapping = work / f'{producer.MACHINE.core_id}.rom-map.json'
+                mapping.write_bytes(producer.MACHINE.rom_map(record, payload))
+                directory = export_package(
+                    encoded, payload, store,
+                    rom_map=mapping,
+                    rom_id=producer.MACHINE.rom_id_for(model),
+                    rom_role='firmware',
+                )
+                for target in (directory, directory.with_suffix('.fcore')):
+                    package = read_package(target)
+                    self.assertEqual(package.fields['format'], 3)
+                    source = package.fields['source']
+                    self.assertEqual(
+                        (source['license'], source['repository'], source['revision']),
+                        ('GPL-3.0-or-later', REPOSITORY, self.revision),
+                    )
+                    notice = source['notice']
+                    self.assertLessEqual(
+                        len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2,
+                        shared.MAX_RUNTIME_NOTICE_BYTES,
+                    )
+                    self.assertIn(f'{REPOSITORY}/tree/{self.revision}', notice)
+                    self.assertIn(f'{REPOSITORY}/archive/{self.revision}.tar.gz', notice)
+                    self.assertIn(f'{REPOSITORY}/blob/{self.revision}/LICENSE', notice)
+                    self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{producer.RECIPE}', notice)
+                    for _, path in (
+                        *producer.SOURCE_NOTICE.licences,
+                        *producer.SOURCE_NOTICE.provenance,
+                        *producer.SOURCE_NOTICE.provenance_links,
+                    ):
+                        self.assertIn(f'{REPOSITORY}/blob/{self.revision}/sources/misteross/{path}', notice)
+                    for snippet in required_text:
+                        self.assertIn(snippet, notice)
+
+        # Sibling isolation: Atari ST and C64 provenance inputs do not leak into each other.
+        st_inputs = json.loads(records[atari_st])['source_inputs']
+        c64_inputs = json.loads(records[c64])['source_inputs']
+        for path in atari_st.SOURCE_NOTICE.verified_paths():
+            self.assertNotIn(path, c64_inputs)
+        for path in c64.SOURCE_NOTICE.verified_paths():
+            self.assertNotIn(path, st_inputs)
+        for unaffected, model in ((spectrum, '48'), (pcxt, 'xt')):
+            manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
+            self.assertNotIn('source', manifest)
+
+    def test_source_notice_rejects_tampered_input_and_oversized_notice(self):
+        import copy
+
+        work = self.root / 'build/notices-errors'
+        work.mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, self.root / 'build', ignore_errors=True)
+        payload = work / 'core.rbf'
+        payload.write_bytes(b'unqualified payload fixture')
+        record = self.record(atari_st, '520st')
+
+        with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
+            tampered = Path(temp) / 'sources/misteross'
+            shutil.copytree(self.root, tampered, dirs_exist_ok=True)
+            licence_path = tampered / 'cores/fes-common/rtl/fx68k/LICENSE'
+            licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
+            with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
+                atari_st.manifest(record, payload, root=tampered)
+
+        oversized = copy.copy(atari_st.MACHINE)
+        oversized.source_notice = shared.SourceNotice(
+            license='GPL-3.0-or-later',
+            summary=('Oversized test notice',),
+            inline_notices=('\\' * (shared.MAX_RUNTIME_NOTICE_BYTES // 2 + 1),),
+        )
+        with self.assertRaisesRegex(shared.BuildError, 'exceeds the runtime limit'):
+            oversized.manifest(record, payload, root=self.root)
+
     def test_record_excludes_sibling_machine_producers_and_unrelated_generated_files(self):
         """Each machine record binds its own recipe and shared helpers, not sibling producers or test fixtures."""
         extras = {

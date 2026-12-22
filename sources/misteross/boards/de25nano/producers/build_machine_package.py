@@ -18,6 +18,8 @@ from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
+from dataclasses import dataclass
+import hashlib
 import importlib.util
 import json
 import os
@@ -50,7 +52,33 @@ DEVICE = common.DEVICE
 SHELL = ('fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports',
          'fes.audio.pcm-s16-stereo-48k', 'fes.video.session-display', 'fes.fabric.video.display-plane')
 WINDOW_INTERFACE = ('fes.fabric.de25-hps-window', 1, 0)
+SOURCE_REPOSITORY = 'https://github.com/fes-system/fes'
+MAX_RUNTIME_NOTICE_BYTES = 16 * 1024
 sha = common.sha
+
+
+@dataclass(frozen=True)
+class SourceNotice:
+    """Manifest [source] notice and exact-commit provenance for a DE25 machine package."""
+
+    license: str
+    summary: tuple[str, ...]
+    licences: tuple[tuple[str, str], ...] = ()
+    inline_licences: tuple[tuple[str, str], ...] = ()
+    provenance: tuple[tuple[str, str], ...] = ()
+    provenance_links: tuple[tuple[str, str], ...] = ()
+    inline_notices: tuple[str, ...] = ()
+    extra_verified: tuple[str, ...] = ()
+
+    def verified_paths(self) -> tuple[str, ...]:
+        seen = []
+        for _, path in (*self.licences, *self.inline_licences, *self.provenance):
+            if path not in seen:
+                seen.append(path)
+        for path in self.extra_verified:
+            if path not in seen:
+                seen.append(path)
+        return tuple(seen)
 
 
 def uploads_firmware(spec):
@@ -63,7 +91,7 @@ class Machine:
     def __init__(self, *, recipe, directory, core_id, rom_id, name, version, descriptions, interfaces,
                  model_core_ids=None, model_rom_ids=None, model_interfaces=None,
                  guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP',
-                 programming_profile='de25-linux-computer-v1'):
+                 programming_profile='de25-linux-computer-v1', source_notice=None):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
         # The kit's programming profile for every model: MiSTer ports use the shell's.
         self.programming_profile = programming_profile
@@ -80,6 +108,7 @@ class Machine:
         self.gpu_router = gpu_router
         # Interfaces a model adds to the machine's own, such as a disk unit.
         self.model_interfaces = dict(model_interfaces or {})
+        self.source_notice = source_notice
         self.label = 'DE25 ' + name
 
     def spec(self, root):
@@ -97,6 +126,10 @@ class Machine:
             if not hasattr(spec, 'select_fes_bios'):
                 raise BuildError(self.label + ' does not support FES AT firmware')
             spec.select_fes_bios()
+        if self.source_notice is not None:
+            spec.SOURCES = set(spec.SOURCES) | {
+                f'sources/misteross/{path}' for path in self.source_notice.verified_paths()
+            }
         return spec
 
     def model(self, spec, model):
@@ -192,7 +225,50 @@ class Machine:
             fields['parameters']['selection_only'] = True
         return encode_build_record(with_identities(fields, root=root))
 
-    def manifest(self, record, payload):
+    def _source_table(self, fields, root):
+        revision = fields['revision']
+        source_url = f'{SOURCE_REPOSITORY}/tree/{revision}'
+        file_url = f'{SOURCE_REPOSITORY}/blob/{revision}/sources/misteross'
+        spec = self.source_notice
+        texts = {}
+        for path in spec.verified_paths():
+            data = (Path(root) / path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != fields['source_inputs'].get(path):
+                raise BuildError(f'{self.label} licence or provenance input differs from the build record: {path}')
+            texts[path] = data.decode('utf-8')
+        notice_sections = [
+            *spec.summary,
+            f'Corresponding source for this build: {source_url}',
+            f'Download the exact source archive: {SOURCE_REPOSITORY}/archive/{revision}.tar.gz',
+            f'Package build recipe: {file_url}/{self.recipe}',
+            f'Full GNU GPL version 3 text: {SOURCE_REPOSITORY}/blob/{revision}/LICENSE',
+        ]
+        linked_paths = set()
+        for label, path in (*spec.licences, *spec.inline_licences):
+            if path in linked_paths:
+                continue
+            linked_paths.add(path)
+            notice_sections.append(f'Full {label} text: {file_url}/{path}')
+        for label, path in (*spec.provenance, *spec.provenance_links):
+            notice_sections.append(f'{label}: {file_url}/{path}')
+        for label, path in spec.inline_licences:
+            notice_sections.append(f'{label}\n{texts[path]}')
+        notice_sections.extend(spec.inline_notices)
+        notice = '\n\n'.join(notice_sections)
+        # Match MaxSourceNotice in FogCast and libmister-runtime, which echo
+        # the descriptor as JSON.
+        if len(json.dumps(notice, ensure_ascii=False).encode('utf-8')) - 2 > MAX_RUNTIME_NOTICE_BYTES:
+            raise BuildError(
+                f'{self.label} licence notice exceeds the runtime limit of {MAX_RUNTIME_NOTICE_BYTES} JSON-escaped bytes'
+            )
+        return {
+            'license': spec.license,
+            'repository': SOURCE_REPOSITORY,
+            'revision': revision,
+            'notice': notice,
+        }
+
+    def manifest(self, record, payload, *, root=ROOT):
         """The format-2 manifest; for an uploaded firmware the exporter adds the ROM requirement
         and makes it format 3."""
         fields = json.loads(record)
@@ -200,7 +276,7 @@ class Machine:
         board = ((FIRMWARE_UPLOAD, 1, 0),) if 'firmware_delivery' in parameters else ()
         if parameters['guest_memory'] == 'hps-window':
             board += (WINDOW_INTERFACE,)
-        return encode_manifest({'format': 2,
+        manifest_fields = {'format': 2,
             'core': {'id': fields['parameters']['core_id'], 'name': self.name, 'version': self.version,
                      'description': (self.descriptions[parameters['model']].replace(
                          'the Bochs BIOS and LGPL VGABios', 'the FES AT BIOS and Super VGA BIOS')
@@ -217,7 +293,10 @@ class Machine:
                                *board, ('fes.fabric.de25-scanout', 1, 3))],
             'build': {'id': build_identity(record), 'repository': fields['repository'],
                 'revision': fields['revision'], 'recipe_sha256': fields['recipe_sha256'],
-                'toolchain': '; '.join(f'{name} {value}' for name, value in sorted(fields['tools'].items()))}})
+                'toolchain': '; '.join(f'{name} {value}' for name, value in sorted(fields['tools'].items()))}}
+        if self.source_notice is not None:
+            manifest_fields['source'] = self._source_table(fields, root)
+        return encode_manifest(manifest_fields)
 
     def rom_map(self, record, payload):
         """Bind the base image and the firmware size; no bitstream location is patched."""
@@ -307,7 +386,7 @@ class Machine:
                 'hardware_acceptance': False, 'normal_kit_acceptance': False}, indent=2, sort_keys=True) + '\n')
             if compile_only:
                 return output
-            encoded = self.manifest(record, output / 'core.rbf')
+            encoded = self.manifest(record, output / 'core.rbf', root=root)
             (output / 'manifest.toml').write_bytes(encoded)
             if not uploads_firmware(spec):
                 return export_package(encoded, output / 'core.rbf', Path(package_output or root / 'build/packages'))
