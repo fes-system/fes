@@ -465,3 +465,41 @@ func TestFirmwareCardSkipsInstalledPackagesThatTakeNoFirmware(t *testing.T) {
 		}
 	}
 }
+
+// Both actions stay inside the card for every input kind: when the
+// keyboard's prompts make them too wide for one row, the secondary goes under
+// the primary.
+func TestFirmwareCardActionsFitThePanel(t *testing.T) {
+	c64, _ := firmwareCardCopy("Commodore 64", "Set up system", []firmwareCardModel{{CoreID: "fes.c64", Label: "Commodore 64", FirmwareFile: firmwareFixture["fes.c64"]}}, nil, true)
+	for _, size := range [][2]int{{1280, 720}, {1024, 600}, {1920, 1080}} {
+		for _, kind := range []InputKind{InputKeyboard, InputGamepad, InputMouse} {
+			t.Run(fmt.Sprintf("%dx%d-%v", size[0], size[1], kind), func(t *testing.T) {
+				app := renderApp(t, size[0], size[1])
+				snap := app.Snapshot()
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
+				snap.Affinity = kind
+				snap.FirmwareCard = FirmwareCardSnapshot{Open: true, Content: c64}
+				l := firmwareCardLookFor(snap)
+				r := firmwareCardRect(snap)
+				inner := r.W - 2*firmwareCardPad*l.s
+				p := planFirmwareCard(snap, c64, inner, l)
+				primary := firmwareCardButtonWidth(snap, l, selectWord(kind), c64.Primary)
+				secondary := firmwareCardButtonWidth(snap, l, detailsWord(kind), c64.Secondary)
+				inset := firmwareCardButtonInset * l.s
+				switch p.buttonRows {
+				case 1:
+					if inset+primary+8*l.s+secondary > inner {
+						t.Fatalf("one row of actions is %d px, wider than the card's %d", inset+primary+8*l.s+secondary, inner)
+					}
+				case 2:
+					if inset+max(primary, secondary) > inner {
+						t.Fatalf("stacked action is %d px, wider than the card's %d", inset+max(primary, secondary), inner)
+					}
+				default:
+					t.Fatalf("%d rows of actions", p.buttonRows)
+				}
+			})
+		}
+	}
+}
