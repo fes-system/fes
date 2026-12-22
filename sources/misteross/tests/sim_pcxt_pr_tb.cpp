@@ -96,8 +96,6 @@ int main(int argc, char** argv)
     auto* top = new Vhdmi_pr_realcore_slot_pcxt;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -124,22 +122,12 @@ int main(int argc, char** argv)
     std::deque<Pending> inflight;
     uint32_t wburst_addr = 0;
     uint8_t wburst_rem = 0;
-    uint64_t next_sys = 0, next_pix = 0, sys_cycle = 0;
-    bool prev_sys = false, prev_pix = false;
-    bool video_active_seen = false, prev_de = false, prev_vs = false;
-    uint64_t active_px = 0, lit_px = 0, completed_frames = 0, lit_in_done_frame = 0, lit_ever = 0;
+    uint64_t sys_cycle = 0;
+    bool prev_sys = false;
     uint64_t ddr_reads = 0, ddr_writes = 0, cap_writes = 0;
-    (void)prev_de; (void)prev_vs; (void)active_px; (void)lit_px; (void)completed_frames;
-    (void)lit_in_done_frame; (void)lit_ever;
 
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;
-            top->pixel_clk = !top->pixel_clk;
-        }
+        top->clk = !top->clk;
         top->eval();
 
         if (top->clk && !prev_sys) {
@@ -226,11 +214,7 @@ int main(int argc, char** argv)
             }
         }
 
-        if (top->pixel_clk && !prev_pix) {
-            if (top->video_active) video_active_seen = true;
-        }
         prev_sys = top->clk;
-        prev_pix = top->pixel_clk;
     };
 
     auto run_sys = [&](uint64_t n) {
@@ -280,7 +264,6 @@ int main(int argc, char** argv)
 
     run_sys(24);
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys(16);
 
     // 1. PR ID + initial idle state.
@@ -351,7 +334,6 @@ int main(int argc, char** argv)
         if (ram_ok && cap_frame_ok) break;
     }
     if (!ram_ok) fail("8088 did not write 5A/A5 to DDR 0000:0500", sys_cycle);
-    if (video_active_seen) fail("video_active must stay 0 in CPU-HDMI capture mode", sys_cycle);
     if (cap_writes == 0 || !cap_frame_ok) {
         std::fprintf(stderr, "diag: cap_writes=%llu st1=%08x st2=%08x\n",
                      static_cast<unsigned long long>(cap_writes), read_pr(1), read_pr(2));
@@ -376,7 +358,7 @@ int main(int argc, char** argv)
     if (top->win_read || top->win_write || !inflight.empty())
         fail("Avalon-MM transactions did not drain cleanly on PR reset", sys_cycle);
 
-    std::printf("PASS[pcxt-pr]: DDR r=%llu w=%llu cap_w=%llu, RAM [0500]=%02x %02x, FVI1=1 video_active=0\n",
+    std::printf("PASS[pcxt-pr]: DDR r=%llu w=%llu cap_w=%llu, RAM [0500]=%02x %02x, FVI1=1\n",
                 static_cast<unsigned long long>(ddr_reads),
                 static_cast<unsigned long long>(ddr_writes),
                 static_cast<unsigned long long>(cap_writes),

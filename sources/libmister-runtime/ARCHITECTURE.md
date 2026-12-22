@@ -357,7 +357,16 @@ descriptors and orchestrates:
    if an HPS DDR window is open, then hot-swaps the PR slot through
    `ProgramTwoTierSlot`—invoking `before_resume` (`De25HpsWindow::Open`) while
    `fes_pr_control` is verified frozen before `PR_RESUME`—without revoking
-   live HDMI scanout.
+   live HDMI scanout on healthy transitions. If persistent scanout hit a
+   recoverable transient underflow while the outgoing persona was running
+   (`De25ShellScanout::NeedsRecovery()`, backed by
+   `LinuxDe25Menu::CanRecoverTransientUnderflow()`), `SwitchPersona` (and
+   therefore `StopToIdle`) retires and replaces the scanout allocation
+   (`Revoke` -> `Bind` -> `Activate(true, false)` -> `Configure` -> `Enable`)
+   strictly after the outgoing HPS DDR window is released (so kernel
+   `OWNER_REAP` never revokes a live window) and before the PR swap / new
+   window open, incrementing `scanout_recovery_count`. Any failed recovery
+   clears `scanout_active` and poisons the session.
 3. `Shutdown`: quiesces the active core, freezes/releases any HPS DDR window,
    freezes the PR slot, revokes persistent HDMI scanout, and releases FPGA
    configuration (`ReleaseConfiguration`).
@@ -944,7 +953,20 @@ counters only for the same ABI, generation and build. These values are labelled
 cached; they do not replace a failed snapshot or become accepted runtime state.
 Missing or mismatched diagnostic metadata leaves the original error intact.
 The allocation still faults immediately, with no publication, retry or recovery
-authorized by the diagnostic read.
+authorized by the diagnostic read itself. Separately, for non-session-controlled
+persistent shell allocations, `LinuxDe25Menu` records
+`recoverable_underflow_` (`CanRecoverTransientUnderflow()`) solely for a
+strictly fail-closed underflow-only fault: authenticated `version`,
+`generation`, `build_id`, geometry, known state bits only
+(`EXPOSED|UNCERTAIN|PENDING`), `FAULT=1`, `CLOCK_FAULT=0`, `DISPLAY_READY=1`,
+`hardware_errors == FesDe25ScanoutErrorUnderflow`, and `underflows > 0`
+(excluding deadline expiry, `info_error`, combined/non-underflow errors, or
+session-controlled allocations). Live calls (`ReadInfo`, `PollScanout`, `Share`,
+`Submit`) continue to fail until an explicit `Revoke()` and fresh `Bind()`
+run; `Fault()`, `BindLocked()`, and `Retire()` clear the flag. Only
+`De25HdmiPrShellSession::SwitchPersona` (including `StopToIdle`) consumes this
+classification to retire and rebind scanout after releasing the outgoing HPS DDR
+window.
 
 Its memory clean validates the back slot and rectangles; coherent CPU writes
 are ordered by kernel PUBLISH, without runtime mmap, PL310 calls or copies.
@@ -2032,8 +2054,9 @@ When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
   `menu_status_`/`menu_slot_`, initializes `menu_status_.picture` (falling back
   to the scanout geometry when the live read reports none), and rolls back on
   failure. `HasSessionDisplay` permits `fes.simple-game` only on
-  `de25-hdmi-pr-shell-v1`. Because `De25HdmiPrShellSession` owns the scanout
-  allocation until `Shutdown`, `SetSessionDisplay(false, false)`,
+  `de25-hdmi-pr-shell-v1`. Because `De25HdmiPrShellSession` owns the scanout allocation until `Shutdown`
+  (or an underflow-only recovery replacement inside `SwitchPersona`/`StopToIdle`
+  after the outgoing HPS DDR window is closed), `SetSessionDisplay(false, false)`,
   `DetachPersistentShellDriver`, and `FailMenuPresent` do not revoke or quiesce
   it.
 - `NativeHardware::capabilities()` merges required PR persona interfaces across

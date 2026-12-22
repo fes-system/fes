@@ -278,7 +278,27 @@ LinuxDe25Menu::~LinuxDe25Menu(){(void)Revoke();if(grant_>=0)operations_->Close(g
 Error LinuxDe25Menu::Deadline(std::uint64_t d) const {
  return clock_.NowMs()>=d?Failed("DE25 MENU operation exceeded its deadline"):Error{};
 }
-Error LinuxDe25Menu::Fault(Error e){if(!e.ok())faulted_=true;return e;}
+Error LinuxDe25Menu::Fault(Error e){if(!e.ok()){faulted_=true;recoverable_underflow_=false;}return e;}
+bool LinuxDe25Menu::IsRecoverableUnderflow(const De25MenuGrant& v) const {
+ using namespace generated;
+ if(session_control_)return false;
+ if(v.version!=kAbi||!v.generation||v.generation!=info_.generation||v.reserved||v.build_id!=expected_)return false;
+ if(v.allocation_bytes!=FesDe25ScanoutAllocationBytes||v.slot_bytes!=FesDe25ScanoutSlotBytes||
+    v.frame_bytes!=FesDe25ScanoutFrameBytes||v.width!=FesDe25ScanoutFrameWidth||
+    v.height!=FesDe25ScanoutFrameHeight||v.stride!=FesDe25ScanoutFrameStride||v.slots!=FesDe25ScanoutSlotCount)
+  return false;
+ if(v.state&~(kExposed|kUncertain|kPending))return false;
+ if(v.hardware_status&~FesDe25ScanoutStatusMask)return false;
+ if(!(v.hardware_status&FesDe25ScanoutStatusFault))return false;
+ if(v.hardware_status&FesDe25ScanoutStatusClockFault)return false;
+ if(!(v.hardware_status&FesDe25ScanoutStatusDisplayReady))return false;
+ if(v.hardware_errors!=FesDe25ScanoutErrorUnderflow||!v.underflows)return false;
+ return true;
+}
+bool LinuxDe25Menu::CanRecoverTransientUnderflow() const {
+ std::lock_guard<std::mutex> lock(mutex_);
+ return grant_>=0&&faulted_&&!revoke_failed_&&!session_control_&&recoverable_underflow_;
+}
 Error LinuxDe25Menu::CheckOwnerAbi(std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  Error e=Deadline(d);if(!e.ok())return e;
@@ -320,6 +340,7 @@ Error LinuxDe25Menu::Refresh(std::uint64_t d) {
  Error e=Deadline(d);if(!e.ok()){configuration_timeout_=session_control_&&configuration_wait_&&submitted_!=completed_;return Fault(e);}
  if(grant_<0||faulted_)return Failed("DE25 MENU has no healthy allocation");
  De25MenuGrant next{};next.generation=info_.generation;next.version=kAbi;
+ bool underflow_only=false;
  e=operations_->Poll(grant_,&next);
  if(!e.ok()&&clock_.NowMs()<d) {
   // INFO copies cached metadata without a register read, including after POLL
@@ -327,6 +348,7 @@ Error LinuxDe25Menu::Refresh(std::uint64_t d) {
   De25MenuGrant cached{};
   const auto diagnostic=operations_->Info(grant_,&cached);
   if(diagnostic.ok()&&cached.version==kAbi&&cached.generation==info_.generation&&cached.build_id==expected_) {
+   underflow_only=IsRecoverableUnderflow(cached);
    std::ostringstream detail;
    detail<<"; cached grant generation="<<cached.generation
     <<" state=0x"<<std::hex<<cached.state<<" hardware_status=0x"<<cached.hardware_status
@@ -348,9 +370,13 @@ Error LinuxDe25Menu::Refresh(std::uint64_t d) {
    !(next.hardware_status&FesDe25ScanoutStatusDisplayReady)&&submitted_!=completed_;
   e=Deadline(d);
   if(!e.ok())configuration_timeout_=session_control_&&waiting;
-  else {e=checked;configuration_wait_=waiting;}
+  else {
+   e=checked;
+   configuration_wait_=waiting;
+   if(!e.ok())underflow_only=IsRecoverableUnderflow(next);
+  }
  } else {configuration_wait_=false;configuration_timeout_=false;}
- if(!e.ok())return Fault(e);
+ if(!e.ok()){Error fault=Fault(e);recoverable_underflow_=underflow_only;return fault;}
  info_=next;
  if(exposure_possible_&&info_.displayed_sequence==submitted_) {completed_=submitted_;completed_slot_=submitted_slot_;}
  return {};
@@ -372,7 +398,7 @@ Error LinuxDe25Menu::BindLocked(const std::array<std::uint32_t,4>& expected,std:
  if(!idle)return {ErrorCode::busy,"DE25 owner retains another allocation or peer mapping","menu"};
  expected_=expected;session_control_=session_control;session_quiesced_=false;sequence_base_=0;
  info_={};submitted_=completed_=0;submitted_slot_=completed_slot_=0;
- activated_=bootstrapped_=exposure_possible_=reap_done_=faulted_=false;
+ activated_=bootstrapped_=exposure_possible_=reap_done_=faulted_=recoverable_underflow_=false;
  configuration_wait_=configuration_timeout_=configuration_retired_=false;
  e=operations_->Allocate(&grant_);if(e.ok())e=Deadline(d);
  if(!e.ok())return Fault(e);
@@ -587,7 +613,7 @@ Error LinuxDe25Menu::ValidateRetirement(const De25MenuRetirement& r) const {
 Error LinuxDe25Menu::Retire(std::uint64_t d) {
  if(revoke_failed_)return revoke_error_;
  if(grant_<0)return {};
- auto failed=[&](Error e){faulted_=revoke_failed_=true;revoke_error_=e;return e;};
+ auto failed=[&](Error e){faulted_=revoke_failed_=true;recoverable_underflow_=false;revoke_error_=e;return e;};
  // OWNER_REAP clears the physical sequence after STOP/drain. Confirm every
  // healthy session publication first; no publisher can pass this mutex while
  // retirement runs. An uncertain publication is never replayed or adopted.
@@ -615,7 +641,7 @@ Error LinuxDe25Menu::Retire(std::uint64_t d) {
   operations_->WaitMs(1);
  }
  if(!receipt_error.ok())return failed(receipt_error);
- activated_=false;faulted_=false;return {};
+ activated_=false;faulted_=false;recoverable_underflow_=false;return {};
 }
 Error LinuxDe25Menu::Revoke() {
  std::lock_guard<std::mutex> lock(mutex_);
@@ -627,7 +653,7 @@ Error LinuxDe25Menu::StopExposure(std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  if(revoke_failed_)return revoke_error_;
  if(grant_<0||reap_done_)return {};
- auto failed=[&](Error e){faulted_=revoke_failed_=true;revoke_error_=e;return e;};
+ auto failed=[&](Error e){faulted_=revoke_failed_=true;recoverable_underflow_=false;revoke_error_=e;return e;};
  if(session_control_&&!faulted_&&completed_!=submitted_) {
   Error e=Complete(d);
   if(!e.ok())return failed(e);
