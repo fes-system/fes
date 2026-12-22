@@ -644,7 +644,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_operation_mode" type="string">
           <ipxact:name>gui_operation_mode</ipxact:name>
           <ipxact:displayName>Compensation Mode</ipxact:displayName>
-          <ipxact:value>direct</ipxact:value>
+          <ipxact:value>normal</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_feedback_clock" type="string">
           <ipxact:name>gui_feedback_clock</ipxact:name>
@@ -654,7 +654,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_clock_to_compensate" type="int">
           <ipxact:name>gui_clock_to_compensate</ipxact:name>
           <ipxact:displayName>Compensated Outclk</ipxact:displayName>
-          <ipxact:value>0</ipxact:value>
+          <ipxact:value>1</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_use_NDFB_modes" type="bit">
           <ipxact:name>gui_use_NDFB_modes</ipxact:name>
