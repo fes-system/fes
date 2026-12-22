@@ -78,44 +78,62 @@ module fes_aica_arm_boot (
         return yes ^ cond[0];
     endfunction
 
-    // The top bit of the result is the shifter carry.
+    // One right-directed barrel serves all ARM shift modes. Reversing the
+    // input/output wiring implements LSL without a second variable shifter.
     function automatic logic [32:0] shifted(
         input logic [31:0] v, input logic [1:0] kind,
         input logic [7:0] raw_count, input logic immediate, carry
     );
         logic [7:0] count;
-        logic [31:0] rotated;
+        logic [31:0] source, result;
+        logic carry_out;
+        logic [31:0] rotated, keep;
         count = raw_count;
         if (count == 0) begin
             if (!immediate || kind == 0) return {carry, v};
             if (kind == 3) return {v[0], carry, v[31:1]};
             count = 32;
         end
-        case (kind)
-            0: return {count <= 32 && v[5'(8'd32 - count)], count < 32 ? v << count[4:0] : 32'b0};
-            1: return {count <= 32 && v[5'(count - 8'd1)], count < 32 ? v >> count[4:0] : 32'b0};
-            2: return {count >= 32 ? v[31] : v[5'(count - 8'd1)],
-                       count >= 32 ? {32{v[31]}} : 32'($signed(v) >>> count[4:0])};
-            default: begin
-                rotated = ror(v, count[4:0]);
-                return {rotated[31], rotated};
-            end
-        endcase
+        for (int i=0; i<32; i++)
+            source[i] = kind == 0 ? v[31-i] : v[i];
+        rotated = ror(source, count[4:0]);
+        keep = 32'hffff_ffff >> count[4:0];
+        result = kind == 3 ? rotated : (rotated & keep) |
+                                              ({32{kind == 2 && v[31]}} & ~keep);
+        carry_out = rotated[31];
+        // Nonzero full rotations consume the original bit 31.
+        if (kind == 3 && count[4:0] == 0) carry_out = v[31];
+        if (kind != 3 && count >= 32) begin
+            result = {32{kind == 2 && v[31]}};
+            carry_out = kind == 2 ? v[31] : count == 32 && source[31];
+        end
+        if (kind == 0) begin
+            for (int i=0; i<32; i++) shifted[i] = result[31-i];
+            shifted[32] = carry_out;
+        end else shifted = {carry_out,result};
+        return shifted;
     endfunction
 
     wire is_half = (op & 32'h0e00_0090) == 32'h0000_0090 && |op[6:5];
     wire register_shift = op[27:26] == 0 && !op[25] && op[4];
     wire [31:0] shifted_m = reg_m + ((register_shift && rm == 15) ? 32'd4 : 32'd0);
-    wire [32:0] barrel = shifted(shifted_m, op[6:5],
-                                register_shift ? reg_s[7:0] : {3'b0, op[11:7]}, !register_shift, cpsr[29]);
-    wire [31:0] imm_rot = ror({24'b0, op[7:0]}, {op[11:8], 1'b0});
-    wire [31:0] operand = op[25] ? imm_rot : barrel[31:0];
-    wire shifter_carry = op[25] ? ((|op[11:8]) ? imm_rot[31] : cpsr[29]) : barrel[32];
+    // Bit 25 selects an immediate rotate for data processing, but a
+    // register offset for single memory transfers. Only one is consumed.
+    wire immediate_rotate = op[27:26] == 0 && op[25];
+    wire [32:0] barrel = shifted(immediate_rotate ? {24'b0,op[7:0]} : shifted_m,
+                                immediate_rotate ? 2'd3 : op[6:5],
+                                immediate_rotate ? {3'b0,op[11:8],1'b0} :
+                                  register_shift ? reg_s[7:0] : {3'b0,op[11:7]},
+                                !immediate_rotate && !register_shift, cpsr[29]);
+    wire [31:0] operand = barrel[31:0];
+    wire shifter_carry = barrel[32];
     wire [31:0] mem_offset = is_half ? (op[22] ? {24'b0, op[11:8], rm} : reg_m) :
                              op[25] ? barrel[31:0] : {20'b0, op[11:0]};
-    wire [31:0] adjusted = up ? reg_n + mem_offset : reg_n - mem_offset;
     wire [4:0] block_count = 5'($countones(op[15:0]));
     wire [31:0] block_span = {25'b0, block_count, 2'b0};
+    wire block_transfer = op[27:25] == 3'b100;
+    wire address_operation = block_transfer || is_half || op[27:26] == 2'b01;
+    wire [31:0] address_step = block_transfer ? block_span : mem_offset;
     logic [3:0] block_reg;
     always_comb begin
         block_reg = 0;
@@ -130,11 +148,18 @@ module fes_aica_arm_boot (
     logic [31:0] alu_result, x, y;
     logic [32:0] sum;
     logic carry_in, alu_carry, alu_overflow;
+    // Address and ALU results retire on disjoint instruction classes.
+    // Block base writeback also uses the same signed address step.
     always_comb begin
         x = (alu == 3 || alu == 7) ? operand : reg_n;
         y = (alu == 3 || alu == 7) ? ~reg_n : (alu == 2 || alu == 6 || alu == 10) ? ~operand : operand;
         carry_in = (alu == 2 || alu == 3 || alu == 10) ||
                    ((alu >= 5 && alu <= 7) && cpsr[29]);
+        if (address_operation) begin
+            x = reg_n;
+            y = up ? address_step : ~address_step;
+            carry_in = !up;
+        end
         sum = {1'b0, x} + {1'b0, y} + {32'b0, carry_in};
         alu_carry = shifter_carry;
         alu_overflow = cpsr[28];
@@ -152,6 +177,8 @@ module fes_aica_arm_boot (
             end
         endcase
     end
+    wire [31:0] adjusted = sum[31:0];
+    wire [31:0] block_first_address = (up ? reg_n : adjusted) + ((up == pre) ? 32'd4 : 32'd0);
     wire [31:0] multiplier_result = reg_m * reg_s + (op[21] ? reg_d : 32'b0);
     wire [31:0] psr_byte_mask = {{8{op[19]}}, {8{op[18]}}, {8{op[17]}}, {8{op[16]}}};
     wire [31:0] cpsr_write_mask = psr_byte_mask & (cpsr[4:0] == 5'h10 ? 32'hf0000000 : 32'hf00000df);
@@ -317,9 +344,8 @@ module fes_aica_arm_boot (
                         if (block_count == 0 || (op[22] && !(load && op[15]))) bad_instruction();
                         else begin
                             block_list <= op[15:0];
-                            mem_address <= up ? reg_n + (pre ? 32'd4 : 32'd0) :
-                                                reg_n - block_span + (pre ? 32'd0 : 32'd4);
-                            writeback_value <= up ? reg_n + block_span : reg_n - block_span;
+                            mem_address <= block_first_address;
+                            writeback_value <= adjusted;
                             base_writeback <= op[21] && !(load && op[{1'b0, rn}]);
                             delay_cycles <= block_count + 5'd1;
                             pc <= pc;

@@ -6,6 +6,9 @@ description: >-
   A submit captures an immutable DMA bus grant and generation; acceptance
   is separate from successful full-frame display completion. Snapshot
   registers freeze one pixel-domain observation across the control bridge.
+  Reading Command returns the display mode register. It is zero when the
+  output is fixed at 720p60; otherwise ModeSupported is set and a mode
+  command changes the raster at the next frame boundary, also while running.
   The explicit Linux DMA build selects the generated SMMU stream/layout.
   This contract assigns no Linux device, firewall, boot or runtime admission. See docs/de25-scanout.md.
 major: 1
@@ -123,6 +126,12 @@ constants:
   - {name: FesDe25ScanoutCommandStop, value: 2}
   - {name: FesDe25ScanoutCommandClear, value: 4}
   - {name: FesDe25ScanoutCommandSnapshot, value: 8}
+  - {name: FesDe25ScanoutCommandMode720p60, value: 16}
+  - {name: FesDe25ScanoutCommandMode720p50, value: 32}
+  - {name: FesDe25ScanoutModeSupported, value: 0x80000000}
+  - {name: FesDe25ScanoutModeRequested720p50, value: 1}
+  - {name: FesDe25ScanoutModeActive720p50, value: 2}
+  - {name: FesDe25ScanoutModeMask, value: 0x80000003}
   - {name: FesDe25ScanoutStatusConfigured, value: 1}
   - {name: FesDe25ScanoutStatusRunning, value: 2}
   - {name: FesDe25ScanoutStatusPending, value: 4}

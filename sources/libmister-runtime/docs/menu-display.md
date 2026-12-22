@@ -413,6 +413,18 @@ reactivates the menu within the budget above before using the splash path. A
 blitter fault holds until execution reset, so reprogramming is its recovery.
 Failed containment requires reboot.
 
+## Output refresh rate
+
+```json
+{"protocol":2,"operation":"display_refresh","refresh_hz":50}
+```
+
+Takes 50 or 60 at any time, including during a session, and changes no frame
+or generation. The runtime remembers the rate and gives it to each DE25 core it
+loads, since every FPGA configuration starts at 60 Hz. `unsupported_interface`
+means what is loaded now, its kernel or a DE10 outputs 60 Hz only; the rate is
+still kept for a later DE25 core that offers it.
+
 ## In-session display
 
 An active simple-computer or computer package with required

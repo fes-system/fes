@@ -53,7 +53,7 @@ module holly_caption_visit #(parameter bit ENABLE_EXACT_VQ=0) (
     wire close_valid = active && state==SERVE && (visit_done || done_pending);
     wire fire_close = close_valid && close_ready;
     assign visit_idle = active && state==IDLE && !cache_invalidate &&
-                        geometry_ready && cache_context_ready && owner_begin_ready;
+                        geometry_ready && cache_context_ready;
     assign begin_ready = visit_idle;
     wire start = begin_valid && begin_ready;
     assign word_ready = active && state==GEOMETRY && geometry_word_ready;
@@ -103,7 +103,7 @@ module holly_caption_visit #(parameter bit ENABLE_EXACT_VQ=0) (
         .report_valid(geometry_report),.report_eligible(geometry_eligible),
         .report_ready(geometry_report_ready),.anchor_hi(context_anchor),.source_valid,.source_ready,.source
     );
-    holly_caption_row_cache cache (
+    holly_caption_row_cache #(.DEFERRED_INVALIDATION(1'b1)) cache (
         .clk,.reset,.invalidate_all(cache_invalidate),.cancel_visit,
         .context_valid(admit),.context_ready(cache_context_ready),.context_size,.context_policy,
         .context_anchor,.context_tile_x,.context_tile_y,
@@ -154,6 +154,8 @@ module holly_caption_visit #(parameter bit ENABLE_EXACT_VQ=0) (
 
     wire unused = &{1'b0,cache_shape_hit};
 `ifdef VERILATOR
+    assert property (@(posedge clk) state==SERVE |-> !cache_invalidate);
+    assert property (@(posedge clk) disable iff(!active) visit_idle |-> owner_begin_ready);
     assert property (@(posedge clk) disable iff(reset || arithmetic_cancel) returned |-> result_ready);
     assert property (@(posedge clk) disable iff(!active)
         report_valid && !report_ready |=> report_valid && $stable(report_ok));

@@ -56,6 +56,16 @@ def _routed(profile, bus=0):
 
 
 class TamagoHDMIBuildOptionTests(unittest.TestCase):
+    def test_display_modes_needs_tenfoot_and_the_fpga_hdmi_setup(self):
+        build = _load_build()
+        self.assertIs(build.display_modes_option(False, False, 4), False)
+        self.assertIs(build.display_modes_option(True, True, None), True)
+        with self.assertRaisesRegex(ValueError, '--tenfoot-serial'):
+            build.display_modes_option(True, False, None)
+        for bus in (0, 4):
+            with self.assertRaisesRegex(ValueError, '--hdmi-bus'):
+                build.display_modes_option(True, True, bus)
+
     def test_shipped_sd_profile_and_schema8_hdmi_i2c_validation(self):
         build = _load_build()
         shipped = _shipped_sd_profile()

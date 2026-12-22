@@ -29,8 +29,8 @@ type pceCueTrack struct {
 	pregap         int64
 }
 
-// PceCDImage owns all the opened track files. Reader streams their admitted
-// sections in disc order, preceded by a FESPCD2 header, TOC and System Card.
+// PceCDImage owns the opened files for a direct media launch. Reader streams
+// the admitted sections in the order required by the selected core.
 type PceCDImage struct {
 	io.Reader
 	Size      int64
@@ -330,6 +330,10 @@ func openPceCue(ctx context.Context, libraryRoot, cuePath, systemCard string, ki
 		}
 		return io.MultiReader(sections...)
 	}
+	return hashDisc(ctx, image, reader)
+}
+
+func hashDisc(ctx context.Context, image *PceCDImage, reader func() io.Reader) (*PceCDImage, error) {
 	hash := sha256.New()
 	r := reader()
 	buf := make([]byte, 128<<10)

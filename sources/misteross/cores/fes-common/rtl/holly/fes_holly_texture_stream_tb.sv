@@ -32,6 +32,22 @@ module fes_holly_texture_stream_tb;
     logic [7:0] fog_alpha;
     int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits, raw_hits, taken;
     logic active;
+`ifdef FES_TEST_CITY_SAMPLER
+    // Direct quads retire at the footprint queue. Linear and VQ samples
+    // still retire on the ordinary path. Count each reuse exactly once.
+    wire repeat_quad = dut.queue_pop && dut.footprints.reuse_last[dut.footprints.rd];
+    wire queued_pair = dut.footprints.count == 2 && !dut.footprints.push &&
+        dut.footprints.reuse_last[dut.footprints.rd] &&
+        dut.footprints.reuse_last[dut.footprints.rd + 2'd1];
+    int popped;
+    always @(posedge clk) begin
+        if (!active) popped <= 0;
+        else if (dut.queue_pop) popped <= popped + 1;
+        if (active) assert (!(repeat_quad && dut.footprint_hit));
+    end
+`else
+    wire repeat_quad = 1'b0;
+`endif
     logic hold_color = 0;
     logic snoop_fill_check = 0;
     logic [5:0] snoop_fill_slot;
@@ -75,6 +91,13 @@ module fes_holly_texture_stream_tb;
 `endif
     fes_holly_texture dut (
 `ifdef FES_TEST_CITY_SAMPLER
+        .bank_id(1'b0), .retiring(1'b0), .join_setup(1'b0),
+        .width_base(4'd3+{1'b0,material[57:55]}), .height_base(4'd3+{1'b0,material[54:52]}),
+        .vq_index_page(material[19:8]+12'd1),
+        .interpolate_shade(packed_gouraud &&
+             (face[0]!=face[1] || face[0]!=face[2] || offset[0]!=offset[1] || offset[0]!=offset[2])),
+        .front_u(u), .front_v(v), .joined_launch(), .footprint_push(), .ordinary_color(),
+        .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .project_quad('0), .geom_sorted(1'b0), .geom_road(1'b0), .geom_uv_shift('0),
         .geom_u_center('0),.geom_v_center('0),
         .shade_request_valid, .shade_request_ready, .shade_request_weights,
@@ -318,7 +341,7 @@ module fes_holly_texture_stream_tb;
             if (vq && dut.quad_response && !dut.footprint_hit && dut.vq_quad) vq_quads <= vq_quads + 1;
             if (vq && dut.quad_response && !dut.footprint_hit && dut.vq_second_half) vq_pairs <= vq_pairs + 1;
             if (dut.take_uv) taken <= taken + 1;
-            if (dut.footprint_hit) raw_hits <= raw_hits + 1;
+            if (dut.footprint_hit || repeat_quad) raw_hits <= raw_hits + 1;
             if (dut.decoded_vq_hit) decoded_hits <= decoded_hits + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
@@ -622,8 +645,11 @@ module fes_holly_texture_stream_tb;
             end else active = 1;
             // Change the first tap while a raw hit is pending. A write
             // installs new data, then an invalidation restores the original.
+`ifdef FES_TEST_CITY_SAMPLER
             if (batch inside {488,490}) begin
-                do @(negedge clk); while (!dut.footprint_pending);
+                // Wait for two unconsumed repeats with no simultaneous push.
+                // The write or flush must kill both and no earlier result.
+                do @(negedge clk); while (!queued_pair || popped==0);
                 if (batch == 488) begin
                     test_index_address = 4 * int'(material[19:0]);
                     test_write_word = 23'(test_index_address/2);
@@ -635,14 +661,20 @@ module fes_holly_texture_stream_tb;
                     test_invalidate = 1;
                 end
                 #1;
-                assert (!dut.footprint_hit && taken >= 1 && taken < SAMPLES);
-                assert (expected[taken-1] != predict(weight_set[taken-1]));
-                for (int n=taken-1; n<SAMPLES; n++) expected[n]=predict(weight_set[n]);
+                assert (!dut.footprint_hit && !dut.queue_pop && !dut.queue_full_quad && popped < SAMPLES-1);
+                assert (&dut.footprints.killed[dut.footprints.rd]);
+                assert (&dut.footprints.killed[dut.footprints.rd + 2'd1]);
+                assert (expected[popped] != predict(weight_set[popped]));
+                assert (expected[popped+1] != predict(weight_set[popped+1]));
+                for (int n=popped; n<SAMPLES; n++) expected[n]=predict(weight_set[n]);
                 @(negedge clk);
                 test_vram_write = 0;
                 test_invalidate = 0;
                 assert (!dut.footprint_valid);
+                assert (!dut.footprints.reuse_last[dut.footprints.rd]);
+                assert (!dut.footprints.reuse_last[dut.footprints.rd + 2'd1]);
             end
+`endif
             if (batch == 440) begin
                 do @(negedge clk); while (!dut.footprint_pending);
                 test_invalidate = 1;

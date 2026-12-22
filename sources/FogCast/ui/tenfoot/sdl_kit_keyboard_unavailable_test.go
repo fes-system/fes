@@ -34,7 +34,7 @@ func TestConfiguredAppOnlyDisablesKitLocalKeyboardOnSDLWindows(t *testing.T) {
 }
 
 func TestSDLKitLocalLegacyKeyboardCannotForwardGuestInput(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	defer app.Stop()
 	feed := &boundKeyboardRecorder{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
@@ -58,7 +58,7 @@ func TestSDLKitLocalLegacyKeyboardCannotForwardGuestInput(t *testing.T) {
 }
 
 func TestSDLKitGuestQueueDropsKeyboardButKeepsPadAndMouse(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	defer app.Stop()
 	feed := &fakePadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
@@ -83,7 +83,7 @@ func TestSDLKitGuestQueueDropsKeyboardButKeepsPadAndMouse(t *testing.T) {
 }
 
 func TestSDLKitLocalKeyboardUnavailableIsVisibleAndCannotBind(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
 	defer app.Stop()
 	feed := &boundKeyboardRecorder{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)

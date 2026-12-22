@@ -2,6 +2,11 @@
 
 Hardware-supported package paths: 0.
 
+DE25 Dreamcast library launches have host checks for the CPU HDMI package,
+BIOS-only start, GDI tracks and malformed images. The staged firmware
+and disc remain private to the kit. The HPS boot profile has no CD-DA
+sample delivery. See [disc transport](../ARCHITECTURE.md#de25-dreamcast-disc-transport).
+
 The local `--no-disc` launch option has host coverage for BIOS staging with
 an empty drive and for rejection of a missing GDI.
 

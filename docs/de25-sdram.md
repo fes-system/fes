@@ -96,10 +96,48 @@ capture phase cannot cover a spread wider than the valid time, so the chip's
 100 MHz CAS 2 and 166 MHz CAS 3 need a capture that follows the board: a
 clock looped back from `DRAM_CLK`, or a capture phase trained per kit at run
 time. The [RAM tester](../sources/misteross/boards/de25nano/ramtest_managed/README.md)'s
-sweep models measure the window on each kit at 100 MHz, CAS 2 and 3. They
-set the capture phase at run time, by relocking a PLL of its own, and show
-the eye. Faster sweeps can't time the capture clock's handoff across two
-PLLs. No core trains its capture yet.
+sweep models measure the window on each kit at 100 MHz (CAS 2 and 3) and
+112 MHz (CAS 3). They move the capture clock, output 2 of the machine PLL, live
+by whole VCO periods and show the eye. No core trains its capture yet.
+
+## 126 MHz CAS 3
+
+The fastest MiSTer SDRAM cores run 126 MHz at CAS 3 (Archie). On the DE25 it
+works on a fixed capture phase. The RAM tester's `fixed126c3` model passed six
+kit runs of four full 128 MiB scans in a row on kit J8G (22 December 2026)
+with this recipe:
+
+- Capture the read on a second output of the machine clock's own PLL, set in
+  the IP about 14.4 ns after the `DRAM_CLK` edge that launches the word
+  (CAS − 0.5 machine clocks after the READ): at 126 MHz, VCO 3150 MHz, output 2
+  2540 ps after the machine clock, sampled on the fourth capture edge after the
+  READ. The 126 MHz sweeps put their windows' starts at about 12.5–14.1 ns
+  and chose samples at 13.2, 14.4 and 15.1 ns, so the window is narrow.
+  The capture register's handoff into the machine clock is then between half
+  a clock and a whole clock after the capture edge.
+- Drive `DRAM_CLK` from the pin's DDIO output on the machine clock (high data
+  0, low data 1), not an inverter in the fabric, and constrain it as a
+  generated clock on the DDIO's clock pin, inverted.
+- Hold the SDRAM controller in reset until the PLL has been locked for about
+  1 ms, so the power-up wait, PRECHARGE and MRS run on a locked clock.
+
+What failed at 120 and 126 MHz, so that ports don't repeat it:
+
+- Moving the capture clock live. The sweep models step output 2 by writing
+  its counter over the PLL's HVIO reconfiguration bus. At 120 and 126 MHz
+  every launch read correctly after init, before any step, but most broke at
+  the first record after a step, three of four after a single step: from then
+  on the read word arrived about five clocks late or as the neighbouring word.
+  Resetting and re-initialising the SDRAM controller (power-up wait,
+  PRECHARGE, refresh, MRS) did not bring them back, so the fault is on the
+  FPGA's clock side, not in the chip. With the phase fixed in the IP and no
+  writes on the bus, every launch passed.
+- Registering the SDRAM outputs in the I/O cells. Packing the command,
+  address and data outputs into output registers made the Quartus Pro 26.3
+  fitter crash, so only `DRAM_CLK` uses the I/O cell's DDIO.
+
+The model's constraints are the sweep models', which do not time the DQ pins
+into the capture registers, so a port must still time its own read path.
 
 ## Where the figures live
 

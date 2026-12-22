@@ -105,30 +105,28 @@ PLATFORM_MODULES = names('''bundled_firmware core_ownership gcp_burst_pinned_cac
     call_trace coherent_snapshot cold combined_program computer computer_package concurrent
     configuration configuration_budgets cpu_mapping decode_log derivation dualboot_image
     exit_cache fault_ras fault_status firmware_mmu firmware_ram firmware_selection flash_trial
-    hps_boot hps_context hps_io identity initial_tape initial_tape_memory input_action_trace
-    installer_boot_refresh installer_catalog installer_client installer_cycle
-    installer_recovery installer_trace isolation_io jitter jitter_adapter jitter_capture
+    hps_boot hps_context hps_io identity initial_tape initial_tape_memory
+    installer_boot_refresh installer_recovery isolation_io jitter jitter_adapter jitter_capture
     jtag_clock jtag_probe jtag_programming jtag_scan launcher_ethernet launcher_image
     loader_progress mac mac_admission mac_bidirectional_replay mac_channel mac_dispatch
     mac_flp mac_handoff_profile mac_phy mac_positive mac_rx mac_spl mailbox menu_boot
     menu_service_trace menu_trace mixed_catalog mixed_cold mmu_boot mmu_logging
     mmu_mailbox_view mmu_runtime mmu_status mmu_transition native_admission
-    native_program_dispatch native_trace owned_sip paired_captured_launch
-    paired_retained_reader paired_source_rearm paired_tenfoot_trace percpu_placement
+    native_program_dispatch native_trace owned_sip percpu_placement
     pinned_files power_on_trace preferences_recovery program program_control recovery
     recovery_reset_elf recovery_reset_probe recovery_return recovery_return_package
     remap_trace reset_recovery reset_restoration rom_build rom_compile rom_context rom_owner
     runtime_startup sd sd_platform sdm_continuation sdm_input_observation sdm_input_profile
     sdm_queue_observation sdm_reader_profile sdm_reader_trace sdm_rearm_profile
     sdm_rearm_trace sdm_recovery_profile sdm_retire_observation sdm_timing secure_mailbox
-    secure_mmio secure_reset selected_program shared_tenfoot_trace shared_usb_selection
+    secure_mmio secure_reset selected_program shared_usb_selection
     sof_hps source_retirement spectrum48 start_observation start_trace startup tape
-    tape_service tenfoot_serial tenfoot_trace transport upload usb_board usb_composition
+    tape_service tenfoot_serial transport upload usb_board usb_composition
     usb_master usb_platform usb_probe usb_selection'''.split()))
 # Platform suites that compile the TamaGo module (or the host Go compiler on
 # its packages). That module links FogCast packages, so a FogCast change that
 # reaches TamaGo keeps these.
-FESOS_GO_MODULES = names('''nano_computer_package nano_input_action_trace nano_menu_service_trace
+FESOS_GO_MODULES = names('''nano_computer_package nano_menu_service_trace
     nano_native_trace nano_rom_build nano_source_retirement''')
 
 

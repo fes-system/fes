@@ -17,10 +17,10 @@ func TestNativeDialogRender(t *testing.T) {
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		for _, scene := range []string{"setup", "files", "settings"} {
 			t.Run(fmt.Sprintf("%s-%dx%d", scene, size[0], size[1]), func(t *testing.T) {
-				app := libraryRenderApp(t, size[0], size[1], true)
+				app := renderApp(t, size[0], size[1])
 				snap := app.Snapshot()
-				snap.Grid.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
-				snap.Grid.Layout(size[0], size[1])
+				snap.Screen.Safe = insetsFromPct(size[0], size[1], DefaultSafeAreaPct)
+				snap.Screen.Layout(size[0], size[1])
 				var panel listPanel
 				var ok bool
 				switch scene {
@@ -51,8 +51,8 @@ func TestNativeDialogRender(t *testing.T) {
 					snap.Settings.Hint = "Choose a setting. Changes apply to the next start."
 					panel, ok = settingsPanel(snap)
 				}
-				if !ok || panel.X-4 < snap.Grid.contentLeft() || panel.Y-4 < snap.Grid.contentTop() || panel.X+panel.W+4 > snap.Grid.Width-snap.Grid.Safe.Right || panel.Y+panel.H+4 > snap.Grid.Height-snap.Grid.Safe.Bottom {
-					t.Fatalf("panel escapes the safe area: %+v safe %+v", panel, snap.Grid.Safe)
+				if !ok || panel.X-4 < snap.Screen.contentLeft() || panel.Y-4 < snap.Screen.contentTop() || panel.X+panel.W+4 > snap.Screen.Width-snap.Screen.Safe.Right || panel.Y+panel.H+4 > snap.Screen.Height-snap.Screen.Safe.Bottom {
+					t.Fatalf("panel escapes the safe area: %+v safe %+v", panel, snap.Screen.Safe)
 				}
 				dev, err := gfx.NewSoftware(size[0], size[1])
 				if err != nil {

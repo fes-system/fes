@@ -15,6 +15,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
@@ -150,14 +151,37 @@ func TestInstallerNavigationIsExplicitAndChangesIndependentlyOfAppStatus(t *test
 	}
 }
 
+// serialStep is one UART key a test types once ready reports the App is
+// showing what the key is for.
+type serialStep struct {
+	ready func(tenfoot.Snapshot) bool
+	key   string
+}
+
 func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 	for _, fault := range []string{"", "launch", "return"} {
 		t.Run(fault, func(t *testing.T) {
+			// Rooms keep their state (Home's last tab) beside the
+			// preferences; keep it out of the user's own config.
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
 			f, b, _ := backendFixture(t)
 			if fault == "launch" {
 				f.fault = "identity"
 			}
-			queue := []byte{}
+			// Each step types its key over UART once the App shows what the
+			// key is for, and the room has had half a second to settle.
+			var app *tenfoot.App
+			var queue []serialStep
+			var pending []byte
+			var settle time.Time
+			any := func(tenfoot.Snapshot) bool { return true }
+			inRoom := func(id string) func(tenfoot.Snapshot) bool {
+				return func(s tenfoot.Snapshot) bool { return s.Room.ID == id && s.Session.State == "idle" }
+			}
+			publishes := func(id string) func(tenfoot.Snapshot) bool {
+				return func(s tenfoot.Snapshot) bool { return s.Room.ID == "example.home" && s.Room.Destination.GameID == id }
+			}
 			stage := 0
 			states := 0
 			fetches := map[uint64]bool{}
@@ -203,14 +227,15 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 					return errors.New("serial output pretended to be display")
 				}
 				if view.Native.State == ProgramRebootRequired && (view.LaunchError != "" || view.Retry) {
-					queue = []byte("q")
+					queue = []serialStep{{any, "q"}}
 					stage = 9
 					return nil
 				}
 				switch stage {
 				case 0:
 					if !view.Loading && len(view.Titles) == 2 && view.Native.State == ProgramReady {
-						queue = []byte("\r")
+						// SYSTEMS tab, the first machine's core screen, Start.
+						queue = []serialStep{{inRoom("example.home"), "]"}, {publishes("native-0"), "\r"}, {inRoom("example.core"), "\r"}}
 						stage = 1
 					}
 				case 1:
@@ -218,22 +243,23 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 						if fault == "return" {
 							f.cpu.loseClose = true
 						}
-						queue = []byte("s")
+						queue = []serialStep{{any, "s"}}
 						stage = 2
 					}
 				case 2:
 					if view.Session == "idle" && view.Native.State == ProgramReady {
-						queue = []byte("\x1b[C")
+						// Back to Home's SYSTEMS wall, then the second machine.
+						queue = []serialStep{{inRoom("example.core"), "\x1b"}, {publishes("native-0"), "\x1b[C"}}
 						stage = 3
 					}
 				case 3:
 					if view.Focus == 1 {
-						queue = []byte("\r")
+						queue = []serialStep{{publishes("native-1"), "\r"}, {inRoom("example.core"), "\r"}}
 						stage = 4
 					}
 				case 4:
 					if view.Session == "active" && view.Native.State == ProgramRunning {
-						queue = []byte("q")
+						queue = []serialStep{{any, "q"}}
 						stage = 5
 					}
 				}
@@ -243,8 +269,23 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 				if len(queue) == 0 {
 					return 0, false
 				}
-				v := queue[0]
-				queue = queue[1:]
+				if pending == nil {
+					if !queue[0].ready(app.Snapshot()) {
+						settle = time.Time{}
+						return 0, false
+					}
+					if settle.IsZero() {
+						settle = time.Now().Add(500 * time.Millisecond)
+					}
+					if time.Now().Before(settle) {
+						return 0, false
+					}
+					pending = []byte(queue[0].key)
+				}
+				v := pending[0]
+				if pending = pending[1:]; len(pending) == 0 {
+					queue, pending, settle = queue[1:], nil, time.Time{}
+				}
 				return v, true
 			}, emit)
 			if err != nil {
@@ -255,10 +296,14 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer device.Close()
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480, 100)
+			platform.SetCatalog(b.CatalogGames)
+			app = tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480)
 			if err := app.SetPreferenceStore(&ProgramPreferences{}); err != nil {
 				t.Fatal(err)
 			}
+			app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
+			app.EnableNativeLocalCores()
+			app.SetAllCores(true)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			if err := tenfoot.RunPlatform(ctx, app, device, platform); err != nil {
@@ -274,11 +319,13 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 			if states < 2 {
 				t.Fatal("App state was not emitted")
 			}
-			expectedActions := "select,stop,select,stop,quit"
+			// Each Play is two Confirms: the machine's tile, then Start on
+			// its core screen.
+			expectedActions := "select,select,stop,select,select,stop,quit"
 			if fault == "launch" {
-				expectedActions = "select,quit"
+				expectedActions = "select,select,quit"
 			} else if fault == "return" {
-				expectedActions = "select,stop,quit"
+				expectedActions = "select,select,stop,quit"
 			}
 			if strings.Join(actions, ",") != expectedActions {
 				t.Fatal("lifecycle action origins missing or repeated", actions)

@@ -151,6 +151,11 @@ func captureRawFrameRGB24(b Backend, mapping Mapping, frame capturedFrame, palet
 		rowAddr := uint64(base) + uint64(y)*strideWords*4
 		dst := rgb[y*w*3 : (y+1)*w*3]
 		switch frame.format {
+		case FormatBGR888:
+			copy(dst, unsafe.Slice((*byte)(smp.ResolveCpuHdmiPointer(rowAddr)), len(dst)))
+			for i := 0; i < len(dst); i += 3 {
+				dst[i], dst[i+2] = dst[i+2], dst[i]
+			}
 		case FormatIndex8:
 			packedWords := (w + 3) >> 2
 			words := unsafe.Slice((*uint32)(smp.ResolveCpuHdmiPointer(rowAddr)), packedWords)

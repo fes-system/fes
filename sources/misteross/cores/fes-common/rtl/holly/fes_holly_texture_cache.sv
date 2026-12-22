@@ -4,6 +4,13 @@ module fes_holly_texture_cache (
     input  logic clk, reset, invalidate_all, write_valid,
     input  logic [24:2] write_word,
     input  logic [2:0] write_span,
+    input logic dual_enable, second_ready,
+    output logic second_valid,
+    output logic [28:0] second_address,
+    input logic probe_enable,
+    output logic probe_grant, probe_hit,
+    input logic [3:0][3:0] stream_offsets,
+    output logic [3:0][7:0] stream_chroma,
     input  logic request_valid,
     output logic request_ready,
     input  logic [22:1] request_address,
@@ -17,8 +24,8 @@ module fes_holly_texture_cache (
     output logic [28:0] read_address,
     input  logic [255:0] read_data
 );
-    localparam int INDEX_BITS = 10;
-    localparam int GROUP_BITS = 7;
+    localparam int INDEX_BITS = 9;
+    localparam int GROUP_BITS = 6;
     localparam int MEMBER_BITS = INDEX_BITS - GROUP_BITS;
     localparam int GROUP_SIZE = 1 << MEMBER_BITS;
     localparam int TAG_BITS = 18 - INDEX_BITS;
@@ -28,7 +35,7 @@ module fes_holly_texture_cache (
     // flush clears only its live flag. The first subsequent refill starts
     // a fresh validity mask in RAM.
     logic [(1<<GROUP_BITS)-1:0] group_live;
-    (* ramstyle = "M20K, no_rw_check" *)
+    (* ramstyle = "MLAB, no_rw_check" *)
     logic [GROUP_SIZE-1:0] valid_masks [1<<GROUP_BITS];
     logic [GROUP_SIZE-1:0] lookup_mask, refill_mask;
     (* ramstyle = "M20K, no_rw_check" *)
@@ -111,32 +118,71 @@ module fes_holly_texture_cache (
     assign request_ready = !reset && (state == IDLE || returning_hit);
     assign request = request_valid && request_ready;
     assign lookup_complete = state == REFILL && !invalidated;
-    assign read_valid = !reset && state == MISS;
-    assign read_address = {6'h08, active_address[22:5], 5'b0};
-    // A write or flush can arrive while the VRAM request is outstanding.
-    // Drain that response, then fetch again before returning or installing it.
-    assign fill = read_valid && read_ready && !invalidated && !miss_invalidated;
     always_ff @(posedge clk) begin
-        if (reset || state != MISS || read_ready)
+        if (reset || state != MISS || response_arrived)
             miss_invalidated <= 0;
         else if (invalidated)
             miss_invalidated <= 1;
     end
 
+    // The lookup port is free while the memory transaction is waiting.
+    // Probe through that same port without modifying the refill owner or
+    // its mask. Block on snoops and RAM writes including the delayed clear.
+    logic probing;
+    logic [17:0] probe_tag;
+    logic [GROUP_SIZE-1:0] owner_mask;
+    wire [INDEX_BITS-1:0] probe_index=line_index(probe_tag);
+    wire probe_clean=!reset && !invalidate_all && !write_valid && !(|pending_valid);
+    assign probe_grant=probe_enable && request_valid && state==MISS && !response_arrived && probe_clean;
+    assign probe_hit=probing && probe_clean &&
+        group_live[probe_index[INDEX_BITS-1:MEMBER_BITS]] &&
+        lookup_mask[probe_index[MEMBER_BITS-1:0]] &&
+        cache_line[TAG_BITS+255:256]==probe_tag[17:INDEX_BITS];
+
+    always_ff @(posedge clk) begin
+        probing<=probe_grant;
+        if(probe_grant) probe_tag<=request_address[22:5];
+    end
+
+    // A failed probe is a lookahead hint, never a data owner. The
+    // external adapter may decline it. Demand refills stay ordered and
+    // still take the normal invalidation and tag checks.
+    assign second_valid = dual_enable && !reset && state==MISS && probing &&
+        probe_clean && !probe_hit && probe_tag[17:3]!=active_address[22:8];
+    assign second_address = {6'h08,probe_tag,5'b0};
+    assign read_valid = !reset && state==MISS;
+    assign read_address = {6'h08,active_address[22:5],5'b0};
+    wire [255:0] fill_data = read_data;
+    wire response_arrived = read_valid && read_ready;
+    assign fill = response_arrived && !invalidated && !miss_invalidated;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff(reset)
+        read_valid && !read_ready |=> read_valid && $stable(read_address));
+    int hints, accepted_hints;
+    always @(posedge clk) if(second_valid) begin
+        hints++;
+        if(second_ready) accepted_hints++;
+    end
+    final $display("HINTS offered=%0d taken=%0d",hints,accepted_hints);
+`endif
     // A refill was written on the previous edge, so this read shares
     // the hit port without relying on mixed-port read-during-write.
     wire [INDEX_BITS-1:0] line_read_index = state == REFILL ? index : request_index;
     always_ff @(posedge clk) begin
-        if (request || lookup_complete)
+        if (request || lookup_complete || probe_grant)
             cache_line <= lines[line_read_index];
-        if (request)
+        // A probe borrows the only mask port while a miss waits.
+        // Save the original lookup for refill before any probe can issue.
+        if (state == LOOKUP)
+            owner_mask <= lookup_mask;
+        if (request || probe_grant)
             lookup_mask <= valid_masks[request_index[INDEX_BITS-1:MEMBER_BITS]];
         if (fill)
-            lines[index] <= {active_address[22:INDEX_BITS+5], read_data};
+            lines[index] <= {active_address[22:INDEX_BITS+5], fill_data};
     end
 
     always_comb begin
-        refill_mask = group_live[group_index] && !group_written ? lookup_mask : '0;
+        refill_mask = group_live[group_index] && !group_written ? owner_mask : '0;
         refill_mask[member] = 1'b1;
     end
     always_ff @(posedge clk) begin
@@ -148,16 +194,21 @@ module fes_holly_texture_cache (
     // the same selectors after its usual final invalidation check.
     logic refill_valid;
     assign response_valid = !reset && (returning_hit || refill_valid);
-    assign response_data = cache_line[{1'b0,active_address[4:1],4'b0}+:16];
+    // Streaming and ordinary lookups are exclusive. Both return from
+    // the same line register, including the one-cycle probe path.
+    wire [3:0][3:0] offsets = probe_enable ? stream_offsets :
+                               {active_adjacent,active_address[4:1]};
+    wire [3:0][15:0] picked;
+    for(genvar t=0;t<4;t++) begin: select_tap
+        assign picked[t]=cache_line[{1'b0,offsets[t],4'b0}+:16];
+        assign stream_chroma[t]=cache_line[{1'b0,(stream_offsets[t]^4'd2),4'b0}+:8];
+    end
+    assign {response_adjacent,response_data}=picked;
     always_ff @(posedge clk) begin
         if (request)
             active_adjacent <= request_adjacent;
         refill_valid <= !reset && lookup_complete;
     end
-    for (genvar tap = 1; tap <= 3; ++tap) begin : adjacent
-        assign response_adjacent[tap] = cache_line[{1'b0,active_adjacent[tap],4'b0}+:16];
-    end
-
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;

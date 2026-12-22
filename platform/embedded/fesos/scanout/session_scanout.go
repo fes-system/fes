@@ -38,6 +38,8 @@ type SessionScanoutConfig struct {
 	Yield       func()
 	Timeout     time.Duration
 	MaxPolls    uint32
+	// Output, when set, gives the session its refresh rate.
+	Output *OutputRefresh
 }
 
 // SessionScanoutInfo captures one coherent hardware snapshot from fes_de25_scanout.
@@ -71,6 +73,35 @@ type SessionScanout struct {
 	faulted       bool
 }
 
+// CheckSessionIdentity validates the live scanout BUILD_ID before a
+// direct-mailbox core opens the data bridge or writes its loader.
+func CheckSessionIdentity(io SessionScanoutIO, build [4]uint32) error {
+	if io == nil || build == ([4]uint32{}) {
+		return ErrReaderArgument
+	}
+	checks := []struct {
+		offset uint32
+		want   uint32
+	}{
+		{cg.FesDe25ScanoutIdOffset, cg.FesDe25ScanoutIdentity},
+		{cg.FesDe25ScanoutVersionOffset, cg.FesDe25ScanoutVersion},
+		{cg.FesDe25ScanoutBuildId0Offset, build[0]},
+		{cg.FesDe25ScanoutBuildId1Offset, build[1]},
+		{cg.FesDe25ScanoutBuildId2Offset, build[2]},
+		{cg.FesDe25ScanoutBuildId3Offset, build[3]},
+	}
+	for _, ch := range checks {
+		got, err := io.Read32(ch.offset)
+		if err != nil {
+			return err
+		}
+		if got != ch.want {
+			return fmt.Errorf("%w: register %#x got %#x want %#x", ErrReaderIdentity, ch.offset, got, ch.want)
+		}
+	}
+	return nil
+}
+
 // OpenSessionScanout validates the hardware scanout peripheral identity,
 // build ID, grant alignment, and initial fault-free status.
 func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
@@ -91,25 +122,8 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 		cfg.MaxPolls = sessionScanoutDefaultMaxPolls
 	}
 
-	checks := []struct {
-		offset uint32
-		want   uint32
-	}{
-		{cg.FesDe25ScanoutIdOffset, cg.FesDe25ScanoutIdentity},
-		{cg.FesDe25ScanoutVersionOffset, cg.FesDe25ScanoutVersion},
-		{cg.FesDe25ScanoutBuildId0Offset, cfg.BuildID[0]},
-		{cg.FesDe25ScanoutBuildId1Offset, cfg.BuildID[1]},
-		{cg.FesDe25ScanoutBuildId2Offset, cfg.BuildID[2]},
-		{cg.FesDe25ScanoutBuildId3Offset, cfg.BuildID[3]},
-	}
-	for _, ch := range checks {
-		got, err := cfg.IO.Read32(ch.offset)
-		if err != nil {
+	if err := CheckSessionIdentity(cfg.IO, cfg.BuildID); err != nil {
 			return nil, err
-		}
-		if got != ch.want {
-			return nil, fmt.Errorf("%w: register %#x got %#x want %#x", ErrReaderIdentity, ch.offset, got, ch.want)
-		}
 	}
 
 	status, err := cfg.IO.Read32(cg.FesDe25ScanoutStatusOffset)
@@ -140,6 +154,11 @@ func OpenSessionScanout(cfg SessionScanoutConfig) (*SessionScanout, error) {
 			s.submittedSeq = info.DisplayedSequence
 		}
 		s.started = info.Enabled
+	}
+	if cfg.Output != nil {
+		if err := cfg.Output.adopt(s); err != nil {
+			return nil, err
+		}
 	}
 	return s, nil
 }
