@@ -2,13 +2,13 @@
 """Pack an unprovisioned SD card image as a public download.
 
 Takes a finished card image, refuses it if it carries anything that belongs to
-one card, and writes a new directory holding NAME.img.xz, NAME.img.xz.sha256
-and release.json. It uploads nothing and writes no block device.
+one card, and writes a new directory holding NAME.img.gz, NAME.img.gz.sha256,
+release.json and README.txt. It uploads nothing and writes no block device.
 """
 import argparse
+import gzip
 import hashlib
 import json
-import lzma
 import mmap
 from pathlib import Path
 import re
@@ -28,6 +28,17 @@ PRIVATE_DIRECTORIES = ('fogcast/ssh/',)
 BOOT_ENVIRONMENT = 'linux/u-boot.txt'
 # Matched against the raw image, so a deleted file is found too.
 CREDENTIAL = re.compile(rb'(?:token[ \t]*=[ \t]*"[!-~]{16,}?"|token"[ \t]*:[ \t]*"[!-~]{16,}?")')
+README = '''FES {version} for the {board}
+
+1. Write {name} to an SD card of 8 GB or more with Raspberry Pi Imager
+   ("Use custom") or balenaEtcher. Both read the .gz file directly. This erases
+   the card.
+2. Put the card in the board, connect HDMI and Ethernet, and switch it on.
+3. The first start sets up the card and takes a little longer.
+
+To check the download first, compare its SHA-256 with {name}.sha256.
+Source code: https://github.com/fes-system/fes/tree/{revision}
+'''
 VERSION = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,63}')
 REVISION = re.compile(r'[0-9a-f]{40}')
 
@@ -66,17 +77,24 @@ def mtools(*arguments):
 
 
 def check_fat(image, start):
+    """Refuse one card's own files; return the SHA-256 of every FAT file."""
     fat = f'{image}@@{start * SECTOR}'
     listing = mtools('mdir', '-a', '-/', '-b', '-i', fat, '::/').decode('utf-8', 'surrogateescape')
     paths = [line.strip().removeprefix('::/') for line in listing.splitlines() if line.strip()]
     if not paths:
         raise ValueError('the card FAT is empty')
+    files = {}
     for path in paths:
         name = path.lower()
         if name in PRIVATE_FILES or (name.startswith(PRIVATE_DIRECTORIES) and not name.endswith('/')):
             raise ValueError(f'the image belongs to one card: it contains {path}')
-        if name == BOOT_ENVIRONMENT and re.search(rb'(?m)^\s*ethaddr=', mtools('mtype', '-i', fat, '::/' + path)):
+        if name.endswith('/'):
+            continue
+        content = mtools('mcopy', '-i', fat, '::/' + path, '-')
+        if name == BOOT_ENVIRONMENT and re.search(rb'(?m)^\s*ethaddr=', content):
             raise ValueError(f'the image belongs to one card: {path} sets an Ethernet address')
+        files[path] = hashlib.sha256(content).hexdigest()
+    return files
 
 
 def check_credentials(image):
@@ -92,8 +110,9 @@ def check_image(image, board):
     layout = partitions(image)
     if [kind for kind, _, _ in layout] != BOARD_LAYOUTS[board]:
         raise ValueError(f'partition table is not a new {board} card: a download has no data partition')
-    check_fat(image, layout[0][1])
+    files = check_fat(image, layout[0][1])
     check_credentials(image)
+    return files
 
 
 def digest(path):
@@ -101,7 +120,7 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def pack(image, board, version, revision, output, *, preset=6):
+def pack(image, board, version, revision, output, *, level=6):
     image, output = regular(image), Path(output).absolute()
     if board not in BOARD_LAYOUTS:
         raise ValueError(f'unknown board: {board}')
@@ -109,18 +128,20 @@ def pack(image, board, version, revision, output, *, preset=6):
         raise ValueError('version or source revision is malformed')
     if output.exists() or output.is_symlink():
         raise ValueError(f'output already exists: {output}')
-    check_image(image, board)
+    files = check_image(image, board)
     image_sha256 = digest(image)
-    name = f'fes-{board}-{version}.img.xz'
+    name = f'fes-{board}-{version}.img.gz'
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.card-download-', dir=output.parent) as temporary:
         bundle = Path(temporary) / 'bundle'
         bundle.mkdir()
         packed = bundle / name
-        with image.open('rb') as source, lzma.open(packed, 'wb', preset=preset) as target:
+        # No name or time in the header, so equal images give equal downloads.
+        with (image.open('rb') as source, packed.open('wb') as raw,
+              gzip.GzipFile('', 'wb', level, raw, mtime=0) as target):
             shutil.copyfileobj(source, target, 1 << 20)
         # What a user will flash must be exactly what was checked above.
-        with lzma.open(packed, 'rb') as stream:
+        with gzip.open(packed, 'rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != image_sha256:
                 raise ValueError('the image changed while it was packed')
         packed_sha256 = digest(packed)
@@ -128,8 +149,10 @@ def pack(image, board, version, revision, output, *, preset=6):
         release = {'format': 1, 'kind': 'fes-card-download', 'board': board, 'version': version,
                    'source_revision': revision,
                    'image': {'size': image.stat().st_size, 'sha256': image_sha256},
-                   'download': {'file': name, 'size': packed.stat().st_size, 'sha256': packed_sha256}}
+                   'download': {'file': name, 'size': packed.stat().st_size, 'sha256': packed_sha256},
+                   'boot_volume_sha256': files}
         (bundle / 'release.json').write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
+        (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision))
         bundle.rename(output)
     return release
 

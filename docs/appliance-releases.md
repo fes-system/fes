@@ -232,9 +232,10 @@ python3 scripts/card_download.py --image /path/card/card.img --board de25-nano \
   --version 0.3.0 --revision FES_COMMIT --output /path/download
 ```
 
-The new directory holds `fes-BOARD-VERSION.img.xz`, its `.sha256` file and
-`release.json` with the sizes and digests of both the download and the image.
-Raspberry Pi Imager and balenaEtcher write `.img.xz` files directly.
+The new directory holds `fes-BOARD-VERSION.img.gz`, its `.sha256` file, a short
+`README.txt` for the user, and `release.json` with the sizes and digests of the
+download, the image and every file on the card's boot volume. Raspberry Pi
+Imager and balenaEtcher write `.img.gz` files directly.
 
 It refuses an image that belongs to one card: an agent or launcher
 configuration, a target ID, SSH host keys, a FesOS identity or boot seed, a

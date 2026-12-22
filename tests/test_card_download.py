@@ -1,6 +1,6 @@
+import gzip
 import hashlib
 import json
-import lzma
 from pathlib import Path
 import shutil
 import struct
@@ -15,7 +15,7 @@ FAT_START, FAT_SECTORS = 2048, 16384
 IMAGE_SECTORS = FAT_START + FAT_SECTORS + 2048
 
 
-@unittest.skipUnless(all(shutil.which(n) for n in ('mformat', 'mmd', 'mcopy', 'mdel', 'mdir', 'mtype')), 'mtools required')
+@unittest.skipUnless(all(shutil.which(n) for n in ('mformat', 'mmd', 'mcopy', 'mdel', 'mdir')), 'mtools required')
 class CardDownloadTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -46,7 +46,7 @@ class CardDownloadTest(unittest.TestCase):
         subprocess.run(['mcopy', '-o', '-i', self.fat, source, '::/' + path], check=True)
 
     def pack(self, board='de25-nano', version='0.3.0'):
-        return download.pack(self.image, board, version, REVISION, self.output, preset=0)
+        return download.pack(self.image, board, version, REVISION, self.output, level=1)
 
     def refused(self, message, **arguments):
         with self.assertRaisesRegex(ValueError, message):
@@ -55,15 +55,20 @@ class CardDownloadTest(unittest.TestCase):
 
     def test_packs_the_exact_image_with_its_checksums(self):
         release = self.pack()
-        name = 'fes-de25-nano-0.3.0.img.xz'
-        self.assertEqual({p.name for p in self.output.iterdir()}, {name, name + '.sha256', 'release.json'})
+        name = 'fes-de25-nano-0.3.0.img.gz'
+        self.assertEqual({p.name for p in self.output.iterdir()}, {name, name + '.sha256', 'release.json', 'README.txt'})
         packed = (self.output / name).read_bytes()
-        self.assertEqual(lzma.decompress(packed), self.image.read_bytes())
+        self.assertEqual(gzip.decompress(packed), self.image.read_bytes())
         self.assertEqual(json.loads((self.output / 'release.json').read_text()), release)
         self.assertEqual(release['download']['sha256'], hashlib.sha256(packed).hexdigest())
         self.assertEqual(release['image'], {'size': IMAGE_SECTORS * 512, 'sha256': download.digest(self.image)})
         self.assertEqual((self.output / (name + '.sha256')).read_text(),
                          f"{release['download']['sha256']}  {name}\n")
+        self.assertEqual(release['boot_volume_sha256'],
+                         {'linux/u-boot.txt': hashlib.sha256(b'v=loglevel=4\n').hexdigest()})
+        readme = (self.output / 'README.txt').read_text()
+        self.assertIn(name, readme)
+        self.assertNotIn('{', readme)
         with self.assertRaisesRegex(ValueError, 'already exists'):
             self.pack()
 
