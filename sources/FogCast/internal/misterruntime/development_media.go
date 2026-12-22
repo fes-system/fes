@@ -233,6 +233,8 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	if b.Stream && shell {
 		r.optionGame = coreOptionGame{instance: instance, packageID: b.PackageID, generation: b.Generation, gameID: b.GameID}
 		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+	} else {
+		r.optionGame = coreOptionGame{}
 	}
 	for _, contract := range response.Capabilities.ActiveInterfaces {
 		if contract.ID == "fes.keyboard" && contract.Major == 1 && contract.Minor == 0 {

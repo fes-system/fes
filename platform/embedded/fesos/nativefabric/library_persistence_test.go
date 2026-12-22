@@ -365,7 +365,7 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 	// The host-only launch above gives the editor a real library and disk
 	// identity. Drive Tenfoot from that snapshot, then boot through the same
 	// service again without constructing profiles in the test.
-	ui := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 3 * time.Second}), 1280, 720, 400)
+	ui := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 3 * time.Second}), 1280, 720)
 	defer ui.Stop()
 	if err := ui.SetPreferenceStore(prefs); err != nil {
 		t.Fatal(err)

@@ -34,6 +34,9 @@ func (c *portControl) Protocol2Status(context.Context) (Protocol2Response, error
 }
 
 func (c *portControl) LoadMedia(context.Context, string) (Protocol2Response, error) {
+	if c.refuseFile {
+		return Protocol2Response{Error: &Protocol2Error{Code: "invalid_request"}}, nil
+	}
 	return c.reply(), nil
 }
 
@@ -357,5 +360,59 @@ func TestCoreOptionsRejectUnboundOrUnavailableChoices(t *testing.T) {
 	reject(req)
 	if len(port.events) != 0 {
 		t.Fatalf("a rejected edit changed the port: %v", port.events)
+	}
+}
+
+func TestCoreOptionsClearGameBindingAfterNonStreamReplacement(t *testing.T) {
+	root := t.TempDir()
+	ctx := t.Context()
+	port := &portControl{response: portWithFiles(t)}
+	rt := NewRuntime(port, "", 0, 0, WithCoreOptionsRoot(root))
+	b := protocol.DevelopmentMediaBinding{PackageID: port.response.ActivePackage.PackageID, Generation: *port.response.Generation}
+
+	stream := b
+	stream.Stream, stream.GameID, stream.BaseMediaID = true, "game-a", strings.Repeat("a", 64)
+	if err := rt.LoadDevelopmentMedia(ctx, 4, strings.NewReader("game"), stream); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.CoreOptions(ctx, protocol.CoreOptionsRequest{
+		GameID: "game-a",
+		Set:    &protocol.CoreOptionChange{ID: 70, Value: 1},
+	}, b); err != nil {
+		t.Fatal(err)
+	}
+
+	// A refused non-stream upload must leave game-a bound.
+	port.refuseFile = true
+	if err := rt.LoadDevelopmentMedia(ctx, 4, strings.NewReader("blob"), b); err == nil {
+		t.Fatal("expected refused non-stream upload to fail")
+	}
+	port.refuseFile = false
+	if got, err := rt.CoreOptions(ctx, protocol.CoreOptionsRequest{}, b); err != nil || got.GameID != "game-a" {
+		t.Fatalf("refused non-stream upload changed binding: %+v, %v", got, err)
+	}
+
+	// A confirmed non-stream replacement clears the prior library game binding
+	// without overwriting its saved game-scoped settings.
+	if err := rt.LoadDevelopmentMedia(ctx, 4, strings.NewReader("blob"), b); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rt.CoreOptions(ctx, protocol.CoreOptionsRequest{}, b)
+	if err != nil || got.GameID != "" {
+		t.Fatalf("expected cleared game binding after non-stream replacement, got %+v, err=%v", got, err)
+	}
+	if _, err := rt.CoreOptions(ctx, protocol.CoreOptionsRequest{
+		GameID: "game-a",
+		Set:    &protocol.CoreOptionChange{ID: 70, Value: 0},
+	}, b); err == nil {
+		t.Fatal("accepted game-scoped edit for game-a after non-stream replacement")
+	}
+
+	// Re-streaming game-a confirms its previously saved setting is intact.
+	if err := rt.LoadDevelopmentMedia(ctx, 4, strings.NewReader("game"), stream); err != nil {
+		t.Fatal(err)
+	}
+	if port.region != 1 {
+		t.Fatalf("game-a saved setting was lost or overwritten: region=%d", port.region)
 	}
 }
