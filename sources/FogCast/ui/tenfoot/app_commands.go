@@ -82,6 +82,10 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 		return
 	}
 	if a.console.open {
+		if a.console.desktop.initialized {
+			a.handleDesktopCommandLocked(cmd, now)
+			return
+		}
 		switch cmd {
 		case CmdBack:
 			a.closeConsoleLocked()
