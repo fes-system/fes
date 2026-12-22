@@ -1860,7 +1860,7 @@ Altera and sold by Altera or its authorized distributors.-->
         <ipxact:parameter parameterId="gui_phase_shift2" type="real">
           <ipxact:name>gui_phase_shift2</ipxact:name>
           <ipxact:displayName>Desired Phase Shift</ipxact:displayName>
-          <ipxact:value>0.0</ipxact:value>
+          <ipxact:value>2540.0</ipxact:value>
         </ipxact:parameter>
         <ipxact:parameter parameterId="gui_phase_shift3" type="real">
           <ipxact:name>gui_phase_shift3</ipxact:name>
