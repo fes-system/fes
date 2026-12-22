@@ -47,6 +47,15 @@ def ocr_frame(path):
     if scaled.returncode == 0 and half.is_file():
         ocr = subprocess.run(['tesseract', str(half), 'stdout', '--psm', '6'], capture_output=True, timeout=30)
         texts.append(ocr.stdout.decode(errors='replace'))
+    # Sparse-text OCR at double size recognizes an otherwise isolated DOS
+    # prompt, including the blinking cursor, in the kit's displayed frame.
+    prompt = path.with_name(path.stem + '-prompt.png')
+    scaled = subprocess.run(['ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', str(path),
+                             '-vf', 'scale=iw*2:ih*2:flags=neighbor', str(prompt)],
+                            capture_output=True, timeout=30)
+    if scaled.returncode == 0 and prompt.is_file():
+        ocr = subprocess.run(['tesseract', str(prompt), 'stdout', '--psm', '12'], capture_output=True, timeout=30)
+        texts.append(ocr.stdout.decode(errors='replace'))
     return '\n'.join(texts)
 
 
@@ -77,6 +86,11 @@ def guest_startup_error(text):
     if re.search(r'(?i)no\s+bootable\s+disk', text):
         return 'no bootable disk'
     return ''
+
+
+def dos_prompt_ready(text):
+    """Require an empty prompt, not the prompt prefix of a startup command."""
+    return bool(re.search(r"(?im)^[ \t]*c(?:[:i1l'][ \t]*)?(?:[\\/n}\]][ \t]*)?[>_\-][ \t]*_?[ \t]*$", text))
 
 
 class Pc286Runner(base.Runner):
@@ -239,9 +253,6 @@ class Pc286Runner(base.Runner):
             display_status(name)
             raise RuntimeError(f'{name}: expected guest screen was not observed')
 
-        def prompt(text):
-            return bool(re.search(r"(?im)^\s*c[:i1l']\s*[\\/n}\]]?\s*[>_\-]", text))
-
         try:
             # Admission policy stays intact: an unsigned bundle, if not
             # accepted by the kit's configured policy, fails this test.
@@ -276,15 +287,15 @@ class Pc286Runner(base.Runner):
                 # On relaunch, reject the previous guest frame until its marker
                 # disappears and a new DOS prompt has actually been observed.
                 contains_marker = lambda t: screen_contains_marker(t, self.marker)
-                wait_screen(f'launch-{launch}-dos', lambda t: prompt(t) and (launch == 1 or not contains_marker(t)))
+                wait_screen(f'launch-{launch}-dos', lambda t: dos_prompt_ready(t) and (launch == 1 or not contains_marker(t)))
                 if launch == 1:
                     type_text('echo ' + self.marker + '>fes286.txt\n')
                     time.sleep(5)
-                    wait_screen('write-prompt', lambda t: prompt(t) and contains_marker(t), 60)
+                    wait_screen('write-prompt', lambda t: dos_prompt_ready(t) and contains_marker(t), 60)
                 # Clear the command that contained the marker: observing it
                 # afterward must come from TYPE, not the echoed ECHO command.
                 type_text('cls\n')
-                wait_screen(f'launch-{launch}-clear', lambda t: prompt(t) and not contains_marker(t), 60)
+                wait_screen(f'launch-{launch}-clear', lambda t: dos_prompt_ready(t) and not contains_marker(t), 60)
                 type_text('type fes286.txt\n')
                 observed = wait_screen(f'launch-{launch}-marker', contains_marker, 90)
                 checks[f'launch_{launch}'] = {'screen_marker': self.marker, 'persistent': True, 'ocr': observed[-1200:]}

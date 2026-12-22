@@ -42,12 +42,36 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             with patch.object(MODULE.subprocess, 'run', run):
                 text = MODULE.ocr_frame(frame)
             self.assertTrue(MODULE.screen_contains_marker(text, 'pc286d9b2f838'))
-            self.assertEqual(sum(call[0] == 'ffmpeg' for call in calls), 1)
+            self.assertEqual(sum(call[0] == 'ffmpeg' for call in calls), 2)
 
     def test_guest_startup_error_is_distinct_from_a_command_prompt(self):
         self.assertEqual(MODULE.guest_startup_error('Bad or missing Command Interpreter'), 'a missing command interpreter')
         self.assertEqual(MODULE.guest_startup_error('No bootable disk. Select a bootable ATA image and restart.'), 'no bootable disk')
         self.assertFalse(MODULE.guest_startup_error('C:\\>'))
+
+    def test_idle_prompt_rejects_the_echoed_startup_command(self):
+        for text in (r'C:\>C:\DOS\SMARTDRV.EXE /X', r'C:N>C:NDOSNSMARTDRY. EXE /X',
+                     r'C:\>type fes286.txt'):
+            with self.subTest(text=text):
+                self.assertFalse(MODULE.dos_prompt_ready(text))
+        for text in (r'C:\>', r'C\>', r'Ci\>', r'C:N>', 'C:\\>_'):
+            with self.subTest(text=text):
+                self.assertTrue(MODULE.dos_prompt_ready(text))
+
+    def test_prompt_can_be_read_by_sparse_text_ocr(self):
+        with tempfile.TemporaryDirectory() as td:
+            frame = Path(td) / 'screen.png'
+            frame.write_bytes(b'capture')
+
+            def run(command, **_kwargs):
+                if command[0] == 'ffmpeg':
+                    Path(command[-1]).write_bytes(b'scaled')
+                    return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
+                text = b'C\\>' if command[1].endswith('-prompt.png') and command[-2:] == ['--psm', '12'] else b'Cs)'
+                return SimpleNamespace(returncode=0, stdout=text, stderr=b'')
+
+            with patch.object(MODULE.subprocess, 'run', run):
+                self.assertTrue(MODULE.dos_prompt_ready(MODULE.ocr_frame(frame)))
 
     def test_restore_snapshot_waits_for_a_stable_free_lease(self):
         with tempfile.TemporaryDirectory() as td:
@@ -142,7 +166,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
             runner.stop_lease_renewal = lambda: None
             runner.log = lambda *a: None
             state = {'screen': 'C:\\>', 'line': '', 'file': '', 'switches': 0, 'pending': 0,
-                     'stops': 0, 'rejected_old_generation': False, 'status_requests': 0}
+                     'stops': 0, 'rejected_old_generation': False, 'status_requests': 0,
+                     'startup_seen': False, 'startup_done': False}
             package = 'a' * 64
 
             def respond(value):
@@ -178,6 +203,8 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                     if action == 'shutdown':
                         return respond({'active': False, 'poisoned': False})
                 if path == '/v1/development/input/keyboard':
+                    if state['switches'] == 2 and not state['startup_done']:
+                        raise AssertionError('input sent before DOS startup finished')
                     key = json.loads(body)
                     k = key['key']
                     if k == 'enter':
@@ -202,8 +229,12 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                         if state['pending'] == 2:
                             state['rejected_old_generation'] = runner.marker in state['screen']
                             generation -= 1
+                        elif state['pending'] == 1:
+                            state['screen'] = 'C:\\>C:\\DOS\\SMARTDRV.EXE /X'
+                            state['startup_seen'] = True
                         elif state['pending'] == 0:
                             state['screen'] = 'C:\\>'
+                            state['startup_done'] = True
                     # The accepted source is a displayed frame. A raw-only
                     # capture can race even while scanout is working.
                     meta = {'x-fes-core-id': 'fes.pc286', 'x-fes-package-id': package,
@@ -235,6 +266,7 @@ class Pc286DE25AcceptanceTests(unittest.TestCase):
                 result = runner.exercise_fesos_http('http://mock', 'token', None, None)
             self.assertEqual((state['switches'], state['stops']), (2, 2))
             self.assertTrue(state['rejected_old_generation'])
+            self.assertTrue(state['startup_seen'])
             self.assertGreaterEqual(state['status_requests'], 2)
             self.assertGreater(state.get('marker_ocr', 0), 0)
             if network_only:
