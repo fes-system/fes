@@ -488,7 +488,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer device.Close()
 	renderDevice := gfx.NewFrameCache(device)
-	app := tenfoot.NewApp(client, width, height, 400)
+	app := tenfoot.NewApp(client, width, height)
 	if firmwarePRSession != nil {
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
@@ -558,7 +558,6 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	})
 	uiHomeRoom = startup.Preferences.NativeHomeRoom()
 	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)
-	app.SetHomeRooms(true)
 	app.SetFirstRun(true)
 	app.SetHomeRoom(uiHomeRoom)
 	var platform tenfoot.Platform = serialPlatform

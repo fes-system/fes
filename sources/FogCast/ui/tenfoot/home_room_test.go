@@ -46,10 +46,9 @@ func TestHomeRoomOpensAsRootAndHomeClearsStack(t *testing.T) {
 		testRoomPack(t, "main-menu", homeRoomScript),
 		testRoomPack(t, "nested", homeFromNestedScript),
 	})
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -118,33 +117,6 @@ func TestHomeRoomOpensAsRootAndHomeClearsStack(t *testing.T) {
 	})
 }
 
-func TestHomeRoomLibraryIgnoresHomeRoom(t *testing.T) {
-	h := newRoomHost(t)
-	index := rooms.NewIndex([]rooms.Pack{
-		testRoomPack(t, "main-menu", homeRoomScript),
-	})
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
-	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
-	app.SetRooms(index, "")
-	app.SetHomeRooms(false)
-	app.SetHomeRoom("main-menu")
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitFor(t, app, "library", func(s Snapshot) bool { return len(s.Games) == 2 && !s.Loading })
-	snap := app.Snapshot()
-	if snap.Room.Open {
-		t.Fatal("library start opened a room")
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n := countUIPosts(h.uiPostsSnapshot(), "ui.home_room_fallback"); n != 0 {
-		t.Fatalf("library mode emitted %d fallbacks", n)
-	}
-	app.HandleCommand(CmdHome, time.Now())
-	if snap = app.Snapshot(); snap.Room.Open {
-		t.Fatal("the diagnostic bare library opened a room for Home")
-	}
-}
-
 func TestHomeRoomFallbackOpensBuiltInHomeAndDiagnostic(t *testing.T) {
 	for _, id := range []string{systemRoomID, hardwareRoomID} {
 		t.Run(id, func(t *testing.T) {
@@ -180,18 +152,17 @@ func TestHomeRoomFallbackOpensBuiltInHomeAndDiagnostic(t *testing.T) {
 func assertHomeRoomFallback(t *testing.T, id, reason string, index *rooms.Index) {
 	t.Helper()
 	h := newRoomHost(t)
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(id)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	snap := waitFor(t, app, "built-in Home", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.ID == defaultHomeID
 	})
-	if strings.Contains(snap.Status, id) || strings.Contains(snap.Room.Err, id) || strings.Contains(snap.LoadErr, id) {
-		t.Fatalf("tv text leaked %q status=%q err=%q load=%q", id, snap.Status, snap.Room.Err, snap.LoadErr)
+	if strings.Contains(snap.Status, id) || strings.Contains(snap.Room.Err, id) {
+		t.Fatalf("tv text leaked %q status=%q err=%q", id, snap.Status, snap.Room.Err)
 	}
 	ev := waitForUIPost(t, h, "ui.home_room_fallback")
 	if ev.Detail["room"] != id || ev.Detail["reason"] != reason {
@@ -210,14 +181,12 @@ func TestHomeRoomSurvivesPrefsSave(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
 	if err := saveTenfootPrefs(path, tenfootPrefs{
 		SafeAreaPct: DefaultSafeAreaPct,
-		Layout:      "grid",
 		HomeRoom:    "main-menu",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app := newTestApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(path)
-	app.SetHomeRooms(true)
 	app.SetSafeAreaPct(0.05)
 	app.mu.Lock()
 	app.persistPrefsLocked("safe-area")
@@ -243,7 +212,6 @@ func TestHomeRoomFlagPrefEnvPrecedence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
 	if err := saveTenfootPrefs(path, tenfootPrefs{
 		SafeAreaPct: DefaultSafeAreaPct,
-		Layout:      "grid",
 		HomeRoom:    "from-pref",
 	}); err != nil {
 		t.Fatal(err)
@@ -289,8 +257,8 @@ func TestConfiguredAppAppliesHomeRoom(t *testing.T) {
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
-	if !app.homeRooms || app.homeRoom != "main-menu" {
-		t.Fatalf("homeRooms=%v homeRoom=%q", app.homeRooms, app.homeRoom)
+	if app.homeRoom != "main-menu" {
+		t.Fatalf("homeRoom=%q", app.homeRoom)
 	}
 }
 
@@ -298,10 +266,9 @@ func TestKitHomeDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -318,10 +285,9 @@ func TestKitHomeDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 func TestKitHomeAllCoresBackKeepsHome(t *testing.T) {
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.SetAllCores(true)
 	app.Start(t.Context())
@@ -411,10 +377,9 @@ func TestKitHomeSearchTakesTypedText(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -448,10 +413,9 @@ func TestBackWithNoRoomGoesHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(opts.HomeRoom)
 	app.SetAllCores(true)
 	app.Start(t.Context())

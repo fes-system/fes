@@ -682,8 +682,8 @@ func hardwareRoomButton(snap Snapshot) (rectI, bool) {
 	if !snap.GPUParked || !snap.Session.HardwareRoom || snap.TapePicker.Open || snap.OSK.Open {
 		return rectI{}, false
 	}
-	w := min(360, snap.Grid.contentWidth()-32)
-	return rectI{X: snap.Grid.contentLeft() + 16, Y: snap.Grid.contentTop() + snap.Grid.contentHeight() - 62, W: w, H: 46}, w > 0
+	w := min(360, snap.Screen.contentWidth()-32)
+	return rectI{X: snap.Screen.contentLeft() + 16, Y: snap.Screen.contentTop() + snap.Screen.contentHeight() - 62, W: w, H: 46}, w > 0
 }
 
 func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {

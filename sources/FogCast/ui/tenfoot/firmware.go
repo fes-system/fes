@@ -191,7 +191,6 @@ func (a *App) firmwarePickerSnapshotLocked() FirmwarePickerSnapshot {
 }
 
 func (a *App) closeFirmwarePickerLocked() {
-	a.firmwarePickerFromDetail = false
 	a.firmwarePickerOpen = false
 	a.firmwarePickerBusy = false
 	a.firmwarePickerStatus = ""
@@ -206,7 +205,6 @@ func (a *App) closeFirmwarePickerLocked() {
 
 func (a *App) openFirmwarePickerLocked(game hostclient.Game) {
 	a.nativePadFenceMappingLocked()
-	a.firmwarePickerFromDetail = a.room == nil && a.detailOpen
 	a.closeDetailLocked()
 	a.roomChoiceOpen = false
 	a.roomChoice = nil
@@ -330,14 +328,7 @@ func (a *App) handleFirmwarePickerLocked(cmd Command) {
 
 func (a *App) firmwarePickerBackLocked() {
 	if a.firmwarePickerAtRoots {
-		reopen := a.firmwarePickerFromDetail
-		game := a.firmwarePickerGame
 		a.closeFirmwarePickerLocked()
-		// Cancel returns to the Library Details that asked for the BIOS,
-		// including a title that is not the focused row.
-		if reopen && a.room == nil {
-			a.openLibraryDetailLocked(game)
-		}
 		return
 	}
 	path := a.firmwarePickerPath
@@ -488,11 +479,6 @@ func (a *App) firmwareRefreshIDsLocked(gameID string) []string {
 	if a.room != nil {
 		addDestinationGameIDs(add, a.roomDestinationLocked())
 	}
-	for _, g := range a.games {
-		if g.FirmwareRequired {
-			add(g.ID)
-		}
-	}
 	return ids
 }
 
@@ -586,15 +572,6 @@ func (a *App) applyFirmwareGamesLocked(games []hostclient.Game) {
 			continue
 		}
 		byID[g.ID] = g
-	}
-	if len(a.games) > 0 {
-		next := append([]hostclient.Game(nil), a.games...)
-		for i, g := range next {
-			if updated, ok := byID[g.ID]; ok {
-				next[i] = updated
-			}
-		}
-		a.games = next
 	}
 	if a.room != nil {
 		a.room.RefreshCachedGames(games)

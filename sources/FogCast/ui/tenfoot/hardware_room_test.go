@@ -62,12 +62,11 @@ end
 
 func newLiveHardwareApp(t *testing.T, h *tapeHost) *App {
 	t.Helper()
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
 	app.mu.Lock()
 	app.openRoomLocked(hardwareRoomID)
 	app.mu.Unlock()
@@ -178,7 +177,7 @@ func TestColecoHomeAndF12OpenColecoSelectorWithoutLiveMedia(t *testing.T) {
 	}}
 	for _, key := range []string{"home", "f12"} {
 		t.Run(key, func(t *testing.T) {
-			app := newTestApp(nil, 1280, 720, 20)
+			app := newTestApp(nil, 1280, 720)
 			t.Cleanup(app.Stop)
 			app.SetRooms(rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, hardwareRoomID, `
@@ -236,7 +235,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end"),
@@ -264,7 +263,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 }
 
 func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -282,7 +281,7 @@ func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
 }
 
 func TestColecoF12ReportsUnavailableSelector(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -333,7 +332,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetTheme(theme.Retro())
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "") // Uses the production embedded coleco-arcade/main.lua.
@@ -384,7 +383,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	}
 
 	if dir := strings.TrimSpace(os.Getenv("FES_ROOM_SCREENSHOT_DIR")); dir != "" {
-		dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+		dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -441,7 +440,7 @@ function load()
 end
 function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 `)
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -466,7 +465,7 @@ function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 }
 
 func TestPlayingRoomLabelUsesColecoSessionPredicate(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
 		System: "other",
@@ -484,7 +483,7 @@ func TestPlayingRoomLabelUsesColecoSessionPredicate(t *testing.T) {
 
 func renderRoomLabelSource(t *testing.T, snap Snapshot, slot string) string {
 	t.Helper()
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+	dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -500,7 +499,7 @@ func renderRoomLabelSource(t *testing.T, snap Snapshot, slot string) string {
 
 func renderRoomChoiceLabelSource(t *testing.T, snap Snapshot, slot string) string {
 	t.Helper()
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+	dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,11 +705,10 @@ func TestHardwareRoomEntryReleasesHeldKeysBeforeMenu(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
-	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")
@@ -767,7 +765,7 @@ func TestHardwareRoomQueuedInputDoesNotReachReplacementSession(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{ID: "same-host", State: "active", GameID: "first", Input: &hostclient.SessionInput{Ready: true}, CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1}}
@@ -812,11 +810,10 @@ func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
-	app.games = []hostclient.Game{{ID: "zx81-game", CoreID: "fes.zx81"}}
 	app.session = hostclient.SessionResult{GameID: "zx81-game", State: "active", CoreKeyboardHID: true, Input: &hostclient.SessionInput{State: "attached", Ready: true},
 		CorePackage: &hostclient.SessionCorePackage{ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
 	app.rememberPlayingSetupLocked("fes.zx81")

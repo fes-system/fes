@@ -312,7 +312,6 @@ func (a *App) systemMediaSavedLocked(entry hostclient.CoreEntry) {
 	if a.room != nil {
 		a.room.Resume()
 	}
-	a.reloadLocked()
 }
 
 func (a *App) importSystemMediaLocked(path string) {

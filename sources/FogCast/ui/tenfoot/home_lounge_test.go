@@ -72,11 +72,10 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 		host.pairedLeaseBody = pairedLease[0]
 		client.paired = true
 	}
-	app := newTestApp(client, w, h, 50)
+	app := newTestApp(client, w, h)
 	app.SetAllCores(allCores)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(defaultHomeID)
 	if cores != nil {
 		app.SetKitLocal(cores, &fakePadFeed{})
@@ -175,7 +174,7 @@ func homeTitleEntry(id, title, coreID string) hostclient.Game {
 
 func writeHomeScreenshot(t *testing.T, snap Snapshot, name string) {
 	t.Helper()
-	dev, err := gfx.NewSoftware(snap.Grid.Width, snap.Grid.Height)
+	dev, err := gfx.NewSoftware(snap.Screen.Width, snap.Screen.Height)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +186,7 @@ func writeHomeScreenshot(t *testing.T, snap Snapshot, name string) {
 	if err := os.MkdirAll(output, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(output, fmt.Sprintf("home-%s-%dx%d.png", name, snap.Grid.Width, snap.Grid.Height))
+	path := filepath.Join(output, fmt.Sprintf("home-%s-%dx%d.png", name, snap.Screen.Width, snap.Screen.Height))
 	file, err := os.Create(path)
 	if err != nil {
 		t.Fatal(err)

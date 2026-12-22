@@ -2,7 +2,6 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
 
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -115,12 +116,9 @@ func TestAppDevelopmentPathOSKLoadsAndStops(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -209,9 +207,7 @@ func TestAppDevelopmentPathOSKRejectsEmptyFileBeforeUpload(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -261,9 +257,7 @@ func TestAppDevelopmentLoadRespectsLeaseBlockedAndRetryStop(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -327,7 +321,7 @@ func TestAppPollDevelopmentSessionShowsDiagnosticChrome(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -343,9 +337,7 @@ func TestAppPollDevelopmentSessionShowsDiagnosticChrome(t *testing.T) {
 }
 
 func TestAppFailedDevelopmentLoadDoesNotMaskLaterGameSession(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 800, 600, 4)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 800, 600)
 	app.mu.Lock()
 	app.devLoadPhase = "error"
 	app.devLoadMessage = "diagnostic RBF failed: boom"
@@ -367,7 +359,7 @@ func TestAppFailedDevelopmentLoadDoesNotMaskLaterGameSession(t *testing.T) {
 }
 
 func TestAppSuccessfulDevelopmentLoadClearsOnIdle(t *testing.T) {
-	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 800, 600, 4)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 800, 600)
 	app.mu.Lock()
 	app.devLoadPhase = "ok"
 	app.devLoadMessage = "DIAGNOSTIC RBF loaded · not a game session"

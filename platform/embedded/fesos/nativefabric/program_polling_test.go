@@ -24,10 +24,11 @@ type pausableKeyboard struct {
 
 func TestProgramPollingActualTenfootCycles(t *testing.T) {
 	f, b, _ := backendFixture(t)
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480)
 	if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 		t.Fatal(err)
 	}
+	useLauncherRoom(t, app, nil, b)
 	device, err := gfx.NewSoftware(640, 480)
 	if err != nil {
 		t.Fatal(err)
