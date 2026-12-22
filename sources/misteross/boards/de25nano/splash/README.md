@@ -27,12 +27,17 @@ pixel PLL, the Reset Release IP, and the FPGA-side ADV7513 I2C initializer on
 clock.
 
 Because this fabric runs during early U-Boot before Linux owns `fpga_manager`,
-`build.py` sets `f2s_data_width=0`, `f2sdram_data_width=0`, `H2F_Width=0`, and
-`Rst_hps_warm_en=true` on `hps_subsys/ip/hps_subsys/agilex_hps.ip` and retires
-the unused DDR probe, debug, OCM, translator, and F2SDRAM adapter instances so
-zero fabric-to-HPS bus masters exist and HPS warm reset remains enabled. The
-resulting project is checked for `HPS_INITIALIZATION = "HPS FIRST"` and
-verified to keep original HPS/EMIF/PLL parameters unchanged.
+`build.py` sets `f2s_data_width=0`, `H2F_Width=0`, `f2sdram_SMMU=true`, and
+`Rst_hps_warm_en=true` on `hps_subsys/ip/hps_subsys/agilex_hps.ip` while
+retaining `f2sdram_data_width=256` with `f2sdram_clk`/`f2sdram_rst` connected
+to `clk_100`/`rst_in`, and retires the unused DDR probe, debug, OCM,
+translator, and F2SDRAM adapter instances so zero fabric-to-HPS bus masters
+exist while HPS warm reset remains enabled. Keeping F2SDRAM enabled, SMMU-aware,
+and clocked (with zero initiators) matches QSPI/MENU across HPS cold resets
+and prevents the `#878` F2SDRAM grant poll error (`0x51`/`0x44`) on the next
+Linux MENU load. The resulting project is checked for
+`HPS_INITIALIZATION = "HPS FIRST"` and verified to keep original HPS/EMIF/PLL
+parameters unchanged.
 
 ## Required inputs
 

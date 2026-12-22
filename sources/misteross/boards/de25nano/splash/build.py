@@ -37,8 +37,8 @@ POLICY = "de25-hps-first-pure-fpga-splash-v1"
 
 SPLASH_HPS_PARAMETERS = {
     "f2s_data_width": {"before": "256", "after": "0"},
-    "f2sdram_data_width": {"before": "256", "after": "0"},
     "H2F_Width": {"before": "128", "after": "0"},
+    "f2sdram_SMMU": {"before": "false", "after": "true"},
     "Rst_hps_warm_en": {"before": "false", "after": "true"},
 }
 MASTERS = {"subsys_hps_agilex_hps.lwhps2fpga", "subsys_periph_pb_cpu_0.m0"}
@@ -172,7 +172,7 @@ def configure_splash_qsys(project: Path, hps, dma) -> None:
     child = hps.tcl_word(project / "hps_subsys/hps_subsys.qsys")
     prefix = "load_system " + child + "\nload_component agilex_hps\n"
     for name, values in SPLASH_HPS_PARAMETERS.items():
-        if name == "Rst_hps_warm_en":
+        if name in ("Rst_hps_warm_en", "f2sdram_SMMU"):
             before = f"[get_component_parameter_value {name}]"
             after = f"![get_component_parameter_value {name}]"
         else:
@@ -185,6 +185,9 @@ def configure_splash_qsys(project: Path, hps, dma) -> None:
             f'if {{{after}}} {{error "Splash HPS selection differs: {name}"}}\n'
         )
     prefix += "save_component\n"
+    # Keep f2sdram enabled (256-bit, f2sdram_SMMU=true) with clk_100/rst_in
+    # exported so the fabric matches MENU/QSPI across HPS cold resets (#878),
+    # while removing f2sdram_adapter so zero fabric masters connect to f2sdram.
     exports = {
         "fpga2hps": "agilex_hps.fpga2hps",
         "fpga2hps_clk": "agilex_hps.fpga2hps_clock",
@@ -192,8 +195,6 @@ def configure_splash_qsys(project: Path, hps, dma) -> None:
         "hps2fpga": "agilex_hps.hps2fpga",
         "hps2fpga_clk": "agilex_hps.hps2fpga_axi_clock",
         "hps2fpga_rst": "agilex_hps.hps2fpga_axi_reset",
-        "f2sdram_clk": "agilex_hps.f2sdram_axi_clock",
-        "f2sdram_rst": "agilex_hps.f2sdram_axi_reset",
         "f2sdram_adapter_axi4_sub": "f2sdram_adapter.axi4_sub",
         "f2sdram_adapter_clk": "f2sdram_adapter.clock",
         "f2sdram_adapter_rst": "f2sdram_adapter.reset",
@@ -211,16 +212,16 @@ def configure_splash_qsys(project: Path, hps, dma) -> None:
     top_save = "save_system " + hps.tcl_word(project / "qsys_top.qsys") + "\n"
     script = dma.isolate_script(script, top_save)
     removal = r'''# Pure-FPGA splash removes debug/JTAG masters, F2H translator, and OCM.
+# Keep subsys_hps.f2sdram_clk and subsys_hps.f2sdram_rst connected (#878).
 foreach instance {subsys_debug ace5lite_cache_coherency_translator_0} {
     if {[lsearch -exact [get_instances] $instance] < 0} {error "Splash removal target differs: $instance"}
     remove_instance $instance
 }
 foreach connection [get_connections] {
-    if {[regexp {subsys_hps\.(fpga2hps|hps2fpga|f2sdram)} $connection] || [string match "*/ocm.*" $connection]} {
+    if {[regexp {subsys_hps\.(fpga2hps|hps2fpga|f2sdram_adapter)} $connection] || [string match "*/ocm.*" $connection]} {
         if {[lsearch -exact {
             clk_100.out_clk/subsys_hps.fpga2hps_clk rst_in.out_reset/subsys_hps.fpga2hps_rst
             clk_100.out_clk/subsys_hps.hps2fpga_clk rst_in.out_reset/subsys_hps.hps2fpga_rst
-            clk_100.out_clk/subsys_hps.f2sdram_clk rst_in.out_reset/subsys_hps.f2sdram_rst
             clk_100.out_clk/subsys_hps.f2sdram_adapter_clk rst_in.out_reset/subsys_hps.f2sdram_adapter_rst
             subsys_hps.hps2fpga/ocm.axi_s1 clk_100.out_clk/ocm.clk1 rst_in.out_reset/ocm.reset1
         } $connection] < 0} {error "Unexpected splash bridge/memory connection: $connection"}
@@ -408,7 +409,10 @@ def verify_splash_fabric(project: Path, hps) -> dict:
         raise ValueError("splash fabric initiator/ingress inventory differs")
 
     actual = hps.module_parameters(project / HPS_IP)
-    if any(actual.get(name) != values["after"] for name, values in SPLASH_HPS_PARAMETERS.items()):
+    if (
+        actual.get("f2sdram_data_width") != "256"
+        or any(actual.get(name) != values["after"] for name, values in SPLASH_HPS_PARAMETERS.items())
+    ):
         raise ValueError("splash generated HPS parameters differ")
 
     native = [m for m in modules if m.get("path") == "subsys_hps.agilex_hps"]
@@ -416,33 +420,51 @@ def verify_splash_fabric(project: Path, hps) -> dict:
         raise ValueError("splash native HPS instance differs")
     definition = ET.fromstring(native[0].findtext("parameter[@name='componentDefinition']/value"))
     interfaces = [n.findtext("name", "") for n in definition.findall("boundary/interfaces/interface")]
+    required_interfaces = {"f2sdram", "f2sdram_axi_clock", "f2sdram_axi_reset", "h2f_warm_reset_handshake"}
     if (
         any(
-            name.startswith(("f2sdram", "fpga2hps", "hps2fpga"))
+            name.startswith(("fpga2hps", "hps2fpga"))
             and not name.startswith("fpga2hps_interrupt")
             for name in interfaces
         )
-        or "h2f_warm_reset_handshake" not in interfaces
+        or not required_interfaces.issubset(interfaces)
     ):
-        raise ValueError("splash disabled native ports/warm-reset conduit differ")
+        raise ValueError("splash disabled native ports/warm-reset/f2sdram interfaces differ")
+
+    all_connections = {(c.get("kind"), c.get("start"), c.get("end")) for c in tree.findall("connection")}
+    required_connections = {
+        ("clock", "clk_100.out_clk", "subsys_hps.f2sdram_clk"),
+        ("reset", "rst_in.out_reset", "subsys_hps.f2sdram_rst"),
+    }
+    if not required_connections.issubset(all_connections):
+        raise ValueError("splash missing idle f2sdram clock/reset connections")
 
     top = project / "qsys_top/synth/qsys_top.v"
     source = re.sub(r"/\*.*?\*/|//[^\n]*", "", top.read_text(), flags=re.S)
     instances = re.findall(r"(?ms)^\t\w+ subsys_hps \(\n(.*?)^\t\);", source)
     if len(instances) != 1:
         raise ValueError("splash generated HPS parent differs")
-    if any(
-        name.startswith(("f2sdram", "fpga2hps", "hps2fpga"))
-        for name in re.findall(r"\.(\w+)\s*\(", instances[0])
+    parent_ports = re.findall(r"\.(\w+)\s*\(", instances[0])
+    if (
+        any(
+            name.startswith(("fpga2hps", "hps2fpga", "f2sdram_adapter"))
+            or (name.startswith("f2sdram") and not name.startswith(("f2sdram_clk", "f2sdram_rst")))
+            for name in parent_ports
+        )
+        or not any(name.startswith("f2sdram_clk") for name in parent_ports)
+        or not any(name.startswith("f2sdram_rst") for name in parent_ports)
     ):
-        raise ValueError("splash generated parent retains disabled bridge ports")
+        raise ValueError("splash generated parent bridge ports differ")
 
     return {
         "policy": POLICY,
         "initiator_endpoints": sorted(masters),
         "fabric_to_hps": [],
         "removed_instances": list(REMOVED_INSTANCES),
-        "disabled_bridges": ["f2s", "f2sdram", "h2f"],
+        "disabled_bridges": ["f2s", "h2f"],
+        "idle_bridges": ["f2sdram"],
+        "f2sdram_data_width": 256,
+        "f2sdram_smmu": True,
         "warm_reset_handshake": "enabled, acknowledgement inactive",
         "sopcinfo_sha256": hps.digest(sopc),
         "generated_parent_sha256": hps.digest(top),

@@ -70,13 +70,14 @@ class SplashBuildTests(unittest.TestCase):
                 hashlib.sha256(post_ghrd).hexdigest().encode(),
             )
         )
-        # Update HPS IP in vendor fixture to include the 4 parameters checked by configure_splash_qsys.
+        # Update HPS IP in vendor fixture to include the parameters checked by configure_splash_qsys.
         self.files[self.hps_tests.HPS] = self.hps_tests.component_xml((
             ("device", "A5EB013BB23BE4SCS"),
             ("H2F_Width", "128"),
             ("LWH2F_Width", "32"),
             ("f2s_data_width", "256"),
             ("f2sdram_data_width", "256"),
+            ("f2sdram_SMMU", "false"),
             ("Rst_hps_warm_en", "false"),
         ))
 
@@ -128,9 +129,12 @@ class SplashBuildTests(unittest.TestCase):
 
         tcl = (project / "integrate-mailbox.tcl").read_text()
         self.assertIn("set_component_parameter_value f2s_data_width 0", tcl)
-        self.assertIn("set_component_parameter_value f2sdram_data_width 0", tcl)
+        self.assertNotIn("set_component_parameter_value f2sdram_data_width 0", tcl)
+        self.assertIn("set_component_parameter_value f2sdram_SMMU true", tcl)
         self.assertIn("set_component_parameter_value H2F_Width 0", tcl)
         self.assertIn("set_component_parameter_value Rst_hps_warm_en true", tcl)
+        self.assertNotIn("remove_interface f2sdram_clk", tcl)
+        self.assertNotIn("remove_interface f2sdram_rst", tcl)
         self.assertIn("remove_instance f2sdram_adapter", tcl)
         self.assertIn("remove_instance ext_hps_f2sdram_master", tcl)
         self.assertIn("remove_instance ocm", tcl)
@@ -165,7 +169,8 @@ class SplashBuildTests(unittest.TestCase):
                 ("H2F_Width", "0"),
                 ("LWH2F_Width", "32"),
                 ("f2s_data_width", "0"),
-                ("f2sdram_data_width", "0"),
+                ("f2sdram_data_width", "256"),
+                ("f2sdram_SMMU", "true"),
                 ("Rst_hps_warm_en", "true"),
             ))
         )
@@ -173,6 +178,9 @@ class SplashBuildTests(unittest.TestCase):
         comp_def = (
             '<component><boundary><interfaces>'
             '<interface><name>lwhps2fpga</name></interface>'
+            '<interface><name>f2sdram</name></interface>'
+            '<interface><name>f2sdram_axi_clock</name></interface>'
+            '<interface><name>f2sdram_axi_reset</name></interface>'
             '<interface><name>h2f_warm_reset_handshake</name></interface>'
             '<interface><name>fpga2hps_interrupt</name></interface>'
             '</interfaces></boundary></component>'
@@ -186,6 +194,8 @@ class SplashBuildTests(unittest.TestCase):
             + "</value></parameter></module>"
             '<connection kind="avalon" start="subsys_hps_agilex_hps.lwhps2fpga" end="subsys_periph_pb_cpu_0.s0"/>'
             '<connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_periph_fes_mailbox.avs"/>'
+            '<connection kind="clock" start="clk_100.out_clk" end="subsys_hps.f2sdram_clk"/>'
+            '<connection kind="reset" start="rst_in.out_reset" end="subsys_hps.f2sdram_rst"/>'
             "</EnsembleReport>"
         )
         sopc_path = project / "qsys_top/qsys_top.sopcinfo"
@@ -194,6 +204,8 @@ class SplashBuildTests(unittest.TestCase):
             "module qsys_top;\n"
             "\tqsys_top_subsys_hps subsys_hps (\n"
             "\t\t.lwhps2fpga_awvalid (1'b0),\n"
+            "\t\t.f2sdram_clk_clk (clk_100_out_clk),\n"
+            "\t\t.f2sdram_rst_reset (rst_in_out_reset),\n"
             "\t\t.h2f_warm_reset_handshake_reset_ack (1'b1)\n"
             "\t);\n"
             "endmodule\n"
@@ -203,9 +215,12 @@ class SplashBuildTests(unittest.TestCase):
 
         receipt = B.verify_splash_fabric(project, hps)
         self.assertEqual(receipt["fabric_to_hps"], [])
-        self.assertEqual(receipt["disabled_bridges"], ["f2s", "f2sdram", "h2f"])
+        self.assertEqual(receipt["disabled_bridges"], ["f2s", "h2f"])
+        self.assertEqual(receipt["idle_bridges"], ["f2sdram"])
+        self.assertEqual(receipt["f2sdram_data_width"], 256)
+        self.assertTrue(receipt["f2sdram_smmu"])
 
-        # Negative controls: stray JTAG master, stray fabric-to-HPS route, wrong HPS param, stray parent port.
+        # Negative controls: stray JTAG master, stray fabric-to-HPS route, missing f2sdram clk/rst, wrong HPS param, stray parent port.
         sopc_path.write_text(sopc.replace("</EnsembleReport>", '<module path="subsys_debug" kind="altera_jtag_avalon_master"/></EnsembleReport>'))
         with self.assertRaisesRegex(ValueError, "removed memory/debug instance"):
             B.verify_splash_fabric(project, hps)
@@ -213,23 +228,25 @@ class SplashBuildTests(unittest.TestCase):
         sopc_path.write_text(sopc.replace("</EnsembleReport>", '<connection kind="avalon" start="subsys_periph_pb_cpu_0.m0" end="subsys_hps_agilex_hps.f2sdram"/></EnsembleReport>'))
         with self.assertRaisesRegex(ValueError, "initiator/ingress inventory differs"):
             B.verify_splash_fabric(project, hps)
+
+        sopc_path.write_text(sopc.replace('<connection kind="clock" start="clk_100.out_clk" end="subsys_hps.f2sdram_clk"/>', ""))
+        with self.assertRaisesRegex(ValueError, "missing idle f2sdram clock/reset"):
+            B.verify_splash_fabric(project, hps)
         sopc_path.write_text(sopc)
 
         parent_path.write_text(parent_v.replace(".lwhps2fpga_awvalid", ".f2sdram_arvalid"))
-        with self.assertRaisesRegex(ValueError, "disabled bridge ports"):
+        with self.assertRaisesRegex(ValueError, "parent bridge ports differ"):
             B.verify_splash_fabric(project, hps)
         parent_path.write_text(parent_v)
 
-        (project / B.HPS_IP).write_bytes(
-            self.hps_tests.component_xml((
-                ("H2F_Width", "0"),
-                ("f2s_data_width", "256"),
-                ("f2sdram_data_width", "0"),
-                ("Rst_hps_warm_en", "true"),
-            ))
-        )
-        with self.assertRaisesRegex(ValueError, "generated HPS parameters differ"):
-            B.verify_splash_fabric(project, hps)
+        for bad_params in (
+            (("H2F_Width", "0"), ("f2s_data_width", "0"), ("f2sdram_data_width", "0"), ("f2sdram_SMMU", "true"), ("Rst_hps_warm_en", "true")),
+            (("H2F_Width", "0"), ("f2s_data_width", "0"), ("f2sdram_data_width", "256"), ("f2sdram_SMMU", "false"), ("Rst_hps_warm_en", "true")),
+            (("H2F_Width", "0"), ("f2s_data_width", "256"), ("f2sdram_data_width", "256"), ("f2sdram_SMMU", "true"), ("Rst_hps_warm_en", "true")),
+        ):
+            (project / B.HPS_IP).write_bytes(self.hps_tests.component_xml(bad_params))
+            with self.assertRaisesRegex(ValueError, "generated HPS parameters differ"):
+                B.verify_splash_fabric(project, hps)
 
 
 if __name__ == "__main__":
