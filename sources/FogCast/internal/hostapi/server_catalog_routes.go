@@ -74,6 +74,42 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, http.StatusOK, result)
 	})
+	mux.HandleFunc("GET /api/v1/targets", func(w http.ResponseWriter, r *http.Request) {
+		type targetSummary struct {
+			Name     string `json:"name"`
+			TargetID string `json:"target_id"`
+			Enabled  bool   `json:"enabled"`
+			Selected bool   `json:"selected"`
+		}
+		selected := ""
+		if sel, ok := service.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
+			selected = sel.SelectedTargetConfig().Name
+		}
+		items := []targetSummary{}
+		if lister, ok := service.(interface{ ConfiguredTargets() []fogcast.TargetConfig }); ok {
+			for _, t := range lister.ConfiguredTargets() {
+				if t.Name == "" {
+					continue
+				}
+				items = append(items, targetSummary{
+					Name:     t.Name,
+					TargetID: t.TargetID,
+					Enabled:  t.Enabled,
+					Selected: t.Name == selected,
+				})
+			}
+		} else if sel, ok := service.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
+			if t := sel.SelectedTargetConfig(); t.Name != "" {
+				items = append(items, targetSummary{
+					Name:     t.Name,
+					TargetID: t.TargetID,
+					Enabled:  t.Enabled,
+					Selected: true,
+				})
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"selected": selected, "targets": items})
+	})
 	mux.HandleFunc("GET /api/v1/mesh/nodes", func(w http.ResponseWriter, r *http.Request) {
 		nodes := []fogcast.MeshNode{}
 		if provider, ok := service.(interface{ MeshNodes() []fogcast.MeshNode }); ok {

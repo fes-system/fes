@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -129,6 +130,7 @@ public:
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
+			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
 			if (command == 0x22 || command == 0x24) times.push_back(word);
 			if (command == 0x02 && count == 1) joystick = word;
@@ -192,6 +194,7 @@ public:
 	int busy = 0, stale = 0, count = -1;
 	std::uint16_t command = 0, status_word = 0xffff, joystick = 0xffff, joystick_high = 0xffff;
 	std::vector<std::uint16_t> status_words;
+	std::array<std::uint16_t, 8> status{};
 	bool dropped = false, video_ready = true;
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
@@ -1293,8 +1296,77 @@ void TestTheSaveImageGrowsToWhatTheCoreWrites()
 	assert(save.WriteSd(0, 2048, 512, block).code == mister::ErrorCode::save_failed);
 }
 
+void TestTheCoresMenuSettingsAreReadAndSet()
+{
+	const char* config = "NES;SS3E000000:200000;FS,NESFDSNSF;-;O[72:70],System Type,Auto,NTSC,PAL,Dendy,Vs.;"
+		"oI,Autosave,On,Off;P1,Audio & Video;P1-;P1oFH,Palette,Kitrinx,Smooth,Wavebeam;H1P1OP,Extra Sprites,Off,On;"
+		"h1P1OP,More Sprites,No,Yes;D2OUV,Audio Enable,Both,Internal,Cart Expansion,None,Extra;O0,Reset,Off,On;"
+		"O[200],Bad,Off,On;OA,One,Only;P2oJK,SNAC,Off,Controllers;R0,Reset;V,v1";
+	const auto options = MisterOptions(config, 0);
+	assert(options.size() == 4);
+	assert(options[0].low == 70 && options[0].width == 3 && options[0].label == "System Type" &&
+		options[0].page.empty() && options[0].values.size() == 5 && options[0].values[4] == "Vs.");
+	// o names the upper 32 bits, on the page its P entry titled.
+	assert(options[1].low == 47 && options[1].width == 3 && options[1].page == "Audio & Video");
+	// Of two entries on one bit, the one the core shows.
+	assert(options[2].low == 25 && options[2].label == "Extra Sprites");
+	assert(MisterOptions(config, 2)[2].label != "Extra Sprites");
+	// No more values than the bits can hold, and greyed when the core says so.
+	assert(options[3].low == 30 && options[3].values.size() == 4 && !options[3].disabled);
+	assert(MisterOptions(config, 4)[3].disabled);
+	// The Neo Geo's loader sets its system; another core's is the user's choice.
+	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0).size() == 1);
+	// Nothing follows a core's picture shape yet.
+	assert(MisterOptions("SNES;;P1o01,Aspect Ratio,Original,Full Screen;", 0).empty());
+
+	FakeShell fake;
+	fake.config = config;
+	SteppingClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	std::vector<CoreOption> states;
+	assert(!driver.Options(&states, ~0ull).ok() && !driver.SetOption(70, 1, ~0ull).ok());
+	assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+	assert(driver.Options(&states, ~0ull).ok() && states.size() == 4 && states[0].value == 0);
+	assert(states[1].id == 47 && states[1].page == "Audio & Video" && states[1].label == "Palette" && states[1].values.size() == 3);
+	assert(driver.SetOption(70, 4, ~0ull).ok() && driver.SetOption(47, 2, ~0ull).ok());
+	assert(fake.status[4] == (4u << 6) && fake.status[3] == 1 && fake.status[0] == 0);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 4 && states[1].value == 2);
+	assert(driver.SetOption(70, 1, ~0ull).ok() && fake.status[4] == (1u << 6) && fake.status[3] == 1);
+	// A value or setting the menu does not offer changes nothing.
+	assert(!driver.SetOption(70, 5, ~0ull).ok() && !driver.SetOption(71, 1, ~0ull).ok() && !driver.SetOption(0, 1, ~0ull).ok());
+	assert(fake.status[4] == (1u << 6));
+	// Nor does one the core greys out, until it is offered again.
+	const auto greyed = fake.status[1];
+	fake.osd_mask = 4;
+	assert(driver.Options(&states, ~0ull).ok() && states[3].disabled && !driver.SetOption(30, 1, ~0ull).ok());
+	assert(fake.status[1] == greyed);
+	fake.osd_mask = 0;
+	assert(driver.SetOption(30, 1, ~0ull).ok() && fake.status[1] == (greyed | 1u << 14));
+	// A game keeps its region: that setting retunes the memory clock under it.
+	assert(driver.Options(&states, ~0ull).ok() && !states[0].next_launch);
+	assert(driver.LoadMedia({1, 2, 3}, ~0ull).ok());
+	const auto running = fake.status[4];
+	assert(driver.SetOption(70, 2, ~0ull).ok() && fake.status[4] == running);
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 2 && states[0].next_launch && !states[1].next_launch);
+	// Another choice still reaches the core, without the one that waits.
+	assert(driver.SetOption(47, 1, ~0ull).ok() && fake.status[2] == (1u << 15) && fake.status[4] == running);
+	// The next session starts from the core's defaults.
+	driver.BeginSession();
+	assert(driver.Identify(context, ~0ull).error.ok());
+	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && !states[0].next_launch && fake.status[4] == 0);
+	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
+		assert(MisterOptions(retunes, 0).at(0).retunes);
+	// The PSX retunes only its video clock.
+	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
+}
+
 int main()
 {
+	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
 	TestOnlyAFileWithBatteryRamKeepsASave();

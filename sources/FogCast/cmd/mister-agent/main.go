@@ -352,6 +352,7 @@ func newNativeRuntime(control misterruntime.Control, rebootPath string) *misterr
 	return misterruntime.NewRuntime(control, bootIDFile, 25*time.Millisecond, 250*time.Millisecond,
 		misterruntime.WithDevelopmentRBFPath(developmentRBFPath),
 		misterruntime.WithCorePackageRoot(developmentCoreRoot),
+		misterruntime.WithCoreOptionsRoot(misterruntime.CoreOptionsRoot),
 		misterruntime.WithDiscStaging(func(ctx context.Context) (string, error) {
 			dir := filepath.Join(appliancedata.DefaultMountPoint, "disc-staging")
 			return dir, appliancedata.CheckPersistentContext(ctx, dir)

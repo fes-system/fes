@@ -14,6 +14,7 @@ const uiHTML = `<!doctype html>
 <h1>FogCast Host API</h1>
 <p>The FogCast host API is running. Use Tenfoot for the interactive UI.</p>
 <ul>
+<li><a href="/monitor">/monitor</a></li>
 <li><a href="/api/v1/health">/api/v1/health</a></li>
 <li><a href="/api/v1/status">/api/v1/status</a></li>
 </ul>
