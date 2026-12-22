@@ -360,6 +360,99 @@ void mixed(unsigned seed, bool pops) {
     }
     b.snapshot();
 }
+void overlap_directed() {
+    // II=1 back-to-back independent FMUL/FADD with FXCH renaming.
+    {
+        Bus b("ovl-ii1-indep");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32 (narrow-24: 1.5)
+        b.issue(fxch(1));
+        b.issue({0x005, 1, 0x40200000u}); // FADD m32 (2.5)
+        b.issue(fxch(2));
+        b.issue({0x00d, 1, 0x3f000000u}); // FMUL m32 (0.5)
+        b.issue(fxch(3));
+        b.issue({0x025, 1, 0x3f800000u}); // FSUB m32 (1.0)
+        b.issue(fxch(4));
+        b.issue({0x02d, 1, 0x40800000u}); // FSUBR m32 (4.0)
+        b.snapshot();
+    }
+    // RAW chain hitting p4 -> wb_reg -> p1 forwarding and stalled p1..p3 hazards.
+    {
+        Bus b("ovl-raw-chain");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // ST0 *= 1.5
+        b.issue({0x005, 1, 0x3f800000u}); // ST0 += 1.0 (depends on prior FMUL)
+        b.issue({0x00d, 1, 0x40000000u}); // ST0 *= 2.0
+        b.issue({0x0c0});                 // FADD ST0, ST0 (both operands depend)
+        b.issue({0x00d, 1, 0x3e800000u}); // ST0 *= 0.25
+        b.snapshot();
+    }
+    // Narrow-24 vs wide-64 FMUL (via repeated FDIV to create non-zero low 40 bits).
+    {
+        Bus b("ovl-wide64-fmul");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x3f800000u)); // 1.0
+        b.issue(div_st1);          // ST0 = 1/3 (non-zero low 40 bits)
+        b.drain();
+        b.issue({0x0c8});          // FMUL ST0, ST0 (wide-64)
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32 (mixed wide-64 * narrow-24 -> wide-64)
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40a00000u}); // FMUL m32 (narrow-24 * narrow-24)
+        b.issue({0x0c9});          // FMUL ST0, ST1 (wide-64 back-to-back)
+        b.snapshot();
+    }
+    // Masked underflow (tininess-after-rounding rnd_stall) and masked overflow.
+    {
+        Bus b("ovl-underflow-overflow");
+        // Build tiny normal near 2^-16382: 2^-120 * 2^-120... use repeated squaring of 2^-126.
+        b.issue(fld(0x00800000u)); // min normal f32 (2^-126)
+        b.drain();
+        for (int k = 0; k < 7; ++k) b.issue({0x0c8}); // 2^-126 -> 2^-252 -> ... -> 2^-16128
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16254
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16380
+        b.issue({0x00d, 1, 0x3d800000u}); // * 2^-4 = 2^-16384 (tiny denormal!)
+        b.issue({0x005, 1, 0x3f800000u}); // consume right after underflow
+        // Overflow: square max normal f32 repeatedly.
+        b.issue(fld(0x7f7fffffu));
+        b.issue({0x0c8}); // ~2^256
+        for (int k = 0; k < 6; ++k) b.issue({0x0c8}); // hits masked overflow (+Inf, OE, PE, C1)
+        b.snapshot();
+    }
+    // DC/DE FSUB/FSUBR polarity check (ST(i),ST(0) vs ST(0),ST(i)).
+    {
+        Bus b("ovl-dc-de-sub");
+        b.setup();
+        b.issue({0x4e1}); // DC E1: FSUBR ST(1), ST(0) = ST(0) - ST(1)
+        b.issue({0x4e9}); // DC E9: FSUB  ST(1), ST(0) = ST(1) - ST(0)
+        b.issue({0x6e2}); // DE E2: FSUBRP ST(2), ST(0) = ST(0) - ST(2), pop
+        b.issue({0x6ea}); // DE EA: FSUBP  ST(2), ST(0) = ST(2) - ST(0), pop
+        b.issue({0x6e0}); // DE E0: FSUBRP ST(0), ST(0), pop
+        b.issue({0x6e8}); // DE E8: FSUBP  ST(0), ST(0), pop
+        b.snapshot();
+    }
+    // FCHS/FABS/FLD ST(i)/FST(P) ST(i) overlap + empty-stack fallback.
+    {
+        Bus b("ovl-unary-ops");
+        b.setup();
+        b.issue({0x1e0}); // FCHS
+        b.issue({0x1e1}); // FABS
+        b.issue({0x1c2}); // FLD ST(2)
+        b.issue({0x5d1}); // FST ST(1)
+        b.issue({0x5d9}); // FSTP ST(1)
+        b.issue({0x5d8}); // FSTP ST(0)
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL ST0, 2.0
+        b.issue({0x1e0}); // FCHS consuming in-flight FMUL
+        b.snapshot();
+        // Empty-stack fallbacks through q_start decode.
+        Bus e("ovl-unary-empty");
+        e.issue({0x1e0}); // FCHS empty
+        e.issue({0x1e1}); // FABS empty
+        e.issue({0x1c1}); // FLD ST(1) empty
+        e.issue({0x5d1}); // FST ST(1) empty
+        e.issue({0x5d8}); // FSTP ST(0) empty
+        e.snapshot();
+    }
+}
 }
 
 int main(int argc, char **argv) {
@@ -370,6 +463,7 @@ int main(int argc, char **argv) {
         popping_arithmetic();
         squashes();
         exceptions();
+        overlap_directed();
         for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());
