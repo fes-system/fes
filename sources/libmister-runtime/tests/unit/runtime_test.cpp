@@ -2074,6 +2074,15 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.hardware.menu_present_calls == 1);
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
 	assert(f.hardware.keyboard_hid_calls == 3);
+	// Launcher focus releases the held keys. The releases the core had no
+	// room for go on by themselves.
+	const int steps = f.hardware.keyboard_service_calls;
+	f.hardware.on_session_display = [&] { f.hardware.keyboard_steps_pending = 3; };
+	assert(f.runtime.SetSessionDisplay(id, generation, true, true).ok());
+	f.hardware.on_session_display = {};
+	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
 }
 
 void TestSessionDisplayBindingsFocusAndFrameRevocation()

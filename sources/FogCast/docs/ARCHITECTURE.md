@@ -2433,7 +2433,7 @@ an attached play session is live (`ForwardsPlayHID`), USB keyboard events go to
 `POST /api/v1/session/input/event` instead of the sofa focus graph and do not
 steal browse or ZX81/session affinity; pointer browse stays off that session.
 Escape stays in play after returning from a room, while Backspace remains session-stop chrome. Letter `s` stays a core key.
-A `fes.computer` session with `fes.keyboard.hid` 1.0 or
+A `fes.computer` or `fes.mister-shell` session with `fes.keyboard.hid` 1.0 or
 `fes.keyboard.events` 1.0 (`CoreKeyboardHID`) is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
 HID Keyboard/Keypad usage, including Esc, Backspace and `/`, with no chrome
 keys; Stop stays on the session chrome and the controller Select+Start chord.
@@ -4441,7 +4441,11 @@ or `fes.keyboard.events` 1.0 takes USB HID key state, not a machine-shaped
 matrix. A core declares one of the two, and pc386 declares
 `fes.keyboard.events`. FogCast treats them alike (`KeyboardHIDCapable`): the
 path below, up to and including `set_keyboard_hid`, is the same for both, and
-what differs is inside libmister-runtime (see the end of this section). Clients send physical keys as keyboard
+what differs is inside libmister-runtime (see the end of this section). A
+MiSTer port (`fes.mister-shell` 1.x, `KeyboardHIDABI`) that declares
+`fes.keyboard.hid` 1.0 takes the same path, and the runtime turns the key state
+into the core's PS/2 keyboard. A port that does not declare it keeps the
+keyboard as a pad: its keys arrive as gamepad buttons. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
 the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character

@@ -663,6 +663,13 @@ public:
   return hardware_.SetDisplayRefresh(hz);
  }
 
+ // Launcher focus releases the core's held keys. The keyboard thread sends the
+ // releases the core had no room for yet. The caller holds mutex_.
+ void ContinueKeyboard(std::uint64_t generation,bool pending)
+ {
+  if(!pending)return;
+  keyboard_generation_=generation;keyboard_steps_=0;
+ }
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -696,6 +703,7 @@ public:
    // Hardware keeps the scanout plane open while CPU HDMI owns it; only
    // input focus and key/controller suppression change on the hardware side.
    const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
+   const bool keys_pending=hardware_.KeyboardPending();
    if(!error.ok())Log("session_display","","",visible?"show":"close",error);
    if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
    {
@@ -720,6 +728,7 @@ public:
      status_.menu_display.available=cpu_hdmi_overlay_visible_;
      status_.menu_display.generation=cpu_hdmi_overlay_visible_?shown_generation:0;
     }
+    ContinueKeyboard(generation,keys_pending);
     busy_=false;
    }
    condition_.notify_all();return error;
@@ -740,6 +749,7 @@ public:
    }
   }
   const Error error=hardware_.SetSessionDisplay(visible,launcher_focus);
+  const bool keys_pending=hardware_.KeyboardPending();
   // A subsequent show can replace the status error from the first close.
   // Preserve that boundary failure in the existing log before another request.
   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
@@ -753,6 +763,7 @@ public:
    status_.menu_display.package_id=package_id;status_.menu_display.generation=0;
    if(status_.menu_display.available)
     status_.menu_display.generation=shown?shown_generation:++next_menu_generation_;
+   ContinueKeyboard(generation,keys_pending);
    busy_=false;
   }
   condition_.notify_all();return error;
