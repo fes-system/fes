@@ -522,6 +522,11 @@ s = s.replace(old_ready, old_ready + """
         ok = (bool(s1) and s1.get("settled") is True
               and (s1.get("w"), s1.get("h")) == (1280, 720)
               and s1.get("center_sha") not in bad
+              and s1.get("center_sha") != (HOME or {}).get("center_sha"))
+    elif VID.startswith(("http://", "https://")):
+        ok = (bool(s1) and s1.get("settled") is True
+              and (s1.get("w") or 0) > 0 and (s1.get("h") or 0) > 0
+              and s1.get("center_sha") not in bad
               and s1.get("center_sha") != (HOME or {}).get("center_sha"))""", 1)
 compile(s, str(p), 'exec')
 if 'C_API' not in s or 'session-after-stop' not in s or 'boot-screen.json' not in s or 'C_CONFORMANCE_TOOL' not in s or 'ramtest_sdram' not in s or 'ramtest_deadline' not in s or 'home_frame_ok' not in s: raise SystemExit('D25 smoke patch verification failed')
