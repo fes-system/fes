@@ -319,6 +319,7 @@ int main(int argc, char **argv) {
         if (w && off == 0x200 && value == 0x0002) { n.running = true; ++runs; }
         if (w && off == 0x200 && value == 0x0001) {
             n.running = false; n.fed = false; n.level = 0; n.started = false; n.first_known = false; n.end_seen = false; n.end_done = false; n.dry_at = -1; ++restarts;
+            n.hdr = 0; n.bitrate = 0;   // (the next film's may be another)
         }
         n.held = offer; if (offer) n.held_byte = stream[at];
         if (n.avr() != s.avr()) ++avr_ticks;

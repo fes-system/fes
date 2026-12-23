@@ -19,13 +19,15 @@
 //     payload is the audio's: each byte of it is a byte in the buffer.
 //   - h200 (ADCR), the whole word as written: 2 runs the audio; 1 stops it
 //     and starts it again from nothing (the buffer, the first time stamp,
-//     the end, its playing; the demux keeps its place in the stream, and
-//     AVR and the unit timer keep theirs).
+//     the bit rate, the end, its playing; the demux keeps its place in the
+//     stream, and AVR and the unit timer keep theirs).
 //   - AVR counts 45 kHz (the stream's 90 kHz / 2) while the audio runs and
 //     has been fed: fed once a byte comes in, with the audio running, after
 //     any payload has come since reset.
 //   - The bit rate is the first Layer II frame header's in the payload since
-//     reset (bits 31-20 set, layer bits 2), and is kept.
+//     the start (bits 31-20 set, layer bits 2). A disc's films differ: Mad
+//     Dog II's logo has 224 kbit/s and its next films 192, and a level
+//     drained at 224 ran dry in them, which the title takes for their end.
 //   - Playing starts once the driver's clock reaches the first time stamp
 //     since the start: the clock is h98's last write x32, counted on at
 //     22.5 kHz, and the stamp is put on it as the video does
@@ -194,7 +196,7 @@ module cdi_fmv_audio #(
         if (is_acmd && a_value == 16'h0002) running <= 1'b1;
         if (is_acmd && a_value == 16'h0001) begin
             running <= 1'b0; fed <= 1'b0; level <= '0; started <= 1'b0; first_known <= 1'b0;
-            end_seen <= 1'b0; end_done <= 1'b0; dry_wait <= '0;
+            end_seen <= 1'b0; end_done <= 1'b0; dry_wait <= '0; hdr <= '0; drain <= '0;
         end
         if (reset) begin
             a_set <= '0; a_avr <= '0; avr_rem <= '0; atim <= '0; ca_now <= '0; ca_rem <= '0; ca_known <= 1'b0;
