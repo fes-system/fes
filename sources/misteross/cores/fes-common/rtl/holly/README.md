@@ -111,7 +111,14 @@ the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP ins
 32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
 a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
-TA_NEXT_OPB. A 2,048-entry on-chip table records the end position for a
+TA_NEXT_OPB. If an ascending allocation would exceed a 32-byte-aligned
+TA_OL_LIMIT above the initial blocks and outside the ISP allocation, the
+TA places an end marker at the limit and links the full tile to it. Later
+strips skip that saturated tile and continue binning other tiles. This
+models the object-list memory behavior in Dreamcast System Architecture
+§3.7.3.4.3. It does not generate an overflow interrupt.
+
+A 2,048-entry on-chip table records the end position for a
 tile and list only after VRAM acknowledges the marker write. On a tag hit the
 TA rechecks ownership of the 1 MiB page on the next clock. If the page is
 still trusted, the TA uses that marker locally and appends or links a new
@@ -125,6 +132,9 @@ STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
 An explicit end-of-strip after one or two vertices produces no triangle.
 The TA clears those vertices and retains the polygon header for the next strip.
+An unsupported plain packed polygon can be discarded when every vertex
+is finite and above and left of the viewport. The TA checks each vertex
+through end-of-strip and faults if the strip leaves that quadrant.
 The TA's User Tile Clip control packet sets an inclusive rectangle in tile
 coordinates. A polygon header selects clipping off, keep inside, or keep
 outside. Clipping filters the object pointer lists. As with other offscreen
@@ -368,16 +378,26 @@ rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering. The translucent
 pass supports source-alpha/inverse-source-alpha and saturating
 source-alpha/one blending.
+In type-one mode the walker normally uses five words per region. A first
+header with PreSort and NoWriteout set and LastRegion and KeepZ clear
+selects a six-word stride for the whole array, as seen in Bust-A-Move 4.
+Type-one sorting still follows ISP_FEED_CFG. Type two uses each tile's
+PreSort bit.
 Six-word regions visit the punch-through list after opaque resolve and before
 translucency. Packed, directly textured punch-through polygons use the same
-sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
+sampler. Indexed DECAL with source-alpha blending and fog disabled also
+uses palette alpha, including when the polygon requests ALWAYS and
+disables depth writes. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. STARTRENDER
-captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
-The region walker accepts ColorClamp in that case and faults on a
-restricted range before shading. Background fog and other blend modes
+captures the RGB bounds in FOG_CLAMP_MIN and FOG_CLAMP_MAX for the whole frame. When
+TSP ColorClamp is set, the raster limits each shaded channel before fog
+and blending. The enable travels with the retiring polygon when two
+textures overlap in the sampler. An inverted channel range or an alpha
+range other than 0 through 255 faults on a polygon requesting ColorClamp.
+Background fog and other blend modes
 remain outside this subset.
 The framebuffer writer snapshots the window, stride, format, selected base
 and scaler mode at STARTRENDER. Type B 2:1 interlace stores one field per

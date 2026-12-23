@@ -4,6 +4,7 @@ import importlib.util
 import re
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -230,6 +231,36 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.clocks[0].request["gui_output_clock_frequency0"], "21.477272")
         self.assertEqual(spec.clocks[0].request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
+
+    def test_a_generated_plls_frequency_is_compared_as_a_number(self):
+        def ip(parameters):
+            rows = "".join(f'<i:parameter parameterId="{key}"><i:value>{value}</i:value></i:parameter>'
+                           for key, value in parameters.items())
+            return (f'<c xmlns:i="{build.IPXACT["i"]}" xmlns:a="{build.IPXACT["a"]}"><a:altera_module_parameters>'
+                    f"<i:parameters>{rows}</i:parameters></a:altera_module_parameters><i:busInterfaces>"
+                    "<i:busInterface><i:name>outclk0</i:name><i:parameters>"
+                    '<i:parameter parameterId="clockRate"><i:value>42954545</i:value></i:parameter>'
+                    "</i:parameters></i:busInterface></i:busInterfaces></c>").encode()
+
+        request = {"gui_reference_clock_frequency": "75.000000", "gui_use_locked": "true"}
+        output = types.SimpleNamespace(index=0, frequency_mhz=42.954545)
+        clock = types.SimpleNamespace(mode="single", module="core_pll", requests={"core_pll": request},
+                                      pll=types.SimpleNamespace(outputs=[output]), plan={})
+
+        def generate(**written):
+            with tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(build, "ip_deploy", return_value="ip-deploy"), \
+                    mock.patch.object(build.subprocess, "run") as run:
+                project = Path(directory)
+                run.side_effect = lambda *_, **__: (project / "core_pll.ip").write_bytes(ip({**request, **written}))
+                return build._generate_core_pll(clock, project, "quartus_sh")
+
+        # Quartus writes a whole number of MHz back as 75.0.
+        self.assertEqual(generate(gui_reference_clock_frequency="75.0")["outputs"][0]["achieved_hz"], 42954545)
+        for changed in ({"gui_reference_clock_frequency": "75.000001"}, {"gui_reference_clock_frequency": ""},
+                        {"gui_use_locked": "false"}):
+            with self.assertRaisesRegex(ValueError, "differs from its request"):
+                generate(**changed)
 
     def test_appends_a_ports_reviewed_constraints_to_the_shells(self):
         with tempfile.TemporaryDirectory() as directory:

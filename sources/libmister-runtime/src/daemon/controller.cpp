@@ -355,6 +355,7 @@ std::string Controller::CaptureAudio(const Request& request, int* fd)
     reply.channels = chunk.channels;
     reply.frames = chunk.frames;
     reply.byte_count = static_cast<std::uint32_t>(chunk.pcm.size());
+    reply.first_sequence = chunk.first_sequence;
     reply.sequence = chunk.sequence;
     reply.monotonic_ns = chunk.monotonic_ns;
     *fd = image;
