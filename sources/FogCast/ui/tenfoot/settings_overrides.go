@@ -879,12 +879,12 @@ func settingsRowDescription(id string) string {
 
 func settingsSectionDescription(id string) string {
 	switch id {
+	case settingsSectionCoreOptions:
+		return "Change the core's own settings. Override them for one title or a shared hard disk when available."
 	case settingsSectionDisplay:
 		return "HDMI resolution, refresh rate (Hz), TV safe area, surround bezel and UI theme."
 	case settingsSectionEffects:
 		return "DE25 CPU HDMI CRT filters (scanlines, aperture grille, shadow mask, bloom), scale and sync."
-	case settingsSectionCoreOptions:
-		return "The running MiSTer core's own menu: region, palette, sound and controller choices. The kit keeps them for its next game."
 	case settingsSectionControllers:
 		return "Connected gamepads, live button test, visual remapping and A/B swap."
 	case settingsSectionBluetooth:

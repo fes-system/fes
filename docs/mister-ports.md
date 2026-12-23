@@ -222,15 +222,18 @@ configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
 are not supported.
 
-A port's own menu settings (region, palette, sound, controller types) are in the
+On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
 shows the ones the core shows. The core takes a change at once, except the
 region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
 a running game does not survive, so it waits for the next launch. A port whose
 region setting does the same needs a line in the driver's `RetunesMemory`. The kit
-keeps a change in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
-again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`.
+keeps shared choices in `/media/fat/fogcast/core-data/options/<core_id>.json`.
+A library cartridge can override each choice in
+`options/<core_id>/<sha256-of-game-id>.json` under the same core-data root.
+Press X to clear a pin. Selecting the first value explicitly still overrides
+the parent. See [Core settings](core-options.md) for the DE25 FesOS path.
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,

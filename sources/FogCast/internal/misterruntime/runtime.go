@@ -36,6 +36,7 @@ type Runtime struct {
 	developmentRBFPath     string
 	corePackageRoot        string
 	coreOptionsRoot        string
+	optionGame             coreOptionGame // protected by computerMu
 	diskImageRoot          string
 	soundFontRoot          string
 	discStaging            func(context.Context) (string, error)

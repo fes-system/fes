@@ -54,6 +54,23 @@ func TestOfficialSpecValidates(t *testing.T) {
 	}
 }
 
+func TestOfficialSpecCoreOptions(t *testing.T) {
+	spec := officialSpec(t)
+	p := &publisher{baseDir: filepath.Join(os.Getenv("FES_DISTRIBUTION"), "config", "catalog-v2")}
+	for _, c := range spec.Cores {
+		if c.OptionsFile == "" {
+			continue
+		}
+		schema, err := p.readOptions(c.OptionsFile)
+		if err != nil {
+			t.Fatalf("%s options: %v", c.CoreID, err)
+		}
+		if err := schema.Validate(); err != nil {
+			t.Errorf("%s options: %v", c.CoreID, err)
+		}
+	}
+}
+
 func TestOfficialSpecCarriesPresentation(t *testing.T) {
 	spec := officialSpec(t)
 	// A kit lists only its own platform's rows, so Home order is unique
