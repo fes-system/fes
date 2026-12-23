@@ -18,8 +18,10 @@ fes_mister_window) between a randomised core and a model of the HPS window,
 then sim/ddram_probe_tb.cpp: the DDRAM probe fixture's work on the same path.
 
 --fpga-ddr runs sim/lpddr_tb.cpp: fes_mister_lpddr (a port with fes/ddram.toml)
-between a randomised core and an AXI4 memory that reorders all it may, then
-elaborates the shell fpga_ddr.py derives for such a port, with the DDRAM probe.
+between a randomised core and an AXI4 memory that reorders all it may; then
+sim/lpddr_calibration_tb.cpp: the calibration status reader against a status
+register that answers when it likes; then it elaborates the shell fpga_ddr.py
+derives for such a port, with the DDRAM probe.
 """
 from pathlib import Path
 import argparse
@@ -108,6 +110,11 @@ def run_fpga_ddr():
                     "--top-module", "fes_mister_lpddr", "--Mdir", str(output / "lpddr"), "-CFLAGS", "-O2",
                     str(HERE / "fes_mister_lpddr.v"), str(HERE / "sim/lpddr_tb.cpp")], cwd=ROOT, check=True)
     subprocess.run([str(output / "lpddr/Vfes_mister_lpddr")], cwd=output, check=True)
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", *waivers,
+                    "--top-module", "fes_mister_lpddr_calibration", "--Mdir", str(output / "calibration"),
+                    "-CFLAGS", "-O2", str(HERE / "fes_mister_lpddr_calibration.v"),
+                    str(HERE / "sim/lpddr_calibration_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "calibration/Vfes_mister_lpddr_calibration")], cwd=output, check=True)
     derived = output / "fes_de25_mister_shell.v"
     derived.write_bytes(load(HERE / "fpga_ddr.py", "mister_shell_fpga_ddr").shell_rtl(
         (HERE / "fes_de25_mister_shell.v").read_bytes()))

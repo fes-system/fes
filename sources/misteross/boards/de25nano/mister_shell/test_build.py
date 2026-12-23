@@ -1,6 +1,7 @@
 """fes.mister-shell's port reader and board spec, on a small upstream-shaped tree."""
 from pathlib import Path
 import importlib.util
+import re
 import sys
 import tempfile
 import unittest
@@ -913,6 +914,36 @@ class FpgaDdrTest(unittest.TestCase):
         for broken in (top.replace("//`define", "`define"), top + "endmodule\n"):
             with self.assertRaisesRegex(ValueError, "anchor changed"):
                 ddr.board_top(broken)
+
+    def test_the_calibration_reader_adds_no_reset_and_no_idle_registers(self):
+        ddr = build.fpga_ddr
+        board = (HERE / ddr.BOARD_RTL).read_text()
+        # One reset synchronizer, the controller's own: the reader runs on the machine's reset.
+        self.assertEqual(board.count("fes_de25_top_reset "), 1)
+        self.assertIn(".clk(clock50), .reset_n(cal_reset_n), .calibrated(calibrated)", board)
+        self.assertIn(".emif_lpddr4b_s0_axi4lite_reset_n_reset_n(cal_reset_n)", board)
+        self.assertNotIn("axil_driver_calibration", board)
+        shell = ddr.shell_rtl((HERE / "fes_de25_mister_shell.v").read_bytes()).decode()
+        self.assertIn("assign fpga_ddr_cal_reset_n = machine_reset_n;", shell)
+        # The write channels the reader never uses are constants, not registers.
+        for port in ("awvalid(1'b0)", "wvalid(1'b0)", "bready(1'b0)", "araddr(CALIBRATION_STATUS)"):
+            self.assertIn(".emif_lpddr4b_s0_axi4lite_" + port, board)
+        reader = (HERE / ddr.CALIBRATION_RTL).read_text()
+        self.assertEqual(re.findall(r"output reg\s+(\w+)", reader), ["calibrated", "arvalid", "rready"])
+        self.assertIn(build.SHELL + ddr.CALIBRATION_RTL, ddr.SOURCES)
+
+    def test_the_controllers_own_constraint_is_reviewed_for_such_a_port_alone(self):
+        bases = [b for b in signoff_bases.BASES if b["name"].startswith("fpga-ddr")]
+        self.assertEqual([(b["rule"], b["count"], b["minimum"]) for b in bases], [("TMC-20021", 1, 0)])
+        row = ["-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]",
+               "Min delay for this path exists but no max delay was set.",
+               "EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)"]
+        def hits(cells):
+            return [b["name"] for b in signoff_bases.BASES if b["rule"] == "TMC-20021" and
+                    all(re.fullmatch(pattern, cells[column]) for column, pattern in b["match"].items())]
+        self.assertEqual(hits(row), ["fpga-ddr-controller-min-delay-no-max"])
+        self.assertEqual(hits([row[0], row[1], row[2].replace(":334", ":335")]), [])
+        self.assertEqual(hits([row[0].replace("hmc_core_reg", "hmc_fa_reg"), row[1], row[2]]), [])
 
     def test_the_controllers_reset_constraints_reach_the_boards_check(self):
         ddr = build.fpga_ddr

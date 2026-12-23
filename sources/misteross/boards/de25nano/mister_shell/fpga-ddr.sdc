@@ -16,9 +16,9 @@ foreach {label source head} {
     }
     set_false_path -from $launches -to $first_d
 }
-set lpddr_calibrated [get_registers {fpga_ddr|calibration|r_cal_done_rst_n*}]
+set lpddr_calibrated [get_registers {fpga_ddr|calibration|calibrated}]
 set lpddr_calibrated_d [get_pins -compatibility_mode -nocase "${base}|ddram|calibrated_sync[0]|d"]
-if {[get_collection_size $lpddr_calibrated] == 0 || [get_collection_size $lpddr_calibrated_d] != 1} {
+if {[get_collection_size $lpddr_calibrated] != 1 || [get_collection_size $lpddr_calibrated_d] != 1} {
     error "DE25 MiSTer shell LPDDR4 calibration synchronizer endpoints changed"
 }
 set_false_path -from $lpddr_calibrated -to $lpddr_calibrated_d

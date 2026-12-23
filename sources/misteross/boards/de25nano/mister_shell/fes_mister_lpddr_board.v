@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The board's FPGA-only LPDDR4 (bank B, 1 GiB) for a port that opts in with
 // fes/ddram.toml: Terasic's controller (fes_mister_emif_b, generated from the
-// vendor's reference by fpga_ddr.py), its calibration driver and their
-// resets. The controller's AXI4 port runs in the core's DDRAM_CLK; the
-// calibration port in CLOCK1_50. Both come out of reset after configuration
-// alone, so a processor reset does not recalibrate the memory.
+// vendor's reference by fpga_ddr.py), the reader of its calibration status and
+// the controller's reset. The controller's AXI4 port runs in the core's
+// DDRAM_CLK and comes out of reset after configuration alone, so a processor
+// reset does not recalibrate the memory. The calibration port runs in
+// CLOCK1_50 on the shell's machine reset, which is already that clock's own:
+// the board adds no second reset synchronizer to it.
 module fes_mister_lpddr_board (
     input  wire         clock50,
+    input  wire         cal_reset_n,
     input  wire         ninit_done,
     input  wire         ddram_clk,
     output wire         calibrated,
@@ -44,32 +47,20 @@ module fes_mister_lpddr_board (
     input  wire         LPDDR4B_RZQ,
     input  wire         LPDDR4B_REFCLK_p
 );
-    wire port_reset_n, calibration_reset_n;
+    wire port_reset_n;
     fes_de25_top_reset port_reset (
         .clk(ddram_clk), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(port_reset_n)
     );
-    fes_de25_top_reset calibration_reset (
-        .clk(clock50), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(calibration_reset_n)
+
+    wire [31:0] cal_rdata;
+    wire cal_arvalid, cal_arready, cal_rvalid, cal_rready;
+    fes_mister_lpddr_calibration calibration (
+        .clk(clock50), .reset_n(cal_reset_n), .calibrated(calibrated),
+        .arvalid(cal_arvalid), .arready(cal_arready), .rdata_calibrated(cal_rdata[0]), .rvalid(cal_rvalid), .rready(cal_rready)
     );
 
-    wire [26:0] cal_araddr, cal_awaddr;
-    wire [2:0]  cal_arprot, cal_awprot;
-    wire [31:0] cal_rdata, cal_wdata;
-    wire [3:0]  cal_wstrb;
-    wire [1:0]  cal_rresp, cal_bresp;
-    wire cal_arvalid, cal_arready, cal_rvalid, cal_rready, cal_awvalid, cal_awready;
-    wire cal_wvalid, cal_wready, cal_bvalid, cal_bready;
-    axil_driver_calibration #(.AXIL_DRIVER_ADDRESS_WIDTH(27)) calibration (
-        .axil_driver_clk(clock50), .axil_driver_rst_n(calibration_reset_n), .cal_done_rst_n(calibrated),
-        .axil_driver_araddr(cal_araddr), .axil_driver_arprot(cal_arprot), .axil_driver_arvalid(cal_arvalid),
-        .axil_driver_arready(cal_arready), .axil_driver_rdata(cal_rdata), .axil_driver_rresp(cal_rresp),
-        .axil_driver_rvalid(cal_rvalid), .axil_driver_rready(cal_rready),
-        .axil_driver_awaddr(cal_awaddr), .axil_driver_awprot(cal_awprot), .axil_driver_awvalid(cal_awvalid),
-        .axil_driver_awready(cal_awready), .axil_driver_wdata(cal_wdata), .axil_driver_wstrb(cal_wstrb),
-        .axil_driver_wvalid(cal_wvalid), .axil_driver_wready(cal_wready), .axil_driver_bresp(cal_bresp),
-        .axil_driver_bvalid(cal_bvalid), .axil_driver_bready(cal_bready)
-    );
-
+    // The controller's calibration status register; bit 0 is "calibrated".
+    localparam [26:0] CALIBRATION_STATUS = 27'h5000400;
     wire [6:0] unused_bid, unused_rid;
     wire [1:0] unused_bresp, unused_rresp;
     wire unused_rlast;
@@ -93,16 +84,17 @@ module fes_mister_lpddr_board (
         .emif_lpddr4b_s0_axi4_rready(rready), .emif_lpddr4b_s0_axi4_rdata(rdata),
         .emif_lpddr4b_s0_axi4_rid(unused_rid), .emif_lpddr4b_s0_axi4_rlast(unused_rlast),
         .emif_lpddr4b_s0_axi4_rresp(unused_rresp), .emif_lpddr4b_s0_axi4_rvalid(rvalid),
-        .emif_lpddr4b_s0_axi4lite_reset_n_reset_n(calibration_reset_n),
-        .emif_lpddr4b_s0_axi4lite_awaddr(cal_awaddr), .emif_lpddr4b_s0_axi4lite_awprot(cal_awprot),
-        .emif_lpddr4b_s0_axi4lite_awvalid(cal_awvalid), .emif_lpddr4b_s0_axi4lite_awready(cal_awready),
-        .emif_lpddr4b_s0_axi4lite_araddr(cal_araddr), .emif_lpddr4b_s0_axi4lite_arprot(cal_arprot),
+        // The calibration port is only ever read: its write channels are tied off.
+        .emif_lpddr4b_s0_axi4lite_reset_n_reset_n(cal_reset_n),
+        .emif_lpddr4b_s0_axi4lite_awaddr(27'd0), .emif_lpddr4b_s0_axi4lite_awprot(3'd0),
+        .emif_lpddr4b_s0_axi4lite_awvalid(1'b0), .emif_lpddr4b_s0_axi4lite_awready(),
+        .emif_lpddr4b_s0_axi4lite_araddr(CALIBRATION_STATUS), .emif_lpddr4b_s0_axi4lite_arprot(3'd0),
         .emif_lpddr4b_s0_axi4lite_arvalid(cal_arvalid), .emif_lpddr4b_s0_axi4lite_arready(cal_arready),
-        .emif_lpddr4b_s0_axi4lite_wdata(cal_wdata), .emif_lpddr4b_s0_axi4lite_wstrb(cal_wstrb),
-        .emif_lpddr4b_s0_axi4lite_wvalid(cal_wvalid), .emif_lpddr4b_s0_axi4lite_wready(cal_wready),
-        .emif_lpddr4b_s0_axi4lite_bready(cal_bready), .emif_lpddr4b_s0_axi4lite_bresp(cal_bresp),
-        .emif_lpddr4b_s0_axi4lite_bvalid(cal_bvalid), .emif_lpddr4b_s0_axi4lite_rready(cal_rready),
-        .emif_lpddr4b_s0_axi4lite_rdata(cal_rdata), .emif_lpddr4b_s0_axi4lite_rresp(cal_rresp),
+        .emif_lpddr4b_s0_axi4lite_wdata(32'd0), .emif_lpddr4b_s0_axi4lite_wstrb(4'd0),
+        .emif_lpddr4b_s0_axi4lite_wvalid(1'b0), .emif_lpddr4b_s0_axi4lite_wready(),
+        .emif_lpddr4b_s0_axi4lite_bready(1'b0), .emif_lpddr4b_s0_axi4lite_bresp(),
+        .emif_lpddr4b_s0_axi4lite_bvalid(), .emif_lpddr4b_s0_axi4lite_rready(cal_rready),
+        .emif_lpddr4b_s0_axi4lite_rdata(cal_rdata), .emif_lpddr4b_s0_axi4lite_rresp(),
         .emif_lpddr4b_s0_axi4lite_rvalid(cal_rvalid),
         .emif_lpddr4b_mem_mem_cs(LPDDR4B_CS_n), .emif_lpddr4b_mem_mem_ca(LPDDR4B_CA),
         .emif_lpddr4b_mem_mem_cke(LPDDR4B_CKE), .emif_lpddr4b_mem_mem_dq(LPDDR4B_DQ),

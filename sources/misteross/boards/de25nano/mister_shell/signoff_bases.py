@@ -169,6 +169,12 @@ DDRAM_POINTER_HOLD = ('The DDRAM FIFOs\' Gray-coded pointers (fes_mister_ddram.v
                       'Gray rule allows, and a core IOPLL behind CLOCK1_50 moves its edges later. A core that ties '
                       'DDRAM_* off has none of these rows; one that drives them has all six, as '
                       'mister-shell-clocks.sdc requires of each pointer\'s endpoints.')
+FPGA_DDR_CONTROLLER = ('Only a port whose DDRAM is the board\'s FPGA-only LPDDR4 (fes/ddram.toml, fpga_ddr.py) has this '
+                       'row; every other port has none. It is the memory controller IP\'s own constraint, in the SDC '
+                       'Quartus generates with the IP: a minimum delay into the hard memory controller\'s core '
+                       'registers, whose setup the hard block\'s own timing model checks. The shell writes no '
+                       'constraint on that path and does not change the IP\'s. The row is matched by its exact text and '
+                       'generated file and line, so a controller Quartus generates differently is reviewed again.')
 MENU_REPLY_HOLD = (
     'Area advisory, mister.sdram-probe (Deano reviewed and approved it on 2026-12-16): '
     'fes_menu_control.response_data is a deliberate hold, written in the same cycle as response_valid '
@@ -304,6 +310,11 @@ BASES = (
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|ddram|')
                + r'(?:cmd|wdata|rdata)_fifo\|[wr]gray\[\*\]\}\] -to .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20021', 'name': 'fpga-ddr-controller-min-delay-no-max', 'count': 1, 'minimum': 0, 'sdc': (),
+     'qualifier': FPGA_DDR_CONTROLLER,
+     'match': {0: re.escape('-to [get_registers {fpga_ddr|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}]'),
+               1: re.escape('Min delay for this path exists but no max delay was set.'),
+               2: re.escape('EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc:334 (from IP)')}},
     {'rule': 'LNT-30010', 'name': 'peripheral-reset-fanout', 'count': None, 'sdc': (), 'qualifier': RESET_FANOUT,
      'match': {0: re.escape('soc_inst|rst_controller_001|alt_rst_sync_uq1|altera_reset_synchronizer_int_chain_out')}},
     advisory('FLP-10000', 'f2sdram-win-cdc-cmd-rsp', 3, nodes(

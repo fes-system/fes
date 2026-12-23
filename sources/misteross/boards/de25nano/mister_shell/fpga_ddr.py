@@ -8,8 +8,9 @@ With it, fes_mister_lpddr takes the place of fes_mister_ddram and of the
 window engine's DDRAM port in the shell, the component gains an AXI4 conduit
 (fpga_ddr), and the board top instantiates fes_mister_lpddr_board: Terasic's
 bank B controller, generated from the vendor's reference as the RAM tester
-and the Dreamcast do (../ramtest/emif-b.tcl), its calibration driver and
-their resets. The conduit reaches the controller with no interconnect.
+and the Dreamcast do (../ramtest/emif-b.tcl), a reader of its calibration
+status and the controller's reset. The conduit reaches the controller with no
+interconnect, and carries the shell's machine reset to the status reader.
 
 The HPS cannot read or write this memory, so a core whose host loads files
 straight into DDRAM may not opt in.
@@ -33,11 +34,12 @@ TABLE = "fes/ddram.toml"
 KEYS = {"version", "memory", "clock"}
 RTL = "fes_mister_lpddr.v"
 BOARD_RTL = "fes_mister_lpddr_board.v"
+CALIBRATION_RTL = "fes_mister_lpddr_calibration.v"
 SDC = "fpga-ddr.sdc"
 SYSTEM = "fes_mister_emif_b"
 PREPARE = "prepare_fpga_ddr.tcl"  # qsys-script names a Quartus project after it: no "-"
 DIRECTORY = "fes_fpga_ddr"
-SOURCES = {SHELL + "fpga_ddr.py", SHELL + RTL, SHELL + BOARD_RTL, SHELL + SDC,
+SOURCES = {SHELL + "fpga_ddr.py", SHELL + RTL, SHELL + BOARD_RTL, SHELL + CALIBRATION_RTL, SHELL + SDC,
            BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl"}
 RECORD = "fpga_ddr"
 # The clock bridges ../ramtest/emif-b.tcl adds. Platform Designer writes them
@@ -45,6 +47,7 @@ RECORD = "fpga_ddr"
 BRIDGES = tuple(f"ip/{SYSTEM}/{SYSTEM}_{name}.ip" for name in ("fabric100", "control50"))
 # (port, conduit role, direction, width), as the shell component exports them.
 CONDUIT = (("clk", "Output", 1), ("calibrated", "Input", 1), ("controller_ready", "Input", 1),
+           ("cal_reset_n", "Output", 1),
            ("awvalid", "Output", 1), ("awready", "Input", 1), ("awaddr", "Output", 30), ("awlen", "Output", 8),
            ("wvalid", "Output", 1), ("wready", "Input", 1), ("wdata", "Output", 256), ("wstrb", "Output", 32),
            ("wlast", "Output", 1), ("bvalid", "Input", 1), ("bready", "Output", 1),
@@ -120,10 +123,12 @@ def shell_rtl(source):
     text = replace_once(text, "    inout wire [15:0] dram_dq\n);", "    inout wire [15:0] dram_dq" + ports + "\n);")
     old = between(text, "    wire ddram_flush, ddram_flushing,", "    fes_mister_window window (\n")
     core = between(old, "        .ddram_clk(ddram_clk)", ".ddram_we(ddram_we),\n")
-    axi = [name for name, _, _ in CONDUIT[3:]]
+    axi = [name for name, _, _ in CONDUIT[4:]]
     text = text.replace(old, (
         "    wire ddram_flush, ddram_drained, window_master_idle;\n"
         "    assign fpga_ddr_clk = ddram_clk;\n"
+        "    // The calibration status reader runs in machine_clk, on the machine's reset.\n"
+        "    assign fpga_ddr_cal_reset_n = machine_reset_n;\n"
         "    fes_mister_lpddr ddram (\n" + core +
         "        .calibrated(fpga_ddr_calibrated), .controller_ready(fpga_ddr_controller_ready),\n"
         "        .machine_clk(machine_clk), .flush(ddram_flush), .drained(ddram_drained),\n" +
@@ -173,7 +178,7 @@ def board_script(script):
 
 
 def board_top(top):
-    """The board top with the memory, its pins and its calibration."""
+    """The board top with the memory, its pins and its calibration status reader."""
     top = replace_once(top, "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
     wires = "".join(f"wire {f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name};\n" for name, _, width in CONDUIT)
     top = replace_once(top, "qsys_top soc_inst (\n", wires + "qsys_top soc_inst (\n" + "".join(
@@ -189,7 +194,7 @@ def board_top(top):
 def vendor_files(archive, ramtest):
     """The vendor reference's files the controller is made from, for this part."""
     with zipfile.ZipFile(archive) as source:
-        names = [name for name in ramtest.VENDOR_FILES if name != "golden_top.v"]
+        names = [name for name in ramtest.VENDOR_FILES if name not in ("golden_top.v", "axil_driver_calibration.sv")]
         if any(source.namelist().count(ramtest.VENDOR_PREFIX + name) != 1 for name in names):
             raise ValueError("vendor LPDDR4 reference changed")
         files = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in names}
@@ -219,7 +224,8 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
         path = memory / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    (memory / BOARD_RTL).write_bytes(sources[SHELL + BOARD_RTL])
+    for name in (BOARD_RTL, CALIBRATION_RTL):
+        (memory / name).write_bytes(sources[SHELL + name])
     script = sources[BOARD + "ramtest/emif-b.tcl"].decode()
     script = replace_once(script, "set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE 100000000",
                           f"set_instance_parameter_value fabric100 EXPLICIT_CLOCK_RATE {hz}")
@@ -239,7 +245,7 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
     qsf += "\n# The board's FPGA-only LPDDR4 (mister_shell/fpga_ddr.py).\n"
     for kind, name in (("QSYS_FILE", SYSTEM + ".qsys"), ("IP_FILE", controller.as_posix()), ("IP_FILE", reset),
                        *(("IP_FILE", name) for name in BRIDGES),
-                       ("SYSTEMVERILOG_FILE", "axil_driver_calibration.sv"), ("VERILOG_FILE", BOARD_RTL)):
+                       ("VERILOG_FILE", CALIBRATION_RTL), ("VERILOG_FILE", BOARD_RTL)):
         qsf += f"set_global_assignment -name {kind} {DIRECTORY}/{name}\n"
     qsf_path.write_text(qsf)
 

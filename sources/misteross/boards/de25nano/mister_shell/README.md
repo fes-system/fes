@@ -193,12 +193,18 @@ records why ports are forks behind one versioned shell. The contract is
   high until the memory has calibrated, and a hold completes what the core has
   sent before the shell reports itself drained. `DDRAM_CLK` must come from a
   PLL that is never retuned.
+  [`fes_mister_lpddr_calibration.v`](fes_mister_lpddr_calibration.v) reads the
+  controller's calibration status until it is set. It runs in `machine_clk` on
+  the machine's reset, which the component passes out with the conduit, so the
+  board gains no second reset synchronizer in that clock.
 
   **The HPS cannot reach this memory.** A core whose host loads files straight
   into DDRAM, or reads them back, must not ask for it. Capture keeps the HPS
   window either way. A port without the file has none of this in its build: the
-  same sources, pins and constraints as before. `sim.py --fpga-ddr` is the
-  bench.
+  same sources, pins and constraints as before. `sim.py --fpga-ddr` runs
+  the benches. The one Design Assistant finding the memory controller brings
+  (its own minimum-delay constraint) is in the shell's reviewed table,
+  [`signoff_bases.py`](signoff_bases.py), which no other port's report matches.
 
 ## What a port may contain
 
