@@ -158,7 +158,7 @@ func (r *Runtime) SetKeyboardHID(ctx context.Context, instance, packageID string
 	if !response.OK {
 		return mapProtocol2Error(response.Error)
 	}
-	if response.RuntimeInstance == nil || *response.RuntimeInstance != instance || !computerResponseMatches(response, packageID, generation) {
+	if response.RuntimeInstance == nil || *response.RuntimeInstance != instance || !keyboardResponseMatches(response, packageID, generation) {
 		return errInvalidRuntimeResponse
 	}
 	return nil
