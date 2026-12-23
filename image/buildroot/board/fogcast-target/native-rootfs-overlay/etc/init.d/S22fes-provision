@@ -1,0 +1,20 @@
+#!/bin/sh
+# First boot of a card flashed from a downloaded image: give it its own agent
+# token and data partition. S40fes-kit-software waits for that configuration.
+# A card that already has one is left alone. Never blocks boot.
+#
+# The command is overridable for host tests only.
+set -u
+
+case "${1:-start}" in
+  start)
+    "${FES_PROVISION_HELPER:-/usr/sbin/fes-kit-data}" provision ||
+      printf '%s\n' 'fes-provision: card was not provisioned' >&2
+    ;;
+  stop|restart|reload) : ;;
+  *)
+    printf 'usage: %s start|stop\n' "$0" >&2
+    exit 2
+    ;;
+esac
+exit 0

@@ -2765,7 +2765,11 @@ and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
 continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 `appliancedata.Prepare`) never automatically creates, grows, or formats
-partitions and does not run from the fixed bootstrap. On-demand partition
+partitions and does not run from the fixed bootstrap. The one automatic case is
+`fes-kit-data provision`, which the base image's `S22fes-provision` runs before
+kit software starts: on a card with no `agent.toml` it creates a missing p3
+through `ExpandDataPartition` and then writes `agent.toml` with a random token.
+An existing `agent.toml` ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
