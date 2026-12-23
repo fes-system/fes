@@ -294,7 +294,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
                            (words[1][31:29] == 7 && (punch_decal || (list inside {3'd0, 3'd2})))) &&
                           (!sprite_header || !words[1][28]) && (list == 2 || punch_decal || !words[1][26]) &&
-                          words[2][14:13] <= 1 && (!decal || punch_decal || list == 0 ||
+                          // The two trilinear passes need a second level only on mipmapped textures.
+                          (!words[2][14] || !words[3][31]) && (!decal || punch_decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
                               (!words[3][25] || (yuv_texture && words[3][26]))));
