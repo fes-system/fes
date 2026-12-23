@@ -19,9 +19,10 @@ if str(SCRIPTS_POWERBOAT) not in sys.path:
 import hil_conditions as conditions  # noqa: E402
 
 
-def block(uptime, user, idle, sent, connections=(), processes=()):
+def block(uptime, user, idle, sent, connections=(), processes=(), quiet=()):
     return [f"T {uptime}", f"S cpu {user} 0 0 {idle} 0 0 0 0 0 0", "L 0.50 0.40 0.30 1/90 1200",
             "N lo 5 0 0 0 0 0 0 0 5 0", f"N eth0 100 0 0 0 0 0 0 0 {sent} 0",
+            *(f"Q {until} job" for until in quiet),
             *(f"C {local} {remote}" for local, remote in connections),
             *(f"P {pid} {ticks} {name}" for pid, ticks, name in processes), "E"]
 
@@ -53,6 +54,13 @@ class KitConditionsTests(unittest.TestCase):
         rows = [row for line in block(500, 100, 900, 9000) + ["T 3", "S cpu", "E"] + block(5, 10, 20, 50)
                 if (row := samples.feed(line))]
         self.assertEqual([row["cpu_percent"] for row in rows], [None, None])
+
+    def test_quiet_mode_is_recorded(self) -> None:
+        samples, rows = conditions.KitSamples(), []
+        for lines in (block(10, 1, 9, 0, quiet=[90]), block(15, 2, 18, 0, quiet=[90]), block(20, 3, 27, 0, quiet=[19])):
+            rows += [{"time": "t", "source": "kit", **row} for row in map(samples.feed, lines) if row]
+        self.assertEqual([row["quiet"] for row in rows], [True, True, False])
+        self.assertIn("quiet mode in 2 of 3 samples", conditions.summarise(rows, "CBL", 5)["summary"])
 
     def test_addresses(self) -> None:
         self.assertEqual(conditions._address("A60AA8C0:1F90"), ("192.168.10.166", 8080))

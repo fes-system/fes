@@ -166,8 +166,9 @@ class De25PoolQueueTests(unittest.TestCase):
             kssh = root / "kssh"
             kssh.write_text("#!/bin/sh\n"
                             f"cd {root}/$1 2>/dev/null || exit 255\n"
-                            "command=$(printf '%s' \"$2\" | sed 's|/media/fat/fogcast/||g; s|/run/fogcast|run|g')\n"
-                            "exec sh -c \"$command\"\n")
+                            "shift; [ \"$1\" = -i ] && shift\n"
+                            "command=$(printf '%s' \"$1\" | sed 's|/media/fat/fogcast/||g; s|/run/fogcast|run|g')\n"
+                            "exec bash -c \"$command\"\n")
             kssh.chmod(0o755)
             boards = _make_boards(root)
             with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {
@@ -240,6 +241,36 @@ class De25PoolQueueTests(unittest.TestCase):
             status, errors = self.run_pool(root, "raise SystemExit(7)", only="CBL")
             self.assertEqual(status, 7)
             self.assertIn("conditions are not recorded", errors)
+            self.assertNotIn("IN USE", pool._last_heading(boards["TRWU8CBL"]["status"]))
+
+    def test_quiet_job_has_a_quiet_kit_only_while_it_runs(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
+            file = root / "CBL/run/quiet"
+            file.parent.mkdir()
+            Path(f"{file}-ready").write_text(f"{os.getpid()}\n")
+            code = f"import os; assert not os.path.exists({str(file)!r}) and os.environ['DE25_QUIET'] == '0'"
+            self.assertEqual(self.run_pool(root, code, only="CBL")[0], 0)
+            code = (f"import os, pathlib; text = pathlib.Path({str(file)!r}).read_text(); "
+                    "assert text.endswith(' psx-frames\\n') and os.environ['DE25_QUIET'] == '1', text; raise SystemExit(7)")
+            status, errors = self.run_pool(root, code, only="CBL", owner="psx-frames", quiet=True)
+            self.assertEqual(status, 7, errors)
+            self.assertIn("the kit is in quiet mode", errors)
+            self.assertFalse(file.exists())
+
+    def test_kit_software_without_quiet_mode_is_reported(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _), patch.object(pool, "QUIET_START_SECONDS", 0.5):
+            status, errors = self.run_pool(root, "import time; time.sleep(1)", only="CBL", quiet=True)
+            self.assertEqual(status, 0)
+            self.assertIn("did not confirm quiet mode", errors)
+            self.assertFalse((root / "CBL/run/quiet").exists())
+            result, = (root / "conditions/CBL").glob("*/conditions.json")
+            self.assertEqual(json.loads(result.read_text())["quiet_samples"], 0)
+
+    def test_quiet_kit_that_does_not_answer_still_runs_the_job(self) -> None:
+        with self.kits({"CBL": None}) as (root, boards), patch.object(pool, "QUIET_START_SECONDS", 0.5):
+            status, errors = self.run_pool(root, "raise SystemExit(7)", only="CBL", quiet=True)
+            self.assertEqual(status, 7)
+            self.assertIn("did not confirm quiet mode", errors)
             self.assertNotIn("IN USE", pool._last_heading(boards["TRWU8CBL"]["status"]))
 
     def test_old_conditions_are_cleared(self) -> None:

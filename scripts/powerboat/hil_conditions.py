@@ -57,6 +57,8 @@ while :; do
   read up idle < /proc/uptime; echo "T $up"
   read line < /proc/stat; echo "S $line"
   read line < /proc/loadavg; echo "L $line"
+  [ -s /run/fogcast/quiet ] && read agent < /run/fogcast/quiet-ready && [ -d "/proc/$agent" ] &&
+    read line < /run/fogcast/quiet && echo "Q $line"
   sed -n 's/^ *\([^ :]*\): */N \1 /p' /proc/net/dev
   cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4=="01"{print "C",$2,$3}'
   cat /proc/[0-9]*/stat 2>/dev/null | awk '{
@@ -160,7 +162,7 @@ class KitSamples:
             return None  # a block cut short by a reboot
 
     def _row(self, block: list[list[str]]) -> dict | None:
-        at = cpu = load = None
+        at = cpu = load = quiet_until = None
         received = sent = 0
         processes: dict[tuple[str, str], int] = {}
         others = []
@@ -173,6 +175,8 @@ class KitSamples:
                 cpu = (sum(ticks), ticks[3] + ticks[4])
             elif kind == "L":
                 load = float(fields[1])
+            elif kind == "Q":
+                quiet_until = float(fields[1])
             elif kind == "N" and fields[1] != "lo":
                 received += int(fields[2])
                 sent += int(fields[10])
@@ -187,7 +191,7 @@ class KitSamples:
             return None
         before, self._last = self._last, {"at": at, "cpu": cpu, "received": received, "sent": sent,
                                           "processes": processes}
-        row = {"uptime": at, "load": load, "other_connections": others,
+        row = {"uptime": at, "load": load, "quiet": quiet_until is not None and quiet_until > at, "other_connections": others,
                "cpu_percent": None, "received_bps": None, "sent_bps": None, "busiest": []}
         if before is None or at <= before["at"] or cpu[0] <= before["cpu"][0]:
             return row
@@ -249,6 +253,9 @@ def summarise(rows: list[dict], kit: str, interval: float) -> dict:
         parts.append(f"kit CPU {out['kit_cpu_percent']['mean']:.0f}% (peak {out['kit_cpu_percent']['peak']:.0f}%)")
     if out["kit_sent_bps"]:
         parts.append(f"kit sent {_mb(out['kit_sent_bps']['mean'])} (peak {_mb(out['kit_sent_bps']['peak'])})")
+    out["quiet_samples"] = sum(row["quiet"] for row in kit_rows)
+    if out["quiet_samples"]:
+        parts.append(f"quiet mode in {out['quiet_samples']} of {len(kit_rows)} samples")
     if not kit_rows:
         parts.append("no samples from the kit itself")
     streams = [item for item in out["host_connections"] if item["stream_samples"]]
