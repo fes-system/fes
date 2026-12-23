@@ -506,6 +506,13 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
+on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
+console's byte order and joins it with the user's own console boot ROMs from
+`firmware.n64_boot` into one FESBOOT1 stream. The runtime loads both and sets
+the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
+database (`src/native/mister_n64.cpp`).
+
 The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
 zips they read. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads

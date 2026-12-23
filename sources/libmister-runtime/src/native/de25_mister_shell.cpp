@@ -4,6 +4,7 @@
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/mister_arcade.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 
 #include <algorithm>
@@ -850,9 +851,15 @@ bool UnsupportedOption(const std::string& core, const std::string& label)
 	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
 		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
 		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled"};
+	// What the N64 loader sets for each game, and what needs hardware or files
+	// FES does not have.
+	static const char* const n64[] = {"Auto Detect", "Patch games", "RAM size", "System Type", "CIC",
+		"Auto Setup Pak Type", "ControllerPak", "RumblePak", "TransferPak", "RTC", "Save Type",
+		"Pad 1 Type", "Pad 2 Type", "Pad 3 Type", "Pad 4 Type", "Mouse for P1", "Dual Controller"};
 	const auto is = [&](const char* name) { return CaseEqual(label, name); };
 	return std::any_of(std::begin(names), std::end(names), is) ||
-		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
+		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS"))) ||
+		(CaseEqual(core, "N64") && std::any_of(std::begin(n64), std::end(n64), is));
 }
 
 // The region settings of the cores that make the memory clock with the PLL they
@@ -919,6 +926,7 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
 		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label) ||
 			(!picture_shape && CaseEqual(option.label, "Aspect ratio"))) continue;
+		if (CaseEqual(fields.front(), "N64") && option.page == "Debug settings") continue;
 		bool taken = false;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
@@ -1329,6 +1337,14 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 	MisterSaveEntry save;
 	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry, extension_) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
+	if (CaseEqual(MisterCoreName(config_), "N64")) {
+		// Not every cartridge saves, and the core offers its entry for all.
+		MisterBootLoad boot;
+		if (!MisterBootPlan(bytes, &boot).ok()) return false;
+		std::vector<std::uint8_t> rom(bytes.begin() + std::ptrdiff_t(boot.file_offset), bytes.end());
+		MisterN64Game n64;
+		return MisterN64Prepare(&rom, &n64).ok() && MisterN64SaveBytes(n64) != 0;
+	}
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
 	// An FDS game saves by writing its disk; an NSF has nothing to save.
 	const std::string& type = entry.extensions[MisterExtensionIndex(entry, extension_)];
@@ -1376,7 +1392,7 @@ Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& byt
 	return {};
 }
 
-Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
+Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save,
 	std::uint64_t deadline)
 {
 	Error error = AdmitMedia(bytes, save, deadline);
@@ -1428,7 +1444,7 @@ std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std:
 }
 
 Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
-	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+	std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
 	file_sent_ = true;
 	turn_ = 0;
@@ -1465,7 +1481,12 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	const std::vector<std::uint8_t>& stream_file = boot.file_offset ? game : bytes;
 	std::vector<std::uint8_t> snes;
 	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(stream_file);
-	const std::vector<std::uint8_t>& file = snes.empty() ? stream_file : snes;
+	if (CaseEqual(MisterCoreName(config_), "N64")) {
+		if (!boot.file_offset) game = bytes;
+		error = PrepareN64(&game, save, deadline);
+		if (!error.ok()) return error;
+	}
+	const std::vector<std::uint8_t>& file = !snes.empty() ? snes : game.empty() ? stream_file : game;
 	error = shell_.Exchange(kFileIoTarget, {0x55, std::uint16_t(type << 6 | entry.slot)}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
@@ -1489,6 +1510,39 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::PrepareN64(std::vector<std::uint8_t>* rom, std::vector<std::uint8_t>* save,
+	std::uint64_t deadline)
+{
+	if (!wide_) return {ErrorCode::core_mismatch, "the N64 core's file port is not WIDE", "identity"};
+	MisterN64Game n64;
+	const Error error = MisterN64Prepare(rom, &n64);
+	if (!error.ok()) return error;
+	const auto set = [&](unsigned low, unsigned width, unsigned value) {
+		MisterOption field;
+		field.low = low;
+		field.width = width;
+		SetField(&status_, field, value);
+		SetField(&chosen_, field, value);
+	};
+	// The bits Main_MiSTer sets from its database, and pad 1's pak (none, or
+	// the first of transfer, controller and rumble the game uses).
+	set(65, 4, n64.cic);
+	set(70, 1, n64.small_ram);
+	set(71, 1, n64.controller_pak);
+	set(72, 1, n64.rumble_pak);
+	set(73, 1, n64.transfer_pak);
+	set(74, 1, n64.clock);
+	set(75, 3, n64.save);
+	set(79, 2, n64.pal);
+	set(49, 3, n64.controller_pak ? 2 : n64.rumble_pak ? 3 : 0);
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_n64.game", "info",
+		{DiagnosticString("database", n64.known ? "known" : "unknown"), DiagnosticString("cic", std::to_string(n64.cic)),
+		 DiagnosticString("save", std::to_string(n64.save)), DiagnosticString("region", n64.pal ? "pal" : "ntsc")});
+	// The paks must be formatted, so a new game's image is made here.
+	if (save && save->empty()) *save = MisterN64BlankSave(n64);
+	return Status(false, deadline);
 }
 
 Error De25MisterShellCoreDriver::SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size,
@@ -1688,8 +1742,10 @@ Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* by
 		const std::uint64_t first = std::min(deadline, shell_.NowMs() + kFirstWriteMs);
 		while (error.ok() && save_->writes() == before && shell_.NowMs() < first) error = PollSd(deadline);
 		if (error.ok() && save_->writes() != before) error = SettleSave(kQuietMs, deadline);
-		// A hidden entry may be out of use; an offered one must save.
-		else if (error.ok() && !entry.hidden)
+		// A hidden entry may be out of use; an offered one must save. The N64
+		// core writes only a save the game has changed (savemem's
+		// changePending), so its silence is an unchanged save.
+		else if (error.ok() && !entry.hidden && !CaseEqual(MisterCoreName(config_), "N64"))
 			error = {ErrorCode::save_failed, "MiSTer core did not write its battery RAM", "media_data"};
 	}
 	if (error.ok()) *bytes = save_->image();
