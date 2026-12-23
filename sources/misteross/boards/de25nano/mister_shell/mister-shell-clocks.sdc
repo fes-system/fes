@@ -37,6 +37,8 @@ foreach {label source head} {
     window_clear {window_control|clear_toggle} {window_control|clear_sync[0]}
     audio_toggle {audio_toggle} {audio_toggle_sync[0]}
     audio_ack {audio_seen} {audio_ack_sync[0]}
+    aspect_toggle {aspect|core_toggle} {aspect|toggle_sync[0]}
+    aspect_ack {aspect|seen} {aspect|ack_sync[0]}
     file_commit_a {file_burst|commit_a} {file_burst|commit_a_sync[0]}
     file_commit_b {file_burst|commit_b} {file_burst|commit_b_sync[0]}
     file_done_a {file_burst|done_a} {file_burst|done_a_sync[0]}
@@ -118,6 +120,7 @@ if {$core_reset_emu > 0} {
 
 # Held bundles. Each word is held from its toggle until the receiver has
 # copied it (the GP words, the file burst's bank counts, capture descriptors,
+# the audio samples, the picture shape,
 # and HPS window control), or
 # while the receiver's synchronized valid is high (the picture size reported by
 # transport). A ten-nanosecond flight is less than either two-stage control delay.
@@ -130,6 +133,7 @@ foreach {label source sink minimum maximum} {
         {capture|rd_eof capture|rd_bank capture|rd_y[*] capture|rd_w[*] capture|rd_h[*] capture|rd_beats[*]} 30 39
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
     audio_sample {core_signed core_left[*] core_right[*] core_mix[*]} {signed_q left_q[*] right_q[*] mix_q[*]} 35 35
+    aspect {aspect|core_shape[*]} {aspect|shape_q[*]} 28 28
     window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
     window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {
@@ -149,8 +153,8 @@ foreach {label source sink minimum maximum} {
     set_data_delay 10.000 -from $launches -to $captures
     set_max_skew 10.000 -from $launches -to $captures
     set_max_delay 10.000 -from $launches -to $captures
-    if {[string match gp_* $label] || $label in {file_count capture_desc audio_sample}} {
-        # The GP, file-bank, capture-line, and audio-sample transfers are enabled only after
+    if {[string match gp_* $label] || $label in {file_count capture_desc audio_sample aspect}} {
+        # The GP, file-bank, capture-line, audio-sample and aspect transfers are enabled only after
         # the toggle's two-stage synchronizer, so the payload is held steady across
         # two receiving clock edges. The core's IOPLL takes CLK_50M through the
         # core clock network, so its tree arrives 3-5 ns after CLOCK1_50/clk_sys

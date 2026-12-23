@@ -148,8 +148,8 @@ def shell_rtl(source):
 
 def component(template):
     """The component's _hw.tcl with fes_mister_lpddr.v and the fpga_ddr conduit."""
-    template = replace_once(template, "    fes_mister_ddram.v fes_mister_window.v\n",
-                            f"    {RTL} fes_mister_window.v\n")
+    template = replace_once(template, " fes_mister_ddram.v fes_mister_window.v\n",
+                            f" {RTL} fes_mister_window.v\n")
     return template + ("# The core's DDRAM on the board's FPGA-only LPDDR4 (fpga_ddr.py): an AXI4\n"
                        "# manager in the core's DDRAM_CLK, wired to the controller in the board top.\n"
                        "add_interface fpga_ddr conduit end\n" +

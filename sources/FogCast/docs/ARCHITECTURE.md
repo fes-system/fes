@@ -262,7 +262,9 @@ A kit also has a developer mode (`internal/kitdev`), off without its file
 request because the pool writes the second one. A hold needs developer mode and
 ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
 About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
-uses for Hold kit. A kit host without the route shows none of this.
+uses for Hold kit. Turning the mode on or off runs the image's
+`/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
+says `"enabled": true`. A kit host without the route shows none of this.
 
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
@@ -424,11 +426,14 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `dc` library, a scanned GDI selects the single installed Dreamcast
+For a `dc` library, a GDI or GD-ROM CHD selects the single installed Dreamcast
 CPU HDMI package. A package entry boots the BIOS with the drive empty.
-`catalog.OpenDreamcast` resolves regular sibling tracks under the library
-root, validates their boundaries and streams one digest over firmware and
-media. The agent stages that image by digest before the library load.
+`catalog.OpenDreamcast` resolves regular sibling files for a GDI or opens
+a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
+keeps the gap after each track in the disc address space and excludes it
+from the staged bytes. Four-frame alignment applies only inside the CHD.
+The host validates the density break and streams the same `FESGDI1` image
+and digest for either representation, including firmware. The agent stages that image by digest before the library load.
 Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
@@ -508,7 +513,8 @@ are not saved.
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
 declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there). `readCoreEntrySlot` puts them ahead
+files only and required there; `mister.svi328`: `svi328_basic`, required, and
+`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
@@ -2242,7 +2248,9 @@ tap support, then sends one generation-bound operation. The target waits at
 most 500 ms for a concurrent kit-local input operation to leave the lifecycle
 fence, then observes the active generation again; cancellation, a longer
 transition, a changed lease or generation, or a focus handoff during that wait
-rejects the tap without a press. An admitted bridge follows the target execution
+rejects the tap without a press: the bridge replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and the host returns
+HTTP 409 `INPUT_REFUSED`. An admitted bridge follows the target execution
 lease lifetime, so revocation cancels a pending tap even before ownership
 cleanup has drained the CONNECT request. Ordinary stream disconnects do not
 end that lease. The target
@@ -2459,7 +2467,7 @@ an attached play session is live (`ForwardsPlayHID`), USB keyboard events go to
 `POST /api/v1/session/input/event` instead of the sofa focus graph and do not
 steal browse or ZX81/session affinity; pointer browse stays off that session.
 Escape stays in play after returning from a room, while Backspace remains session-stop chrome. Letter `s` stays a core key.
-A `fes.computer` session with `fes.keyboard.hid` 1.0 or
+A `fes.computer` or `fes.mister-shell` session with `fes.keyboard.hid` 1.0 or
 `fes.keyboard.events` 1.0 (`CoreKeyboardHID`) is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
 HID Keyboard/Keypad usage, including Esc, Backspace and `/`, with no chrome
 keys; Stop stays on the session chrome and the controller Select+Start chord.
@@ -2775,8 +2783,15 @@ continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 partitions and does not run from the fixed bootstrap. The one automatic case is
 `fes-kit-data provision`, which the base image's `S22fes-provision` runs before
 kit software starts: on a card with no `agent.toml` it creates a missing p3
-through `ExpandDataPartition` and then writes `agent.toml` with a random token.
-An existing `agent.toml` ends it without a write. On-demand partition
+through `ExpandDataPartition`, then checks `FES/AGENT.JSN` beside `fogcast/`
+for a valid regular-file FesOS provisioning record (canonical UUID `target_id`,
+valid bearer `token`, and non-zero `port`, bounded to 8 KiB). When present and
+valid, it adopts that `token` and atomically writes `fogcast/target-id` (if
+absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
+last so a power loss before the final commit retries cleanly on the next boot.
+If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
+to generating a random token and writing `agent.toml`. An existing `agent.toml`
+ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -4471,7 +4486,11 @@ or `fes.keyboard.events` 1.0 takes USB HID key state, not a machine-shaped
 matrix. A core declares one of the two, and pc386 declares
 `fes.keyboard.events`. FogCast treats them alike (`KeyboardHIDCapable`): the
 path below, up to and including `set_keyboard_hid`, is the same for both, and
-what differs is inside libmister-runtime (see the end of this section). Clients send physical keys as keyboard
+what differs is inside libmister-runtime (see the end of this section). A
+MiSTer port (`fes.mister-shell` 1.x, `KeyboardHIDABI`) that declares
+`fes.keyboard.hid` 1.0 takes the same path, and the runtime turns the key state
+into the core's PS/2 keyboard. A port that does not declare it keeps the
+keyboard as a pad: its keys arrive as gamepad buttons. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
 the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
@@ -4804,7 +4823,9 @@ the event may have applied. The host closes its connection
 without replay, clears its held-input snapshot and attempts to stop the bridge;
 the error does not confirm remote release. This adds a bridge round trip to each
 event. A timed key tap separately probes its capability and waits for a
-completion receipt. Receipt capability is
+completion receipt; a pre-post refusal returns `InputFlagReceiptRefused` and
+HTTP 409 `INPUT_REFUSED` while leaving the stream open, whereas post-press or
+unconfirmed failures close the stream and return 503 `INPUT_UNCONFIRMED`. Receipt capability is
 probed before the first confirmed event on each connection; an older kit bridge
 still attaches but cannot accept confirmed remote input. Kit-local pads stay on the unix socket
 and do not silently fall back to the host.
@@ -5795,10 +5816,15 @@ transition lock:
   payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
-  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. When `PCM1` is absent,
-  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
-  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `CLOCK_MONOTONIC` fallback when unset). `PCM1` (legacy mono upmixed to
+  stereo, `source=pcm1`) and `PCM2` (128-frame interleaved stereo,
+  `channels=2`, `source=pcm2`, written by `fes_de25_pcm_capture.v` on
+  standalone DE25 Spectrum family, C64, Atari ST, and PC/XT cores;
+  host/Verilator-verified, kit HIL pending core rebuilds) are fenced and
+  CRC-checked before publish; core retirement unmaps the tap. When no
+  `PCM1`/`PCM2` ring is mapped, `AudioTap` drains the DE25 `0x4143` FPGA
+  audio capture FIFO (`source=fpga_fifo`) if present. Idle or unmapped
+  PCM emits timed silence.
   `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
@@ -5824,7 +5850,7 @@ transition lock:
   kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores; the row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -6461,7 +6487,8 @@ and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `
 deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
-`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+`active_package` and `media_units`. A bound PC286 disk reports persistent;
+an unbound persona reports volatile. `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
 or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
 permits transitions while a shell persona is active, and `internal/misterruntime`
@@ -6483,6 +6510,16 @@ is rejected upfront as `invalid_request` without poisoning or disturbing the
 running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+For the PC286 persona, the same switch request accepts `game_id` and an
+`ata_disk` naming an already staged image, its size and its CHS geometry.
+The Linux agent resolves the staged image and per-game save root before sending
+the bound disk to the runtime; FesOS resolves the same request in its package
+store. Both start the paged ATA service and commit the disk while the 286 is
+held. Linux freezes and publishes the delta before replacement and retains the
+server until the guest is held; FesOS holds the guest and flushes before it
+releases the HPS window. A failed save prevents the switch. Kit tests are still
+needed to qualify boot and persistence on both environments.
 
 ### PC386 ATAPI CD-ROM media (unit 3)
 

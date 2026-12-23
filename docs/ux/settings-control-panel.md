@@ -105,9 +105,12 @@ Opening an icon tile displays a two-column bevelled sheet inside the same
 - **Refresh rate** (`refresh-rate`, DE25): `60 Hz` or `50 Hz (PAL)`, applied to
   the running output at once and to every core started later. A game's or
   system's override applies while that game runs. Picking 50 Hz for the whole
-  kit waits 15 seconds for `A keep / B revert` and is saved only when kept: the
-  kit cannot read the TV's EDID, so a TV that shows nothing comes back by
-  itself. A core sealed without output modes stays at 60 Hz and says so. The
+  kit waits 15 seconds for `A keep / B revert` and is saved only when kept, so a
+  TV that shows nothing comes back by itself. While the menu shows, the kit
+  reads the TV's EDID: when that does not list 720p at 50 Hz, only 60 Hz is
+  offered and output, the row says so, and a saved 50 Hz waits for a TV that
+  has it. A missing, damaged or longer EDID than the kit reads (256 bytes)
+  counts as unknown, and both rates are offered. A core sealed without output modes stays at 60 Hz and says so. The
   row is hidden until sealed cores carry the modes; show it with
   `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` on Linux or a FesOS build with
   `--display-modes`.

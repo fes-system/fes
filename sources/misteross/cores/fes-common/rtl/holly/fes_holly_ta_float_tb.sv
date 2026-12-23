@@ -194,6 +194,16 @@ module fes_holly_ta_float_tb;
             @(negedge clk);
             assert (idle && strip_size == 0 && list_done == (5'b1 << list));
         end
+        // With a mip chain the two trilinear passes still require LOD blending.
+        for (int mode = 2; mode <= 3; mode++) begin
+            init_list(1);
+            packet('{32'h828e0028, ISP, 32'h941001ed | (mode << 13), 32'h88036000, Z, Z, Z, Z});
+            expect_fault = 1;
+            packet('{32'he0000000, X, Y, Z, 0, 0, Z, 0});
+            assert (fault && !strip_valid);
+            init_list(1);
+            expect_fault = 0;
+        end
         // An unsupported strip cannot be discarded on its first vertex.
         init_list(1);
         packet('{32'h80020000, 32'hd0000000, 32'h94880400, 0, 0, 0, 0, 0});

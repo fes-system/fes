@@ -85,10 +85,10 @@ func (a *App) callDevModeLocked(call func(context.Context, *Client) (kitdev.Stat
 
 func (a *App) toggleDevModeLocked() {
 	if a.dev.state.Enabled {
-		a.setDevModeLocked(kitdev.Settings{}, "Developer mode is off. This kit has left the test pool.")
+		a.setDevModeLocked(kitdev.Settings{}, "Developer mode is off. No test pool, no SSH.")
 		return
 	}
-	a.setDevModeLocked(kitdev.Settings{Enabled: true}, "Developer mode is on. Tests may use this kit. Hold it from Home.")
+	a.setDevModeLocked(kitdev.Settings{Enabled: true}, "Developer mode is on: tests and SSH allowed. Hold it from Home.")
 }
 
 // toggleKitHoldLocked is Home's Hold kit and Release kit.

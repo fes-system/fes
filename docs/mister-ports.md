@@ -36,6 +36,15 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
+   A core used with a keyboard lists
+   `{ id = "fes.keyboard.hid", major = 1, minor = 0 }` in `interfaces`; the port
+   check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
+   such a port runs, a keyboard types into the core. Leave it out of a console
+   port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   `extensions` may also list types the core's drives (`S` entries) take: such a
+   file is mounted on the drive when it is launched. A library disk of up to
+   1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
+   one is read-only.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with
@@ -97,13 +106,19 @@ and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
 
-The live shell is `fes.mister-shell` 1.3
+The live shell is `fes.mister-shell` 1.9
 (`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
 `sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
 programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
 native picture as RGB565 `FV56` into the HPS DDR window
-(`fes.capture.de25-native`) so CPU HDMI scales and composites. DDRAM is
-not offered. A package runs on any image of the same major whose
+(`fes.capture.de25-native`) so CPU HDMI scales and composites. 1.4 offers
+DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, 1.8 reports the
+core's `VIDEO_ARX`/`VIDEO_ARY`, and 1.9 the way its `screen_rotate` turns the
+picture, which CPU HDMI then does. Upstream's rules apply to that shape: a ratio,
+the full screen when either is 0, or a size in pixels with bit 12 set. CPU HDMI
+always fills the 720 lines and sets the width from the shape, so GBA's 3:2 is
+1080 wide and a shape wider than 16:9 is shown at 16:9. A package built before
+1.8 keeps 4:3. A package runs on any image of the same major whose
 VERSION minor is at least the minor the package declares. A major bump
 of the shell rebuilds every port; a minor bump rebuilds none
 ([nightly qualification](nightly-qualification.md)).
@@ -138,6 +153,7 @@ Current SDRAM tables:
 | `mister.snes` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
+| `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
@@ -221,8 +237,9 @@ again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
-cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
-BIOS. One-shot entries (`R`, `T`) are not offered.
+cheats, pause with the OSD open, and the Neo Geo's system type and
+BIOS. The aspect ratio needs a package built with shell 1.8 or later, and
+offers no `[ARC1]` or `[ARC2]`. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is

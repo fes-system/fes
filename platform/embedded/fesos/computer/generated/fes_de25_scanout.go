@@ -21,6 +21,8 @@ const (
 	FesDe25ScanoutGuardFaultOffset                uint32 = 0x8c
 	FesDe25ScanoutGuardEpochOffset                uint32 = 0x90
 	FesDe25ScanoutGuardTimeoutOffset              uint32 = 0x94
+	FesDe25ScanoutGuardEdidStatusOffset           uint32 = 0x98
+	FesDe25ScanoutGuardEdidDataOffset             uint32 = 0x9c
 	FesDe25ScanoutGuardTimeoutCycles              uint32 = 0x186a0
 	FesDe25ScanoutGuardStatusPoisoned             uint32 = 0x1
 	FesDe25ScanoutGuardStatusPending              uint32 = 0x2
@@ -122,6 +124,15 @@ const (
 	FesDe25ScanoutModeRequested720p50             uint32 = 0x1
 	FesDe25ScanoutModeActive720p50                uint32 = 0x2
 	FesDe25ScanoutModeMask                        uint32 = 0x80000003
+	FesDe25ScanoutEdidSupported                   uint32 = 0x40000000
+	FesDe25ScanoutEdidBytes                       uint32 = 0x100
+	FesDe25ScanoutEdidValid                       uint32 = 0x80000000
+	FesDe25ScanoutEdidPassMask                    uint32 = 0xff00
+	FesDe25ScanoutEdidResultMask                  uint32 = 0xff
+	FesDe25ScanoutEdidResultReading               uint32 = 0x0
+	FesDe25ScanoutEdidResultComplete              uint32 = 0x1
+	FesDe25ScanoutEdidResultNone                  uint32 = 0x2
+	FesDe25ScanoutEdidResultNoAcknowledge         uint32 = 0x3
 	FesDe25ScanoutStatusConfigured                uint32 = 0x1
 	FesDe25ScanoutStatusRunning                   uint32 = 0x2
 	FesDe25ScanoutStatusPending                   uint32 = 0x4

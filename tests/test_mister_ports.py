@@ -352,8 +352,7 @@ class RegistryTest(unittest.TestCase):
             moved = self.registry(tmp, self.ROW.replace("a" * 40, "b" * 40))
             moved_recipe = recipes.load_recipes(board="de25-nano", cores_path=moved)["mister.nes"]
             self.assertNotEqual(core_ownership.recipe_digest(recipe), core_ownership.recipe_digest(moved_recipe))
-            self.assertEqual(core_ownership.owned_paths(recipe), sorted(
-                "sources/misteross/" + p for p in (cores.PRODUCER_SCRIPT, cores.LOCK_PATH)))
+            self.assertEqual(core_ownership.owned_paths(recipe), ["sources/misteross/" + cores.LOCK_PATH])
 
     def test_de25_seal_planner_leaves_ports_to_the_farm(self):
         from scripts import de25_seal_plan
@@ -553,6 +552,8 @@ class PortInitTest(unittest.TestCase):
         self.assertEqual(self.init.media_extensions(entries), [".nes", ".fds", ".nsf"])
         self.assertEqual(self.init.media_extensions(["X", "H1F2,BIN,Load", "P1FC3,PAL,Palette"]), [])
         self.assertEqual(self.init.media_extensions(["GAMEBOY", "FS1,GBCGB BIN,Load ROM"]), [".gbc", ".gb", ".bin"])
+        self.assertEqual(self.init.media_extensions(["COCO2", "-", "S0,DSKJVC,Drive 0", "S1,DSK,Drive 1", "H1S2,VHD,Disk",
+                                                     "F1,CCCROM,Load", "F2,CAS,Tape"]), [".dsk", ".jvc", ".ccc", ".rom"])
 
     def test_init_scaffolds_a_fork_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as tmp:

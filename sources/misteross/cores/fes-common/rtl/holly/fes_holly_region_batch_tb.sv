@@ -401,8 +401,8 @@ module fes_holly_region_batch_tb;
         $display("PASS dirty fill below held owner, late raw cancel and fresh recovery: cancelled=%0d",cancelled_ack);
         load_uv_case(2'b00,2'b00,0,2'b00); // point
         load_uv_case(2'b01,2'b00,0,2'b11); // bilinear
-        load_uv_case(2'b10,2'b00,0,2'b00); // trilinear-A follows point
-        load_uv_case(2'b11,2'b00,0,2'b11); // trilinear-B follows bilinear
+        load_uv_case(2'b10,2'b00,0,2'b11); // single-level trilinear A
+        load_uv_case(2'b11,2'b00,0,2'b11); // single-level trilinear B
         load_uv_case(2'b01,2'b10,0,2'b10); // U clamped only
         load_uv_case(2'b01,2'b01,0,2'b01); // V clamped only
         load_uv_case(2'b01,2'b11,0,2'b00); // both clamped

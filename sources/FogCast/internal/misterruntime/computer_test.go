@@ -559,6 +559,24 @@ func TestRuntimeKeyboardHIDMapsRejection(t *testing.T) {
 	}
 }
 
+// A MiSTer port's reply names its shell's ABI, not fes.computer. The runtime has
+// already applied the keys, so refusing the reply would close the input stream.
+func TestRuntimeKeyboardHIDAcceptsAMisterPort(t *testing.T) {
+	control := &keyboardHIDControl{resp: computerResponse(t)}
+	abi := &control.resp.ActivePackage.Descriptor.ABI
+	abi.ID, abi.Major, abi.Minor = protocol.MisterShellABIID, 1, 7
+	runtime := NewRuntime(control, "", 0, 0)
+	for _, rows := range []KeyboardHIDRows{{0x0010}, {}} {
+		if err := runtime.SetKeyboardHID(context.Background(), *control.resp.RuntimeInstance, control.resp.ActivePackage.PackageID, 7, rows); err != nil {
+			t.Fatalf("a MiSTer port's keyboard reply was refused: %v", err)
+		}
+	}
+	abi.ID = "fes.simple-video"
+	if err := runtime.SetKeyboardHID(context.Background(), *control.resp.RuntimeInstance, control.resp.ActivePackage.PackageID, 7, KeyboardHIDRows{}); !errors.Is(err, errInvalidRuntimeResponse) {
+		t.Fatalf("a core with no keyboard was accepted: %v", err)
+	}
+}
+
 func TestRuntimeKeyboardHIDRejectsAnotherRuntimeInstance(t *testing.T) {
 	control := &keyboardHIDControl{resp: computerResponse(t)}
 	runtime := NewRuntime(control, "", 0, 0)

@@ -642,14 +642,14 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 	return {};
 }
 
-Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
+Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata)
 {
 	const Error input_err = StopInput(deadline_ms);
 	const Error floppy_err = FlushPc386FloppySaves();
 	ForgetPc386Floppies();
 	ForgetPc386Cd();
 	ForgetMediaData();
-	ForgetAtaDisk();
+	if (!retain_ata) ForgetAtaDisk();
 	if (active_driver_ == pr_shell_driver_) {
 		active_driver_ = nullptr;
 		active_context_ = {};
@@ -662,6 +662,24 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 	has_active_input_recipe_ = false;
 	if (!input_err.ok()) return WithPhase(input_err, "input");
 	return floppy_err;
+}
+
+Error NativeHardware::RetirePersistentShellAtaDisk(std::uint64_t deadline_ms)
+{
+	// Freeze only fences writes; reads can still be outstanding until the
+	// machine is held. Do not stop their server or release unsaved changes.
+	if (ata_delta_file_ && !ata_flushed_)
+		return {ErrorCode::save_failed, "persistent shell ATA disk has not been saved", "media_data"};
+	if (ata_paged_server_) {
+		if (!hps_window_)
+			return {ErrorCode::io_failed, "persistent shell ATA window is unavailable", "quiesce"};
+		const Error drained = hps_window_->WaitForQuiesce(clock_, deadline_ms);
+		if (!drained.ok()) return drained;
+	}
+	const Error stopped = StopPagedAtaServer();
+	if (!stopped.ok()) return stopped;
+	ForgetAtaDisk();
+	return {};
 }
 
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
@@ -1354,6 +1372,7 @@ Capabilities NativeHardware::capabilities() const
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
    if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.memory.hps-ddr",1,0});
@@ -1824,6 +1843,17 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	// Put the running game's save away first: this may be the same game again.
+	// Its save stays bound until the core is known to take the new file.
+	if (cartridge_backup_) {
+		const Error flushed = FlushSave();
+		if (!flushed.ok()) return flushed;
+	}
+	const auto release_save = [this] {
+		cartridge_backup_.reset();
+		cartridge_record_ = {};
+		cartridge_sync_pending_ = false;
+	};
 	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
@@ -1867,8 +1897,12 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
 	}
-	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
+		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
+		if (!error.ok()) return error;
+		release_save();
 		return active_driver_->LoadMedia(bytes, deadline);
+	}
 	if (!n64) {
 		error = game_is_the_librarys();
 		if (!error.ok()) return error;
@@ -1880,7 +1914,9 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	if (error.ok()) error = file->Read(&record);
 	if (error.ok()) error = file->CheckWritable();
 	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (error.ok()) error = active_driver_->AdmitMedia(bytes, &record.bytes, deadline);
 	if (!error.ok()) return error;
+	release_save();
 	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
@@ -2295,12 +2331,27 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
 	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
 		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+}
+
+Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
+	const std::string& game_id, const AtaDiskImage& image, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (core_id != "fes.pc286")
+		return {ErrorCode::unsupported_interface, "PR persona does not support a PC286 hard disk", "admission"};
+	return PrepareAtaDiskBinding(core_id, game_id, image, generated::FesDe25AtaPagedMaxBytes, output);
+}
+
+Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
 		max_bytes, image.translation))
 		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
 	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
 	prepared->image = image;
-	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
+	prepared->identity = {core_id, game_id, image.base_media_id, 0};
 	if (!ValidMediaDataIdentity(prepared->identity))
 		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
 	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
@@ -2309,7 +2360,21 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 	if (error.ok()) error = prepared->file->Read(&delta);
 	if (error.ok()) error = prepared->file->CheckWritable();
 	if (!error.ok()) return error;
-	admitted->ata_disk_ = std::move(prepared);
+	*output = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::LoadPersistentShellAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
+{
+	if (!driver.AtaDiskPagedCapable())
+		return {ErrorCode::unsupported_interface, "PR persona lacks paged ATA", "admission"};
+	Error error = LoadAtaDisk(driver, disk);
+	if (!error.ok()) return error;
+	ata_delta_file_ = std::move(disk.file);
+	ata_identity_ = disk.identity;
+	ata_size_ = disk.image.size;
+	ata_ready_ = true;
+	ata_flushed_ = false;
 	return {};
 }
 
@@ -3932,7 +3997,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
     input_.SetButtonDeliveryEnabled(false);
     error=input_.Neutralize(deadline);
    }
-   if(error.ok()&&abi==generated::FesComputerABIID){
+   if(error.ok()&&(abi==generated::FesComputerABIID||abi==generated::FesMisterShellABIID)){
     error=SetKeyboardHid({});
     if(error.code==ErrorCode::unsupported_interface)error={};
    }else if(error.ok()&&abi==generated::FesSimpleComputerABIID){
@@ -4566,6 +4631,13 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
  if(!menu_status_.session||!menu_display_)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,std::uint8_t* rotation)
+{
+ auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ if(!driver||active_driver_!=driver)
+  return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
+ return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

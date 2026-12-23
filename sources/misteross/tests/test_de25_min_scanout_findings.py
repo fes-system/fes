@@ -180,6 +180,83 @@ class MinimalScanoutFindingsTests(unittest.TestCase):
             with self.subTest(changed=changed[:80]), self.assertRaises(producer.BuildError):
                 min_scanout_findings.findings(self.root, changed)
 
+    def _single_path_crop_drc(self, prefix=min_scanout_findings.BASE):
+        cdc_50001, cdc_50008, _ = _format_cdc_sections(prefix)
+        _, _, rows_50102 = min_scanout_findings._expected_rows(prefix)
+        crop = min_scanout_findings._crop_single_path_row(prefix)
+        summary = (
+            '; CDC-50002 - 1-Bit Asynchronous Transfer with Insufficient Constraints ; High ; 1 ; 0 ; synchronizer ;\n'
+            '; CDC-50102 - Synchronizer after CDC Topology with Control Signal ; Low ; 3 ; 0 ; synchronizer ;\n'
+        )
+        cdc_50002 = (
+            '\t\tFAIL\nSeverity:\t\tHigh\nNumber of violations:\t1\n'
+            '; CDC-50002 - 1-Bit Asynchronous Transfer with Insufficient Constraints ;\n'
+            '; ' + ' ; '.join(min_scanout_findings.CDC_50002_HEADER) + ' ;\n'
+            '; ' + ' ; '.join(crop) + ' ;\n'
+        )
+        cdc_50102 = (
+            '\t\tFAIL\nSeverity:\t\tLow\nNumber of violations:\t3\n'
+            '; CDC-50102 - Synchronizer after CDC Topology with Control Signal ;\n'
+            '; ' + ' ; '.join(min_scanout_findings.CDC_50102_HEADER) + ' ;\n'
+            + '\n'.join('; ' + ' ; '.join(row) + ' ;' for row in rows_50102[1:]) + '\n'
+        )
+        return summary + 'Status:' + '\nStatus:'.join((cdc_50001, cdc_50002, cdc_50008, cdc_50102))
+
+    def test_admits_crop_crossing_under_cdc_50002_when_fit_leaves_one_path(self):
+        drc = self._single_path_crop_drc()
+        entries = min_scanout_findings.findings(self.root, drc)
+        self.assertEqual([e['id'] for e in entries], ['CDC-50001', 'CDC-50002', 'CDC-50008', 'CDC-50102'])
+        self.assertEqual([e['violations'] for e in entries], [2, 1, 2, 3])
+        single = entries[1]['crossings']
+        self.assertEqual([c['source_nodes'] for c in single], [min_scanout_findings.BASE + 'arm_crop_sys'])
+        self.assertEqual(single[0]['qualifier'], min_scanout_findings.ARM_CROP_SINGLE_PATH_QUALIFIER)
+        self.assertNotIn('chain_length', single[0])
+        self.assertNotIn(min_scanout_findings.BASE + 'arm_crop_sys',
+                         [c['source_nodes'] for c in entries[3]['crossings']])
+
+        self.write_record(extra_inputs={})
+        record = json.loads((self.root.parent / 'build-inputs.json').read_text())
+        record['parameters']['standard_core'] = True
+        std_sdc = self.scanout_dir.parent / 'zx81-hps/standard-min-clocks.sdc'
+        record['source_inputs']['boards/de25nano/zx81-hps/standard-min-clocks.sdc'] = _sha(std_sdc)
+        (self.root.parent / 'build-inputs.json').write_text(json.dumps(record))
+        (self.mailbox / 'standard-clocks.sdc').write_bytes(std_sdc.read_bytes())
+        entries = min_scanout_findings.findings(
+            self.root, self._single_path_crop_drc(min_scanout_findings.STANDARD_BASE))
+        self.assertEqual([e['id'] for e in entries], ['CDC-50001', 'CDC-50002', 'CDC-50008', 'CDC-50102'])
+
+    def test_crop_crossing_is_carried_by_exactly_one_rule(self):
+        base = self._single_path_crop_drc()
+        crop = '; ' + ' ; '.join(min_scanout_findings._crop_single_path_row(min_scanout_findings.BASE)) + ' ;\n'
+        _, _, rows_50102 = min_scanout_findings._expected_rows(min_scanout_findings.BASE)
+        held_crop = '; ' + ' ; '.join(rows_50102[0]) + ' ;\n'
+        mutations = (
+            # Crop in both rules.
+            base.replace('Transfer Width ; Waived ;\n', 'Transfer Width ; Waived ;\n' + held_crop),
+            # CDC-50002 reports violations but not the crop crossing.
+            base.replace(crop, '; other_sys ; other_pix ; a ; b ; Asynchronous transfer ;  ;\n'),
+            # An extra CDC-50002 row besides the crop crossing.
+            base.replace(crop, crop + '; other_sys ; other_pix ; a ; b ; Asynchronous transfer ;  ;\n'),
+            # Waived, mis-clocked or re-reasoned crop rows.
+            base.replace(crop, crop.replace(' ;  ;\n', ' ; Yes ;\n')),
+            base.replace(crop, crop.replace('Asynchronous transfer', 'Other reason')),
+            base.replace(crop, crop.replace('pll_inst|iopll_0_outclk0', 'other_clock')),
+            # CDC-50002 summary lists violations but no detail table.
+            'Status:'.join(sec for sec in base.split('Status:') if crop not in sec),
+        )
+        for changed in mutations:
+            self.assertNotEqual(changed, base)
+            with self.subTest(changed=changed[:120]), self.assertRaises(producer.BuildError):
+                min_scanout_findings.findings(self.root, changed)
+
+        # A CDC-50002 summary at zero keeps all four rows in CDC-50102.
+        cdc_50001, cdc_50008, cdc_50102 = _format_cdc_sections()
+        zero = ('; CDC-50002 - 1-Bit Asynchronous Transfer with Insufficient Constraints ; High ; 0 ; 0 ; ;\n'
+                + 'Status:' + '\nStatus:'.join((cdc_50001, cdc_50008, cdc_50102)))
+        entries = min_scanout_findings.findings(self.root, zero)
+        self.assertEqual([e['id'] for e in entries], ['CDC-50001', 'CDC-50008', 'CDC-50102'])
+        self.assertEqual(entries[2]['violations'], 4)
+
     def test_rejects_modified_or_symlinked_compiled_sources(self):
         drc = 'Status:' + '\nStatus:'.join(_format_cdc_sections())
         for name in ('fes_de25_min_scanout.v', 'clocks.sdc'):
