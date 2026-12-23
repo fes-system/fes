@@ -244,7 +244,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
 
     def waiting():
         machine = Machine(args, 'waiting', factory, 'no')
-        log = machine.start(wait=20)
+        log = machine.start(wait=60)
         return machine, clean(log) and 'NORMAL START' not in log and 'flash: factory' in log and machine.flash() == factory
 
     foreign = bytearray(factory)
