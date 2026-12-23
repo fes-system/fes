@@ -90,4 +90,11 @@ func TestHostAPICoreOptionsRouteEnforcesBindingAndSessionID(t *testing.T) {
 	if code := post(sessions["kit-a"], bA, `{"set":{"id":70,"value":1}}`); code != http.StatusOK || s.optionCalls != 1 || s.target != "kit-a" {
 		t.Fatalf("valid change got status=%d calls=%d target=%q", code, s.optionCalls, s.target)
 	}
+	if code := post(sessions["kit-a"], bA, `{"set":{"id":70,"value":0},"game_id":"library-game","reset":true}`); code != http.StatusOK ||
+		s.optionCalls != 2 || s.lastReq.GameID != "library-game" || !s.lastReq.Reset || s.lastReq.Set == nil || s.lastReq.Set.ID != 70 {
+		t.Fatalf("scope lost on host route: status=%d request=%+v", code, s.lastReq)
+	}
+	if code := post(sessions["kit-a"], bA, `{"set":{"id":70,"value":1},"game_id":"library-game","reset":true}`); code != http.StatusBadRequest || s.optionCalls != 2 {
+		t.Fatalf("ambiguous reset dispatched: %d calls=%d", code, s.optionCalls)
+	}
 }

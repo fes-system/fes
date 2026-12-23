@@ -1,0 +1,55 @@
+{
+  "layout": "fes.pc386.machine",
+  "options": [
+    {
+      "group": "Sound Blaster",
+      "key": "sb_base",
+      "word": 4,
+      "label": "Base port",
+      "help": "Match the port in the game's sound setup or the A setting in BLASTER.",
+      "default": "220h",
+      "choices": [
+        {"id": "220h", "label": "220h", "value": 544},
+        {"id": "240h", "label": "240h", "value": 576}
+      ]
+    },
+    {
+      "group": "Sound Blaster",
+      "key": "sb_irq",
+      "word": 5,
+      "label": "Interrupt",
+      "help": "Match the game's IRQ setting. Most DOS games use IRQ 5 or IRQ 7.",
+      "default": "irq7",
+      "choices": [
+        {"id": "irq2", "label": "IRQ 2", "value": 2},
+        {"id": "irq3", "label": "IRQ 3", "value": 3},
+        {"id": "irq5", "label": "IRQ 5", "value": 5},
+        {"id": "irq7", "label": "IRQ 7", "value": 7}
+      ]
+    },
+    {
+      "group": "Processor",
+      "key": "code_profile",
+      "word": 2,
+      "label": "Self-modifying code",
+      "help": "Use Coherent for immediate code changes. Try Queue 16 for software that depends on prefetched instructions.",
+      "default": "coherent",
+      "choices": [
+        {"id": "coherent", "label": "Coherent", "value": 0},
+        {"id": "queue16", "label": "Queue 16", "value": 1}
+      ]
+    },
+    {
+      "group": "Processor",
+      "key": "turbo",
+      "word": 3,
+      "label": "Launch speed",
+      "help": "Maximum bypasses the selected speed limit. Both choices run at full speed when there is no limit.",
+      "default": "preset",
+      "choices": [
+        {"id": "preset", "label": "Use preset", "value": 0},
+        {"id": "max", "label": "Maximum", "value": 1}
+      ]
+    }
+  ]
+}

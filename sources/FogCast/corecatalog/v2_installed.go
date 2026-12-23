@@ -113,6 +113,9 @@ func checkCoreRecords(records []CoreRecord) error {
 		if seen[r.Core.CoreID] {
 			return fmt.Errorf("core records: duplicate core id %q", r.Core.CoreID)
 		}
+		if err := validateOptionsV2(r.Core); err != nil {
+			return fmt.Errorf("core records: %s options: %w", r.Core.CoreID, err)
+		}
 		seen[r.Core.CoreID] = true
 	}
 	return nil

@@ -171,6 +171,9 @@ func roomFooterStatus(snap Snapshot) string {
 		// conditions that bear on their Start and Stop. Their own title is
 		// already the room's heading.
 		if status := hardwareRoomStatus(snap); status != snap.Room.Title {
+			if snap.Room.CoreSettings && (status == playingHardwareRoomStatus || status == "") {
+				return snap.padHint(westWord(snap.Affinity) + " Core settings  ·  Machine keeps running")
+			}
 			return status
 		}
 		return ""

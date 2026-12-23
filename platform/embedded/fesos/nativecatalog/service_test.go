@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -30,6 +31,7 @@ type memFileStore struct {
 	mu           sync.Mutex
 	files        map[string][]byte
 	failWriteSub string
+	recordWrites int
 }
 
 func newMemFileStore() *memFileStore {
@@ -51,6 +53,9 @@ func (m *memFileStore) WriteFile(_ context.Context, rel string, data []byte) err
 	defer m.mu.Unlock()
 	if m.failWriteSub != "" && strings.Contains(rel, m.failWriteSub) {
 		return fs.ErrPermission
+	}
+	if rel == coreRecordsRelPath {
+		m.recordWrites++
 	}
 	m.files[rel] = bytes.Clone(data)
 	return nil
@@ -447,6 +452,14 @@ func TestNativeCatalogSnapshotAndInstalls(t *testing.T) {
 		t.Fatalf("fcore job = %+v", res)
 	}
 
+	cached, err := files.ReadFile(context.Background(), coreRecordsRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if records, err := corecatalog.DecodeCoreRecords(cached); err != nil || len(records) != 1 || records[0].PackageID != fcoreIns.PackageID {
+		t.Fatalf("cached install records = %+v, err=%v", records, err)
+	}
+
 	// Install mister-rbf-recipe core.
 	job, err = svc.InstallCore(context.Background(), "local-test", "fes.c64")
 	if err != nil {
@@ -589,5 +602,90 @@ func TestNativeCatalogWithTenfootFirstRun(t *testing.T) {
 
 	if sources := svc.ListSources(); len(sources) != 1 || sources[0].ID != corecatalog.OfficialSourceID {
 		t.Fatalf("unexpected default sources: %+v", sources)
+	}
+}
+
+func TestCoreOptionsRefreshAndOfflineRestart(t *testing.T) {
+	ctx := context.Background()
+	files, cores := newMemFileStore(), newMemCoreStore()
+	c, archive, ins := makeTestFCore(t, "fes.pcxt-dos", "PC/XT", "1.0.0", "pcxt")
+	c.Artifact = corecatalog.ArtifactV2{
+		Kind: corecatalog.ArtifactFCore, PackageID: ins.PackageID,
+		URL: "blobs/pcxt.fcore", SHA256: sha256Hex(archive), Size: int64(len(archive)),
+	}
+	c.Compatibility.RequiredInterfaces = []corecatalog.InterfaceContract{{ID: "fes.pcxt.machine", Major: 1}}
+	cores.installed[c.CoreID] = ins.PackageID
+	staged := []corecatalog.CoreRecord{
+		{Core: c, SourceID: "local-test", PackageID: ins.PackageID},
+		{Core: corecatalog.CoreV2{CoreID: "fes.zx81"}, SourceID: "builtin"},
+	}
+	c.Options = &coreoptions.Schema{
+		Layout: "fes.pcxt.machine",
+		Options: []coreoptions.Option{{
+			Key: "video", Label: "Video card", Default: "cga",
+			Choices: []coreoptions.Choice{{ID: "cga", Label: "CGA"}, {ID: "mda", Label: "MDA", Value: 1}},
+		}},
+	}
+	srv, pub := serveSignedCatalog(t, corecatalog.IndexV2{
+		SchemaVersion: 2, PublisherID: "local-test", PublishedAt: "2026-12-19T00:00:00Z",
+		Channel: "stable", Cores: []corecatalog.CoreV2{c},
+	}, nil)
+	var notifications int
+	var records []corecatalog.CoreRecord
+	cfg := Config{
+		Files: files, Cores: cores, InitialCoreRecords: staged,
+		Capabilities: func(context.Context) (corecatalog.RuntimeCapabilities, error) {
+			return corecatalog.RuntimeCapabilities{Platform: "de25_nano"}, nil
+		},
+		Remote: func() (*corecatalog.RemoteClient, error) {
+			return &corecatalog.RemoteClient{HTTPClient: srv.Client()}, nil
+		},
+		OnCoreRecordsChanged: func(next []corecatalog.CoreRecord) {
+			records = next
+			notifications++
+		},
+	}
+	svc := New(ctx, cfg)
+	defer svc.Close()
+	if err := svc.SetSourceEnabled(corecatalog.OfficialSourceID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AddSource(tenfoot.CatalogSourceInfo{
+		ID: "local-test", Label: "Local Test", BaseURL: srv.URL + "/catalog",
+		Channel: "stable", PublicKeyHex: hex.EncodeToString(pub), Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		snap, err := svc.Snapshot(ctx, true)
+		if err != nil || len(snap.Cores) != 1 {
+			t.Fatalf("snapshot: %+v, %v", snap.Sources, err)
+		}
+	}
+	if notifications != 1 || files.recordWrites != 1 || len(records) != 2 || records[0].Core.Options == nil {
+		t.Fatalf("metadata refresh: notifications=%d writes=%d records=%+v", notifications, files.recordWrites, records)
+	}
+	raw, err := files.ReadFile(ctx, coreRecordsRelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cached, err := corecatalog.DecodeCoreRecords(raw); err != nil || len(cached) != 1 || cached[0].PackageID != ins.PackageID {
+		t.Fatalf("offline cache should omit builtin records: %+v, %v", cached, err)
+	}
+
+	cfg.Remote = nil
+	records = nil
+	offline := New(ctx, cfg)
+	defer offline.Close()
+	if len(records) != 2 || records[0].Core.Options == nil || records[0].Core.Options.Options[0].Key != "video" {
+		t.Fatalf("offline settings unavailable: %+v", records)
+	}
+
+	cores.installed[c.CoreID] = sha256Hex([]byte("other package"))
+	records = nil
+	replaced := New(ctx, cfg)
+	defer replaced.Close()
+	if records != nil || replaced.coreRecords[c.CoreID].Core.Options != nil {
+		t.Fatal("cached settings for a replaced package displaced staged metadata")
 	}
 }
