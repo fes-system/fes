@@ -14,10 +14,10 @@ namespace generated {
 
 constexpr const char* FesMisterShellABIID = "fes.mister-shell";
 constexpr std::uint16_t FesMisterShellABIMajor = 1u;
-constexpr std::uint16_t FesMisterShellABIMinor = 10u;
+constexpr std::uint16_t FesMisterShellABIMinor = 13u;
 constexpr std::uint16_t FesMisterShellABITag = 5u;
 constexpr std::uint32_t FesMisterShellIdentity = 0x44324d53u;
-constexpr std::uint32_t FesMisterShellVersion = 0x1000au;
+constexpr std::uint32_t FesMisterShellVersion = 0x1000du;
 constexpr std::uint32_t FesMisterShellPeripheralOffset = 0x10300u;
 constexpr std::uint32_t FesMisterShellSpan = 0x40u;
 constexpr std::uint32_t FesMisterShellAddressBits = 0x6u;

@@ -69,7 +69,8 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 	std::vector<std::uint16_t> words{std::uint16_t(kSectorRead | ack)};
 	const auto payload = MisterIoWords(data.data(), data.size(), wide);
 	words.insert(words.end(), payload.begin(), payload.end());
-	return spi.Exchange(kUserIoTarget, words, nullptr, deadline);
+	return backend.TakesBurst(slot) ? spi.WriteSectorBurst(words, deadline) :
+		spi.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
 
 void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
