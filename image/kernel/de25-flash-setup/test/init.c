@@ -142,6 +142,10 @@ static void setup(void)
 	if (!strcmp(broken, "no-program")) program = "/nothing";
 	if (!strcmp(broken, "crash")) program = "/crash/fes-flash-setup";
 	if (!strcmp(broken, "hang")) program = "/hang/fes-flash-setup";
+	/* Another kernel's build ID, none in the kernel, none in the image. */
+	if (!strcmp(broken, "other-kernel")) { int fd = open("/share/kernel-notes.sha256", O_WRONLY); if (write(fd, "0000", 4) != 4) fails++; close(fd); }
+	if (!strcmp(broken, "no-build-id") && mount("/light", "/sys/kernel", 0, MS_BIND, 0)) { printf("FAIL no bind\n"); fails++; }
+	if (!strcmp(broken, "no-record")) unlink("/share/kernel-notes.sha256");
 	if (!strcmp(broken, "no-data")) unlink("/share/manifest.json");
 	if (!strcmp(broken, "no-reply")) { put("fcmd", "3"); put("fat", "2"); put("fault", "3"); }
 	setenv("PATH", "/usr/bin", 1); setenv("FES_FLASH_SETUP", program, 1); setenv("FES_FLASH_SETUP_DATA", "/share", 1);

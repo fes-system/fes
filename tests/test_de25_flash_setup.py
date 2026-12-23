@@ -17,6 +17,7 @@ import flash_setup  # noqa: E402
 from scripts import de25_flash_table as table  # noqa: E402
 
 RELEASE = '6.12.11-fes-de25-owner'
+SAME_KERNEL = hashlib.sha256(b'build ID').hexdigest() + '  {notes}\n'
 
 
 class Bundle(unittest.TestCase):
@@ -30,7 +31,7 @@ class Bundle(unittest.TestCase):
         module = b''.join(hashlib.sha256(image[:table.BLOCK]).digest() for image in (factory, target))
         for name, data in (('module', module), ('manifest', json.dumps(self.manifest).encode()), ('target', target)):
             (self.root / name).write_bytes(data)
-        self.kernel = {'release': RELEASE, 'files': {'Image': {'sha256': 'a' * 64}}}
+        self.kernel = {'release': RELEASE, 'kernel_notes_sha256': 'c' * 64, 'files': {'Image': {'sha256': 'a' * 64}}}
         info = {'name': 'fes_flash_setup', 'depends': '', 'vermagic': RELEASE + ' SMP'}
         patch = mock.patch.object(flash_setup.kernel_modules, 'module_info_bytes', return_value=info)
         self.info = patch.start()
@@ -47,7 +48,7 @@ class Bundle(unittest.TestCase):
         self.assertEqual(files, flash_setup.load(bundle, self.kernel))
         self.assertEqual(flash_setup.verify(image, False, bundle, None), [])
         flash_setup.install(image, bundle, program)
-        self.assertEqual(len(flash_setup.verify(image, True, bundle, sha256)), 5)
+        self.assertEqual(len(flash_setup.verify(image, True, bundle, sha256)), 6)
         with self.assertRaisesRegex(ValueError, 'unselected'):
             flash_setup.verify(image, False, bundle, None)
         with self.assertRaisesRegex(ValueError, 'differs'):
@@ -61,6 +62,8 @@ class Bundle(unittest.TestCase):
         bundle = self.root / 'bundle'
         with self.assertRaisesRegex(ValueError, 'selected kernel'):
             flash_setup.load(bundle, {**self.kernel, 'files': {'Image': {'sha256': 'b' * 64}}})
+        with self.assertRaisesRegex(ValueError, 'another build ID'):
+            flash_setup.load(bundle, {**self.kernel, 'kernel_notes_sha256': 'd' * 64})
         (bundle / 'flash.bin.gz').write_bytes(gzip.compress(b'other'))
         with self.assertRaisesRegex(ValueError, 'differs from its record'):
             flash_setup.load(bundle, self.kernel)
@@ -78,13 +81,17 @@ class Bundle(unittest.TestCase):
 class StartScript(unittest.TestCase):
     """The script must end for every program that does not say "hold"."""
 
-    def start(self, program, module=True, seconds=1, wait=8):
+    def start(self, program=None, module=True, seconds=1, wait=8, insmod='exit 0', record=SAME_KERNEL):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             if module:
                 (root / 'fes_flash_setup.ko').write_bytes(b'not a module')
-            for name in ('insmod', 'rmmod'):  # the real ones need a board
-                (root / name).write_text('#!/bin/sh\nexit 0\n')
+            notes = root / 'notes'
+            notes.write_bytes(b'build ID')
+            if record is not None:
+                (root / flash_setup.NOTES).write_text(record.format(notes=notes))
+            for name, body in (('insmod', insmod), ('rmmod', 'exit 0')):  # the real ones need a board
+                (root / name).write_text('#!/bin/sh\n' + body + '\n')
                 (root / name).chmod(0o755)
             script = root / 'script'
             text = flash_setup.INIT.read_text()
@@ -114,14 +121,17 @@ class StartScript(unittest.TestCase):
     def test_holds(self):
         self.assertGreater(self.start('echo hold >$status; sleep 3; echo go >$status')[0], 2.5)
 
+    def test_other_kernel(self):
+        for name, record in (('another build ID', '0' * 64 + '  {notes}\n'), ('no build ID', '0' * 64 + '  {notes}-none\n'),
+                             ('empty record', ''), ('no record', None)):
+            with self.subTest(name):
+                # The program would hold the start: the driver isn't even loaded.
+                seconds, output = self.start('echo hold >$status; sleep 9', record=record)
+                self.assertLess(seconds, 3)
+                self.assertIn('running kernel is not the one of this image, going on', output)
+
     def test_no_driver(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            (Path(temporary) / 'fes_flash_setup.ko').write_bytes(b'not a module')
-            result = subprocess.run(['sh', flash_setup.INIT, 'start'], timeout=8, capture_output=True, env={
-                **os.environ, 'FES_FLASH_SETUP_DATA': temporary, 'FES_FLASH_SETUP': '/nonexistent',
-                'FES_FLASH_SETUP_LOG': temporary + '/log'})
-        self.assertEqual(result.returncode, 0)
-        self.assertIn(b'no driver, going on', result.stderr)
+        self.assertIn('no driver, going on', self.start(insmod='exit 1')[1])
 
 
 if __name__ == '__main__':

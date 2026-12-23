@@ -21,7 +21,8 @@ sys.path.insert(0, str(LANE.parents[1]))
 import kernel_modules
 from scripts import de25_flash_table as table
 
-MODULE, MANIFEST, CONTENTS = FILES = ('fes_flash_setup.ko', 'manifest.json', 'flash.bin.gz')
+MODULE, MANIFEST, CONTENTS, NOTES = FILES = (
+    'fes_flash_setup.ko', 'manifest.json', 'flash.bin.gz', 'kernel-notes.sha256')
 RECORD = 'bundle.json'
 PROGRAM = 'fes-flash-setup'
 INIT = LANE / 'managed-init/S39fes-flash-setup'
@@ -30,6 +31,12 @@ SHARE = 'usr/share/fes-flash-setup'
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def notes(kernel):
+    """The kernel's build ID as `sha256sum -c` reads it: all our kernels have the
+    same version name, so only this tells the start script if the driver fits."""
+    return f"{kernel['kernel_notes_sha256']}  /sys/kernel/notes\n".encode()
 
 
 def verify_module(module, manifest, target, release):
@@ -54,6 +61,8 @@ def load(directory, kernel):
     files = {name: digest((directory / name).read_bytes()) for name in FILES}
     if record != {'format': 1, 'kernel_image_sha256': kernel['files']['Image']['sha256'], 'files': files}:
         raise ValueError('flash setup input differs from its record or the selected kernel')
+    if (directory / NOTES).read_bytes() != notes(kernel):
+        raise ValueError('flash setup input is for a kernel with another build ID')
     manifest = json.loads((directory / MANIFEST).read_text())
     target = gzip.decompress((directory / CONTENTS).read_bytes())
     if manifest.get('format') != 1 or len(target) != table.SIZE or digest(target) != manifest['target_sha256']:
@@ -68,6 +77,7 @@ def pack(module, manifest, target, kernel, output):
     shutil.copyfile(module, output / MODULE)
     shutil.copyfile(manifest, output / MANIFEST)
     (output / CONTENTS).write_bytes(gzip.compress(Path(target).read_bytes(), 9, mtime=0))
+    (output / NOTES).write_bytes(notes(kernel))
     (output / RECORD).write_text(json.dumps({
         'format': 1, 'kernel_image_sha256': kernel['files']['Image']['sha256'],
         'files': {name: digest((output / name).read_bytes()) for name in FILES}}, indent=2, sort_keys=True) + '\n')
