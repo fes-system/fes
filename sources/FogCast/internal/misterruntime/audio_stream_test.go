@@ -59,7 +59,7 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 	}
 
 	reply["audio_capture"] = map[string]any{
-		"source":         "fpga_fifo",
+		"source":         "pcm2",
 		"sample_rate":    48000,
 		"channels":       2,
 		"sample_format":  "s16le",
@@ -67,13 +67,32 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 		"byte_count":     len(payload),
 		"first_sequence": 12,
 		"sequence":       12,
+		"monotonic_ns":   149,
+	}
+	pcm2FD := makeCaptureMemfd(t, payload, true)
+	defer unix.Close(pcm2FD)
+	pcm2Sock := startCaptureFrameServer(t, reply, pcm2FD, true)
+	pcm2Chunk, apiErr := NewRuntime(NewClient(pcm2Sock), "", 0, 0).CaptureAudio(context.Background(), 11)
+	if apiErr != nil || pcm2Chunk.Meta.Source != "pcm2" || pcm2Chunk.Meta.FirstSequence != 12 || pcm2Chunk.Meta.Sequence != 12 {
+		t.Fatalf("unexpected pcm2 capture: meta=%+v err=%+v", pcm2Chunk.Meta, apiErr)
+	}
+
+	reply["audio_capture"] = map[string]any{
+		"source":         "fpga_fifo",
+		"sample_rate":    48000,
+		"channels":       2,
+		"sample_format":  "s16le",
+		"frames":         8,
+		"byte_count":     len(payload),
+		"first_sequence": 13,
+		"sequence":       13,
 		"monotonic_ns":   199,
 	}
 	fifoFD := makeCaptureMemfd(t, payload, true)
 	defer unix.Close(fifoFD)
 	fifoSock := startCaptureFrameServer(t, reply, fifoFD, true)
-	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 11)
-	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.Sequence != 12 {
+	fifoChunk, apiErr := NewRuntime(NewClient(fifoSock), "", 0, 0).CaptureAudio(context.Background(), 12)
+	if apiErr != nil || fifoChunk.Meta.Source != "fpga_fifo" || fifoChunk.Meta.FirstSequence != 13 || fifoChunk.Meta.Sequence != 13 {
 		t.Fatalf("unexpected fpga_fifo capture: meta=%+v err=%+v", fifoChunk.Meta, apiErr)
 	}
 
@@ -90,13 +109,13 @@ func TestCaptureAudioMemfdScmRights(t *testing.T) {
 			"sample_format":  "s16le",
 			"frames":         tc.frames,
 			"byte_count":     len(big),
-			"first_sequence": 13,
+			"first_sequence": 14,
 			"sequence":       200,
 			"monotonic_ns":   299,
 		}
 		bigFD := makeCaptureMemfd(t, big, true)
 		defer unix.Close(bigFD)
-		got, err := NewClient(startCaptureFrameServer(t, reply, bigFD, true)).CaptureAudio(context.Background(), 12)
+		got, err := NewClient(startCaptureFrameServer(t, reply, bigFD, true)).CaptureAudio(context.Background(), 13)
 		if tc.ok && (err != nil || !bytes.Equal(got.Data, big)) {
 			t.Fatalf("%d frames: got %d bytes, err %v", tc.frames, len(got.Data), err)
 		}

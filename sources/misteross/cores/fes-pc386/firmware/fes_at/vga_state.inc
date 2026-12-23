@@ -37,6 +37,7 @@ state_io:
     inc bx
     add di,64
 .extended:
+%ifndef FES_VGA_286
     ; Set the DAC depth before restoring the RGB values.
     test cx,8
     jz .colors
@@ -48,6 +49,7 @@ state_io:
 .vbe_size:
     inc bx
     add di,64
+%endif
 .colors:
     test cx,4
     jz .result
@@ -98,9 +100,11 @@ bda_state:
     mov si,ROWS
     mov cx,7
     call .transfer
+%ifndef FES_VGA_286
     mov si,VBE_MODE
     mov cx,2
     call .transfer
+%endif
     push ds
     xor ax,ax
     mov ds,ax

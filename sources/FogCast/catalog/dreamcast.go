@@ -14,7 +14,10 @@ import (
 )
 
 // Other Dreamcast formats remain catalog-only until a drive supports them.
-func IsDreamcastImage(name string) bool { return strings.EqualFold(path.Ext(name), ".gdi") }
+func IsDreamcastImage(name string) bool {
+	ext := path.Ext(name)
+	return strings.EqualFold(ext, ".gdi") || strings.EqualFold(ext, ".chd")
+}
 
 // OpenDreamcast creates a single content-addressed, read-only staging stream.
 // No host path crosses the wire. An empty discPath selects the BIOS menu.
@@ -52,11 +55,11 @@ func OpenDreamcast(ctx context.Context, libraryRoot, discPath, bios, flash strin
 		}
 	}
 
-	files := make(map[string]*os.File)
+	files := make(map[string]io.ReaderAt)
 	var tracks []dreamcast.Track
 	if discPath != "" {
 		if !IsDreamcastImage(discPath) {
-			return nil, errors.New("select a Dreamcast GDI disc")
+			return nil, errors.New("select a Dreamcast GDI or GD-ROM CHD disc")
 		}
 		root, err := os.OpenRoot(libraryRoot)
 		if err != nil {
@@ -71,7 +74,7 @@ func OpenDreamcast(ctx context.Context, libraryRoot, discPath, bios, flash strin
 		open := func(name string) (*os.File, error) {
 			info, err := dir.Lstat(name)
 			if err != nil || !info.Mode().IsRegular() {
-				return nil, errors.New("Dreamcast requires a regular GDI and adjacent regular tracks")
+				return nil, errors.New("Dreamcast requires regular disc and track files")
 			}
 			f, err := openPceRegular(dir, name)
 			if err != nil {
@@ -79,28 +82,38 @@ func OpenDreamcast(ctx context.Context, libraryRoot, discPath, bios, flash strin
 			}
 			return f, nil
 		}
-		gdi, err := open(path.Base(discPath))
+		source, err := open(path.Base(discPath))
 		if err != nil {
 			return nil, err
 		}
-		body, err := io.ReadAll(io.LimitReader(gdi, dreamcast.MaxGDIBytes+1))
-		_ = gdi.Close()
-		if err != nil {
-			return nil, errors.New("cannot read Dreamcast GDI")
+		if strings.EqualFold(path.Ext(discPath), ".chd") {
+			image.files = append(image.files, source)
+			st, errStat := source.Stat()
+			if errStat != nil {
+				return nil, errors.New("cannot inspect Dreamcast CHD")
+			}
+			tracks, files, err = dreamcast.OpenCHD(source, st.Size())
+		} else {
+			var body []byte
+			body, err = io.ReadAll(io.LimitReader(source, dreamcast.MaxGDIBytes+1))
+			_ = source.Close()
+			if err != nil {
+				return nil, errors.New("cannot read Dreamcast GDI")
+			}
+			tracks, err = dreamcast.ParseGDI(body, func(name string) (int64, error) {
+				f, err := open(name)
+				if err != nil {
+					return 0, err
+				}
+				image.files = append(image.files, f)
+				files[name] = f
+				st, err := f.Stat()
+				if err != nil {
+					return 0, errors.New("cannot inspect Dreamcast track")
+				}
+				return st.Size(), nil
+			})
 		}
-		tracks, err = dreamcast.ParseGDI(body, func(name string) (int64, error) {
-			f, err := open(name)
-			if err != nil {
-				return 0, err
-			}
-			image.files = append(image.files, f)
-			files[name] = f
-			st, err := f.Stat()
-			if err != nil {
-				return 0, errors.New("cannot inspect Dreamcast track")
-			}
-			return st.Size(), nil
-		})
 		if err != nil {
 			return nil, err
 		}

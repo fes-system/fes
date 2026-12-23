@@ -25,10 +25,11 @@ assign {VGA_SL, VGA_SCALER, VGA_DISABLE, HDMI_FREEZE, HDMI_BLACKOUT, HDMI_BOB_DE
 assign {LED_USER, LED_POWER, LED_DISK, BUTTONS} = '0;
 `ifdef VERILATOR
 // For sdram_tb.cpp: offset-binary +16384 left and -4096 right, stepping
-// through the four AUDIO_MIX settings.
-reg [9:0] mix_step = 0;
+// through the four AUDIO_MIX settings, each held until the shell's low-pass
+// filter has settled.
+reg [13:0] mix_step = 0;
 always @(posedge clk) mix_step <= mix_step + 1'd1;
-assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = {16'hc000, 16'h7000, 1'b0, mix_step[9:8]};
+assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = {16'hc000, 16'h7000, 1'b0, mix_step[13:12]};
 `else
 assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = '0;
 `endif

@@ -114,7 +114,7 @@ func OpenNetworkWithControlOptions(ctx, lifetime context.Context, bootOwner uint
 // OpenNetworkWithControlStaticOptions opens the controlled XGMAC interface with
 // an explicit runtime-configured static IPv4 prefix and gateway.
 func OpenNetworkWithControlStaticOptions(ctx, lifetime context.Context, bootOwner uint64, address, gateway string, opts NetworkOptions) (*network.Interface, *network.Controller, error) {
-	return openControlledNetwork(ctx, lifetime, bootOwner, opts, false, func(_ context.Context, factory func() (network.Device, error)) (*network.Interface, error) {
+	return openControlledNetwork(ctx, lifetime, bootOwner, opts, false, func(_ context.Context, _ string, factory func() (network.Device, error)) (*network.Interface, error) {
 		return network.OpenDevice(lifetime, address, gateway, factory)
 	})
 }
@@ -137,7 +137,10 @@ func OpenNetworkWithControlDHCPOptions(ctx, lifetime context.Context, bootOwner 
 	if NetworkStartupTimeout(false) > defaultDeviceTimeout && (dhcpCfg.Timeout == 0 || dhcpCfg.Timeout > dhcpStartupBudget) {
 		dhcpCfg.Timeout = dhcpStartupBudget
 	}
-	return openControlledNetwork(ctx, lifetime, bootOwner, opts, true, func(startup context.Context, factory func() (network.Device, error)) (*network.Interface, error) {
+	return openControlledNetwork(ctx, lifetime, bootOwner, opts, true, func(startup context.Context, station string, factory func() (network.Device, error)) (*network.Interface, error) {
+		if dhcpCfg.Hostname == "" {
+			dhcpCfg.Hostname = DefaultDHCPHostname(station)
+		}
 		return network.OpenDeviceDHCPWithStartup(startup, lifetime, factory, dhcpCfg)
 	})
 }
@@ -147,7 +150,7 @@ func openControlledNetwork(
 	bootOwner uint64,
 	opts NetworkOptions,
 	dhcp bool,
-	openIface func(startup context.Context, factory func() (network.Device, error)) (*network.Interface, error),
+	openIface func(startup context.Context, station string, factory func() (network.Device, error)) (*network.Interface, error),
 ) (*network.Interface, *network.Controller, error) {
 	if !profileNetworkEnabled || ctx == nil || lifetime == nil || bootOwner == 0 {
 		return nil, nil, fmt.Errorf("de25-nano: controlled Ethernet profile and trusted boot owner required")
@@ -201,7 +204,7 @@ func openControlledNetwork(
 	ownedNetworkMemory = mem
 	irqID, _ := EMACIRQ(profileNetworkBase)
 	var control network.DMAControl
-	ownedNetworkInterface, err = openIface(startupCtx, func() (network.Device, error) {
+	ownedNetworkInterface, err = openIface(startupCtx, station, func() (network.Device, error) {
 		if err := deviceCtx.Err(); err != nil {
 			return nil, err
 		}

@@ -33,7 +33,7 @@ MACHINE_FILES = ("spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot
                  "spectrum_fdd.sv", "spectrum_upd765.sv", "spectrum_keyboard.v", "spectrum_audio.v",
                  "spectrum_bus.vh", "spectrum_model.vh")
 SHARED_FILES = ("fes_media_sdram.v",)
-WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v", "fes_de25_pcm_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
 Z80_FILES = tuple(name + ".sv" for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"))
 

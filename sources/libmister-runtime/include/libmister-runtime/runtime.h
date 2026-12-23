@@ -672,7 +672,7 @@ enum class FrameCaptureSource { auto_select, raw, display };
 // when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "fpga_fifo", "silence"
+	std::string source;          // "pcm1", "pcm2", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
@@ -1244,7 +1244,7 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
-	// fes.computer: complete HID snapshot. The driver clears all nine rows if
+	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.
 	Error SetKeyboardHid(const std::string& instance, const std::string& package_id, std::uint64_t generation,

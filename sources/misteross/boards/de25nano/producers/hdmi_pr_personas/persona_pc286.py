@@ -67,6 +67,9 @@ def _sha256(path: Path) -> str:
 
 
 def source_roots() -> set[str]:
+    _common.ensure_misteross_on_path()
+    from scripts import source_closure
+
     return {
         f"{_PC286_DIR}/rtl",
         f"{_PC286_DIR}/firmware",
@@ -74,8 +77,8 @@ def source_roots() -> set[str]:
         f"{_PC286_DIR}/sim/bootstrap.S",
         f"{_PC286_DIR}/sim/ata_pio_read.inc",
         f"{_PC286_DIR}/sim/int15_loadall.inc",
-        f"{_PC386_DIR}/firmware/vgabios",
-        f"{_PC386_DIR}/firmware/firmware.lock",
+        f"{_PC386_DIR}/firmware/fes_at",
+        *source_closure.imports("test_fes_i386_test386", _common.MISTEROSS),
         f"{_PC386_DIR}/toolchain.lock",
         f"{_PC386_DIR}/rtl",
         "boards/de25nano/pc386/derive.py",
