@@ -1,6 +1,7 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
 module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1, parameter bit VIS_PAIR = 0, parameter bit MODIFIER_VOLUMES = 0) (
-    input  logic               clk, reset, dither,
+    input  logic               clk, reset, dither, argb1555,
+    input  logic [7:0] fb_alpha_threshold,
     input  logic               cmd_valid,
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
@@ -422,10 +423,13 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign pixel_rgb = drain_rgb;
         assign threshold = dither ? THRESHOLD[drain_dither] : 0;
         assign red   = {1'b0,drain_rgb[23:16]} + 9'(threshold[3:1]);
-        assign green = {1'b0,drain_rgb[15:8]}  + 9'(threshold[3:2]);
+        assign green = {1'b0,drain_rgb[15:8]}  + (argb1555 ? 9'(threshold[3:1]) : 9'(threshold[3:2]));
         assign blue  = {1'b0,drain_rgb[7:0]}   + 9'(threshold[3:1]);
-        assign pixel_color = {red[8] ? 5'h1f : red[7:3], green[8] ? 6'h3f : green[7:2],
-                              blue[8] ? 5'h1f : blue[7:3]};
+        wire [4:0] r5 = red[8] ? 5'h1f : red[7:3];
+        wire [5:0] g6 = green[8] ? 6'h3f : green[7:2];
+        wire [4:0] b5 = blue[8] ? 5'h1f : blue[7:3];
+        wire alpha_bit = read_color[drain_bank][31:24] >= fb_alpha_threshold;
+        assign pixel_color = argb1555 ? {alpha_bit, r5, g6[5:1], b5} : {r5, g6, b5};
         logic unused_bits;
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
         assign write_color = fog_resolve || (state == FOG_WAIT && fog_done) ? fogged :
@@ -476,7 +480,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign tag_data = 0;
         assign {prefetch_grant,prefetch_return} = 0;
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
-                          dither, draw_bank, drain_bank, drain_read, drain_address, cmd_blend_mode,
+                          dither, argb1555, fb_alpha_threshold, draw_bank, drain_bank, drain_read, drain_address, cmd_blend_mode,
                           cmd_fog_mode, cmd_fog_alpha, fog_table_wstrb, fog_rgb, vertex_fog_rgb, fog_density, fog_table_data,
                           fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read,
                           modifier_owns_tile, modifier_union, seed_receiver, receiver_value,
