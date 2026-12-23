@@ -6,10 +6,10 @@ package generated
 const (
 	FesMisterShellABIID                      = "fes.mister-shell"
 	FesMisterShellABIMajor            uint16 = 1
-	FesMisterShellABIMinor            uint16 = 10
+	FesMisterShellABIMinor            uint16 = 11
 	FesMisterShellABITag              uint16 = 5
 	FesMisterShellIdentity            uint32 = 0x44324d53
-	FesMisterShellVersion             uint32 = 0x1000a
+	FesMisterShellVersion             uint32 = 0x1000b
 	FesMisterShellPeripheralOffset    uint32 = 0x10300
 	FesMisterShellSpan                uint32 = 0x40
 	FesMisterShellAddressBits         uint32 = 0x6

@@ -2,15 +2,15 @@
   "source": {
     "repository": "fes-system/fes",
     "runtime_base_commit": "03b2fe6a2058ac0401a55a080828a40265159466",
-    "note": "Reviewed fes.mister-shell 1.10 ABI contract (48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR 0x38 and AUDIO_CAP_POP 0x3c) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "14f538ddfbbb45f7754f1260d2e294f76382a29fe68702b5fc99107139676a8d"
+    "note": "Reviewed fes.mister-shell 1.11 ABI contract (the file burst also carries sector data to the user target) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "f2ced0017caf386e8f77195f4d6afc7a9389252d2350751db58e5227bcfe5382"
   },
   "abi_major": 1,
-  "abi_minor": 10,
+  "abi_minor": 11,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65546,
+    "FesMisterShellVersion": 65547,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -37,5 +37,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.11 sector burst on mister.psx; 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

@@ -205,16 +205,28 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
 	std::uint64_t deadline)
 {
+	// From 1.6 a file transfer's data words go through the shell's burst.
+	return Transfer(target, request, output, minor_ >= 6 && target == kFileIoTarget && !output &&
+		request.size() > 1 && request[0] == 0x54, deadline);
+}
+
+Error De25MisterShellSpi::WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t deadline)
+{
+	// From 1.11 the shell strobes a bank into the user target too.
+	return Transfer(kUserIoTarget, request, nullptr, minor_ >= 11 && request.size() > 1, deadline);
+}
+
+Error De25MisterShellSpi::Transfer(std::uint8_t target,
+	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
+	bool burst, std::uint64_t deadline)
+{
 	if (request.empty()) return {ErrorCode::io_failed, "empty GP request", "transport"};
 	std::uint32_t select = 0;
 	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
 	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
 	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
-	// From 1.6 a file transfer's data words go through the shell's burst: the
-	// 0x54 command word over GP, then the words in banks the shell strobes
-	// into hps_io itself, with the file target held selected.
-	const bool burst = minor_ >= 6 && target == kFileIoTarget && !output && request.size() > 1 &&
-		request[0] == 0x54;
+	// A burst sends the command word over GP, then the data words in banks the
+	// shell strobes into hps_io itself, with the target held selected.
 	if (minor_ >= 6) {
 		// A burst left pending (its transfer failed) would strobe stale words
 		// into the next file command; only a new image clears it.

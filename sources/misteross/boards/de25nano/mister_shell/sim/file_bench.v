@@ -71,12 +71,12 @@ module file_bench #(
         .gpo_write(gpo_write), .gpo_data(gpo_data), .gpo_busy(gpo_busy), .gpi(gpi),
         .core_gpo(core_gpo), .core_gpi(core_gpi)
     );
-    wire file_active, file_clk, file_selected, io_ack;
+    wire file_active, file_clk, data_selected, io_ack;
     wire [15:0] file_din;
     fes_mister_file_burst file_burst (
         .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
         .writedata(writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
-        .core_clk(core_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .core_clk(core_clk), .data_selected(data_selected), .io_ack(io_ack),
         .active(file_active), .file_clk(file_clk), .file_din(file_din)
     );
     wire [45:0] hps_bus;
@@ -85,7 +85,7 @@ module file_bench #(
     fes_mister_hps_link link (
         .clk(core_clk), .gp_out(core_gpo), .gp_in(core_gpi),
         .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
-        .file_selected(file_selected), .io_ack_out(io_ack),
+        .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
         .out_vs(1'b0), .core_vs(1'b0)
