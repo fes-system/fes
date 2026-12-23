@@ -11,11 +11,15 @@ does. The bench is sim/shell_tb.cpp.
 
 --file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.6)
 and HPS link in front of the shell's hps_io, sending files word by word and
-by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random.
+by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random,
+and the keyboard commands against ps2_key and the PS/2 lines.
 
 --ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
 fes_mister_window) between a randomised core and a model of the HPS window,
 then sim/ddram_probe_tb.cpp: the DDRAM probe fixture's work on the same path.
+
+--audio runs sim/dc_tb.cpp: the DC blocker on constant levels, a tone and a
+full-scale step.
 """
 from pathlib import Path
 import argparse
@@ -36,7 +40,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "UNDRIVEN", "LATCH", "MULTIDRIVEN", "COMBDLY", "INITIALDLY", "SELRANGE", "TIMESCALEMOD",
            "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
 OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 
 
@@ -128,6 +132,21 @@ def run_file():
         subprocess.run([str(output / "Vfile_bench"), *([] if wide else ["--narrow"])], cwd=output, check=True)
 
 
+def run_audio():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="audio-", dir=parent))
+    print(f"DE25 MiSTer shell audio simulation directory: {output}", flush=True)
+    extra = [w for w in OPTIONAL_WAIVERS
+             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall",
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "fes_mister_dc_blocker", "--Mdir", str(output), "-CFLAGS", "-O2",
+                    str(HERE / "fes_mister_dc_blocker.v"), str(HERE / "sim/dc_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "Vfes_mister_dc_blocker")], cwd=output, check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
@@ -136,11 +155,14 @@ def main():
                         help="the SDRAM bench, with the shell's own fixture core, one chip then two")
     choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
     choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
+    choice.add_argument("--audio", action="store_true", help="the DC blocker bench")
     args = parser.parse_args()
     if args.ddram:
         run_ddram()
     elif args.file:
         run_file()
+    elif args.audio:
+        run_audio()
     elif args.sdram:
         for chips in (1, 2):
             run(HERE / "sim/sdram_probe", "sdram_tb.cpp", sdram_chips=chips)

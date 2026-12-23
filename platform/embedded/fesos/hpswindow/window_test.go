@@ -219,6 +219,32 @@ func TestWindowCheckAndFaultPoisoning(t *testing.T) {
 	}
 }
 
+func TestWindowWaitForQuiesceRetainsGrant(t *testing.T) {
+	ctrl := newFakeController()
+	mem := newFakeMemory(0x10000)
+	w, err := Open(ctrl, mem, GrantConfig{Base: 0x1000, Span: 0x10000, Generation: 2,
+		PollInterval: time.Millisecond, DrainTimeout: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl.mu.Lock()
+	ctrl.regs[generated.FesDe25HpsWindowStatusOffset] = generated.FesDe25HpsWindowStatusGranted
+	ctrl.drainAfter = 3
+	ctrl.mu.Unlock()
+	if err := w.WaitForQuiesce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Ready() {
+		t.Fatal("drain wait revoked the grant")
+	}
+	if _, err := w.GrantSlice(0, 4096); err != nil {
+		t.Fatalf("media lost its grant before retirement: %v", err)
+	}
+	if err := w.ReleaseAfterQuiesce(context.Background()); err != nil || w.Ready() {
+		t.Fatalf("release after media retirement: %v", err)
+	}
+}
+
 func TestWindowReleaseAfterQuiesce(t *testing.T) {
 	// Case 1: Delayed drain succeeds.
 	ctrl := newFakeController()
