@@ -61,12 +61,14 @@ records why ports are forks behind one versioned shell. The contract is
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
-  upstream's `audio_out.v` uses. As there, a DC blocker
-  (`fes_mister_dc_blocker.v`) then takes out the level a core rests at, which
-  is the bottom of the range for one with unsigned samples (`AUDIO_S` = 0).
-  It also hides the step a core makes to its running level when its game
-  starts: sound begins 84 ms after the core's output first moves.
-  `sim.py --audio` is its bench.
+  upstream's `audio_out.v` uses. As there, a 20 kHz low-pass filter
+  (`fes_mister_audio_lowpass.v`) first averages an output that switches
+  faster than anyone can hear. A DC blocker (`fes_mister_dc_blocker.v`) then
+  takes out the level a core rests at, which is the bottom of the range for
+  one with unsigned samples (`AUDIO_S` = 0). It also hides the step a core
+  makes to its running level when its game starts: sound begins 84 ms after
+  the core's output first moves.
+  `sim.py --audio` runs their benches.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`
@@ -111,8 +113,11 @@ records why ports are forks behind one versioned shell. The contract is
                          # (2.5 = a falling-edge register)
   controller_clock = 0   # the core PLL output that clocks the controller
   chips = 2              # optional, 1 if absent (1.7): both board chips
+  capture_clock = 1      # optional: the core reads through the shell's
+                         # capture, clocked by this core PLL output
   forwarded_clock = 3    # optional: the core PLL output altddio_out forwards,
-                         # when it is not the controller's clock
+                         # when it is not the controller's clock (a table
+                         # has this or capture_clock, not both)
   ```
 
   `forwarded_clock` is for a core that gives the chip a phase of its own (N64:
@@ -149,6 +154,55 @@ records why ports are forks behind one versioned shell. The contract is
   upstream-shaped CAS 2 read at 85.909 MHz closes with +0.07 ns setup
   (Slow 100C) and +0.10 ns hold (Fast 0C); NES at CAS 3 with +1.11 / +0.33.
   At 100 MHz CAS 2 has no window. STA decides, and nothing is relaxed.
+- **SDRAM read capture.** Above about 100 MHz at CAS 3 a controller's own
+  registers cannot take `DRAM_DQ`: the chips hold the word for less time than
+  the FPGA's pin delays spread over process, voltage and temperature (at
+  Archie's 126 MHz, 4.9 ns against about 5.3 ns). A port that fast reads
+  through [`sys/fes_sdram_capture.v`](sys/fes_sdram_capture.v) instead. Its
+  fork changes three things, each marked `// FES:`:
+
+  1. its PLL gains an output at the controller's rate, with the phase the
+     pins are sampled at;
+  2. its controller instantiates `fes_sdram_capture` (`capture_clock`,
+     `clock`, `SDRAM_DQ`, `data`, and `FALLING` 0 or 1) and reads `data`
+     where it registered `SDRAM_DQ`;
+  3. its `fes/sdram.toml` names that PLL output as `capture_clock`, and its
+     `read_clock` becomes the edge of the module's hand-off register.
+
+  The module takes the word in the DQ pins' own input registers on the
+  capture clock, where the delay spread is smallest, and hands it to one
+  register on the controller's clock: rising edge, or falling with
+  `FALLING = 1` (a `read_clock` with a half). The hand-off takes the word of
+  the capture edge at least half a clock and less than a clock and a half
+  before its own edge. From the table and the PLL's settings `build.py`
+  works out which capture edge samples the pins and writes both steps'
+  constraints: the chips' tAC and tOH on `DRAM_DQ` with the setup multicycle
+  to that capture edge (hold multicycle 0), and, when the hand-off is a
+  clock or more, a setup multicycle of 2 from the capture registers to the
+  hand-off register with its hold multicycle stated as 0, the default, so
+  that the hold check keeps the next capture's word behind it. It writes no
+  false path and no delay of its own, and the generated comment states the
+  sample point and the hand-off in nanoseconds. For such a port it also
+  times the SDRAM outputs' setup against the fitted -6 grade's 1.5 ns in
+  place of the shell's worst-of-grades 2.0 ns, which half a clock at
+  126 MHz does not leave at the pins; their hold, and every other port's
+  outputs, stay as the shell's SDC has them.
+  It refuses a `capture_clock` beside a `forwarded_clock` (the sample point
+  is worked out for a pin clock that is the controller's, inverted), on a
+  retuned PLL or one the plan does not
+  build as a single IOPLL, an output that is not the controller's rate at
+  half duty, a capture edge within 2% of a clock of an edge it is timed
+  against, a core and a table that do not agree (no instance or more than
+  one, an instance without the key, `FALLING` against `read_clock`), and, in
+  the fit, any other reader of `DRAM_DQ` or of the capture registers.
+  For such a port `SDRAM_CLK` leaves through the pin's own DDIO cell
+  ([`sys/altddio_out_cell.v`](sys/altddio_out_cell.v), staged as
+  `sys/altddio_out.v`), as in the RAM tester's 126 MHz build; every other
+  port keeps the fabric cell. A word read this way reaches the controller
+  later than upstream's own register would have it: at 126 MHz and CAS 3 the
+  fixture's hand-off is 5 clocks after READ where an upstream controller
+  reads at 4, so the fork's state machine waits one clock more.
+  `sim.py --capture` is its bench; the fixture is `sim/sdram_capture`.
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a
@@ -311,7 +365,8 @@ transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
 them, a word a GP handshake and by burst, while the core's `ioctl_wait`
 stalls at random; every word must reach `ioctl_*` in order at the addresses
 `hps_io` counts. The runtime's keyboard commands must each make the right
-`ps2_key` change and leave whole on the PS/2 lines, a full FIFO included. It also checks each burst refusal and that both banks wait
+`ps2_key` change and leave whole on the PS/2 lines, a full FIFO included. Its mounts must reach the
+slot they name, and 1 and 32 blocks must cross whole each way. It also checks each burst refusal and that both banks wait
 until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It
@@ -336,6 +391,23 @@ running, green when both passes matched at their rates and red otherwise, with
 its state bits in bands down the left. It is built as `mister.sdram-probe`,
 with reviewed constraints and an empty signoff table in its own `fes/`
 folder, as a kit-test package only.
+
+`sim.py --capture` runs the read capture's bench (`sim/capture_tb.cpp`): the
+capture fixture's controller (`sim/sdram_capture/rtl/scan.sv`, CAS latency 3,
+bursts of four) reading through `sys/fes_sdram_capture.v`, with the
+controller's clock, `DRAM_CLK` and the capture clock at their real phases and
+a chip model that drives each word when a real chip would, moved by the
+board's delays, and junk between words. The model also checks the power-up
+sequence, both mode registers, tRCD, tRAS, tRC, tRP, tWR and tRFC in clocks
+at 126 MHz, and that a refresh comes often enough. Two scans must match; a
+second run with the chip's words a clock late must end in a mismatch. It then
+elaborates the whole fixture behind the shell. On a kit the fixture
+(`mister.sdram-capture`) scans the whole first chip for ever, about two
+seconds a scan, each odd scan the complement of the one before: its picture
+is blue until two scans have matched, then green, and red for good from the
+first mismatch; the bands down the left show the PLL's lock, two beats and
+the low three bits of the scan count; `UART_TXD` says the first verdict once
+("SDRAM capture: match" or "mismatch").
 
 ## Runtime
 

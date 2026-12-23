@@ -85,7 +85,7 @@ UCODE = CORE + "vendor/mcl86/mcl86_ucode.mem"
 HEADERS = (CORE + "vendor/kf8255/KF8255_Definitions.svh", COMMON + "vendor/kf8253/KF8253_Definitions.svh",
            COMMON + "vendor/kf8259/KF8259_Common_Package.svh")
 SHARED_FILES = ("fes_pcxt_core.v", "fes_pcxt_firmware.v")
-WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v", "fes_de25_pcm_capture.v")
 LOCAL_FILES = ("fes_de25_pcxt_standard.v", "fes_de25_pcxt_standard_hw.tcl", "pcxt-clocks.sdc",
                "signoff_bases.py", "machine_pll.ip", "derive.py", "build.py")
 SOURCES = ({BOARD + "pcxt/" + name for name in LOCAL_FILES} |

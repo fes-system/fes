@@ -1843,6 +1843,17 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	// Put the running game's save away first: this may be the same game again.
+	// Its save stays bound until the core is known to take the new file.
+	if (cartridge_backup_) {
+		const Error flushed = FlushSave();
+		if (!flushed.ok()) return flushed;
+	}
+	const auto release_save = [this] {
+		cartridge_backup_.reset();
+		cartridge_record_ = {};
+		cartridge_sync_pending_ = false;
+	};
 	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
@@ -1886,8 +1897,12 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
 	}
-	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
+		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
+		if (!error.ok()) return error;
+		release_save();
 		return active_driver_->LoadMedia(bytes, deadline);
+	}
 	if (!n64) {
 		error = game_is_the_librarys();
 		if (!error.ok()) return error;
@@ -1899,7 +1914,9 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	if (error.ok()) error = file->Read(&record);
 	if (error.ok()) error = file->CheckWritable();
 	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (error.ok()) error = active_driver_->AdmitMedia(bytes, &record.bytes, deadline);
 	if (!error.ok()) return error;
+	release_save();
 	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);

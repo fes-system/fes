@@ -127,7 +127,7 @@ public:
 			dout = 0;
 		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
-			if (++count == 0) { command = word; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
+			if (++count == 0) { command = word & 0xff; ack_slot = word >> 8; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else if (sd_core) dout = Sd(word);
@@ -168,7 +168,7 @@ public:
 			return count == 2 ? std::uint16_t(sector < 0 ? 0 : sector) : 0;
 		}
 		const std::size_t at = std::size_t(sector) * 512 + std::size_t(count - 1) * (wide ? 2 : 1);
-		if ((command == 0x17 || command == 0x18) && sector >= 0 && at < ram.size()) {
+		if ((command == 0x17 || command == 0x18) && ack_slot == drive && sector >= 0 && at < ram.size()) {
 			if (command == 0x17) {
 				ram[at] = std::uint8_t(word);
 				if (wide) ram[at + 1] = std::uint8_t(word >> 8);
@@ -186,13 +186,15 @@ public:
 	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, slot 0, one block.
 	std::uint16_t SdStatus() const
 	{
-		return std::uint16_t(0x8000 | 2 << 6 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
+		return std::uint16_t(0x8000 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
 	}
 	bool sd_core = false, saves = true, save_level = false, mounted_in_download = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
+	// The slot the core's requests are for, and the one the host acknowledged.
+	int drive = 0, ack_slot = 0;
 	std::vector<std::uint16_t> times;
 	// Each UIO_KEYBOARD command's bytes.
 	std::vector<std::vector<std::uint8_t>> keys;
@@ -1436,7 +1438,8 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 // Every reading of the clock is a millisecond later, so waits end.
 class SteppingClock final : public Clock {
 public:
-	std::uint64_t NowMs() const override { return ++now; }
+	// A millisecond passes every calls_per_ms reads of the clock.
+	std::uint64_t NowMs() const override { return now += ++calls % calls_per_ms == 0; }
 	bool WallTime(std::time_t* seconds, std::tm* local) const override
 	{
 		if (!wall) return false;
@@ -1446,7 +1449,8 @@ public:
 		local->tm_hour = 23; local->tm_min = 45; local->tm_sec = 6;
 		return true;
 	}
-	mutable std::atomic<std::uint64_t> now{1};
+	mutable std::atomic<std::uint64_t> now{1}, calls{0};
+	std::uint64_t calls_per_ms = 1;
 	std::time_t wall = 0;
 };
 
@@ -1527,6 +1531,133 @@ void TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack()
 		assert(driver.ReadBackup(&saved, ~0ull).code == mister::ErrorCode::save_failed);
 		assert(driver.Quiesce(context, ~0ull).error.ok());
 	}
+}
+
+void TestADriveTakesTheTypesItsEntryLists()
+{
+	// CoCo 2, Spectrum and Apple II shapes: a file entry, then drives.
+	const char* coco = "COCO2;;F1,CCCROM,Load;S0,DSK,Drive 0;S1,DSKJVC,Drive 1;";
+	MisterMountEntry entry;
+	assert(MisterMountFor(coco, 0, "dsk", &entry) && entry.slot == 0);
+	assert(MisterMountFor(coco, 0, "JVC", &entry) && entry.slot == 1 && entry.extensions.size() == 2);
+	assert(!MisterMountFor(coco, 0, "ccc", &entry) && !MisterMountFor(coco, 0, "", &entry));
+	assert(MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 1u << 1, "st", &entry) && entry.slot == 2);
+	assert(!MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 0, "st", &entry));
+	assert(MisterMountFor("X;;S,VHD;", 0, "vhd", &entry) && entry.slot == 0);
+	// A tape goes to the file entry that loads it, though a drive takes one too.
+	const char* svi = "SVI328;;-;F1,BINROM,Cartridge;H1F2,CAS,Tape;S2,CAS,Tape save;-;H2S0,DSK,Disk A;F0,ROM;";
+	MisterFileEntry file;
+	assert(MisterFirstFileEntry(svi, 0, &file, "cas") && file.slot == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "ROM") && file.slot == 1 && file.extensions.size() == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "dsk") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 1u << 1, &file, "cas") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 0, &file) && file.slot == 1);
+	// The options field is not a drive, nor is a slot the mount command cannot name.
+	assert(!MisterMountFor("NES;SS3E000000:200000;FS,NES;", 0, "nes", &entry));
+	assert(!MisterMountFor("X;;S7,DSK;", 0, "dsk", &entry));
+}
+
+void TestALaunchedDiskIsMountedOnItsDrive()
+{
+	for (const bool wide : {false, true}) {
+		FakeShell fake;
+		fake.wide = wide;
+		fake.config = "Acorn;;F1,ROM;S0,VHD;S2,SSDDSD,Drive 0;";
+		fake.sd_core = true;
+		fake.drive = 2;
+		// The worker has a second for four requests; each word reads the clock.
+		SteppingClock clock;
+		clock.calls_per_ms = 100;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		std::vector<std::uint8_t> disk(4096), saved;
+		for (std::size_t i = 0; i < disk.size(); ++i) disk[i] = std::uint8_t(i * 7 + i / 512);
+		const auto load = [&](const std::vector<std::uint8_t>& file, std::vector<std::uint8_t>* save) {
+			fake.ram.assign(disk.size(), 0);
+			fake.files.clear();
+			assert(save ? driver.LoadCartridge(file, save, ~0ull).ok() : driver.LoadMedia(file, ~0ull).ok());
+			assert(fake.files.empty() && fake.mount_size == disk.size());
+		};
+		const auto read = [&](const std::vector<std::uint8_t>& expected) {
+			for (int i = 0; i < 2000 && fake.reading >= 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(fake.ram == expected);
+		};
+		// With nowhere to keep its writes the disk is read-only.
+		driver.NameMedia("dsd");
+		load(disk, nullptr);
+		assert(fake.mounted == (0x80 | 1u << 2));
+		read(disk);
+		assert(!driver.ReadBackup(&saved, ~0ull).ok());
+
+		// A library game keeps them as its save, which starts empty.
+		assert(driver.KeepsSave(disk));
+		std::vector<std::uint8_t> save;
+		load(disk, &save);
+		assert(fake.mounted == 1u << 2);
+		read(disk);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved.empty());
+		auto played = disk;
+		for (std::size_t i = 512; i < 1024; ++i) played[i] ^= 0xff;
+		fake.ram = played;
+		fake.writing = 0;
+		for (int i = 0; i < 2000 && fake.writing >= 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+
+		// The next launch mounts that save in place of the user's file, and
+		// one that is not the disk's size is refused.
+		save = played;
+		load(disk, &save);
+		read(played);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+		save.resize(512);
+		assert(driver.LoadCartridge(disk, &save, ~0ull).code == mister::ErrorCode::invalid_request);
+		// The disk that was in the drive is still there, with its save.
+		read(played);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+
+		// Boot ROMs still go first; the disk is what follows them.
+		std::vector<std::uint8_t> stream{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1', 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0xaa, 0xbb};
+		stream.insert(stream.end(), disk.begin(), disk.end());
+		fake.ram.assign(disk.size(), 0);
+		assert(driver.LoadMedia(stream, ~0ull).ok());
+		assert(fake.files.size() == 4 && fake.mount_size == disk.size());
+		read(disk);
+		// Larger than a save may be: no writes kept.
+		assert(!driver.KeepsSave(std::vector<std::uint8_t>((1u << 20) + 512)));
+		// A file entry's own type is still sent.
+		fake.files.clear();
+		driver.NameMedia("rom");
+		assert(driver.LoadMedia(disk, ~0ull).ok() && !fake.files.empty());
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+	}
+	// A type Main_MiSTer converts is refused, not mounted as it is.
+	FakeShell fake;
+	fake.config = "C64;;S0,D64G64,Drive 8;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	driver.NameMedia("d64");
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::unsupported_interface && fake.mounted == 0);
+}
+
+void TestADiskImageStaysItsSize()
+{
+	MisterDiskImage disk(1, std::vector<std::uint8_t>(700, 5), false);
+	std::vector<std::uint8_t> block(512, 0);
+	disk.ReadSd(1, 1, 512, &block);
+	assert(block[187] == 5 && block[188] == 0);
+	assert(disk.WriteSd(1, 1, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.WriteSd(1, 9, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.WriteSd(0, 0, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.image().size() == 700 && disk.image()[511] == 5 && disk.image()[699] == 9 && disk.writes() == 1);
+	MisterDiskImage locked(0, {1, 2}, true);
+	assert(locked.WriteSd(0, 0, 512, block).ok() && locked.image()[0] == 1 && locked.writes() == 0);
 }
 
 void TestOnlyAFileWithBatteryRamKeepsASave()
@@ -1702,6 +1833,9 @@ int main()
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
 	TestOnlyAFileWithBatteryRamKeepsASave();
+	TestADriveTakesTheTypesItsEntryLists();
+	TestALaunchedDiskIsMountedOnItsDrive();
+	TestADiskImageStaysItsSize();
 	TestANewGameGetsABlankSaveOfItsHardware();
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();

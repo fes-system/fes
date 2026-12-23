@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,11 +155,81 @@ func TestFirstBootWithoutRandomnessWritesNothing(t *testing.T) {
 	}
 }
 
+func TestFirstBootAdoptsFesosIdentity(t *testing.T) {
+	const id = "12345678-2222-4333-8444-555555555555"
+	const tok = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	c := newCard(t, 1)
+	agentJSN := filepath.Join(filepath.Dir(c.boot.FATRoot), "FES", "AGENT.JSN")
+	if err := os.MkdirAll(filepath.Dir(agentJSN), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentJSN, []byte(`{"target_id":"`+id+`","token":"`+tok+`","port":8182}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Adoption must not require fresh randomness.
+	c.boot.Random = bytes.NewReader(nil)
+	if err := c.boot.run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.token(t); got != tok {
+		t.Fatalf("adopted token %q != %q", got, tok)
+	}
+	gotID, err := os.ReadFile(filepath.Join(c.boot.FATRoot, "target-id"))
+	if err != nil || strings.TrimSpace(string(gotID)) != id {
+		t.Fatalf("target-id=%q err=%v", gotID, err)
+	}
+	if strings.Contains(c.log.String(), tok) {
+		t.Fatal("adopted token was logged")
+	}
+}
+
+func TestFirstBootIgnoresCorruptFesosIdentity(t *testing.T) {
+	c := newCard(t, 5)
+	agentJSN := filepath.Join(filepath.Dir(c.boot.FATRoot), "FES", "AGENT.JSN")
+	if err := os.MkdirAll(filepath.Dir(agentJSN), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(agentJSN, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.boot.run(); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.token(t); len(got) != 64 {
+		t.Fatalf("expected fallback random token, got len %d", len(got))
+	}
+	if _, err := os.Lstat(filepath.Join(c.boot.FATRoot, "target-id")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected target-id written: %v", err)
+	}
+}
+
 func TestIsMountPoint(t *testing.T) {
 	if mounted, err := isMountPoint("/proc"); err != nil || !mounted {
 		t.Fatalf("/proc: %v %v", mounted, err)
 	}
 	if mounted, err := isMountPoint(t.TempDir()); err != nil || mounted {
 		t.Fatalf("plain directory: %v %v", mounted, err)
+	}
+}
+
+// The image build refuses any file with text that reads as a built-in
+// credential, so the template for agent.toml must not look like one.
+func TestProgramPassesTheImageSecretScan(t *testing.T) {
+	scanner, err := filepath.Abs("../../../../image/scripts/scan-target-image-secrets.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"arm", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			root := t.TempDir()
+			build := exec.Command("go", "build", "-o", filepath.Join(root, "fes-kit-data"), ".")
+			build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("build: %v\n%s", err, out)
+			}
+			if out, err := exec.Command("sh", scanner, root).CombinedOutput(); err != nil {
+				t.Fatalf("scan: %v\n%s", err, out)
+			}
+		})
 	}
 }
