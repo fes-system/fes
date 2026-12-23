@@ -6,6 +6,9 @@ set_module_property GROUP "FES/Diagnostics"
 set_module_property AUTHOR "FES"
 set_module_property INSTANTIATE_IN_SYSTEM_MODULE true
 set_module_property EDITABLE false
+add_parameter EDID BOOLEAN false
+set_parameter_property EDID HDL_PARAMETER true
+set_parameter_property EDID VISIBLE false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_scanout_guard
 add_fileset_file fes_de25_scanout_guard.v VERILOG PATH fes_de25_scanout_guard.v TOP_LEVEL_FILE
@@ -62,3 +65,13 @@ add_interface_port avm avm_response response Input 2
 add_interface_port avm avm_write write Output 1
 add_interface_port avm avm_writedata writedata Output 32
 add_interface_port avm avm_writeresponsevalid writeresponsevalid Input 1
+
+add_interface edid conduit end
+add_interface_port edid edid_serial serial Input 1
+set_module_property ELABORATION_CALLBACK elaborate
+proc elaborate {} {
+    if {![get_parameter_value EDID]} {
+        set_port_property edid_serial TERMINATION true
+        set_port_property edid_serial TERMINATION_VALUE 1
+    }
+}

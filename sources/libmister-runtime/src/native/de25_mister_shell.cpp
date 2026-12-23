@@ -10,8 +10,10 @@
 #include <bitset>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <string>
 #include <utility>
 
 namespace mister { namespace native {
@@ -32,6 +34,14 @@ constexpr std::size_t kUartLineBytes = 160;
 constexpr std::size_t kUartStepBytes = 256;
 
 Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
+// A stalled wait names what it waited for and the last word it read, so a kit
+// log tells a stopped core clock (GPO not taken) from a lost ack.
+Error Stalled(const std::string& wait, const char* reg, std::uint32_t value)
+{
+	char text[24];
+	std::snprintf(text, sizeof(text), "%s 0x%08x", reg, value);
+	return {ErrorCode::io_failed, "deadline exceeded: " + wait + ", " + text, "transport"};
+}
 Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is not identified", "identity"}; }
 bool CaseEqual(const std::string& a, const char* b)
 {
@@ -165,8 +175,7 @@ Error De25MisterShellSpi::WriteGpo(std::uint32_t value, std::uint64_t deadline)
 		Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
 		if (!error.ok()) return error;
 		if (!(status & FesMisterShellStatusGpoBusy)) break;
-		error = Expired(deadline);
-		if (!error.ok()) return error;
+		if (clock_.NowMs() >= deadline) return Stalled("the core has not taken the last GPO word", "GPO", gpo_);
 	}
 	Error error = mmio_.Write32(FesMisterShellGpoOffset, value);
 	if (error.ok()) gpo_ = value;
@@ -222,8 +231,9 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 		for (;;) {
 			Error result = mmio_.Read32(FesMisterShellGpiOffset, observed);
 			if (!result.ok() || bool(*observed & FesMisterShellGpAckMask) == high) return result;
-			result = Expired(deadline);
-			if (!result.ok()) return result;
+			if (clock_.NowMs() >= deadline)
+				return Stalled(high ? "the core has not acknowledged a word" : "the core has not dropped its acknowledge",
+					"GPI", *observed);
 		}
 	};
 	for (std::size_t index = 0; error.ok() && index < (burst ? 1 : request.size()); ++index) {
@@ -246,19 +256,18 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 
 Error De25MisterShellSpi::Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline)
 {
-	auto wait_status = [&](std::uint32_t bit, bool set) -> Error {
+	auto wait_status = [&](std::uint32_t bit, bool set, const char* wait) -> Error {
 		for (;;) {
 			std::uint32_t status = 0;
 			Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
 			if (!error.ok() || bool(status & bit) == set) return error;
-			error = Expired(deadline);
-			if (!error.ok()) return error;
+			if (clock_.NowMs() >= deadline) return Stalled(wait, "STATUS", status);
 		}
 	};
 	Error error;
 	for (std::size_t at = 0; error.ok() && at < count;) {
 		// One bank fills while the other drains.
-		error = wait_status(FesMisterShellStatusFileReady, true);
+		error = wait_status(FesMisterShellStatusFileReady, true, "no file bank came free");
 		const std::size_t n = std::min<std::size_t>(count - at, FesMisterShellFileBankWords);
 		for (std::size_t i = 0; error.ok() && i < n; i += 2) {
 			const std::uint32_t high = i + 1 < n ? words[at + i + 1] : 0;
@@ -267,7 +276,7 @@ Error De25MisterShellSpi::Burst(const std::uint16_t* words, std::size_t count, s
 		if (error.ok()) error = mmio_.Write32(FesMisterShellFileCommitOffset, std::uint32_t(n));
 		at += n;
 	}
-	if (error.ok()) error = wait_status(FesMisterShellStatusFileBusy, false);
+	if (error.ok()) error = wait_status(FesMisterShellStatusFileBusy, false, "the core has not taken the file bank");
 	std::uint32_t fault = 0;
 	if (error.ok()) error = mmio_.Read32(FesMisterShellFaultOffset, &fault);
 	if (error.ok() && (fault & FesMisterShellFaultFile))

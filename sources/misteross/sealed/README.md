@@ -29,10 +29,10 @@ digests here and in the FES pin.
 
 | Field | Value |
 | --- | --- |
-| Source recipe | `python3 sources/misteross/boards/de25nano/splash/build.py --output <dir>` (`de25-hps-first-pure-fpga-splash-v1`, 720p60 ADV7513 HDMI) |
-| Sealed | FES `1c46f6e9c8e65b2f304f12f60e737ae1b15911f7` (PR #536; Dual-Boot Selector verified on PR #545) |
-| sha256 | `99542a5dbd64cbe288b98253c260a4d7f0843471410e2a2cd6899b8aaa52e8c8` |
-| size | 1044480 |
+| Source recipe | `python3 sources/misteross/boards/de25nano/splash/build.py build --vendor-archive <zip> --output <dir>` (`de25-hps-first-pure-fpga-splash-v1`, 720p60 ADV7513 HDMI, idle clocked 256-bit SMMU `f2sdram` terminated by `fes_de25_f2sdram_idle` for `#878`) |
+| Sealed | FES `2b5371d237dfc8ba8fc324813a42d16ffafa4b6d` (Issue #878; `TRWU8J8G` verified across U-Boot reset with/without reload, Linux panic reboot, and clean restore) |
+| sha256 | `4e3da9d89f11a0f472d7616ee50884223a0b6ec897aaaead7c9feeeef04e4f52` |
+| size | 1073152 |
 | Provenance | `sealed/fes-de25-splash.build-summary.json` |
 | Lane | Quartus Prime Pro 26.3 (`A5EB013BB23BE4SCS`, `hps/linux-boot.core.rbf`) |
 

@@ -670,6 +670,17 @@ public:
   if(!pending)return;
   keyboard_generation_=generation;keyboard_steps_=0;
  }
+
+ Error ReadDisplayEdid(DisplayEdid* result)
+ {
+  if (!result) return Invalid("display EDID needs a result");
+  {
+   std::lock_guard<std::mutex> lock(mutex_);
+   if (!started_ || stopping_) return Busy("runtime is not started");
+  }
+  return hardware_.ReadDisplayEdid(result);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -3269,6 +3280,7 @@ Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t gen
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
 Error Runtime::SetDisplayRefresh(std::uint32_t hz) {return impl_->SetDisplayRefresh(hz);}
+Error Runtime::ReadDisplayEdid(DisplayEdid* result) {return impl_->ReadDisplayEdid(result);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,

@@ -72,9 +72,12 @@ bytecode from a previous checkout, including in the nested package parser.
 
 For Digger, use the selected kit's stable video loopback:
 `/dev/v4l/by-id/fes-shadowcast-hil` for Kit A or
-`/dev/v4l/by-id/fes-4kpro-hil` for Kit B. The audio recorder verifies that
-the named ALSA card and loopback fanout share the kit's expected physical USB
-capture device before recording and throughout the diagnostic. Select the
+`/dev/v4l/by-id/fes-4kpro-hil` for Kit B. Kit A's HDMI picture is bridged
+from clawz into that loopback; Powerboat has no local USB capture or ALSA
+card for Kit A, so local audio recording is refused. On Kit B the audio
+recorder verifies that the named ALSA card and loopback fanout share the
+kit's expected physical USB capture device before recording and throughout
+the diagnostic. Select the
 separately built game floppy in a **new owned session** and use a new evidence
 directory. Game mode also requires at least one private opening-player template
 from the exact game build. Each template is a raw 32×34 RGB image (3264 bytes)
