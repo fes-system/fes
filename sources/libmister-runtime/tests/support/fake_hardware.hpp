@@ -122,6 +122,12 @@ public:
  mister::Error SetDisplayRefresh(std::uint32_t hz) override {
   display_refreshes.push_back(hz);return display_refresh_result;
  }
+ mister::DisplayEdid display_edid;
+ mister::Error display_edid_result;
+ mister::Error ReadDisplayEdid(mister::DisplayEdid* out) override {
+  if(display_edid_result.ok())*out=display_edid;
+  return display_edid_result;
+ }
  // A failure models a plane whose drain is not proved: launcher focus stays.
  mister::Error SetSessionDisplay(bool visible,bool launcher_focus) override {
   ++session_display_calls;if(on_session_display)on_session_display();

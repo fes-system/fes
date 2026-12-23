@@ -524,6 +524,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
 	app.SetDisplayRefreshSetter(setDisplayRefresh)
+	app.SetDisplayEDIDReader(func(context.Context) ([]byte, error) { return scanout.HDMIOutput.EDID() })
 	app.SetDisplayModesEnabled(expectedDisplayModes == "1")
 	if len(startup.Themes) > 0 {
 		app.SetInstalledThemes(startup.Themes)

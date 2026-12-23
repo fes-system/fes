@@ -218,7 +218,9 @@ The default automatically generates agent and launcher configuration from the
 existing private host configuration, as the conventional media builder does.
 The operator does not create configuration files on the card. For intentional
 unprovisioned CI media use `scripts/appliance_media.py build --unprovisioned`
-with the same release/bootstrap/output arguments. An explicit `--agent-config`
+with the same release/bootstrap/output arguments; such a card
+[provisions itself on first boot](bootable-media.md#first-boot-of-an-unprovisioned-card).
+An explicit `--agent-config`
 supports nonstandard provisioning. The legacy `make media` path remains available
 for direct-root images.
 

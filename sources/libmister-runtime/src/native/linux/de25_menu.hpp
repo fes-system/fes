@@ -63,6 +63,10 @@ public:
  virtual Error SetRefresh(int,std::uint64_t,std::uint32_t) {
   return {ErrorCode::unsupported_interface,"this core outputs 60 Hz only","menu"};
  }
+ // unsupported_interface: this kernel or bitstream does not read the EDID.
+ virtual Error Edid(int,std::uint64_t,DisplayEdid*) {
+  return {ErrorCode::unsupported_interface,"this core does not read the display's EDID","menu"};
+ }
  virtual Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t)=0;
  virtual Error RevokeGrant(int fd,bool* done) {
   (void)fd;
@@ -116,6 +120,8 @@ public:
  // Remembers the output rate for every later allocation and applies it to the
  // live one. Each FPGA configuration starts at 60 Hz, so Bind applies it again.
  Error SetRefresh(std::uint32_t hz,std::uint64_t deadline);
+ // What the bound scanout last read from the display.
+ Error ReadEdid(DisplayEdid*);
  // The rate the bound scanout was last given; safe from any thread.
  std::uint32_t RefreshHz() const {return refresh_hz_.load();}
  Error RunBlit(std::uint32_t,std::uint32_t,std::uint8_t,std::uint64_t) override;

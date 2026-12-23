@@ -184,7 +184,11 @@ type reply struct {
 		PackageID string `json:"package_id"`
 	} `json:"active_package"`
 	MenuDisplay *Status `json:"menu_display"`
-	MenuFrame   *struct {
+	DisplayEDID *struct {
+		Result string `json:"result"`
+		Hex    string `json:"edid_hex"`
+	} `json:"display_edid"`
+	MenuFrame *struct {
 		Generation        uint64  `json:"generation"`
 		FrameMapping      bool    `json:"frame_mapping"`
 		Slot              *int    `json:"slot"`

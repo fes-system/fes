@@ -267,6 +267,9 @@ public:
   if (!de25_menu_) return Hardware::SetDisplayRefresh(hz);
   return de25_menu_->SetRefresh(hz, clock_.NowMs() + timeouts_.core_io_ms);
  }
+ Error ReadDisplayEdid(DisplayEdid* result) override {
+  return de25_menu_ ? de25_menu_->ReadEdid(result) : Hardware::ReadDisplayEdid(result);
+ }
  std::uint32_t DisplayRefreshHz() const override {
   return de25_menu_ ? de25_menu_->RefreshHz() : Hardware::DisplayRefreshHz();
  }
