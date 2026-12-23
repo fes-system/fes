@@ -1114,12 +1114,41 @@ class FpgaDdrTest(unittest.TestCase):
                 (self.TABLE.replace("version = 1", "version = 2"), True, "version 1"),
                 (self.TABLE.replace("fpga", "hps"), True, "HPS DDR window"),
                 (self.TABLE + "extra = 1\n", True, "has the keys"),
+                (self.TABLE + "single_pll_ppm = 0\n", True, "1 to 1000"),
+                (self.TABLE + "single_pll_ppm = 1001\n", True, "1 to 1000"),
+                (self.TABLE + "single_pll_ppm = 450.0\n", True, "whole number"),
                 ("version", True, "fes/ddram.toml")):
             with self.subTest(table=table, drives=drives), tempfile.TemporaryDirectory() as directory:
                 root = self.port(directory, table, drives=drives)
                 with self.assertRaisesRegex(build.PortSpecError, message):
                     build.port_spec(root, "mister.core", pll_mode="single")
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
+
+    def test_one_iopll_only_within_the_reviewed_limit(self):
+        # Two of PSX's clocks: exact from two IOPLLs, 152.46 ppm off from one.
+        def port(directory, extra):
+            root = self.port(directory, self.TABLE + extra)
+            path = root / "rtl/pll/pll_0002.v"
+            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "67.737600")
+                            .replace("5820 ps", "0 ps"))
+            return root
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "")
+            self.assertEqual(build.port_spec(root, "mister.core").clocks[0].mode, "cascade")
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "single_pll_ppm = 153\n")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+            clock, = build.port_spec(root, "mister.core").clocks
+            self.assertEqual(clock.mode, "single")
+            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 152.46, 2)
+            self.assertIn("pll mode: single", build.pll_report(root))
+            # A plan named on the command line is the caller's own.
+            self.assertEqual(build.port_spec(root, "mister.core", pll_mode="cascade").clocks[0].mode, "cascade")
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "single_pll_ppm = 152\n")
+            with self.assertRaisesRegex(build.PortSpecError, "152.5 ppm off"):
+                build.port_spec(root, "mister.core")
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), "152.5 ppm off")
 
     def test_refuses_a_retuned_ddram_clock(self):
         with tempfile.TemporaryDirectory() as directory:
