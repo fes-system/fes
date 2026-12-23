@@ -213,9 +213,8 @@ records why ports are forks behind one versioned shell. The contract is
   126 MHz does not leave at the pins; their hold, and every other port's
   outputs, stay as the shell's SDC has them.
   It refuses a `capture_clock` beside a `forwarded_clock` (the sample point
-  is worked out for a pin clock that is the controller's, inverted), on a
-  retuned PLL or one the plan does not
-  build as a single IOPLL, an output that is not the controller's rate at
+  is worked out for a pin clock that is the controller's, inverted), a PLL
+  the plan does not build with both clocks on one IOPLL, an output that is not the controller's rate at
   half duty, a capture edge within 2% of a clock of an edge it is timed
   against, a core and a table that do not agree (no instance or more than
   one, an instance without the key, `FALLING` against `read_clock`), and, in
@@ -228,6 +227,19 @@ records why ports are forks behind one versioned shell. The contract is
   fixture's hand-off is 5 clocks after READ where an upstream controller
   reads at 4, so the fork's state machine waits one clock more.
   `sim.py --capture` is its bench; the fixture is `sim/sdram_capture`.
+
+  The PLL may be one the core retunes between NTSC and PAL (Mega Drive's
+  107.386 and 106.407 MHz). A phase is a count of VCO periods held in its
+  output's C counter word, so the plan then gives every setting of
+  `fes/pll_reconfig_profiles.json` the same C counters: a retune moves only N
+  and M, the bridge never writes a C word, and the PLL's reset loads the same
+  phase again. Every period and phase is then longer by one ratio in the
+  slower setting. The fit times the PLL's own setting, which must be the
+  fastest, and every check of the read gains time in the slower ones except
+  the hold at the pins, whose loss the generated constraints take off tOH.
+  `build.py` refuses settings without common counters, a setting faster than
+  the PLL's own, and a hand-off more than a clock after the capture edge
+  (its hold would shrink too; use the edge half a clock earlier).
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a

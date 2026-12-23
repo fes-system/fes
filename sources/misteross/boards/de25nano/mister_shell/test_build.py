@@ -1801,8 +1801,6 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertEqual(problems(pll, capture_table(5)), [])
         self.assertIn("hands the word on before CAS latency 3 returns it", problems(pll, capture_table(3))[0])
         self.assertIn("no output 2", problems(pll, capture_table(5, capture_clock=2))[0])
-        self.assertIn("not retuned", problems(capture_pll(126.0, 6349, retuned=True), capture_table(5))[0])
-        self.assertIn("not retuned", problems(pll, capture_table(5), [{"k": 1, "targets_hz": [126e6, 126e6]}])[0])
         other = build.port.CorePll(50.0, (build.port.PllOutput(0, 126.0, 0, 50),
                                           build.port.PllOutput(1, 63.0, 6349, 50)), (), False, None, False)
         self.assertIn("outclk_1 is not outclk_0's rate", problems(other, capture_table(5))[0])
@@ -1815,6 +1813,56 @@ class SdramCaptureTest(unittest.TestCase):
                       problems(capture_pll(126.0, period / 2 - 100), capture_table(4.5))[0])
         # The chips' own limit still applies.
         self.assertIn("CAS latency 3 allows", problems(capture_pll(170.0, 4000), capture_table(5))[0])
+
+    def test_a_retuned_pll_keeps_the_captures_proportions(self):
+        # Mega Drive: 107.386 MHz (NTSC, the fit's setting) and 106.407 MHz (PAL).
+        def settings(*rates, common=True):
+            return build.ReconfigProfiles([{"k": k, "targets_hz": [hz, hz]} for k, hz in enumerate(rates)],
+                                          common_counters=common)
+        pll, table = capture_pll(107.38635, 5500, retuned=True), capture_table(4.5)
+        ntsc, pal = 107386350.0, 106406848.0
+        profiles = settings(ntsc, pal)
+        self.assertEqual(build.sdram_controller_problems(pll, table, profiles, "t"), [])
+        plan = build.pll_plan(pll, reconfig_profiles=profiles)
+        reconfig = plan["hvio_reconfig"]
+        for setting in reconfig["profiles"]:
+            self.assertEqual(setting["c_divs"], reconfig["base"]["c_divs"])
+            self.assertLess(setting["err_ppm"], 50.0)
+            # The bridge leaves the C words alone: the capture's phase is in one of them.
+            self.assertEqual(setting["c_mask"], 0)
+        stretch = build.retune_stretch(plan)
+        self.assertAlmostEqual(stretch, ntsc / pal, places=3)
+        # A phase of 5500 ps grows with the period; the hold at the pins is timed for it.
+        timing = build.sdram_capture_timing(pll, table, "t")
+        slow = build.sdram_capture_timing(
+            capture_pll(107.38635 / stretch, 5500 * stretch, retuned=True), table, "t")
+        self.assertEqual((slow.setup, slow.handoff_setup), (timing.setup, timing.handoff_setup))
+        lost = (slow.sample_ps - slow.period_ps) - (timing.sample_ps - timing.period_ps)
+        self.assertGreater(lost, 0)
+        text = build.sdram_read_sdc("mister.fast", table, pll, stretch).decode()
+        written = float(re.search(r"set_input_delay -clock DRAM_CLK -min (\S+)", text).group(1))
+        self.assertLessEqual(written, 2.5 - lost / 1000 + 1e-9)
+        self.assertGreater(written, 2.5 - lost / 1000 - 0.0011)
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 5.500", text)
+        # A PLL that is not retuned keeps the chips' own figure.
+        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500",
+                      build.sdram_read_sdc("mister.fast", table, pll).decode())
+
+        def refusal(profiles, table=table, pll=pll):
+            return build.sdram_controller_problems(pll, table, profiles, "t")[0]
+        self.assertIn("needs its settings in fes/pll_reconfig_profiles.json", refusal(()))
+        self.assertIn("do not share one set of C counters", refusal(settings(ntsc, pal, common=False)))
+        self.assertIn("faster than the PLL's own", refusal(settings(ntsc, 108.0e6)))
+        # This hand-off, more than a clock after the capture edge, loses hold as the clocks stretch.
+        self.assertIn("half a clock earlier than read_clock 5", refusal(profiles, table=capture_table(5)))
+
+    def test_a_tree_with_a_capture_plans_its_retunes_with_common_counters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            nes_profiles(root)
+            self.assertFalse(build.load_reconfig_profiles(root).common_counters)
+            (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
+            self.assertTrue(build.load_reconfig_profiles(root).common_counters)
 
     def test_the_capture_fixture_is_a_port_the_shell_builds(self):
         self.assertEqual(build.check_port(CAPTURE), [])

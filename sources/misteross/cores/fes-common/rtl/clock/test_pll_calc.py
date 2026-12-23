@@ -60,6 +60,17 @@ class PllCalcTests(unittest.TestCase):
             for target, c in zip(targets, stage["c_divs"]):
                 self.assertLess(abs(stage["vco_hz"] / c - target) / target * 1e6, 10.0)
 
+    def test_retune_cascade_can_hold_every_set_to_the_same_counters(self):
+        # Mega Drive's clocks: free counters pick C 10 and 11 for the fast output.
+        ntsc, pal = (53_693_175.0, 107_386_350.0), (53_203_424.0, 106_406_848.0)
+        free = CALC.best_retune_cascade((ntsc, pal), mid_divider=2)
+        self.assertNotEqual(*(stage["c_divs"] for stage in free["stages"]))
+        plan = CALC.best_retune_cascade((ntsc, pal), mid_divider=2, common_c=True)
+        self.assertEqual(*(stage["c_divs"] for stage in plan["stages"]))
+        self.assertLess(plan["max_err_ppm"], 50.0)
+        for stage in plan["stages"]:
+            self.assertLessEqual(stage["vco_hz"], CALC.VCO_MAX_SG4_HZ)
+
     def test_hvio_cdiv_exact_12_288_mhz_fraction(self):
         params = CALC.hvio_cdiv_params(12_288_000, 1_020_000_000, 83, 20)
         self.assertEqual(params["slot_cycles"], 21)
