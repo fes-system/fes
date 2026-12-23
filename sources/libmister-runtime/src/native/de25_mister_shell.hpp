@@ -7,6 +7,7 @@
 #include "native/linux/mmio.hpp"
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
+#include "native/mister_keyboard.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
 
@@ -202,6 +203,9 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	// One player's pad: port 0 is the core's joystick 0, port 1 its joystick 1.
 	Error SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, std::uint64_t deadline);
+	// The core's PS/2 keyboard. A later step sends what its FIFO had no room for.
+	Error SetKeyboardHid(const KeyboardHidRows&, std::uint64_t deadline) override;
+	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 	// The lines the core has finished on UART_TXD since the last step. A
 	// step that finds the driver in another call takes nothing.
@@ -275,6 +279,7 @@ private:
 	std::array<std::uint16_t, 8> chosen_{};
 	bool file_sent_ = false;
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
+	MisterKeyboard keyboard_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;

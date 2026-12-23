@@ -302,7 +302,8 @@ and 8-bit, with the core's clock at 21.48, 96 and 142.9 MHz against the
 transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
 them, a word a GP handshake and by burst, while the core's `ioctl_wait`
 stalls at random; every word must reach `ioctl_*` in order at the addresses
-`hps_io` counts. It also checks each burst refusal and that both banks wait
+`hps_io` counts. The runtime's keyboard commands must each make the right
+`ps2_key` change and leave whole on the PS/2 lines, a full FIFO included. It also checks each burst refusal and that both banks wait
 until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It
