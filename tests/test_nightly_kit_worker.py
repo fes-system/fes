@@ -456,6 +456,20 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(self.driver_calls, ["B"])
 
+    def test_de10_overlay_links_every_installed_driver_helper(self):
+        self.configure(kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self.queue.mkdir()
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh", "hil_private.sh.bak-1", "hilcore.py"):
+            (self.queue / name).write_text(name)
+        _, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        overlay = Path(self.driver_envs[0]["HILQ_HOME"])
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh"):
+            self.assertEqual((overlay / name).read_text(), name)
+        self.assertFalse((overlay / "hil_private.sh.bak-1").is_symlink())
+        self.assertEqual((overlay / "hilcore.py").resolve().name, "nightly-de10-smoke.py")
+
     def test_notstarted_keeps_waiting_and_driver_time_uses_same_deadline(self):
         self.configure(kits=("B",))
         self.set_status("B", "## KIT B FREE")
@@ -475,6 +489,38 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(self.driver_calls, ["B", "B"])
         self.assertEqual(self.clock.sleeps, [2])
+
+    def not_started_because(self, reason):
+        def driver(kit, evidence, call_number):
+            (evidence / "logs").mkdir()
+            (evidence / "logs/driver.log").write_text(f"2026-12-23 DONE verdict=NOTSTARTED {reason}\n")
+            return self.write_driver_result(evidence, verdict="NOTSTARTED", returncode=3)
+        return driver
+
+    def test_de10_setup_error_stops_after_three_runs_and_names_the_reason(self):
+        self.configure(kits=("B", "A"))
+        self.set_status("B", "## KIT B FREE")
+        self.set_status("A", "## KIT A FREE")
+        self.driver_effect = self.not_started_because("private host helper unavailable")
+        _, error, _, _ = self.invoke()
+        self.assertIn("3 kit runs did not start: private host helper unavailable", str(error))
+        self.assertEqual(self.driver_calls, ["B", "A", "B"])
+
+    def test_de10_kit_taken_by_another_job_is_waited_for(self):
+        self.configure(kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        reasons = ["kit B lock held", "kit B paired lock held (/x)", "kit B not FREE: ## KIT B IN USE"] * 3
+
+        def driver(kit, evidence, call_number):
+            if call_number <= len(reasons):
+                return self.not_started_because(reasons[call_number - 1])(kit, evidence, call_number)
+            return self.write_driver_result(evidence, identity=kit)
+
+        self.driver_effect = driver
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "B")
+        self.assertEqual(len(self.driver_calls), 10)
 
     def test_real_driver_failure_is_not_retried(self):
         for verdict, returncode in (("FAIL", 0), ("PASS", 1)):

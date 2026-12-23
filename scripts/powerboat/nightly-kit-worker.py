@@ -155,7 +155,16 @@ def kit_is_free(kit):
 # DE25 queue can be hours long. The nightly's own time limit bounds the run.
 KIT_WAIT_SECONDS = 8 * 3600
 # A claimed or free kit that never starts the run needs a person, not more tries.
-MAX_NOT_STARTED = {"de10-nano": 30, "de25-nano": 3}
+# A kit that another job took first doesn't count: that wait ends by itself.
+MAX_NOT_STARTED = 3
+KIT_TAKEN = re.compile(r"kit [AB] (paired )?lock held|kit [AB] not FREE")
+
+
+def not_started_reason(evidence):
+    """Why hil-core.sh ended a DE10 run before it claimed the kit."""
+    log = evidence / "logs/driver.log"
+    found = re.findall(r"DONE verdict=NOTSTARTED (.*)", log.read_text(errors="replace")) if log.exists() else []
+    return found[-1].strip() if found else "no reason recorded"
 
 
 def kit_wait_settings():
@@ -437,8 +446,12 @@ def accept(binding):
             evidence.mkdir()
             overlay = evidence / "hilq"
             overlay.mkdir()
-            for name in ("current.json", "kits", "host-golden", "hil_host.py", "hil_preflight.py"):
+            for name in ("current.json", "kits", "host-golden"):
                 (overlay / name).symlink_to(QUEUE / name)
+            # hil-core.sh is installed apart from this repo and gains helpers
+            # over time, so link them all instead of naming the ones it has now.
+            for helper in sorted((*QUEUE.glob("hil_*.py"), *QUEUE.glob("hil_*.sh"))):
+                (overlay / helper.name).symlink_to(helper)
             (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
             env = dict(base_env, HILQ_HOME=str(overlay))
             if client:
@@ -473,6 +486,7 @@ def accept(binding):
             return finish((evidence / "claimed-kit").read_text().strip(), evidence, result.returncode)
 
         not_started = 0
+        why = ""
         attempts = {}
         kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s")
         while True:
@@ -489,14 +503,19 @@ def accept(binding):
                         continue
                     kit_log(f"kit {kit} is FREE; starting HIL driver")
                     attempts[kit] = attempts.get(kit, 0) + 1
-                    raw = run_de10(kit, run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}"))
+                    evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
+                    raw = run_de10(kit, evidence)
                     if raw is not None:
                         return raw
-                    not_started += 1
-                    if wait_seconds and time.monotonic() >= deadline:
+                    reason = not_started_reason(evidence)
+                    kit_log(f"kit {kit}: {reason}")
+                    if not KIT_TAKEN.match(reason):
+                        not_started += 1
+                        why = ": " + reason
+                    if not_started >= MAX_NOT_STARTED or (wait_seconds and time.monotonic() >= deadline):
                         break
-            if not_started >= MAX_NOT_STARTED[board]:
-                raise ValueError(f"{not_started} kit runs did not start, see {run}")
+            if not_started >= MAX_NOT_STARTED:
+                raise ValueError(f"{not_started} kit runs did not start{why}, see {run}")
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 kit_log(f"wait timed out after {wait_seconds}s; no designated kit completed a run")
