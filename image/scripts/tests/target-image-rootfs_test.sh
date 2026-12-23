@@ -469,6 +469,7 @@ grep -Fq "fogcast_tenfoot_sha256=$(sha256sum "$target/usr/share/fes/software/bin
 test -x "$target/etc/init.d/S15fes-ethaddr"
 test -x "$target/etc/init.d/S21fes-time"
 test -x "$target/etc/init.d/S22fes-provision"
+test -x "$target/etc/init.d/S50dropbear"
 test -x "$target/etc/init.d/S02fes-usb-quirk"
 test -x "$target/etc/init.d/S11fes-block-admit"
 test -x "$target/usr/sbin/fes-block-admit"
