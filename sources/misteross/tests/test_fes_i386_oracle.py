@@ -2,11 +2,14 @@
 """i386 oracle corpus runners: MOO reading, failure classification, the
 divergence list and test386 listing handling. No network access; the oracle
 smoke test runs only when the pinned Bochs checkout is already in build/."""
+import contextlib
 import hashlib
+import io
 import struct
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -310,6 +313,39 @@ rotate386FlagsTest:
         self.assertEqual(cases[1]['count'], 9)
         self.assertEqual(len(cases), 2 + 8)  # BT, BTC, BTR, BTS in 16 and 32 bits
         self.assertEqual(t386.case_label(cases[1]), 'rcr 8-bit 0x40 by 9 FLAGS=0000')
+
+
+class NasmFetchTest(unittest.TestCase):
+    def fetch(self, *replies):
+        tried = []
+
+        def urlopen(request, timeout):
+            tried.append(request.full_url)
+            reply = replies[len(tried) - 1]
+            if isinstance(reply, Exception):
+                raise reply
+            return io.BytesIO(reply)
+
+        with mock.patch.object(t386.urllib.request, 'urlopen', urlopen), \
+                mock.patch.object(t386, 'NASM_SHA256', hashlib.sha256(b'nasm').hexdigest()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            try:
+                return t386._fetch_nasm(), tried
+            except t386.Test386Error as error:
+                return error, tried
+
+    def test_unreachable_release_site_falls_back_to_the_mirror(self):
+        down = urllib.error.URLError('Network is unreachable')
+        self.assertEqual(self.fetch(b'nasm'), (b'nasm', [t386.NASM_URLS[0]]))
+        self.assertEqual(self.fetch(down, b'nasm'), (b'nasm', list(t386.NASM_URLS)))
+        error, tried = self.fetch(down, down)
+        self.assertIn('Network is unreachable', str(error))
+        self.assertEqual(tried, list(t386.NASM_URLS))
+
+    def test_wrong_archive_is_refused(self):
+        error, tried = self.fetch(b'other', b'nasm')
+        self.assertIn('pinned SHA-256', str(error))
+        self.assertEqual(tried, [t386.NASM_URLS[0]])
 
 
 @unittest.skipUnless((oracle.BUILD / ('bochs-' + oracle.BOCHS_REVISION) / '.git').is_dir(),
