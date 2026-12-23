@@ -31,6 +31,11 @@
 // write bursts (both sources) stay below MAX_WRITES and outstanding DDRAM
 // read bursts below MAX_READS (the read tags).
 //
+// Order. The bridge may complete a read before a write issued ahead of it, so
+// a DDRAM read waits for the response of every earlier DDRAM write burst that
+// shares a beat with it, and goes past the others and past capture's, whose
+// slots a DDRAM command never reaches. A DDRAM write waits for all read data.
+//
 // Hold. While hold is high nothing new starts; a command or beat already
 // stalled on the master is still presented, unchanged, until it is taken. Capture keeps its guard's
 // semantics (fes_hps_ddr_guard). A DDRAM write burst in progress is finished
@@ -185,11 +190,25 @@ module fes_mister_window #(
     reg [7:0]  tag_seen = 8'd0;     // beats of the head segment already returned
 
     wire c_wants = g0_write && c_ok;
-    // The bridge may reorder a read and a write (separate AXI channels), so
-    // DDRAM changes direction only once the other direction has drained:
-    // a read waits for every write response, a write for every read beat.
+    // The write bursts still owed a response, in the order they come back in:
+    // window offsets of DDRAM's; capture's only hold their place.
+    reg [15:0] owed_ddram = 16'd0;
+    reg [15:0] owed_page [0:15];
+    reg [7:0]  owed_first [0:15];
+    reg [7:0]  owed_last [0:15];
+    reg [3:0]  owed_head = 4'd0, owed_tail = 4'd0;
+    wire [27:0] d_win_offset;
+    wire [7:0]  read_last = d_win_offset[11:4] + seg_beats - 8'd1;
+    reg         read_blocked;
+    integer     w;
+    always @* begin
+        read_blocked = 1'b0;
+        for (w = 0; w < 16; w = w + 1)
+            if (owed_ddram[w] && owed_page[w] == d_win_offset[27:12] &&
+                owed_first[w] <= read_last && owed_last[w] >= d_win_offset[11:4]) read_blocked = 1'b1;
+    end
     wire d_wants_write = active && act_write && !held && !abort && write_room && tag_count == 5'd0;
-    wire d_wants_read = active && !act_write && !held && !abort && tag_room && pending_writes == 5'd0;
+    wire d_wants_read = active && !act_write && !held && !abort && tag_room && !read_blocked;
     // At a burst start the master goes to one source; DDRAM reads take one
     // command cycle and never hold it.
     // A stalled start keeps its source until it is taken.
@@ -213,7 +232,7 @@ module fes_mister_window #(
     // The slots' span of DDRAM offsets lives at the window's top.
     wire [27:0] d_core_offset = {act_unit, 4'b0000};
     wire        d_moved = d_core_offset >= RESERVED_LO && d_core_offset < RESERVED_HI;
-    wire [27:0] d_win_offset = d_moved ? d_core_offset + (GRANT_BYTES[27:0] - RESERVED_HI) : d_core_offset;
+    assign      d_win_offset = d_moved ? d_core_offset + (GRANT_BYTES[27:0] - RESERVED_HI) : d_core_offset;
     wire [27:0] offset = on_ddram ? d_win_offset : c_offset[27:0];
     // A burst keeps its first beat's address and count on every beat.
     reg  [27:0] burst_offset = 28'd0;
@@ -235,6 +254,13 @@ module fes_mister_window #(
     wire beat_taken = win_write && !win_waitrequest;
     wire burst_done = beat_taken && (burst_active ? burst_rem == 8'd1 : beat_count == 8'd1);
     wire read_taken = win_read && !win_waitrequest;
+    always @(posedge clk) begin
+        if (burst_done) begin
+            owed_page[owed_tail] <= beat_offset[27:12];
+            owed_first[owed_tail] <= beat_offset[11:4];
+            owed_last[owed_tail] <= beat_offset[11:4] + beat_count - 8'd1;
+        end
+    end
     wire seg_taken = read_taken || (beat_taken && !burst_active && on_ddram);
 
     always @(posedge clk or negedge reset_n) begin
@@ -246,6 +272,9 @@ module fes_mister_window #(
             stalled_ddram <= 1'b0;
             stalled_filler <= 1'b0;
             pending_writes <= 5'd0;
+            owed_ddram <= 16'd0;
+            owed_head <= 4'd0;
+            owed_tail <= 4'd0;
             active <= 1'b0;
             abort <= 1'b0;
             // Every register this block writes is reset here, so the reset
@@ -276,6 +305,14 @@ module fes_mister_window #(
                 stalled_filler <= d_filler;
             end
             pending_writes <= pending_writes + {4'd0, burst_done} - {4'd0, win_writeresponsevalid};
+            if (win_writeresponsevalid) begin
+                owed_ddram[owed_head] <= 1'b0;
+                owed_head <= owed_head + 4'd1;
+            end
+            if (burst_done) begin
+                owed_ddram[owed_tail] <= on_ddram;
+                owed_tail <= owed_tail + 4'd1;
+            end
 
             // DDRAM command progress: take a checked command, then issue its
             // segments; a hold ends it after the segment on the master.
