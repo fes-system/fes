@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace mister { namespace native {
@@ -38,5 +39,12 @@ constexpr std::size_t kMisterN64PaksBytes = 128u << 10;
 std::size_t MisterN64SaveBytes(const MisterN64Game&);
 // A new game's image: erased cartridge memory and formatted, empty paks.
 std::vector<std::uint8_t> MisterN64BlankSave(const MisterN64Game&);
+
+class Clock;
+// Reads a library cartridge's FESBOOT1 stream whole from the agent's staged
+// file. The 32 MiB stream snapshot cannot hold the larger cartridges; the
+// caller checks the game in it against the library's digest.
+Error MisterN64ReadBound(const std::string& path, std::uint32_t size, Clock& clock, std::uint64_t deadline,
+	std::vector<std::uint8_t>* stream);
 
 } } // namespace mister::native
