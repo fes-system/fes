@@ -5804,10 +5804,15 @@ transition lock:
   payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
-  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. When `PCM1` is absent,
-  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
-  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `CLOCK_MONOTONIC` fallback when unset). `PCM1` (legacy mono upmixed to
+  stereo, `source=pcm1`) and `PCM2` (128-frame interleaved stereo,
+  `channels=2`, `source=pcm2`, written by `fes_de25_pcm_capture.v` on
+  standalone DE25 Spectrum family, C64, Atari ST, and PC/XT cores;
+  host/Verilator-verified, kit HIL pending core rebuilds) are fenced and
+  CRC-checked before publish; core retirement unmaps the tap. When no
+  `PCM1`/`PCM2` ring is mapped, `AudioTap` drains the DE25 `0x4143` FPGA
+  audio capture FIFO (`source=fpga_fifo`) if present. Idle or unmapped
+  PCM emits timed silence.
   `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.

@@ -55,7 +55,7 @@ def sources(output):
     window_header = BOARD / "shared-rtl/generated/fes_de25_hps_window.vh"
     (output / "generated/fes_de25_hps_window.vh").write_bytes(window_header.read_bytes())
     extra = [HERE / "fes_de25_spectrum_standard.v",
-             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture.v",
+             SHARED / "fes_de25_hps_window_capture.v", SHARED / "fes_de25_raw_capture.v", SHARED / "fes_de25_pcm_capture.v",
              BOARD / "shared-rtl/fes_de25_hps_window_control.v", COMMON / "rtl/fes_hps_ddr_guard.v",
              BOARD / "scanout/fes_de25_min_session_display.v", BOARD / "scanout/fes_de25_min_scanout.v"]
     return [*extra, transport, BOARD / "ramtest/sdram.v",
