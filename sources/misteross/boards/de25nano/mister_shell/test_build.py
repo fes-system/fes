@@ -2070,6 +2070,24 @@ class SdramCaptureTest(unittest.TestCase):
             (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
             self.assertTrue(build.load_reconfig_profiles(root).common_counters)
 
+    def test_a_capture_leaves_a_retuned_pll2_its_own_counters(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            settings = root / build.RECONFIG_PROFILES_FILE
+            settings.write_text(json.dumps({"first_stage": False, "profiles": json.loads(settings.read_text())}))
+            (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
+            profiles = build.load_reconfig_profiles(root)
+            self.assertFalse(profiles.common_counters)
+            pll2 = build.port.core_plls(root)["pll2"]
+        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
+        self.assertNotEqual(reconfig["profiles"][1]["c_divs"], reconfig["base"]["c_divs"])
+        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
+        # Asked for one set on a PLL that cannot have it, the plan still writes the counters it chose.
+        profiles.common_counters = True
+        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
+        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
+
     def test_the_capture_fixture_is_a_port_the_shell_builds(self):
         self.assertEqual(build.check_port(CAPTURE), [])
         self.assertEqual(build.check_reviewed(CAPTURE, "mister.sdram-capture"), [])

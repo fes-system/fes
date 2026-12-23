@@ -501,8 +501,8 @@ class ReconfigProfiles(list):
     """A retuned PLL module's K profiles, and whether a fixed first IOPLL may
     make its reference (`"first_stage": false` in the file's object form keeps
     one HVIO IOPLL on CLK_50M: PSX has no IOPLL left for it beside its cascade).
-    common_counters: every setting uses the same C counters, as a port that
-    reads its SDRAM through the shell's capture needs (retune_stretch)."""
+    common_counters: every setting uses the same C counters, as a retuned `pll`
+    that clocks the shell's SDRAM capture needs (retune_stretch)."""
 
     def __init__(self, entries=(), first_stage=True, common_counters=False):
         super().__init__(entries)
@@ -538,9 +538,10 @@ def load_reconfig_profiles(tree, path=None):
         if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
     try:
-        captures = sdram_captures(port_sdram(Path(tree)))
-    except PortSpecError:
-        captures = False  # check_reviewed reports the table.
+        # The capture reads against the core's `pll`; a retuned pll2 beside it chooses its own counters.
+        captures = sdram_captures(port_sdram(Path(tree))) and port.core_pll(Path(tree)).has_reconfig
+    except (PortSpecError, port.PortError):
+        captures = False  # check_port and check_reviewed report the tree.
     return ReconfigProfiles(entries, first_stage, captures)
 
 
@@ -721,6 +722,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                 f"the shell refuses more than {RETUNE_LIMIT_PPM:.0f} ppm"
             )
         sol, *profile_sols = sols
+        # The C words stay as the IP set them only while every setting uses the same counters.
+        keep_c = common and all(other["c_divs"] == sol["c_divs"] for other in profile_sols)
         return {
             "mode": "hvio-reconfig",
             "hvio_reconfig": {
@@ -732,7 +735,7 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                     "vco_hz": sol["vco_hz"],
                     "c_divs": list(sol["c_divs"]),
                 },
-                "profiles": [_encode_hvio_profile(entry, profile_sol, write_c=not common)
+                "profiles": [_encode_hvio_profile(entry, profile_sol, write_c=not keep_c)
                              for entry, profile_sol in zip(entries, profile_sols)],
             },
         }
