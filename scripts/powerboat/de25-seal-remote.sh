@@ -6,7 +6,7 @@ Q=${SEAL_Q:-/home/deano/lander-hilq}; B=$Q/builds/$PR-${H:0:8}
 RW=${DE25_REMOTE_ROOT:-/home/deano/fes-hil-work}; RB=$RW/hilq/builds/$PR-${H:0:8}
 REMOTE_REPO=${DE25_REMOTE_REPO:-$RW/fes}; LOCAL_REPO=${DE25_LOCAL_REPO:-/home/deano/codex-jobs/de25-kit-parity-p3-20261116/wt}
 HOST=${SEAL_HOST:-fes-build-3090}; QUARTUS_PRO=${DE25_QUARTUS_PRO:-/data/altera_pro/26.3/quartus}
-VENDOR=/data/fes-de25-1297-9b36e4729/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
+VENDOR=/data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 SEAL_CAP=${DE25_SEAL_CAP:-27000}; WAIT_CAP=${DE25_SEAL_WAIT_CAP:-2400}; WAIT_SLEEP=${DE25_SEAL_WAIT_SLEEP:-30}
 SSH=(ssh -n -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30)
 export QUARTUS_PRO VENDOR SEAL_CAP Q PR H SELECTION K LOCAL_REPO REMOTE_REPO
