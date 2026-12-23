@@ -115,6 +115,19 @@ MIN_SCANOUT_FRAME_STATUS = (
     'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
     'net, data, skew and max delay to 9.500 ns.')
 
+VIC_COLOR_ADDRESS_HOLD = (
+    'Area advisory, fes.c64 (PR #892 hilq fes.c64-pal seal, all_reported_timing_pass true): '
+    'c64_vic.color_address[0:2] (18-bit wide after DE25 frame-address retargeting) is an intentional '
+    '3-stage cycle-alignment pipeline matching the VIC pixel and color lookup latency (c64_vic.v:363-390). '
+    'The reviewed row is this one bus, 18 bits, recommended adjustment -1, with 18.421 ns of minimum '
+    'average slack. Removing a stage would misalign color writes relative to VIC pixel writes; area is '
+    'bounded by the fit\'s resource report, not by this rule.')
+VIC_COLOR_ADDRESS_PIPELINE = advisory(
+    'FLP-40006', 'c64-vic-color-address-pipeline', 0,
+    E + re.escape('core|machine|vic|color_address'), VIC_COLOR_ADDRESS_HOLD)
+VIC_COLOR_ADDRESS_PIPELINE['match'][1] = '-1'
+VIC_COLOR_ADDRESS_PIPELINE['match'][3] = '18'
+
 BASES = (
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
      'qualifier': WINDOW_BASE,
@@ -178,6 +191,7 @@ BASES = (
         r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
         'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
+    VIC_COLOR_ADDRESS_PIPELINE,
 )
 
 

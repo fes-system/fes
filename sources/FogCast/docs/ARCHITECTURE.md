@@ -506,7 +506,8 @@ are not saved.
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
 declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there). `readCoreEntrySlot` puts them ahead
+files only and required there; `mister.svi328`: `svi328_basic`, required, and
+`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
@@ -2240,7 +2241,9 @@ tap support, then sends one generation-bound operation. The target waits at
 most 500 ms for a concurrent kit-local input operation to leave the lifecycle
 fence, then observes the active generation again; cancellation, a longer
 transition, a changed lease or generation, or a focus handoff during that wait
-rejects the tap without a press. An admitted bridge follows the target execution
+rejects the tap without a press: the bridge replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and the host returns
+HTTP 409 `INPUT_REFUSED`. An admitted bridge follows the target execution
 lease lifetime, so revocation cancels a pending tap even before ownership
 cleanup has drained the CONNECT request. Ordinary stream disconnects do not
 end that lease. The target
@@ -4813,7 +4816,9 @@ the event may have applied. The host closes its connection
 without replay, clears its held-input snapshot and attempts to stop the bridge;
 the error does not confirm remote release. This adds a bridge round trip to each
 event. A timed key tap separately probes its capability and waits for a
-completion receipt. Receipt capability is
+completion receipt; a pre-post refusal returns `InputFlagReceiptRefused` and
+HTTP 409 `INPUT_REFUSED` while leaving the stream open, whereas post-press or
+unconfirmed failures close the stream and return 503 `INPUT_UNCONFIRMED`. Receipt capability is
 probed before the first confirmed event on each connection; an older kit bridge
 still attaches but cannot accept confirmed remote input. Kit-local pads stay on the unix socket
 and do not silently fall back to the host.
@@ -5804,10 +5809,15 @@ transition lock:
   payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
-  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. When `PCM1` is absent,
-  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
-  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `CLOCK_MONOTONIC` fallback when unset). `PCM1` (legacy mono upmixed to
+  stereo, `source=pcm1`) and `PCM2` (128-frame interleaved stereo,
+  `channels=2`, `source=pcm2`, written by `fes_de25_pcm_capture.v` on
+  standalone DE25 Spectrum family, C64, Atari ST, and PC/XT cores;
+  host/Verilator-verified, kit HIL pending core rebuilds) are fenced and
+  CRC-checked before publish; core retirement unmaps the tap. When no
+  `PCM1`/`PCM2` ring is mapped, `AudioTap` drains the DE25 `0x4143` FPGA
+  audio capture FIFO (`source=fpga_fifo`) if present. Idle or unmapped
+  PCM emits timed silence.
   `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.

@@ -15,7 +15,7 @@ set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_spectrum_standard
 add_fileset_file fes_de25_spectrum_standard.v VERILOG PATH fes_de25_spectrum_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v fes_media_sdram.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v
-    fes_de25_raw_capture.v fes_de25_min_scanout.v fes_display_cdc.v} {
+    fes_de25_raw_capture.v fes_de25_pcm_capture.v fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 # The portable machine, mailbox and display sources use SystemVerilog sized

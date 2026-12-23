@@ -5,7 +5,9 @@ inside the M20K pixel FIFO rather than through Qsys Avalon mm_ccb bridges. Quart
 Design Assistant always flags the two Gray-coded FIFO pointer crossings (CDC-50008),
 the four held multi-bit/control CDC paths (CDC-50102: arm_crop_sys and the three
 sticky fault-coordinate capture buses), and the two 1-bit held frame-status flags
-(CDC-50001: frame_started_ok_pix and frame_underflow_pix).
+(CDC-50001: frame_started_ok_pix and frame_underflow_pix). In a fit that leaves
+arm_crop_sys unduplicated, Quartus Pro reports the crop crossing under CDC-50002
+instead of CDC-50102; exactly one of the two rules carries it (#622, as #625).
 
 This module binds both compiled RTL and SDC bytes to build-inputs.json and requires
 the DRC rows to match those exact eight reviewed crossings with zero waivers.
@@ -39,6 +41,12 @@ ARM_CROP_QUALIFIER = (
     'pixel clocks after frame_arm_sync reaches stage 2 (before active raster starts). '
     'clocks_min.sdc bounds net_delay, data_delay, max_skew, and max_delay to 9.500 ns.'
 )
+ARM_CROP_SINGLE_PATH_QUALIFIER = (
+    ARM_CROP_QUALIFIER + ' When the fitter leaves arm_crop_sys unduplicated, Quartus Pro 26.3 '
+    'ignores set_max_skew on its one path (Warning 332182) and reports the crossing under '
+    'CDC-50002, not CDC-50102; the net_delay, data_delay, and max_delay bounds still hold it. '
+    'One rule or the other carries it (#622).'
+)
 FAULT_META_QUALIFIER = (
     'Pixel-to-sys held fault-coordinate metadata in fes_de25_min_scanout.v: fault_h_pix, '
     'fault_v_pix, and fault_lane_pix are latched on the first underflow in pixel_clk and '
@@ -57,6 +65,13 @@ FRAME_STATUS_QUALIFIER = (
 )
 
 CDC_50001_HEADER = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+CDC_50002_HEADER = CDC_50001_HEADER
+
+
+def _crop_single_path_row(prefix):
+    return (prefix + 'arm_crop_sys', prefix + 'armed_crop_pix', SYS_CLOCK, PIXEL_CLOCK, 'Asynchronous transfer', '')
+
+
 def _expected_rows(prefix):
     return (
         (
@@ -204,7 +219,7 @@ def _verify_rule_table(drc, rule, expected_header, expected_rows, qualifiers, *,
             'to_clock': row[3],
             'qualifier': qualifiers[row[0]],
         }
-        if rule != 'CDC-50001':
+        if rule not in ('CDC-50001', 'CDC-50002'):
             entry['chain_length'] = int(row[4])
         result.append(entry)
     return result
@@ -240,6 +255,17 @@ def _rule_passed_zero_violations(drc, rule):
     return True
 
 
+def _rule_reports_violations(drc, rule):
+    """Whether the DRC summary gives `rule` any violations."""
+    counts = re.findall(
+        r'^; ' + re.escape(rule) + r' - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*([^;]+?)\s*;',
+        drc,
+        re.M,
+    )
+    _require(len(counts) <= 1, 'ambiguous summary for ' + rule)
+    return bool(counts) and counts[0] != '0'
+
+
 def findings(directory, drc):
     _require(selected(directory), 'minimal scanout CDC review policy not selected')
     record = _read_record(directory)
@@ -268,6 +294,14 @@ def findings(directory, drc):
         drc, 'CDC-50008', CDC_50008_HEADER, rows_50008,
         {prefix + 'wr_gray_sys[*]': GRAY_QUALIFIER, prefix + 'rd_gray_pix[*]': GRAY_QUALIFIER},
     )
+    # The crop crossing is in exactly one of CDC-50102 and CDC-50002 (#622).
+    crop_single_path = _rule_reports_violations(drc, 'CDC-50002')
+    if crop_single_path:
+        single_path_crossings = _verify_rule_table(
+            drc, 'CDC-50002', CDC_50002_HEADER, (_crop_single_path_row(prefix),),
+            {prefix + 'arm_crop_sys': ARM_CROP_SINGLE_PATH_QUALIFIER},
+        )
+        rows_50102 = rows_50102[1:]
     held_crossings = _verify_rule_table(
         drc, 'CDC-50102', CDC_50102_HEADER, rows_50102,
         {
@@ -277,6 +311,14 @@ def findings(directory, drc):
             prefix + 'fault_lane_pix[*]': FAULT_META_QUALIFIER,
         },
     )
+    if crop_single_path:
+        result.append({
+            'id': 'CDC-50002',
+            'violations': len(single_path_crossings),
+            'basis': POLICY,
+            'compiled_files_sha256': digests,
+            'crossings': single_path_crossings,
+        })
     result.extend([
         {
             'id': 'CDC-50008',
