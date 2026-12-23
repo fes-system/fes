@@ -7,7 +7,8 @@ module fes_i486dx_read_cache #(
     parameter [31:0] RAM_BASE = 32'h3400_0000,
     parameter integer RAM_MIB = 16,    // power-of-two guest RAM size: 16, 32, or 64 MiB
     parameter integer MAX_BURST = 255,
-    parameter bit BANK_HIGH_INDEX = 1'b0
+    parameter bit BANK_HIGH_INDEX = 1'b0,
+    parameter bit NEXT_LINE_PREFETCH = 1'b0
 ) (
     input wire clk, reset, invalidate,
     input wire [27:0] address,
@@ -38,11 +39,24 @@ module fes_i486dx_read_cache #(
     wire [INDEX_BITS-1:0] line_index = line_address[INDEX_BITS-1:0];
     wire [TAG_BITS-1:0] line_tag = line_address[LINE_BITS-1:INDEX_BITS];
     reg allow_fill;
+    reg prefetch_burst;
     // Extra beats after the current beat. The BIU emits one or two only;
     // the generic default covers the entire nonzero Avalon burst range.
-    localparam integer COUNT_BITS = MAX_BURST > 1 ? $clog2(MAX_BURST) : 1;
+    // When NEXT_LINE_PREFETCH is enabled, a cacheable 2-beat miss is widened
+    // to a 4-beat burst (demand line + next line within the same 4 KiB page).
+    localparam integer EFFECTIVE_MAX_BURST = (NEXT_LINE_PREFETCH && MAX_BURST < 4) ? 4 : MAX_BURST;
+    localparam integer COUNT_BITS = EFFECTIVE_MAX_BURST > 1 ? $clog2(EFFECTIVE_MAX_BURST) : 1;
+    localparam integer CMP_BITS = COUNT_BITS > 2 ? COUNT_BITS : 2;
     reg [COUNT_BITS-1:0] extra_beats;
     wire more_beats = |extra_beats;
+    wire [CMP_BITS-1:0] extra_beats_ext = CMP_BITS'(extra_beats);
+    wire in_pf_beats = NEXT_LINE_PREFETCH && prefetch_burst && (extra_beats_ext < CMP_BITS'(2));
+    wire beat_hi = (NEXT_LINE_PREFETCH && prefetch_burst) ? !extra_beats[0] : !more_beats;
+    wire [LINE_BITS-1:0] pf_line = line_address + LINE_BITS'(1);
+    wire [INDEX_BITS-1:0] pf_index = pf_line[INDEX_BITS-1:0];
+    wire [TAG_BITS-1:0] pf_tag = pf_line[LINE_BITS-1:INDEX_BITS];
+    wire [INDEX_BITS-1:0] fill_index = in_pf_beats ? pf_index : line_index;
+    wire [TAG_BITS-1:0] fill_tag = in_pf_beats ? pf_tag : line_tag;
 
     // Guest RAM spans RAM_MIB starting at RAM_BASE, with VGA, EMS and firmware
     // holes in the first MiB. Keep only that 384 KiB region on the uncached path.
@@ -63,7 +77,7 @@ module fes_i486dx_read_cache #(
     wire hit = allow_fill && !invalidate && tag_q == {1'b1,line_tag};
 
     assign m_address = address;
-    assign m_burstcount = burstcount;
+    assign m_burstcount = (NEXT_LINE_PREFETCH && state == LOOKUP && prefetch_burst) ? 8'd4 : burstcount;
     assign m_writedata = writedata;
     assign m_byteenable = byteenable;
     assign m_write = !reset && state == IDLE && write && (checking_store || more_beats || !store_cacheable);
@@ -71,13 +85,15 @@ module fes_i486dx_read_cache #(
     assign waitrequest = reset || !(m_write && !m_waitrequest ||
                                     state == LOOKUP && read && (hit || !m_waitrequest));
     assign readdatavalid = !reset && (state == HIT_LOW || state == HIT_HIGH ||
-                                      state == MEMORY && m_readdatavalid);
+                                      state == MEMORY && m_readdatavalid && !in_pf_beats);
     assign readdata = (state == HIT_LOW || state == HIT_HIGH) ? data_q : m_readdata;
     assign idle = state == IDLE && !more_beats && !checking_store;
 
     wire take_write = m_write && !m_waitrequest;
     wire take_fill = !reset && !invalidate && allow_fill && state == MEMORY && m_readdatavalid;
-    wire publish = take_fill && !more_beats;
+    wire publish = take_fill && ((NEXT_LINE_PREFETCH && prefetch_burst)
+                                 ? (extra_beats_ext == CMP_BITS'(2) || !more_beats)
+                                 : !more_beats);
     wire first_write = take_write && !more_beats;
     wire sweep_for_write = first_write && crosses_line;
     // Read the tag before accepting the first beat. The upstream Avalon
@@ -88,9 +104,9 @@ module fes_i486dx_read_cache #(
     wire update_store = take_write && allow_store_update && !sweeping && !invalidate &&
                         (more_beats || matching_store);
     wire tag_write = sweeping || publish;
-    wire [INDEX_BITS-1:0] tag_write_index = sweeping ? sweep_index : line_index;
+    wire [INDEX_BITS-1:0] tag_write_index = sweeping ? sweep_index : fill_index;
     wire [INDEX_BITS:0] data_write_index =
-        {line_index, take_fill ? !more_beats : more_beats || first_store_half};
+        take_fill ? {fill_index, beat_hi} : {line_index, more_beats || first_store_half};
     wire [127:0] data_write = take_fill ? m_readdata : writedata;
     wire [15:0] data_write_enable =
         {16{take_fill}} | ({16{update_store}} & byteenable);
@@ -128,7 +144,7 @@ module fes_i486dx_read_cache #(
             if ((lookup_start || check_store) && (tag_read_index >> ROW_BITS) == SELECT)
                 tag_out <= tags[tag_read_index[ROW_BITS-1:0]];
             if (tag_write && (tag_write_index >> ROW_BITS) == SELECT)
-                tags[tag_write_index[ROW_BITS-1:0]] <= publish ? {1'b1,line_tag} : 0;
+                tags[tag_write_index[ROW_BITS-1:0]] <= publish ? {1'b1,fill_tag} : '0;
             if ((lookup_start || state == HIT_LOW) && (data_read_index >> (ROW_BITS+1)) == DATA_SELECT)
                 data_out <= data[data_read_index[ROW_BITS:0]];
             for (int lane = 0; lane < 16; lane++)
@@ -152,6 +168,7 @@ module fes_i486dx_read_cache #(
             state <= IDLE;
             extra_beats <= '0;
             allow_fill <= 0;
+            prefetch_burst <= 0;
             checking_store <= 0;
             allow_store_update <= 0;
             first_store_half <= 0;
@@ -177,15 +194,25 @@ module fes_i486dx_read_cache #(
                 IDLE: if (lookup_start) begin
                     line_address <= address[LINE_BITS:1];
                     allow_fill <= line_read && !sweeping && !invalidate;
+                    // Keep line and line+1 inside the same 4 KiB page (AXI
+                    // boundary, guest RAM, outside upper_memory, same bank).
+                    prefetch_burst <= NEXT_LINE_PREFETCH && line_read && !sweeping
+                                   && !invalidate && (address[7:1] != 7'h7f);
                     state <= LOOKUP;
                 end
                 LOOKUP: if (read && !waitrequest) begin
-                    if (!hit) extra_beats <= COUNT_BITS'(burstcount - 1'b1);
+                    if (!hit) extra_beats <= (NEXT_LINE_PREFETCH && prefetch_burst)
+                                           ? COUNT_BITS'(3)
+                                           : COUNT_BITS'(burstcount - 1'b1);
+                    else prefetch_burst <= 1'b0;
                     state <= hit ? HIT_LOW : MEMORY;
                 end
                 MEMORY: if (m_readdatavalid) begin
                     if (more_beats) extra_beats <= extra_beats - 1'b1;
-                    else state <= IDLE;
+                    else begin
+                        prefetch_burst <= 1'b0;
+                        state <= IDLE;
+                    end
                 end
                 HIT_LOW: state <= HIT_HIGH;
                 HIT_HIGH: state <= IDLE;
