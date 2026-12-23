@@ -222,7 +222,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
 
     def broken(name, **settings):
         """Whatever fails, the normal software starts and the flash stays."""
-        machine = Machine(args, name, factory)
+        machine = Machine(args, 'broken-' + name, factory)
         log = machine.start(**settings)
         return machine, clean(log) and 'NORMAL START' in log and machine.flash() == factory
 
