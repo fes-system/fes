@@ -32,6 +32,10 @@ from scripts import de25_flash_table as table, de25_owner_image  # noqa: E402
 RAM = 1 << 30
 LINUX_RAM = 896 << 20
 FLASH_AT = LINUX_RAM + (64 << 20)
+WATCHDOG_AT = FLASH_AT + table.SIZE
+
+
+MACHINE = ('-cpu', 'cortex-a76', '-smp', '2', '-m', '1G', '-nographic', '-nic', 'none')
 
 
 def cpio(entries):
@@ -109,13 +113,21 @@ def build(args):
     folders += [(name, 0o120777, to, (0, 0)) for name, to in (
         ('bin', b'usr/bin'), ('sbin', b'usr/bin'), ('lib', b'usr/lib'), ('lib64', b'usr/lib'), ('usr/lib64', b'lib'))]
     folders += [(f'usr/bin/{name}', 0o120777, b'busybox', (0, 0))
-                for name in ('sh', 'cat', 'echo', 'sleep', 'rm', 'tail', 'killall', 'insmod', 'rmmod', 'sha256sum', 'tee')]
+                for name in ('sh', 'cat', 'echo', 'sleep', 'rm', 'tail', 'killall', 'insmod', 'rmmod', 'sha256sum', 'tee', 'grep')]
     with tarfile.open(args.rootfs) as rootfs:
         for item in rootfs:
             name = Path(item.name).name
             if item.name.removeprefix('./') == 'usr/bin/busybox' or re.fullmatch(r'(ld-linux-aarch64|libc|libm|libresolv)\.so\.\d', name):
                 data = rootfs.extractfile(item).read()
                 files.append((f'usr/{"bin" if name == "busybox" else "lib"}/{name}', 0o100755, data, (0, 0)))
+    # The board's kind of watchdog, for the kernel's own driver: its registers are
+    # plain memory that Linux does not use, so it never resets anything.
+    dtc, plain = str(args.kernel_build / 'scripts/dtc/dtc'), work / 'plain.dtb'
+    subprocess.run(['qemu-system-aarch64', '-M', f'virt,gic-version=3,dumpdtb={plain}', *MACHINE], check=True, stderr=subprocess.DEVNULL)
+    text = subprocess.run([dtc, '-q', '-I', 'dtb', '-O', 'dts', str(plain)], check=True, stdout=subprocess.PIPE).stdout.decode()
+    at = 0x40000000 + WATCHDOG_AT
+    text += f'''/ {{ watchdog@{at:x} {{ compatible = "snps,dw-wdt"; reg = <0 {at:#x} 0 0x1000>; clocks = <&{{/apb-pclk}}>; }}; }};'''
+    subprocess.run([dtc, '-q', '-I', 'dts', '-O', 'dtb', '-o', str(work / 'board.dtb')], input=text.encode(), check=True)
     (work / 'initrd').write_bytes(cpio(folders + [('dev/console', 0o20600, b'', (5, 1))] + files))
     return factory, target, manifest, first * table.BLOCK, outside * table.BLOCK, header * table.BLOCK
 
@@ -144,14 +156,19 @@ class Machine:
         settings = {'part': 'setup', 'flash_at': hex(0x40000000 + FLASH_AT), **settings}
         append = f'console=ttyAMA0 loglevel=4 panic=-1 mem={LINUX_RAM >> 20}M ' + ' '.join(f'{k}={v}' for k, v in settings.items())
         log = subprocess.run([
-            'qemu-system-aarch64', '-M', 'virt,gic-version=3,memory-backend=ram', '-cpu', 'cortex-a76', '-smp', '2', '-m', '1G',
+            'qemu-system-aarch64', '-M', 'virt,gic-version=3,memory-backend=ram', *MACHINE, '-dtb', str(self.args.work / 'board.dtb'),
             '-object', f'memory-backend-file,id=ram,size=1G,mem-path={self.ram},share=on',
             '-drive', f'if=none,id=card,format=raw,file={self.card}', '-device', 'virtio-blk-device,drive=card',
-            '-nographic', '-nic', 'none', '-no-reboot', '-kernel', str(self.args.image),
+            '-no-reboot', '-kernel', str(self.args.image),
             '-initrd', str(self.args.work / 'initrd'), '-append', append],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600).stdout.decode(errors='replace')
         (self.args.work / f'{self.name}-{self.runs}.log').write_text(log)
         return log
+
+    def watchdog(self, control):
+        with open(self.ram, 'r+b') as file:
+            file.seek(WATCHDOG_AT)
+            file.write(control.to_bytes(4, 'little'))
 
     def flash(self):
         with open(self.ram, 'rb') as file:
@@ -246,6 +263,24 @@ def cases(args, factory, target, manifest, inside, outside, header):
         log = (args.work / f'{machine.name}-1.log').read_text()
         return machine, good and 'running kernel is not the one of this image' in log and 'flash: ' not in log
 
+    def trial(ticket):
+        """The setup is not even started: the bootstrap's watchdog may be running."""
+        machine, good = broken('ticket-' + ticket, ticket=ticket)
+        log = (args.work / f'{machine.name}-1.log').read_text()
+        return machine, good and 'this start is a trial, or its record is missing' in log and 'quick look' not in log
+
+    def watchdog(name, control, **settings):
+        """With a watchdog running nothing is written. Without it the change works."""
+        machine = Machine(args, name, factory)
+        machine.watchdog(control)
+        log = machine.start(**settings)
+        good = (clean(log) and 'RESULT factory (nothing was written: watchdog0 is running' in log
+                and 'NORMAL START' not in log and machine.flash() == factory and machine.backup() == factory)
+        machine.watchdog(0)
+        machine.allow()
+        log = machine.start()
+        return machine, good and clean(log) and 'RESULT installed' in log and machine.flash() == target
+
     def failing(name, result, flash, **settings):
         machine = Machine(args, name, factory)
         log = machine.start(**settings)
@@ -285,6 +320,10 @@ def cases(args, factory, target, manifest, inside, outside, header):
         yield f'{name}: normal start', lambda name=name: broken(name, broken=name)
     for name in ('other-kernel', 'no-build-id', 'no-record'):
         yield f'{name}: driver not loaded, normal start', lambda name=name: other_kernel(name)
+    for name in ('trial', 'stale', 'missing'):
+        yield f'{name} boot record: no setup, normal start', lambda name=name: trial(name)
+    yield 'a watchdog left on: nothing written, later installed', lambda: watchdog('left-on', 1)
+    yield 'a watchdog held by a program: nothing written, later installed', lambda: watchdog('held', 0, guard=1)
     yield 'one wrong bit once: written again', lambda: failing('retry', 'RESULT installed', target, fault=6, fcmd=5, fat=9)
     yield 'write keeps failing: old contents back', lambda: failing(
         'restore', 'RESULT restored', factory, fault=2, fcmd=5, fat=total // 4, ftimes=3)
