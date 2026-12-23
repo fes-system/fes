@@ -395,6 +395,11 @@ tenfoot prints the line once per process, so a snapshot taken after the
 present would hide a healthy menu. A faulted status does not pass on a
 serial line.
 
+The runner builds the candidate DE25 kit software from
+`~/hil-assets/de25-kit-software-base` on Powerboat: `native-probe-rootfs.img`
+and the `managed-factory-<commit>` folder, whose README says how to rebuild it.
+Cleanups must keep that folder. Never point a runner at a dated work folder.
+
 The Dreamcast diagnostic's own MENU steps still require the serial-bound native
 verifier. An unready MENU allocation is not retried. `scripts/de25_dreamcast_framebuffer.py` checks the active allocation,
 front slot, build and displayed sequence around the copy. It recognizes

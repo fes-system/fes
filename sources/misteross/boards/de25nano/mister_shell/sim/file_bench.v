@@ -57,7 +57,7 @@ module file_bench #(
         .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(1'b0), .display_response_error(1'b0), .display_response_data(16'd0),
         .video_ready(1'b1), .picture_valid(1'b0), .picture_width(12'd0), .picture_height(12'd0),
-        .aspect_x(13'd4), .aspect_y(13'd3),
+        .aspect_x(13'd4), .aspect_y(13'd3), .aspect_rotation(2'd0),
         .uart_valid(1'b0), .uart_overflow(1'b0), .uart_data(8'd0), .uart_pop(),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),

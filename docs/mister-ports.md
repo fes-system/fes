@@ -99,14 +99,15 @@ and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
 
-The live shell is `fes.mister-shell` 1.8
+The live shell is `fes.mister-shell` 1.9
 (`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
 `sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
 programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
 native picture as RGB565 `FV56` into the HPS DDR window
 (`fes.capture.de25-native`) so CPU HDMI scales and composites. 1.4 offers
-DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, and 1.8 reports the
-core's `VIDEO_ARX`/`VIDEO_ARY`. Upstream's rules apply to that shape: a ratio,
+DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, 1.8 reports the
+core's `VIDEO_ARX`/`VIDEO_ARY`, and 1.9 the way its `screen_rotate` turns the
+picture, which CPU HDMI then does. Upstream's rules apply to that shape: a ratio,
 the full screen when either is 0, or a size in pixels with bit 12 set. CPU HDMI
 always fills the 720 lines and sets the width from the shape, so GBA's 3:2 is
 1080 wide and a shape wider than 16:9 is shown at 16:9. A package built before
@@ -226,8 +227,9 @@ again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
-cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
-BIOS. One-shot entries (`R`, `T`) are not offered.
+cheats, pause with the OSD open, and the Neo Geo's system type and
+BIOS. The aspect ratio needs a package built with shell 1.8 or later, and
+offers no `[ARC1]` or `[ARC2]`. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is
