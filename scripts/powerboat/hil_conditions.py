@@ -57,7 +57,8 @@ while :; do
   read up idle < /proc/uptime; echo "T $up"
   read line < /proc/stat; echo "S $line"
   read line < /proc/loadavg; echo "L $line"
-  [ -s /run/fogcast/quiet ] && read line < /run/fogcast/quiet && echo "Q $line"
+  [ -s /run/fogcast/quiet ] && read agent < /run/fogcast/quiet-ready && [ -d "/proc/$agent" ] &&
+    read line < /run/fogcast/quiet && echo "Q $line"
   sed -n 's/^ *\([^ :]*\): */N \1 /p' /proc/net/dev
   cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk '$4=="01"{print "C",$2,$3}'
   cat /proc/[0-9]*/stat 2>/dev/null | awk '{

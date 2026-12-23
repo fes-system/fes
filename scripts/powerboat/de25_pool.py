@@ -613,7 +613,7 @@ def _start_quiet(board: dict, owner: str | None) -> subprocess.Popen | None:
         return None
     ready = select.select([process.stdout], [], [], QUIET_START_SECONDS)[0] and process.stdout.readline()
     print("de25_pool: " + ("the kit is in quiet mode" if ready else
-                           "WARNING: the kit did not confirm quiet mode; the job runs without it for now"),
+                           "WARNING: the kit did not confirm quiet mode (its software may be too old); the job runs without it for now"),
           file=sys.stderr, flush=True)
     return process
 

@@ -13,7 +13,8 @@ ending, SIGTERM, or this program being killed closes the session's input, and
 the kit removes the file at once. If the connection is lost instead, the file
 runs out by itself. A restart of the kit clears it, and this sets it again.
 
-It prints ``quiet`` once the kit has the file.
+It prints ``quiet`` once the kit has the file and its agent has said that it
+obeys it. Older kit software does not, so it runs on as usual.
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ f=%FILE%
 renew() {
   read up idle < /proc/uptime
   mine="$((${up%%.*} + %SECONDS%)) %NAME%"
-  mkdir -p "${f%/*}" && echo "$mine" > "$f.$$" && mv -f "$f.$$" "$f" && echo quiet
+  mkdir -p "${f%/*}" && echo "$mine" > "$f.$$" && mv -f "$f.$$" "$f" || return 1
+  if read agent < "$f-ready" && [ -d "/proc/$agent" ]; then echo quiet; else echo ignored; fi
 }
 renew || exit 1
 while read -t 60 line; do renew || break; done
@@ -68,20 +70,21 @@ class Keeper:
         self.stop = threading.Event()
         self.announced = False
 
-    def _answered(self, process: subprocess.Popen) -> bool:
+    def _answer(self, process: subprocess.Popen) -> bytes:
+        """The kit's line for a renewal, or nothing when the session ended or hangs."""
         deadline = time.monotonic() + ANSWER_SECONDS
         while not self.stop.is_set() and time.monotonic() < deadline:
             if select.select([process.stdout], [], [], 0.2)[0]:
                 # The kit answers each renewal with one short line.
-                return b"quiet" in os.read(process.stdout.fileno(), 4096)
-        return False
+                return os.read(process.stdout.fileno(), 4096)
+        return b""
 
     def _session(self, alive) -> None:
         process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.DEVNULL, bufsize=0, start_new_session=True)
         try:
-            while self._answered(process):
-                if not self.announced:
+            while answer := self._answer(process):
+                if b"quiet" in answer and not self.announced:
                     self.announced = True
                     print("quiet", flush=True)
                 until = time.monotonic() + RENEW_SECONDS

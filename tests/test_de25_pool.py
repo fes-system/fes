@@ -246,6 +246,8 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_quiet_job_has_a_quiet_kit_only_while_it_runs(self) -> None:
         with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
             file = root / "CBL/run/quiet"
+            file.parent.mkdir()
+            Path(f"{file}-ready").write_text(f"{os.getpid()}\n")
             code = f"import os; assert not os.path.exists({str(file)!r}) and os.environ['DE25_QUIET'] == '0'"
             self.assertEqual(self.run_pool(root, code, only="CBL")[0], 0)
             code = (f"import os, pathlib; text = pathlib.Path({str(file)!r}).read_text(); "
@@ -254,6 +256,15 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertEqual(status, 7, errors)
             self.assertIn("the kit is in quiet mode", errors)
             self.assertFalse(file.exists())
+
+    def test_kit_software_without_quiet_mode_is_reported(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _), patch.object(pool, "QUIET_START_SECONDS", 0.5):
+            status, errors = self.run_pool(root, "import time; time.sleep(1)", only="CBL", quiet=True)
+            self.assertEqual(status, 0)
+            self.assertIn("did not confirm quiet mode", errors)
+            self.assertFalse((root / "CBL/run/quiet").exists())
+            result, = (root / "conditions/CBL").glob("*/conditions.json")
+            self.assertEqual(json.loads(result.read_text())["quiet_samples"], 0)
 
     def test_quiet_kit_that_does_not_answer_still_runs_the_job(self) -> None:
         with self.kits({"CBL": None}) as (root, boards), patch.object(pool, "QUIET_START_SECONDS", 0.5):

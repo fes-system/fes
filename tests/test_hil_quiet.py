@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import select
 import signal
 import subprocess
 import sys
@@ -24,6 +25,9 @@ class HilQuietTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.file = self.root / "run/quiet"
+        self.file.parent.mkdir()
+        self.ready = self.root / "run/quiet-ready"
+        self.ready.write_text(f"{os.getpid()}\n")
         self.kssh = self.root / "kssh"
         # Runs the kit's script here, as `kssh KIT -i SCRIPT`. bash stands in
         # for the kit's shell because dash cannot time out a read.
@@ -32,7 +36,7 @@ class HilQuietTests(unittest.TestCase):
                              f"exec bash -c \"${{3//\\/run\\/fogcast/{str(self.root).replace('/', chr(92) + '/')}\\/run}}\"\n")
         self.kssh.chmod(0o755)
 
-    def start(self, pid: int, name: str = "psx-frames") -> subprocess.Popen:
+    def start(self, pid: int, name: str = "psx-frames", confirmed: bool = True) -> subprocess.Popen:
         code = ("import sys; import hil_quiet as q; q.RENEW_SECONDS = 1.1; q.RETRY_SECONDS = 0.2; sys.exit(q.main())")
         process = subprocess.Popen(
             [sys.executable, "-c", code, "--kit", "CBL", "--name", name, "--while-pid", str(pid)],
@@ -41,7 +45,8 @@ class HilQuietTests(unittest.TestCase):
         self.addCleanup(process.stdout.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
-        self.assertEqual(process.stdout.readline(), "quiet\n")
+        if confirmed:
+            self.assertEqual(process.stdout.readline(), "quiet\n")
         return process
 
     def until(self, condition, why: str) -> None:
@@ -84,6 +89,18 @@ class HilQuietTests(unittest.TestCase):
         os.kill(first, signal.SIGKILL)
         self.file.unlink()
         self.until(self.file.exists, "quiet mode did not come back")
+
+    def test_not_confirmed_until_the_kits_agent_obeys(self) -> None:
+        for missing in ("", "999999999\n"):  # older software, or an agent that has ended
+            with self.subTest(missing=missing):
+                self.ready.write_text(missing)
+                process = self.start(os.getpid(), confirmed=False)
+                self.until(self.file.exists, "no file")
+                self.assertFalse(select.select([process.stdout], [], [], 2)[0])
+                self.ready.write_text(f"{os.getpid()}\n")
+                self.assertEqual(process.stdout.readline(), "quiet\n")
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(process.wait(timeout=15), 0)
 
     def test_name_cannot_run_anything_on_the_kit(self) -> None:
         script = quiet.kit_script("a\"; reboot; $(reboot) `reboot`\n%")
