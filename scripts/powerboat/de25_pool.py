@@ -40,6 +40,9 @@ Every job's conditions (kit CPU, network and open streams) are recorded by
 ``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
 ``/home/deano/fes-hil/conditions``) and as ``conditions.json`` in the job's run
 directory. A recorder that fails never fails the job.
+
+``--quiet`` is for performance tests: ``hil_quiet.py`` makes the kit pause live
+monitor streams and background work until the job ends, however it ends.
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import shlex
 import shutil
 import signal
@@ -78,6 +82,8 @@ KIT_ANSWER_SECONDS = 5
 DEFAULT_CONDITIONS_DIR = Path("/home/deano/fes-hil/conditions")
 CONDITIONS_KEPT_PER_KIT = 60
 CONDITIONS_STOP_SECONDS = 15
+QUIET_START_SECONDS = 20
+QUIET_STOP_SECONDS = 15
 DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
@@ -591,6 +597,37 @@ def _start_conditions(board: dict) -> tuple[subprocess.Popen, Path] | None:
         print(f"de25_pool: conditions are not recorded: {exc}", file=sys.stderr, flush=True)
         return None
     return process, out
+
+
+def _start_quiet(board: dict, owner: str | None) -> subprocess.Popen | None:
+    """Put the kit in quiet mode, and wait a moment for it to say so."""
+    # Like the recorder, it ends with this process and holds no claim lock.
+    try:
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().parent / "hil_quiet.py"),
+             "--kit", short_name(board["serial"]), "--name", owner or "a test job", "--while-pid", str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True)
+    except OSError as exc:
+        print(f"de25_pool: quiet mode did not start: {exc}", file=sys.stderr, flush=True)
+        return None
+    ready = select.select([process.stdout], [], [], QUIET_START_SECONDS)[0] and process.stdout.readline()
+    print("de25_pool: " + ("the kit is in quiet mode" if ready else
+                           "WARNING: the kit did not confirm quiet mode; the job runs without it for now"),
+          file=sys.stderr, flush=True)
+    return process
+
+
+def _stop_quiet(process: subprocess.Popen | None) -> None:
+    if process is None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=QUIET_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()  # closes its session's input, which also ends quiet mode
+        process.wait()
+    process.stdout.close()
 
 
 def _stop_conditions(recording: tuple[subprocess.Popen, Path] | None, command: list[str]) -> None:
@@ -1577,7 +1614,7 @@ def _sigterm_as_system_exit():
 def run_job(needs_video: bool | None, command: list[str], only: str | None = None, *,
             wait: bool = False, wait_timeout: float = 0.0, owner: str | None = None,
             queue_dir_override: str | os.PathLike | None = None,
-            poll_seconds: float | None = None) -> int:
+            poll_seconds: float | None = None, quiet: bool = False) -> int:
     """Claim the first eligible free board (or wait in FIFO queue when ``wait=True``) and run ``command``."""
     if not command:
         raise ValueError("--run requires a command after --")
@@ -1619,7 +1656,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
             if note:
                 print(note, file=sys.stderr)
             return 3
-        return _execute_claimed(claim, needs_video, owner, command)
+        return _execute_claimed(claim, needs_video, owner, command, quiet)
 
     ticket_id = None
     ticket_path = None
@@ -1662,11 +1699,11 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
                     _drop_ticket(ticket_path, ticket_fd)
 
     assert claim is not None
-    return _execute_claimed(claim, needs_video, owner, command)
+    return _execute_claimed(claim, needs_video, owner, command, quiet)
 
 
 def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | None,
-                     owner: str | None, command: list[str]) -> int:
+                     owner: str | None, command: list[str], quiet: bool = False) -> int:
     name, board, fds = claim
     try:
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -1687,6 +1724,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "DE25_RESTORE_BASELINE": board["restore_baseline"],
             "DE25_VIDEO_MODE": mode,
             "DE25_POOL_HELD": "1",
+            "DE25_QUIET": "1" if quiet else "0",
             "DE25_CLAIM_TOKEN": claim_token,
         })
         if owner:
@@ -1701,8 +1739,10 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
         }), flush=True)
         result = None
         _show_user(board, owner or "a test job")
-        recording = None
+        recording = quieting = None
         try:
+            if quiet:
+                quieting = _start_quiet(board, owner)
             recording = _start_conditions(board)
             try:
                 result = subprocess.run(command, env=env).returncode
@@ -1711,7 +1751,10 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                 result = 127
         finally:
             try:
-                _stop_conditions(recording, command)
+                try:
+                    _stop_conditions(recording, command)
+                finally:
+                    _stop_quiet(quieting)
             finally:
                 _show_user(board, None)
                 end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -1753,6 +1796,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds to wait in FIFO queue before returning exit 124 (0 = wait indefinitely)")
     parser.add_argument("--owner", default=None,
                         help="optional owner label recorded in the queue ticket and claim line")
+    parser.add_argument("--quiet", action="store_true",
+                        help="for performance tests: the kit pauses monitor streams and background work until the job ends")
     parser.add_argument("--run", nargs=argparse.REMAINDER,
                         help="claim a board and run the command after --")
     args = parser.parse_args(raw_argv)
@@ -1774,7 +1819,7 @@ def main(argv: list[str] | None = None) -> int:
     if run_cmd is not None:
         return run_job(
             need, run_cmd, args.kit,
-            wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner,
+            wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner, quiet=args.quiet,
         )
     free = available_boards()
     out = {
