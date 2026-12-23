@@ -333,12 +333,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     end
     assign mul_done = mul_v[0];
 
-    // The leading-zero count of a 32-bit magnitude (32 when it is zero).
-    function automatic logic [5:0] clz32(input logic [31:0] v);
-        clz32 = 6'd32;
-        for (int n = 0; n < 32; n++) if (v[n]) clz32 = 6'(31 - n);
-    endfunction
-
     // The leading-zero count of a 64-bit magnitude (64 when it is zero).
     function automatic logic [6:0] clz64(input logic [63:0] v);
         clz64 = 7'd64;
@@ -1506,6 +1500,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         logic        is_scalar;
         logic        is_pass;
         logic        is_cmp;
+        logic        is_fild;
         logic        narrow24;
         logic        mul_needs_iter;
         logic        pass_special;
@@ -1722,7 +1717,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             p1_ua = fes_x87_pkg::make_unpack(p1_va, p1_va[63:0], fast_biased(p1_va[78:64]));
             p1_ub = fes_x87_pkg::make_unpack(p1_vb, p1_vb[63:0], fast_biased(p1_vb[78:64]));
         end
-        p1_is_mul  = !p1.is_pass && !p1.is_cmp && (p1.op == XOP_MUL);
+        p1_is_mul  = !p1.is_pass && !p1.is_cmp && !p1.is_fild && (p1.op == XOP_MUL);
         p1_b_sign  = p1_ub.sign ^ (p1.op == XOP_SUB);
         p1_a_larger = p1_ub.is_zero
                    || (!p1_ua.is_zero && (p1_ua.exponent > p1_ub.exponent
@@ -1758,6 +1753,21 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 2'd2:    p2_d.value = {1'b0, p1_raw_a[78:0]};
                 default: p2_d.value = p1_raw_a;
             endcase
+        end else if (p1.is_fild) begin
+            logic [31:0] fild_mag;
+            fild_mag    = p1.mem32[31] ? (~p1.mem32 + 32'd1) : p1.mem32;
+            p2_d.is_mul = 1'b0;
+            if (p1.mem32 == 32'd0) begin
+                p2_d.special = 1'b1;
+                p2_d.value   = 80'd0;
+            end else begin
+                p2_d.special  = 1'b0;
+                p2_d.sign     = p1.mem32[31];
+                p2_d.exponent = 18'sd16414;
+                p2_d.larger   = {fild_mag, 35'd0};
+                p2_d.smaller  = 67'd0;
+                p2_d.subtract = 1'b0;
+            end
         end else if (p1_ua.is_unsupported || p1_ub.is_unsupported || p1_ua.is_nan || p1_ub.is_nan) begin
             p2_d.special  = 1'b1;
             p2_d.value    = fes_x87_pkg::nan_value_u(p1_ua, p1_ub);
@@ -1917,7 +1927,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign p1_pass_fwd_ok = p1_pass_wb && p1.wr_en && !p1.pass_special;
 
     wire pipe_ready = !rnd_stall && !mul_stall;
-    assign sc_fast_ready = pipe_ready && !pipe_do_arith && !pipe_do_unary && !pipe_do_cmp;
+    assign sc_fast_ready = pipe_ready && !pipe_do_arith && !pipe_do_unary && !pipe_do_cmp && !pipe_do_fild;
     assign sc_fast_accept = sc_norm_valid && !sc_norm_slow && sc_fast_ready;
     // x is ST(0) and y ST(1): a two-operand form has them in `pb`
     // and `pa`, a one-operand form has x in `pa`.
@@ -1988,7 +1998,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // ---- Overlapped issue decode & free-tag allocator ----
     logic        q_candidate, q_work, q_idle, q_pipe_open, q_can_bypass, q_normal32, q_early_pop;
     logic        h_is_d8, h_is_dc, h_is_de, h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
-    logic        h_is_push32, h_is_push_i32, q_push_any, h_is_fchs_fabs, h_is_fld_st, h_is_fst_st, h_is_fstp_st;
+    logic        h_is_push32, h_is_push_i32, h_is_fchs_fabs, h_is_fld_st, h_is_fst_st, h_is_fstp_st;
     logic        h_is_cmp_m32, h_is_cmp_reg, h_is_fcompp, h_is_cmp, h_cmp_pop1, h_cmp_pop2, h_cmp_ea, h_cmp_eb;
     logic [2:0]  h_cmp_ti_idx;
     ptag_t       h_cmp_tb;
@@ -2002,10 +2012,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        h_raw_a, h_raw_b, h_fwd_a, h_fwd_b;
     ptag_t       h_src_a;
     logic        p4_fwd_n24, h_n24_a, h_n24_b, h_z_a, h_z_b, sc_n24, sc_spec;
-    logic        pipe_do_arith, pipe_do_unary, pipe_do_cmp, pipe_raw_stall, pipe_drain_stall;
-    logic [31:0] i32_mag;
-    logic [5:0]  i32_lz;
-    logic [79:0] q_push_val_f32, q_push_val_i32;
+    logic        pipe_do_arith, pipe_do_unary, pipe_do_cmp, pipe_do_fild, pipe_raw_stall, pipe_drain_stall;
 
     always_comb begin
         logic [2:0] sp;
@@ -2076,14 +2083,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                       && head_op[5:3] == 0 && q_normal32 && empty[push_i];
     assign h_is_push_i32 = head_op[10:8] == 3'b011 && head_op[7:6] != 2'b11
                         && head_op[5:3] == 3'd0 && empty[push_i];
-    assign q_push_any = h_is_push32 || h_is_push_i32;
-    assign q_push_val_f32 = head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
-                          : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
-    assign i32_mag = head_mem[31] ? (~head_mem + 32'd1) : head_mem;
-    assign i32_lz  = clz32(i32_mag);
-    assign q_push_val_i32 = (head_mem == 32'd0) ? 80'd0
-                          : {head_mem[31], 15'(16'd16414 - {10'd0, i32_lz}), (i32_mag << i32_lz), 32'd0};
-    assign q_push_val = h_is_push_i32 ? q_push_val_i32 : q_push_val_f32;
+    assign q_push_val = head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
+                      : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
 
     // Free physical tag finder (marks architectural slots and in-flight non-scalar tags).
     // Uses a function loop and explicit assignments (avoids locked-Yosys for-loop quirk in always_comb).
@@ -2201,11 +2202,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         pipe_do_arith    = 1'b0;
         pipe_do_unary    = 1'b0;
         pipe_do_cmp      = 1'b0;
+        pipe_do_fild     = 1'b0;
         pipe_raw_stall   = 1'b0;
         pipe_drain_stall = 1'b0;
         if (q_work && (head_kind == QK_NORM) && q_pipe_open
             && !(head_op[10:3] == 8'h39 && !empty[top] && !empty[q_swap_slot])
-            && !(head_op == 11'h5d8 && !empty[top]) && !q_push_any) begin
+            && !(head_op == 11'h5d8 && !empty[top]) && !h_is_push32) begin
             if (h_pipe_elig_arith) begin
                 if (h_raw_a || h_raw_b) pipe_raw_stall = 1'b1;
                 else if (pipe_ready && (h_has_free_tag || (h_is_pop && head_op[2:0] == 3'd0))) pipe_do_arith = 1'b1;
@@ -2215,6 +2217,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             end else if (h_pipe_elig_cmp) begin
                 if (h_raw_a || h_raw_b) pipe_raw_stall = 1'b1;
                 else if (pipe_ready) pipe_do_cmp = 1'b1;
+            end else if (h_is_push_i32) begin
+                if (pipe_ready && h_has_free_tag) pipe_do_fild = 1'b1;
             end else if (pipe_busy) begin
                 pipe_drain_stall = 1'b1;
             end
@@ -2240,14 +2244,14 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign q_fstp0 = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && head_op == 11'h5d8
                   && !empty[top];
     assign q_push  = q_work && (head_kind == QK_NORM) && (q_pipe_open || q_can_bypass) && !rw_en && seq != S_APPLY
-                  && !p4_rf_wr && !(p1_pass_wb && p1.wr_en) && h_has_free_tag && q_push_any;
+                  && !p4_rf_wr && !(p1_pass_wb && p1.wr_en) && h_has_free_tag && h_is_push32;
     assign q_rename_while_arith = q_swap && (q_can_bypass || pipe_busy);
     assign q_push_while_arith   = q_push && (q_can_bypass || pipe_busy);
-    assign q_start = q_work && (head_kind == QK_NORM) && q_idle && !q_swap && !q_fstp0 && !q_push && !q_push_any
+    assign q_start = q_work && (head_kind == QK_NORM) && q_idle && !q_swap && !q_fstp0 && !q_push && !h_is_push32 && !h_is_push_i32
                   && !h_pipe_elig_arith && !h_pipe_elig_unary && !h_pipe_elig_cmp
                   && !pipe_raw_stall && !pipe_drain_stall;
     assign q_pop   = q_start || q_swap || q_fstp0 || q_push || q_nop_pop || q_st_pop
-                  || pipe_do_arith || pipe_do_unary || pipe_do_cmp;
+                  || pipe_do_arith || pipe_do_unary || pipe_do_cmp || pipe_do_fild;
 
     // Draining-edge speculative pre-take for val_form stores (saves 1 cycle on S_IDLE->S_PRE).
     assign drain_p4      = (q_count == 0) && !p1_valid && !p2_valid && !p3_valid && p4_valid && !p4.is_scalar && !rnd_stall;
@@ -2327,6 +2331,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 reg_name[h_dst_slot] <= h_free_tag;
             end else if (pipe_do_unary && h_u_wr) begin
                 reg_name[h_u_dst_slot] <= h_free_tag;
+            end else if (pipe_do_fild) begin
+                reg_name[push_i] <= h_free_tag;
             end
         end
     end
@@ -3986,23 +3992,27 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     top <= top + 3'd1;
                 end
             end
+            if (pipe_do_fild) begin
+                top <= push_i;
+                empty[push_i] <= 1'b0;
+            end
             // Fast FCOM/FCOMP/FCOMPP result from stage 1 (no p2..p4 stage).
             if (!rnd_stall && !mul_stall && p1_valid && !p1.is_scalar && p1.is_cmp) begin
                 cc[3] <= cmp_fast_cc[3];
                 cc[2] <= cmp_fast_cc[2];
                 cc[0] <= cmp_fast_cc[0];
-                if (p1.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp))
+                if (p1.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp || pipe_do_fild))
                     cc[1] <= 1'b0;
             end
             // FXCH, FSTP ST(0) and a non-faulting FLD all clear C1. If any one
             // passed an older arithmetic operation, its later completion
             // still records its sticky exceptions but cannot overwrite C1.
             if (q_swap || q_fstp0 || q_push || (q_active && q_clear_c1 && seq == S_APPLY)) cc[1] <= 1'b0;
-            if (p1_pass_wb && p1.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp))
+            if (p1_pass_wb && p1.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp || pipe_do_fild))
                 cc[1] <= 1'b0;
             if (p4_valid && !p4.is_scalar && !rnd_stall) begin
                 fl <= fl | p4_res_fl;
-                if (p4.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp))
+                if (p4.c1_seq == last_c1_seq && !(q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp || pipe_do_fild))
                     cc[1] <= p4_res_c1;
             end
             // The instruction the unit owns has issued its first uop, which
@@ -4081,7 +4091,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             wb_reg_val  <= 80'd0;
         end else begin
             // Sequence counter for C1 ordering across overlapped ops.
-            if (q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp)
+            if (q_swap || q_fstp0 || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp || pipe_do_fild)
                 last_c1_seq <= last_c1_seq + 8'd1;
 
             // Cancel in-flight scalar op only (never retired overlapped ops).
@@ -4197,6 +4207,16 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             p1.fwd_a_wb <= h_fwd_a;
                             p1.fwd_b_wb <= h_fwd_b;
                             p1.c1_seq   <= last_c1_seq + 8'd1;
+                        end else if (pipe_do_fild) begin
+                            p1_valid   <= 1'b1;
+                            p1         <= '0;
+                            p1.is_fild <= 1'b1;
+                            p1.mem32   <= head_mem;
+                            p1.pc      <= PC_EXT;
+                            p1.rc      <= rc;
+                            p1.wr_en   <= 1'b1;
+                            p1.tag     <= h_free_tag;
+                            p1.c1_seq  <= last_c1_seq + 8'd1;
                         end else if (sc_fast_accept) begin
                             p1_valid     <= 1'b1;
                             p1           <= '0;
