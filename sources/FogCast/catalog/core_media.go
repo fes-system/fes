@@ -392,8 +392,8 @@ func validateCoreMediaSelection(role, id string) error {
 	if role == "" && id == "" {
 		return nil
 	}
-	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole) || protocol.ValidateDigest(id) != nil {
-		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk, floppy or cd role and media digest, or both empty", ErrInvalidCoreMedia)
+	if (role != "blob" && role != protocol.DiskRole && role != protocol.CassetteRole && role != protocol.HardDiskRole && role != protocol.FloppyRole && role != protocol.CDRole && role != protocol.CartridgeRole && role != protocol.RomsetRole) || protocol.ValidateDigest(id) != nil {
+		return fmt.Errorf("%w: expected blob, disk, cassette, hard-disk, floppy, cd, cartridge or romset role and media digest, or both empty", ErrInvalidCoreMedia)
 	}
 	return nil
 }
@@ -548,7 +548,7 @@ func (s *Store) SetCoreEntryMediaName(ctx context.Context, gameID, expectedPacka
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `UPDATE core_entry_media SET media_name = ?
-		WHERE game_id = ? AND unit = ? AND media_id = ? AND (? OR media_role = 'blob')
+		WHERE game_id = ? AND unit = ? AND media_id = ? AND (? OR media_role IN ('blob', 'cartridge', 'romset', 'cd'))
 		AND EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = core_entry_media.game_id AND e.package_id = ?)`, name, gameID, unit, mediaID, AdmitCoreEntryMediaName(name), expectedPackageID)
 	if err != nil {
 		return CoreEntry{}, fmt.Errorf("update core entry media name: %w", err)
@@ -592,7 +592,8 @@ func AdmitCoreEntryMediaName(name string) bool {
 // by that extension.
 func AdmitSlotMediaName(role, name string) bool {
 	return AdmitCoreEntryMediaName(name) ||
-		role == "blob" && plainMediaName(name) && !strings.ContainsAny(name, `/\`) && protocol.MediaExtension(name) != ""
+		(role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) &&
+			plainMediaName(name) && !strings.ContainsAny(name, `/\`) && protocol.MediaExtension(name) != ""
 }
 
 func plainMediaName(name string) bool {

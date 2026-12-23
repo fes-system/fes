@@ -67,3 +67,38 @@ func TestDeclaredCoreMediaCapabilitiesFormat6CartridgePlusDisk(t *testing.T) {
 		t.Fatalf("DeclaredMediaSlots = %+v", slots)
 	}
 }
+
+func TestMisterShellBoundStreamAcceptsBootROMOverhead(t *testing.T) {
+	const packageID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const baseMediaID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	status := Status{
+		State:       StateActive,
+		Development: true,
+		CorePackage: &CorePackageStatus{
+			PackageID:          packageID,
+			Generation:         1,
+			ProgrammingProfile: MisterShellProfile,
+			ABI:                RuntimeContract{ID: "fes.mister-shell", Major: 1, Minor: 3},
+			ActiveInterfaces:   []RuntimeInterface{{ID: "fes.media.blob", Major: 1}, {ID: MediaStreamInterface().ID, Major: 1}},
+			MediaStream: &MediaStreamCapability{
+				Interface:  MediaStreamInterface(),
+				MinBytes:   1,
+				MaxBytes:   uint32(MaxMediaStreamBytes + MaxMisterBootOverheadBytes),
+				ChunkBytes: 512,
+			},
+		},
+	}
+	binding := DevelopmentMediaBinding{
+		PackageID:   packageID,
+		Generation:  1,
+		Stream:      true,
+		GameID:      "gba-game",
+		BaseMediaID: baseMediaID,
+	}
+	if !binding.AcceptsSize(status, MaxMediaStreamBytes+(16<<10)) {
+		t.Fatal("expected bound MiSTer shell stream to accept 32 MiB game + 16 KiB boot ROM")
+	}
+	if binding.AcceptsSize(status, MaxMediaStreamBytes+MaxMisterBootOverheadBytes+1) {
+		t.Fatal("expected bound MiSTer shell stream to reject size past MaxMediaStreamBytes + MaxMisterBootOverheadBytes")
+	}
+}
