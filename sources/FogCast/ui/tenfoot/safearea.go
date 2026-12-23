@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -132,6 +133,8 @@ type tenfootPrefs struct {
 	CpuHdmiScale string `json:"cpu_hdmi_scale,omitempty"`
 	// Overrides holds sparse per-system and per-game Display and Screen FX overrides.
 	Overrides SettingsOverrides `json:"overrides,omitempty"`
+	// CoreOptions stores only explicit choices. Packages own all defaults and labels.
+	CoreOptions coreoptions.Profiles `json:"core_options,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
 	// KitName is the kit's own name, shown quietly in Home's header so

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The HPS window model the DDRAM benches share (ddram_tb.cpp, ddram_probe_tb.cpp):
 // random waitrequest (sometimes held for many cycles), reads returned in order
-// after a random latency, and each write burst applied only when its write
-// response goes out. It checks the Avalon waitrequest rule: a command or beat
+// after a random latency with the data the window held when they were taken, and
+// each write burst applied only when its write response goes out. It checks the Avalon waitrequest rule: a command or beat
 // the window stalled is presented unchanged until it is taken. TOP is the
 // bench's Verilated top, which brings out the shell's win_* master.
 #pragma once
@@ -56,6 +56,7 @@ struct ReadJob {
     uint32_t offset;
     int beats, sent = 0;
     uint64_t ready_at;
+    std::vector<uint8_t> bytes;
 };
 
 struct Window {
@@ -74,6 +75,7 @@ struct Window {
     int st_count = 0, st_be = 0;
     uint64_t stalls_checked = 0;
     uint64_t read_bursts = 0, write_bursts = 0;
+    uint64_t reads_past = 0; // reads taken while a write was owed its response
 } win;
 
 uint32_t to_offset(uint32_t address, int beats, const char *what) {
@@ -116,8 +118,10 @@ template <class TOP> void window_edge(TOP *top) {
         int beats = top->win_burstcount;
         CHECK(beats >= 1, "read of zero beats");
         uint32_t offset = to_offset(top->win_address, beats, "read");
-        win.reads.push_back({offset, beats, 0, win.cycle + 8 + rnd(60)});
+        win.reads.push_back({offset, beats, 0, win.cycle + 8 + rnd(60), {}});
+        for (int i = 0; i < beats * 16; ++i) win.reads.back().bytes.push_back(window_byte(offset + i));
         ++win.read_bursts;
+        win.reads_past += !win.responses.empty();
     }
     if (top->win_write && !win.wait) {
         if (!win.in_burst) {
@@ -161,7 +165,7 @@ template <class TOP> void window_drive(TOP *top) {
         for (int w = 0; w < 4; ++w) {
             uint32_t value = 0;
             for (int b = 0; b < 4; ++b)
-                value |= uint32_t(window_byte(job.offset + job.sent * 16 + w * 4 + b)) << (8 * b);
+                value |= uint32_t(job.bytes[job.sent * 16 + w * 4 + b]) << (8 * b);
             top->win_readdata[w] = value;
         }
         top->win_readdatavalid = 1;

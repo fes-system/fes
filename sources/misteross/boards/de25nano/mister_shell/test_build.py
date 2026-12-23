@@ -405,6 +405,22 @@ proc set_false_path {args} {lappend ::cuts $args}
                                            "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
             self.assertIn("more than one", build.check_port(root)[0])
 
+    def test_gives_framebuffer_ports_to_a_core_with_screen_rotate(self):
+        macro = 'set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            plain, rotating = core.read_text(), core.read_text().replace("endmodule", "screen_rotate screen_rotate (.*);\nendmodule")
+            for text, project, macros in ((plain, macro, {"port": None}), (rotating, "#" + macro, {"port": None}),
+                                          (rotating, macro, {"port": "MISTER_FB"})):
+                core.write_text(text)
+                (root / "Core.qsf").write_text(project)
+                spec = build.port_spec(root, "mister.core")
+                self.assertEqual(spec.MODELS, macros)
+                self.assertEqual("port-project/VERILOG_MACRO" in spec.EXTERNAL_SHA256, macros["port"] is not None)
+            files, _ = build.component_files(spec, shell_sources())
+        self.assertIn(b"module screen_rotate", files["port/sys/arcade_video.v"])
+
     def test_refuses_a_core_that_lists_emus_ports_itself(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
@@ -503,7 +519,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.7 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.9 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -1291,6 +1307,10 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|window_control|clear_toggle": ["r16"],
                 f"{base}|audio_toggle": ["audio_toggle"],
                 f"{base}|audio_seen": ["audio_seen"],
+                f"{base}|aspect|core_toggle": ["ast"],
+                f"{base}|aspect|seen": ["ass"],
+                f"{base}|aspect|core_shape[*]": ["asc" + str(i) for i in range(28)],
+                f"{base}|aspect|shape_q[*]": ["asq" + str(i) for i in range(28)],
                 f"{base}|file_burst|commit_a": ["fca"],
                 f"{base}|file_burst|commit_b": ["fcb"],
                 f"{base}|file_burst|done_a": ["fda"],
@@ -1363,6 +1383,8 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
                 f"{base}|file_burst|done_b_sync[0]|d": ["fdb0d"],
                 f"{base}|audio_ack_sync[0]|d": ["aa0d"],
+                f"{base}|aspect|toggle_sync[0]|d": ["ast0d"],
+                f"{base}|aspect|ack_sync[0]|d": ["asa0d"],
                 f"{base}|link|out_vs_sync[0]|d": ["ov0d"],
                 f"{base}|link|core_vs_sync[0]|d": ["cv0d"],
                 f"{base}|emu|*|video_calc|vs_sync|d": ["vcs"],
@@ -1443,6 +1465,9 @@ foreach c $::CALLS {puts $c}
         audio_mc = [l for l in single_out if "set_multicycle_path" in l and f"{base}|signed_q" in l]
         self.assertEqual(len(audio_mc), 1, single_out)
         self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
+        # The PCM handshake holds a sample 40 ns past its last read: early by 10 ns at most.
+        self.assertEqual([l for l in single_out if "set_min_delay" in l and "hs" in l.split()],
+                         ["set_min_delay {-10.000 -from hs -to pc}"])
         self.assertFalse(any("locked_sync" in l for l in single_out))
         # One PLL module: CLK_VIDEO is clk_sys, so the core vsync path is timed.
         self.assertFalse(any("cv0d" in l for l in single_out))
@@ -1546,6 +1571,27 @@ foreach c $::CALLS {puts $c}
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
 
+
+    def test_signoff_bases_cover_the_picture_shape(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        # CLK_VIDEO is a pll clock (NES) or a pll2 clock (PSX).
+        for core_clk in ("emu|pll|u_hvio|fes_mister_core_pll_hvio_outclk0",
+                         "emu|pll2|u_hvio|fes_mister_core_pll2_hvio_outclk0"):
+            with self.subTest(core_clk=core_clk):
+                cdc = (
+                    "Status: Failed\n"
+                    "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 1 ; 0 ; synchronizer ;\n"
+                    "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                    "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+                    f"; {prefix}aspect|core_shape[3] ; {prefix}aspect|shape_q[3] ; {prefix}{core_clk} ; "
+                    "pll_inst|iopll_0_outclk0 ; 1 ; ;\n"
+                )
+                bases = [b for b in signoff_bases.BASES if b["name"] == "aspect"]
+                entries = mf.review(cdc, sdc_text, bases, mf.PORT_POLICY)
+                self.assertEqual([{g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries],
+                                 [{"aspect": 1}])
 
     def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
         from boards.de25nano.scanout import machine_findings as mf

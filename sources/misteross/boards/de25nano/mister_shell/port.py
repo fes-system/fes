@@ -116,6 +116,18 @@ def vhdl_input_version(top: Path) -> str | None:
     return version
 
 
+MACRO_FB = re.compile(r'^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+["{]?MISTER_FB(?:=1)?["}]?\s*$', re.M)
+SCREEN_ROTATE = re.compile(r"^\s*screen_rotate\b[^;]*?\(", re.M)
+
+
+def screen_rotate(top: Path) -> bool:
+    """Whether the core turns its picture with upstream's screen_rotate, and so
+    has the framebuffer ports its project's MISTER_FB macro gives emu."""
+    project = top.with_suffix(".qsf")
+    return (project.is_file() and bool(MACRO_FB.search(project.read_text(errors="replace")))
+            and bool(SCREEN_ROTATE.search(top.read_text(errors="replace"))))
+
+
 def core_constraints(tree: Path) -> list[Path]:
     return [path for kind, path in listed_files(tree) if kind == "SDC_FILE"]
 

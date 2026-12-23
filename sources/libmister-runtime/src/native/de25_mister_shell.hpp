@@ -63,6 +63,11 @@ public:
 	// The board SDRAM chips the image gives the core: 2 when STATUS says so
 	// (1.7, SDRAM_TWO_CHIPS), else 1.
 	Error SdramChips(unsigned* chips);
+	bool HasPictureShape() const { return minor_ >= 8; }
+	// The core's VIDEO_ARX and VIDEO_ARY (1.8) and the rotation it asks for (1.9,
+	// 0 before: 1 clockwise, 2 anticlockwise, 3 upside down). An older image has
+	// no ASPECT register and says it is unsupported.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
@@ -184,8 +189,9 @@ struct MisterOption {
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
 // Entries for what FES does not have (savestates, SNAC and the like) or
-// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
+// decides itself are left out, as is the aspect ratio when the image does not
+// report the picture's shape. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape);
 // Each FES controller bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
@@ -249,6 +255,12 @@ public:
 	// core reports none pending; for a cartridge, the image after its "Save
 	// Backup RAM", once its writes stop; for a disk, the image once writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
+	// The CPU HDMI presenter reads this from its own thread. It is one
+	// register read, so it does not wait for a lifecycle call.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
+	{
+		return shell_.PictureShape(arx, ary, rotation);
+	}
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);

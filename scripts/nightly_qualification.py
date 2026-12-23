@@ -669,6 +669,7 @@ def load_lock(store, identity):
 # consumer edges in scripts/affected.py). A failing family holds back only
 # these cells; an unlisted core needs every family.
 _AUDIO = ("application",)
+_ZX81 = ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
@@ -683,7 +684,7 @@ SIMULATION_FAMILIES = {
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
+    **{core: ("zx81", "z80", *_AUDIO) for core in _ZX81},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},
     **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
@@ -693,6 +694,8 @@ BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
+    # The runtime's DE25 computer client is proved against the ZX81 RTL.
+    **{("de25-nano", core): ("zx81", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
 }
 
 
