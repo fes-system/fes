@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,7 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 	library := t.TempDir()
 	if err := os.WriteFile(filepath.Join(library, "Game.mra"),
-		[]byte(`<x><rbf>Pacman</rbf><rom index="0"><part>01 02</part></rom></x>`), 0o644); err != nil {
+		[]byte(`<x><rbf>Pacman</rbf><rotation>vertical (ccw)</rotation><rom index="0"><part>01 02</part></rom></x>`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	root := catalog.Root{ID: "arcade", System: protocol.ArcadePlatform, Path: library}
@@ -124,13 +125,18 @@ func TestAnArcadeGameLaunchesOnTheCoreItsMRANames(t *testing.T) {
 	if err != nil || entry.PackageID != "pacman" || entry.CoreID != "mister.pacman" {
 		t.Fatalf("entry = %+v, %v", entry, err)
 	}
-	media, digest, err := s.readDirectCD(ctx, games[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer media.Close()
-	data, err := io.ReadAll(media)
-	if err != nil || int64(len(data)) != media.size || !media.stream || digest == "" || string(data[:7]) != "FESMRA1" {
-		t.Fatalf("media %q (%d), %v", data, media.size, err)
+	core := misterShellPort("pacman", "mister.pacman", true).Descriptor
+	turning := core
+	turning.Interfaces = append(slices.Clone(core.Interfaces), corepackage.Interface{ID: "fes.arcade.rotation", Major: 1, Required: true})
+	for turn, d := range map[byte]corepackage.Descriptor{0: core, 3: turning} {
+		media, digest, err := s.readDirectCD(ctx, games[0].ID, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer media.Close()
+		data, err := io.ReadAll(media)
+		if err != nil || int64(len(data)) != media.size || !media.stream || digest == "" || string(data[:7]) != "FESMRA1" || data[28] != turn {
+			t.Fatalf("media %q (%d), turn %d, %v", data, media.size, turn, err)
+		}
 	}
 }

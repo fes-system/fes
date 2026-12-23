@@ -1008,6 +1008,7 @@ void De25MisterShellCoreDriver::BeginSession()
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = wide_ = file_sent_ = false;
+	turn_ = 0;
 	status_.fill(0);
 	chosen_.fill(0);
 	config_.clear();
@@ -1115,6 +1116,14 @@ Error De25MisterShellCoreDriver::SendTime(std::uint64_t deadline)
 	const auto seconds = static_cast<std::uint32_t>(now);
 	if (error.ok()) error = shell_.Exchange(kUserIoTarget,
 		{0x24, std::uint16_t(seconds), std::uint16_t(seconds >> 16)}, nullptr, deadline);
+	return error;
+}
+
+Error De25MisterShellCoreDriver::PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
+{
+	const Error error = shell_.PictureShape(arx, ary, rotation);
+	const std::uint8_t turn = turn_;
+	if (error.ok() && turn) *rotation = turn - 1;
 	return error;
 }
 
@@ -1384,6 +1393,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
 	file_sent_ = true;
+	turn_ = 0;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
 	MisterBootLoad boot;
@@ -1529,6 +1539,7 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	MisterArcadeLoad load;
 	Error error = MisterArcadePlan(stream, &load);
 	if (!error.ok()) return error;
+	turn_ = load.turn;
 	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
 	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
 	// these cores do not reset on a download themselves.
