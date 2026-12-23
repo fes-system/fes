@@ -31,9 +31,9 @@ MODEL_CLOCKS = {
     "486sx": {"c0": 26, "pll_ip": "machine_pll_486sx.ip",
               "pll_ip_sha256": "e46fe24403258f39e98fb30187afb4a103e7123fcef98f17c2073ec01d1a44b7",
               "parent_sha256": "b900cf95959b71cb6496a9fd4df8c09ac67faac2897f0667562b488c24cd752c"},
-    # 486DX: C0 = 28, 111.904762 MHz. The reviewed Qsys parent differs
-    # from C0 = 34 in the window interconnect's module name.
-    "486dx": {"c0": 28, "pll_ip": "machine_pll_486dx.ip",
-              "pll_ip_sha256": "b6bfea6bab42fc4acd15ec6727204b4a5825e256ef383cd81ad2cad2d66c70a2",
-              "parent_sha256": "0cccfdc88260c9bbde8c5fa1cbfbe1d8d0b689b69808ab7fd912ec42fae12435"},
+    # 486DX: C0 = 26, 120.512821 MHz, matching 486SX's reviewed C0 = 26 PLL IP
+    # and Qsys parent.
+    "486dx": {"c0": 26, "pll_ip": "machine_pll_486dx.ip",
+              "pll_ip_sha256": "e46fe24403258f39e98fb30187afb4a103e7123fcef98f17c2073ec01d1a44b7",
+              "parent_sha256": "b900cf95959b71cb6496a9fd4df8c09ac67faac2897f0667562b488c24cd752c"},
 }
