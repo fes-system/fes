@@ -190,6 +190,12 @@ class AffectedTests(unittest.TestCase):
                 self.assertTrue(result['lanes']['fpga'])
                 self.assertEqual(result['cores'], [])
 
+    def test_nightly_rebuild_rules_run_only_parent_checks(self):
+        for path in ('config/core-interfaces.toml', 'config/core-ownership.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
