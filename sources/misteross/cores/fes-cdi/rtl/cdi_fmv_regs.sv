@@ -24,8 +24,10 @@
 //   h62       VISR, cleared by its read: bit 0 the first sequence header,
 //             bits 0-2 an I, P, B picture shown, bit 3 a period with none,
 //             bit 8 the VTIM timer
-//   h64       VTIM: the timer's period in ticks of 56.25 kHz (13.5 MHz /
-//             240), from its write; 0 stops it
+//   h64       VTIM: the timer, from its write: it runs out every VTIM + 1
+//             ticks of 5.625 kHz (90 kHz / 16); 0 stops it. The driver
+//             counts its waits in the system's ticks of 10 ms, four of them
+//             as 225 of these less one, and sets h37 for each tick
 //   h8C       bit 14: a run of pictures; hA0 its newest's time on the
 //             driver's clock; hA4 its length less one
 //   h98       the driver's clock (x32 ticks of 22.5 kHz), for the last pack
@@ -243,7 +245,7 @@ module cdi_fmv_regs #(
         endcase
     end
 
-    // The VTIM timer: its period x HZ, counted down 56250 a clock (56.25 kHz).
+    // The VTIM timer: its period x HZ, counted down 5625 a clock (5.625 kHz).
     logic signed [47:0] vtim_rem, vtim_per;
     logic               vtim_on;
 
@@ -258,8 +260,8 @@ module cdi_fmv_regs #(
         // The timer.
         vtim_tick = 1'b0;
         if (vtim_on) begin
-            if (vtim_rem - 48'sd56250 <= 48'sd0) begin vtim_rem <= vtim_rem - 48'sd56250 + vtim_per; vtim_tick = 1'b1; end
-            else vtim_rem <= vtim_rem - 48'sd56250;
+            if (vtim_rem - 48'sd5625 <= 48'sd0) begin vtim_rem <= vtim_rem - 48'sd5625 + vtim_per; vtim_tick = 1'b1; end
+            else vtim_rem <= vtim_rem - 48'sd5625;
         end
         // What sets the status this clock.
         visr_set = {7'd0, vtim_tick, 4'd0, v_empty, 3'd0} | {15'd0, v_seq_event};
@@ -305,7 +307,7 @@ module cdi_fmv_regs #(
                 unique case (c_odd ? 13'h1FFF : c_w)
                     W_VIER: vier <= merged;
                     W_VTIM: begin vtim_on <= merged != 16'h0000;
-                                  vtim_rem <= 48'(merged) * 48'(HZ); vtim_per <= 48'(merged) * 48'(HZ); end
+                                  vtim_rem <= (48'(merged) + 48'd1) * 48'(HZ); vtim_per <= (48'(merged) + 48'd1) * 48'(HZ); end
                     W_CLOCK: begin v_clock_given <= 1'b1; v_clock_value <= merged[14:0]; end
                     W_VCMD: begin
                         vdma <= merged[15];

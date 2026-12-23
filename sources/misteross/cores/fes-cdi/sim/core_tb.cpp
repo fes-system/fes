@@ -508,8 +508,7 @@ void player() {
         at += 4;
     }
     put(ROM, address(0x00008000) + address(ENTRY));
-    Words vtim_reads;
-    for (unsigned k = 0; k < 48; ++k) vtim_reads = vtim_reads + copy_word(REGS + 0x62, 0x002012);
+    const Words vtim_reads = Words{0x303c, 999, 0x3239} + address(REGS + 0x62) + Words{0x51c8, 0xfff8};    // MOVE.W #n,D0; MOVE.W VISR,D1; DBF
     const Words lines = Words{0x303c, uint16_t(384 * 140 / 4 - 1), 0x20c1, 0x51c8, 0xfffc};    // MOVE.W #n,D0; MOVE.L D1,(A0)+; DBF
     put(ENTRY,
         // The board's memories: the extension RAM, its RAM (once GCR is written), its ROM.
@@ -522,7 +521,7 @@ void player() {
         word_to(0x0000, FROM + 0x10) + copy_word(FROM + 0x10, 0x002010) +
         // The border, as the drivers write it (the low bytes of h66, h68, h6A).
         word_to(BORDER >> 16, REGS + 0x66) + word_to((BORDER >> 8) & 0xff, REGS + 0x68) + word_to(BORDER & 0xff, REGS + 0x6a) +
-        // VTIM at one tick of 56.25 kHz, its VISR bit read (and so cleared) far more often than it sets, then stopped.
+        // VTIM at two ticks of 5.625 kHz, its VISR bit read (and so cleared) far more often than it sets, then stopped.
         word_to(0x0001, REGS + 0x64) + vtim_reads + word_to(0x0000, REGS + 0x64) +
         // Plane A: its upper 140 lines CLUT entry 1 (red), its lower 140 entry 0 (the key).
         Words{0x41f9} + address(PLANE_A) + Words{0x223c} + address(0x01010101) + lines +
@@ -540,14 +539,14 @@ void player() {
     equal("player: the board's ROM, its last word", m.wrote[0x200c], fmv_rom[0xffff]);
     equal("player: the board's ROM, an odd byte", m.wrote[0x200e], fmv_rom[0x777 / 2] & 0xff);
     equal("player: the board's ROM, a write dropped", m.wrote[0x2010], fmv_rom[8]);
-    // VTIM's period at this clock's rate (30 MHz): 30e6 / 56250 = 533 1/3 clocks.
+    // VTIM's period at this clock's rate (30 MHz): 2 x 30e6 / 5625 = 10666 2/3 clocks.
     bool periods = m.vtim_ticks.size() >= 3;
     for (size_t k = 1; k < m.vtim_ticks.size(); ++k) {
         const uint64_t gap = m.vtim_ticks[k] - m.vtim_ticks[k - 1];
-        periods = periods && (gap == 533 || gap == 534);
+        periods = periods && (gap == 10666 || gap == 10667);
     }
     std::printf("     VTIM ticked %zu times\n", m.vtim_ticks.size());
-    equal("player: VTIM ticks once each 533 or 534 clocks (the board timed at the clock's rate)", periods, 1);
+    equal("player: VTIM ticks once each 10666 or 10667 clocks (the board timed at the clock's rate)", periods, 1);
     for (unsigned n = 0; n < 3 * 312 * 1920; ++n) m.clock();
     std::printf("     pixels %u red, %u the border, %u other; %u refreshes in %llu clocks\n", m.shown, m.bordered, m.other,
                 m.top.refreshes, (unsigned long long)m.clocks);

@@ -181,7 +181,7 @@ void run(uint32_t seed) {
                 const unsigned w = cyc.off & ~1u;
                 if (cyc.we && w == O_VCMD) cyc.wdata = (chance(3) ? 0x8000 : 0) | (chance(8) ? (chance(2) ? 0x1000 : 0x0100) : 0) | (chance(3) ? 0x10 : 0) | (chance(3) ? 0x08 : 0) | (rnd() & 0x0007);
                 if (cyc.we && w == O_ACMD) cyc.wdata = (chance(2) ? 0x8000 : 0) | (rnd() & 3);
-                if (cyc.we && w == O_VTIM) cyc.wdata = chance(4) ? 0 : unsigned(range(1, 60));
+                if (cyc.we && w == O_VTIM) cyc.wdata = chance(4) ? 0 : unsigned(range(1, 8));
                 if (cyc.we && (w == O_VIER || w == O_AIER) && chance(2)) cyc.wdata = 0;
             }
             active = true; started = uint64_t(now);
@@ -212,7 +212,7 @@ void run(uint32_t seed) {
         // ---- The twin: the clock before, with what it decided.
         Twin n = s;
         bool vtick = false;
-        if (s.vtim_on) { if (s.rem - 56250 <= 0) { n.rem = s.rem - 56250 + s.per; vtick = true; ++vtims; } else n.rem = s.rem - 56250; }
+        if (s.vtim_on) { if (s.rem - 5625 <= 0) { n.rem = s.rem - 5625 + s.per; vtick = true; ++vtims; } else n.rem = s.rem - 5625; }
         unsigned vset = (vtick ? 0x100u : 0u) | (prev.empty ? 8u : 0u) | (prev.seq ? 1u : 0u);
         if (prev.show && prev.show_type >= 1 && prev.show_type <= 3) vset |= 1u << (prev.show_type - 1);
         unsigned visr_was = s.visr, aisr_was = s.aisr;
@@ -259,7 +259,7 @@ void run(uint32_t seed) {
                     if (given_up && data_w) {}   // (the word dropped)
                     else switch (key) {
                     case O_VIER: n.vier = m; break;
-                    case O_VTIM: n.vtim_on = m != 0; n.rem = (long long)m * HZ; n.per = (long long)m * HZ; break;
+                    case O_VTIM: n.vtim_on = m != 0; n.rem = (long long)(m + 1) * HZ; n.per = (long long)(m + 1) * HZ; break;
                     case O_VCMD: n.vdma = m & 0x8000; if (flush) { ++flushes; vexp.clear(); vpush = -1000; } break;
                     case O_VSEL: n.stream = 0xE0 | (m & 15); break;
                     case O_GCR: n.ram_on = true; break;
