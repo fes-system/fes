@@ -160,6 +160,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // At exponent 130 the low six fraction bits truncate before negation.
     wire over_uv = vertex_exponent > 8'd130 ||
         (vertex_exponent == 8'd130 && (!batch_vertex_data[31] || |batch_vertex_data[22:6]));
+    // Without mipmaps either trilinear pass samples the one level bilinearly.
+    wire bilinear = |tsp[14:13];
     wire repeat_u = !tsp[16] && (|over_u);
     wire repeat_v = !tsp[15] && (|over_v);
     wire signed [25:0] axis_uv = $signed(uv_axis ? wide_v[uv_point] : wide_u[uv_point]);
@@ -168,8 +170,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // and both ordinary wrapping and two-period mirrored wrapping.
     wire signed [10:0] centered_uv = 11'((27'(minimum_uv) + 27'(maximum_uv) + 27'sd32768) >>> 16);
     wire [2:0] u_over_q14, v_over_q14, u_over_q13, v_over_q13;
-    assign uv_half[0] = !bg && isp[25] && tsp[13] && !tsp[16] && (|u_over_q14) && !(|u_over_q13);
-    assign uv_half[1] = !bg && isp[25] && tsp[13] && !tsp[15] && (|v_over_q14) && !(|v_over_q13);
+    assign uv_half[0] = !bg && isp[25] && bilinear && !tsp[16] && (|u_over_q14) && !(|u_over_q13);
+    assign uv_half[1] = !bg && isp[25] && bilinear && !tsp[15] && (|v_over_q14) && !(|v_over_q13);
     for (genvar i = 0; i < 3; i++) begin : narrow_uv
         assign u_over_q14[i] = wide_u[i][25:18] != {8{wide_u[i][17]}};
         assign v_over_q14[i] = wide_v[i][25:18] != {8{wide_v[i][17]}};
@@ -351,7 +353,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                        (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
                        tcw[29],tcw[26:21],zero_zero || dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
                        list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
-                       isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
+                       isp[25],isp[25] ? bilinear : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][31:0] offsets;
     for (genvar n = 0; n < 3; n++) begin : offset_color
@@ -538,7 +540,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire direct_modifier = state == MOD_DISPATCH && !mod_clip_required;
     assign draw = state == DRAW || bg || direct_modifier || clip_draw;
     assign mip_d_adjust = tsp[11:8];
-    assign regular_bilinear = !bg && tsp[14:13]==2'b01 &&
+    assign regular_bilinear = !bg && bilinear &&
         (resolve || sorted_translucent) &&
         (tcw[29:27]==3'd1 || tcw[29:27]==3'd0 || (sorted_translucent && tcw[29:27]==3'd2));
     assign color_clamp = !bg && tsp[21];

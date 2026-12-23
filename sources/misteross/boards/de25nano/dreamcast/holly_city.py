@@ -356,10 +356,10 @@ BURST_RTL = {
     HOLLY + "fes_holly_opaque.sv": "f711a8f20abfb134c3218a3921247a29ab57d85538abaed0f84a3afc03b5bb6d",
     HOLLY + "fes_holly_plod_qfifo.sv": "78dfc0f758822c880c8850a7a7c2aea4d2ba0d211b225ae66819495c102ab1db",
     HOLLY + "fes_holly_quad_lod.sv": "0c0c1506c7f45869a852ef5d81af66bfde14e0d18cafacf9e4014355fe8ff7af",
-    HOLLY + "fes_holly_region.sv": "8f982d3083e363c093e95d9ca4e3a696d648fc685713290a6e4d941389ffa397",
+    HOLLY + "fes_holly_region.sv": "ef5224468f957e7cf215bf93f22743b66258786b5dcd20af052012d70aa19c58",
     HOLLY + "fes_holly_region_line.sv": "476c4883b0e00f744a1eb33933f44007ba7ebed5d0695379f5742b733162e8bf",
     HOLLY + "fes_holly_shadow_bits.sv": "0205d75a4bc5620a35482215f4e375d9e7946842d9f91eb6ee294fed7a48734e",
-    HOLLY + "fes_holly_ta.sv": "706b98e4094a1e55de97c82a8c0456cf9e1c351b996274566d37ecf28f6919ef",
+    HOLLY + "fes_holly_ta.sv": "8c7424f17edaaf9ff7e7b244e8463526c5b8afa3a379fffe54be484d1d66de07",
     HOLLY + "fes_holly_texture_cache.sv": "b5d12187d75fd14a83bcbc183f3e93e0f0b70293269c5d31380812496aacedea",
     HOLLY + "fes_holly_tile.sv": "8f6cd2298c65c2c3c0f220935c5214b3499e7e0cb13e19ab9c564696abbbbeef",
     HOLLY + "fes_holly_triangle.sv": "301e6605239cc95e82582551d35fc757016672dc215bc138a6aa57b94a075264",
@@ -428,8 +428,14 @@ BURST_CPU_HDMI_SOURCES = {
     **BURST_PRIOR_CPU_HDMI_SOURCES,
     **BURST_RTL,
 }
+BURST_FLAT_OFFSET_CPU_HDMI_SOURCES = {
+    **BURST_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_ta.sv": "706b98e4094a1e55de97c82a8c0456cf9e1c351b996274566d37ecf28f6919ef",
+    HOLLY + "fes_holly_region.sv": "8f982d3083e363c093e95d9ca4e3a696d648fc685713290a6e4d941389ffa397",
+}
 BURST_SOURCE_VARIANTS = (
     BURST_CPU_HDMI_SOURCES,
+    BURST_FLAT_OFFSET_CPU_HDMI_SOURCES,
     BURST_CLAMP_PUZZLE_CPU_HDMI_SOURCES,
     BURST_CLAMP_MINIMA_CPU_HDMI_SOURCES,
     BURST_CLAMP_CPU_HDMI_SOURCES,
