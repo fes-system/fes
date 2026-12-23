@@ -136,6 +136,38 @@ class Derivations(unittest.TestCase):
         for line in (*table.WINDOW_BASE_SDC, *table.WINDOW_FAULT_SDC, *table.MIN_SCANOUT_SDC):
             self.assertIn(line, sdc)
 
+    def test_vic_color_address_flp_40006_basis(self):
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from boards.de25nano.scanout import machine_findings
+        table = load("signoff_bases")
+        rule = "FLP-40006 - Pipelining Registers That Might Be Recoverable"
+        header = (
+            "; Bus Name ; Recommended Pipelining Stage Adjustment ; "
+            "Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n"
+        )
+        bus = "soc_inst|subsys_periph|fes_scanout|fes_scanout|core|machine|vic|color_address"
+
+        def report(rows):
+            summary = f"; {rule} ; Low ; {len(rows)} ; 0 ; resource-usage ;\n"
+            if not rows:
+                return summary
+            body = "".join(f"; {' ; '.join(r)} ;\n" for r in rows)
+            return f"{summary}\nStatus: FAIL\n; {rule} ;\n{header}{body}"
+
+        [entry] = machine_findings.review(report([[bus, "-1", "18.421", "18", ""]]), "", table.BASES)
+        self.assertEqual(entry["violations"], 1)
+        self.assertEqual([(g["name"], g["rows"]) for g in entry["groups"] if g["rows"]],
+                         [("c64-vic-color-address-pipeline", 1)])
+        self.assertEqual(machine_findings.review(report([]), "", table.BASES), [])
+        for bad in (
+            [bus.replace("color_address", "other_bus"), "-1", "18.421", "18", ""],
+            [bus, "-1", "18.421", "17", ""],
+            [bus, "-2", "18.421", "18", ""],
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(machine_findings.BuildError, "matches 0 bases"):
+                machine_findings.review(report([bad]), "", table.BASES)
+
 
 if __name__ == "__main__":
     unittest.main()

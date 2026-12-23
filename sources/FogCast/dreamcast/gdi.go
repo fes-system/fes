@@ -20,7 +20,7 @@ const (
 )
 
 // Track covers absolute frame addresses [Start, End). Offset counts bytes from
-// the beginning of Name, which always names a sibling of the GDI descriptor.
+// the beginning of Name. GDI sources name a sibling of the descriptor.
 type Track struct {
 	Start, End, Control, Stride uint32
 	Name                        string
@@ -48,6 +48,20 @@ func number(s *string) int64 {
 	return n
 }
 
+// The low-density session begins with data then audio. The first
+// high-density data track starts at LBA 45000.
+func validDensity(i int, start, ctrl uint32) bool {
+	switch i {
+	case 0:
+		return ctrl == 4 && start == firstFAD
+	case 1:
+		return ctrl == 0 && start < highFAD
+	case 2:
+		return ctrl == 4 && start == highFAD
+	}
+	return true
+}
+
 // ParseGDI checks both density areas, adjacent track names, offsets and
 // complete sectors before launching. fileSize must resolve regular files
 // under the selected game's directory. A file may hold several tracks.
@@ -73,10 +87,7 @@ func ParseGDI(data []byte, fileSize func(string) (int64, error)) ([]Track, error
 			return nil, badGDI
 		}
 		start := uint32(lba) + firstFAD
-		if (i > 0 && start <= tracks[i-1].Start) ||
-			(i == 0 && (ctrl != 4 || lba != 0)) ||
-			(i == 1 && (ctrl != 0 || start >= highFAD)) ||
-			(i == 2 && (ctrl != 4 || start != highFAD)) {
+		if (i > 0 && start <= tracks[i-1].Start) || !validDensity(i, start, uint32(ctrl)) {
 			return nil, badGDI
 		}
 		row = strings.TrimLeft(row, " \t")

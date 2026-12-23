@@ -43,7 +43,7 @@ MACHINE_FILES = ("c64_vic_graphics_pixels.sv", "c64_vic_sprite_pixels.sv",
                  "c64_bus.vh", "c64_timing.vh", "c64_sid_combined_waves.vh", "c64_sid_8580_waves.vh", "c64_sid_svf_tables.vh")
 CPU_FILES = ("cpu6502.v", "cpu6502_alu.v")
 SHARED_FILES = ("fes_c64_core.v", "fes_c64_firmware_rom.v", "fes_media_sdram.v")
-WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v")
+WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v", "fes_de25_pcm_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
 
 

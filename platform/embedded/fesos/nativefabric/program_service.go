@@ -146,6 +146,7 @@ type programService struct {
 	prShellPresentFrame   func(context.Context, *stdimage.RGBA) error
 	prShellActive         bool
 	prShellRunning        bool
+	prShellAtaState       programMediaUnitState
 	prShellGen            uint64
 	prShellDesc           corepackage.Descriptor
 	prShellCaps           uint32

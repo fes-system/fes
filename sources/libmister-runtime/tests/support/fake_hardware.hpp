@@ -336,13 +336,17 @@ public:
 	}
 	mister::HardwareResult SwitchHdmiPrShellPersona(const std::string& persona,
 		bool requires_hps_window, std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "") override {
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const mister::AtaDiskImage* ata_disk = nullptr) override {
 		(void)timeout_ms;
 		++hdmi_pr_shell_switch_calls;
 		hdmi_pr_shell_last_persona = persona;
 		hdmi_pr_shell_last_window = requires_hps_window;
 		hdmi_pr_shell_last_generation = generation;
 		hdmi_pr_shell_last_firmware_path = firmware_path;
+		hdmi_pr_shell_last_game_id = game_id;
+		hdmi_pr_shell_last_has_ata = ata_disk != nullptr;
+		if (ata_disk) hdmi_pr_shell_last_ata = *ata_disk;
 		if (hdmi_pr_shell_switch_result.error.ok()) {
 			hdmi_pr_shell_status.active_persona = persona;
 			hdmi_pr_shell_status.active_core_id = persona == "zx81" ? "fes.zx81"
@@ -607,6 +611,9 @@ public:
 	std::string hdmi_pr_shell_expected_package_id;
 	std::string hdmi_pr_shell_last_persona;
 	std::string hdmi_pr_shell_last_firmware_path;
+	std::string hdmi_pr_shell_last_game_id;
+	bool hdmi_pr_shell_last_has_ata = false;
+	mister::AtaDiskImage hdmi_pr_shell_last_ata;
 	bool hdmi_pr_shell_last_window = false;
 	std::uint64_t hdmi_pr_shell_last_generation = 0;
 	std::vector<mister::CoreOption> core_options;

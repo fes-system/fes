@@ -146,6 +146,12 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 	var networkLifetime context.Context
 	usingStatic := wiredCfg != nil && wiredCfg.Mode == "static"
 	useDHCP := spec.DHCP && !usingStatic
+	dhcpHostname := spec.DHCPHostname
+	if useDHCP && dhcpHostname == "" && adapter != "" && provision != nil {
+		if mac, macErr := de25nano.PairedStationMAC(provision.TargetID); macErr == nil {
+			dhcpHostname = de25nano.DefaultDHCPHostname(mac)
+		}
+	}
 	err = programService.StartNetworkWithTimeout(context.Background(), de25nano.NetworkStartupTimeout(useDHCP), programNetworkBootOwner, func(ctx, lifetime context.Context, owner uint64) (*network.Controller, error) {
 		networkLifetime = lifetime
 
@@ -161,7 +167,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 			}
 		} else if useDHCP {
 			iface, controller, err = de25nano.OpenNetworkWithControlDHCPOptions(ctx, lifetime, owner, network.DHCPConfig{
-				Hostname: spec.DHCPHostname,
+				Hostname: dhcpHostname,
 			}, netOpts)
 		} else {
 			iface, controller, err = de25nano.OpenNetworkWithControlOptions(ctx, lifetime, owner, netOpts)
@@ -170,6 +176,9 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 	})
 	if err != nil {
 		return nil, nil, noopPublish, func() {}, err
+	}
+	if dhcpHostname == "" && iface != nil {
+		dhcpHostname = de25nano.DefaultDHCPHostname(iface.MAC())
 	}
 	if usingStatic && iface != nil {
 		fmt.Printf("FES_NATIVE_NETWORK_STATIC address=%s gateway=%s\n", wiredCfg.Address, wiredCfg.Gateway)
@@ -270,11 +279,11 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 		}
 		if useDHCP && endpoint != nil {
 			if lease, ok := endpoint.Lease(); ok {
-				fmt.Printf("FES_NATIVE_NETWORK_DHCP address=%s gateway=%s server=%s lease_s=%d\n",
-					lease.Address, lease.Gateway, lease.Server, int64(lease.LeaseDuration/time.Second))
+				fmt.Printf("FES_NATIVE_NETWORK_DHCP address=%s gateway=%s server=%s lease_s=%d hostname=%s\n",
+					lease.Address, lease.Gateway, lease.Server, int64(lease.LeaseDuration/time.Second), dhcpHostname)
 			}
 			ren, err := endpoint.NewLeaseRenewer(network.RenewConfig{
-				Hostname: spec.DHCPHostname,
+				Hostname: dhcpHostname,
 				OnRenew: func(l network.DHCPLease) {
 					fmt.Printf("FES_NATIVE_NETWORK_DHCP_RENEW address=%s server=%s lease_s=%d\n",
 						l.Address, l.Server, int64(l.LeaseDuration/time.Second))
@@ -354,7 +363,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, wi
 		}
 		cleanups = append(cleanups, withdraw)
 		if useDHCP && adapter != "" && provision != nil {
-			err := iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: spec.DHCPHostname},
+			err := iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: dhcpHostname},
 				withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
 			if err != nil {
 				runCleanups()

@@ -175,11 +175,9 @@ Error De25HpsWindow::Release()
  return {};
 }
 
-Error De25HpsWindow::ReleaseAfterQuiesce(const Clock& clock, std::uint64_t deadline)
+Error De25HpsWindow::WaitForQuiesceLocked(const Clock& clock, std::uint64_t deadline)
 {
- std::lock_guard<std::mutex> lock(mutex_);
  if (window_ < 0) return poisoned_ ? Refused("an earlier window was not released") : Error{};
- if (ranges_) return {ErrorCode::busy, "DE25 HPS window ranges are still granted", "stop"};
  // A failed observation can be rechecked here. A failed revoke or
  // release remains uncertain and must never be retried just because the
  // machine was later quiesced.
@@ -199,6 +197,22 @@ Error De25HpsWindow::ReleaseAfterQuiesce(const Clock& clock, std::uint64_t deadl
   if ((grant.status & kHeldAndDrained) == kHeldAndDrained) break;
   std::this_thread::sleep_for(std::chrono::milliseconds(1));
  }
+ return {};
+}
+
+Error De25HpsWindow::WaitForQuiesce(const Clock& clock, std::uint64_t deadline)
+{
+ std::lock_guard<std::mutex> lock(mutex_);
+ return WaitForQuiesceLocked(clock, deadline);
+}
+
+Error De25HpsWindow::ReleaseAfterQuiesce(const Clock& clock, std::uint64_t deadline)
+{
+ std::lock_guard<std::mutex> lock(mutex_);
+ if (window_ < 0) return poisoned_ ? Refused("an earlier window was not released") : Error{};
+ if (ranges_) return {ErrorCode::busy, "DE25 HPS window ranges are still granted", "stop"};
+ const Error waited = WaitForQuiesceLocked(clock, deadline);
+ if (!waited.ok()) return waited;
  const Error error = operations_.Release(window_);
  if (!error.ok()) return Poison(error);
  operations_.Close(window_);

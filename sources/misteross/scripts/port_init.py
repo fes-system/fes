@@ -85,6 +85,7 @@ upstream_repo = {toml_string(upstream_repo)}
 mirror_branch = "master"
 credits = []               # upstream authors, one short line each
 interfaces = [{{ id = "{mister_port.SHELL_INTERFACE}", major = 1, minor = 0 }}]
+# A core used with a keyboard also lists {{ id = "fes.keyboard.hid", major = 1, minor = 0 }}.
 
 [media_profile]
 extensions = [{exts}]

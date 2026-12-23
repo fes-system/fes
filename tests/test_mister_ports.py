@@ -352,8 +352,7 @@ class RegistryTest(unittest.TestCase):
             moved = self.registry(tmp, self.ROW.replace("a" * 40, "b" * 40))
             moved_recipe = recipes.load_recipes(board="de25-nano", cores_path=moved)["mister.nes"]
             self.assertNotEqual(core_ownership.recipe_digest(recipe), core_ownership.recipe_digest(moved_recipe))
-            self.assertEqual(core_ownership.owned_paths(recipe), sorted(
-                "sources/misteross/" + p for p in (cores.PRODUCER_SCRIPT, cores.LOCK_PATH)))
+            self.assertEqual(core_ownership.owned_paths(recipe), ["sources/misteross/" + cores.LOCK_PATH])
 
     def test_de25_seal_planner_leaves_ports_to_the_farm(self):
         from scripts import de25_seal_plan

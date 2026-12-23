@@ -379,6 +379,13 @@ and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_sta
 `hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), built-in M20K ROM personas such as `486sx` and `pc286`, plus media-staged Z80 console personas `sg1000` (`0xc003000c`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.application` `1.0` `caps=0x007e`), and `sms` (`0xc003000e`, `fes.simple-computer` `1.0` `caps=0x001f`) which defer `ExecutionRelease` until cartridge commit via `fes.media.blob`/`fes.media.blob-stream`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
+For the `pc286` persona, a switch may also supply a staged ATA image and game
+binding. The existing paged ATA server verifies the base, loads its per-game
+delta and commits the geometry before execution release. Before replacing the
+persona, `FlushSave` freezes and publishes the delta; the server stays alive
+until the guest is held and its HPS requests have drained, then stops before
+the HPS grant is revoked. A failed
+save or uncertain release does not authorize discarding the active disk.
 GP personas receive the button bits. The Dreamcast driver also consumes the
 stick coordinates. Detach sends neutral input before retiring the writer.
 A callback retained from a detached persona cannot write to its driver.
@@ -2133,11 +2140,24 @@ waits for HTTP or IPC consumers, and a full ring drops the oldest block.
 Blocks are numbered consecutively, and a number is skipped where the tap lost
 samples or restarted, so a capture whose `first_sequence` is not the previous
 `sequence + 1` follows a gap. Overflow inside the FPGA capture FIFO itself is
-not reported. Live samples are
-read from the pc386 native-capture `PCM1` ring at HPS window offset
-`0x01005000` when that ring is mapped (mono upmixed to stereo). Each
-PCM1 block is accepted only after publication fences and a matching
-IEEE CRC-32 of the mono payload. When `PCM1` is unavailable and the DE25
+not reported. Live samples are read from the HPS window audio ring at offset
+`0x01005000` (64 slots × 1024 B + 4 KiB head page) when mapped, accepting either:
+
+- **`PCM1`** (magic `0x314d4350`, `source="pcm1"`): legacy pc386/pcp5 ring
+  carrying 256 signed-16 LE mono samples upmixed to dual-mono stereo.
+- **`PCM2`** (magic `0x324d4350`, `source="pcm2"`): stereo ring written by
+  the shared 128-bit `fes_de25_pcm_capture.v` on standalone DE25
+  raw-capture cores (Spectrum family, C64, Atari ST, and PC/XT;
+  host/Verilator-verified, physical DE25 kit HIL pending next core
+  rebuilds), carrying 128 interleaved signed-16 LE stereo pairs (512 B,
+  `channels == 2`).
+
+Each `PCM1`/`PCM2` block is accepted only after publication fences,
+`sample_rate == 48000` (plus `channels == 2` for `PCM2`), and a matching
+IEEE CRC-32 of the 512-byte payload. Intentional producer sequence skips
+(e.g. a dropped `PCM2` block under DDR backpressure) advance forward to the
+next valid published slot up to `head` and mark the gap in `first_sequence`;
+changing magic resets sequence tracking cleanly. When no `PCM1`/`PCM2` ring is available and the DE25
 persistent HDMI+PR shell exposes the `0x4143` stereo capture FIFO
 (`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source="fpga_fifo"`),
 the tap drains LRCLK-paced stereo frames from it without blocking
