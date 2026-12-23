@@ -43,7 +43,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 10)
+INTERFACE = ("fes.mister-shell", 1, 11)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -567,6 +567,7 @@ def _inspect(tree, *, reconfig_profiles=None):
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
         problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
+        port.verilog_macros(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
@@ -778,7 +779,7 @@ def pll_report(tree, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=
     profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
     lines = []
     for clock in core_clocks(port.core_plls(tree), pll_mode=pll_mode, single_tol_ppm=single_tol_ppm,
-                             reconfig_profiles=profiles):
+                             reconfig_profiles=profiles, ddram=port_ddram(tree)):
         lines += _clock_report(clock, profiles if clock.pll.has_reconfig else None)
     return lines
 
@@ -1530,7 +1531,11 @@ def check_reviewed(tree, core_id):
     try:
         ddram = port_ddram(tree)
         if ddram is not None:
-            problems += fpga_ddr.problems(ddram, drives_ddram(tree), port.core_pll(tree))
+            pll = port.core_pll(tree)
+            refused = fpga_ddr.problems(ddram, drives_ddram(tree), pll)
+            if not refused:
+                core_clocks({"pll": pll}, ddram=ddram)
+            problems += refused
     except (PortSpecError, port.PortError) as error:
         problems.append(str(error))
     return problems
@@ -1693,12 +1698,20 @@ class CoreClock:
         return self.requests[self.module] if self.mode == "single" else self.requests
 
 
-def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
-    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module."""
+def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None, ddram=None):
+    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
+
+    A reviewed DDRAM table (port_ddram) may ask for `pll` as one IOPLL, and how far off it may then be."""
+    limit = ddram[1].get(fpga_ddr.SINGLE_PLL) if ddram is not None and pll_mode == "auto" else None
     clocks = []
     for name, pll in plls.items():
-        plan = pll_plan(pll, mode=pll_mode if name == "pll" else "auto", single_tol_ppm=single_tol_ppm,
+        single = name == "pll" and limit is not None
+        plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
+                        single_tol_ppm=single_tol_ppm,
                         reconfig_profiles=reconfig_profiles if pll.has_reconfig else None)
+        if single and plan["single"]["max_err_ppm"] > limit:
+            raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
+                                f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
         module = CORE_PLL_MODULES[name]
         clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
     return tuple(clocks)
@@ -1722,7 +1735,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
         pll_sources.append(tree / RECONFIG_PROFILES_FILE)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
-    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    ddram = port_ddram(tree)
+    if ddram is not None and (problems := fpga_ddr.problems(ddram, drives_ddram(tree), plls["pll"])):
+        raise PortSpecError("; ".join(problems))
+    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles,
+                         ddram=ddram)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
@@ -1740,13 +1757,19 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for clock in clocks for name in clock.requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
-    # The VHDL standard the core's own project names, for the project's VHDL.
-    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    # The VHDL standard and Verilog macros the core's own project names.
+    top = _emu_tie_offs(tree)[0]
+    vhdl = port.vhdl_input_version(top)
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    rotates = port.screen_rotate(top)
+    port_macros = port.verilog_macros(top)
+    spec.VERILOG_MACROS = port_macros
     # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
-    if port.screen_rotate(_emu_tie_offs(tree)[0]):
+    if rotates:
         spec.MODELS = {"port": "MISTER_FB"}
-        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha(b"MISTER_FB=1")
+    effective_macros = (("MISTER_FB=1",) if rotates else ()) + port_macros
+    if effective_macros:
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha("\n".join(effective_macros).encode())
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -1782,9 +1805,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
         elif clocks[0].mode != "single":
             problems.append(f"{PORT_SDRAM}: capture_clock needs the core's pll built as one IOPLL; "
                             f"its clock plan is {clocks[0].mode}")
-    spec.PORT_DDRAM = port_ddram(tree)
-    if spec.PORT_DDRAM is not None:
-        problems += fpga_ddr.problems(spec.PORT_DDRAM, drives_ddram(tree), pll)
+    spec.PORT_DDRAM = ddram
     if problems:
         raise PortSpecError("; ".join(problems))
     if spec.PORT_DDRAM is not None:

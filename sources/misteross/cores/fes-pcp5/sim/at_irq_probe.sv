@@ -55,7 +55,7 @@ module at_irq_probe (
     output wire [27:0] av_address,
     output wire [15:0] av_be,
     output wire [7:0] av_burst,
-    output wire [2:0] av_demand,            // the line of the group the requester asked for
+    output wire [4:0] av_demand,            // the line of the block the requester asked for
     output wire [127:0] av_wdata,
     input wire av_wait, av_rvalid,
     input wire [127:0] av_rdata,
@@ -143,8 +143,8 @@ module at_irq_probe (
             if (peek_line[27:RAM_LINE_BITS] == '0) begin
                 for (int n = 0; n < cpu.memory.ram.VICTIMS; n++)
                     if (n < 32'(cpu.memory.ram.victim_count) &&
-                        cpu.memory.ram.victim_lines[3'(cpu.memory.ram.victim_head + 3'(n))] == peek_line[RAM_LINE_BITS-1:0]) begin
-                        peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[3'(cpu.memory.ram.victim_head + 3'(n))];
+                        cpu.memory.ram.victim_lines[5'(cpu.memory.ram.victim_head + 5'(n))] == peek_line[RAM_LINE_BITS-1:0]) begin
+                        peek_hit = 1; peek_data = cpu.memory.ram.victim_datas[5'(cpu.memory.ram.victim_head + 5'(n))];
                     end
                 if (cpu.memory.ram.d_victim_valid && cpu.memory.ram.d_victim_line == peek_line[RAM_LINE_BITS-1:0]) begin
                     peek_hit = 1; peek_data = cpu.memory.ram.d_victim_data;

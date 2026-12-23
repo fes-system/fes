@@ -191,6 +191,14 @@ std::size_t MisterPsxDisc::BlockBytes(unsigned slot, std::size_t core_block) con
 	return slot == kCdSlot ? kRawSectorBytes : core_block;
 }
 
+bool MisterPsxDisc::TakesBurst(unsigned slot) const
+{
+	// cd_top.vhd keeps the sector in block RAM, a word a clock. The drive's
+	// double speed is 150 sectors a second, 0.35 MB/s: more than a strobe a
+	// word over GP keeps up with, and the core stops the machine while it waits.
+	return slot == kCdSlot;
+}
+
 void MisterPsxDisc::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
 {
 	const std::uint64_t offset = std::uint64_t(lba) * block;

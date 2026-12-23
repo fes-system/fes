@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
+#include "refill.h"
 #include <deque>
 #include <array>
 #include <cstdint>
@@ -8,8 +9,6 @@
 #include <vector>
 
 namespace {
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -63,8 +62,7 @@ struct Fetch {
             check(address < 0xa0000 || address >= 0xc0000, "fetch read a VGA aperture through DDR");
             if (rtl.av_read) {
                 check(beats.empty(), "overlapping test DDR transfers");
-                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= ram.size(),
-                      "refill is not one aligned group");
+                check(whole_groups(rtl.av_burst,address,ram.size()),"refill is not whole groups of one block");
                 for (unsigned n=0; n<rtl.av_burst; ++n) {
                     beats.emplace_back();
                     for (unsigned i=0; i<16; ++i)
