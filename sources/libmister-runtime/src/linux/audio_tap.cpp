@@ -233,60 +233,71 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 #if defined(__linux__)
 	if (!pcm1_map_ && !MapPcm1()) return false;
 	if (!pcm1_map_) return false;
+	auto next_seq = [](std::uint32_t s) { return s == 0xffffffffu ? 1u : s + 1u; };
 	auto* words = static_cast<volatile std::uint32_t*>(pcm1_map_);
 	const volatile std::uint32_t* head = words + kPcm1Head / 4;
 	const std::uint32_t newest = LoadU32(head);
 	const std::uint32_t magic = LoadU32(head + 1);
 	if (newest == 0 || (magic != kPcm1Magic && magic != kPcm2Magic)) return false;
-	if (magic != pcm_last_magic_) pcm1_last_ = 0;
+	if (magic != pcm_last_magic_) {
+		if (pcm_last_magic_ != 0) lost_samples_ = true;
+		pcm1_last_ = 0;
+	}
 	if (pcm1_last_ == newest) return false;
-	std::uint32_t sequence = pcm1_last_ == 0 ? newest :
-		(pcm1_last_ == 0xffffffffu ? 1u : pcm1_last_ + 1);
+	std::uint32_t expected_next = newest;
+	std::uint32_t candidate = newest;
+	std::uint32_t steps = 1;
 	if (pcm1_last_ != 0) {
 		const std::uint32_t dist = newest >= pcm1_last_ ? newest - pcm1_last_ :
 			(0xffffffffu - pcm1_last_) + newest;
 		if (dist > kPcm1Slots) {
-			pcm1_last_ = newest;
-			sequence = newest;
 			lost_samples_ = true;
+		} else {
+			expected_next = next_seq(pcm1_last_);
+			candidate = expected_next;
+			steps = dist;
 		}
 	}
-	const volatile std::uint32_t* slot =
-		words + ((sequence - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
-	if (LoadU32(slot) != sequence) return false;
-	WindowFence();
-	if (LoadU32(slot + 1) != magic || LoadU32(slot + 5) != kSampleRate)
-		return false;
-	if (magic == kPcm2Magic && LoadU32(slot + 7) != kChannels)
-		return false;
-	const std::uint32_t crc = LoadU32(slot + 6);
-	std::uint32_t pcm[kPcm1Samples / 2];
-	for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
-		pcm[i] = LoadU32(slot + 16 + i);
-	WindowFence();
-	if (LoadU32(slot) != sequence || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
-		return false;
-	pcm1_last_ = sequence;
-	pcm_last_magic_ = magic;
-	if (magic == kPcm2Magic) {
-		chunk->source = "pcm2";
-		chunk->frames = kPcm2Frames;
-		chunk->pcm.assign(reinterpret_cast<const char*>(pcm), sizeof(pcm));
-	} else {
-		std::int16_t stereo[kPcm1Samples * 2];
-		const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
-		for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
-			const std::int16_t s = samples[i];
-			stereo[i * 2] = s;
-			stereo[i * 2 + 1] = s;
+	for (std::uint32_t step = 0; step < steps; ++step, candidate = next_seq(candidate)) {
+		const volatile std::uint32_t* slot =
+			words + ((candidate - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
+		if (LoadU32(slot) != candidate) continue;
+		WindowFence();
+		if (LoadU32(slot + 1) != magic || LoadU32(slot + 5) != kSampleRate)
+			continue;
+		if (magic == kPcm2Magic && LoadU32(slot + 7) != kChannels)
+			continue;
+		const std::uint32_t crc = LoadU32(slot + 6);
+		std::uint32_t pcm[kPcm1Samples / 2];
+		for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
+			pcm[i] = LoadU32(slot + 16 + i);
+		WindowFence();
+		if (LoadU32(slot) != candidate || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
+			continue;
+		if (candidate != expected_next) lost_samples_ = true;
+		pcm1_last_ = candidate;
+		pcm_last_magic_ = magic;
+		if (magic == kPcm2Magic) {
+			chunk->source = "pcm2";
+			chunk->frames = kPcm2Frames;
+			chunk->pcm.assign(reinterpret_cast<const char*>(pcm), sizeof(pcm));
+		} else {
+			std::int16_t stereo[kPcm1Samples * 2];
+			const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
+			for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
+				const std::int16_t s = samples[i];
+				stereo[i * 2] = s;
+				stereo[i * 2 + 1] = s;
+			}
+			chunk->source = "pcm1";
+			chunk->frames = kPcm1Samples;
+			chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
 		}
-		chunk->source = "pcm1";
-		chunk->frames = kPcm1Samples;
-		chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
+		chunk->monotonic_ns = MonoNs();
+		last_live_ns_ = chunk->monotonic_ns;
+		return true;
 	}
-	chunk->monotonic_ns = MonoNs();
-	last_live_ns_ = chunk->monotonic_ns;
-	return true;
+	return false;
 #else
 	(void)chunk;
 	return false;

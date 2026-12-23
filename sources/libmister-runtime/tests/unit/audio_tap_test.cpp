@@ -423,6 +423,36 @@ int main()
 		sw.Stop();
 		close(fd);
 	}
+	{
+		// Producer drops PCM2 sequence 2 under DDR backpressure and publishes sequence 3.
+		// Reader must promptly recover to sequence 3 and mark the gap in first_sequence.
+		const int fd = MakePcm2Window(true);
+		mister::AudioTap gap;
+		gap.UseWindowFdForTest(fd);
+		gap.Start(nullptr);
+		mister::CapturedAudioChunk c1;
+		assert(WaitForSource(&gap, "pcm2", &c1));
+		const auto start = std::chrono::steady_clock::now();
+		WritePcm2Slot(fd, 3, true, 2, 3000, -4000);
+		mister::CapturedAudioChunk c3;
+		const auto deadline = start + std::chrono::milliseconds(60);
+		bool got_c3 = false;
+		std::uint32_t after = c1.sequence;
+		while (std::chrono::steady_clock::now() < deadline && !got_c3) {
+			if (gap.Capture(after, &c3).ok() && c3.source == "pcm2") {
+				got_c3 = true;
+			}
+		}
+		assert(got_c3);
+		assert(c3.first_sequence > c1.sequence + 1);
+		assert(c3.frames == kPcm2Frames);
+		const auto* stereo = reinterpret_cast<const std::int16_t*>(c3.pcm.data());
+		assert(stereo[0] == 3000 && stereo[1] == -4000);
+		assert(stereo[(kPcm2Frames - 1) * 2] == static_cast<std::int16_t>(3000 + kPcm2Frames - 1));
+		assert(stereo[(kPcm2Frames - 1) * 2 + 1] == static_cast<std::int16_t>(-4000 - static_cast<std::int32_t>(kPcm2Frames - 1)));
+		gap.Stop();
+		close(fd);
+	}
 #endif
 
 	std::puts("audio_tap_test: all checks passed");
