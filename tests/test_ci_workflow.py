@@ -85,6 +85,7 @@ class ParentWorkflowTests(unittest.TestCase):
             '      - name: Simulate selected core scenarios\n', 1)[0]
         condition = ' '.join(step.split('if: >-', 1)[1].split('run:', 1)[0].split())
         self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc286-native' "
+                                   "|| matrix.target == 'sim-fes-pc286-fes-vga' "
                                     "|| matrix.target == 'sim-fes-pc386-fesenv' "
                                     "|| matrix.target == 'sim-fes-pc386-mem' "
                                     "|| matrix.target == 'sim-fes-pc386-a20' || matrix.target == 'sim-fes-pc386-c2xx' "

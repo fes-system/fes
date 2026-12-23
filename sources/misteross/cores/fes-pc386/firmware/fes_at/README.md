@@ -16,6 +16,13 @@ FES register, geometry and CMOS interfaces and the guest behavior exercised
 by the PC tests. No external BIOS binary, vendor code, font or logo is
 needed. The production firmware and its lock remain separate.
 
+The shared VGA source also builds a separately locked 286 ISA VGA option
+ROM for the PC286 core. The 286 configuration uses 16-bit register saves,
+80286 instruction encodings, standard VGA modes and the same original
+FES Console fonts, without the DISPI/VBE services. See the [286 core
+guide](../../../fes-pc286/README.md#fes-vga286-option-rom) for its
+independent build and qualification.
+
 ## Build
 
 Run `python3 build.py` in this directory with Python 3 and NASM installed.

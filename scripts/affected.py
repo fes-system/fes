@@ -858,8 +858,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
-        if parts[1:4] in (('fes-pc386', 'firmware', 'vgabios'), ('fes-pc386', 'firmware', 'firmware.lock')):
-            return ('pc286', 'pc386', 'pcp5'), 'AT VGA firmware'
+        if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
+            return ('pc286', 'pc386', 'pcp5'), 'Shared FES AT and VGA firmware'
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
                 ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),

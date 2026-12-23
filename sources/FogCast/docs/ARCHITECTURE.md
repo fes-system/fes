@@ -2457,7 +2457,7 @@ an attached play session is live (`ForwardsPlayHID`), USB keyboard events go to
 `POST /api/v1/session/input/event` instead of the sofa focus graph and do not
 steal browse or ZX81/session affinity; pointer browse stays off that session.
 Escape stays in play after returning from a room, while Backspace remains session-stop chrome. Letter `s` stays a core key.
-A `fes.computer` session with `fes.keyboard.hid` 1.0 or
+A `fes.computer` or `fes.mister-shell` session with `fes.keyboard.hid` 1.0 or
 `fes.keyboard.events` 1.0 (`CoreKeyboardHID`) is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
 HID Keyboard/Keypad usage, including Esc, Backspace and `/`, with no chrome
 keys; Stop stays on the session chrome and the controller Select+Start chord.
@@ -2773,8 +2773,15 @@ continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 partitions and does not run from the fixed bootstrap. The one automatic case is
 `fes-kit-data provision`, which the base image's `S22fes-provision` runs before
 kit software starts: on a card with no `agent.toml` it creates a missing p3
-through `ExpandDataPartition` and then writes `agent.toml` with a random token.
-An existing `agent.toml` ends it without a write. On-demand partition
+through `ExpandDataPartition`, then checks `FES/AGENT.JSN` beside `fogcast/`
+for a valid regular-file FesOS provisioning record (canonical UUID `target_id`,
+valid bearer `token`, and non-zero `port`, bounded to 8 KiB). When present and
+valid, it adopts that `token` and atomically writes `fogcast/target-id` (if
+absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
+last so a power loss before the final commit retries cleanly on the next boot.
+If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
+to generating a random token and writing `agent.toml`. An existing `agent.toml`
+ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -4469,7 +4476,11 @@ or `fes.keyboard.events` 1.0 takes USB HID key state, not a machine-shaped
 matrix. A core declares one of the two, and pc386 declares
 `fes.keyboard.events`. FogCast treats them alike (`KeyboardHIDCapable`): the
 path below, up to and including `set_keyboard_hid`, is the same for both, and
-what differs is inside libmister-runtime (see the end of this section). Clients send physical keys as keyboard
+what differs is inside libmister-runtime (see the end of this section). A
+MiSTer port (`fes.mister-shell` 1.x, `KeyboardHIDABI`) that declares
+`fes.keyboard.hid` 1.0 takes the same path, and the runtime turns the key state
+into the core's PS/2 keyboard. A port that does not declare it keeps the
+keyboard as a pad: its keys arrive as gamepad buttons. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
 the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
@@ -5793,10 +5804,15 @@ transition lock:
   payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
-  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. When `PCM1` is absent,
-  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
-  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `CLOCK_MONOTONIC` fallback when unset). `PCM1` (legacy mono upmixed to
+  stereo, `source=pcm1`) and `PCM2` (128-frame interleaved stereo,
+  `channels=2`, `source=pcm2`, written by `fes_de25_pcm_capture.v` on
+  standalone DE25 Spectrum family, C64, Atari ST, and PC/XT cores;
+  host/Verilator-verified, kit HIL pending core rebuilds) are fenced and
+  CRC-checked before publish; core retirement unmaps the tap. When no
+  `PCM1`/`PCM2` ring is mapped, `AudioTap` drains the DE25 `0x4143` FPGA
+  audio capture FIFO (`source=fpga_fifo`) if present. Idle or unmapped
+  PCM emits timed silence.
   `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.

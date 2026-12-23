@@ -1,8 +1,10 @@
 from dataclasses import replace
 from pathlib import Path
 import re
+import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -22,7 +24,8 @@ class OwnershipTest(unittest.TestCase):
         for board, core, recipe in cells():
             with self.subTest(board=board, core=core):
                 paths = core_ownership.owned_paths(recipe)
-                self.assertIn('sources/misteross/' + recipe.producer_script, paths)
+                if recipe.producer_module != core_ownership.PORT_PRODUCER:
+                    self.assertIn('sources/misteross/' + recipe.producer_script, paths)
                 self.assertIn('sources/misteross/' + recipe.lock_path, paths)
                 for path in paths:
                     self.assertTrue((ROOT / path).exists(), path)
@@ -31,6 +34,30 @@ class OwnershipTest(unittest.TestCase):
         for board, core, recipe in cells():
             for path in core_ownership.owned_paths(recipe):
                 self.assertFalse(path.startswith('sources/misteross/cores/fes-common'), (board, core, path))
+
+    def test_a_port_owns_only_the_board_lock(self):
+        # The generic producer is shared by every port, so it reaches each at its next build.
+        port = replace(recipes.recipe_for('fes.c64', board='de25-nano'), core_id='mister.demo',
+                       producer_module=core_ownership.PORT_PRODUCER)
+        self.assertEqual(core_ownership.owned_paths(port), ['sources/misteross/' + port.lock_path])
+
+    def test_review_tables_docs_and_benches_rebuild_nothing(self):
+        kept = ('boards/de25nano/c64/signoff_bases.py', 'boards/de25nano/pcxt/README.md',
+                'boards/de25nano/pcxt/sim.py', 'boards/de25nano/pcxt/standard_tb.cpp',
+                'boards/de25nano/c64/test_build.py', 'cores/fes-pcxt/sim/machine_top.sv')
+        built = ('boards/de25nano/c64/build.py', 'cores/fes-pc386/rtl/pc386_ata.sv',
+                 'cores/fes-pc286/sim/bootstrap.S', 'cores/fes-pcxt/sim/freedos.lock',
+                 'boards/de25nano/quartus.lock')
+        for path in kept:
+            self.assertTrue(core_ownership.not_built('sources/misteross/' + path), path)
+        for path in built:
+            self.assertFalse(core_ownership.not_built('sources/misteross/' + path), path)
+        # PR 829 deepened the shared scanout FIFO; of the C64's own files only its table moved.
+        changed = 'sources/misteross/boards/de25nano/c64/signoff_bases.py\nsources/misteross/cores/fes-c64/rtl/x.sv\n'
+        with patch.object(core_ownership.subprocess, 'run',
+                          return_value=subprocess.CompletedProcess([], 0, stdout=changed)):
+            self.assertEqual(core_ownership.owned_changes(recipes.recipe_for('fes.c64', board='de25-nano'), 'a', 'b'),
+                             ['sources/misteross/cores/fes-c64/rtl/x.sv'])
 
     def test_pcp5_owns_the_pc386_firmware_it_links(self):
         paths = core_ownership.owned_paths(recipes.recipe_for('fes.pcp5', board='de25-nano'))

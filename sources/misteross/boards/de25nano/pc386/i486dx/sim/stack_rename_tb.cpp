@@ -27,10 +27,15 @@ struct Instruction {
     bool wait = false;
 };
 constexpr Instruction fwait{0, 0, 0, false, true};
+constexpr Instruction fst_m32{0x115, 1, 0, true}; // FST m32real
 constexpr Instruction fstp{0x11d, 1, 0, true}; // FSTP m32real
+constexpr Instruction fistp_m32{0x31d, 5, 0, true}; // FISTP m32int
 constexpr Instruction fnstsw{0x73d, 4, 0, true}; // FNSTSW m16
 constexpr Instruction div_st1{0x0f1};
 Instruction fld(uint32_t bits) { return {0x105, 1, bits}; } // FLD m32real
+Instruction fild_m32(uint32_t bits) { return {0x305, 5, bits}; } // FILD m32int
+Instruction fcom_m32(uint32_t bits) { return {0x015, 1, bits}; } // FCOM m32real
+Instruction fcomp_m32(uint32_t bits) { return {0x01d, 1, bits}; } // FCOMP m32real
 Instruction fxch(unsigned i) { return {0x1c8u + i}; }
 Instruction pop_arithmetic(bool multiply, unsigned i) { return {(multiply ? 0x6c8u : 0x6c0u) + i}; }
 
@@ -498,6 +503,132 @@ void overlap_directed() {
             throw std::runtime_error("DC FMUL into empty ST(2) left destination empty");
         if ((b2.top.sw_o & 0x41u) != 0x41u)
             throw std::runtime_error("DC FMUL into empty ST(2) did not set IE|SF");
+    }
+    // Fast-path FILD m32, FISTP m32, FST/FSTP m32, FCOM/FCOMP/FCOMPP + FNSTSW.
+    {
+        Bus b("ls-fast-fild");
+        for (uint32_t v : {0u, 1u, 0xffffffffu, 0x7fffffffu, 0x80000000u, 12345u, 0xffffc001u, 2u})
+            b.issue(fild_m32(v));
+        b.issue(fild_m32(42u)); // stack overflow -> scalar fallback
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fild-overlap");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32
+        b.issue(fild_m32(7u));             // push during in-flight FMUL
+        b.issue({0x005, 1, 0x3f800000u}); // FADD m32 -> 8.0
+        b.issue(fistp_m32);                // 8
+        b.issue(fild_m32(0xfffffffau));    // -6
+        b.issue({0x00d, 1, 0x40000000u}); // * 2.0 = -12.0
+        b.issue(fst_m32);
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fistp-cases");
+        // All ranges: |x|<1, 1<=|x|<2^30, near +/-2^31 boundary, overflow, -0, NaN, empty.
+        for (uint32_t bits : {
+                 0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, // 0.25, -0.25, 0.5, -0.5
+                 0x3f400000u, 0xbf400000u, 0x3fc00000u, 0xbfc00000u, // 0.75, -0.75, 1.5, -1.5
+                 0x40200000u, 0xc0200000u, 0x4e7fffffu, 0xce7fffffu, // 2.5, -2.5, ~2^29
+                 0x4effffffu, 0xceffffffu, 0x4f000000u, 0xcf000000u, // near/at 2^31
+                 0x50000000u, 0x80000000u, 0x7f800000u, 0x7fc00000u, // overflow, -0, +Inf, QNaN
+             }) {
+            b.issue(fld(bits));
+            b.issue(fistp_m32);
+        }
+        b.issue(fistp_m32); // empty stack
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fst-m32-cases");
+        for (uint32_t bits : {
+                 0x3f800000u, 0xbf800000u, 0x00800000u, 0x00400000u, // 1, -1, min normal, denorm
+                 0x7f7fffffu, 0xff7fffffu, 0x7f800000u, 0x80000000u, // max normal, -max, +Inf, -0
+                 0x7fc00000u, 0x7f800001u, 0x3fc00000u, 0x41480000u, // QNaN, SNaN, 1.5, 12.5
+             }) {
+            b.issue(fld(bits));
+            b.issue(fst_m32);
+            b.issue(fstp);
+        }
+        // Build rounding carry-out inside normal range + overflow boundary via FMUL.
+        b.issue(fld(0x7f7fffffu));
+        b.issue({0x00d, 1, 0x40000000u}); // overflow f32
+        b.issue(fstp);
+        b.issue(fld(0x00800000u));
+        b.issue({0x00d, 1, 0x3f000000u}); // underflow f32 (denorm)
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fcom-cases");
+        b.issue(fld(0x40400000u)); // ST(2) = 3.0
+        b.issue(fld(0xc0000000u)); // ST(1) = -2.0
+        b.issue(fld(0x40000000u)); // ST(0) = 2.0
+        b.issue(fcom_m32(0x40000000u)); // ==
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0x40400000u)); // <
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0xc0000000u)); // >
+        b.issue(fnstsw);
+        b.issue({0x0d1}); // FCOM ST(1): 2.0 > -2.0
+        b.issue(fnstsw);
+        b.issue({0x0d2}); // FCOM ST(2): 2.0 < 3.0
+        b.issue(fnstsw);
+        b.issue({0x0d0}); // FCOM ST(0): 2.0 == 2.0
+        b.issue(fnstsw);
+        // -0.0 == +0.0
+        b.issue(fld(0x80000000u));
+        b.issue(fcomp_m32(0x00000000u));
+        b.issue(fnstsw);
+        // NaN fallback -> scalar
+        b.issue(fcom_m32(0x7fc00000u));
+        b.issue(fnstsw);
+        // D8 FCOMP m32(NaN) followed immediately by FLD/FILD must not let the load bypass and steal the pop.
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.issue(fcomp_m32(0x7fc00000u));
+        b.issue(fld(0x41000000u)); // 8.0 (must survive on top)
+        b.issue(fild_m32(42u));    // 42.0 (must be ST(0), 8.0 at ST(1), 5.0 popped)
+        b.issue(fnstsw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw);
+        // Overlap FMUL -> FCOM -> FNSTSW
+        b.issue({0x00d, 1, 0x40000000u}); // 4.0
+        b.issue({0x0d2}); // FCOM ST(2) (3.0): >
+        b.issue(fnstsw);
+        // FCOMP ST(1) and FCOMPP
+        b.issue({0x0d9}); // FCOMP ST(1)
+        b.issue(fnstsw);
+        b.issue({0x6d9}); // FCOMPP (pops ST0 and ST1)
+        b.issue(fnstsw);
+        // Empty fallback
+        b.issue({0x0d0});
+        b.issue(fnstsw);
+        b.snapshot();
+    }
+    // Check C1 ordering with FCOM after FMUL and FILD/FISTP rounding modes (all 4 RC).
+    {
+        Bus b("ls-fast-rc-all");
+        for (uint16_t rc : {0x037fu, 0x077fu, 0x0b7fu, 0x0f7fu}) {
+            b.issue({0x12d, 4, rc}); // FLDCW m16
+            for (uint32_t bits : {0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, 0x3fc00000u, 0xbfc00000u, 0x40200000u, 0xc0200000u}) {
+                b.issue(fld(bits));
+                b.issue(fistp_m32);
+            }
+            b.issue(fld(0x3f800000u));
+            b.issue(div_st1); // safe div with empty? use 1/3 below
+            b.issue(fild_m32(3u));
+            b.issue(fild_m32(1u));
+            b.issue(div_st1);
+            b.issue(fst_m32);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fnstsw);
+        }
+        b.snapshot();
     }
 }
 }
