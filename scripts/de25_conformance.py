@@ -1054,6 +1054,13 @@ def ocr(path: Path) -> str:
             f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize",
             f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize,negate",
         ]
+        if dims[0] > 2 * dims[1]:
+            # Double-width pixels (SNES, 512x224) flatten the letters until K
+            # reads as F: also read the frame at its displayed height.
+            filters += [
+                "scale=iw:ih*2:flags=neighbor,format=gray",
+                "scale=iw:ih*2:flags=neighbor,format=gray,negate",
+            ]
     else:
         filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
     for n, filt in enumerate(filters):

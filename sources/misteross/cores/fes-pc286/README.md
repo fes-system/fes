@@ -18,7 +18,7 @@ Run `make -C sources/misteross sim-fes-pc286-protected` for the protected-mode
 guest tests. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
 The normal native regression runs the real-mode tests and replays all
 1,340 Harris captures on both the default and experimental CPUs. The DE10 package enables protected mode.
-The DE25 persona retains its real-mode configuration.
+The DE25 CPU HDMI persona enables the same protected CPU and AT for Linux and FES OS.
 
 The guest loads an odd-addressed GDT with LGDT, reads it back with SGDT,
 sets PE with LMSW and far-jumps to code above 1 MiB. It loads DS, ES and
@@ -895,8 +895,8 @@ make -C sources/misteross sim-fes-pc286-fes-bios
 
 The standalone test ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
 DE10 authenticates the protected AT ROM and VGA option ROM with
-`de10-firmware.lock`. DE25 uses `firmware.lock` for its real-mode AT
-ROM and the same VGA option ROM.
+`de10-firmware.lock`. The DE25 persona checks the same ROM bytes against
+`firmware.lock` before synthesis.
 The simulation verifies the POST banner in VGA memory, the POST codes on
 port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
 existing ATA, keyboard, memory, graphics and speaker checks. This target

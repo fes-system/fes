@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.10 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.11 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -28,7 +28,8 @@
 //                      filled; refused unless FILE_READY and the bank has room
 //   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
 //                      the shell strobes them into hps_io (fes_mister_file_burst)
-//                      while the host holds the file target selected (1.6)
+//                      while the host holds the file target selected (1.6),
+//                      or the user target (1.11)
 //   0x34 ASPECT    ro  [30:29] the rotation the core asks for (1.9),
 //                      [28:16] its VIDEO_ARX, [12:0] its VIDEO_ARY (1.8)
 //   0x38 AUDIO_CAP_CSR rw read {16'h4143, 1'b0, overflow, full, empty, level[11:0]};

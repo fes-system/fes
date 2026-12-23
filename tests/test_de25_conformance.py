@@ -1404,6 +1404,30 @@ class Main(unittest.TestCase):
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray", filters)
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray,negate", filters)
 
+    def test_ocr_reads_double_width_frames_at_displayed_height(self) -> None:
+        def filters_for(width: int, height: int) -> list[str]:
+            filters = []
+
+            def fake_run(cmd, **_kw):
+                if "-vf" in cmd:
+                    filters.append(cmd[cmd.index("-vf") + 1])
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"" if "rawvideo" in cmd else "")
+
+            with tempfile.TemporaryDirectory() as tmp, \
+                 mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", return_value=""):
+                png = Path(tmp) / "frame.png"
+                png.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+                                + struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0) + b"\x00" * 120)
+                conf.ocr(png)
+            return filters
+
+        tall = ["scale=iw:ih*2:flags=neighbor,format=gray", "scale=iw:ih*2:flags=neighbor,format=gray,negate"]
+        self.assertEqual(filters_for(512, 224)[-2:], tall)
+        for size in ((256, 224), (384, 272), (1280, 720)):
+            with self.subTest(size=size):
+                self.assertFalse(set(tall) & set(filters_for(*size)))
+
     def test_ocr_small_and_hd_frames(self) -> None:
         def make_png(width: int, height: int) -> bytes:
             ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
