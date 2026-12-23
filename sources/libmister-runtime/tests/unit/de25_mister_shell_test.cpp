@@ -1233,6 +1233,11 @@ void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
 		PutLe32(&bad, word, 0xffffffffu);
 		assert(!MisterArcadePlan(bad, &load).ok());
 	}
+	for (std::uint8_t turn = 0; turn <= 5; ++turn) {
+		auto turned = good;
+		PutLe32(&turned, 28, turn);
+		assert(MisterArcadePlan(turned, &load).ok() == (turn <= 4) && load.turn == (turn <= 4 ? turn : 4));
+	}
 	assert(!MisterArcadePlan(ArcadeStream("", "", {{256, {1}}}), &load).ok());
 	assert(!MisterArcadePlan(ArcadeStream("", "", {{0, {}}}), &load).ok());
 }
@@ -1326,6 +1331,41 @@ void TestTheCoresPictureShapeIsRead()
 	driver.BeginSession();
 	IdentifyAndStart(driver, descriptor);
 	assert(driver.PictureShape(&arx, &ary, &rotation).code == mister::ErrorCode::unsupported_interface);
+}
+
+// An arcade game's turn replaces the core's until the next game or session.
+void TestAnArcadeGameTurnsThePicture()
+{
+	FakeShell fake;
+	fake.config = "A.TAITO;;J1,Fire;";
+	fake.aspect = 1u << 29 | 896u << 16 | 1024u;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const auto rotation = [&] {
+		std::uint16_t arx = 0, ary = 0;
+		std::uint8_t value = 9;
+		assert(driver.PictureShape(&arx, &ary, &value).ok() && arx == 896 && ary == 1024);
+		return value;
+	};
+	const auto launch = [&](std::uint8_t turn) {
+		auto stream = ArcadeStream("", "", {{0, {1, 2}}});
+		PutLe32(&stream, 28, turn);
+		assert(driver.LoadMedia(stream, 100).ok());
+	};
+	assert(rotation() == 1);
+	for (const std::uint8_t turn : {1, 2, 3, 4}) {
+		launch(turn);
+		assert(rotation() == turn - 1);
+	}
+	launch(0);
+	assert(rotation() == 1);
+	launch(4);
+	driver.BeginSession();
+	IdentifyAndStart(driver, descriptor);
+	assert(rotation() == 1);
 }
 
 // Every reading of the clock is a millisecond later, so waits end.
@@ -1794,6 +1834,7 @@ void TestStereoAudioCaptureFifoFromShellOneTen()
 int main()
 {
 	TestTheCoresPictureShapeIsRead();
+	TestAnArcadeGameTurnsThePicture();
 	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();

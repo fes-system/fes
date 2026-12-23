@@ -943,6 +943,13 @@ class PortInterfacesTest(unittest.TestCase):
         with self.assertRaisesRegex(build.PortSpecError, "fes.keyboard.hid 1.0 only"):
             build.port_interfaces({"interfaces": [shell, {**keyboard, "minor": 1}]})
 
+    def test_an_arcade_port_leaves_its_rotation_to_the_mra_only_when_its_metadata_says_so(self):
+        rotation = {"id": "fes.arcade.rotation", "major": 1, "minor": 0}
+        self.assertEqual(build.port_interfaces({"interfaces": [rotation]}),
+                         (*build.port_interfaces(), ("fes.arcade.rotation", 1, 0)))
+        with self.assertRaisesRegex(build.PortSpecError, "fes.arcade.rotation 1.0 only"):
+            build.port_interfaces({"interfaces": [{**rotation, "major": 2}]})
+
     def test_a_declared_keyboard_must_be_connected(self):
         def problems(connection, interfaces='{ id = "fes.keyboard.hid", major = 1, minor = 0 }'):
             with tempfile.TemporaryDirectory() as directory:
@@ -1509,6 +1516,9 @@ foreach c $::CALLS {puts $c}
         audio_mc = [l for l in single_out if "set_multicycle_path" in l and f"{base}|signed_q" in l]
         self.assertEqual(len(audio_mc), 1, single_out)
         self.assertFalse(any("set_min_delay" in l and f"{base}|signed_q" in l for l in single_out))
+        # The PCM handshake holds a sample 40 ns past its last read: early by 10 ns at most.
+        self.assertEqual([l for l in single_out if "set_min_delay" in l and "hs" in l.split()],
+                         ["set_min_delay {-10.000 -from hs -to pc}"])
         self.assertFalse(any("locked_sync" in l for l in single_out))
         # One PLL module: CLK_VIDEO is clk_sys, so the core vsync path is timed.
         self.assertFalse(any("cv0d" in l for l in single_out))

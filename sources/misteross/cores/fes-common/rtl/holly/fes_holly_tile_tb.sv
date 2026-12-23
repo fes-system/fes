@@ -22,6 +22,7 @@ module fes_holly_tile_tb;
     wire unused_prefetch_grant, unused_prefetch_return;
     wire unused_shadow_ready;
     fes_holly_tile dut (
+        .argb1555(1'b0), .fb_alpha_threshold('0),
         .modifier_fragment(1'b0), .modifier_or(1'b0), .shadow_seed(1'b0), .shadow_receiver(1'b0),
         .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),
         .shadow_command_ready(unused_shadow_ready),

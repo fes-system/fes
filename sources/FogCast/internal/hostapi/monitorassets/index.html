@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FogCast Live Monitor</title>
+<link rel="stylesheet" href="/monitor/assets/monitor.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>FogCast Live Monitor</h1>
+    <span id="targetCount" class="pill">0 kits</span>
+  </div>
+  <div class="controls">
+    <label>Mode
+      <select id="modeSelect">
+        <option value="raw" selected>raw (WebGL2)</option>
+        <option value="mjpeg">mjpeg</option>
+      </select>
+    </label>
+    <label>Source
+      <select id="srcSelect">
+        <option value="auto" selected>auto</option>
+        <option value="raw">raw</option>
+        <option value="display">display</option>
+      </select>
+    </label>
+    <label>FPS
+      <select id="fpsSelect">
+        <option value="5">5</option>
+        <option value="10">10</option>
+        <option value="15" selected>15</option>
+        <option value="20">20</option>
+        <option value="30">30</option>
+      </select>
+    </label>
+    <label>Aspect
+      <select id="aspectSelect">
+        <option value="4-3" selected>4:3</option>
+        <option value="native">native</option>
+        <option value="16-9">16:9</option>
+        <option value="fill">fill</option>
+      </select>
+    </label>
+    <label>Filter
+      <select id="filterSelect">
+        <option value="pixelated" selected>pixelated</option>
+        <option value="smooth">smooth</option>
+      </select>
+    </label>
+    <label>Layout
+      <select id="layoutSelect">
+        <option value="grid" selected>grid</option>
+        <option value="compact">compact</option>
+      </select>
+    </label>
+    <label class="vol-label">Vol
+      <input id="volumeRange" type="range" min="0" max="100" value="80">
+      <span id="volumeVal" class="mono">80%</span>
+    </label>
+    <button id="metersAllBtn" type="button">Meters All: Off</button>
+    <button id="pauseAllBtn" type="button">Pause All</button>
+    <button id="refreshBtn" type="button">Refresh Targets</button>
+  </div>
+</header>
+<div id="focusBackdrop" class="focus-backdrop" hidden></div>
+<main id="grid" class="grid layout-grid"></main>
+<script type="module" src="/monitor/assets/monitor.js"></script>
+</body>
+</html>

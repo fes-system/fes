@@ -96,7 +96,7 @@ class I486dxDeriveTest(unittest.TestCase):
     def test_the_forks_are_synced_with_their_upstream(self):
         dx.check_forks(ROOT)
         for upstream, (fork, _) in dx.FORKS.items():
-            name = Path(upstream).stem.replace('fes_i386_', 'fes_i486dx_')
+            name = Path(fork).stem
             text = (ROOT / fork).read_text()
             self.assertEqual(re.findall(r'^module (\w+)', text, re.M), [name])
             self.assertIn(upstream, text)  # the header names its upstream
@@ -104,7 +104,8 @@ class I486dxDeriveTest(unittest.TestCase):
     def test_the_source_list_replaces_only_the_cpu_l1i_and_x87(self):
         swapped = dx.cpu_sources(yosys_netlist.CPU_SOURCES, '/derived/fes_i486dx_cpu.sv')
         changed = {old: new for old, new in zip(yosys_netlist.CPU_SOURCES, swapped) if old != new}
-        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv', dx.I386 + 'fes_i386_x87.sv'})
+        self.assertEqual(set(changed), {dx.CPU_UPSTREAM, dx.I386 + 'fes_i386_l1i.sv', dx.I386 + 'fes_i386_x87.sv',
+                                        dx.I386 + 'fes_x87_trans.sv'})
         self.assertEqual(changed[dx.CPU_UPSTREAM], '/derived/fes_i486dx_cpu.sv')
 
     def test_the_de10_cpu_closure_names_no_dx_file(self):
@@ -140,7 +141,7 @@ class DE25ModelsTest(unittest.TestCase):
     def test_the_models(self):
         self.assertEqual(tuple(self.build.MODELS), ('486sx', '486dx'))
         clock = self.build.model_clock('486dx')
-        self.assertEqual((clock['c0'], clock['mhz']), (28, '111.904762'))
+        self.assertEqual((clock['c0'], clock['mhz']), (26, '120.512821'))
         self.assertNotEqual(clock['pll_ip'], self.build.model_clock('486sx')['pll_ip'])
 
     def test_the_486sx_is_fes_i386_cpu_at_i486_1_without_the_387(self):

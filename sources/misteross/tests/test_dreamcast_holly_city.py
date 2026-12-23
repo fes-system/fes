@@ -112,7 +112,7 @@ class HollyCityTest(unittest.TestCase):
             board = holly_city.board_source_hashes(selected, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selected)
             for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
-                         "fes_holly_frame.sv", "fes_holly_opaque.sv"):
+                         "fes_holly_frame.sv", "fes_holly_opaque.sv", "fes_holly_tile.sv"):
                 path = holly_city.HOLLY + name
                 self.assertEqual(board[name], variant[path])
                 self.assertEqual(fitted["dreamcast/" + name], variant[path])
