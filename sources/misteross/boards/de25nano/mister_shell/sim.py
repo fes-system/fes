@@ -104,9 +104,13 @@ def run(core, bench="shell_tb.cpp", sdram_chips=1):
     sources, includes = shell_sources(core, output)
     extra = optional_waivers()
     shell = load(HERE / "port.py", "mister_shell_port")
-    rotates = any(shell.screen_rotate(path) for path in core_sources(core))
+    sources_list = core_sources(core)
+    rotates = any(shell.screen_rotate(path) for path in sources_list)
+    port_macros = sorted({macro for path in sources_list for macro in shell.verilog_macros(path)})
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
-                    *["-Wno-" + name for name in (*WAIVERS, *extra)], *(["+define+MISTER_FB=1"] if rotates else []),
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    *(["+define+MISTER_FB=1"] if rotates else []),
+                    *[f"+define+{macro}" for macro in port_macros],
                     "--top-module", "fes_de25_mister_shell", f"-GSDRAM_CHIPS={sdram_chips}", "--Mdir", str(output),
                     *["-I" + str(path) for path in includes], "-CFLAGS", "-O2",
                     "-CFLAGS", f"-DFES_SDRAM_CHIPS={sdram_chips}",
