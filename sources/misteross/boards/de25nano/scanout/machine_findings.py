@@ -173,9 +173,10 @@ def port_bases(core_id, text):
                 core_id + ' basis count is exact and positive')
         # As in the shell's table: a crossing some fits report and others do
         # not (a bounded bus Quartus forms in one fit and not the next) may
-        # name the fewest rows it covers. It never covers more than its count.
-        require('minimum' not in item or (type(item['minimum']) is int and 0 < item['minimum'] < item['count']),
-                core_id + ' basis minimum is positive and below its count')
+        # name the fewest rows it covers, down to none. It never covers more
+        # than its count.
+        require('minimum' not in item or (type(item['minimum']) is int and 0 <= item['minimum'] < item['count']),
+                core_id + ' basis minimum is a whole number below its count')
         require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
         require(isinstance(item['match'], dict) and item['match'] and
                 all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),

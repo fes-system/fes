@@ -17,8 +17,8 @@ make -C sources/misteross sim-fes-pc286
 Run `make -C sources/misteross sim-fes-pc286-protected` for the protected-mode
 guest tests. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
 The normal native regression runs the real-mode tests and replays all
-1,340 Harris captures on both the default and experimental CPUs. DE10 and
-DE25 keep the parameter off.
+1,340 Harris captures on both the default and experimental CPUs. The DE10 package enables protected mode.
+The DE25 persona retains its real-mode configuration.
 
 The guest loads an odd-addressed GDT with LGDT, reads it back with SGDT,
 sets PE with LMSW and far-jumps to code above 1 MiB. It loads DS, ES and
@@ -130,7 +130,8 @@ CMOS shutdown byte. It needs no private disks.
 The native AT wrapper enables this reset path with `PROTECTED_ENTRY=1`.
 The test assembles the AT firmware with `PC286_PROTECTED_RETURN=1`
 for the [AT CMOS 09h block-move return](https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/bios/System_BIOS_for_IBM_PC_XT_AT_Computers_and_Compatibles_198908.pdf#page=140).
-Other CMOS values follow cold startup. Board builds leave both options off.
+Other CMOS values follow cold startup. The DE10 pipeline samples shutdown on the guest edge
+and commits a CPU-only reset through the scheduled transition.
 
 A private functional simulation booted MS-DOS 6.22 and ran Windows
 3.11 OEM with `WIN /S`. Enter in Program Manager opened File Manager
@@ -151,7 +152,7 @@ For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
 1.30 and `DIR OS2\CMD.EXE` listed the file and returned to the prompt.
 
 The private media and probe are outside the regression suite. Protected
-mode remains unqualified for silicon timing and board use.
+mode timing remains unqualified against physical 286 silicon.
 
 ### Protected AT system simulation
 
@@ -880,19 +881,22 @@ overall TOPBENCH score. It cannot establish the timing of the lute.
 
 ## FES AT/286 system ROM
 
-The experimental FES AT/286 ROM is an opt-in 64 KiB system ROM assembled
-for the 80286. Its text POST checks the ISA VGA option ROM, reports base
+The FES AT/286 ROM is the default 64 KiB system ROM for the DE10
+package and the DE25 HDMI+PR persona. It is assembled for the 80286. Its text POST checks the ISA VGA option ROM, reports base
 and extended memory, and starts the first ATA disk. It uses
 [GPL-3.0-only](firmware/fes_at286/COPYING) POST code and the existing MIT-licensed
-286 reset and BIOS services. The pinned LGPL VGA ROM for the 286 is a
-separate binary.
+286 reset and BIOS services. The FES VGA/286 option ROM is a separate
+GPL-3.0-only binary.
 
 ```sh
 make -C sources/misteross pc286-fes-bios
 make -C sources/misteross sim-fes-pc286-fes-bios
 ```
 
-The ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+The standalone test ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
+DE10 authenticates the protected AT ROM and VGA option ROM with
+`de10-firmware.lock`. DE25 uses `firmware.lock` for its real-mode AT
+ROM and the same VGA option ROM.
 The simulation verifies the POST banner in VGA memory, the POST codes on
 port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
 existing ATA, keyboard, memory, graphics and speaker checks. This target
@@ -907,6 +911,31 @@ whose service is delayed while still reporting an error if it does not respond.
 is part of the native simulation suite. The longer
 `sim-fes-pc286-at-timeout` verifies that a disk which never responds returns
 an error.
+
+## FES VGA/286 option ROM
+
+The default FES VGA/286 1.00 ROM is the standard ISA VGA companion
+for the original AT/286 system ROM. The 32 KiB C0000h option ROM is
+assembled with NASM's 80286 instruction restriction and pinned by
+`firmware/fes_at286/vga.lock`. It shares the original GPL-3.0-only FES
+VGA console, graphics, palette, font and state services with the 486
+firmware. Standard VGA modes include 80- and 40-column text, CGA
+compatibility, 16-colour planar VGA and mode 13h 256-colour graphics.
+The 286 build omits the VESA/DISPI interface and uses only 16-bit registers
+and 80286-compatible instructions. The original 486 option ROM remains
+byte-identical to its lock.
+
+```sh
+make -C sources/misteross pc286-fes-vga
+make -C sources/misteross sim-fes-pc286-fes-vga
+```
+
+The option ROM initializes VGA text mode during POST. The latter target
+boots FreeDOS on the native 80286 RTL with the FES AT/286 system ROM
+and FES VGA/286 option ROM, verifies the default board firmware bytes, checks the real VGA prompt and the
+VGA BIOS cursor, palette and planar pixel services, and exercises the existing
+VGA raster, ATA, keyboard and speaker checks. The DE10 board and DE25 HDMI+PR persona both use the same locked
+VGA/286 ROM.
 
 ## FreeDOS through the AT disk controller
 
@@ -948,7 +977,7 @@ The VGA test exercises the guest's subsequent control of A20.
 ### VGA, keyboard and speaker through the native AT bus
 
 Run `make -C sources/misteross sim-fes-pc286-at-video` for the integrated
-test. It adds a 286 build of the LGPL VGA BIOS, the VGA RTL and its DDR
+test. It uses the FES VGA/286 option ROM, the VGA RTL and its DDR
 model to the FAT16 machine. FreeCOM loads an assembled `ATVGA.COM` from
 the disk. The guest verifies that INT 14h and INT 17h return timeout
 status for the absent serial and parallel ports. It also checks that
@@ -1088,9 +1117,10 @@ and fixed-disk boot checks still reject writes.
 
 ## Using the experimental DE10 core
 
-The `fes.pc286` package runs a 12 MHz real-mode 286 with 4 MiB RAM,
-VGA, a keyboard, a PC speaker and one writable ATA disk. It has no
-protected-mode support. Full-system timing is provisional. The
+The `fes.pc286` package runs a 12 MHz 286 with experimental protected mode,
+4 MiB RAM,
+VGA, a keyboard, a PC speaker and one writable ATA disk. Drive A reports an empty
+1.44 MB drive. The fixed disk parameter table follows CMOS geometry. Full-system timing is provisional. The
 [physical comparison](https://github.com/fes-system/fes/issues/254)
 tracks the remaining Ultima VI lute and port 61h measurements.
 
@@ -1328,8 +1358,8 @@ writes update its in-memory copy, which lets the game create a character
 for the session. The floppy stays write protected. The BIOS test checks a
 fixed-disk sector write and readback and the rejected floppy write.
 VGA I/O and memory use the existing FES VGA RTL and
-DDR model. The VGA BIOS is built from the pinned LGPL source for the 286,
-without VBE or PCI, and does not change the PC386 firmware. The PIT and
+DDR model. The standard FES VGA/286 BIOS is built from the pinned GPL-3.0-only
+source with 80286-compatible instructions. The PIT and
 port B use the existing AT RTL behind the ISA sequencer. The timer drives
 IRQ0 through the PIC to the native CPU, so the guest BIOS handles it instead
 of the host injecting ticks. The built-in timer and speaker probes exercise

@@ -9,6 +9,37 @@ It records per core only what a sealed `.fcore` does not carry: `release_scope`,
 programming profile, ABI and interfaces are read from each archive at publish
 time, and a spec value that disagrees with the archive fails the publish.
 
+## Core options
+
+A native core can supply a `fes/options.json` file in its own source tree.
+For a direct publish, point the core's `[[cores]]` row at that file relative
+to the spec, using the same path on each supported board.
+
+```toml
+options_file = "../../sources/misteross/cores/fes-pcxt/fes/options.json"
+```
+
+Nightly omits core options by default, even for rows with an explicit
+`options_file`. Older readers reject the whole index on unknown fields.
+After rolling out catalog readers that understand `options`, add
+`--core-options` to the `python3 scripts/nightly_catalog.py stage` command.
+With the flag set, nightly also finds this file under each in-tree family's
+owned core directory when the distribution omits `options_file`. An explicit
+path takes precedence. Direct `fes-catalog-publish publish` runs always honour
+`options_file`, so use a compatible channel for those feeds.
+
+The publisher embeds the declaration in the signed entry as `options`.
+The file must be regular UTF-8 JSON within 64 KiB, and the complete offline
+record set must fit the existing 64 KiB limit. The `layout` names a required
+1.x interface of the sealed package. Each option has its own settings word.
+The runtime decides which words and values the interface accepts.
+
+The [PC/XT declaration](../../sources/misteross/cores/fes-pcxt/fes/options.json)
+shows display choices and the
+[PC 386 declaration](../../sources/misteross/cores/fes-pc386/fes/options.json)
+shows sound and processor choices. Keep keys and choice IDs stable across
+label changes so saved overrides still resolve.
+
 ## Release scope
 
 `release_scope` is the release plan as catalog data (fes-system/fes#1):

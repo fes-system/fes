@@ -3,7 +3,7 @@
 // First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 #(
-    // Experimental protected mode. Board builds keep the real-mode CPU.
+    // Experimental protected mode. Enabled by the DE10 producer.
     parameter bit PROTECTED_ENTRY = 0
 ) (
     input  wire        clk, reset, enable, intr, hold,

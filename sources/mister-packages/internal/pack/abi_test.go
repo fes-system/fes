@@ -448,3 +448,30 @@ func TestFesMisterShellMatchesRuntimeOracle(t *testing.T) {
 		t.Fatal("reviewed runtime fes_mister_shell header differs")
 	}
 }
+
+// Every register of the shell has its own word inside the block: two changes
+// that each take the next free offset must not both keep it.
+func TestFesMisterShellRegistersDoNotOverlap(t *testing.T) {
+	abi, err := LoadABI(filepath.Join(repoRoot(t), "packages/abi/fes_mister_shell.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	span, _ := abi.Constant("FesMisterShellSpan")
+	owners := map[uint32]string{}
+	for _, constant := range abi.Constants {
+		if !strings.HasSuffix(constant.Name, "Offset") || constant.Name == "FesMisterShellPeripheralOffset" {
+			continue
+		}
+		offset := uint32(constant.Value)
+		if offset%4 != 0 || offset >= span {
+			t.Errorf("%s=%#x is not a word of the %#x byte block", constant.Name, offset, span)
+		}
+		if owner, taken := owners[offset]; taken {
+			t.Errorf("%s and %s are both at %#x", owner, constant.Name, offset)
+		}
+		owners[offset] = constant.Name
+	}
+	if len(owners) == 0 {
+		t.Fatal("no registers found")
+	}
+}

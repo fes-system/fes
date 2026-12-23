@@ -773,6 +773,7 @@ standing = "experimental"
 release_scope = "v2"
 license = "GPL-3.0-only"
 archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
+options_file = "../../sources/misteross/cores/fes-pcxt/fes/options.json"
 
   [cores.media_profile]
   extensions = [".img", ".ima"]
@@ -824,7 +825,7 @@ family_id = "fes.pc286"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 archive = "fcore/de10_nano/fes.pc286.fcore"
 
   [cores.media_profile]
@@ -850,6 +851,7 @@ standing = "experimental"
 release_scope = "v2"
 license = "GPL-3.0-only"
 archive = "fcore/de10_nano/fes.pc386.fcore"
+options_file = "../../sources/misteross/cores/fes-pc386/fes/options.json"
 
   [cores.media_profile]
   extensions = []
@@ -1020,6 +1022,7 @@ standing = "experimental"
 release_scope = "v2"
 license = "GPL-3.0-only"
 archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
+options_file = "../../sources/misteross/cores/fes-pcxt/fes/options.json"
 
   [cores.compatibility]
   platform = "de25_nano"
@@ -1361,6 +1364,7 @@ standing = "experimental"
 release_scope = "v2"
 license = "GPL-3.0-only"
 archive = "fcore/de25_nano/fes.pc386.fcore"
+options_file = "../../sources/misteross/cores/fes-pc386/fes/options.json"
 
   [cores.compatibility]
   platform = "de25_nano"

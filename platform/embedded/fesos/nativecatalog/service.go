@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"net/url"
 	"path"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -38,6 +39,7 @@ const (
 	SupportedUIAPI = 1
 
 	sourcesRelPath     = "fesos/catalog-sources.json"
+	coreRecordsRelPath = "fesos/core-records.json"
 	roomDigestsRelPath = "fesos/room-digests.json"
 	roomsRelDir        = "rooms"
 	themesRelDir       = "themes"
@@ -129,6 +131,7 @@ type Service struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
+	publishMu   sync.Mutex // orders core metadata writes and notifications, never taken under mu
 	mu          sync.Mutex
 	closed      bool
 	sources     []sourceState
@@ -145,8 +148,8 @@ var (
 	_ tenfoot.CatalogSourcesService = (*Service)(nil)
 )
 
-// New constructs a Service and loads optional persisted sources and room
-// digests from cfg.Files when available.
+// New loads optional persisted sources, room digests and core metadata.
+// OnCoreRecordsChanged may run here when the cache matches installed packages.
 func New(ctx context.Context, cfg Config) *Service {
 	if ctx == nil {
 		ctx = context.Background()
@@ -179,6 +182,7 @@ func New(ctx context.Context, cfg Config) *Service {
 	ch := normalizeChannel(s.defaultChannel())
 	s.sources = []sourceState{{source: corecatalog.DefaultOfficialSource(ch)}}
 	s.loadPersisted(sctx)
+	s.loadCoreRecords(sctx)
 	return s
 }
 
@@ -624,10 +628,7 @@ func (s *Service) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnap
 		activeRoom = s.cfg.ActiveRoomID()
 	}
 
-	var (
-		recordsChanged bool
-		recordsCopy    []corecatalog.CoreRecord
-	)
+	recordsChanged := false
 	s.mu.Lock()
 	snap := rooms.CatalogSnapshot{
 		CanRemoveCore: s.cfg.Cores != nil,
@@ -701,14 +702,9 @@ func (s *Service) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnap
 					UpdateAvailable:    updateAvail,
 					ArtifactKind:       string(c.Artifact.Kind),
 				})
-				if refresh && installed && pkgID != "" && c.Artifact.PackageID == pkgID {
-					prev, existed := s.coreRecords[c.CoreID]
-					if !existed || prev.PackageID != pkgID || prev.SourceID != st.source.ID {
-						s.coreRecords[c.CoreID] = corecatalog.CoreRecord{
-							SourceID:  st.source.ID,
-							PackageID: pkgID,
-							Core:      c,
-						}
+				if refresh && st.source.Enabled && st.lastErr == "" && installed {
+					next := corecatalog.CoreRecord{SourceID: st.source.ID, PackageID: pkgID, Core: c}
+					if s.updateCoreRecordLocked(next, pkgID) {
 						recordsChanged = true
 					}
 				}
@@ -760,15 +756,90 @@ func (s *Service) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnap
 	for _, j := range s.jobs {
 		snap.Jobs = append(snap.Jobs, j.snap)
 	}
-	if recordsChanged {
-		recordsCopy = s.sortedCoreRecordsLocked()
-	}
 	s.mu.Unlock()
-
-	if recordsChanged && s.cfg.OnCoreRecordsChanged != nil {
-		s.cfg.OnCoreRecordsChanged(recordsCopy)
+	if recordsChanged {
+		s.publishCoreRecords()
 	}
 	return snap, nil
+}
+
+// A publisher can revise option descriptions without rebuilding the core.
+// Only the exact installed archive qualifies, and a second source mirroring
+// it must not replace the selected publisher's settings at every refresh.
+func (s *Service) updateCoreRecordLocked(r corecatalog.CoreRecord, installed string) bool {
+	if installed == "" || installed != r.PackageID || installed != r.Core.Artifact.PackageID {
+		return false
+	}
+	prev := s.coreRecords[r.Core.CoreID]
+	if prev.PackageID == installed && prev.SourceID != "" && prev.SourceID != r.SourceID {
+		return false
+	}
+	if reflect.DeepEqual(prev, r) {
+		return false
+	}
+	s.coreRecords[r.Core.CoreID] = r
+	return true
+}
+
+// The cache supplements staged records only for the selected package. A
+// staged record matched by platform alone cannot grant settings to a kit.
+func (s *Service) loadCoreRecords(ctx context.Context) {
+	if s.cfg.Files == nil || s.cfg.Cores == nil {
+		return
+	}
+	raw, err := s.cfg.Files.ReadFile(ctx, coreRecordsRelPath)
+	if err != nil {
+		return
+	}
+	records, err := corecatalog.DecodeCoreRecords(raw)
+	if err != nil {
+		s.logf("ignoring cached core records: %v", err)
+		return
+	}
+	installed, err := s.cfg.Cores.InstalledCores(ctx)
+	if err != nil {
+		return
+	}
+	changed := false
+	for _, r := range records {
+		if s.updateCoreRecordLocked(r, installed[r.Core.CoreID]) {
+			changed = true
+		}
+	}
+	if changed && s.cfg.OnCoreRecordsChanged != nil {
+		s.cfg.OnCoreRecordsChanged(s.sortedCoreRecordsLocked())
+	}
+}
+
+// A failed cache write cannot undo a successful install. Publish the exact
+// in-memory record anyway and leave the previous on-disk snapshot intact.
+func (s *Service) publishCoreRecords() {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	s.mu.Lock()
+	records := s.sortedCoreRecordsLocked()
+	s.mu.Unlock()
+
+	if s.cfg.Files != nil {
+		var cache []corecatalog.CoreRecord
+		for _, r := range records {
+			if r.PackageID != "" && r.PackageID == r.Core.Artifact.PackageID {
+				cache = append(cache, r)
+			}
+		}
+		raw, err := corecatalog.EncodeCoreRecords(cache)
+		if err == nil {
+			ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+			err = s.cfg.Files.WriteFile(ctx, coreRecordsRelPath, raw)
+			cancel()
+		}
+		if err != nil {
+			s.logf("could not cache core records: %v", err)
+		}
+	}
+	if s.cfg.OnCoreRecordsChanged != nil {
+		s.cfg.OnCoreRecordsChanged(records)
+	}
 }
 
 func (s *Service) sortedCoreRecordsLocked() []corecatalog.CoreRecord {
@@ -916,11 +987,8 @@ func (s *Service) InstallCore(ctx context.Context, sourceID, coreID string) (roo
 			PackageID: ins.PackageID,
 			Core:      target,
 		}
-		recordsCopy := s.sortedCoreRecordsLocked()
 		s.mu.Unlock()
-		if s.cfg.OnCoreRecordsChanged != nil {
-			s.cfg.OnCoreRecordsChanged(recordsCopy)
-		}
+		s.publishCoreRecords()
 		return nil
 	})
 }

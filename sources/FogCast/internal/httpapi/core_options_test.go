@@ -46,6 +46,8 @@ func TestCoreOptionsRouteRequiresLeaseAndValidRequest(t *testing.T) {
 		{`{} {}`, grant.Token, http.StatusBadRequest},
 		{`{}`, grant.Token, http.StatusOK},
 		{`{"set":{"id":70,"value":4}}`, grant.Token, http.StatusOK},
+		{`{"game_id":"game-seven","reset":true}`, grant.Token, http.StatusBadRequest},
+		{`{"set":{"id":70,"value":0},"game_id":"game-seven","reset":true}`, grant.Token, http.StatusOK},
 	} {
 		r := httptest.NewRequest(http.MethodPost, "/v1/session/core-options", strings.NewReader(tc.body))
 		r.Header.Set("Authorization", "Bearer bearer")
@@ -58,7 +60,7 @@ func TestCoreOptionsRouteRequiresLeaseAndValidRequest(t *testing.T) {
 			t.Fatalf("body=%s status=%d want=%d response=%s", tc.body, w.Code, tc.want, w.Body)
 		}
 	}
-	if c.calls != 2 || c.last.Set == nil || *c.last.Set != (protocol.CoreOptionChange{ID: 70, Value: 4}) || !c.admitted {
+	if c.calls != 3 || c.last.Set == nil || !c.last.Reset || c.last.GameID != "game-seven" || *c.last.Set != (protocol.CoreOptionChange{ID: 70, Value: 0}) || !c.admitted {
 		t.Fatalf("calls=%d last=%+v admitted=%v", c.calls, c.last, c.admitted)
 	}
 }

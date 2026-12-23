@@ -305,14 +305,28 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 		});
 }
 
-bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+bool RequiresInterface(const CoreDescriptor& descriptor, const char* id)
 {
-	if (descriptor.abi.id != native::generated::FesComputerABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == id && interface.required && interface.major == 1 &&
 			interface.minor == 0)
 			return true;
 	return false;
+}
+
+bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	return descriptor.abi.id == native::generated::FesComputerABIID && RequiresInterface(descriptor, id);
+}
+
+// A computer takes a USB keyboard's state as HID rows or key events; a MiSTer
+// port with a PS/2 keyboard takes the rows.
+bool TakesKeyboardHid(const CoreDescriptor& descriptor)
+{
+	using namespace native::generated;
+	return DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardHidID) ||
+		DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardEventsID) ||
+		(descriptor.abi.id == FesMisterShellABIID && RequiresInterface(descriptor, FesComputerInterfaceKeyboardHidID));
 }
 
 } // namespace
@@ -649,6 +663,14 @@ public:
   return hardware_.SetDisplayRefresh(hz);
  }
 
+ // Launcher focus releases the core's held keys. The keyboard thread sends the
+ // releases the core had no room for yet. The caller holds mutex_.
+ void ContinueKeyboard(std::uint64_t generation,bool pending)
+ {
+  if(!pending)return;
+  keyboard_generation_=generation;keyboard_steps_=0;
+ }
+
  Error ReadDisplayEdid(DisplayEdid* result)
  {
   if (!result) return Invalid("display EDID needs a result");
@@ -692,6 +714,7 @@ public:
    // Hardware keeps the scanout plane open while CPU HDMI owns it; only
    // input focus and key/controller suppression change on the hardware side.
    const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
+   const bool keys_pending=hardware_.KeyboardPending();
    if(!error.ok())Log("session_display","","",visible?"show":"close",error);
    if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
    {
@@ -716,6 +739,7 @@ public:
      status_.menu_display.available=cpu_hdmi_overlay_visible_;
      status_.menu_display.generation=cpu_hdmi_overlay_visible_?shown_generation:0;
     }
+    ContinueKeyboard(generation,keys_pending);
     busy_=false;
    }
    condition_.notify_all();return error;
@@ -736,6 +760,7 @@ public:
    }
   }
   const Error error=hardware_.SetSessionDisplay(visible,launcher_focus);
+  const bool keys_pending=hardware_.KeyboardPending();
   // A subsequent show can replace the status error from the first close.
   // Preserve that boundary failure in the existing log before another request.
   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
@@ -749,6 +774,7 @@ public:
    status_.menu_display.package_id=package_id;status_.menu_display.generation=0;
    if(status_.menu_display.available)
     status_.menu_display.generation=shown?shown_generation:++next_menu_generation_;
+   ContinueKeyboard(generation,keys_pending);
    busy_=false;
   }
   condition_.notify_all();return error;
@@ -759,6 +785,11 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		Status result = status_;
 		result.runtime_instance = instance_;
+		// The core may change its picture's shape while it runs.
+		const auto& geometry = result.menu_display.geometry;
+		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&
+			geometry.height >= CpuHdmiScaler::kOutHeight)
+			result.menu_display.picture = cpu_hdmi_.Picture();
 		return result;
 	}
 
@@ -1462,12 +1493,9 @@ public:
 			if (instance_.empty() || instance != instance_ || generation != active_generation_ || generation != status_.generation ||
 				package_id != status_.active_package.package_id)
 				return Invalid("keyboard package or generation changed");
-			if (!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardHidID) &&
-				!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardEventsID))
+			if (!TakesKeyboardHid(status_.active_package.descriptor))
 				return {ErrorCode::unsupported_interface,
-					"keyboard HID requires fes.computer with fes.keyboard.hid", "compatibility"};
+					"the running core declares no fes.keyboard.hid", "compatibility"};
 			bool neutral = true;
 			for (const std::uint16_t row : rows) if (row != 0) neutral = false;
 			if (status_.menu_display.launcher_focus && !neutral) return {};
@@ -2091,15 +2119,6 @@ public:
 				status_.menu_display.blitter_minor = 0;
 				status_.menu_display.frame_mapping = false;
 				status_.menu_display.available = overlay_was_open;
-				if (status_.menu_display.geometry.width >= CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth &&
-					status_.menu_display.geometry.height >= CpuHdmiScaler::kPictureHeight) {
-					status_.menu_display.picture = {
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureLeft),
-						0u,
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureWidth),
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureHeight),
-					};
-				}
 				if (overlay_was_open) {
 					status_.menu_display.generation = ++next_menu_generation_;
 					status_.menu_display.live.scanout_frame = MenuScanoutFrame::matching;

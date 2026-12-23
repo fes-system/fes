@@ -1405,7 +1405,40 @@ def notify(summary: dict) -> None:
 
 
 _FINAL_BITSTREAM_SUFFIXES = {".rbf", ".sof", ".pof", ".jic", ".svf"}
-_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | {".log", ".rpt", ".summary"}
+_FINAL_PACKAGE_SUFFIXES = {".fcore"}
+_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | _FINAL_PACKAGE_SUFFIXES | {".log", ".rpt", ".summary"}
+_PRESERVED_BUILD_EVIDENCE_NAMES = frozenset({
+    "manifest.toml",
+    "build-summary.json",
+    "build-inputs.json",
+    "signoff-timing.json",
+    "rom-map.json",
+    "execution.json",
+})
+_PRESERVED_BUILD_EVIDENCE_SUFFIXES = (".build-inputs.json",)
+
+
+def _is_preserved_artifact(path: Path, *, source_tree: Path | None = None,
+                           run_dir: Path | None = None) -> bool:
+    """Whether slimming keeps this file (bitstreams, packages, reports, build evidence).
+
+    When rescuing from ``src/``, evidence filenames are only kept inside a
+    ``build/`` directory so tracked source files are never copied into
+    ``artifacts/src/``. When cleaning ``run_dir``, evidence filenames are kept
+    only under ``artifacts/`` (rescued from ``src/``) or ``out/`` so staging
+    directories such as ``result/package-out/`` are still removed.
+    """
+    if path.suffix.lower() in _PRESERVED_SUFFIXES:
+        return True
+    name = path.name.lower()
+    if name not in _PRESERVED_BUILD_EVIDENCE_NAMES and not name.endswith(_PRESERVED_BUILD_EVIDENCE_SUFFIXES):
+        return False
+    if source_tree is not None:
+        return "build" in path.relative_to(source_tree).parts
+    if run_dir is not None:
+        parts = path.relative_to(run_dir).parts
+        return bool(parts) and parts[0] in {"artifacts", "out"}
+    return True
 
 
 def _pid_is_live(pid: int, start: str) -> bool | None:
@@ -1579,7 +1612,7 @@ def _slim_run(run_dir: Path) -> int:
                     removed += 1
             for name in files:
                 original = here / name
-                if original.is_symlink() or original.suffix.lower() not in _PRESERVED_SUFFIXES:
+                if original.is_symlink() or not _is_preserved_artifact(original, source_tree=source_tree):
                     continue
                 relative = original.relative_to(source_tree)
                 destination = run_dir / "artifacts" / "src" / relative
@@ -1599,7 +1632,7 @@ def _slim_run(run_dir: Path) -> int:
         for name in files:
             path = here / name
             if (path == run_dir / "result.json" or path == run_dir / "run.pid"
-                    or path.suffix.lower() in _PRESERVED_SUFFIXES):
+                    or _is_preserved_artifact(path, run_dir=run_dir)):
                 continue
             # A symlink is unlinked as a link and is never followed.
             try:

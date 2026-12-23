@@ -2,6 +2,8 @@ package misterruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,8 +13,8 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// CoreOptionsRoot holds what the user chose in each MiSTer port's settings, a
-// file per core, as Main_MiSTer keeps config/<core>.CFG.
+// CoreOptionsRoot holds each port's settings in <core>.json and sparse
+// title overrides under <core>/<sha256(game ID)>.json.
 const CoreOptionsRoot = CoreDataRoot + "/options"
 
 const maxCoreOptionsFileBytes = 256 << 10
@@ -28,7 +30,7 @@ type protocol2CoreOptionsControl interface {
 // the change in req.
 func (c *Client) CoreOptions(ctx context.Context, req protocol.CoreOptionsRequest, packageID string, generation uint64) (Protocol2Response, protocol.CoreOptions, error) {
 	var options protocol.CoreOptions
-	if !req.Valid() || protocol.ValidateDigest(packageID) != nil || generation == 0 {
+	if !req.Valid() || req.GameID != "" || req.Reset || protocol.ValidateDigest(packageID) != nil || generation == 0 {
 		return Protocol2Response{}, options, errInvalidRuntimeRequest
 	}
 	type binding struct {
@@ -80,8 +82,23 @@ func coreOptionsResponseMatches(response Protocol2Response, b protocol.Developme
 	return b.MatchesCoreOptions(protocol.Status{State: protocol.StateActive, Development: true, CorePackage: corePackageStatus(activation)})
 }
 
-// CoreOptions reads or changes the running MiSTer port's settings. A change is
-// kept for the core's next session.
+// A cartridge can change without changing the generation. Only a confirmed
+// stream establishes the title. A client cannot supply an arbitrary file key.
+type coreOptionGame struct {
+	instance, packageID, gameID string
+	generation                  uint64
+}
+
+func (r *Runtime) activeOptionGame(instance string, b protocol.DevelopmentMediaBinding) string {
+	g := r.optionGame
+	if g.instance == instance && g.packageID == b.PackageID && g.generation == b.Generation {
+		return g.gameID
+	}
+	return ""
+}
+
+// CoreOptions reads or changes the running port's menu under the same lock
+// as FileIO. Only the effective choice reaches the existing daemon protocol.
 func (r *Runtime) CoreOptions(ctx context.Context, req protocol.CoreOptionsRequest, b protocol.DevelopmentMediaBinding) (protocol.CoreOptions, *protocol.APIError) {
 	var empty protocol.CoreOptions
 	if !b.Valid() || b.Stream || !req.Valid() {
@@ -96,35 +113,71 @@ func (r *Runtime) CoreOptions(ctx context.Context, req protocol.CoreOptionsReque
 	}
 	defer r.computerMu.Unlock()
 	before, err := control.Protocol2Status(ctx)
-	if err != nil {
+	if err != nil || before.RuntimeInstance == nil {
 		return empty, unavailableError()
 	}
 	if !coreOptionsResponseMatches(before, b) {
 		return empty, protocol.CoreOptionsIdentityError()
 	}
-	response, options, err := control.CoreOptions(ctx, req, b.PackageID, b.Generation)
-	if req.Set != nil {
-		r.noteDispatch("set_core_option", err == nil)
+	instance, coreID := *before.RuntimeInstance, before.ActivePackage.Descriptor.Core.ID
+	gameID := r.activeOptionGame(instance, b)
+	if req.GameID != "" && req.GameID != gameID {
+		return empty, protocol.CoreOptionsIdentityError()
 	}
-	if err != nil {
-		return empty, unavailableError()
-	}
-	if !response.OK || response.Error != nil {
-		return empty, mapProtocol2Error(response.Error)
-	}
-	if !coreOptionsResponseMatches(response, b) {
-		return empty, unavailableError()
-	}
-	if req.Set == nil {
+	query := func(set *protocol.CoreOptionChange) (protocol.CoreOptions, *protocol.APIError) {
+		response, options, err := control.CoreOptions(ctx, protocol.CoreOptionsRequest{Set: set}, b.PackageID, b.Generation)
+		if set != nil {
+			r.noteDispatch("set_core_option", err == nil)
+		}
+		if err != nil {
+			return empty, unavailableError()
+		}
+		if !response.OK || response.Error != nil {
+			return empty, mapProtocol2Error(response.Error)
+		}
+		if !coreOptionsResponseMatches(response, b) || response.RuntimeInstance == nil ||
+			*response.RuntimeInstance != instance || !options.Valid() {
+			return empty, unavailableError()
+		}
 		return options, nil
 	}
-	for _, option := range options.Options {
-		if option.ID != req.Set.ID {
-			continue
+	options, apiErr := query(nil)
+	if apiErr != nil {
+		return empty, apiErr
+	}
+	picks := r.optionPicks(coreID, gameID)
+	if req.Set != nil {
+		// Check the current menu before updating a shadowed choice, too.
+		var selected protocol.CoreOption
+		for _, option := range options.Options {
+			if option.ID == req.Set.ID {
+				selected = option
+				break
+			}
 		}
-		if err := r.saveCoreOption(before.ActivePackage.Descriptor.Core.ID, option); err != nil {
-			return empty, &protocol.APIError{Code: protocol.CodeInternal, Message: "the setting is active but could not be saved", Phase: "storage", Cause: err}
+		if selected.Disabled || req.Set.Value >= uint(len(selected.Values)) {
+			return empty, protocol.CoreOptionsRequestError()
 		}
+		layer := &picks.core
+		if req.GameID != "" {
+			layer = &picks.game
+		}
+		*layer = layer.with(selected, req.Set.Value, req.Reset)
+		if req.GameID != "" || picks.game.value(selected) == nil {
+			value, _ := picks.effective(selected)
+			options, apiErr = query(&protocol.CoreOptionChange{ID: selected.ID, Value: value})
+			if apiErr != nil {
+				return empty, apiErr
+			}
+		}
+		if err := r.saveCoreOptions(coreID, req.GameID, *layer); err != nil {
+			return empty, &protocol.APIError{Code: protocol.CodeInternal, Message: "the setting could not be saved", Phase: "storage", Cause: err}
+		}
+	}
+	options.GameID = gameID
+	for i, o := range options.Options {
+		options.Options[i].CoreValue = picks.core.value(o)
+		options.Options[i].GameValue = picks.game.value(o)
 	}
 	return options, nil
 }
@@ -155,15 +208,78 @@ func (s savedCoreOption) choice(option protocol.CoreOption) (uint, bool) {
 	return 0, false
 }
 
-func (r *Runtime) coreOptionsPath(coreID string) (string, error) {
+type savedOptions []savedCoreOption
+
+func (saved savedOptions) value(option protocol.CoreOption) *uint {
+	for _, entry := range saved {
+		if entry.names(option) {
+			if value, ok := entry.choice(option); ok {
+				return &value
+			}
+		}
+	}
+	return nil
+}
+
+func (saved savedOptions) with(option protocol.CoreOption, value uint, reset bool) savedOptions {
+	updated := make(savedOptions, 0, len(saved)+1)
+	for _, entry := range saved {
+		if !entry.names(option) {
+			updated = append(updated, entry)
+		}
+	}
+	if !reset {
+		updated = append(updated, savedCoreOption{Page: option.Page, Label: option.Label, Value: option.Values[value], Index: value})
+	}
+	return updated
+}
+
+type coreOptionPicks struct {
+	core, game savedOptions
+}
+
+func (p coreOptionPicks) effective(option protocol.CoreOption) (uint, bool) {
+	if value := p.game.value(option); value != nil {
+		return *value, true
+	}
+	if value := p.core.value(option); value != nil {
+		return *value, true
+	}
+	return 0, false
+}
+
+func (r *Runtime) optionPicks(coreID, gameID string) coreOptionPicks {
+	load := func(id string) savedOptions {
+		saved, err := r.savedCoreOptions(coreID, id)
+		if err != nil {
+			r.record("core_options.unreadable", "warn", map[string]any{"core_id": coreID, "error": err.Error()})
+		}
+		return saved
+	}
+	p := coreOptionPicks{core: load("")}
+	if gameID != "" {
+		p.game = load(gameID)
+	}
+	return p
+}
+
+func (r *Runtime) coreOptionsPath(coreID, gameID string) (string, error) {
 	if r.coreOptionsRoot == "" || !coreOptionsFileID.MatchString(coreID) {
 		return "", errors.New("no place to keep this core's settings")
 	}
-	return filepath.Join(r.coreOptionsRoot, coreID+".json"), nil
+	if gameID == "" {
+		return filepath.Join(r.coreOptionsRoot, coreID+".json"), nil
+	}
+	if !protocol.ValidMediaGameID(gameID) {
+		return "", errors.New("invalid game ID")
+	}
+	// A valid title ID can already be longer than a single path component.
+	sum := sha256.Sum256([]byte(gameID))
+	return filepath.Join(r.coreOptionsRoot, coreID, hex.EncodeToString(sum[:])+".json"), nil
 }
 
-func (r *Runtime) savedCoreOptions(coreID string) ([]savedCoreOption, error) {
-	path, err := r.coreOptionsPath(coreID)
+func (r *Runtime) savedCoreOptions(coreID, gameID string) (savedOptions, error) {
+	path, err := r.coreOptionsPath(coreID, gameID)
 	if err != nil {
 		return nil, err
 	}
@@ -188,32 +304,23 @@ func (r *Runtime) savedCoreOptions(coreID string) ([]savedCoreOption, error) {
 	return saved, nil
 }
 
-// saveCoreOption keeps option's value. The core's own default, value 0, needs
-// no record.
-func (r *Runtime) saveCoreOption(coreID string, option protocol.CoreOption) error {
-	path, err := r.coreOptionsPath(coreID)
+func (r *Runtime) saveCoreOptions(coreID, gameID string, saved savedOptions) error {
+	path, err := r.coreOptionsPath(coreID, gameID)
 	if err != nil {
 		return err
-	}
-	// An unreadable file is replaced: it holds nothing that can be applied.
-	previous, _ := r.savedCoreOptions(coreID)
-	saved := make([]savedCoreOption, 0, len(previous)+1)
-	for _, entry := range previous {
-		if !entry.names(option) {
-			saved = append(saved, entry)
-		}
-	}
-	if option.Value != 0 && option.Value < uint(len(option.Values)) {
-		saved = append(saved, savedCoreOption{Page: option.Page, Label: option.Label, Value: option.Values[option.Value], Index: option.Value})
 	}
 	data, err := json.MarshalIndent(saved, "", "\t")
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(r.coreOptionsRoot, 0o700); err != nil {
+	if len(data)+1 > maxCoreOptionsFileBytes {
+		return errors.New("core settings file is too large")
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(r.coreOptionsRoot, ".options-*")
+	file, err := os.CreateTemp(dir, ".options-*")
 	if err != nil {
 		return err
 	}
@@ -226,7 +333,7 @@ func (r *Runtime) saveCoreOption(coreID string, option protocol.CoreOption) erro
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
-	directory, err := os.Open(r.coreOptionsRoot)
+	directory, err := os.Open(dir)
 	if err != nil {
 		return err
 	}
@@ -239,36 +346,26 @@ func (r *Runtime) saveCoreOption(coreID string, option protocol.CoreOption) erro
 // again after each change, and the caller applies them again after the file.
 // The game runs without a setting that could not be applied. The caller holds
 // computerMu.
-func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID string, b protocol.DevelopmentMediaBinding) {
+func (r *Runtime) applySavedCoreOptions(ctx context.Context, coreID, instance string, b protocol.DevelopmentMediaBinding, picks coreOptionPicks, switched bool) {
 	control, ok := r.control.(protocol2CoreOptionsControl)
-	if !ok {
+	if !ok || !switched && len(picks.core) == 0 && len(picks.game) == 0 {
 		return
 	}
-	saved, err := r.savedCoreOptions(coreID)
-	if err != nil {
-		r.record("core_options.unreadable", "warn", map[string]any{"core_id": coreID, "error": err.Error()})
-		return
-	}
-	if len(saved) == 0 {
-		return
-	}
+	menu := protocol.DevelopmentMediaBinding{PackageID: b.PackageID, Generation: b.Generation}
 	tried := make(map[uint]bool)
 	refused := false
 	response, options, err := control.CoreOptions(ctx, protocol.CoreOptionsRequest{}, b.PackageID, b.Generation)
-	for err == nil && response.OK {
+	for err == nil && coreOptionsResponseMatches(response, menu) && response.RuntimeInstance != nil && *response.RuntimeInstance == instance {
 		var change *protocol.CoreOptionChange
 		for _, option := range options.Options {
 			// A greyed setting waits: another saved one may enable it.
 			if option.Disabled {
 				continue
 			}
-			for _, entry := range saved {
-				value, offered := entry.choice(option)
-				if entry.names(option) && offered && value != option.Value && !tried[option.ID] {
-					change = &protocol.CoreOptionChange{ID: option.ID, Value: value}
-				}
-			}
-			if change != nil {
+			// A second file can reuse the same status bits. Replace the
+			// previous game's pins with inherited values, including zero.
+			if value, pinned := picks.effective(option); (pinned || switched) && value != option.Value && !tried[option.ID] {
+				change = &protocol.CoreOptionChange{ID: option.ID, Value: value}
 				break
 			}
 		}

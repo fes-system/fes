@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
@@ -461,7 +462,11 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
 			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
 		}
-		media0BaseSHA = sha256HexBytes(tape)
+		cartridge, err := mistershell.ParseCartridge(tape)
+		if err != nil {
+			return nil, err
+		}
+		media0BaseSHA = sha256HexBytes(cartridge.Game())
 	}
 
 	id := fabricmodel.PackageIdentity{

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.7 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.9 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -21,7 +21,8 @@
 // 0x30000000 (1.4, fes_mister_ddram and fes_mister_window), and file data
 // bursts the shell strobes into hps_io itself (1.6, fes_mister_file_burst),
 // and the board's second SDRAM chip for a port whose SDRAM table asks for it
-// (1.7, SDRAM_CHIPS = 2).
+// (1.7, SDRAM_CHIPS = 2), and VIDEO_ARX/ARY (1.8) and the rotation upstream's
+// screen_rotate asks for (1.9) for the host to read (fes_mister_aspect).
 // Not offered yet,
 // and held idle: CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
 // framebuffer ports. A core that needs one of these waits for the minor that
@@ -107,6 +108,8 @@ module fes_de25_mister_shell #(
     wire [15:0] display_argument, display_response_data;
     wire picture_valid;
     wire [11:0] picture_width, picture_height;
+    wire [12:0] aspect_x, aspect_y;
+    wire [1:0] aspect_rotation;
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
     wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
@@ -128,6 +131,7 @@ module fes_de25_mister_shell #(
         .display_response_data(display_response_data),
         .video_ready(video_ready_source), .picture_valid(picture_valid),
         .picture_width(picture_width), .picture_height(picture_height),
+        .aspect_x(aspect_x), .aspect_y(aspect_y), .aspect_rotation(aspect_rotation),
         .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
@@ -220,8 +224,22 @@ module fes_de25_mister_shell #(
     wire [7:0] ddram_burstcnt, ddram_be;
     wire [28:0] ddram_addr;
     wire [63:0] ddram_din, ddram_dout;
+    // The framebuffer ports a core has when it uses upstream's screen_rotate,
+    // whose stand-in (sys/arcade_video.v) puts the rotation in FB_BASE. The
+    // build defines MISTER_FB for such a port.
+    wire [1:0] video_rotation;
+`ifdef MISTER_FB
+    wire [31:0] fb_base;
+    assign video_rotation = fb_base[1:0];
+`else
+    assign video_rotation = 2'd0;
+`endif
     /* verilator lint_off PINCONNECTEMPTY */
     emu emu (
+`ifdef MISTER_FB
+        .FB_EN(), .FB_FORMAT(), .FB_WIDTH(), .FB_HEIGHT(), .FB_BASE(fb_base), .FB_STRIDE(),
+        .FB_VBL(1'b0), .FB_LL(1'b0), .FB_FORCE_BLANK(),
+`endif
         .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
         .CLK_VIDEO(clk_video), .CE_PIXEL(ce_pixel), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
         .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
@@ -293,8 +311,11 @@ module fes_de25_mister_shell #(
         left_blend <= left_mixed[15:0];
         right_blend <= right_mixed[15:0];
     end
-    fes_mister_dc_blocker left_dc (.clk(machine_clk), .hold(exec_reset_source), .din(left_blend), .dout(audio_left));
-    fes_mister_dc_blocker right_dc (.clk(machine_clk), .hold(exec_reset_source), .din(right_blend), .dout(audio_right));
+    wire signed [15:0] left_low, right_low;
+    fes_mister_audio_lowpass left_lp (.clk(machine_clk), .din(left_blend), .dout(left_low));
+    fes_mister_audio_lowpass right_lp (.clk(machine_clk), .din(right_blend), .dout(right_low));
+    fes_mister_dc_blocker left_dc (.clk(machine_clk), .hold(exec_reset_source), .din(left_low), .dout(audio_left));
+    fes_mister_dc_blocker right_dc (.clk(machine_clk), .hold(exec_reset_source), .din(right_low), .dout(audio_right));
 
     // ---------------------------------------------------------------- video / capture
     (* preserve, dont_merge *) reg display_clock_fault = 1'b0;
@@ -395,6 +416,11 @@ module fes_de25_mister_shell #(
         else crop_960_sys <= cpu_hdmi_crop_960 && cpu_hdmi_owns_scanout;
     end
 
+    fes_mister_aspect aspect (
+        .core_clk(clk_video), .arx(video_arx), .ary(video_ary), .rotation(video_rotation),
+        .clk(clk_sys), .shape_x(aspect_x), .shape_y(aspect_y), .shape_rotation(aspect_rotation)
+    );
+
     wire cap_line_we, cap_frame_done;
     wire [9:0] cap_line_y, cap_frame_width, cap_frame_height;
     wire [6:0] cap_line_beat, cap_frame_beats;
@@ -482,7 +508,7 @@ module fes_de25_mister_shell #(
         .idle(window_idle)
     );
 
-    wire unused_shell = ^{video_arx, video_ary, win_response};
+    wire unused_shell = ^win_response;
     fes_de25_hps_window_control window_control (
         .clk_sys(clk_sys), .reset_n(reset_n), .address(window_address), .read(window_read),
         .write(window_write), .byteenable(window_byteenable), .writedata(window_writedata),

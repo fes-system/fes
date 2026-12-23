@@ -456,16 +456,6 @@ floppy_parameters:
 .ifdef PC286_AT_SYSTEM
     .byte 0xdf, 0x02, 0x25, 0x02, 18, 0x2a, 0xff, 0x50, 0xf6, 0x0f, 0x02
 
-/* Diagnostic system fixture only. Match the fixed 260/16/63 geometry
- * committed by pc286_system_tb through the storage mailbox. */
-fixed_parameters:
-    .word 260
-    .byte 16
-    .word 0, 0xffff
-    .byte 0, 8, 0, 0, 0
-    .word 260
-    .byte 63, 0
-
 floppy_irq:
     pushw %ax
     pushw %ds
@@ -742,7 +732,6 @@ ata_bios_init:
     ata_vector 0x1e, floppy_parameters
 .ifdef PC286_ATA_FIXED
 .ifdef PC286_AT_SYSTEM
-    ata_vector 0x41, fixed_parameters
     ata_vector 0x0e, floppy_irq
     movw $0x21, 0x410
 .else
@@ -758,6 +747,28 @@ ata_bios_init:
     movw $0x9fc0, %ax
     movw %ax, %es
     movb $1, %es:0
+.ifdef PC286_AT_SYSTEM
+    /* INT 41h points to the fixed disk table in the reserved EBDA.
+     * Use the same CMOS type 47 geometry as INT 13h, including for
+     * disks smaller than the full-system test image. */
+    movw $0x3d, %di
+    movw %di, 0x104
+    movw %es, 0x106
+    xorw %ax, %ax
+    movw $8, %cx
+    rep stosw
+    call ata_geometry
+    jc .Lno_fixed_table
+    movw %ax, %es:0x3d
+    movb %cl, %es:0x3f
+    movw $0xffff, %es:0x42
+    movw %ax, %es:0x49
+    movb %dl, %es:0x4b
+    cmpb $8, %cl
+    jbe .Lno_fixed_table
+    movb $8, %es:0x45
+.Lno_fixed_table:
+.endif
     pushw %ds
     popw %es
 .else

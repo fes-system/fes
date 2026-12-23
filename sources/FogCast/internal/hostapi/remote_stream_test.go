@@ -406,6 +406,46 @@ func TestSessionInputEventReportsUnconfirmed(t *testing.T) {
 	}
 }
 
+type refusingTapInput struct {
+	fakeRemoteInput
+	tapErr error
+}
+
+func (r *refusingTapInput) Attach(ctx context.Context, core string) error {
+	id := r.status.SessionID
+	err := r.fakeRemoteInput.Attach(ctx, core)
+	r.status.SessionID = id
+	return err
+}
+
+func (r *refusingTapInput) TapKey(_ context.Context, _ string, _ uint64, _ remoteinput.Event, check func() error) (time.Duration, error) {
+	if err := check(); err != nil {
+		return 0, err
+	}
+	return time.Millisecond, r.tapErr
+}
+
+func TestSessionInputTapReportsRefusedWithoutClosing(t *testing.T) {
+	status := tapHIDStatus()
+	service := &fakeService{status: status, connection: fogcast.TargetConnection{State: "active"}}
+	input := &refusingTapInput{
+		fakeRemoteInput: fakeRemoteInput{status: host.RemoteInputStatus{State: host.RemoteInputAttached, Ready: true, SessionID: "abc"}},
+		tapErr:          host.ErrRemoteInputRefused,
+	}
+	handler := hostapi.New(service, hostapi.WithRemoteInput(input))
+	if rec := serve(t, handler, http.MethodGet, "/api/v1/session"); rec.Code != http.StatusOK {
+		t.Fatalf("initial attach failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec := postTap(handler, "abc", 0x1014)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "INPUT_REFUSED") || !strings.Contains(rec.Body.String(), "refused before delivery") || strings.Contains(rec.Body.String(), "may have applied") {
+		t.Fatalf("refused tap: %d %s", rec.Code, rec.Body.String())
+	}
+	input.tapErr = nil
+	if rec := postTap(handler, "abc", 0x1014); rec.Code != http.StatusOK {
+		t.Fatalf("subsequent tap on same session: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func postSessionInput(handler http.Handler, event string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/session/input/event", strings.NewReader(`{"event":`+eventJSON(event)+`}`))
 	req.Host = "127.0.0.1"

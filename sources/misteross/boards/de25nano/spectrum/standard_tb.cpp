@@ -37,6 +37,12 @@ constexpr uint32_t kCaptureOffset = 0x00A00000;
 constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
 constexpr uint32_t kCaptureTotalBytes = 3u * kCaptureSlotBytes;
 constexpr uint32_t kFvi1Magic = 0x31495646u;
+constexpr uint32_t kPcm2Offset = 0x01005000u;
+constexpr uint32_t kPcm2SlotBytes = 1024u;
+constexpr uint32_t kPcm2Slots = 64u;
+constexpr uint32_t kPcm2HeadOffset = kPcm2Slots * kPcm2SlotBytes;
+constexpr uint32_t kPcm2TotalBytes = kPcm2HeadOffset + 4096u;
+constexpr uint32_t kPcm2Magic = 0x324d4350u;
 constexpr uint32_t kErrorIndex = 2, kErrorArgument = 3, kErrorState = 4;
 #ifndef SPECTRUM_BUILD_0
 #define SPECTRUM_BUILD_0 0xccddeeffu
@@ -76,6 +82,7 @@ struct Board {
     SdramModel sdram;
     bool machine_clock_stopped = false;
     std::vector<uint32_t> capture_ddr = std::vector<uint32_t>(kCaptureTotalBytes / 4u, 0);
+    std::vector<uint32_t> pcm2_ddr = std::vector<uint32_t>(kPcm2TotalBytes / 4u, 0);
     uint32_t win_cur_addr = 0;
     uint8_t win_rem = 0;
     bool win_resp_next = false;
@@ -158,6 +165,20 @@ struct Board {
                             }
                         }
                         capture_ddr[word_base + lane] = next;
+                    }
+                } else if (offset >= kPcm2Offset && offset + 16u <= kPcm2Offset + kPcm2TotalBytes) {
+                    const uint32_t word_base = (offset - kPcm2Offset) / 4u;
+                    const uint32_t mask = dut.win_byteenable;
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        uint32_t next = pcm2_ddr[word_base + lane];
+                        const uint32_t val = dut.win_writedata[lane];
+                        for (unsigned b = 0; b < 4; ++b) {
+                            if ((mask >> (lane * 4 + b)) & 1u) {
+                                const uint32_t bmask = 0xFFu << (b * 8);
+                                next = (next & ~bmask) | (val & bmask);
+                            }
+                        }
+                        pcm2_ddr[word_base + lane] = next;
                     }
                 }
                 win_cur_addr += 16u;
@@ -504,6 +525,31 @@ int main(int argc, char** argv) {
         }
     }
     require(captured_fvi1, "raw capture did not commit a valid 320x240 FVI1 frame to HPS DDR");
+    // Verify at least 1 committed PCM2 stereo audio block with valid IEEE CRC-32.
+    const auto crc32_words = [](const uint32_t* words, size_t count) -> uint32_t {
+        uint32_t c = 0xffffffffu;
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t w = words[i];
+            for (int b = 0; b < 4; ++b) {
+                c ^= w & 0xffu;
+                for (int bit = 0; bit < 8; ++bit) c = (c & 1u) ? (c >> 1) ^ 0xedb88320u : c >> 1;
+                w >>= 8;
+            }
+        }
+        return c ^ 0xffffffffu;
+    };
+    const uint32_t pcm_head_seq = board.pcm2_ddr[kPcm2HeadOffset / 4u];
+    const uint32_t pcm_head_magic = board.pcm2_ddr[kPcm2HeadOffset / 4u + 1u];
+    require(pcm_head_seq >= 1u && pcm_head_magic == kPcm2Magic,
+            "PCM2 audio capture did not commit a block to HPS DDR");
+    const uint32_t pcm_slot = ((pcm_head_seq - 1u) % kPcm2Slots) * (kPcm2SlotBytes / 4u);
+    require(board.pcm2_ddr[pcm_slot] == pcm_head_seq &&
+            board.pcm2_ddr[pcm_slot + 1u] == kPcm2Magic &&
+            board.pcm2_ddr[pcm_slot + 5u] == 48000u &&
+            board.pcm2_ddr[pcm_slot + 7u] == 2u,
+            "PCM2 slot header mismatch");
+    require(board.pcm2_ddr[pcm_slot + 6u] == crc32_words(&board.pcm2_ddr[pcm_slot + 16u], 128u),
+            "PCM2 slot IEEE CRC-32 mismatch");
     require(board.window_read(0x24) == 0, "window reported fault during capture");
     require(board.read(kFault) == 0, "transport fault");
     std::cout << "de25 spectrum standard: ok\n";
