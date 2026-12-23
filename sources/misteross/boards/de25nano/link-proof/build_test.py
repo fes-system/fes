@@ -1,7 +1,6 @@
 """Focused fail-closed controls for the real Quartus proof recipe."""
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +12,10 @@ from unittest import mock
 SPEC = importlib.util.spec_from_file_location("de25_link_build", Path(__file__).with_name("build.py"))
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
+_RECEIPT_SPEC = importlib.util.spec_from_file_location(
+    "fes_combined_receipt", Path(__file__).resolve().parents[3] / "scripts/check_de25_combined_receipt.py")
+combined_receipt = importlib.util.module_from_spec(_RECEIPT_SPEC)
+_RECEIPT_SPEC.loader.exec_module(combined_receipt)
 
 
 def _test_policy(root):
@@ -127,20 +130,14 @@ class RecipeTests(unittest.TestCase):
                          {name: build.sha(data) for name, data in frozen["files"].items()})
 
         self.assertTrue(receipt["test_source_committed"])
-        # The capture set is declared once, in scripts/test_policy.py, so this
-        # assertion and the proof that produces the receipt cannot disagree.
-        paths = _test_policy(root).de25_combined_proof_paths(root)
-        runtime_hashes = {path.relative_to(root).as_posix(): build.sha(path.read_bytes()) for path in paths}
+        runtime_hashes = combined_receipt.current(root)
         recorded = receipt["test_runtime_source_sha256"]
         self.assertEqual(set(recorded), set(runtime_hashes))
-        if os.environ.get("FES_DE25_COMBINED_RECEIPT", "strict") != "strict":
-            # Pull requests: a runtime change runs the proof itself (make
-            # sim-fes-de25-combined), so only the ZX81 bench's own inputs
-            # must match here. The nightly sets strict and checks every file.
-            runtime = "sources/libmister-runtime/"
-            recorded = {k: v for k, v in recorded.items() if not k.startswith(runtime)}
-            runtime_hashes = {k: v for k, v in runtime_hashes.items() if not k.startswith(runtime)}
-        self.assertEqual(recorded, runtime_hashes)
+        # Only the ZX81 bench's own inputs must match here. A runtime change
+        # runs the proof itself (make sim-fes-de25-combined), and the nightly
+        # compares the runtime files too (make check-fes-de25-combined-receipt).
+        self.assertEqual([name for name in combined_receipt.stale(recorded, runtime_hashes)
+                          if not name.startswith("sources/libmister-runtime/")], [])
         self.assertEqual(len(receipt["results"]), 14)
         self.assertTrue(all(result["result"] == "passed" for result in receipt["results"]))
         self.assertEqual({result["architecture"] for result in receipt["results"]},
