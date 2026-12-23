@@ -2,10 +2,15 @@
 // Host-side test of the native DE10 system with the FES DDR port models.
 #include "Vpc286_system_tb.h"
 #include "at_keys.h"
+#include "private_run.h"
 #include "pc386_ddr_model.h"
 
 #include <algorithm>
+#include <charconv>
+#include <cinttypes>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -66,7 +71,11 @@ class System {
     pc386::Port ddr1{window, 0x28600001, "VGA"};
     pc386::Port ddr2{window, 0x28600002, "display and disk"};
     bool held = true, hold_next = true, toggle = false, audio = false;
-    unsigned pixel = 0, cycles = 0, stage = 0, next_key = 0;
+    uint64_t cycles = 0, next_key = 0, ticks = 0;
+    unsigned pixel = 0, stage = 0;
+    bool guest = false;
+    unsigned resets = 0, fdc_bytes = 0, ata_commands = 0, key_bytes = 0;
+    uint64_t protected_ticks = 0;
     unsigned bright_pixels = 0;
     AtKeys keys;
     bool prompt() {
@@ -105,13 +114,32 @@ class System {
                 (top.video & 0x00f0f0f0) == 0x00f0f0f0) ++bright_pixels;
             pixel -= 200;
         }
-        require(!top.unsupported, "unsupported opcode");
+        if (guest && top.cpu_tick) {
+            ++ticks;
+            protected_ticks += top.pm;
+            if (top.shutting_down) ++resets;
+        }
+        if (guest && top.isa_access) {
+            if (top.isa_port == 0x60 && !top.isa_write) ++key_bytes;
+            if (top.isa_port == 0x3f5) ++fdc_bytes;
+            if (top.isa_port == 0x1f7 && top.isa_write && top.pm) ++ata_commands;
+        }
+        if (top.unsupported) {
+            std::fprintf(stderr, "Stopped %04x:%04x PE=%u at %" PRIu64 "\n", top.cs, top.ip, top.pm, ticks);
+            throw std::runtime_error("unsupported opcode");
+        }
         if (++cycles % 25000000 == 0) {
-            std::printf("PC286 system clock=%u stage=%u CS:IP=%04x:%04x frames=%u\n",
+            std::printf("PC286 system clock=%" PRIu64 " stage=%u CS:IP=%04x:%04x frames=%u\n",
                         cycles, stage, top.cs, top.ip, top.frames);
+            if (guest)
+                std::printf("ticks=%" PRIu64 " protected=%" PRIu64 " resets=%u mode=%ux%u "
+                            "keyboard_reads=%u floppy_bytes=%u protected_ata_commands=%u\n",
+                            ticks, protected_ticks, resets, top.width, top.height,
+                            key_bytes, fdc_bytes, ata_commands);
             std::fflush(stdout);
         }
-        require(cycles < 800000000, "system timeout");
+        if (!guest || !ticks) require(cycles < 800000000, "system timeout");
+        if (guest) return;
         if (!top.exec_reset && top.sample) audio = true;
         if (!stage && (cycles & 65535) == 0 && prompt()) {
             std::puts("PC286 FreeDOS prompt visible in VGA text memory");
@@ -154,7 +182,7 @@ class System {
         std::vector<uint8_t> bytes(sectors * 512);
         std::ifstream image(file, std::ios::binary);
         image.read(reinterpret_cast<char *>(bytes.data()), bytes.size());
-        require(image && image.peek() == EOF, "expected the ATVGA FAT16 fixture");
+        require(image && image.peek() == EOF, "expected a 260/16/63 disk image");
         exchange(DISK_CONTROL, 0, PREPARE);
         constexpr size_t chunk = 1 << 20;
         for (size_t i = 0; i < bytes.size(); i += chunk)
@@ -170,12 +198,73 @@ class System {
             state = exchange(DISK_INFO, 5, 0);
         } while (state == VERIFYING);
         require(state == READY && top.exec_reset, "ATA verification");
-        std::printf("PC286 system CRC verified at clock %u\n", cycles);
+        std::printf("PC286 system CRC verified at clock %" PRIu64 "\n", cycles);
         std::fflush(stdout);
     }
 
+    void capture(const std::string &name) {
+        require(top.buffer_index < 3 && top.width && top.width <= 800 &&
+                top.height && top.height <= 640, "invalid VGA dimensions");
+        std::ofstream out(name, std::ios::binary);
+        out << "P6\n" << top.width << " " << top.height << "\n255\n";
+        const auto base = pc386::CAPTURE_OFFSET + top.buffer_index * pc386::CAPTURE_BYTES;
+        for (unsigned y = 0; y < top.height; ++y)
+            for (unsigned x = 0; x < top.width; ++x) {
+                uint32_t rgb;
+                std::memcpy(&rgb, window.at(base + y * pc386::CAPTURE_STRIDE + 4 * x), 4);
+                const char pixels[] = {char(rgb >> 16), char(rgb >> 8), char(rgb)};
+                out.write(pixels, 3);
+            }
+        out.close();
+        require(bool(out), "capture failed");
+    }
+
+    void send_key() {
+        if (keys.Valid() && cycles >= next_key) {
+            if (exchange(KEY_EVENT, keys.Code(), keys.Press()) & 0x8000) keys.Accepted();
+            // OS/2 disables the keyboard while handling a scan code. Space
+            // private guest events by 18 ms at 100 MHz to allow re-enable.
+            next_key = cycles + (guest ? 1'800'000 : 200'000);
+        }
+    }
+
+    // Private runs use the same mailbox and DDR model as the assertion-based
+    // test. No host disk writes. Keep captures separate from the input image.
+    void observe(const std::string &dir, uint64_t budget) {
+        PrivateRun input;
+        input.Open("PC286_AT_INBOX", "PC286_AT_SAVE");
+        require(!input.Saving(), "system captures do not export disks");
+        require(std::filesystem::create_directory(dir), "capture directory already exists");
+        std::ofstream owner(dir + "/OWNER");
+        owner << "owner: pc286_system_tb / FES PC286\n"
+              << "purpose: private VGA frame captures\n"
+              << "when: guest inspection complete\n";
+        owner.close();
+        require(bool(owner), "cannot mark capture directory");
+        uint64_t next = 10000000;
+        const uint64_t start = cycles;
+        while (ticks < budget && !input.Stopping()) {
+            require((cycles - start) / 10 <= budget, "guest clock stopped");
+            clock();
+            if ((cycles & 65535) == 0 && !keys.Valid())
+                input.Poll([&](uint16_t usage) {
+                    keys.QueueUsage(usage);
+                    return true;
+                });
+            send_key();
+            if (ticks >= next) {
+                if (top.frames) capture(dir + "/" + std::to_string(next) + ".ppm");
+                next += 10000000;
+            }
+        }
+        require(keys.Finished() && protected_ticks && top.frames, "incomplete guest run");
+        capture(dir + "/final.ppm");
+        std::puts("PC286 diagnostic ended. Inspect captured frames for guest progress.");
+    }
+
 public:
-    void run(const char *file) {
+    void run(const char *file, const char *dir, uint64_t budget) {
+        guest = dir != nullptr;
         top.gpo = top.clk = top.pixel_clk = top.pixel_locked = 0;
         for (unsigned i = 0; i < 4; ++i) top.build_id[i] = 0x12345670 + i;
         for (int i = 0; i < 32; ++i) clock();
@@ -191,12 +280,13 @@ public:
         for (int i = 0; i < 1000000; ++i) clock();
         for (unsigned off : {0x43fffff, 0x9fffff})
             require(window.byte(off) == 0, "guest memory retained across launch");
+        if (guest) {
+            observe(dir, budget);
+            return;
+        }
         while (stage != 4 || !keys.Finished()) {
             clock();
-            if (keys.Valid() && cycles >= next_key) {
-                if (exchange(KEY_EVENT, keys.Code(), keys.Press()) & 0x8000) keys.Accepted();
-                next_key = cycles + 200000;
-            }
+            send_key();
         }
         // ATVGA leaves a white mode 13h field with five coloured pixels.
         // Allow capture and presentation to publish it, then require a
@@ -227,9 +317,15 @@ public:
 
 int main(int argc, char **argv) {
     try {
-        require(argc == 2, "expected one disk image");
+        require(argc == 2 || argc == 4, "expected disk [capture-directory ticks]");
+        uint64_t budget = 0;
+        if (argc == 4) {
+            const char *end = argv[3] + std::strlen(argv[3]);
+            auto parsed = std::from_chars(argv[3], end, budget);
+            require(parsed.ec == std::errc{} && parsed.ptr == end && budget, "invalid CPU tick budget");
+        }
         System system;
-        system.run(argv[1]);
+        system.run(argv[1], argc == 4 ? argv[2] : nullptr, budget);
         return 0;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "PC286 system FAIL: %s\n", error.what());

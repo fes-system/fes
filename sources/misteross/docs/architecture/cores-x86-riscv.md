@@ -690,6 +690,92 @@ The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
 PUSHA, POPA, SGDT and SIDT can chain words on the last Tc. HOLD may
 separate words and the sequencer retains the next address until admission.
+The [experimental protected entry](../../cores/fes-pc286/README.md#experimental-protected-mode-entry)
+uses the same three-word bus sequence for LGDT, GDT and LDT descriptor reads.
+It validates the selector against the full eight-byte slot before any read.
+The execution unit checks the descriptor and waits for any accessed-bit
+store before installing the cache. A far jump uses the normal redirect to
+flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
+Protected dispatch checks data and stack limits before the operand sequencer
+can start. The DE10 producer enables this path in both the scheduled CPU
+and the AT devices. DE25 leaves it disabled.
+
+Setting PE preserves the real-mode segment caches. Protected port I/O
+uses the same CPL and IOPL comparison as CLI and STI. INS and OUTS
+use the protected string checks before starting each transfer through
+the operand sequencer. Only real mode chains consecutive iterations
+directly on the bus.
+
+The protected dispatch checks the complete operand width against the
+cached bounds and write permission. For expand-down data the lower bound
+is one byte past the descriptor limit and the upper bound is FFFFh. The
+17-bit lower bound preserves the empty segment when the limit is FFFFh.
+Stack checks use the same bounds for complete frames and individual words.
+The same type bit on code denotes a conforming segment. Calling it
+keeps the caller's CPL and stack. A return uses the saved selector's RPL.
+Segment loads defer POP's SP update and LDS/LES's register update until
+the selector validates. String
+instructions retain the source override and check each element before
+issuing either operand. A fault preserves the prefix IP and the indices
+and count of the next element. Taken near branches check CS.limit before
+changing CX or SP. LAR, LSL, VERR and VERW use a separate read-only
+descriptor lookup that reports visibility in ZF without filling caches.
+The [FreeDOS protected guest](../../cores/fes-pc286/sim/pm286.S) exercises
+the transition through normal DOS program loading in the native bench.
+
+For event delivery the execution unit reuses the table sequencer
+to read the IDT gate and its target code descriptor. The limit check covers
+the full eight-byte slot. Gate type, presence, target offset and space
+for the entire stack frame are checked before the first push. The handler
+receives FLAGS, CS, IP and, for faults that supply one, a final error word.
+The interrupted IP is kept separately from instruction retirement state
+so a fault can restart an instruction while a software interrupt resumes
+after it. Interrupt gates clear IF and trap gates preserve it. Both clear
+TF and NT. Same-level IRET reads all three words without advancing SP,
+validates the target descriptor and commits the return through the normal
+redirect path. An invalid return can therefore fault on the original stack.
+
+Failed double-fault delivery issues one shutdown status cycle with A1
+low. HLT drives A1 high. Neither cycle needs READY. The standalone
+processor waits for reset after shutdown. With protected mode enabled,
+the native AT wrapper resets the processor at the end of that cycle,
+leaving the clock divider, RAM and devices running. The experimental
+[BIOS return path](../../cores/fes-pc286/sim/bootstrap.S) checks CMOS
+register 0Fh before using the stack. For 09h it clears the byte, loads
+SP and SS from the pointer at 0040:0067, restores DS, ES and the PUSHA
+frame, then executes IRET. The [reset test](../../cores/fes-pc286/sim/native_shutdown_tb.sv)
+uses the AT bus and the assembled ROM.
+
+LLDT and LTR cache GDT system descriptors. LTR waits for its busy-bit
+store before exposing the new TR. A selector with TI set uses the cached
+LDT and preserves TI in selector errors. The execution unit checks CPL,
+RPL and descriptor privilege separately. Software interrupts also check
+the gate DPL. An inward gate reads SP and SS at offsets 2 + 4 × DPL and
+4 + 4 × DPL in the current TSS. An outward IRET obtains them from the
+last two words of the five-word frame. Both paths stage the code cache
+while validating the new stack. The original CPL determines which FLAGS
+bits IRET may change. Cached DS and ES privileges determine which data
+selectors must be cleared on return.
+
+A protected far transfer first resolves the operand selector. Code
+descriptors, call gates, task gates and TSS descriptors have separate
+privilege checks. Inward call gates use the current task’s privilege
+stack. The CPU checks both stack ranges and copies up to 31 parameter
+words in descending address order before saving CS and IP. Outer RETF
+skips the inner arguments to find SP and SS and applies the same byte
+adjustment to the restored SP. CALL and RETF leave FLAGS alone.
+
+Task switches use ordinary operand bus transfers. After checking the
+target TSS descriptor the CPU saves IP through DS at offsets 0Eh through
+28h of the old TSS. The static LDT selector at 2Ah stays in memory.
+CALL and IDT task gates retain the old busy bit and write a backlink.
+JMP releases the outgoing task. IRET with NT set follows a busy backlink
+and saves the outgoing flags with NT cleared. Each switch sets MSW.TS.
+The CPU suspends sequential fetch while loading the incoming registers,
+LDT and segment caches. A bad incoming selector faults in the new task.
+A task gate can handle that fault even before SS is usable. A fault with
+an error code pushes it on the incoming task’s stack before redirect.
+
 The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O
 sequence emitted by ESC with an empty 287 socket.
@@ -765,6 +851,15 @@ translates the pinned floppy image's CHS calls into ATA LBA reads on the
 same board. The drive 80h variant reads CMOS type 47 geometry, executes
 the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
 the guest BIOS keyboard ring.
+
+In the [protected AT simulation](../../cores/fes-pc286/README.md#protected-at-system-simulation),
+`pc286_system` passes `PROTECTED_ENTRY` through the machine to the bus and
+motherboard. The bus enables CPU-only reset on shutdown. The motherboard
+decodes the shared floppy controller at 3F2h, 3F4h, 3F5h and 3F7h and routes
+IRQ6 to the master PIC. ATA retains 3F6h. Both the RTC and controller report
+one empty 1.44 MB drive. The controller has no DMA or media connection.
+The simulator uses the existing cascaded PIC, RTC IRQ8, 8042 and ATA IRQ14
+without host I/O emulation. The board and scheduled CPU keep this option off.
 
 The native VGA bench has 4 MiB of memory with CMOS size reporting and
 8042 A20 control. Its BIOS reserves the last KiB of conventional memory

@@ -77,6 +77,7 @@ def run(core, bench="shell_tb.cpp", sdram_chips=1):
                SHARED / "fes_de25_raw_capture_dyn.v",
                BOARD / "shared-rtl/fes_de25_hps_window_control.v",
                COMMON / "rtl/fes_hps_ddr_guard.v",
+               COMMON / "rtl/fes_audio_capture_fifo.v",
                BOARD / "scanout/fes_de25_min_session_display.v",
                BOARD / "scanout/fes_de25_min_scanout.v",
                COMMON / "rtl/fes_display_cdc.v", *core_sources(core)]

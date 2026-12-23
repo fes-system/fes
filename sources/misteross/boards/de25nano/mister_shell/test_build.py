@@ -171,6 +171,42 @@ def nes_profiles(root):
     ]))
 
 
+def late_nets(text):
+    """Names a port connection uses above their declaration in the same module.
+
+    Quartus Pro keeps the implicit net of the first use and drops the later
+    declaration with any value it assigns (Warning 16746), which can leave the
+    net undriven. Verilator accepts the order, so the sims pass.
+    """
+    text = re.sub(r"/\*.*?\*/", lambda c: "\n" * c[0].count("\n"), text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    late = set()
+    for module in re.findall(r"^module\b.*?^endmodule\b", text, re.S | re.M):
+        declared = {}
+        for net in re.finditer(r"^\s*(?:\(\*.*?\*\)\s*)*(?:wire|reg)\b(?:\s+signed)?\s*(?:\[[^\]]*\])?([^;]*);",
+                               module, re.M):
+            names = re.sub(r"\{[^}]*\}|\[[^\]]*\]", "", net[1])
+            for name in re.findall(r"(?:^|,)\s*(\w+)", names):
+                declared.setdefault(name, net.start())
+        for port in re.finditer(r"\.\w+\s*\(([^()]*)\)", module):
+            late |= {name for name in re.findall(r"\b[A-Za-z_]\w*", port[1])
+                     if declared.get(name, -1) > port.start()}
+    return sorted(late)
+
+
+class ShellNetsTest(unittest.TestCase):
+    def test_nets_are_declared_before_a_port_connection_uses_them(self):
+        for path in sorted(HERE.glob("*.v")):
+            with self.subTest(path.name):
+                self.assertEqual(late_nets(path.read_text()), [])
+
+    def test_a_late_declaration_is_found(self):
+        used = "    sub sub (.a(level), .b(~ready));\n"
+        nets = "    wire [3:0] level = 4'd0;\n    wire spare, ready;\n"
+        self.assertEqual(late_nets("module top;\n" + used + nets + "endmodule\n"), ["level", "ready"])
+        self.assertEqual(late_nets("module top;\n" + nets + used + "endmodule\n"), [])
+
+
 class PortSpecTest(unittest.TestCase):
     def test_stages_listed_hdl_includes_and_data_without_sys_or_pll(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -519,7 +555,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.9 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.10 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -1318,6 +1354,8 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|aspect|seen": ["ass"],
                 f"{base}|aspect|core_shape[*]": ["asc" + str(i) for i in range(28)],
                 f"{base}|aspect|shape_q[*]": ["asq" + str(i) for i in range(28)],
+                f"{base}|audio_cap_toggle": ["audio_cap_toggle"],
+                f"{base}|audio_cap_seen": ["audio_cap_seen"],
                 f"{base}|file_burst|commit_a": ["fca"],
                 f"{base}|file_burst|commit_b": ["fcb"],
                 f"{base}|file_burst|done_a": ["fda"],
@@ -1346,6 +1384,10 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|left_q[*]": [f"{base}|left_q[{i}]" for i in range(16)],
                 f"{base}|right_q[*]": [f"{base}|right_q[{i}]" for i in range(16)],
                 f"{base}|mix_q[*]": [f"{base}|mix_q[{i}]" for i in range(2)],
+                f"{base}|audio_cap_hold_l[*]": [f"{base}|audio_cap_hold_l[{i}]" for i in range(16)],
+                f"{base}|audio_cap_hold_r[*]": [f"{base}|audio_cap_hold_r[{i}]" for i in range(16)],
+                f"{base}|audio_cap_sys_l[*]": [f"{base}|audio_cap_sys_l[{i}]" for i in range(16)],
+                f"{base}|audio_cap_sys_r[*]": [f"{base}|audio_cap_sys_r[{i}]" for i in range(16)],
                 f"{base}|window_control|base_lo[*]": ["wb" + str(i) for i in range(20)],
                 f"{base}|window_control|base_machine[*]": ["wm" + str(i) for i in range(20)],
                 f"{base}|window_control|fault_launch[*]": ["wf" + str(i) for i in range(5)],
@@ -1385,6 +1427,8 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|window_control|granted_sync[0]|d": ["wg0d"],
                 f"{base}|window_control|clear_sync[0]|d": ["wc0d"],
                 f"{base}|audio_toggle_sync[0]|d": ["at0d"],
+                f"{base}|audio_cap_toggle_sync[0]|d": ["act0d"],
+                f"{base}|audio_cap_ack_sync[0]|d": ["aca0d"],
                 f"{base}|file_burst|commit_a_sync[0]|d": ["fca0d"],
                 f"{base}|file_burst|commit_b_sync[0]|d": ["fcb0d"],
                 f"{base}|file_burst|done_a_sync[0]|d": ["fda0d"],
@@ -1577,6 +1621,34 @@ foreach c $::CALLS {puts $c}
             "TMC-20019": {"audio-sample-hold-multicycle": 1},
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
+
+    def test_an_audio_cap_finding_is_refused(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        machine_clk = "fes_machine_pll|machine_pll_refclk"
+        sys_clk = "pll_inst|iopll_0_outclk0"
+        rows = "".join(
+            f"; {prefix}audio_cap_hold_l[{i}] ; {prefix}audio_cap_sys_l[{i}] ; {machine_clk} ; {sys_clk} ; 1 ; ;\n"
+            f"; {prefix}audio_cap_hold_r[{i}] ; {prefix}audio_cap_sys_r[{i}] ; {machine_clk} ; {sys_clk} ; 1 ; ;\n"
+            for i in range(16)
+        )
+        cdc = (
+            "Status: Failed\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; 32 ; 0 ; synchronizer ;\n"
+            "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+            "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n"
+            + rows
+        )
+        # Quartus reports no finding on this crossing, so none is reviewed: a
+        # fit that does report one is refused.
+        with self.assertRaises(mf.BuildError):
+            mf.review(cdc, sdc_text, signoff_bases.BASES, mf.PORT_POLICY)
+        self.assertFalse([b for b in signoff_bases.BASES if "audio_cap" in str(b["match"])])
+        self.assertIn("audio_cap_toggle {audio_cap_toggle} {audio_cap_toggle_sync[0]}", sdc_text)
+        self.assertIn("audio_cap_ack {audio_cap_seen} {audio_cap_ack_sync[0]}", sdc_text)
+        self.assertIn("audio_cap_sample {audio_cap_hold_l[*] audio_cap_hold_r[*]} {audio_cap_sys_l[*] audio_cap_sys_r[*]} 32 32", sdc_text)
+        self.assertIn("fes_audio_capture_fifo.v", (HERE / "fes_de25_mister_shell_hw.tcl").read_text())
 
 
     def test_signoff_bases_cover_the_picture_shape(self):

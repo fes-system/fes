@@ -7,9 +7,12 @@
 #include "native/sha256.hpp"
 
 #include <assert.h>
+#include <functional>
 #include <stdio.h>
 #include <stdlib.h>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +48,7 @@ public:
 		case FesMisterShellControlOffset: *value = run; break;
 		case FesMisterShellGpoOffset: *value = gpo; break;
 		case FesMisterShellGpiOffset:
+			if (during_read) std::exchange(during_read, nullptr)();
 			// The first reads after a write still show the last word.
 			if (stale) { --stale; *value = gpi_before; } else *value = gpi;
 			break;
@@ -61,6 +65,16 @@ public:
 			if (!uart.empty()) { uart.erase(0, 1); uart_overflow = false; }
 			break;
 		case FesMisterShellAspectOffset: *value = aspect; break;
+		case FesMisterShellAudioCapCsrOffset: {
+			const std::uint32_t level = std::uint32_t(audio_fifo.size());
+			*value = audio_cap_magic << 16 | (audio_fifo.empty() ? (1u << 12) : 0u) |
+				(audio_overflow ? FesMisterShellAudioCapOverflow : 0u) | (level & FesMisterShellAudioCapLevelMask);
+			break;
+		}
+		case FesMisterShellAudioCapPopOffset:
+			if (audio_fifo.empty()) { *value = 0; }
+			else { *value = audio_fifo.front(); audio_fifo.erase(audio_fifo.begin()); }
+			break;
 		case FesMisterShellReplyOffset:
 			// The reply completes display_latency reads after the command.
 			if (display_busy && !--display_busy && !display_hang) {
@@ -78,6 +92,10 @@ public:
 	{
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
+		if (offset == FesMisterShellAudioCapCsrOffset) {
+			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
+			return {};
+		}
 		if (Burst() && offset == FesMisterShellFileDataOffset) {
 			if (bank.size() == FesMisterShellFileBankWords) { fault |= FesMisterShellFaultFile; return {}; }
 			bank.push_back(std::uint16_t(value));
@@ -214,6 +232,11 @@ public:
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
 	bool uart_overflow = false;
+	std::uint32_t audio_cap_magic = FesMisterShellAudioCapMagic;
+	std::vector<std::uint32_t> audio_fifo;
+	unsigned audio_clears = 0;
+	bool audio_overflow = false;
+	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
 	// Each file I/O command as the core received it, command word first.
@@ -1726,10 +1749,93 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);
 }
 
+void TestStereoAudioCaptureFifoFromShellOneTen()
+{
+	// An older shell must never have these offsets touched: they fault before
+	// 1.10.
+	for (const std::uint16_t minor : {std::uint16_t(7), std::uint16_t(8), std::uint16_t(9)}) {
+		FakeShell fake;
+		fake.version = 0x00010000u | minor;
+		fake.audio_fifo = {0x12345678u};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = minor;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		assert(driver.Start(ctx, 1000).error.ok());
+		fake.reads.clear();
+		std::int16_t buf[8]{};
+		std::size_t got = 99;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(got == 0 && fake.audio_clears == 0);
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapCsrOffset) == fake.reads.end());
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapPopOffset) == fake.reads.end());
+	}
+	// 1.10 shell gates capture on active Start()..Quiesce() and preserves distinct stereo L/R.
+	{
+		FakeShell fake;
+		fake.version = FesMisterShellVersion;
+		fake.audio_fifo = {0x12345678u, 0x80017fffu};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = 10;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		std::int16_t buf[8]{};
+		std::size_t got = 0;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		// Before Start(): unavailable.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(driver.Start(ctx, 1000).error.ok());
+		// Active stereo drain.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2);
+		assert(buf[0] == 0x1234 && buf[1] == 0x5678);
+		assert(buf[2] == static_cast<std::int16_t>(0x8001) && buf[3] == 0x7fff);
+		// clear_first clears FIFO before draining.
+		fake.audio_fifo = {0x11112222u};
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 0 && fake.audio_clears == 1);
+		// A filled FIFO gives the frames it kept, then restarts.
+		fake.audio_fifo = {0x00010002u, 0x00030004u, 0x00050006u};
+		fake.audio_overflow = true;
+		assert(driver.ReadAudioCaptureFifo(buf, 2, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2 && fake.audio_clears == 1);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::overflowed);
+		assert(got == 1 && buf[0] == 5 && buf[1] == 6 && fake.audio_clears == 2);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 0);
+		// A command to the core, however long, does not keep the reader out.
+		bool read_during = false;
+		fake.during_read = [&] {
+			std::thread([&] {
+				fake.audio_fifo = {0x00070008u};
+				read_during = driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 1;
+			}).join();
+		};
+		assert(driver.SetButtons(ctx, 1, 1000).error.ok());
+		assert(read_during);
+		// Magic mismatch fails cleanly.
+		fake.audio_cap_magic = 0xdead;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		fake.audio_cap_magic = FesMisterShellAudioCapMagic;
+		// After Quiesce(): unavailable.
+		assert(driver.Quiesce(ctx, 1000).error.ok());
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+	}
+}
+
 int main()
 {
 	TestTheCoresPictureShapeIsRead();
 	TestAnArcadeGameTurnsThePicture();
+	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();

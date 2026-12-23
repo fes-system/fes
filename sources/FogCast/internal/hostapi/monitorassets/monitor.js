@@ -25,6 +25,39 @@ let tiles = [];
 let pollTimer = null;
 let telemetryTimer = null;
 
+function isPaused(tile) {
+  return globalPaused || tile.paused || tile.quietJob !== "";
+}
+
+// A performance test on the kit pauses its streams until the test's job ends.
+function setTileQuiet(tile, job) {
+  if (job === tile.quietJob) return;
+  tile.quietJob = job;
+  if (job) {
+    if (tile.heldAudioMode === null) tile.heldAudioMode = tile.audio.mode;
+    tile.audio.setMode("off").then(() => updateTileAudioButtons(tile));
+  } else {
+    const mode = tile.heldAudioMode;
+    tile.heldAudioMode = null;
+    setTileAudioMode(tile, mode);
+  }
+  updateTileVideo(tile, true);
+}
+
+// The audio mode the user chose, which a quiet tile holds until the job ends.
+function chosenAudioMode(tile) {
+  return tile.heldAudioMode === null ? tile.audio.mode : tile.heldAudioMode;
+}
+
+async function setTileAudioMode(tile, mode) {
+  if (tile.quietJob) {
+    tile.heldAudioMode = mode;
+  } else {
+    await tile.audio.setMode(mode);
+  }
+  updateTileAudioButtons(tile);
+}
+
 function query(params) {
   const out = [];
   for (const key of Object.keys(params)) {
@@ -81,10 +114,14 @@ function clearMjpegRetry(tile) {
     clearTimeout(tile.mjpegRetryTimer);
     tile.mjpegRetryTimer = null;
   }
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+    tile.mjpegProbeAbort = null;
+  }
 }
 
 function scheduleMjpegRetry(tile) {
-  if (tile.disposed || globalPaused || tile.paused || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
+  if (tile.disposed || isPaused(tile) || tile.videoUnsupported || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
     return;
   }
   tile.streamFailed = true;
@@ -94,10 +131,67 @@ function scheduleMjpegRetry(tile) {
   tile.overlay.hidden = false;
   tile.mjpegRetryTimer = setTimeout(() => {
     tile.mjpegRetryTimer = null;
-    if (!tile.disposed && !globalPaused && !tile.paused && modeSelect.value === "mjpeg") {
+    if (!tile.disposed && !isPaused(tile) && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
       updateTileVideo(tile, true);
     }
   }, delay);
+}
+
+async function probeMjpegUnsupported(tile) {
+  if (tile.disposed || isPaused(tile) || modeSelect.value !== "mjpeg") return;
+  const gen = tile.streamGen;
+  const src = srcSelect.value;
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+  }
+  const abort = new AbortController();
+  tile.mjpegProbeAbort = abort;
+  const isStale = () => (
+    tile.disposed ||
+    gen !== tile.streamGen ||
+    isPaused(tile) ||
+    modeSelect.value !== "mjpeg" ||
+    abort.signal.aborted
+  );
+  try {
+    const resp = await fetch("/api/v1/session/frame" + query({ target: tile.name, source: src, format: "raw" }), {
+      cache: "no-store",
+      signal: abort.signal,
+    });
+    if (isStale()) return;
+    if (resp.ok) {
+      abort.abort();
+      if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
+      scheduleMjpegRetry(tile);
+      return;
+    }
+    let errCode = "";
+    try {
+      const payload = await resp.json();
+      errCode = payload && payload.error && payload.error.code ? String(payload.error.code) : "";
+    } catch (_) {}
+    if (isStale()) return;
+    if (errCode === "UNSUPPORTED_OPERATION" || resp.status === 422 || resp.status === 501) {
+      tile.videoUnsupported = true;
+      tile.unsupportedCore = tile.lastCoreKey;
+      tile.streamFailed = false;
+      clearMjpegRetry(tile);
+      tile.img.removeAttribute("src");
+      tile.img.hidden = true;
+      tile.canvas.hidden = true;
+      tile.overlay.textContent = "Capture unsupported on this kit";
+      tile.overlay.hidden = false;
+      tile.videoState = "unsupported";
+      return;
+    }
+  } catch (_) {
+    if (isStale()) return;
+  } finally {
+    if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
+  }
+  if (!isStale()) {
+    scheduleMjpegRetry(tile);
+  }
 }
 
 function updateTileLinks(tile) {
@@ -112,22 +206,39 @@ function updateTileVideo(tile, forceRetry) {
   const mode = modeSelect.value;
   const src = srcSelect.value;
   const fps = fpsSelect.value;
-  const active = !globalPaused && !tile.paused;
+  const active = !isPaused(tile);
 
+  tile.streamGen += 1;
   clearMjpegRetry(tile);
   updateTileLinks(tile);
   tile.pauseBtn.textContent = tile.paused ? "Resume" : "Pause";
   applyAspectAndFilter(tile);
 
+  if (forceRetry) {
+    tile.videoUnsupported = false;
+    tile.unsupportedCore = "";
+  }
   if (!active) {
     tile.streamFailed = false;
     tile.fesf.stop();
     tile.img.removeAttribute("src");
     tile.canvas.hidden = true;
     tile.img.hidden = true;
-    tile.overlay.textContent = "Paused";
+    tile.overlay.textContent = tile.quietJob
+      ? "Paused for a performance test until this job ends: " + tile.quietJob
+      : "Paused";
     tile.overlay.hidden = false;
     tile.videoState = "paused";
+    return;
+  }
+  if (tile.videoUnsupported) {
+    tile.fesf.stop();
+    tile.img.removeAttribute("src");
+    tile.canvas.hidden = true;
+    tile.img.hidden = true;
+    tile.overlay.textContent = "Capture unsupported on this kit";
+    tile.overlay.hidden = false;
+    tile.videoState = "unsupported";
     return;
   }
 
@@ -149,7 +260,6 @@ function updateTileVideo(tile, forceRetry) {
     tile.overlay.hidden = false;
     const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
     if (forceRetry) {
-      tile.streamGen += 1;
       params.r = String(tile.streamGen);
     }
     tile.img.src = "/api/v1/session/stream" + query(params);
@@ -157,12 +267,12 @@ function updateTileVideo(tile, forceRetry) {
 }
 
 function updateTileAudioButtons(tile) {
-  const mode = tile.audio.mode;
+  const mode = chosenAudioMode(tile);
   tile.listenBtn.textContent = mode === "listen" ? "Mute" : "Listen";
   tile.listenBtn.classList.toggle("is-listen", mode === "listen");
   tile.metersBtn.textContent = mode === "meters" || mode === "listen" ? "Meters On" : "Meters";
   tile.metersBtn.classList.toggle("is-on", mode === "meters" || mode === "listen");
-  if (mode === "off") {
+  if (tile.audio.mode === "off") {
     tile.audioBadge.textContent = "OFF";
     tile.audioBadge.className = "badge silent";
     tile.audioSrcBadge.hidden = true;
@@ -180,15 +290,13 @@ async function applyTileAudioMode(tile, mode) {
     if (listeningTile && listeningTile !== tile) {
       const prev = listeningTile;
       listeningTile = null;
-      await prev.audio.setMode(metersAll ? "meters" : "off");
-      updateTileAudioButtons(prev);
+      await setTileAudioMode(prev, metersAll ? "meters" : "off");
     }
     listeningTile = tile;
   } else if (listeningTile === tile) {
     listeningTile = null;
   }
-  await tile.audio.setMode(mode);
-  updateTileAudioButtons(tile);
+  await setTileAudioMode(tile, mode);
 }
 
 function renderTileTelemetry(tile) {
@@ -196,7 +304,9 @@ function renderTileTelemetry(tile) {
   const vs = tile.videoStats || {};
   const as = tile.audioStats;
 
-  if (modeSelect.value === "raw") {
+  if (tile.videoState === "unsupported") {
+    parts.push("capture unsupported");
+  } else if (modeSelect.value === "raw") {
     if (vs.width > 0 && vs.height > 0) {
       parts.push(vs.width + "x" + vs.height);
     }
@@ -368,10 +478,16 @@ function buildTile(name) {
     name,
     disposed: false,
     paused: false,
+    quietJob: "",
+    heldAudioMode: null,
     wasOffline: false,
     streamFailed: false,
+    videoUnsupported: false,
+    unsupportedCore: "",
+    lastCoreKey: "",
     streamGen: 0,
     mjpegRetryTimer: null,
+    mjpegProbeAbort: null,
     mjpegRetryDelayMs: 1500,
     mjpegRes: "",
     videoState: "connecting",
@@ -428,6 +544,13 @@ function buildTile(name) {
         tile.streamFailed = true;
         tile.overlay.textContent = reason ? "Reconnecting (" + reason + ")" : "Reconnecting...";
         tile.overlay.hidden = false;
+      } else if (state === "unsupported") {
+        tile.videoUnsupported = true;
+        tile.unsupportedCore = tile.lastCoreKey;
+        tile.streamFailed = false;
+        tile.canvas.hidden = true;
+        tile.overlay.textContent = reason || "Capture unsupported on this kit";
+        tile.overlay.hidden = false;
       }
     },
   });
@@ -442,6 +565,11 @@ function buildTile(name) {
       if (state === "reconnecting" && tile.audio.mode !== "off") {
         tile.audioBadge.textContent = "WAIT";
         tile.audioBadge.className = "badge mono";
+      } else if (state === "unsupported") {
+        if (listeningTile === tile) listeningTile = null;
+        updateTileAudioButtons(tile);
+        tile.audioBadge.textContent = "N/A";
+        tile.audioBadge.className = "badge silent";
       }
     },
   });
@@ -462,7 +590,9 @@ function buildTile(name) {
   });
   img.addEventListener("error", () => {
     if (tile.disposed) return;
-    scheduleMjpegRetry(tile);
+    if (!tile.videoUnsupported) {
+      probeMjpegUnsupported(tile);
+    }
   });
 
   screen.addEventListener("click", () => setFocus(tile));
@@ -472,11 +602,11 @@ function buildTile(name) {
     updateTileVideo(tile, false);
   });
   listenBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "listen" ? (metersAll ? "meters" : "off") : "listen";
+    const next = chosenAudioMode(tile) === "listen" ? (metersAll ? "meters" : "off") : "listen";
     applyTileAudioMode(tile, next);
   });
   metersBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "off" ? "meters" : "off";
+    const next = chosenAudioMode(tile) === "off" ? "meters" : "off";
     applyTileAudioMode(tile, next);
   });
 
@@ -498,14 +628,26 @@ function pollStatuses() {
       })
       .then((data) => {
         if (tile.disposed) return;
+        setTileQuiet(tile, data && data.quiet_job ? String(data.quiet_job) : "");
         const st = data && data.state ? String(data.state) : "unknown";
         tile.badge.textContent = st;
         tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
         const metaParts = [];
         if (data && data.core) metaParts.push(typeof data.core === "object" ? (data.core.id || "") : String(data.core));
         if (data && data.game_id) metaParts.push(String(data.game_id));
-        tile.core.textContent = metaParts.filter(Boolean).join(" · ");
-        if ((tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
+        const coreName = metaParts.filter(Boolean).join(" · ");
+        tile.core.textContent = coreName;
+        const nextCoreKey = st + "|" + coreName;
+        const coreChanged = tile.lastCoreKey !== "" && tile.lastCoreKey !== nextCoreKey;
+        tile.lastCoreKey = nextCoreKey;
+        if (tile.videoUnsupported && coreChanged) {
+          tile.videoUnsupported = false;
+          tile.unsupportedCore = "";
+          tile.mjpegRetryDelayMs = 1500;
+          if (!isPaused(tile)) {
+            updateTileVideo(tile, true);
+          }
+        } else if (!tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !isPaused(tile)) {
           tile.wasOffline = false;
           tile.streamFailed = false;
           tile.mjpegRetryDelayMs = 1500;
@@ -571,8 +713,8 @@ function loadTargets() {
     });
 }
 
-modeSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
-srcSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
+modeSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, true)));
+srcSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, true)));
 fpsSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
 aspectSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
 filterSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
@@ -590,9 +732,9 @@ metersAllBtn.addEventListener("click", () => {
   metersAllBtn.textContent = metersAll ? "Meters All: On" : "Meters All: Off";
   metersAllBtn.classList.toggle("is-on", metersAll);
   tiles.forEach((t) => {
-    if (metersAll && t.audio.mode === "off") {
+    if (metersAll && chosenAudioMode(t) === "off") {
       applyTileAudioMode(t, "meters");
-    } else if (!metersAll && t.audio.mode === "meters") {
+    } else if (!metersAll && chosenAudioMode(t) === "meters") {
       applyTileAudioMode(t, "off");
     }
   });

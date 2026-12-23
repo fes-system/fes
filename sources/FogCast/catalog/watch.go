@@ -21,6 +21,9 @@ type FolderWatcher struct {
 	Scan     func(context.Context, []Root) (ScanReport, error)
 	Roots    func() []Root
 	Interval time.Duration
+	// Paused, when set, skips a poll while it is true. The poll after it
+	// finds whatever changed meanwhile.
+	Paused func() bool
 	// OnError is invoked for a reconcile failure that is not cancellation.
 	// The watcher keeps polling so transient SMB errors can recover.
 	OnError func()
@@ -76,6 +79,9 @@ func (w FolderWatcher) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			if w.Paused != nil && w.Paused() {
+				continue
+			}
 			report, err := w.Reconcile(ctx)
 			w.reportReconcile(ctx, report, err)
 			if err := ctx.Err(); err != nil {

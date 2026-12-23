@@ -286,7 +286,22 @@ export class FESAAudioClient {
         signal: abort.signal,
       });
       if (!resp.ok || !resp.body) {
-        throw new Error("HTTP " + resp.status);
+        let errCode = "";
+        try {
+          const payload = await resp.json();
+          errCode = payload && payload.error && payload.error.code ? String(payload.error.code) : "";
+        } catch (_) {}
+        if (errCode === "UNSUPPORTED_OPERATION" || resp.status === 422 || resp.status === 501) {
+          this._disablePlayback();
+          this.mode = "off";
+          if (this.retryTimer) {
+            clearTimeout(this.retryTimer);
+            this.retryTimer = null;
+          }
+          if (this.onState) this.onState("unsupported", "Audio capture unsupported");
+          return;
+        }
+        throw new Error(errCode ? ("HTTP " + resp.status + " " + errCode) : ("HTTP " + resp.status));
       }
       this.audioSource = resp.headers.get("X-FES-Audio-Source") || "";
       this.retryDelayMs = 1500;

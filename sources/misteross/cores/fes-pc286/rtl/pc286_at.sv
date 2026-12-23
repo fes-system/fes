@@ -2,7 +2,9 @@
 
 // AT devices for the native 286, on a 100 MHz fabric. The CPU supplies
 // *both* INTA requests, including the intervening inactive bus time.
-module pc286_at (
+module pc286_at #(
+    parameter bit PROTECTED_ENTRY = 0
+) (
     input wire clk, reset, cpu_tick, hlda,
     output wire hold, ram_wait,
     output wire [1:0] rom_waits,
@@ -79,18 +81,20 @@ module pc286_at (
     wire select_post = port == 16'h80;
     wire select_kbc = port == 16'h60 || port == 16'h64;
     wire select_rtc = port[15:1] == 15'h38;
+    wire select_fdc = PROTECTED_ENTRY && (port == 16'h3f2 || port == 16'h3f4 ||
+                                          port == 16'h3f5 || port == 16'h3f7);
     wire select_ata_block = port[15:3] == 13'h3e;
     wire select_ata = select_ata_block || port == 16'h3f6;
     assign debug_valid = access && cycle_write && port == 16'he9;
     assign debug_byte = cycle_wdata[7:0];
 
-    wire pit_out0, pit_out1, pit_out2, irq1, irq8, irq12, irq14;
+    wire pit_out0, pit_out1, pit_out2, irq1, irq6, irq8, irq12, irq14;
     pc386_pic pic (
         .clk(clk), .reset(reset),
         .master_cs(io_cs && select_pic1), .slave_cs(io_cs && select_pic2),
         .read_strobe(read_strobe), .write_strobe(write_strobe), .inta_strobe(inta_strobe),
         .a0(port[0]), .wdata(cycle_wdata[7:0]), .rdata(pic_data),
-        .irq({1'b0, irq14, 1'b0, irq12, 3'd0, irq8, 6'd0, irq1, pit_out0}), .intr(intr)
+        .irq({1'b0, irq14, 1'b0, irq12, 3'd0, irq8, 1'b0, irq6, 4'd0, irq1, pit_out0}), .intr(intr)
     );
 
     wire [7:0] pit_data, sysctl_data, kbc_data, rtc_data;
@@ -132,6 +136,26 @@ module pc286_at (
         .mouse_valid(1'b0), .mouse_dx(8'sd0), .mouse_dy(8'sd0), .mouse_buttons(2'd0), .mouse_ready()
     );
 
+    // The AT reports a 1.44 MB drive with no media. Its reset and seek
+    // interrupts are real IRQ6 requests. No DMA or image port is attached.
+    localparam logic [5:0] DRIVES = PROTECTED_ENTRY ? 6'd4 : 6'd0;
+    wire [7:0] fdc_data;
+    if (PROTECTED_ENTRY) begin : floppy
+        pc386_fdc controller (
+            .clk(clk), .reset(reset), .access(access && select_fdc), .write(cycle_write),
+            .address(port[2:0]), .wdata(cycle_wdata[7:0]), .rdata(fdc_data), .irq6(irq6),
+            .drive_type(DRIVES), .present(2'd0), .write_protect(2'b11),
+            .two_sided(2'd0), .cylinders(14'd0), .spt(12'd0),
+            .drq(), .dack_valid(1'b0), .dack_tc(1'b0), .dack_wdata(8'd0), .dack_done(), .dack_rdata(),
+            .aux_address(), .aux_burstcount(), .aux_read(), .aux_write(), .aux_writedata(),
+            .aux_byteenable(), .aux_waitrequest(1'b0), .aux_readdatavalid(1'b0), .aux_readdata(64'd0),
+            .frozen(frozen), .busy(), .fenced(), .written()
+        );
+    end else begin : no_floppy
+        assign irq6 = 1'b0;
+        assign fdc_data = 8'hff;
+    end
+
     // Boot with empty CMOS, using the same geometry as the ATA device.
     wire disk_present = disk_sectors != 0;
     pc386_rtc rtc (
@@ -141,7 +165,7 @@ module pc286_at (
         .disk_present(disk_present), .disk_cylinders(disk_cylinders),
         .disk_heads({3'd0, disk_heads}), .disk_spt({2'd0, disk_spt}),
         .sb_base_high(8'd0), .sb_irq(8'd0), .sb_dma(8'd0), .ems_pages(8'd0),
-        .floppy_type(6'd0), .boot_device(2'd0), .x87_present(1'b0),
+        .floppy_type(DRIVES), .boot_device(2'd0), .x87_present(1'b0),
         .wall_valid(1'b0), .wall_year(16'd0), .wall_month(8'd0), .wall_day(8'd0),
         .wall_hour(8'd0), .wall_minute(8'd0), .wall_second(8'd0), .wall_weekday(8'd0),
         .record_write(), .record_index(), .record_byte(), .record_load(), .record_pair(),
@@ -165,7 +189,7 @@ module pc286_at (
     wire [7:0] byte_data = select_pic1 || select_pic2 ? pic_data :
                            select_pit ? pit_data : select_kbc ? kbc_data :
                            select_port_b || select_port_a || select_post ? sysctl_data :
-                           select_rtc ? rtc_data : 8'hff;
+                           select_rtc ? rtc_data : select_fdc ? fdc_data : 8'hff;
     assign cycle_rdata = cycle_inta ? {8'hff, pic_data} :
                          select_ata ? ata_data : {8'hff, byte_data};
 endmodule

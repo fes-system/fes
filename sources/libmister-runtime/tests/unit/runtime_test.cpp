@@ -4025,6 +4025,39 @@ int main(int argc, char** argv)
 		}
 		assert(saw_silence);
 	}
+	{
+		// Samples lost to a full FIFO show as a sequence gap, after the frames
+		// it kept and before the ones that follow.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			*got = n < 2 ? 2048 : 0;
+			assert(*got <= max_frames);
+			for (std::size_t i = 0; i < *got; ++i)
+				out[i * 2] = out[i * 2 + 1] = static_cast<std::int16_t>(1 + i + n * 10000);
+			return n == 0 ? mister::Hardware::AudioCaptureFifoRead::overflowed : mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		std::vector<std::int16_t> heard;
+		std::vector<std::size_t> gaps;
+		// after_seq 0 starts at the newest block, so ask from before the first.
+		std::uint32_t after = 0xffffffffu;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (heard.size() < 4096 && std::chrono::steady_clock::now() < deadline) {
+			mister::CapturedAudioChunk chunk;
+			if (!f.runtime.CaptureAudio(after, &chunk).ok()) continue;
+			if (chunk.source == "fpga_fifo") {
+				if (!heard.empty() && chunk.first_sequence != after + 1) gaps.push_back(heard.size());
+				const auto* stereo = reinterpret_cast<const std::int16_t*>(chunk.pcm.data());
+				for (std::uint32_t i = 0; i < chunk.frames; ++i) heard.push_back(stereo[i * 2]);
+			}
+			after = chunk.sequence;
+		}
+		assert(heard.size() == 4096 && heard[2047] == 2048 && heard[2048] == 10001);
+		assert(gaps == std::vector<std::size_t>{2048});
+	}
 #if defined(__linux__)
 	{
 		Fixture f;

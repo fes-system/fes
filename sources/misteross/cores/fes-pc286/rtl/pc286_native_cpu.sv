@@ -3,7 +3,8 @@
 // Put the native CPU and its local bus on the same fabric clock as the board.
 // The target returns one response per descriptor while target_valid is high.
 module pc286_native_cpu #(
-    parameter integer FABRIC_HZ = 100_000_000
+    parameter integer FABRIC_HZ = 100_000_000,
+    parameter bit PROTECTED_ENTRY = 0
 ) (
     input  wire        clk, reset, intr, hold,
     output wire        hlda,
@@ -56,8 +57,11 @@ module pc286_native_cpu #(
     );
 `else
     assign transfer = phase == 2'd2;
-    fes_286 cpu (
-        .clk(clk), .reset(reset), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda), .grantable(),
+    // AT shutdown resets only the processor. Let the status cycle
+    // finish on a guest clock and leave RAM, CMOS and devices running.
+    wire shutdown = PROTECTED_ENTRY && phase == 1 && status == 4 && !address[1];
+    fes_286 #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) cpu (
+        .clk(clk), .reset(reset || (cpu_tick && shutdown)), .enable(cpu_tick), .intr(intr), .hold(hold), .hlda(hlda), .grantable(),
         .replay(1'b0), .replay_cs(16'd0), .replay_ip(16'd0),
         .replay_ds(16'd0), .replay_ss(16'd0), .replay_es(16'd0), .replay_flags(16'd0),
         .replay_gpr(128'd0), .register_image(),

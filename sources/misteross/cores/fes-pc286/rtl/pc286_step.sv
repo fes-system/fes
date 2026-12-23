@@ -2,7 +2,7 @@
 
 // Exactly one active guest edge, including reset, without the replay ports.
 // pc286_pipeline.py adds the commit input when it schedules the state update.
-module pc286_step (
+module pc286_step #(parameter bit PROTECTED_ENTRY = 0) (
     input  wire clk, reset, intr, hold, ready,
     input  wire [15:0] rdata,
     output wire grantable, halted, unsupported,
@@ -12,7 +12,7 @@ module pc286_step (
     output wire [15:0] wdata, cs, ip, flags
 );
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_286 cpu (
+    fes_286 #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) cpu (
         .clk(clk), .reset(reset), .enable(1'b1), .intr(intr), .hold(hold),
         .hlda(), .grantable(grantable), .ready(ready), .rdata(rdata),
         .replay(1'b0), .replay_cs('0), .replay_ip('0), .replay_ss('0),

@@ -12,6 +12,204 @@ From the repo root, with Verilator, GNU binutils for x86, mtools and a C++ compi
 make -C sources/misteross sim-fes-pc286
 ```
 
+## Experimental protected-mode entry
+
+Run `make -C sources/misteross sim-fes-pc286-protected` for the protected-mode
+guest tests. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
+The normal native regression runs the real-mode tests and replays all
+1,340 Harris captures on both the default and experimental CPUs. The DE10 package enables protected mode.
+The DE25 persona retains its real-mode configuration.
+
+The guest loads an odd-addressed GDT with LGDT, reads it back with SGDT,
+sets PE with LMSW and far-jumps to code above 1 MiB. It loads DS, ES and
+SS from registers, accesses data through DS and ES and pushes and pops
+a word through SS. The test checks the accessed bits, sticky PE, reset,
+fetch and operand limits, and READY and HOLD throughout the transition.
+
+Run `make -C sources/misteross sim-fes-pc286-protected-dos` to follow the
+directed tests with a FreeDOS boot on the experimental CPU. The target
+assembles [PM.COM](sim/pm286.S) and copies it onto a build-local copy of
+the pinned floppy. FreeCOM reads the test file and launches PM.COM.
+The program computes its GDT base from its DOS load segment, enters
+protected mode, checks a selector with VERW and LSL, copies three words
+with REP MOVSW and calls a checksum routine. Success halts in selector
+0008h with AX=0286h and BX=3100h. The bench resets the guest on the next
+run. The test uses the diagnostic BIOS and does not require Windows media.
+
+### Protected instructions and memory
+
+The core accepts readable code and both expand-up and expand-down
+data at all four privilege levels. DS and ES can also hold read-only
+data or readable code. SS must be writable. LAR, LSL, VERR, VERW and
+ARPL accept register and memory operands. The tests check privilege, descriptor types and
+destination preservation on failed queries. See the [Intel 286 reference,
+selector validation](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=190).
+
+The instruction subset includes ModR/M moves and integer arithmetic,
+shifts, multiply and divide, LDS/LES, near calls and returns, conditional
+branches, loops, stack frames, PUSHA/POPA and flag transfers. The string
+tests include a REP MOVSW that faults on its second word. The handler
+reloads ES and returns to the REP prefix. The test counts memory writes
+to check that the first word was copied only once. Unsupported instructions
+still stop explicitly. Reserved two-byte opcodes such as 0F FF deliver
+#UD through the IDT. The tests cover restarting through the handler,
+decimal adjustment and expand-down data and stack boundaries.
+A ring 3 test calls a ring 2 conforming segment through the LDT,
+checks that CS retains ring 3 and returns on the original stack.
+
+LMSW leaves the real-mode segment caches usable until each segment is
+reloaded. A guest can finish a procedure on its original stack after
+setting PE. IN, OUT, INS and OUTS require CPL <= IOPL. A privilege
+violation raises #GP(0) before any operand or port access. Each REP
+iteration checks the entire memory operand, including the destination
+of INS before reading the port.
+
+### Interrupts and exceptions
+
+The same test loads and stores the IDTR in both modes. In real mode,
+LIDT relocates the four-byte vector table. In protected mode, INT n, INT3,
+INTO, external INTR and CPU exceptions use 16-bit interrupt and trap gates.
+Same-level handlers use the current stack. IRET validates the return
+frame before restoring CS:IP, FLAGS and the stack. The
+[Intel 80286 reference, chapter 9](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=172)
+describes the frame and error codes.
+
+The guest tests cover divide retry (#DE), single-step (#DB), invalid MOV
+to CS (#UD), unavailable coprocessor (#NM), descriptor presence (#NP),
+stack bounds (#SS), general protection (#GP) and double fault (#DF).
+They check nested handlers, the external error-code bit, interrupt wake
+from HLT, and an IRET fault with the original frame intact. A handler
+can pop the error code, adjust the saved IP and resume the program.
+
+### Local descriptors and privilege changes
+
+LLDT and LTR load the hidden table bases and limits from GDT system
+descriptors. LTR marks the available 286 TSS busy. SLDT and STR expose
+the selectors. These instructions support register and memory operands.
+A null LDTR disables local lookup. With a loaded LDT, selector 0007h
+names its first slot at RPL 3.
+
+The guest returns from ring 0 to a local code segment with IRET, pushes
+a marker, calls an interrupt gate and recovers the marker on return.
+The CPU reads SS:SP for the target ring from the current TSS, checks
+the incoming stack and saves the previous SS and SP ahead of FLAGS,
+CS and IP. Tests exercise each TSS stack pair, invalid TSS (#TS),
+stack faults, gate DPL checks, denied privileged operations and the
+invalidation of inaccessible data segments on outer returns.
+See the [Intel iAPX 286 reference, task state](https://bitsavers.computerhistory.org/components/intel/80286/210498-003_iAPX_286_Programmers_Reference_1985.pdf#page=143).
+
+### Call gates and hardware tasks
+
+The protected guest tests exercise immediate and memory-indirect far
+transfers. A ring 3 caller pushes two arguments and calls a ring 0
+procedure through an LDT call gate. The callee reads the copied words
+through SS and executes `RETF 4`. The test checks argument order and
+the restored caller SP. A sweep covers all 32 counts and both alignments
+of each stack. The tests also check a same-ring GDT gate, a direct
+far call, denied gate access and truncated arguments and pointers.
+
+Far CALL and JMP can select a 286 TSS or a task gate. IDT task gates
+also handle interrupts and faults. The guest tests switch between
+three tasks and follow both backlinks with nested IRET. They check
+saved registers, busy bits, the NT flag, the incoming LDT, MSW.TS and
+CLTS under READY waits and HOLD. Negative cases include a busy target,
+a short TSS, an invalid backlink, an invalid incoming data selector
+and task-gate recovery when the new SS cannot be loaded.
+See the [Intel 286 OS Writer’s Guide, switching tasks](https://www.bitsavers.org/components/intel/80286/1983_iAPX_286_Operating_System_Writers_Guide.pdf#page=85).
+
+### Shutdown and real-mode return
+
+Run `make -C sources/misteross sim-fes-pc286-shutdown` for the
+[AT reset test](sim/native_shutdown_tb.sv). The protected-mode suite
+also runs it. The [guest](sim/shutdown286.S) forces two shutdowns
+using a zero-limit IDT and INT 3. Each time, the CPU resets, fetches
+the BIOS at FFFFF0h and resumes the guest in real mode. The test
+checks the return frame, general and segment registers, PE, and the
+CMOS shutdown byte. It needs no private disks.
+
+The native AT wrapper enables this reset path with `PROTECTED_ENTRY=1`.
+The test assembles the AT firmware with `PC286_PROTECTED_RETURN=1`
+for the [AT CMOS 09h block-move return](https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/bios/System_BIOS_for_IBM_PC_XT_AT_Computers_and_Compatibles_198908.pdf#page=140).
+Other CMOS values follow cold startup. The DE10 pipeline samples shutdown on the guest edge
+and commits a CPU-only reset through the scheduled transition.
+
+A private functional simulation booted MS-DOS 6.22 and ran Windows
+3.11 OEM with `WIN /S`. Enter in Program Manager opened File Manager
+and displayed the Windows directory. This used the opt-in CPU and VGA
+RTL with host models for memory, disk, interrupts, timers and keyboard.
+
+The same CPU booted an installed OS/2 1.30 Extended Edition UK FAT
+disk prepared in QEMU. The private AT fixture also provided BIOS drive
+tables, floppy detection, RTC interrupts and interrupt-driven ATA.
+The first disk boot ran the Extended Edition setup script. After the
+custom diskette prompt the simulator saved a disk snapshot. A cold boot
+of that snapshot reached Desktop Manager. Enter opened File Manager,
+and Down changed the selected directory from `C:\` to `C:\OS2`. This
+exercise covers the base OS and does not qualify optional EE services.
+
+For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
+`PROTECTONLY=YES`, no swapping and no DOS or PM drivers. `VER` reported
+1.30 and `DIR OS2\CMD.EXE` listed the file and returned to the prompt.
+
+The private media and probe are outside the regression suite. Protected
+mode timing remains unqualified against physical 286 silicon.
+
+### Protected AT system simulation
+
+Run `make -C sources/misteross sim-fes-pc286-protected-system` for the
+FreeDOS system regression. It builds a separate ROM with the CMOS 09h
+return path, drive 80h parameter table and IRQ6 service. ATVGA checks
+the BIOS and CMOS drive descriptions and resets the empty floppy
+controller through the ISA ports. It checks the interrupt flag in the
+BIOS data area and reads the controller's sense result. The ordinary
+system assertions still check VGA output, audio, keyboard, disk writes,
+save acknowledgement and DDR hold. This exercises the protected-capable
+machine in real mode. The CPU tests above exercise protected instructions.
+
+For a private boot, use an installed raw ATA disk of exactly 260 cylinders,
+16 heads and 63 sectors per track (134,184,960 bytes). The diagnostic BIOS
+table and mailbox use that geometry. From the repository root, set
+`DISK` to an absolute image path and `RUN` to a new private run directory.
+Use a fresh inbox for each run.
+
+```sh
+make -C sources/misteross pc286-protected-system-build
+cd sources/misteross/build/sim/fes-pc286-native/protected-system
+PC286_AT_INBOX="$INBOX" obj/Vpc286_system_tb "$DISK" "$RUN" 550000000
+```
+
+Set `INBOX` to the absolute path of an existing empty file before launch.
+To send Enter append `28` and a newline, for Down append `51` and a
+newline. Append `stop` on its own line to finish early. The program
+sends make and break events through the GP mailbox, spaced 18 ms apart
+in simulated time. OS/2 temporarily disables the keyboard when handling
+scan codes and dropped input at 2 ms spacing. Disk writes stay in
+simulated DDR. Do not set `PC286_AT_SAVE` for this test.
+
+The last argument limits CPU ticks. The bench writes PPM snapshots of
+the RTL VGA capture buffer every ten million ticks and at exit. Check
+the images before and after input. A successful process exit only checks
+frame delivery, some protected execution and keyboard queue drain.
+Production ROMs, package settings and hardware qualification are separate.
+
+#### Private full-system results
+
+The same installed disks described above booted through `pc286_system`,
+including its RTL AT devices, GP input mailbox and VGA capture path.
+The bench models external memory. These were cold boots of existing
+disks. Neither installation nor save and relaunch was tested here.
+
+| Guest | Captured before input | Captured after input |
+| --- | --- | --- |
+| Windows 3.11 OEM, `WIN /S` | Program Manager with File Manager selected at 300 million CPU ticks | Enter opened `C:\WINDOWS` with 41 files at 360 million ticks |
+| OS/2 1.30 EE | Desktop Manager with File Manager selected in Main at 340 million ticks | Enter opened the directory tree at 410 million ticks. Down selected `C:\OS2` at 420 million ticks |
+
+Both desktop runs used the diagnostic bench with ISA tracing and
+individual key requests at the original 2 ms make/break spacing. The
+final inbox runner used the same ROM and repeated the OS/2 command-line
+boot at 18 ms spacing. `VER` printed 1.30 and returned to the prompt.
+Some text glyphs were distorted in the command-line capture.
+
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
@@ -696,13 +894,14 @@ make -C sources/misteross sim-fes-pc286-fes-bios
 ```
 
 The standalone test ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
-Both production recipes authenticate the identical system ROM and 286 VGA
-option ROM using `firmware.lock`.
+DE10 authenticates the protected AT ROM and VGA option ROM with
+`de10-firmware.lock`. DE25 uses `firmware.lock` for its real-mode AT
+ROM and the same VGA option ROM.
 The simulation verifies the POST banner in VGA memory, the POST codes on
 port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
 existing ATA, keyboard, memory, graphics and speaker checks. This target
-uses the real-mode AT services. Windows 3.1 Standard Mode requires
-further protected-mode CPU support.
+uses the real-mode AT services. The [Standard Mode experiment](#experimental-protected-mode-entry)
+uses a separate CPU configuration.
 
 The ATA BIOS waits for a bounded 16 batches of 65,535 status polls in both
 the data and write-completion phases. This allows for a paged backing disk
@@ -854,12 +1053,12 @@ as writable. A far transfer reloads CS. Unsupported tables stop execution.
 
 The real-mode state save used by HIMEM includes SMSW, SGDT and SIDT.
 SMSW returns FFF0h at reset. LOADALL can change the three low control
-bits above PE and the global table base and limit. The interrupt table
-stays at 000000h with limit 03FFh. The table stores write a limit, a
+bits above PE and the global table base and limit. On the default build
+the interrupt table stays at 000000h with limit 03FFh. The table stores write a limit, a
 24-bit base and FFh in three words. Directed tests check the results,
 lane order, odd addresses, HOLD, READY and segment limits. Their timing
-has no hardware replay yet. LMSW, protected mode, task switching and
-descriptor lookups remain outside this subset.
+has no hardware replay yet. The [protected entry test](#experimental-protected-mode-entry)
+uses a separate CPU configuration.
 
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \
@@ -918,9 +1117,10 @@ and fixed-disk boot checks still reject writes.
 
 ## Using the experimental DE10 core
 
-The `fes.pc286` package runs a 12 MHz real-mode 286 with 4 MiB RAM,
-VGA, a keyboard, a PC speaker and one writable ATA disk. It has no
-protected-mode support. Full-system timing is provisional. The
+The `fes.pc286` package runs a 12 MHz 286 with experimental protected mode,
+4 MiB RAM,
+VGA, a keyboard, a PC speaker and one writable ATA disk. Drive A reports an empty
+1.44 MB drive. The fixed disk parameter table follows CMOS geometry. Full-system timing is provisional. The
 [physical comparison](https://github.com/fes-system/fes/issues/254)
 tracks the remaining Ultima VI lute and port 61h measurements.
 

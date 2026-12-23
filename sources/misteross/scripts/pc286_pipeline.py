@@ -122,10 +122,11 @@ def verify_transition(original, scheduled):
     print(f"286 transition verified: {len(pins)} output bits, {len(state)} next-state bits", flush=True)
 
 
-def programs(project: Path, sources: tuple[str, ...]) -> tuple[str, str]:
+def programs(project: Path, sources: tuple[str, ...], *, protected=False) -> tuple[str, str]:
     mapped = project / "mapped.json"
     step = project / "step.json"
-    mapping = (f"read_slang --single-unit --threads 2 --top pc286_step {' '.join(sources)}; "
+    option = "-G PROTECTED_ENTRY=1 " if protected else ""
+    mapping = (f"read_slang --single-unit --threads 2 {option}--top pc286_step {' '.join(sources)}; "
         "hierarchy -check -top pc286_step; proc; flatten; opt; memory_map; techmap t:$bwmux; "
         "opt -purge -full; check -assert; scc -expect 0; dffunmap; opt_clean; "
         "techmap; simplemap; opt -fast -noff; abc9 -lut 5; clean; "
@@ -136,11 +137,11 @@ def programs(project: Path, sources: tuple[str, ...]) -> tuple[str, str]:
     return mapping, emit
 
 
-def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...]) -> None:
+def build(yosys: str, root: Path, project: Path, sources: tuple[str, ...], *, protected=False) -> None:
     def run(script):
         subprocess.run([yosys, "-Q", "-p", script], cwd=root, check=True, timeout=600)
 
-    mapping, emit = programs(project, sources)
+    mapping, emit = programs(project, sources, protected=protected)
     run(mapping)
     mapped, step = project / "mapped.json", project / "step.json"
     cpu = json.loads(mapped.read_text())["modules"]["pc286_step"]
