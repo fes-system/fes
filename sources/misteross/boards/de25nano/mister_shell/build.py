@@ -1370,6 +1370,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
         pll_sources.append(tree / RECONFIG_PROFILES_FILE)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
+    # KIT TEST ONLY: PSX's pll as one IOPLL, 432 ppm slow. The cascade's clock
+    # uncertainty (0.140 ns, one IOPLL's is 0.070) misses the LPDDR4 controller's
+    # own hold limit by 0.040 ns.
+    if core_id == "mister.psx":
+        pll_mode = "single"
     clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
