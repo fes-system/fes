@@ -1894,6 +1894,33 @@ void ProtectedInterrupts(Vfes_286 &dut) {
     Require(word(tss + 36) == 7 && word(tss + 38) == 15 && word(child) == 40 &&
             word(child + 14) == 0x61, "task gate privilege or local segment restore");
     std::cout << "PASS PC286 hardware task CALL/JMP, task gates, nested IRET, TS, READY and HOLD\n";
+    // Exercise all five count bits with independently aligned inner and
+    // outer stacks. Save the copied words before #GP reuses the frame.
+    for (unsigned parity = 0; parity < 4; ++parity) {
+        for (unsigned n = 0; n < 32; ++n) {
+            task(3);
+            put(gdt + 32, 31);
+            call_gate(ldt + 24, 0xe4, n);
+            const unsigned inn = 0xe0 + (parity & 1), out = 0x70 + (parity >> 1);
+            put(tss + 2, inn);
+            put(stack + 0x86, out);
+            emit(user, {0x9a,0,0,31,0,0xfa});
+            unsigned cursor = handler + 0x60;
+            put(gdt + 24, 0x200);
+            for (unsigned j = 0; j < n; ++j) {
+                put(outer + out + 2*j, 0x7900 + j);
+                emit(cursor, {0x36,0xa1,uint8_t(inn - 4 - 2*n + 2*j),0,0x36,0xa3,uint8_t(0x30 + 2*j),0});
+                cursor += 8;
+            }
+            emit(cursor, {0xca,uint8_t(2*n),0});
+            run(0, false, 10000);
+            Require(dut.halted && dut.ip == 0x42 && word(stack + inn - 10) == 5 &&
+                    word(stack + inn - 4) == out + 2*n, "gate count sweep return");
+            for (unsigned j = 0; j < n; ++j)
+                Require(word(stack + 0x30 + 2*j) == 0x7900 + j, "gate count sweep order");
+        }
+    }
+    std::cout << "PASS 128 call gate argument counts and stack alignments\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {

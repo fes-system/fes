@@ -72,7 +72,8 @@ The protected guest tests exercise immediate and memory-indirect far
 transfers. A ring 3 caller pushes two arguments and calls a ring 0
 procedure through an LDT call gate. The callee reads the copied words
 through SS and executes `RETF 4`. The test checks argument order and
-the restored caller SP. It also checks a same-ring GDT gate, a direct
+the restored caller SP. A sweep covers all 32 counts and both alignments
+of each stack. The tests also check a same-ring GDT gate, a direct
 far call, denied gate access and truncated arguments and pointers.
 
 Far CALL and JMP can select a 286 TSS or a task gate. IDT task gates
