@@ -40,8 +40,8 @@ run. The test uses the diagnostic BIOS and does not require Windows media.
 
 The core accepts readable code and both expand-up and expand-down
 data at all four privilege levels. DS and ES can also hold read-only
-data or readable code. SS must be writable. LAR, LSL, VERR, VERW and ARPL accept register
-and memory operands. The tests check privilege, descriptor types and
+data or readable code. SS must be writable. LAR, LSL, VERR, VERW and
+ARPL accept register and memory operands. The tests check privilege, descriptor types and
 destination preservation on failed queries. See the [Intel 286 reference,
 selector validation](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=190).
 
@@ -140,6 +140,12 @@ RTL with host models for memory, disk, interrupts, timers and keyboard.
 The same CPU booted an installed OS/2 1.30 Extended Edition UK FAT
 disk prepared in QEMU. The private AT fixture also provided BIOS drive
 tables, floppy detection, RTC interrupts and interrupt-driven ATA.
+The first disk boot ran the Extended Edition setup script. After the
+custom diskette prompt the simulator saved a disk snapshot. A cold boot
+of that snapshot reached Desktop Manager. Enter opened File Manager,
+and Down changed the selected directory from `C:\` to `C:\OS2`. This
+exercise covers the base OS and does not qualify optional EE services.
+
 For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
 `PROTECTONLY=YES`, no swapping and no DOS or PM drivers. `VER` reported
 1.30 and `DIR OS2\CMD.EXE` listed the file and returned to the prompt.
