@@ -706,8 +706,14 @@ the operand sequencer. Only real mode chains consecutive iterations
 directly on the bus.
 
 The protected dispatch checks the complete operand width against the
-cached limit and write permission. Segment loads defer POP's SP update
-and LDS/LES's register update until the selector validates. String
+cached bounds and write permission. For expand-down data the lower bound
+is one byte past the descriptor limit and the upper bound is FFFFh. The
+17-bit lower bound preserves the empty segment when the limit is FFFFh.
+Stack checks use the same bounds for complete frames and individual words.
+The same type bit on code denotes a conforming segment. Calling it
+keeps the caller's CPL and stack. A return uses the saved selector's RPL.
+Segment loads defer POP's SP update and LDS/LES's register update until
+the selector validates. String
 instructions retain the source override and check each element before
 issuing either operand. A fault preserves the prefix IP and the indices
 and count of the next element. Taken near branches check CS.limit before

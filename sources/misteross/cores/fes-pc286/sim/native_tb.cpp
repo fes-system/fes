@@ -1275,7 +1275,7 @@ void ProtectedEntry(Vfes_286 &dut) {
     run(0);
     Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
             "word straddling data limit");
-    for (unsigned rights : {0x12u, 0x98u, 0x96u, 0x82u}) {
+    for (unsigned rights : {0x12u, 0x98u, 0x86u, 0x82u}) {
         prepare();
         descriptor(16, data, 0x21, rights);
         run(0);
@@ -1656,6 +1656,25 @@ void ProtectedInterrupts(Vfes_286 &dut) {
                     (dut.register_image[1] >> 16) == 0 && word(outer + 0x6e) == 0x2831 &&
                     word(data + 1) == 0x2831 && word(tss + 2) == 0xe0 && word(tss + 4) == 16,
                     "system selector readback, busy bit, DS invalidation or outer IRET");
+        }
+    }
+    // OS/2 calls shared conforming code through an LDT selector.
+    // The target DPL is 2 but the caller must remain in ring 3.
+    for (unsigned access : {0xdeu, 0x5eu, 0xdau}) {
+        task(3);
+        descriptor(ldt + 16, data, 0xff, access);
+        const uint8_t call[]{0x9a,0x20,0,22,0,0xfa};
+        const uint8_t body[]{0x8c,0xcb,0xcb}; // MOV BX,CS / RETF
+        std::copy(std::begin(call), std::end(call), mem.bytes.begin() + user);
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + data + 0x20);
+        if (access == 0x5e) gate(11, 0x86);
+        run();
+        if (access == 0xde) {
+            outer_fault(3, 0, 5);
+            Require((dut.register_image[1] >> 16) == 23 && mem.bytes[ldt + 21] == 0xdf,
+                    "conforming CALL changed CPL or missed accessed bit");
+        } else {
+            outer_fault(3, 20, 0);
         }
     }
     task(3);
@@ -2137,6 +2156,43 @@ void ProtectedInterrupts(Vfes_286 &dut) {
     Require(dut.halted && dut.cs == 24 && word(stack + 0xea) == 0 && word(stack + 0xec) == at + 3 &&
             (dut.register_image[0] & 0xffff) == 16, "POPA partially restored registers");
     std::cout << "PASS PC286 protected address, integer, stack and near control operations\n";
+
+    // DOS extenders can probe invalid instructions with an installed
+    // #UD handler. Save the original IP, skip the two bytes and resume.
+    prepare({0x0f,0xff,0xb0,0x28}, 6, {0x5b,0x83,0xc3,2,0x53,0xcf});
+    run();
+    returned(at + 5);
+    Require(dut.al == 0x28 && (dut.register_image[1] >> 16) == at + 2, "invalid opcode return");
+    prepare({0xb0,0x99,0x04,1,0x27,0x73,0x02,0xb0,0x42,0xd4,10,0xd5,10}, 13, {0xf4});
+    run();
+    returned(at + 14);
+    Require(dut.al == 0x42, "protected decimal adjust");
+
+    mem.extended_write_end = data + 0x10000;
+    // Expand-down limits exclude the limit byte itself. OS/2 accesses
+    // the stack through ES before installing the same descriptor in SS.
+    prepare({0xb8,32,0,0x8e,0xc0,0x26,0xa3,0xfe,0xff,
+             0x26,0xa0,0xfd,0xff}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xfffd, 0x96);
+    run();
+    fault_frame(0, at + 9);
+    Require(word(data + 0xfffe) == 32 && mem.bytes[gdt + 37] == 0x97, "expand-down upper word");
+    prepare({0xb8,32,0,0x8e,0xd0,0xbc,0,0,0x60,0x61,0xf4}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xffef, 0x96);
+    run();
+    Require(dut.halted && dut.cs == 8 && dut.ip == at + 11 && (dut.register_image[2] & 0xffff) == 0 &&
+            word(data + 0xfffe) == 32, "expand-down stack round trip");
+    for (unsigned limit : {0xfffeu,0xffffu}) {
+        prepare({0xb8,32,0,0x8e,0xd8,0xa1,0xff,0xff}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, limit, 0x94);
+        if (limit == 0xffff) mem.bytes[code + at + 5] = 0xa0;
+        run();
+        fault_frame(0, at + 5);
+    }
+    std::cout << "PASS PC286 protected decimal adjust, #UD and expand-down segments\n";
 
     // A readable code alias and read-only data are both legal sources.
     // The following ADD must fault before the read-modify-write.

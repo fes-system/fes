@@ -38,9 +38,9 @@ run. The test uses the diagnostic BIOS and does not require Windows media.
 
 ### Protected instructions and memory
 
-The core accepts readable nonconforming code and expand-up data at all
-four privilege levels. DS and ES can also hold read-only data or readable
-code. SS must be writable. LAR, LSL, VERR, VERW and ARPL accept register
+The core accepts readable code and both expand-up and expand-down
+data at all four privilege levels. DS and ES can also hold read-only
+data or readable code. SS must be writable. LAR, LSL, VERR, VERW and ARPL accept register
 and memory operands. The tests check privilege, descriptor types and
 destination preservation on failed queries. See the [Intel 286 reference,
 selector validation](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=190).
@@ -51,8 +51,11 @@ branches, loops, stack frames, PUSHA/POPA and flag transfers. The string
 tests include a REP MOVSW that faults on its second word. The handler
 reloads ES and returns to the REP prefix. The test counts memory writes
 to check that the first word was copied only once. Unsupported instructions
-still stop explicitly. Expand-down segments and conforming execution
-are outside this subset.
+still stop explicitly. Reserved two-byte opcodes such as 0F FF deliver
+#UD through the IDT. The tests cover restarting through the handler,
+decimal adjustment and expand-down data and stack boundaries.
+A ring 3 test calls a ring 2 conforming segment through the LDT,
+checks that CS retains ring 3 and returns on the original stack.
 
 LMSW leaves the real-mode segment caches usable until each segment is
 reloaded. A guest can finish a procedure on its original stack after
@@ -129,8 +132,20 @@ The test assembles the AT firmware with `PC286_PROTECTED_RETURN=1`
 for the [AT CMOS 09h block-move return](https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/bios/System_BIOS_for_IBM_PC_XT_AT_Computers_and_Compatibles_198908.pdf#page=140).
 Other CMOS values follow cold startup. Board builds leave both options off.
 
-These are functional simulations. Protected-mode silicon timing and
-Windows 3.1 Standard Mode boot remain unverified.
+A private functional simulation booted MS-DOS 6.22 and ran Windows
+3.11 OEM with `WIN /S`. Enter in Program Manager opened File Manager
+and displayed the Windows directory. This used the opt-in CPU and VGA
+RTL with host models for memory, disk, interrupts, timers and keyboard.
+
+The same CPU booted an installed OS/2 1.30 Extended Edition UK FAT
+disk prepared in QEMU. The private AT fixture also provided BIOS drive
+tables, floppy detection, RTC interrupts and interrupt-driven ATA.
+For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
+`PROTECTONLY=YES`, no swapping and no DOS or PM drivers. `VER` reported
+1.30 and `DIR OS2\CMD.EXE` listed the file and returned to the prompt.
+
+The private media and probe are outside the regression suite. Protected
+mode remains unqualified for silicon timing and board use.
 
 ## First-party timing slice
 
@@ -819,8 +834,8 @@ The ROM is `sources/misteross/build/sim/fes-pc286-native/fes-at286/bios.bin`.
 The simulation verifies the POST banner in VGA memory, the POST codes on
 port 80h, and the boot to the pinned FreeDOS prompt. It then runs the
 existing ATA, keyboard, memory, graphics and speaker checks. This target
-uses the real-mode AT services. Windows 3.1 Standard Mode requires
-further protected-mode CPU support.
+uses the real-mode AT services. The [Standard Mode experiment](#experimental-protected-mode-entry)
+uses a separate CPU configuration.
 
 The ATA BIOS waits for a bounded 16 batches of 65,535 status polls in both
 the data and write-completion phases. This allows for a paged backing disk
