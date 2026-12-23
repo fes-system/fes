@@ -115,6 +115,9 @@ def check_timing(path: Path) -> list:
     return analyses
 
 
+DE10_MACHINE = (*MACHINE, f"{AT}/rtl/pc386_fdc.sv")
+
+
 def machine_program() -> str:
     # Import the exact scheduled graph checked by the lockstep bench.
     # Preserve the M10Ks for Quartus and expand small register arrays.
@@ -125,8 +128,8 @@ def machine_program() -> str:
     return (
         "read_json /dev/stdin; setattr -mod -unset top pc286_step; "
         f"read_verilog -sv -defer -DPC286_PIPELINE {includes} "
-        f"{PC}/rtl/pc286_pipeline.sv {' '.join(MACHINE)}; "
-        "hierarchy -check -top pc286_system; proc -norom; flatten; opt -purge; "
+        f"{PC}/rtl/pc286_pipeline.sv {' '.join(DE10_MACHINE)}; "
+        "hierarchy -check -top pc286_system -chparam PROTECTED_ENTRY 1; proc -norom; flatten; opt -purge; "
         "memory_collect; memory_map t:$mem_v2 r:WR_PORTS>1 %i a:ramstyle %d; "
         # A registered head keeps the 16-entry VGA request FIFO from
         # feeding planar writes through two M10Ks in a single clock.
@@ -143,7 +146,7 @@ STEP_SOURCES = (f"{PC}/rtl/pc286_step.sv", *CPU)
 
 
 def canonical_elaboration() -> str:
-    return "\n".join((*pc286_pipeline.programs(Path("$PROJECT"), STEP_SOURCES), machine_program())) + "\n"
+    return "\n".join((*pc286_pipeline.programs(Path("$PROJECT"), STEP_SOURCES, protected=True), machine_program())) + "\n"
 
 
 def main() -> None:
@@ -173,12 +176,11 @@ def main() -> None:
     # Keep the diagnostic ROM separate from the board producer's input.
     firmware(args.firmware, args.firmware if args.protected_system else ROOT)
     if args.file_list:
-        extra = (f"{AT}/rtl/pc386_fdc.sv",) if args.protected_system else ()
-        args.file_list.write_text("\n".join((*CPU, *MACHINE, *extra)) + "\n")
+        args.file_list.write_text("\n".join((*CPU, *DE10_MACHINE)) + "\n")
         return
     project = args.project.resolve()
     project.mkdir(parents=True, exist_ok=False)
-    pc286_pipeline.build(args.yosys, ROOT, project, STEP_SOURCES)
+    pc286_pipeline.build(args.yosys, ROOT, project, STEP_SOURCES, protected=True)
     with (project / "step.json").open("rb") as step, (project / "pc286_system.v").open("wb") as board:
         subprocess.run([args.yosys, "-q", "-p", machine_program()], stdin=step, stdout=board,
                        check=True, cwd=ROOT, timeout=600)

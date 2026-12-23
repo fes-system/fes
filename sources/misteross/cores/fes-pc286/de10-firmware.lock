@@ -1,0 +1,4 @@
+# DE10 protected AT BIOS, VGA option ROM and interleaved FPGA ROM.
+bios = "e1b15104c0641cbb8897f822ae3817a8ee31e6b3ac0bab819304e0452a36fe5c"
+vgabios = "ea1fffcfa6110523f7b8c7e584c019c58353b824b0c50725bcfdf0e851c204fb"
+rom_hex = "2b4830b84360c7c69bf0acfa41a97a27a02ee12bc2555b064d6b1722a95e7de1"

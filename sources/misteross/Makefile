@@ -3036,7 +3036,7 @@ sim-fes-pc286-shutdown:
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_shutdown_tb \
 		--Mdir $(PC286_SHUTDOWN) $(VERILATOR_WAIVERS) \
 		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286)/rtl/pc286_native_cpu.sv \
-		$(PC286)/rtl/pc286_at_bus.sv $(PC286)/sim/native_shutdown_tb.sv
+		$(PC286)/rtl/pc286_at_bus.sv $(PC286)/sim/native_shutdown_tb.sv $(PC286_LOCKSTEP)
 	cd $(PC286_SHUTDOWN) && ./Vnative_shutdown_tb
 
 .PHONY: sim-fes-pc286-protected
@@ -3198,7 +3198,8 @@ pc286-board-firmware:
 	mkdir -p $(PC286_BOARD_FW)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_BOARD_FW)/vgabios.bin
 	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
-		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_PROTECTED_RETURN=1 \
+		--defsym PC286_AT_SYSTEM=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_BOARD_FW)/bios.o $(PC286_BOARD_FW)/bios.bin
 
 PC286_DOS_DISK ?= $(PC286_NATIVE_BUILD)/pc286.img
@@ -3225,9 +3226,9 @@ pc286-de10-lockstep: pc286-de10-project
 	$(MAKE) pc286-check-step
 
 pc286-check-step:
-	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh \
+	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-shutdown \
 		PC286_NATIVE_BUILD="$(abspath $(PC286_PROJECT))/lockstep" \
-		PC286_LOCKSTEP="-j 4 $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
+		PC286_LOCKSTEP="-j 4 -DPC286_CHECK_PROTECTED $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
 
 pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
@@ -3246,7 +3247,7 @@ endef
 
 sim-fes-pc286-system: pc286-board-firmware pc286-at-image
 	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
-	$(call pc286_system_model,$(PC286_NATIVE_BUILD)/system,$(PC286_VIDEO_BUILD)/system.f,$(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))))
+	$(call pc286_system_model,$(PC286_NATIVE_BUILD)/system,$(PC286_VIDEO_BUILD)/system.f,"-GPROTECTED_ENTRY=1'b1" $(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))))
 	$(PC286_NATIVE_BUILD)/system/Vpc286_system_tb $(PC286_VIDEO_BUILD)/video.img
 
 # A separate working directory keeps the test ROM away from board builds.

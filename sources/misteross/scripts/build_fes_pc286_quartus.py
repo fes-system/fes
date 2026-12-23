@@ -30,7 +30,7 @@ PC, AT = project.PC, project.AT
 RECIPE = "scripts/build_fes_pc286_quartus.py"
 LOCK = f"{PC}/quartus.lock"
 TOOLCHAIN_LOCK = f"{AT}/toolchain.lock"
-FIRMWARE = f"{PC}/firmware.lock"
+FIRMWARE = f"{PC}/de10-firmware.lock"
 ABI = f"{project.COMMON}/generated/fes_computer.vh"
 DEVICE = "5CSEBA6U23I7"
 INTERFACES = ("fes.video.fixed-720p60", "fes.keyboard.events", "fes.audio.pcm-s16-stereo-48k",
@@ -60,7 +60,7 @@ def source_roots(root):
              "Makefile", "scripts/run_logged.sh", *source_closure.TOOLCHAIN_RECIPE_FILES}
     for script in ("build_fes_pc286_quartus", "build_pc286_vgabios", "build_pc386_firmware"):
         roots.update(source_closure.imports(script, root))
-    roots.update(path for path in (*project.MACHINE, *project.SHELL)
+    roots.update(path for path in (*project.DE10_MACHINE, *project.SHELL)
                  if not source_closure.covered(path, roots))
     return sorted(roots)
 
