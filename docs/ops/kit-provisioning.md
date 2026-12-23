@@ -108,6 +108,31 @@ the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
 (`DE25_POOL_HELD=1`) writes its own ledger claim. Optional
 `--wait-timeout` seconds returns exit 124; `0` waits indefinitely.
 
+### Conditions of every DE25 job
+
+While a job has the kit, the pool runs
+[`hil_conditions.py`](../../scripts/powerboat/hil_conditions.py) beside it. It
+samples, every five seconds, the kit's CPU, load, busiest processes and network
+traffic, and each connection from Powerboat to the kit with the program that
+owns it. So a skipped frame or lost sound block can be checked against what
+else was using the kit, such as a live monitor page.
+
+- The pool prints a one-line summary at the end of the job.
+- `conditions.json` (means, peaks, connections) goes to the job's run directory
+  when it names one with `DE25_RUN_DIR` or `--run-dir`.
+- `~/fes-hil/conditions/<KIT>/<UTC time>/` has the same file and
+  `samples.jsonl`, with a timestamp on every sample. The newest 60 per kit are
+  kept.
+
+It reads only, over one SSH session, and its trouble never changes a job's
+result. A kit running FesOS, or one that is rebooting, gives no samples of its
+own for that time; the connections from Powerboat are still recorded once the
+kit has answered over SSH in that job. A stream opened straight from another
+machine shows as a connection, without its rate.
+
+Keep `hil_conditions.py` next to an installed copy of `de25_pool.py`; without
+it, jobs run as before and nothing is recorded.
+
 ### HELD versus RESTORE_INCOMPLETE
 
 Set and clear a keep-out only with

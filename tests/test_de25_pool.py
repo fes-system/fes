@@ -170,7 +170,8 @@ class De25PoolQueueTests(unittest.TestCase):
                             "exec sh -c \"$command\"\n")
             kssh.chmod(0o755)
             boards = _make_boards(root)
-            with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {"DE25_KSSH": str(kssh)}), \
+            with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {
+                    "DE25_KSSH": str(kssh), "DE25_CONDITIONS_DIR": str(root / "conditions")}), \
                     patch.dict(pool._KEEP_OUT_SEEN, clear=True):
                 yield root, boards
 
@@ -220,6 +221,34 @@ class De25PoolQueueTests(unittest.TestCase):
             self.assertFalse(user.exists())
             self.assertEqual(self.run_pool(root, "raise SystemExit(7)", only="CBL")[0], 7)
             self.assertFalse(user.exists())
+
+    def test_job_conditions_are_recorded_with_its_evidence(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            run = root / "run"
+            run.mkdir()
+            code = "import time; time.sleep(1); raise SystemExit(3)"
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(run)}):
+                status, errors = self.run_pool(root, code, only="CBL")
+            self.assertEqual(status, 3)
+            self.assertIn("de25_pool: conditions: ", errors)
+            self.assertEqual(json.loads((run / "conditions.json").read_text())["kit"], "CBL")
+            self.assertEqual(len(list((root / "conditions/CBL").iterdir())), 1)
+
+    def test_recorder_trouble_does_not_touch_the_job(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            (root / "conditions").write_text("in the way")
+            status, errors = self.run_pool(root, "raise SystemExit(7)", only="CBL")
+            self.assertEqual(status, 7)
+            self.assertIn("conditions are not recorded", errors)
+            self.assertNotIn("IN USE", pool._last_heading(boards["TRWU8CBL"]["status"]))
+
+    def test_old_conditions_are_cleared(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _), patch.object(pool, "CONDITIONS_KEPT_PER_KIT", 2):
+            for name in ("20260101T000000", "20260102T000000", "20260103T000000"):
+                (root / "conditions/CBL" / name).mkdir(parents=True)
+            self.run_pool(root, "import time; time.sleep(1)", only="CBL")
+            kept = sorted(path.name for path in (root / "conditions/CBL").iterdir())
+            self.assertEqual((len(kept), kept[0]), (2, "20260103T000000"))
 
     def test_wait_preserves_strict_fifo_order_and_sets_pool_held_env(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-fifo-") as tmp:
