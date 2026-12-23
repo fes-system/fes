@@ -5,8 +5,9 @@
 //
 // The window model waits at random, returns reads in order after a random
 // latency, and applies each write burst only when it sends that burst's write
-// response, so a read the shell issued before an earlier write had completed
-// would see stale data. The core's reference memory is updated in the core's
+// response, so a read the shell issued before an earlier write to the same
+// place had completed would see stale data. A read of any other place must not
+// wait for the write. The core's reference memory is updated in the core's
 // own order; every word it reads must match it. The bench also checks that
 // no window burst crosses 4 KiB or leaves the grant, that capture's pattern
 // survives, that a DDRAM command outside the window or into the capture slots
@@ -345,8 +346,32 @@ int main(int argc, char **argv) {
     core_words[0x1081] = 0xa5a5a5a5a5a5a5a5ull;
     for (int i = 0; i < 1200; ++i) step();
     read_word(0x1081);
+    // 5. A read goes past a write that shares no beat with it, and only then.
+    auto write_then_read = [&](uint32_t written, uint32_t read) {
+        for (int i = 0; i < 400; ++i) step();
+        const uint64_t before = win.reads_past, words = core.words_checked;
+        for (const bool reading : {false, true}) {
+            const uint64_t ops = core.reads + core.writes;
+            core.word = reading ? read : written;
+            core.burst = reading ? 4 : 1;
+            core.beat = 0;
+            (reading ? core.reading : core.writing) = true;
+            for (int i = 0; i < 4000 && core.reads + core.writes == ops; ++i) step();
+        }
+        for (int i = 0; i < 4000 && core.words_checked != words + 4; ++i) step();
+        CHECK(core.words_checked == words + 4, "a read of 0x%x after a write to 0x%x got no answer", read, written);
+        return win.reads_past - before;
+    };
+    uint64_t past = 0;
+    for (uint32_t word = 0x2000; word < 0x2400; word += 8) {
+        past += write_then_read(word, word + 2);       // the beats after it
+        past += write_then_read(word + 6, word + 2);   // ... and before it
+        for (uint32_t same = word; same < word + 4; ++same)
+            CHECK(write_then_read(same, word) == 0, "a read of 0x%x went past a write to 0x%x", word, same);
+    }
+    CHECK(past >= 128, "%llu of 256 reads went past a write elsewhere", (unsigned long long)past);
 
-    // 5. A refused command: past the span, where the capture slots' span went.
+    // 6. A refused command: past the span, where the capture slots' span went.
     for (int i = 0; i < 2000; ++i) step();
     CHECK(top->idle, "window not idle before the refused read");
     uint64_t reads_before = win.read_bursts;

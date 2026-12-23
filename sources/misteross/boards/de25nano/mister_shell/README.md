@@ -199,8 +199,9 @@ records why ports are forks behind one versioned shell. The contract is
   (the half a burst does not cover is masked on a write and dropped on a
   read), splits it at 4 KiB, rebases it on the grant and shares the master
   with capture, a write burst at a time. The bridge may reorder a read and a
-  write, so DDRAM changes direction only once the other direction has
-  drained. Capture keeps its slots at window offsets `0x0A00000-0x0FFFFFF`,
+  write, so a DDRAM read waits for the earlier DDRAM writes it shares a beat
+  with, and passes the rest and capture's; a DDRAM write waits for all read
+  data. Capture keeps its slots at window offsets `0x0A00000-0x0FFFFFF`,
   where every DE25 runtime reads them, so DDRAM offsets in that range are
   moved to the window's top 6 MiB: a core sees one contiguous 250 MiB from
   `0x30000000` to `0x3F9FFFFF`. A DDRAM command past that, or without a grant,
