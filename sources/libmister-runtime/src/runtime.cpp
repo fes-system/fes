@@ -21,14 +21,19 @@
 #include <chrono>
 #include <cerrno>
 #include <condition_variable>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <mutex>
 #include <limits>
 #include <thread>
 #include <utility>
+#include <vector>
 #if defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/random.h>
+#include <unistd.h>
 #elif defined(__APPLE__)
 #include <sys/random.h>
 #include <unistd.h>
@@ -45,6 +50,42 @@ constexpr std::chrono::milliseconds kMenuFrameMutationWait(2000);
 Error Busy(const char* message)
 {
 	return {ErrorCode::busy, message, "lifecycle"};
+}
+
+std::uint64_t CaptureMonotonicNs();
+
+// Kit test only (issue 945), never for main: `touch /run/fes-vram-dump/request`
+// and the next frame capture copies the first 1 MiB of the running core's DDR
+// window, the PSX core's video memory, to /run/fes-vram-dump/<monotonic ns>.bin.
+// The window is mapped read-only and unmapped before the capture goes on.
+void DumpVideoMemory(Hardware& hardware)
+{
+#if defined(__linux__)
+	constexpr std::size_t bytes = 1u << 20;
+	if (unlink("/run/fes-vram-dump/request") != 0) return;
+	int window = -1;
+	if (!hardware.DuplicateNativeCaptureWindow(&window).ok() || window < 0) return;
+	void* map = mmap(nullptr, bytes, PROT_READ, MAP_SHARED, window, 0);
+	close(window);
+	if (map == MAP_FAILED) return;
+	std::vector<std::uint32_t> copy(bytes / 4);
+	const auto* words = static_cast<const volatile std::uint32_t*>(map);
+	for (std::size_t i = 0; i < copy.size(); ++i) copy[i] = words[i];
+	munmap(map, bytes);
+	const std::string name = "/run/fes-vram-dump/" + std::to_string(CaptureMonotonicNs()) + ".bin";
+	const int out = open((name + ".part").c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+	if (out < 0) return;
+	const char* data = reinterpret_cast<const char*>(copy.data());
+	std::size_t done = 0;
+	while (done < bytes) {
+		const ssize_t wrote = write(out, data + done, bytes - done);
+		if (wrote <= 0) break;
+		done += static_cast<std::size_t>(wrote);
+	}
+	if (close(out) == 0 && done == bytes) (void)rename((name + ".part").c_str(), name.c_str());
+#else
+	(void)hardware;
+#endif
 }
 
 std::uint64_t CaptureMonotonicNs()
@@ -1700,6 +1741,7 @@ public:
     {
         if (!result) return Invalid("missing frame capture output");
         *result = {};
+        DumpVideoMemory(hardware_);
         std::future<CapturedFrame> queued;
         std::future<DreamcastFrame> dc_queued;
         bool use_dc = false;
