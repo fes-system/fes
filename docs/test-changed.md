@@ -299,11 +299,12 @@ fixtures and source copies. It does **not** replace `make check`'s committed-sou
 selection gate. Parent platform/image packaging suites and the UI boundary
 check are outside this focused command. Individual tests may report
 their own skips; a passing command does not turn a skipped test into coverage.
-CI runs the same selected parent cases in disjoint `software` and `media`
-partitions, each retaining the 45-minute job cap. The media partition exists
-only when requested and owns container provisioning and platform/image checks.
-The software partition retains all other cases, including selected video tests,
-so snapshot download retries cannot consume their test budget. The integration
+CI runs the same selected parent cases in disjoint `software`, `video` and
+`media` partitions, each retaining the 45-minute job cap. The video and media
+partitions exist only when requested. Video runs the full-device producer and
+publication classes; media owns container provisioning and platform/image
+checks, so snapshot download retries cannot consume another partition's budget.
+The software partition retains all other cases. The integration
 gate requires the exact planned partition matrix and every partition to pass.
 Local parent commands keep the combined `all` partition by default.
 The recipe tests access bundle helpers through a module import (`from tests

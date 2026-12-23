@@ -5,7 +5,8 @@
 module fes_hdmi_pr_audio_mux (
     input  wire        clk_sys,
     input  wire        pr_frozen,
-    input  wire [15:0] slot_audio_sample,
+    input  wire [15:0] slot_audio_left,
+    input  wire [15:0] slot_audio_right,
     input  wire [15:0] menu_audio_left,
     input  wire [15:0] menu_audio_right,
     input  wire        menu_audio_active,
@@ -26,7 +27,7 @@ module fes_hdmi_pr_audio_mux (
         audio_lrclk_sync    <= {audio_lrclk_sync[0], audio_lrclk};
         audio_lrclk_prev    <= audio_lrclk_sync[1];
         menu_audio_pop      <= audio_lrclk_sync[1] && !audio_lrclk_prev;
-        latched_audio_left  <= pr_frozen_src ? menu_audio_left  : (menu_audio_active ? menu_audio_left  : slot_audio_sample);
-        latched_audio_right <= pr_frozen_src ? menu_audio_right : (menu_audio_active ? menu_audio_right : slot_audio_sample);
+        latched_audio_left  <= pr_frozen_src ? menu_audio_left  : (menu_audio_active ? menu_audio_left  : slot_audio_left);
+        latched_audio_right <= pr_frozen_src ? menu_audio_right : (menu_audio_active ? menu_audio_right : slot_audio_right);
     end
 endmodule
