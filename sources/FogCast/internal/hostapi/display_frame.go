@@ -2,7 +2,6 @@ package hostapi
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -17,7 +16,10 @@ type displayFrameHostService interface {
 	OpenDisplayStream(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error)
 }
 
-func registerDisplayFrameRoutes(mux *http.ServeMux, service Service) {
+func registerDisplayFrameRoutes(mux *http.ServeMux, service Service, hub *StreamHub) {
+	if hub == nil {
+		hub = NewStreamHub()
+	}
 	mux.HandleFunc("GET /api/v1/session/frame", func(w http.ResponseWriter, r *http.Request) {
 		target := r.URL.Query().Get("target")
 		if !configuredSessionTarget(service, target) {
@@ -109,38 +111,39 @@ func registerDisplayFrameRoutes(mux *http.ServeMux, service Service) {
 			writeError(w, http.StatusNotImplemented, string(protocol.CodeUnsupportedOperation), "display frame capture is unsupported")
 			return
 		}
-		upstream, err := svc.OpenDisplayStream(r.Context(), target, opts)
+		sub, headers, err := hub.SubscribeDisplay(r.Context(), svc, target, opts)
 		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
 			writeSessionError(w, err)
 			return
 		}
-		defer upstream.Body.Close()
+		defer sub.Close()
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if ct := upstream.Header.Get("Content-Type"); ct != "" {
+		if ct := headers.Get("Content-Type"); ct != "" {
 			w.Header().Set("Content-Type", ct)
 		}
 		w.WriteHeader(http.StatusOK)
 
 		rc := http.NewResponseController(w)
 		flusher, _ := w.(http.Flusher)
-		buf := make([]byte, 32*1024)
 		for {
-			n, readErr := upstream.Body.Read(buf)
-			if n > 0 {
+			select {
+			case <-r.Context().Done():
+				return
+			case chunk, ok := <-sub.Ch():
+				if !ok {
+					return
+				}
 				_ = rc.SetWriteDeadline(time.Now().Add(displayStreamWriteTimeout))
-				if _, writeErr := w.Write(buf[:n]); writeErr != nil {
+				if _, writeErr := w.Write(chunk); writeErr != nil {
 					return
 				}
 				if flusher != nil {
 					flusher.Flush()
 				}
-			}
-			if readErr != nil {
-				if readErr != io.EOF {
-					return
-				}
-				return
 			}
 		}
 	})

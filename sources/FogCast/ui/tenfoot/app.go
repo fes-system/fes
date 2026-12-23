@@ -381,6 +381,7 @@ type App struct {
 	displayLacks50           bool
 	displayEDIDSeen          string
 	settingsOverrides        SettingsOverrides
+	coreProfiles             coreOptionsPanel
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string
 	settingsScopeGame        string

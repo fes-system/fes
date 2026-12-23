@@ -628,6 +628,8 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
 	}
+	nativeProgramBackend.SetCoreOptionRecords(startup.CoreRecords)
+	app.SetCoreOptions(nativeProgramBackend.CoreOptionTargets)
 	if startup.CoreRecordsError != nil {
 		fmt.Printf("FES_NANO_CORE_RECORDS ignored: %v\n", startup.CoreRecordsError)
 	}
@@ -838,7 +840,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	defer stopAgent()
 	stopCatalog := func() {}
-	if paired && expectedTenfootUARTOnly != "1" && iface != nil {
+	if paired && expectedTenfootUARTOnly != "1" {
 		stopCatalog = startProgramCatalog(app, iface, nativeProgramBackend, programService, store, openedPkgStore, programStorageCtrl, startup, firmwarePRSession != nil)
 	}
 	defer stopCatalog()

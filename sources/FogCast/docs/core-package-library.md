@@ -1029,6 +1029,11 @@ refused with its name. FES never ships ROMs. The game starts with the MRA's
 default DIP switches; changing them and saving high scores are not supported
 yet.
 
+The core says how its picture is turned. A port that declares
+`fes.arcade.rotation` leaves that to the MRA's `rotation` tag instead:
+`horizontal`, `vertical (cw)`, `vertical (ccw)` or `horizontal (180)`. Any other
+text, or no tag, leaves it to the core.
+
 ## PC Engine CD BIN/CUE and CHD
 
 On DE10-Nano, install one `mister.pce` package using the MiSTer PC Engine

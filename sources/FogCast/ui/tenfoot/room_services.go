@@ -38,8 +38,9 @@ type RoomSnapshot struct {
 	// ReducedMotion is the launcher preference currently exposed to the script.
 	ReducedMotion bool
 	// DuringPlay means the room owns local navigation while the core runs.
-	DuringPlay bool
-	Notice     string
+	DuringPlay   bool
+	CoreSettings bool
+	Notice       string
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool

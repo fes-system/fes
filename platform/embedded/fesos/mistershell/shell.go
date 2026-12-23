@@ -11,17 +11,16 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	g "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
-	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (
 	targetFileIO uint8 = 0
 	targetUserIO uint8 = 1
 
-	maxConfigBytes       = 4096
-	mediaChunkBytes      = 4096
-	defaultMediaTimeout  = 30 * time.Second
-	ownedGpoMask         = g.FesMisterShellGpStrobeMask | g.FesMisterShellGpFileSelectMask | g.FesMisterShellGpOsdSelectMask | g.FesMisterShellGpUserSelectMask | g.FesMisterShellGpDataMask
+	maxConfigBytes      = 4096
+	mediaChunkBytes     = 4096
+	defaultMediaTimeout = 30 * time.Second
+	ownedGpoMask        = g.FesMisterShellGpStrobeMask | g.FesMisterShellGpFileSelectMask | g.FesMisterShellGpOsdSelectMask | g.FesMisterShellGpUserSelectMask | g.FesMisterShellGpDataMask
 )
 
 var (
@@ -54,16 +53,20 @@ func withBatch(base IO, fn func(IO) error) error {
 // Driver owns the GP SPI control channel and Display channel for one open
 // fes.mister-shell session.
 type Driver struct {
-	mu       sync.Mutex
-	io       IO
-	limits   computer.Limits
-	minor    uint16
-	gpo      uint32
-	wide     bool
-	config   string
-	coreName string
-	joystick []JoystickEntry
-	display  *Display
+	mu          sync.Mutex
+	io          IO
+	limits      computer.Limits
+	minor       uint16
+	gpo         uint32
+	wide        bool
+	config      string
+	coreName    string
+	joystick    []JoystickEntry
+	options     []statusOption
+	statusWords [8]uint16
+	fileSent    bool
+	running     bool
+	display     *Display
 }
 
 // Open validates the fes.mister-shell hardware block, synchronizes with the
@@ -106,7 +109,8 @@ func Open(ctx context.Context, io IO, limits computer.Limits, declaredMinor uint
 		return nil, fmt.Errorf("%w: MiSTer core returned an empty configuration string", ErrIdentity)
 	}
 	d.joystick = JoystickMap(d.config)
-	if err := d.status(ctx, true, deadline); err != nil {
+	d.options = parseOptions(d.config)
+	if err := d.status(ctx, d.statusWords, true, deadline); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -175,7 +179,7 @@ func (d *Driver) Start(ctx context.Context) error {
 	if err := d.setRun(ctx, true, deadline); err != nil {
 		return err
 	}
-	return d.status(ctx, false, deadline)
+	return d.status(ctx, d.statusWords, false, deadline)
 }
 
 // WaitVideoReady polls STATUS until VIDEO_READY asserts, failing immediately on FAULT.
@@ -237,11 +241,19 @@ func (d *Driver) SetButtons(ctx context.Context, mask uint16) error {
 // LoadMedia sends bytes to the core's first visible file slot using MiSTer File
 // I/O (0x55/0x56/0x53/0x54/0x53), matching Main_MiSTer and Linux De25MisterShellCoreDriver.
 func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
-	if d == nil || ctx == nil {
-		return computer.ErrArgument
+	cartridge, err := ParseCartridge(data)
+	if err != nil {
+		return err
 	}
-	if len(data) == 0 || int64(len(data)) > protocol.MaxMediaStreamBytes {
-		return fmt.Errorf("%w: invalid MiSTer media length %d", computer.ErrArgument, len(data))
+	return d.LoadCartridge(ctx, cartridge, "", nil)
+}
+
+// LoadCartridge selects the advertised file type and applies the incoming
+// title's settings before issuing FileIO. A rejected transfer leaves the prior
+// cartridge and its switches intact. The resolver must not call the driver.
+func (d *Driver) LoadCartridge(ctx context.Context, cartridge Cartridge, extension string, resolve OptionResolver) error {
+	if d == nil || ctx == nil || len(cartridge.game) == 0 {
+		return computer.ErrArgument
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -250,34 +262,48 @@ func (d *Driver) LoadMedia(ctx context.Context, data []byte) error {
 	defer d.mu.Unlock()
 	deadline := d.opDeadline(ctx, defaultMediaTimeout)
 
-	maskResp, err := d.exchange(ctx, targetUserIO, []uint16{0x2e, 0}, deadline)
+	hideMask, err := d.menuMask(ctx, deadline)
 	if err != nil {
 		return err
 	}
-	var hideMask uint32
-	if len(maskResp) > 1 {
-		hideMask = uint32(maskResp[1])
-	}
-	entry, ok := FirstFileEntry(d.config, hideMask)
+	entry, ok := firstFileEntry(d.config, uint32(hideMask), extension)
 	if !ok {
 		return fmt.Errorf("%w: MiSTer core offers no visible file entry", computer.ErrArgument)
 	}
-	dotExt := "." + entry.Extension
-	upperChar := func(i int) uint16 {
-		if i >= len(dotExt) {
-			return 0
+	if resolve != nil {
+		if err := d.configureOptions(ctx, resolve, true); err != nil {
+			return err
 		}
-		b := dotExt[i]
-		if b >= 'a' && b <= 'z' {
-			b -= 'a' - 'A'
-		}
-		return uint16(b)
 	}
+	d.fileSent = true
+	for _, boot := range cartridge.boot {
+		if err := d.sendFile(ctx, FileEntry{Slot: boot.index}, boot.data, deadline); err != nil {
+			return err
+		}
+	}
+	return d.sendFile(ctx, entry, cartridge.game, deadline)
+}
+
+// A boot ROM has a fixed index and no extension command.
+func (d *Driver) sendFile(ctx context.Context, entry FileEntry, data []byte, deadline time.Time) error {
 	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x55, uint16(entry.Slot)}, deadline); err != nil {
 		return err
 	}
-	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x56, upperChar(0)<<8 | upperChar(1), upperChar(2)<<8 | upperChar(3)}, deadline); err != nil {
-		return err
+	if entry.Extension != "" {
+		dotExt := "." + entry.Extension
+		upperChar := func(i int) uint16 {
+			if i >= len(dotExt) {
+				return 0
+			}
+			b := dotExt[i]
+			if b >= 'a' && b <= 'z' {
+				b -= 'a' - 'A'
+			}
+			return uint16(b)
+		}
+		if _, err := d.exchange(ctx, targetFileIO, []uint16{0x56, upperChar(0)<<8 | upperChar(1), upperChar(2)<<8 | upperChar(3)}, deadline); err != nil {
+			return err
+		}
 	}
 	if _, err := d.exchange(ctx, targetFileIO, []uint16{0x53, 0xff}, deadline); err != nil {
 		return err
@@ -464,6 +490,7 @@ func (d *Driver) setRun(ctx context.Context, run bool, deadline time.Time) error
 	if control&g.FesMisterShellControlRun != want {
 		return fmt.Errorf("%w: MiSTer shell RUN=%t did not take (control=%#x)", ErrProtocol, run, control)
 	}
+	d.running = run
 	return nil
 }
 
@@ -499,12 +526,19 @@ func (d *Driver) readWide(ctx context.Context, deadline time.Time) error {
 	})
 }
 
-func (d *Driver) status(ctx context.Context, reset bool, deadline time.Time) error {
-	var r uint16
-	if reset {
-		r = 1
+func (d *Driver) menuMask(ctx context.Context, deadline time.Time) (uint16, error) {
+	reply, err := d.exchange(ctx, targetUserIO, []uint16{0x2e, 0}, deadline)
+	if err != nil {
+		return 0, err
 	}
-	_, err := d.exchange(ctx, targetUserIO, []uint16{0x1e, r, 0, 0, 0, 0, 0, 0, 0}, deadline)
+	return reply[1], nil
+}
+
+func (d *Driver) status(ctx context.Context, words [8]uint16, reset bool, deadline time.Time) error {
+	if reset {
+		words[0] |= 1
+	}
+	_, err := d.exchange(ctx, targetUserIO, append([]uint16{0x1e}, words[:]...), deadline)
 	return err
 }
 

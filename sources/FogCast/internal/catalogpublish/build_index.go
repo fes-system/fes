@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/appliance/software"
 	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 	"github.com/fes-system/fes/sources/software/internal/startergame"
@@ -179,10 +181,39 @@ func (p *publisher) buildCore(c CoreSpec) (corecatalog.CoreV2, error) {
 	case corecatalog.ArtifactFCore:
 		return p.buildFCore(c, iconRef, media)
 	case corecatalog.ArtifactMiSTerRBFRecipe:
+		if c.OptionsFile != "" {
+			return corecatalog.CoreV2{}, errors.New("options_file requires an fcore")
+		}
 		return p.buildMiSTerRecipeCore(c, iconRef, media)
 	default:
 		return corecatalog.CoreV2{}, fmt.Errorf("unsupported core artifact kind %q", kind)
 	}
+}
+
+// The publisher signs the declaration itself. No local paths enter the
+// index. DecodeIndexV2 checks the result against the archive's interfaces.
+func (p *publisher) readOptions(name string) (*coreoptions.Schema, error) {
+	if name == "" {
+		return nil, nil
+	}
+	data, err := readRegularBounded(p.resolvePath(name), corecatalog.MaxCoreRecordsBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !utf8.Valid(data) {
+		return nil, errors.New("invalid UTF-8")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var schema coreoptions.Schema
+	if err := dec.Decode(&schema); err != nil {
+		return nil, err
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		return nil, errors.New("trailing options data")
+	}
+	return &schema, nil
 }
 
 func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media corecatalog.MediaProfileV2) (corecatalog.CoreV2, error) {
@@ -239,6 +270,11 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 		if err := verifyContractSet(c.Compatibility.RequiredInterfaces, reqIfaces); err != nil {
 			return corecatalog.CoreV2{}, err
 		}
+	}
+
+	options, err := p.readOptions(c.OptionsFile)
+	if err != nil {
+		return corecatalog.CoreV2{}, fmt.Errorf("options_file: %w", err)
 	}
 
 	videoRefs := make([]corepackage.FactoryVideoReference, 0, len(c.VideoParts))
@@ -301,6 +337,7 @@ func (p *publisher) buildFCore(c CoreSpec, iconRef *corecatalog.BlobRef, media c
 		Standing:     corecatalog.CoreStanding(strings.TrimSpace(c.Standing)),
 		ReleaseScope: corecatalog.ReleaseScope(strings.TrimSpace(c.ReleaseScope)),
 		Presentation: c.Presentation,
+		Options:      options,
 		Source:       c.Source,
 		Credits:      c.Credits,
 		Version:      version,

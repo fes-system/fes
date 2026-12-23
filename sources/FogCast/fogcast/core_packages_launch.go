@@ -210,7 +210,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if snap.directCD != nil {
 			var direct *coreEntryMedia
 			var digest string
-			direct, digest, err = s.readDirectCD(ctx, entry.GameID)
+			direct, digest, err = s.readDirectCD(ctx, entry.GameID, inspection.Descriptor)
 			if err == nil && direct != nil {
 				direct.mediaID = digest
 				launchMedia = []*coreEntryMedia{direct}
