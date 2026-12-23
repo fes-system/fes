@@ -2,6 +2,7 @@ module fes_holly_ta_float_tb;
     logic clk = 0;
     always #5 clk <= !clk;
 
+    bit expect_fault;
     logic reset = 1, new_list = 0;
     logic valid = 0, last = 0, strip_ready = 0;
     logic [31:0] data = 0;
@@ -39,7 +40,7 @@ module fes_holly_ta_float_tb;
     end
 
     always @(posedge clk) begin
-        if (!reset && !new_list && fault) $fatal(1, "unexpected TA fault");
+        if (!reset && !new_list && !expect_fault && fault) $fatal(1, "unexpected TA fault");
     end
 
     task automatic word_in(input logic [31:0] value, input bit eop, input int gap);
@@ -182,6 +183,26 @@ module fes_holly_ta_float_tb;
             init_list(1'(i));
             send_strip(1'(i));
         end
+        for (int list = 0; list <= 4; list += 2) begin
+            init_list(1);
+            packet('{32'h80020000 | (list << 24), 32'hd0000000, 32'h94880400, 0, 0, 0, 0, 0});
+            for (int j = 0; j < 3; j++) begin
+                packet('{j == 2 ? 32'hffffffff : 32'he0000000, V, V, V, 0, 0, 0, 0});
+                assert (!strip_valid && !fault);
+            end
+            for (int i = 0; i < 8; i++) word_in(0, i == 7, 0);
+            @(negedge clk);
+            assert (idle && strip_size == 0 && list_done == (5'b1 << list));
+        end
+        // An unsupported strip cannot be discarded on its first vertex.
+        init_list(1);
+        packet('{32'h80020000, 32'hd0000000, 32'h94880400, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, V, V, V, 0, 0, 0, 0});
+        expect_fault = 1;
+        packet('{32'he0000000, X, Y, Z, 0, 0, 0, 0});
+        assert (fault && !strip_valid);
+        init_list(1);
+        expect_fault = 0;
         short_strips();
         reuse_face();
         $display("Holly split float TA UV32/UV16, face colour reuse and reset PASS");
