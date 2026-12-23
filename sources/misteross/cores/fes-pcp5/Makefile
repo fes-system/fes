@@ -47,12 +47,12 @@ $(OUT)/uv/Vpcp5_uv: rtl/pcp5_uv.sv sim/uv_tb.cpp sim/uv_sim.h Makefile
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_uv \
 	    --Mdir $(OUT)/uv $< $(abspath sim/uv_tb.cpp)
 
-$(OUT)/cache/Vpcp5_cached_exec: $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv sim/cache_tb.cpp sim/span_fixture.h Makefile
+$(OUT)/cache/Vpcp5_cached_exec: $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv sim/cache_tb.cpp sim/refill.h sim/span_fixture.h Makefile
 	mkdir -p $(OUT)/cache
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_cached_exec \
 	    --Mdir $(OUT)/cache $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv $(abspath sim/cache_tb.cpp)
 
-$(OUT)/at/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_memory_peek.vlt sim/at_memory_tb.cpp Makefile
+$(OUT)/at/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_memory_peek.vlt sim/at_memory_tb.cpp sim/refill.h Makefile
 	mkdir -p $(OUT)/at
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_at_memory \
 	    --Mdir $(OUT)/at $(filter %.vlt,$^) $(filter %.sv,$^) $(abspath sim/at_memory_tb.cpp)
@@ -60,7 +60,7 @@ $(OUT)/at/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv
 at-fetch-timing: $(OUT)/at-fetch-timing/Vpcp5_at_memory
 	$<
 
-$(OUT)/at-fetch-timing/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_fetch_timing_tb.cpp Makefile
+$(OUT)/at-fetch-timing/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_fetch_timing_tb.cpp sim/refill.h Makefile
 	mkdir -p $(OUT)/at-fetch-timing
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_at_memory \
 	    "-GFETCH_PIPELINE=1'b1" --Mdir $(OUT)/at-fetch-timing $(filter %.sv,$^) $(abspath sim/at_fetch_timing_tb.cpp)
@@ -76,7 +76,7 @@ at-irq: $(OUT)/at-irq/Vat_irq_probe
 
 $(OUT)/at-irq/Vat_irq_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) \
         ../fes-pc386/rtl/pc386_io.sv ../fes-pc386/rtl/pc386_pic.sv $(wildcard ../fes-common/vendor/kf8259/*.sv*) \
-        ../fes-pc386/sim/pc386.vlt sim/at_irq_probe.sv sim/at_irq_tb.cpp Makefile
+        ../fes-pc386/sim/pc386.vlt sim/at_irq_probe.sv sim/at_irq_tb.cpp sim/refill.h Makefile
 	mkdir -p $(OUT)/at-irq
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module at_irq_probe \
 	    -I../fes-common/vendor/kf8259 --Mdir $(OUT)/at-irq $(filter %.vlt,$^) $(filter %.sv,$^) $(abspath sim/at_irq_tb.cpp)
@@ -99,7 +99,7 @@ quake-at-span quake-at-span16 quake-at-span16-flat: $(OUT)/at-span/Vat_span_prob
 	@printf '%s  %s\n' 7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb "$(QUAKE_EXE)" | sha256sum -c -
 	$< "$(QUAKE_EXE)" $(patsubst quake-at-%,--%,$(filter quake-at-span16 quake-at-span16-flat,$@)) $(SPAN_REPLAY_FLAGS)
 
-$(OUT)/at-span/Vat_span_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) $(addprefix ../fes-pc386/rtl/pc386_,rate.sv kbc.sv sysctl.sv ram.sv io.sv ata.sv vga_scanout.sv vga.sv) sim/pcp5_boot_probe.sv sim/at_span_probe.sv sim/at_span_tb.cpp sim/span_fixture.h sim/span16_fixture.h Makefile
+$(OUT)/at-span/Vat_span_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/pcp5_,divide.sv descriptor.sv gate32.sv task32.sv boot16.sv system_exec.sv ram.sv cached_exec.sv at_memory.sv at_cpu.sv) $(addprefix ../fes-pc386/rtl/pc386_,rate.sv kbc.sv sysctl.sv ram.sv io.sv ata.sv vga_scanout.sv vga.sv) sim/pcp5_boot_probe.sv sim/at_span_probe.sv sim/at_span_tb.cpp sim/refill.h sim/span_fixture.h sim/span16_fixture.h Makefile
 	mkdir -p $(OUT)/at-span
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 $(SPAN_PROBE_FLAGS) $(PCP5_SPAN_FLAGS) --top-module at_span_probe \
 	    -I../fes-common/generated --Mdir $(OUT)/at-span $(filter %.sv,$^) $(abspath sim/at_span_tb.cpp)
