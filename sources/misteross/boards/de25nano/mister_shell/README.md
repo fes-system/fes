@@ -276,6 +276,17 @@ A port must meet all of these:
   `VHDL_INPUT_VERSION`, it names one, `VHDL_1993` or `VHDL_2008`. The shell
   compiles the project's VHDL to that standard, as upstream's Quartus does;
   with none named, Quartus reads VHDL-93.
+- Active `VERILOG_MACRO` assignments in that project file are checked:
+  `MISTER_FB` (with `screen_rotate`) enables the shell's framebuffer ports;
+  upstream `sys/`-only options (`MISTER_DEBUG_NOHDMI`,
+  `MISTER_DISABLE_ADAPTIVE`, `MISTER_DISABLE_ALSA`, `MISTER_DISABLE_HQ2X`,
+  `MISTER_DISABLE_YC`, `MISTER_DOWNSCALE_NN`, `MISTER_ENABLE_YC`,
+  `MISTER_SMALL_VBUF`) are ignored because the shell replaces `sys/`;
+  `MISTER_FB_PALETTE`, `MISTER_DUAL_SDRAM`, `MISTER_FB`/`QUARTUS` values other
+  than `1`, conflicting definitions, and unsupported Tcl expressions are
+  refused by `check_port`. Any other active macro (such as a core's own
+  `MISTER_K503=1`) is passed through to Quartus and Verilator and recorded in
+  the build's external identity (`port-project/VERILOG_MACRO`).
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,

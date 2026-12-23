@@ -557,6 +557,7 @@ def _inspect(tree, *, reconfig_profiles=None):
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
         problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
+        port.verilog_macros(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
@@ -1666,13 +1667,19 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for clock in clocks for name in clock.requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
-    # The VHDL standard the core's own project names, for the project's VHDL.
-    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    # The VHDL standard and Verilog macros the core's own project names.
+    top = _emu_tie_offs(tree)[0]
+    vhdl = port.vhdl_input_version(top)
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    rotates = port.screen_rotate(top)
+    port_macros = port.verilog_macros(top)
+    spec.VERILOG_MACROS = port_macros
     # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
-    if port.screen_rotate(_emu_tie_offs(tree)[0]):
+    if rotates:
         spec.MODELS = {"port": "MISTER_FB"}
-        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha(b"MISTER_FB=1")
+    effective_macros = (("MISTER_FB=1",) if rotates else ()) + port_macros
+    if effective_macros:
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha("\n".join(effective_macros).encode())
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
