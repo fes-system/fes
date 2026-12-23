@@ -241,6 +241,68 @@ def _port_files(tree):
     return files
 
 
+def block_initialisers(text):
+    """The line of every variable an always block declares with an initial value.
+
+    Quartus Pro 26.3 applies that value on every clock, with or without
+    `static`, so the register cannot hold anything. A `for` header's and an
+    `automatic` variable's initial value mean what they say, and are left out."""
+    lines, line, depth, parens, cases = [], 1, 0, 0, 0
+    always = ended = begins = declares = False
+    for match in VERILOG_TOKEN.finditer(text):
+        token = match.group()
+        line += token.count("\n")
+        if token == "\n" or token.startswith(("//", "/*")):
+            continue
+        if re.match(r"end\s*:", token):
+            token = "end"               # its closing label says nothing here
+        if not depth:
+            # The always block's one statement may be an if with else branches or a
+            # case, so it goes on after a branch's `;` or `end`.
+            if ended and not token.startswith("`"):
+                always, ended = always and token == "else", False
+            if token in ("always", "always_ff", "always_comb", "always_latch"):
+                always, cases = True, 0
+            elif always and not parens and token == "begin":
+                depth, begins = 1, True
+            elif always and token in ("case", "casex", "casez"):
+                cases += 1
+            elif always and token == "endcase":
+                cases -= 1
+                ended = not cases
+            elif token == ";" and not parens:
+                ended = not cases
+            parens += (token == "(") - (token == ")")
+            continue
+        if parens:
+            parens += (token == "(") - (token == ")")
+        elif token == "(":
+            parens = 1
+        elif token == "begin":
+            depth, begins = depth + 1, True
+        elif token == "end":
+            depth, begins, declares = depth - 1, True, False
+            ended = not depth and not cases
+        elif token == ";":
+            begins, declares = True, False
+        elif declares:
+            if token == "=":
+                lines.append(line)
+                declares = False
+        elif begins and token in VARIABLE_TYPES:
+            declares, begins = True, False
+        elif token == ":" or token == "static":
+            pass                        # a block's name, or static before the type
+        elif not begins or not _names_block(text, match.start()):
+            begins = False
+    return lines
+
+
+def _names_block(text, at):
+    """Whether the word at this offset is the name in `begin : name`."""
+    return re.search(r"\bbegin\s*:\s*$", text[max(0, at - 80):at]) is not None
+
+
 def rename_pll_instances(files, modules=("pll",)):
     """The port's files with each PLL module's one instance naming its generated core PLL."""
     result, where = dict(files), {}
@@ -297,6 +359,11 @@ COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
 # emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
 OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
+# What block_initialisers reads of Verilog: a comment or string to skip, the
+# words that open and close blocks, and the marks a declaration can follow.
+VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`(?:ifdef|ifndef|elsif)[ \t]+\w+'
+                           r'|\bend\s*:\s*\w+|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
+VARIABLE_TYPES = {"reg", "logic", "bit", "integer", "int", "byte", "shortint", "longint", "time"}
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -494,6 +561,11 @@ def _inspect(tree, *, reconfig_profiles=None):
         problems.append(str(error))
     except PortSpecError:
         pass  # _port_files reports the missing or doubled emu top.
+    for name, (kind, data) in (files or {}).items():
+        if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
+            problems += [f"{name}:{line} gives a variable an initial value inside an always block; Quartus Pro applies "
+                         "it on every clock, so declare the register at module level"
+                         for line in block_initialisers(data.decode("utf-8", "replace"))]
     if profiles is None:
         try:
             profiles = load_reconfig_profiles(tree)

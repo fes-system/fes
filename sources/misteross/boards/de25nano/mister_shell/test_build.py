@@ -476,6 +476,43 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("sys/emu_ports.vh", problems[0])
 
+    def test_refuses_an_initial_value_inside_an_always_block(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            text = core.read_text()
+            core.write_text(text.replace("endmodule", "always @(posedge clk) begin\n\treg [7:0] mod = 0;\n"
+                                                      "\tmod <= mod + 1'd1;\nend\nendmodule"))
+            problems = build.check_port(root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("Core.sv:", problems[0])
+        self.assertIn("at module level", problems[0])
+
+    def test_finds_each_initialised_block_variable(self):
+        def lines(*source):
+            return build.block_initialisers("\n".join(source))
+        self.assertEqual(lines("always @(posedge clk) begin : save", " reg a, b = 0;", " reg [1:0] c;",
+                               " static reg d = 0;", " int e = 5;", "end"), [2, 4, 5])
+        self.assertEqual(lines("always_ff @(posedge clk) begin", " reg [24:1] last[3] = '{'1,'1,'1};",
+                               " if(x) begin", "  reg y = 1;", " end", " reg z = 0;", "end"), [2, 4, 6])
+        # Later branches of an always block that has no begin of its own.
+        self.assertEqual(lines("always @(posedge clk) if(en) q <= d;", "else begin reg x = 0; end", "reg y = 0;"), [2])
+        self.assertEqual(lines("always @(posedge clk) if(en) begin q <= d; end", "else if(b) q <= 0;",
+                               "else begin reg x = 0; end", "initial begin reg y = 0; end"), [3])
+        self.assertEqual(lines("always @(posedge clk) if(en) q <= d;", "`ifdef X", "else begin reg x = 0; end", "`endif"), [3])
+        self.assertEqual(lines("always @(posedge clk) if(en) begin : on", " q <= d;", "end :", " on", "else begin reg x = 0; end"), [5])
+        self.assertEqual(lines("always @(posedge clk) case(a)", "0: q <= d;", "1: begin reg x = 0; end",
+                               "default: begin reg y = 0; end", "endcase", "initial begin reg z = 0; end"), [3, 4])
+        # Module level, initial blocks, functions, for headers, automatic and
+        # plain assignments are fine, and comments and strings are not code.
+        self.assertEqual(lines("reg a = 0;", "initial begin", " integer i = 0;", "end",
+                               "always @(posedge clk) a <= 1;", "reg b = 0;",
+                               "function f(input x); reg c = 0; begin f = x; end endfunction",
+                               "always @(posedge clk) begin", " reg d;", " automatic int e = 0;",
+                               " // reg g = 0;", " /* reg h = 0;", " */", ' $display("begin reg k = 0;");',
+                               " for(int i=0; i<4; i++) d = a;", " case(a) 0: d = 1; endcase", "end",
+                               "reg j = 0;"), [])
+
     def test_accepts_a_core_that_uses_ddram(self):
         # 1.4 connects DDRAM_* to the HPS window: a core may drive them.
         with tempfile.TemporaryDirectory() as directory:
