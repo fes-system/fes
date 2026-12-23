@@ -28,7 +28,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_sh7091_dmac.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh7091_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_sh7091.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_c2dma.sv
-set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_yuv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_sort_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_root_bus.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_maple.sv

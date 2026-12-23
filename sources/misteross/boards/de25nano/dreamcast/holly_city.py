@@ -441,8 +441,7 @@ BURST_RGB555_CPU_HDMI_SOURCES = {
 }
 BURST_CPU_HDMI_SOURCES = {
     **BURST_RGB555_CPU_HDMI_SOURCES,
-    SH4 + "fes_sh4_bram_system.sv": "f4d6b44dad76ecd08cee1427742a470edc017608dc758b18b29f7db7b467591d",
-    SH4 + "fes_dreamcast_yuv.sv": "894a52027ba6f3e3d09d7cfbf42e4b140c8ec36310d1059f9e8b3e09396407ee",
+    SH4 + "fes_sh4_bram_system.sv": "00291a6ea0eb2cd24ea3516759e88bdee83c4c8412e0650438e775d5ce925f62",
 }
 BURST_SOURCE_VARIANTS = (
     BURST_CPU_HDMI_SOURCES,
@@ -571,8 +570,6 @@ def board_source_hashes(sources, *, hps_only_loader=False):
         compiled.update({path.removeprefix(SH4): digest for path, digest in MMU_SERIAL_COMPARISON_RTL.items()})
     if selected in BURST_SOURCE_VARIANTS:
         compiled.update({Path(path).name: selected[path] for path in BURST_RTL})
-        if selected is BURST_CPU_HDMI_SOURCES:
-            compiled["fes_dreamcast_yuv.sv"] = selected[SH4 + "fes_dreamcast_yuv.sv"]
         return {**compiled, SYSTEM_RTL: BURST_SYSTEM_SHA256, SAMPLER_RTL: BURST_SAMPLER_SHA256}
     return {**compiled, SYSTEM_RTL: wrapper, SAMPLER_RTL: SAMPLER_SHA256}
 
