@@ -437,7 +437,9 @@ def build_package(recipe, output, log, native=None):
     with log.open("wb") as stream:
         result = subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
                                  "--core", recipe.core_id, "--output", str(output)],
-                                cwd=native["tree"] if native else ROOT, stdout=stream, stderr=subprocess.STDOUT)
+                                cwd=native["tree"] if native else ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                # Unbuffered, so messages and errors keep their order in the file.
+                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
     if result.returncode:
         lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
         name = recipe.board + "/" + recipe.core_id
