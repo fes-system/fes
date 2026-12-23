@@ -85,6 +85,7 @@ type runDependencies struct {
 	configureRuntime      func(agent.Runtime, httpapi.InputController) error
 	newInput              func(agentconfig.Config) (httpapi.InputController, error)
 	inputBeforeInitialize bool
+	announceQuiet         func() error
 	serve                 func(*http.Server) error
 	advertise             func(context.Context, string, int) error
 	targetIDPath          string
@@ -144,6 +145,7 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 		newInput: func(cfg agentconfig.Config) (httpapi.InputController, error) {
 			return input.NewTargetControllerWithConfig(cfg.InputListenAddress, cfg.InputUInputPath), nil
 		},
+		announceQuiet:         kitquiet.Announce,
 		serve:                 func(server *http.Server) error { return server.ListenAndServe() },
 		advertise:             discovery.Advertise,
 		targetIDPath:          targetIDFile,
@@ -655,6 +657,11 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
+	if dependencies.announceQuiet != nil {
+		if err := dependencies.announceQuiet(); err != nil {
+			logger.Warn("quiet mode is not announced", "error", err)
+		}
+	}
 	err = dependencies.serve(server)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -796,9 +803,6 @@ func main() {
 	}
 	kitmemory.SetLimit(kitmemory.Agent)
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := kitquiet.Announce(); err != nil {
-		logger.Warn("quiet mode is not announced", "error", err)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := runWithCoreLoadTimeout(ctx, *configPath, logger, *localControl, *coreLoadTimeout); err != nil {
