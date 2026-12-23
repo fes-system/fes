@@ -30,7 +30,7 @@ PC, AT = project.PC, project.AT
 RECIPE = "scripts/build_fes_pc286_quartus.py"
 LOCK = f"{PC}/quartus.lock"
 TOOLCHAIN_LOCK = f"{AT}/toolchain.lock"
-FIRMWARE = f"{PC}/firmware.lock"
+FIRMWARE = f"{PC}/de10-firmware.lock"
 ABI = f"{project.COMMON}/generated/fes_computer.vh"
 DEVICE = "5CSEBA6U23I7"
 INTERFACES = ("fes.video.fixed-720p60", "fes.keyboard.events", "fes.audio.pcm-s16-stereo-48k",
@@ -61,7 +61,7 @@ def source_roots(root):
     for script in ("build_fes_pc286_quartus", "build_pc286_vgabios", "build_pc386_firmware",
                    "test_fes_i386_test386"):
         roots.update(source_closure.imports(script, root))
-    roots.update(path for path in (*project.MACHINE, *project.SHELL)
+    roots.update(path for path in (*project.DE10_MACHINE, *project.SHELL)
                  if not source_closure.covered(path, roots))
     return sorted(roots)
 
@@ -122,8 +122,8 @@ def manifest(record, payload):
     return encode_manifest({
         "format": 2,
         "core": {"id": "fes.pc286", "name": "FES PC/AT 286", "version": "0.1.0",
-                 "description": "Experimental 12 MHz real-mode 286 with 4 MiB RAM, FES AT/286 BIOS, FES VGA/286 and PC speaker. "
-                                "Mount a bootable ATA disk image to start DOS."},
+                 "description": "Experimental 12 MHz 286 with protected mode, 4 MiB RAM, FES AT/286 BIOS, FES VGA/286 and PC speaker. "
+                                "Mount a bootable ATA disk image to boot."},
         "target": {"platform": "de10_nano", "device": DEVICE, "programming_profile": "fes-gp-v1"},
         "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": sha(payload)},
         "abi": {"id": "fes.computer", "major": 1, "minor": 1},

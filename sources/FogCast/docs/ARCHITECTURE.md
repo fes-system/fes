@@ -266,6 +266,22 @@ uses for Hold kit. Turning the mode on or off runs the image's
 `/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
 says `"enabled": true`. A kit host without the route shows none of this.
 
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -505,8 +521,11 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
@@ -1973,6 +1992,12 @@ does not request host settings. It leaves the host rows out, and local
 preferences still apply.
 
 ## Native 10-foot launcher
+
+[Core options](../../../docs/core-options.md) enter Tenfoot as a snapshot
+of available targets from the backend. The shared `coreoptions` package
+owns the ordered schema and sparse core, disk and game selection rules.
+The launcher edits choice IDs in its preference store. Hardware bindings
+remain in the native machine and MiSTer drivers.
 
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
@@ -5762,9 +5787,15 @@ the settings of the core's own menu across `POST /v1/session/core-options`
 paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
 one choice first. Both answer with every setting the core shows now, because one
 choice can show, hide or grey others. They are backed by Protocol 2
-`core_options` and `set_core_option`. The agent keeps each choice that is not the
-core's default under the kit's core-data root in `options/<core_id>.json`, by
-page, label and value, not by status bit. For a streamed file on such a package
+`core_options` and `set_core_option`. The agent stores core choices by page, label and
+value in `options/<core_id>.json` under the kit's core-data root. A
+confirmed library stream also enables `options/<core_id>/<sha256(game_id)>.json`.
+The response carries `game_id` and optional `core_value` and `game_value`
+indices, including explicit zero. A write with `game_id` must match the
+current stream, package, generation and runtime instance. Omit it for core
+defaults. Send `{"set":{"id":70,"value":0},"game_id":"demo","reset":true}`
+to clear only that game's pin. Only the effective value reaches the daemon.
+For a streamed file on such a package
 it sets them before `load_media_stream` and again after it, for settings the core
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
@@ -5773,7 +5804,8 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings**, which is present only while a MiSTer port runs.
+**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
@@ -5842,12 +5874,38 @@ transition lock:
   `fogcast.Service.ConfiguredTargets` returns cloned configured targets with
   credentials stripped, exposed at `GET /api/v1/targets` (returning only
   `name`, `target_id`, `enabled`, and `selected` — never `address` or agent
-  tokens). `hostapi.MonitorHandler` (mounted at `GET /monitor` by
-  `fogcast-api`, linked from `/` and protected by loopback `Host` validation,
-  `no-store`, `nosniff`, and CSP) serves a dependency-free multi-kit live grid
-  showing per-target `/api/v1/status` badges, live MJPEG streams, lazy WAV
-  audio toggles, PNG snapshot links, and MKV record links across all enabled
-  kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
+  tokens). `hostapi.StreamHub` (`internal/hostapi/stream_hub.go`) multiplexes
+  live display (`FESF`/`MJPEG`) and audio (`FESA`/`WAV`/`PCM`) streams on the
+  host keyed by `(target, options)` with frame/packet boundary reassembly,
+  last-frame/WAV-preamble delivery for late joiners, oldest-frame dropping for
+  slow subscribers, and immediate upstream cancellation when the last viewer
+  leaves so multiple browsers share one stream per kit. `hostapi.MonitorHandler`
+  (mounted at `GET /monitor` and `GET /monitor/` by `fogcast-api`, linked from
+  `/` and protected by loopback `Host` validation, `no-store`, `nosniff`,
+  `X-Frame-Options: DENY`, and CSP) serves the embedded dependency-free web app
+  (`internal/hostapi/monitorassets/*`): a WebGL2 `FESF` raw RGB24 viewer (Canvas
+  2D fallback) with `MJPEG` mode toggle, `auto`/`raw`/`display` source, FPS,
+  aspect/filter/layout, click-to-focus view, PNG snapshot and MKV record links,
+  and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
+  `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
+  meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
+  `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
+  `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
+  frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
+  and leaving control, launch, stop, and library routes on loopback only).
+  `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.

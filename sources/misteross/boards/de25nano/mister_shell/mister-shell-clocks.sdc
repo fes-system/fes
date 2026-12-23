@@ -39,6 +39,8 @@ foreach {label source head} {
     audio_ack {audio_seen} {audio_ack_sync[0]}
     aspect_toggle {aspect|core_toggle} {aspect|toggle_sync[0]}
     aspect_ack {aspect|seen} {aspect|ack_sync[0]}
+    audio_cap_toggle {audio_cap_toggle} {audio_cap_toggle_sync[0]}
+    audio_cap_ack {audio_cap_seen} {audio_cap_ack_sync[0]}
     file_commit_a {file_burst|commit_a} {file_burst|commit_a_sync[0]}
     file_commit_b {file_burst|commit_b} {file_burst|commit_b_sync[0]}
     file_done_a {file_burst|done_a} {file_burst|done_a_sync[0]}
@@ -134,6 +136,7 @@ foreach {label source sink minimum maximum} {
     picture_size {capture|pic_w_r[*] capture|pic_h_r[*]} {transport|picture_q[*]} 18 24
     audio_sample {core_signed core_left[*] core_right[*] core_mix[*]} {signed_q left_q[*] right_q[*] mix_q[*]} 35 35
     aspect {aspect|core_shape[*]} {aspect|shape_q[*]} 28 28
+    audio_cap_sample {audio_cap_hold_l[*] audio_cap_hold_r[*]} {audio_cap_sys_l[*] audio_cap_sys_r[*]} 32 32
     window_base {window_control|base_lo[*] window_control|base_lo[*]~DUPLICATE*} {window_control|base_machine[*]} 20 64
     window_fault_record {window_control|fault_launch[*]} {window_control|machine_fault[*]} 5 5
 } {
@@ -179,7 +182,12 @@ set_net_delay -max 10.000 -from $audio_sample -to $audio_pcm
 set_data_delay 10.000 -from $audio_sample -to $audio_pcm
 set_max_skew 10.000 -from $audio_sample -to $audio_pcm
 set_max_delay 10.000 -from $audio_sample -to $audio_pcm
-set_min_delay 0.000 -from $audio_sample -to $audio_pcm
+# The PLL runs in direct mode, so its clock tree arrives about 5 ns after
+# CLOCK1_50's, and the fitter cannot pad a zero bound at every corner. The
+# request/acknowledge handshake in fes_audio_output.v keeps held_sample still
+# from two audio edges before pcm reads it until two source edges (40 ns) after
+# the last read, so a sample may arrive up to 10 ns early (Deano, 22 Dec 2026).
+set_min_delay -10.000 -from $audio_sample -to $audio_pcm
 foreach {label source head} {
     pcm_request {fes_audio_inst|audio|request} {fes_audio_inst|audio|request_meta}
     pcm_acknowledge {fes_audio_inst|audio|acknowledge} {fes_audio_inst|audio|ack_meta}

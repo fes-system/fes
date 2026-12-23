@@ -125,7 +125,7 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 	return image, nil
 }
 
-func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia, string, error) {
+func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.Descriptor) (*coreEntryMedia, string, error) {
 	game, err := s.Game(ctx, id)
 	if err != nil {
 		return nil, "", err
@@ -149,7 +149,10 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 	case protocol.PsxPlatform:
 		open, bios = catalog.OpenPsxCD, s.psxBIOS
 	case protocol.ArcadePlatform:
-		open, bios, what = catalog.OpenArcade, "", "arcade game"
+		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
+			return catalog.OpenArcade(ctx, root, mra, protocol.DeclaresArcadeRotation(core))
+		}
+		bios, what = "", "arcade game"
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {

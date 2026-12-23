@@ -219,6 +219,10 @@ func (a *App) applyCommandLocked(cmd Command, now time.Time) {
 			a.startStopLocked()
 			return
 		}
+		if cmd == CmdSortCycle && a.roomCoreSettingsShortcutLocked() {
+			a.openSettingsLocked()
+			return
+		}
 		if cmd == CmdBack && a.roomDuringPlay && !a.roomChoiceOpen && !a.detailOpen {
 			a.resumeRoomSessionLocked()
 			return

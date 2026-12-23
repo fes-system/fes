@@ -202,6 +202,10 @@ class AwaitingEvidence(ValueError):
     pass
 
 
+class NeedsImage(Exception):
+    """The kit image cannot test this package; the cell is skipped, never qualified."""
+
+
 class IncompatibleSelection(ValueError):
     pass
 
@@ -246,6 +250,8 @@ LAST_BUILD_SECONDS = BATCH_SECONDS - 2 * 3600
 # Kit tests in flight per board. de25_pool shares its two kits by queue; DE10
 # cells look for a free kit themselves, so they go one at a time.
 KIT_TESTS = {"de10-nano": 1, "de25-nano": 2}
+# Lines of a failed build's own log to repeat in the job log.
+BUILD_LOG_TAIL = 80
 
 
 def gate(store, executable, request, *, deadline=None, **locations):
@@ -268,6 +274,8 @@ def gate(store, executable, request, *, deadline=None, **locations):
             raise AwaitingEvidence("no farm verdict yet for " + binding) from None
         if result.returncode == 4:
             raise AwaitingEvidence("awaiting release-matched kit evidence for " + binding)
+        if result.returncode == 5:
+            raise NeedsImage(result.stdout.decode(errors="replace").strip() or "needs image")
         result.check_returncode()
         receipt = json.loads(result.stdout)
     else:
@@ -426,10 +434,25 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def prepare_native(native, recipe, output):
-    """Prepare a native cell with its assembled tree's own core_dev."""
-    subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
-                    "--core", recipe.core_id, "--output", str(output)], cwd=native["tree"], check=True)
+def build_package(recipe, output, log, native=None):
+    """Prepare a cell with core_dev, a native cell with its assembled tree's own.
+
+    Kit tests print to the job log while this runs, so the build writes to its
+    own file. A failure repeats the end of that file in the job log."""
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as stream:
+        result = subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                                 "--core", recipe.core_id, "--output", str(output)],
+                                cwd=native["tree"] if native else ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                # Unbuffered, so messages and errors keep their order in the file.
+                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+    if result.returncode:
+        lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
+        name = recipe.board + "/" + recipe.core_id
+        print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
+        failure = output / "failure.json"
+        reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
+        raise ValueError(f"{reason}; build log {log}")
     return read(output / "prepared.json")
 
 
@@ -456,10 +479,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            if native is None:
-                result = core_dev.prepare(recipe.core_id, root, board=recipe.board)
-            else:
-                result = prepare_native(native, recipe, root)
+            result = build_package(recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log", native)
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
@@ -822,6 +842,14 @@ def batch(store, sha, config, simulations=None, requested=()):
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             failed = True
 
+        def skip(name, key, error):
+            # Not a failure and not qualified: the cell keeps its previous
+            # object and is tried again the next night.
+            cell = state["cells"][name]
+            cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error), needs_image=True,
+                                   **({"inputs": key} if key else {}))
+            print(f"{name}: skipped, {error}", flush=True)
+
         def qualified(name, key, base, identity):
             state["cells"][name] = dict(key=key, object=identity, main=sha,
                                         previous_main=state["cells"][name].get("main"), **base)
@@ -832,6 +860,8 @@ def batch(store, sha, config, simulations=None, requested=()):
                 name, key, base = testing.pop(future)
                 try:
                     qualified(name, key, base, future.result())
+                except NeedsImage as error:
+                    skip(name, key, error)
                 except CELL_ERRORS as error:
                     fail(name, key, error)
                 write(state_path, encoded(state))

@@ -493,7 +493,7 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 ## PC/AT 286 CPU development
 
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
-has a first-party real-mode CPU and a separate SPK286 control. The
+has a first-party CPU with experimental DE10 protected mode and a separate SPK286 control. The
 default tests match 1,340 selected Harris captures. The [six wider
 replays](../sources/misteross/cores/fes-pc286/README.md#independent-check-of-idle-clock-differences)
 match 354,355 of 355,113, including all 91 port 61h records and the

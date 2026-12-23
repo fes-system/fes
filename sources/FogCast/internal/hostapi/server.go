@@ -147,10 +147,11 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerHardware(mux, service, session)
 	uiEvents := newUIEventRing(uiEventRingCapacity)
 	registerDebugUIRoutes(mux, uiEvents)
-	registerSessionRoutes(mux, service, session, config.mediaPreview)
+	streamHub := NewStreamHub()
+	registerSessionRoutes(mux, service, session, config.mediaPreview, streamHub)
 	registerRecordingRoute(mux, session, &recordingManager{dir: os.Getenv("FOGCAST_RECORDING_DIR"), encoder: os.Getenv("FOGCAST_RECORDING_ENCODER")})
 	registerSessionInputRoutes(mux, service, session)
 	registerStatusAndCatalogRoutes(mux, service)
 	registerPresentationRoutes(mux, service, config)
-	return &applicationHandler{browser: noStore(rejectUnexpectedHost(mux)), routes: mux, service: service, remoteInput: config.remoteInput, session: session}
+	return &applicationHandler{browser: noStore(rejectUnexpectedHost(mux)), routes: mux, service: service, remoteInput: config.remoteInput, session: session, streamHub: streamHub}
 }

@@ -8070,7 +8070,14 @@ static void TestMisterShellContractTakesTheFilePair()
  for(const auto& bad:{old_win,req_cap,no_win,legacy_cap})
   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
  // A core that reads the PS/2 keyboard declares fes.keyboard.hid 1.0, required.
- for(auto keyed:{shell,files,cap,cap_files}) {
+ // An arcade core turned by its games' MRAs declares fes.arcade.rotation 1.0, required.
+ auto turned=cap_files;turned.interfaces.push_back({"fes.arcade.rotation",1,0,true});
+ assert(CheckDe25MisterShellContract(turned).ok());
+ auto optional_turn=turned;optional_turn.interfaces.back().required=false;
+ auto newer_turn=turned;newer_turn.interfaces.back().minor=1;
+ for(const auto& bad:{optional_turn,newer_turn})
+  assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ for(auto keyed:{shell,files,cap,cap_files,turned}) {
   keyed.interfaces.push_back({"fes.keyboard.hid",1,0,true});
   assert(CheckDe25MisterShellContract(keyed).ok());
   auto optional_keys=keyed;optional_keys.interfaces.back().required=false;

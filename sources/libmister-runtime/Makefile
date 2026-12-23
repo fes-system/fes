@@ -494,11 +494,13 @@ test-routine: run-tests
 	@tests/incremental_build_test.sh --check-only "$(CURDIR)" $(TEST_BINS)
 	@tests/version_build_test.sh "$(CURDIR)"
 	@$(MAKE) active-tree-test
+	@$(MAKE) archive-audit
 	@$(MAKE) hardware-support-truth-test
 
 test: incremental-build-test
 	@tests/version_build_test.sh "$(CURDIR)"
 	@$(MAKE) active-tree-test
+	@$(MAKE) archive-audit
 	@$(MAKE) hardware-support-truth-test
 
 sanitize:
@@ -534,9 +536,10 @@ archive-audit: $(ARCHIVE)
 		printf '%s\n' "$$duplicate_members" >&2; \
 		exit 1; \
 	}; \
+	expected_count="$$(printf '%s\n' "$$expected_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
 	member_count="$$(printf '%s\n' "$$actual_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
-	[[ "$$member_count" == 49 ]] || { \
-		echo "canonical archive must contain exactly 49 production members" >&2; \
+	[[ "$$member_count" -gt 0 && "$$member_count" == "$$expected_count" ]] || { \
+		echo "canonical archive must contain all $$expected_count production members (found $$member_count)" >&2; \
 		exit 1; \
 	}; \
 	archive_list="$$(find "$(BUILD_DIR)" -maxdepth 1 -type f -name '*.a' | sed 's|^.*/||' | LC_ALL=C sort)"; \

@@ -42,7 +42,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 9)
+INTERFACE = ("fes.mister-shell", 1, 10)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -96,7 +96,8 @@ SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
-            COMMON + "rtl/fes_hps_ddr_guard.v"})
+            COMMON + "rtl/fes_hps_ddr_guard.v",
+            COMMON + "rtl/fes_audio_capture_fifo.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
@@ -1650,6 +1651,7 @@ def component_files(spec, sources):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["fes_audio_capture_fifo.v"] = sources[COMMON + "rtl/fes_audio_capture_fifo.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
@@ -1834,16 +1836,19 @@ FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
 # runtime sends hps_io the keys as Main_MiSTer does. Any other core has none,
 # so a console core's keys stay pad buttons.
 KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
+# An arcade port that lists this has each game's picture turned as its MRA's
+# rotation tag says, whatever rotation the core reports.
+ROTATION_INTERFACE = ("fes.arcade.rotation", 1, 0)
 # hps_io's keyboard outputs, connected to something.
 KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
 
 
-def _keyboard_declared(metadata):
-    """Whether the port metadata lists fes.keyboard.hid; any version but 1.0 is refused."""
+def _declared(metadata, interface):
+    """Whether the port metadata lists this opt-in interface; any version but its own is refused."""
     for item in (metadata or {}).get("interfaces") or ():
-        if item["id"] == KEYBOARD_INTERFACE[0]:
-            if (item["major"], item["minor"]) != KEYBOARD_INTERFACE[1:]:
-                raise PortSpecError("fes.mister-shell offers fes.keyboard.hid 1.0 only")
+        if item["id"] == interface[0]:
+            if (item["major"], item["minor"]) != interface[1:]:
+                raise PortSpecError("fes.mister-shell offers {} {}.{} only".format(*interface))
             return True
     return False
 
@@ -1854,7 +1859,7 @@ def _keyboard_problems(tree, top):
     if not source.is_file():
         return []
     try:
-        if not _keyboard_declared(tomllib.loads(source.read_text())):
+        if not _declared(tomllib.loads(source.read_text()), KEYBOARD_INTERFACE):
             return []
     except (PortSpecError, tomllib.TOMLDecodeError) as error:
         return [f"fes/port.toml: {error}"]
@@ -1869,7 +1874,7 @@ def port_interfaces(metadata=None):
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
             *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
-            *((KEYBOARD_INTERFACE,) if _keyboard_declared(metadata) else ()))
+            *(item for item in (KEYBOARD_INTERFACE, ROTATION_INTERFACE) if _declared(metadata, item)))
 
 
 def _machine(spec=None, port_source=None, root=None):

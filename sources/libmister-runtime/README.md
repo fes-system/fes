@@ -194,8 +194,10 @@ Neo Geo ports; a Neo Geo set that took 63 to 79 s over GP handshakes loads in
 Arcade cores name no file entry. For them the stream is an FESMRA1 one, which
 the host assembles from a MiSTer `.mra` and MAME zips: the driver holds the
 core in reset, sends each download to its index, DIP switches last, takes the
-MRA's button list in place of the core's, and releases reset. No arcade core
-has run on a kit yet.
+MRA's button list in place of the core's, and releases reset. For a port that
+declares `fes.arcade.rotation` 1.0 (required), the stream also carries the turn
+the MRA names, and the presenter uses it in place of the core's rotation until
+the next game or session. The picture's shape stays the core's.
 
 A shell image of 1.7 or later built for a port whose SDRAM table asks for
 both board chips sets STATUS `SDRAM_TWO_CHIPS`. The Neo Geo driver then gives

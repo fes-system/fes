@@ -275,7 +275,7 @@ func startProgramCatalog(
 	startup *nativefabric.ProgramStartup,
 	hasPRShell bool,
 ) func() {
-	if app == nil || iface == nil {
+	if app == nil || backend == nil {
 		return func() {}
 	}
 	var pps *programPackageStore
@@ -287,7 +287,7 @@ func startProgramCatalog(
 	if writableExt4 {
 		files = &programCatalogFileStore{ctrl: storageCtrl}
 	}
-	var initialRecords []corecatalog.CoreRecord
+	initialRecords := nativefabric.DefaultDE25CoreRecords()
 	if startup != nil && startup.CoreRecords != nil {
 		initialRecords = startup.CoreRecords
 	}
@@ -331,12 +331,19 @@ func startProgramCatalog(
 			app.SetInstalledThemes(next)
 		},
 		OnCoreRecordsChanged: func(next []corecatalog.CoreRecord) {
+			backend.SetCoreOptionRecords(next)
 			app.SetCoreRecords(next)
 		},
 		Log: func(format string, args ...any) {
 			fmt.Printf("FES_NATIVE_CATALOG "+format+"\n", args...)
 		},
 	})
+	// Restore exact-package metadata on offline boots without offering a
+	// network catalog when there is no interface.
+	if iface == nil {
+		_ = svc.Close()
+		return func() {}
+	}
 	app.SetCatalogService(svc)
 	app.SetCatalogSourcesService(svc)
 	app.SetCatalogChannelSetter(svc.SetChannel)
