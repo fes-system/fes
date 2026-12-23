@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -148,6 +149,77 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_capability_routing_matrix_passes(self) -> None:
         report = pool.check()
         self.assertTrue(report["passed"], report)
+
+    @contextmanager
+    def kits(self, modes: dict[str, str | None]):
+        """Boards whose kits answer kssh from a directory: modes maps short name to dev-mode.json.
+
+        None is a kit that does not answer.
+        """
+        with tempfile.TemporaryDirectory(prefix="fes-pool-dev-") as tmp:
+            root = Path(tmp)
+            for name, mode in modes.items():
+                if mode is not None:
+                    (root / name).mkdir()
+                    if mode:
+                        (root / name / "dev-mode.json").write_text(mode)
+            kssh = root / "kssh"
+            kssh.write_text("#!/bin/sh\n"
+                            f"cd {root}/$1 2>/dev/null || exit 255\n"
+                            "command=$(printf '%s' \"$2\" | sed 's|/media/fat/fogcast/||g; s|/run/fogcast|run|g')\n"
+                            "exec sh -c \"$command\"\n")
+            kssh.chmod(0o755)
+            boards = _make_boards(root)
+            with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {"DE25_KSSH": str(kssh)}), \
+                    patch.dict(pool._KEEP_OUT_SEEN, clear=True):
+                yield root, boards
+
+    def run_pool(self, root: Path, code: str = "pass", **kwargs) -> tuple[int, str]:
+        errors = io.StringIO()
+        with patch("sys.stderr", errors), patch("sys.stdout", io.StringIO()):
+            status = pool.run_job(False, [sys.executable, "-c", code], queue_dir_override=root / "queue", **kwargs)
+        return status, errors.getvalue()
+
+    def test_held_kit_takes_no_new_job(self) -> None:
+        held = '{"enabled":true,"hold":true}'
+        with self.kits({"CBL": held, "J8G": '{"enabled":true,"hold":false}'}) as (root, boards):
+            before = boards["TRWU8CBL"]["status"].read_text()
+            status, errors = self.run_pool(root)
+            self.assertEqual(status, 0)
+            self.assertIn("CBL is not taking jobs: held by the person at the kit", errors)
+            self.assertEqual(boards["TRWU8CBL"]["status"].read_text(), before)
+            self.assertIn("IN USE", boards["TRWU8J8G"]["status"].read_text())
+            self.assertEqual(self.run_pool(root, only="CBL")[0], 3)
+
+    def test_waiting_job_starts_when_the_hold_ends(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, _):
+            timer = threading.Timer(0.5, (root / "CBL/dev-mode.json").write_text, ['{"enabled":true,"hold":false}'])
+            timer.start()
+            self.addCleanup(timer.join)
+            started = time.monotonic()
+            status, errors = self.run_pool(root, only="CBL", wait=True, wait_timeout=20, poll_seconds=0.05)
+            self.assertEqual(status, 0, errors)
+            self.assertGreaterEqual(time.monotonic() - started, 0.4)
+            self.assertEqual(errors.count("not taking jobs"), 1)
+
+    def test_kit_outside_developer_mode_takes_no_job(self) -> None:
+        for mode in ('{"enabled":false,"hold":false}', "{broken", "[]"):
+            with self.subTest(mode), self.kits({"CBL": mode}) as (root, _):
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 3)
+
+    def test_kit_without_developer_mode_or_answer_stays_in_the_pool(self) -> None:
+        for mode in ("", None):
+            with self.subTest(mode), self.kits({"CBL": mode}) as (root, _):
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 0)
+
+    def test_kit_shows_the_job_only_while_it_runs(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
+            user = root / "CBL/run/dev-user"
+            code = f"import pathlib; assert pathlib.Path({str(user)!r}).read_text() == \"pr-1 'x'; exit\\n\""
+            self.assertEqual(self.run_pool(root, code, only="CBL", owner="pr-1 'x'; exit")[0], 0)
+            self.assertFalse(user.exists())
+            self.assertEqual(self.run_pool(root, "raise SystemExit(7)", only="CBL")[0], 7)
+            self.assertFalse(user.exists())
 
     def test_wait_preserves_strict_fifo_order_and_sets_pool_held_env(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-fifo-") as tmp:

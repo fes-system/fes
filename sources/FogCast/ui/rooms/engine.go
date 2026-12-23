@@ -37,6 +37,14 @@ type Setup struct {
 	Skipped    []string
 }
 
+// DevMode is room.dev_mode(): whether the kit offers itself to the shared test
+// pool, whether the person holds it, and the pool job using it.
+type DevMode struct {
+	Enabled bool
+	Hold    bool
+	User    string
+}
+
 // SetupStatus is room.setup_status(): what the network, storage and update
 // steps of first-run setup show. Each state is a short word a room switches
 // on; each text is a line to show as it is.
@@ -190,6 +198,9 @@ type Options struct {
 	// SetupStatus returns room.setup_status(); nil off first-run setup.
 	// Like KitName it is called from the room without the launcher's lock.
 	SetupStatus func() SetupStatus
+	// DevMode returns room.dev_mode(); nil off a kit's own display. Like
+	// KitName it is called from the room without the launcher's lock.
+	DevMode func() DevMode
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string

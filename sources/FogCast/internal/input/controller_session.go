@@ -123,6 +123,9 @@ func (c *TargetController) Detach(ctx context.Context, session uint64) error {
 	if pendingErr != nil {
 		c.mu.Lock()
 		c.needsRelease = c.persistent != nil
+		if c.persistent == nil || !pureReleaseCloseError(pendingErr) {
+			c.unrecoveredCloseErr = errors.Join(c.unrecoveredCloseErr, pendingErr)
+		}
 		c.mu.Unlock()
 	}
 
@@ -142,10 +145,14 @@ func (c *TargetController) Detach(ctx context.Context, session uint64) error {
 	}
 	c.active = nil
 	c.mu.Unlock()
-	releaseErr := errors.Join(pendingErr, stopLease(current))
+	stopErr := stopLease(current)
+	releaseErr := errors.Join(pendingErr, stopErr)
 	if releaseErr != nil {
 		c.mu.Lock()
 		c.needsRelease = c.persistent != nil
+		if stopErr != nil && (c.persistent == nil || !pureReleaseCloseError(stopErr)) {
+			c.unrecoveredCloseErr = errors.Join(c.unrecoveredCloseErr, stopErr)
+		}
 		c.mu.Unlock()
 	}
 	if ctx == nil {
@@ -197,7 +204,9 @@ func (c *TargetController) ReleaseAll(ctx context.Context) error {
 	c.mu.Lock()
 	c.localKeyboardGrant = nil
 	persistent := c.persistent
+	unrecovered := c.unrecoveredCloseErr
 	c.mu.Unlock()
+	result = errors.Join(result, unrecovered)
 	if persistent != nil {
 		releaseErr := c.releasePersistentLocked(ctx, persistent)
 		result = errors.Join(result, releaseErr)
@@ -367,6 +376,14 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 		locked = false
 		s.controller.lifecycle.Unlock()
 	})
+}
+
+func pureReleaseCloseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	closeErr, ok := err.(*bridge.CloseError)
+	return ok && closeErr.OnlyRelease()
 }
 
 func stopLease(current *lease) error {

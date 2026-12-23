@@ -119,7 +119,7 @@ class BootScriptTests(unittest.TestCase):
         self.assertEqual(splash_path, repo_root / boot_script.SEALED_SPLASH_REL)
         self.assertEqual(summary["board"], "de25_nano")
         self.assertEqual(summary["hps_initialization"], "HPS FIRST")
-        self.assertEqual(summary["rbf"]["size"], 1044480)
+        self.assertEqual(summary["rbf"]["size"], 1073152)
         self.assertEqual(
             hashlib.sha256(splash_path.read_bytes()).hexdigest(),
             summary["rbf"]["sha256"],

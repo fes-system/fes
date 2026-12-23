@@ -468,6 +468,8 @@ grep -Fq "fogcast_tenfoot_sha256=$(sha256sum "$target/usr/share/fes/software/bin
   "$target/usr/share/mister-runtime/build-inputs"
 test -x "$target/etc/init.d/S15fes-ethaddr"
 test -x "$target/etc/init.d/S21fes-time"
+test -x "$target/etc/init.d/S22fes-provision"
+test -x "$target/etc/init.d/S50dropbear"
 test -x "$target/etc/init.d/S02fes-usb-quirk"
 test -x "$target/etc/init.d/S11fes-block-admit"
 test -x "$target/usr/sbin/fes-block-admit"
@@ -542,6 +544,7 @@ NATIVE_RUNTIME_MODE=package-only \
   check_volatile_dbus "$de25_target"
   test ! -e "$de25_target/etc/init.d/S15fes-ethaddr"
   cmp "$repo/de25-nano/rootfs/overlay/etc/init.d/S38fes-network-id" "$de25_target/etc/init.d/S15fes-network-id"
+  test -x "$de25_target/etc/init.d/S22fes-provision"
   test "$(readlink "$de25_target/etc/dropbear")" = /media/fat/fogcast/ssh
   package_fixture menu 5
   export FES_MENU_PACKAGE_DIR FES_MENU_PACKAGE_SELECTION
