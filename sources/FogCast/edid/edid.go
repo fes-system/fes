@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package adv7513
+// Package edid reads what a display says about itself: EDID 1.4 with CEA-861
+// extensions.
+package edid
 
 import (
 	"bytes"
@@ -10,8 +12,8 @@ import (
 	"strings"
 )
 
-// ErrInvalidEDID indicates a malformed EDID header, block checksum, or CEA extension.
-var ErrInvalidEDID = errors.New("adv7513: invalid EDID")
+// ErrInvalid indicates a malformed EDID header, block checksum, or CEA extension.
+var ErrInvalid = errors.New("invalid EDID")
 
 var edidMagicHeader = [8]byte{0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00}
 
@@ -96,6 +98,27 @@ func (e *EDID) SupportsVIC(vic uint8) bool {
 	return false
 }
 
+// Supports720p reports whether the display lists 1280x720 progressive at 50 or
+// 60 Hz. A display may list it only as a CEA-861 code or only as a detailed
+// timing, so both count.
+func (e *EDID) Supports720p(hz int) bool {
+	vic := map[int]uint8{60: 4, 50: 19}[hz]
+	if e.SupportsVIC(vic) {
+		return true
+	}
+	if e == nil || vic == 0 {
+		return false
+	}
+	for _, d := range e.Timings {
+		// 59.94 Hz is 60 Hz here.
+		rate := int(d.RefreshMHz()+500) / 1000
+		if d.HActive == 1280 && d.VActive == 720 && !d.Interlaced && rate == hz {
+			return true
+		}
+	}
+	return false
+}
+
 // SupportsAudio48kLPCM reports whether BasicAudio or a 48 kHz LPCM descriptor is advertised.
 func (e *EDID) SupportsAudio48kLPCM() bool {
 	if e == nil {
@@ -155,17 +178,17 @@ func parseDTD(d []byte) DetailedTiming {
 	}
 }
 
-// ParseEDID validates and parses a 128-byte base EDID block and optional 128-byte CEA-861 extension.
-func ParseEDID(raw []byte) (*EDID, error) {
+// Parse validates and parses a 128-byte base EDID block and optional 128-byte CEA-861 extension.
+func Parse(raw []byte) (*EDID, error) {
 	if len(raw) < 128 {
-		return nil, fmt.Errorf("%w: length %d < 128", ErrInvalidEDID, len(raw))
+		return nil, fmt.Errorf("%w: length %d < 128", ErrInvalid, len(raw))
 	}
 	base := raw[:128]
 	if !bytes.Equal(base[:8], edidMagicHeader[:]) {
-		return nil, fmt.Errorf("%w: bad magic header", ErrInvalidEDID)
+		return nil, fmt.Errorf("%w: bad magic header", ErrInvalid)
 	}
 	if !blockChecksumOK(base) {
-		return nil, fmt.Errorf("%w: base checksum mismatch", ErrInvalidEDID)
+		return nil, fmt.Errorf("%w: base checksum mismatch", ErrInvalid)
 	}
 
 	out := &EDID{
@@ -191,18 +214,18 @@ func ParseEDID(raw []byte) (*EDID, error) {
 
 	needLen := (1 + int(out.ExtensionCount)) * 128
 	if len(raw) < needLen {
-		return nil, fmt.Errorf("%w: truncated EDID (%d bytes for %d extensions)", ErrInvalidEDID, len(raw), out.ExtensionCount)
+		return nil, fmt.Errorf("%w: truncated EDID (%d bytes for %d extensions)", ErrInvalid, len(raw), out.ExtensionCount)
 	}
 
 	for blk := 1; blk <= int(out.ExtensionCount); blk++ {
 		ext := raw[blk*128 : (blk+1)*128]
 		if !blockChecksumOK(ext) {
-			return nil, fmt.Errorf("%w: extension %d checksum mismatch", ErrInvalidEDID, blk)
+			return nil, fmt.Errorf("%w: extension %d checksum mismatch", ErrInvalid, blk)
 		}
 		if ext[0] == 0x02 { // CEA-861 extension
 			dtdStart := int(ext[2])
 			if dtdStart != 0 && (dtdStart < 4 || dtdStart > 127) {
-				return nil, fmt.Errorf("%w: invalid CEA DTD offset %d", ErrInvalidEDID, dtdStart)
+				return nil, fmt.Errorf("%w: invalid CEA DTD offset %d", ErrInvalid, dtdStart)
 			}
 			flags := ext[3]
 			out.BasicAudio = out.BasicAudio || flags&0x40 != 0
@@ -216,7 +239,7 @@ func ParseEDID(raw []byte) (*EDID, error) {
 					n := int(hdr & 0x1f)
 					pos++
 					if pos+n > dtdStart {
-						return nil, fmt.Errorf("%w: truncated CEA data block", ErrInvalidEDID)
+						return nil, fmt.Errorf("%w: truncated CEA data block", ErrInvalid)
 					}
 					payload := ext[pos : pos+n]
 					switch tag {

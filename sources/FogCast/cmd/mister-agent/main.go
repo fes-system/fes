@@ -324,7 +324,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		}
 		observation.Generation = *status.Generation
 	}
-	if active && status.ActivePackage != nil && keyboardHID && protocol.ComputerABI(status.ActivePackage.Descriptor.ABI.ID, status.ActivePackage.Descriptor.ABI.Major, status.ActivePackage.Descriptor.ABI.Minor) {
+	if active && status.ActivePackage != nil && keyboardHID && protocol.KeyboardHIDABI(status.ActivePackage.Descriptor.ABI.ID, status.ActivePackage.Descriptor.ABI.Major, status.ActivePackage.Descriptor.ABI.Minor) {
 		observation.KeyboardHID = &input.KeyboardHIDBinding{RuntimeInstance: *status.RuntimeInstance, PackageID: status.ActivePackage.PackageID, Generation: *status.Generation}
 	}
 	if active && status.ActivePackage != nil && mouse && protocol.ComputerABI(status.ActivePackage.Descriptor.ABI.ID, status.ActivePackage.Descriptor.ABI.Major, status.ActivePackage.Descriptor.ABI.Minor) {

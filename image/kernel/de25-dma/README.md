@@ -60,6 +60,12 @@ reads the requested and running rate with `refresh_hz` 0. It returns
 leaves the allocation, slots and sequences alone. ABI 3 is unchanged: an older
 kernel answers `ENOTTY`.
 
+The `EDID` ioctl (`0x08`, 272 bytes) returns the 256 bytes the bound scanout
+last read from the display and how that reading ended: still reading, complete,
+no EDID, or no acknowledge. The bytes are zero unless it is complete, always
+belong to one reading, and are not checked. A bitstream that does not read the
+EDID answers `EOPNOTSUPP`, an older kernel `ENOTTY`.
+
 The independent version-1 `DIAGNOSTICS` ioctl (`0x05`, 48 bytes) is available
 only on the grant descriptor. It accepts the current generation, version 1 and
 zero reserved input; every other input field is ignored and overwritten. Its

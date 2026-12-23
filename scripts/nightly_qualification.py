@@ -429,6 +429,10 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
+            problems = core_ownership.incompatibilities(package_manifest(root), core_ownership.contract_registry())
+            if problems:
+                # rebuild_reasons would rebuild this package again every night.
+                raise ValueError("new package is already incompatible: " + "; ".join(problems))
             # core_dev also stages an intermediate copy of linked video parts.
             intermediate = root / "resolved-video-parts"
             if intermediate.exists():

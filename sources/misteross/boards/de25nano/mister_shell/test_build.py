@@ -1051,6 +1051,32 @@ class PortInterfacesTest(unittest.TestCase):
         self.assertEqual(files[:-2], build.port_interfaces())
         self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
 
+    def test_a_port_takes_a_keyboard_only_when_its_metadata_lists_it(self):
+        shell = {"id": "fes.mister-shell", "major": 1, "minor": 2}
+        keyboard = {"id": "fes.keyboard.hid", "major": 1, "minor": 0}
+        self.assertEqual(build.port_interfaces({"interfaces": [shell]}), build.port_interfaces())
+        self.assertEqual(build.port_interfaces({"interfaces": [shell, keyboard]}),
+                         (*build.port_interfaces(), ("fes.keyboard.hid", 1, 0)))
+        with self.assertRaisesRegex(build.PortSpecError, "fes.keyboard.hid 1.0 only"):
+            build.port_interfaces({"interfaces": [shell, {**keyboard, "minor": 1}]})
+
+    def test_a_declared_keyboard_must_be_connected(self):
+        def problems(connection, interfaces='{ id = "fes.keyboard.hid", major = 1, minor = 0 }'):
+            with tempfile.TemporaryDirectory() as directory:
+                root = tree(directory)
+                (root / "fes").mkdir()
+                (root / "fes/port.toml").write_text(f"interfaces = [{interfaces}]\n")
+                top = root / "Core.sv"
+                top.write_text(top.read_text().replace("endmodule\n", f"hps_io hps_io ({connection});\nendmodule\n"))
+                return [p for p in build.check_port(root) if "keyboard" in p]
+
+        self.assertEqual(problems(".ps2_key(ps2_key)"), [])
+        self.assertEqual(problems(".ps2_kbd_clk_out ( kbd_clk )"), [])
+        self.assertEqual(problems(".joystick_0(joy)", ""), [])
+        for connection in (".joystick_0(joy)", ".ps2_key()", "/* .ps2_key(ps2_key) */"):
+            self.assertEqual(len(problems(connection)), 1, connection)
+        self.assertIn("1.0 only", problems(".ps2_key(k)", '{ id = "fes.keyboard.hid", major = 2, minor = 0 }')[0])
+
 
 class PortMachineTest(unittest.TestCase):
     def test_a_port_machine_programs_with_the_shell_profile(self):
