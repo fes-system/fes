@@ -364,6 +364,26 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("base", cells["de10-nano/fes.menu"]["pending"])
         self.assertIn("object", cells["de10-nano/fes.pong"])
 
+    def test_needs_image_skips_the_cell_without_failing_or_qualifying_it(self):
+        self.farm()
+        passing = nightly.subprocess.run.side_effect
+
+        def run(argv, **kwargs):
+            if argv[0] != "git" and nightly.json.loads(kwargs["input"])["core"] == "fes.menu":
+                return subprocess.CompletedProcess(argv, 5, stdout=b"needs image: the kit image boots another MENU\n")
+            return passing(argv, **kwargs)
+        nightly.subprocess.run.side_effect = run
+        self.patch(nightly, "publish_releases", return_value=False)
+        self.assertEqual(self.run_batch(), 0)
+        cells = self.cells()
+        menu = cells["de10-nano/fes.menu"]
+        self.assertNotIn("object", menu)
+        self.assertTrue(menu["pending"]["needs_image"])
+        self.assertEqual(menu["pending"]["error"], "needs image: the kit image boots another MENU")
+        self.assertIn("base", menu["pending"])
+        self.assertIn("object", cells["de10-nano/fes.pong"])
+        self.assertFalse(list((self.store / "verdicts").glob("*")))
+
     def test_late_batch_starts_no_build_and_still_publishes(self):
         clock = self.patch(nightly.time, "monotonic", return_value=0.0)
         self.farm()
