@@ -130,6 +130,52 @@ func TestCoordinatorInspectionSerializesWithTransitions(t *testing.T) {
 	}
 }
 
+type blockingStopInspectRuntime struct {
+	inspectingPackageRuntime
+	stopStarted chan struct{}
+	stopRelease chan struct{}
+}
+
+func (r *blockingStopInspectRuntime) Stop(context.Context) (string, *protocol.APIError) {
+	close(r.stopStarted)
+	<-r.stopRelease
+	return "idle", nil
+}
+
+func TestCoordinatorInspectionWaitsForBriefTransition(t *testing.T) {
+	stopStarted := make(chan struct{})
+	stopRelease := make(chan struct{})
+	runtime := &blockingStopInspectRuntime{
+		inspectingPackageRuntime: inspectingPackageRuntime{
+			fakeRuntime: fakeRuntime{health: protocol.Health{Ready: true}, reconciled: activeGameStatus()},
+			inspection:  protocol.CoreInspection{PackageID: strings.Repeat("a", 64), Compatible: true},
+		},
+		stopStarted: stopStarted,
+		stopRelease: stopRelease,
+	}
+	coordinator := agent.New(runtime, 0, 0)
+	coordinator.Initialize(context.Background())
+	stopDone := make(chan *protocol.APIError, 1)
+	go func() {
+		_, apiErr := coordinator.Stop(context.Background())
+		stopDone <- apiErr
+	}()
+	<-stopStarted
+	inspDone := make(chan *protocol.APIError, 1)
+	go func() {
+		_, apiErr := coordinator.InspectCore(context.Background(), 7, strings.NewReader("package"))
+		inspDone <- apiErr
+	}()
+	time.Sleep(30 * time.Millisecond)
+	close(stopRelease)
+	if apiErr := <-stopDone; apiErr != nil {
+		t.Fatalf("stop error=%#v", apiErr)
+	}
+	if apiErr := <-inspDone; apiErr != nil || runtime.calls != 1 {
+		t.Fatalf("inspection error=%#v calls=%d, want nil and 1", apiErr, runtime.calls)
+	}
+}
+
 func TestCoordinatorInspectionRejectsUnsupportedRuntime(t *testing.T) {
 	coordinator := agent.New(&fakeRuntime{}, 0, 0)
 	_, apiErr := coordinator.InspectCore(context.Background(), 7, strings.NewReader("package"))
