@@ -37,6 +37,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/kitcontent"
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
 	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
 	"github.com/fes-system/fes/sources/software/internal/meshcontent"
@@ -84,6 +85,7 @@ type runDependencies struct {
 	configureRuntime      func(agent.Runtime, httpapi.InputController) error
 	newInput              func(agentconfig.Config) (httpapi.InputController, error)
 	inputBeforeInitialize bool
+	announceQuiet         func() error
 	serve                 func(*http.Server) error
 	advertise             func(context.Context, string, int) error
 	targetIDPath          string
@@ -143,6 +145,7 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 		newInput: func(cfg agentconfig.Config) (httpapi.InputController, error) {
 			return input.NewTargetControllerWithConfig(cfg.InputListenAddress, cfg.InputUInputPath), nil
 		},
+		announceQuiet:         kitquiet.Announce,
 		serve:                 func(server *http.Server) error { return server.ListenAndServe() },
 		advertise:             discovery.Advertise,
 		targetIDPath:          targetIDFile,
@@ -474,7 +477,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator)}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithQuiet(kitquiet.Job)}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}
@@ -654,6 +657,11 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
+	if dependencies.announceQuiet != nil {
+		if err := dependencies.announceQuiet(); err != nil {
+			logger.Warn("quiet mode is not announced", "error", err)
+		}
+	}
 	err = dependencies.serve(server)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil

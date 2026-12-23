@@ -266,6 +266,22 @@ uses for Hold kit. Turning the mode on or off runs the image's
 `/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
 says `"enabled": true`. A kit host without the route shows none of this.
 
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
