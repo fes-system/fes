@@ -832,7 +832,8 @@ module pcp5_exec #(
                       !fp_requesting;
     assign mem_early = uv_early || x87_early || store_send || movs_probe || movs_send_early;
     assign mem_early_dual = movs_active ? movs_probe || movs_send_two : x87_early ? x87_early_two : !store_send && uv_early_dual;
-    assign mem_early_write = store_send || movs_probe || (!x87_early && uv_early_write);
+    // The pipes' own flag means nothing while another unit sends.
+    assign mem_early_write = movs_active ? movs_probe : store_send || (!x87_early && uv_early_write);
     // A write with intent asks for a promise that video memory gives too.
     assign mem_early_intent = movs_probe || (!movs_active && !x87_early && !store_send && uv_early_intent);
     assign mem_early_addr = movs_active ? announce_base + (movs_probe ? {movs_dest[31:4],4'd0} : movs_source) :
@@ -1126,7 +1127,9 @@ module pcp5_exec #(
     // nothing changes the masks or the stack under an occupied queue.
     always_ff @(posedge clk) if (!reset) begin
         assert (!issue_valid || queue_flush || (supported && queue_open));
-        assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
+        assert (!queue_busy || movs_active || (!uv_busy && !wide_operand_active));
+        // A copy keeps its loads in the ring's slots, never in the queue's count.
+        assert (!movs_active || (!ring_busy && !uv_busy && !wide_operand_active));
         // The integer pipes never send while the queue or an x87 head owns the port.
         assert (!(uv_early && x87_early));
         // A forwarded load enters waiting, never as a head that requested.
