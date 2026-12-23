@@ -1366,7 +1366,7 @@ Capabilities NativeHardware::capabilities() const
    SupportedABI shell;
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
    shell.minor = HpsDdrAvailable() ? generated::FesMisterShellABIMinor : 2;
-   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}};
+   shell.interfaces = {{kArcadeRotationInterfaceID,1,0},{"fes.audio.pcm-s16-stereo-48k",1,0}};
    if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.fabric.de25-hps-window",1,0});
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});

@@ -266,11 +266,9 @@ public:
 	// Backup RAM", once its writes stop; for a disk, the image once writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	// The CPU HDMI presenter reads this from its own thread. It is one
-	// register read, so it does not wait for a lifecycle call.
-	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
-	{
-		return shell_.PictureShape(arx, ary, rotation);
-	}
+	// register read, so it does not wait for a lifecycle call. An arcade
+	// game's own turn replaces the rotation the core reports, not its shape.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -332,6 +330,8 @@ private:
 	// The settings as the user chose them: status_ but for those that wait.
 	std::array<std::uint16_t, 8> chosen_{};
 	bool file_sent_ = false;
+	// The launched game's MisterArcadeLoad::turn, read by the presenter.
+	std::atomic<std::uint8_t> turn_{0};
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
 	MisterKeyboard keyboard_;
 	std::string uart_line_;
