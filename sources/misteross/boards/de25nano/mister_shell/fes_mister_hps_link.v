@@ -13,8 +13,9 @@
 //   gp_out[31]    0: gp_in reads the core magic {24'h5CA623, 8'hA4}
 //
 // From 1.6 fes_mister_file_burst drives io_din and io_clk in the host's place
-// while it strobes a committed bank's words; the host keeps the file target
-// selected with its own strobe low meanwhile (file_selected).
+// while it strobes a committed bank's words; the host keeps the file target,
+// or from 1.11 the user target, selected with its own strobe low meanwhile
+// (data_selected).
 module fes_mister_hps_link (
     input  wire        clk,            // the core's clk_sys (HPS_BUS[36])
     input  wire [31:0] gp_out,         // whole words from fes_mister_gp_crossing
@@ -23,7 +24,7 @@ module fes_mister_hps_link (
     input  wire        file_active,
     input  wire        file_clk,
     input  wire [15:0] file_din,
-    output wire        file_selected,
+    output wire        data_selected,
     output wire        io_ack_out,
     // HPS_BUS fields the shell drives.
     output wire [15:0] io_din,
@@ -48,8 +49,8 @@ module fes_mister_hps_link (
     wire io_ss2 = gp_out[20];
     assign io_din  = file_active ? file_din : gp_out[15:0];
     assign io_fpga = ~io_ss1 & io_ss0;
-    assign file_selected = io_fpga & ~gp_out[17];
     assign io_uio  = ~io_ss1 & io_ss2;
+    assign data_selected = (io_fpga | io_uio) & ~gp_out[17];
 
     reg rack = 1'b0;
     reg io_ack = 1'b0;

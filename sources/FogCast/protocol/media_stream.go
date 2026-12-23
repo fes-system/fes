@@ -25,6 +25,11 @@ const NeoGeoPlatform System = "neogeo"
 const MisterNeoGeoCore = "mister.neogeo"
 const MisterShellProfile = "de25-mister-shell-v1"
 
+// N64Platform games are cartridge dumps. The host puts the user's own console
+// boot ROMs ahead of each one for the MiSTer port's runtime.
+const N64Platform System = "n64"
+const MisterN64Core = "mister.n64"
+
 // ArcadePlatform games are MiSTer .mra files. Each names the MiSTer port it
 // runs on and the MAME zips the host assembles that core's downloads from.
 const ArcadePlatform System = "arcade"
@@ -63,7 +68,7 @@ func MisterShellActive(p *CorePackageStatus) bool {
 // an installed core package, the host building the media with firmware or, for
 // an arcade game, from its MAME zips.
 func IsDirectMediaPlatform(system System) bool {
-	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == ArcadePlatform || system == DreamcastPlatform
+	return IsDirectCDPlatform(system) || system == NeoGeoPlatform || system == N64Platform || system == ArcadePlatform || system == DreamcastPlatform
 }
 
 const PceCDMaxBytes int64 = 900 << 20

@@ -47,6 +47,7 @@ public:
 	Error SynchronizeCore(std::uint64_t absolute_deadline_ms) override;
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& request,
 		std::vector<std::uint16_t>* response, std::uint64_t absolute_deadline_ms) override;
+	Error WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t absolute_deadline_ms) override;
 	// The image is a fes.mister-shell of the runtime's major, offering at
 	// least the minor its package declares.
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
@@ -79,6 +80,8 @@ public:
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Transfer(std::uint8_t target, const std::vector<std::uint16_t>& request,
+		std::vector<std::uint16_t>* response, bool burst, std::uint64_t deadline);
 	Error Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;
@@ -288,8 +291,11 @@ private:
 	bool Mounts(std::uint32_t mask, MisterMountEntry* entry) const;
 	Error MountDisk(const MisterMountEntry&, const std::uint8_t* data, std::size_t size,
 		const std::vector<std::uint8_t>* save, std::uint64_t deadline);
-	Error Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
-	Error SendGame(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// An empty save becomes the blank image of a core that needs a formatted one.
+	Error Load(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	Error SendGame(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// The N64 core's ROM and per-game settings (mister_n64.hpp).
+	Error PrepareN64(std::vector<std::uint8_t>* rom, std::vector<std::uint8_t>* save, std::uint64_t deadline);
 	Error OsdMask(std::uint16_t* mask, std::uint64_t deadline);
 	Error ReadPsxCard(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
