@@ -2079,6 +2079,15 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.hardware.menu_present_calls == 1);
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
 	assert(f.hardware.keyboard_hid_calls == 3);
+	// Launcher focus releases the held keys. The releases the core had no
+	// room for go on by themselves.
+	const int steps = f.hardware.keyboard_service_calls;
+	f.hardware.on_session_display = [&] { f.hardware.keyboard_steps_pending = 3; };
+	assert(f.runtime.SetSessionDisplay(id, generation, true, true).ok());
+	f.hardware.on_session_display = {};
+	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
 }
 
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
@@ -3269,6 +3278,19 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
+	// A port that declares no keyboard takes no keys; one that does, takes them.
+	const auto press = [&] {
+		const auto now = runtime.status();
+		mister::KeyboardHidRows rows{};
+		rows[0] = 1u << 4;
+		return runtime.SetKeyboardHid(now.runtime_instance, pkg, now.generation, rows);
+	};
+	assert(press().code == mister::ErrorCode::unsupported_interface);
+	assert(runtime.Stop().ok());
+	hardware.core_info.descriptor.interfaces.push_back({"fes.keyboard.hid", 1, 0, true});
+	hardware.supported.abis[0].interfaces.insert(hardware.supported.abis[0].interfaces.begin() + 5, {"fes.keyboard.hid", 1, 0});
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(press().ok());
 	assert(runtime.Stop().ok());
 }
 

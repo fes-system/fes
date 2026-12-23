@@ -113,7 +113,16 @@ records why ports are forks behind one versioned shell. The contract is
   chips = 2              # optional, 1 if absent (1.7): both board chips
   capture_clock = 1      # optional: the core reads through the shell's
                          # capture, clocked by this core PLL output
+  forwarded_clock = 3    # optional: the core PLL output altddio_out forwards,
+                         # when it is not the controller's clock (a table
+                         # has this or capture_clock, not both)
   ```
+
+  `forwarded_clock` is for a core that gives the chip a phase of its own (N64:
+  62.5 MHz at 3.556 ns). It is an output at the controller clock's rate and
+  half duty, in a PLL that is not retuned, and the word is taken on a rising
+  edge. `DRAM_CLK` then follows that output, and the read's multicycle goes to
+  the controller's clock, found by its output index.
 
   With `chips = 2` the component's `SDRAM_CHIPS` parameter is 2 and the
   core's `SDRAM_nCS` picks one of the two chips, as on MiSTer's 128 MB
@@ -176,7 +185,9 @@ records why ports are forks behind one versioned shell. The contract is
   place of the shell's worst-of-grades 2.0 ns, which half a clock at
   126 MHz does not leave at the pins; their hold, and every other port's
   outputs, stay as the shell's SDC has them.
-  It refuses a `capture_clock` on a retuned PLL or one the plan does not
+  It refuses a `capture_clock` beside a `forwarded_clock` (the sample point
+  is worked out for a pin clock that is the controller's, inverted), on a
+  retuned PLL or one the plan does not
   build as a single IOPLL, an output that is not the controller's rate at
   half duty, a capture edge within 2% of a clock of an edge it is timed
   against, a core and a table that do not agree (no instance or more than
@@ -351,7 +362,8 @@ and 8-bit, with the core's clock at 21.48, 96 and 142.9 MHz against the
 transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
 them, a word a GP handshake and by burst, while the core's `ioctl_wait`
 stalls at random; every word must reach `ioctl_*` in order at the addresses
-`hps_io` counts. It also checks each burst refusal and that both banks wait
+`hps_io` counts. The runtime's keyboard commands must each make the right
+`ps2_key` change and leave whole on the PS/2 lines, a full FIFO included. It also checks each burst refusal and that both banks wait
 until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It
