@@ -58,8 +58,12 @@ one of these holds (`scripts/core_ownership.py`):
   script and toolchain lock, or its recipe entry.
 * The platform no longer offers an interface the package declares at the same
   major version: its ABI, its interfaces and fabric contracts, or its target
-  programming profile (`sources/mister-packages/packages`). A minor bump stays
-  compatible and rebuilds nothing.
+  programming profile (`sources/mister-packages/packages`). Interfaces with
+  no contract there are listed with their major in
+  [config/core-interfaces.toml](../config/core-interfaces.toml). A minor bump
+  stays compatible and rebuilds nothing. A freshly built package that declares
+  an interface neither place offers fails its cell before any kit run, because
+  it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
   `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
 
