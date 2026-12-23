@@ -25,6 +25,25 @@ let tiles = [];
 let pollTimer = null;
 let telemetryTimer = null;
 
+function isPaused(tile) {
+  return globalPaused || tile.paused || tile.quietJob !== "";
+}
+
+// A performance test on the kit pauses its streams until the test's job ends.
+function setTileQuiet(tile, job) {
+  if (job === tile.quietJob) return;
+  tile.quietJob = job;
+  if (job) {
+    if (tile.audioBeforeQuiet === null) tile.audioBeforeQuiet = tile.audio.mode;
+    tile.audio.setMode("off").then(() => updateTileAudioButtons(tile));
+  } else {
+    const mode = tile.audioBeforeQuiet;
+    tile.audioBeforeQuiet = null;
+    if (mode) applyTileAudioMode(tile, mode);
+  }
+  updateTileVideo(tile, true);
+}
+
 function query(params) {
   const out = [];
   for (const key of Object.keys(params)) {
@@ -88,7 +107,7 @@ function clearMjpegRetry(tile) {
 }
 
 function scheduleMjpegRetry(tile) {
-  if (tile.disposed || globalPaused || tile.paused || tile.videoUnsupported || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
+  if (tile.disposed || isPaused(tile) || tile.videoUnsupported || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
     return;
   }
   tile.streamFailed = true;
@@ -98,14 +117,14 @@ function scheduleMjpegRetry(tile) {
   tile.overlay.hidden = false;
   tile.mjpegRetryTimer = setTimeout(() => {
     tile.mjpegRetryTimer = null;
-    if (!tile.disposed && !globalPaused && !tile.paused && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
+    if (!tile.disposed && !isPaused(tile) && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
       updateTileVideo(tile, true);
     }
   }, delay);
 }
 
 async function probeMjpegUnsupported(tile) {
-  if (tile.disposed || globalPaused || tile.paused || modeSelect.value !== "mjpeg") return;
+  if (tile.disposed || isPaused(tile) || modeSelect.value !== "mjpeg") return;
   const gen = tile.streamGen;
   const src = srcSelect.value;
   if (tile.mjpegProbeAbort) {
@@ -116,8 +135,7 @@ async function probeMjpegUnsupported(tile) {
   const isStale = () => (
     tile.disposed ||
     gen !== tile.streamGen ||
-    globalPaused ||
-    tile.paused ||
+    isPaused(tile) ||
     modeSelect.value !== "mjpeg" ||
     abort.signal.aborted
   );
@@ -174,7 +192,7 @@ function updateTileVideo(tile, forceRetry) {
   const mode = modeSelect.value;
   const src = srcSelect.value;
   const fps = fpsSelect.value;
-  const active = !globalPaused && !tile.paused;
+  const active = !isPaused(tile);
 
   tile.streamGen += 1;
   clearMjpegRetry(tile);
@@ -192,7 +210,9 @@ function updateTileVideo(tile, forceRetry) {
     tile.img.removeAttribute("src");
     tile.canvas.hidden = true;
     tile.img.hidden = true;
-    tile.overlay.textContent = "Paused";
+    tile.overlay.textContent = tile.quietJob
+      ? "Paused for a performance test until this job ends: " + tile.quietJob
+      : "Paused";
     tile.overlay.hidden = false;
     tile.videoState = "paused";
     return;
@@ -252,6 +272,10 @@ function updateTileAudioButtons(tile) {
 
 async function applyTileAudioMode(tile, mode) {
   if (tile.disposed) return;
+  if (tile.quietJob) {
+    tile.audioBeforeQuiet = mode;
+    return;
+  }
   if (mode === "listen") {
     if (listeningTile && listeningTile !== tile) {
       const prev = listeningTile;
@@ -446,6 +470,8 @@ function buildTile(name) {
     name,
     disposed: false,
     paused: false,
+    quietJob: "",
+    audioBeforeQuiet: null,
     wasOffline: false,
     streamFailed: false,
     videoUnsupported: false,
@@ -594,6 +620,7 @@ function pollStatuses() {
       })
       .then((data) => {
         if (tile.disposed) return;
+        setTileQuiet(tile, data && data.quiet_job ? String(data.quiet_job) : "");
         const st = data && data.state ? String(data.state) : "unknown";
         tile.badge.textContent = st;
         tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
@@ -609,10 +636,10 @@ function pollStatuses() {
           tile.videoUnsupported = false;
           tile.unsupportedCore = "";
           tile.mjpegRetryDelayMs = 1500;
-          if (!globalPaused && !tile.paused) {
+          if (!isPaused(tile)) {
             updateTileVideo(tile, true);
           }
-        } else if (!tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
+        } else if (!tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !isPaused(tile)) {
           tile.wasOffline = false;
           tile.streamFailed = false;
           tile.mjpegRetryDelayMs = 1500;

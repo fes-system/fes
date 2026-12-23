@@ -112,6 +112,8 @@ type statusResult struct {
 	System     *protocol.System          `json:"system,omitempty"`
 	Core       *string                   `json:"core,omitempty"`
 	Error      *apiError                 `json:"error,omitempty"`
+	// QuietJob names the performance test that has paused the kit\'s streams.
+	QuietJob string `json:"quiet_job,omitempty"`
 }
 
 type targetHealth struct {

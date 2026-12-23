@@ -33,6 +33,7 @@ type CacheIndexController interface {
 }
 
 type serverOptions struct {
+	quietJob                func() string
 	corePackagesEnabled     bool
 	corePackages            *kitpackages.Store
 	corePackageInspect      CorePackageInspector
