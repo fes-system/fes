@@ -242,7 +242,10 @@ private:
 	Error SendStatus(bool reset, int trigger, std::uint64_t deadline);
 	Error PulseStatus(unsigned bit, std::uint64_t deadline);
 	Error SendTime(std::uint64_t deadline);
-	Error SendGame(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// An empty save becomes the blank image of a core that needs a formatted one.
+	Error SendGame(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// The N64 core's ROM and per-game settings (mister_n64.hpp).
+	Error PrepareN64(std::vector<std::uint8_t>* rom, std::vector<std::uint8_t>* save, std::uint64_t deadline);
 	Error OsdMask(std::uint16_t* mask, std::uint64_t deadline);
 	Error ReadPsxCard(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
