@@ -1291,15 +1291,18 @@ void TestTheCoresPictureShapeIsRead()
 	De25MisterShellCoreDriver driver(shell);
 	const CoreDescriptor descriptor = Descriptor();
 	std::uint16_t arx = 0, ary = 0;
+	std::uint8_t rotation = 3;
 	IdentifyAndStart(driver, descriptor);
-	assert(driver.PictureShape(&arx, &ary).ok() && arx == 4 && ary == 3);
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 4 && ary == 3 && rotation == 0);
 	fake.aspect = 0x13acu << 16 | 0x12d0u;
-	assert(driver.PictureShape(&arx, &ary).ok() && arx == 0x13ac && ary == 0x12d0);
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 0x13ac && ary == 0x12d0 && rotation == 0);
+	fake.aspect = 2u << 29 | 2219u << 16 | 2880u;
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 2219 && ary == 2880 && rotation == 2);
 	// An image from before 1.8 has no such register.
 	fake.version = 0x00010007;
 	driver.BeginSession();
 	IdentifyAndStart(driver, descriptor);
-	assert(driver.PictureShape(&arx, &ary).code == mister::ErrorCode::unsupported_interface);
+	assert(driver.PictureShape(&arx, &ary, &rotation).code == mister::ErrorCode::unsupported_interface);
 }
 
 // Every reading of the clock is a millisecond later, so waits end.

@@ -29,6 +29,7 @@ namespace mister {
 
 constexpr unsigned CpuHdmiScaler::kMaxSourceWidth;
 constexpr unsigned CpuHdmiScaler::kMaxSourceHeight;
+constexpr unsigned CpuHdmiScaler::kMaxScaledHeight;
 constexpr unsigned CpuHdmiScaler::kCaptureStrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureRgb565StrideWords;
 constexpr unsigned CpuHdmiScaler::kCaptureBgr888StrideWords;
@@ -484,11 +485,15 @@ public:
 		return hardware_.SetCpuHdmiScanoutCrop(crop_960);
 	}
 
-	unsigned PictureWidth() override
+	CpuHdmiPicture Picture() override
 	{
 		std::uint16_t arx = 0, ary = 0;
-		if (!hardware_.CpuHdmiPictureShape(&arx, &ary).ok()) return CpuHdmiScaler::kPictureWidth;
-		return CpuHdmiScaler::PictureWidthForShape(arx, ary);
+		std::uint8_t rotation = 0;
+		if (!hardware_.CpuHdmiPictureShape(&arx, &ary, &rotation).ok()) return {};
+		CpuHdmiPicture picture;
+		picture.width = CpuHdmiScaler::PictureWidthForShape(arx, ary);
+		picture.rotation = static_cast<CpuHdmiRotation>(rotation & 3u);
+		return picture;
 	}
 
 private:
@@ -945,7 +950,7 @@ void CpuHdmiScaler::SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode, Cpu
 	const unsigned halo = (crt == CpuHdmiCrtMode::crt_full) ? kBloomRadiusY : 0u;
 	const unsigned eff_begin = (oy_begin >= halo) ? (oy_begin - halo) : 0u;
 	const unsigned eff_end = std::min(kPictureHeight, clamped_end + halo);
-	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
+	const unsigned h = std::max(1u, std::min(src_h, kMaxScaledHeight));
 	std::uint16_t first_i0 = 0, first_i1 = 0, first_w = 0;
 	std::uint16_t last_i0 = 0, last_i1 = 0, last_w = 0;
 	ComputeAxisSample(eff_begin, h, kPictureHeight, mode, &first_i0, &first_i1, &first_w);
@@ -990,12 +995,9 @@ void CpuHdmiScaler::EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode 
 	}
 }
 
-void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
-	unsigned sy, unsigned src_w, std::uint32_t* dst_h_row, CpuHdmiScaleMode mode,
+const volatile std::uint32_t* CpuHdmiScaler::DecodeRow(const volatile std::uint32_t* row, unsigned src_w,
 	CpuHdmiCaptureFormat format, const std::uint32_t* palette)
 {
-	const volatile std::uint32_t* row = src + static_cast<std::size_t>(sy) * src_stride_words;
-	const volatile std::uint32_t* linear_row = row;
 	if (format == CpuHdmiCaptureFormat::index8) {
 		const unsigned packed_words = (src_w + 3u) >> 2;
 		LoadCaptureRow(row, compact_row_, packed_words);
@@ -1006,7 +1008,7 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 		} else {
 			std::memset(src_row_, 0, static_cast<std::size_t>(src_w) * sizeof(std::uint32_t));
 		}
-		linear_row = src_row_;
+		return src_row_;
 	} else if (format == CpuHdmiCaptureFormat::bgr888) {
 		LoadCaptureRow(row, compact_row_, (src_w * 3u + 3u) / 4u);
 		const auto* bytes = reinterpret_cast<const std::uint8_t*>(compact_row_);
@@ -1022,7 +1024,7 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 			const auto* p = bytes + x * 3u;
 			src_row_[x] = (std::uint32_t(p[2]) << 16) | (std::uint32_t(p[1]) << 8) | p[0];
 		}
-		linear_row = src_row_;
+		return src_row_;
 	} else if (format == CpuHdmiCaptureFormat::rgb565) {
 		const unsigned packed_words = (src_w + 1u) >> 1;
 		LoadCaptureRow(row, compact_row_, packed_words);
@@ -1037,8 +1039,51 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 			const std::uint32_t b = (b5 << 3) | (b5 >> 2);
 			src_row_[x] = (r << 16) | (g << 8) | b;
 		}
-		linear_row = src_row_;
+		return src_row_;
 	}
+	return row;
+}
+
+void CpuHdmiScaler::RotateFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+	unsigned src_w, unsigned src_h, CpuHdmiCaptureFormat format,
+	const std::uint32_t* palette, CpuHdmiRotation rotation, std::vector<std::uint32_t>* out)
+{
+	const unsigned w = std::max(1u, std::min(src_w, kMaxSourceWidth));
+	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
+	out->resize(static_cast<std::size_t>(w) * h);
+	std::uint32_t* const dst = out->data();
+	// Eight rows at a time, so a quarter turn writes half a cache line per row.
+	constexpr unsigned kRows = 8;
+	alignas(64) std::uint32_t rows[kRows][kMaxSourceWidth];
+	for (unsigned y0 = 0; y0 < h; y0 += kRows) {
+		const unsigned count = std::min(kRows, h - y0);
+		for (unsigned i = 0; i < count; ++i) {
+			const volatile std::uint32_t* row = src + static_cast<std::size_t>(y0 + i) * src_stride_words;
+			const volatile std::uint32_t* decoded = DecodeRow(row, w, format, palette);
+			if (decoded == row) LoadCaptureRow(row, rows[i], w);
+			else std::memcpy(rows[i], src_row_, w * sizeof(std::uint32_t));
+		}
+		if (rotation == CpuHdmiRotation::clockwise) {
+			for (unsigned x = 0; x < w; ++x)
+				for (unsigned i = 0; i < count; ++i)
+					dst[static_cast<std::size_t>(x) * h + (h - 1u - y0 - i)] = rows[i][x];
+		} else if (rotation == CpuHdmiRotation::anticlockwise) {
+			for (unsigned x = 0; x < w; ++x)
+				for (unsigned i = 0; i < count; ++i)
+					dst[static_cast<std::size_t>(w - 1u - x) * h + y0 + i] = rows[i][x];
+		} else {
+			for (unsigned i = 0; i < count; ++i)
+				std::reverse_copy(rows[i], rows[i] + w, dst + static_cast<std::size_t>(h - 1u - y0 - i) * w);
+		}
+	}
+}
+
+void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
+	unsigned sy, unsigned src_w, std::uint32_t* dst_h_row, CpuHdmiScaleMode mode,
+	CpuHdmiCaptureFormat format, const std::uint32_t* palette)
+{
+	const volatile std::uint32_t* linear_row =
+		DecodeRow(src + static_cast<std::size_t>(sy) * src_stride_words, src_w, format, palette);
 	(void)linear_row;
 	if (picture_width_ != kPictureWidth) {
 		const unsigned left = PictureMargin();
@@ -1068,7 +1113,7 @@ void CpuHdmiScaler::ScaleHorizRow(const volatile std::uint32_t* src, unsigned sr
 	}
 #endif
 	if (format == CpuHdmiCaptureFormat::bgrx8888)
-		LoadCaptureRow(row, src_row_, src_w);
+		LoadCaptureRow(linear_row, src_row_, src_w);
 	if (mode == CpuHdmiScaleMode::nearest) {
 		unsigned ox = 0;
 #if defined(__aarch64__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
@@ -1250,7 +1295,7 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 	const unsigned dst_x_offset = (dst_stride_words == kPictureWidth) ? 0u : canvas_left;
 	const bool do_pillarboxes = write_pillarboxes && (dst_x_offset != 0u);
 	const unsigned w = std::max(1u, std::min(src_w, kMaxSourceWidth));
-	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
+	const unsigned h = std::max(1u, std::min(src_h, kMaxScaledHeight));
 	EnsureLuts(w, h, mode, crt);
 
 	const bool can_reuse = (frame_token != 0) &&
@@ -1892,7 +1937,7 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 		return ov_init;
 	}
 
-	picture_width_.store(backend->PictureWidth());
+	picture_width_.store(backend->Picture().width);
 	std::array<std::uint32_t, kCaptureSlotCount> initial = {{0, 0, 0}};
 	for (unsigned i = 0; i < kCaptureSlotCount; ++i)
 		initial[i] = LoadTrailerSequence(mapping.capture_trailers[i]);
@@ -2272,15 +2317,19 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	// mode), so follow it between frames.
 	constexpr std::uint64_t kShapePollNs = 100000000ull;
 	std::uint64_t last_shape_ns = 0;
+	CpuHdmiRotation rotation = CpuHdmiRotation::none;
+	std::vector<std::uint32_t> rotated;
 	auto follow_picture_shape = [&]() {
 		const std::uint64_t now = NowNs();
 		if (last_shape_ns != 0 && now - last_shape_ns < kShapePollNs) return;
 		last_shape_ns = now;
-		const unsigned width = backend_->PictureWidth();
-		scaler.SetPictureWidth(width);
-		helper.SetPictureWidth(width);
-		picture_width_.store(width);
+		const CpuHdmiPicture picture = backend_->Picture();
+		scaler.SetPictureWidth(picture.width);
+		helper.SetPictureWidth(picture.width);
+		picture_width_.store(picture.width);
+		rotation = picture.rotation;
 	};
+	follow_picture_shape();
 
 	const std::uint32_t spin_sleep_us = std::min<std::uint32_t>(request.poll_us, 50u);
 	std::uint64_t wait_start = NowNs();
@@ -2402,7 +2451,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		bool seen_progress = false;
 		CapturedFrameMeta frame;
-		const bool found = (request.mode == CpuHdmiDeliveryMode::frame)
+		// A turned picture's first line takes the capture's last, so it is made
+		// a whole frame at a time.
+		bool whole_frame = request.mode == CpuHdmiDeliveryMode::frame || rotation != CpuHdmiRotation::none;
+		const bool found = whole_frame
 			? ChooseNewestFrame(mapping, initial.data(), last_presented, &frame)
 			: ChooseStripeCandidate(mapping, initial.data(), last_presented, &seen_progress, &frame);
 
@@ -2501,6 +2553,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		const std::uint64_t cap_seen_ns = NowNs();
 
 		follow_picture_shape();
+		whole_frame = request.mode == CpuHdmiDeliveryMode::frame || rotation != CpuHdmiRotation::none;
+		if (whole_frame && frame.in_progress) continue;
 		bool use_crop = false;
 		const Error crop_err = ensure_crop_armed(
 			active_overlay == nullptr && scaler.FitsCrop(), &use_crop);
@@ -2512,7 +2566,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		// Probe raster beacon on first beam frame if needed; force double-buffered
 		// Present whenever transitioning between packed 960x720 and full 1280x720 scanout.
 		const bool use_beam_direct =
-			(request.mode == CpuHdmiDeliveryMode::beam) && has_active_slot && raster.active &&
+			!whole_frame && (request.mode == CpuHdmiDeliveryMode::beam) && has_active_slot && raster.active &&
 			(use_crop == active_slot_cropped);
 
 		std::uint8_t target_slot = 0;
@@ -2551,33 +2605,45 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		const std::uint32_t* active_palette =
 			(frame.format == CpuHdmiCaptureFormat::index8) ? frame_palette : nullptr;
 
+		const volatile std::uint32_t* picture_src = mapping.capture_slots[frame.slot_index];
+		unsigned picture_stride = cap_stride, picture_w = frame.width, picture_h = frame.height;
+		CpuHdmiCaptureFormat picture_format = frame.format;
+		if (rotation != CpuHdmiRotation::none) {
+			scaler.RotateFrame(picture_src, cap_stride, frame.width, frame.height, frame.format,
+				active_palette, rotation, &rotated);
+			picture_src = rotated.data();
+			if (rotation != CpuHdmiRotation::upside_down) std::swap(picture_w, picture_h);
+			picture_stride = picture_w;
+			picture_format = CpuHdmiCaptureFormat::bgrx8888;
+		}
+
 		auto scale_band_maybe_dual = [&](unsigned oy_begin, unsigned oy_end) {
 			const bool worth_dual = helper.Active() && (oy_end - oy_begin) >= 48u &&
 				request.crt != CpuHdmiCrtMode::none;
 			if (worth_dual) {
 				const unsigned mid = oy_begin + ((oy_end - oy_begin) / 2u);
-				helper.Dispatch(mapping.capture_slots[frame.slot_index],
-					cap_stride, frame.width, frame.height,
+				helper.Dispatch(picture_src,
+					picture_stride, picture_w, picture_h,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
 					dst_stride, oy_begin, mid, need_pillarboxes, 0,
-					active_overlay, frame.format, active_palette);
-				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
-					cap_stride, frame.width, frame.height,
+					active_overlay, picture_format, active_palette);
+				scaler.ScaleBandEx(picture_src,
+					picture_stride, picture_w, picture_h,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
 					dst_stride, mid, oy_end, need_pillarboxes, 0,
-					active_overlay, frame.format, active_palette);
+					active_overlay, picture_format, active_palette);
 				helper.Wait();
 			} else {
-				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
-					cap_stride, frame.width, frame.height,
+				scaler.ScaleBandEx(picture_src,
+					picture_stride, picture_w, picture_h,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
 					dst_stride, oy_begin, oy_end, need_pillarboxes,
-					frame.sequence, active_overlay, frame.format, active_palette);
+					frame.sequence, active_overlay, picture_format, active_palette);
 			}
 			WindowWriteFence();
 		};
 
-		if (request.mode == CpuHdmiDeliveryMode::frame) {
+		if (whole_frame) {
 			scale_band_maybe_dual(0u, CpuHdmiScaler::kPictureHeight);
 
 			const volatile std::uint32_t* frame_trailer =

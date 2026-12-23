@@ -822,9 +822,10 @@ public:
  }
  // The picture shape the active core asks for, as upstream's VIDEO_ARX and
  // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
- virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary) {
+ virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {
   (void)arx;
   (void)ary;
+  (void)rotation;
   return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
  }
  // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and

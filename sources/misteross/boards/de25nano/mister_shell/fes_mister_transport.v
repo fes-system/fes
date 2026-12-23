@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.8 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.9 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -29,7 +29,8 @@
 //   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
 //                      the shell strobes them into hps_io (fes_mister_file_burst)
 //                      while the host holds the file target selected (1.6)
-//   0x34 ASPECT    ro  [28:16] the core's VIDEO_ARX, [12:0] its VIDEO_ARY (1.8)
+//   0x34 ASPECT    ro  [30:29] the rotation the core asks for (1.9),
+//                      [28:16] its VIDEO_ARX, [12:0] its VIDEO_ARY (1.8)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
@@ -66,9 +67,11 @@ module fes_mister_transport (
     input  wire        picture_valid,
     input  wire [11:0] picture_width,
     input  wire [11:0] picture_height,
-    // The core's VIDEO_ARX and VIDEO_ARY (fes_mister_aspect, 1.8), in this clock.
+    // The core's VIDEO_ARX and VIDEO_ARY (1.8) and rotation (1.9), from
+    // fes_mister_aspect, in this clock.
     input  wire [12:0] aspect_x,
     input  wire [12:0] aspect_y,
+    input  wire [1:0]  aspect_rotation,
     // The core's UART_TXD, received (fes_mister_uart_rx).
     input  wire        uart_valid,
     input  wire        uart_overflow,
@@ -158,7 +161,7 @@ module fes_mister_transport (
             A_FAULT:   value = {27'd0, faults};
             A_PICTURE: value = {4'd0, picture_q[23:12], 4'd0, picture_q[11:0]};
             A_UART:    value = {uart_valid, uart_overflow, 22'd0, uart_data};
-            A_ASPECT:  value = {3'd0, aspect_x, 3'd0, aspect_y};
+            A_ASPECT:  value = {1'd0, aspect_rotation, aspect_x, 3'd0, aspect_y};
             A_FILE_DATA, A_FILE_COMMIT: value = 32'd0;
             default: begin value = 32'd0; known = 1'b0; end
         endcase
