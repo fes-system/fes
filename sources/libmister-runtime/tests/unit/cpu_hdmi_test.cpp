@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/cpu_hdmi.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -52,8 +53,9 @@ std::uint32_t RefBlend(std::uint32_t a, std::uint32_t b, unsigned w)
 }
 
 void RefScaleFrame(const std::vector<std::uint32_t>& src, unsigned src_w, unsigned src_h,
-	CpuHdmiScaleMode mode, std::vector<std::uint32_t>* dst)
+	CpuHdmiScaleMode mode, std::vector<std::uint32_t>* dst, unsigned width = 960)
 {
+	const unsigned left = (1280 - width) / 2;
 	dst->assign(kScanoutSlotWords, 0xFF000000u);
 	auto axis = [mode](unsigned o, unsigned src_len, unsigned dst_len, unsigned* i0, unsigned* i1, unsigned* w) {
 		if (mode == CpuHdmiScaleMode::nearest) {
@@ -72,12 +74,12 @@ void RefScaleFrame(const std::vector<std::uint32_t>& src, unsigned src_w, unsign
 	for (unsigned oy = 0; oy < 720; ++oy) {
 		unsigned y0 = 0, y1 = 0, yw = 0;
 		axis(oy, src_h, 720, &y0, &y1, &yw);
-		for (unsigned ox = 0; ox < 960; ++ox) {
+		for (unsigned ox = 0; ox < width; ++ox) {
 			unsigned x0 = 0, x1 = 0, xw = 0;
-			axis(ox, src_w, 960, &x0, &x1, &xw);
+			axis(ox, src_w, width, &x0, &x1, &xw);
 			const std::uint32_t h0 = RefBlend(src[y0 * 800 + x0], src[y0 * 800 + x1], xw);
 			const std::uint32_t h1 = RefBlend(src[y1 * 800 + x0], src[y1 * 800 + x1], xw);
-			(*dst)[oy * 1280 + 160 + ox] = RefBlend(h0, h1, yw);
+			(*dst)[oy * 1280 + left + ox] = RefBlend(h0, h1, yw);
 		}
 	}
 }
@@ -239,6 +241,7 @@ struct FakeCaptureRig {
 	std::atomic<std::uint32_t> poll_underflows{0};
 	std::atomic<unsigned> poll_calls{0};
 	bool support_crop = false;
+	std::atomic<unsigned> picture_width{960};
 	std::atomic<bool> crop_960{false};
 	std::atomic<bool> last_presented_crop{false};
 	std::atomic<unsigned> crop_calls{0};
@@ -322,6 +325,8 @@ public:
 		}
 		return {};
 	}
+
+	unsigned PictureWidth() override { return rig_.picture_width.load(); }
 
 private:
 	FakeCaptureRig& rig_;
@@ -477,8 +482,13 @@ void TestScaleBandBitExactWithScaleFrame()
 }
 
 void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, CpuHdmiCrtMode crt,
-	std::vector<std::uint32_t>* dst)
+	std::vector<std::uint32_t>* dst, unsigned width = 960)
 {
+	// Masks and bloom run over the columns a picture is drawn in: the centre
+	// 960, or all 1280 for a wider one. What spreads past the picture is cut.
+	const unsigned canvas = width > 960 ? 1280 : 960;
+	const unsigned left = (1280 - canvas) / 2;
+	const unsigned bloom = canvas / 4;
 	*dst = unmasked;
 	if (crt == CpuHdmiCrtMode::none) return;
 
@@ -493,11 +503,11 @@ void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, Cpu
 	};
 	std::vector<std::vector<std::uint32_t>> bloom_h;
 	if (crt == CpuHdmiCrtMode::crt_full) {
-		bloom_h.assign(720, std::vector<std::uint32_t>(240, 0));
+		bloom_h.assign(720, std::vector<std::uint32_t>(bloom, 0));
 		for (unsigned oy = 0; oy < 720; ++oy) {
-			std::vector<std::uint32_t> bright(240, 0);
-			for (unsigned bx = 0; bx < 240; ++bx) {
-				const std::uint32_t* p = &unmasked[oy * 1280 + 160 + bx * 4];
+			std::vector<std::uint32_t> bright(bloom, 0);
+			for (unsigned bx = 0; bx < bloom; ++bx) {
+				const std::uint32_t* p = &unmasked[oy * 1280 + left + bx * 4];
 				std::uint32_t packed = 0;
 				for (unsigned s = 0; s <= 16; s += 8) {
 					const unsigned avg = (((p[0] >> s) & 0xFFu) + ((p[1] >> s) & 0xFFu) +
@@ -507,12 +517,12 @@ void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, Cpu
 				}
 				bright[bx] = packed;
 			}
-			auto tap = [&bright](int i) {
+			auto tap = [&bright, bloom](int i) {
 				if (i < 0) return bright[0];
-				if (i >= 240) return bright[239];
+				if (i >= int(bloom)) return bright[bloom - 1];
 				return bright[i];
 			};
-			for (int bx = 0; bx < 240; ++bx) {
+			for (int bx = 0; bx < int(bloom); ++bx) {
 				const std::uint32_t b0 = tap(bx - 2), b1 = tap(bx - 1), b2 = tap(bx), b3 = tap(bx + 1), b4 = tap(bx + 2);
 				std::uint32_t packed = 0;
 				for (unsigned s = 0; s <= 16; s += 8) {
@@ -537,8 +547,8 @@ void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, Cpu
 		const unsigned scan_gain = std::max(120u, 255u > drop ? (255u - drop) : 120u);
 		const std::uint32_t scan_w = pack(scan_gain, scan_gain, scan_gain);
 
-		for (unsigned ox = 0; ox < 960; ++ox) {
-			std::uint32_t px = unmasked[oy * 1280 + 160 + ox];
+		for (unsigned ox = 0; ox < canvas; ++ox) {
+			std::uint32_t px = unmasked[oy * 1280 + left + ox];
 			if (crt == CpuHdmiCrtMode::grille || crt == CpuHdmiCrtMode::crt_full)
 				px = scale_px(px, grille[ox % 3]);
 			else if (crt == CpuHdmiCrtMode::shadow_mask)
@@ -561,9 +571,12 @@ void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, Cpu
 				}
 				px = out_px;
 			}
-			(*dst)[oy * 1280 + 160 + ox] = px;
+			(*dst)[oy * 1280 + left + ox] = px;
 		}
 	}
+	for (unsigned oy = 0; oy < 720; ++oy)
+		for (unsigned x = 0; x < 1280; ++x)
+			if (x < (1280 - width) / 2 || x >= (1280 - width) / 2 + width) (*dst)[oy * 1280 + x] = 0xFF000000u;
 }
 
 void TestCrtScalarReferenceAndScaleBandBitExact()
@@ -2139,6 +2152,127 @@ void TestOverlayLazyAllocationAndRestartIsolation()
 
 } // namespace
 
+void TestPictureShapes()
+{
+	// 4:3, 16:9, 3:2, NES 64:49, Neo Geo 10:7, taller than the screen's lines
+	// allow, wider than 16:9, full screen, a custom ratio, sizes in pixels.
+	struct Shape { unsigned arx, ary, width; };
+	const Shape shapes[] = {
+		{4, 3, 960}, {16, 9, 1280}, {3, 2, 1080}, {64, 49, 940}, {10, 7, 1028}, {3, 4, 540},
+		{21, 9, 1280}, {0, 0, 1280}, {1, 0, 1280}, {2, 0, 1280}, {4095, 1, 1280}, {1, 4095, 1},
+		{0x1000 | 640, 0x1000 | 480, 960}, {0x1000 | 720, 0x1000 | 720, 720},
+	};
+	for (const Shape& shape : shapes)
+		assert(CpuHdmiScaler::PictureWidthForShape(shape.arx, shape.ary) == shape.width);
+
+	std::vector<std::uint32_t> src(800u * 240u, 0xCAFEBABEu);
+	for (unsigned y = 0; y < 240; ++y)
+		for (unsigned x = 0; x < 320; ++x)
+			src[y * 800u + x] = ((x * 13u + y * 7u) % 256u) << 16 | ((x * 5u + y * 19u + 80u) % 256u) << 8 |
+				((x * 11u + y * 3u + 120u) % 256u);
+	std::vector<std::uint32_t> overlay(kScanoutSlotWords, 0u);
+	overlay[300u * 1280u + 20u] = 0x80102030u;
+	overlay[300u * 1280u + 640u] = 0xFF405060u;
+	overlay[400u * 1280u + 1270u] = 0x40203040u;
+	CpuHdmiOverlayView view;
+	CpuHdmiScaler::AnalyzeOverlay(overlay.data(), 1280u, &view);
+
+	CpuHdmiScaler scaler;
+	CpuHdmiBandHelper helper;
+	assert(helper.Start(-1, false));
+	for (unsigned width : {540u, 881u, 940u, 960u, 961u, 1028u, 1080u, 1279u, 1280u}) {
+		scaler.SetPictureWidth(width);
+		helper.SetPictureWidth(width);
+		assert(scaler.FitsCrop() == (width <= 960u));
+		for (CpuHdmiScaleMode mode : {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear}) {
+			std::vector<std::uint32_t> unmasked, want;
+			RefScaleFrame(src, 320, 240, mode, &unmasked, width);
+			for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::scanlines, CpuHdmiCrtMode::grille,
+					CpuHdmiCrtMode::shadow_mask, CpuHdmiCrtMode::crt_full}) {
+				RefApplyCrt(unmasked, 240, crt, &want, width);
+				// One guard row after the picture.
+				std::vector<std::uint32_t> got(kScanoutSlotWords + 1280u, 0x12345678u);
+				scaler.ScaleFrame(src.data(), 800u, 320, 240, mode, crt, got.data(), 1280u);
+				assert(std::equal(want.begin(), want.end(), got.begin()));
+				for (std::size_t i = kScanoutSlotWords; i < got.size(); ++i) assert(got[i] == 0x12345678u);
+
+				// Two bands on two threads make the same frame.
+				std::vector<std::uint32_t> dual(kScanoutSlotWords, 0u);
+				helper.Dispatch(src.data(), 800u, 320, 240, mode, crt, dual.data(), 1280u, 0u, 360u, true, 0u, nullptr);
+				scaler.ScaleBandEx(src.data(), 800u, 320, 240, mode, crt, dual.data(), 1280u, 360u, 720u, true, 0u, nullptr);
+				helper.Wait();
+				assert(dual == want);
+
+				// The overlay covers the whole screen, over the picture or beside it.
+				std::vector<std::uint32_t> mixed(kScanoutSlotWords, 0u);
+				scaler.ScaleFrame(src.data(), 800u, 320, 240, mode, crt, mixed.data(), 1280u, &view);
+				for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+					assert(mixed[i] == ReferenceCompositePixel(want[i], overlay[i]));
+
+				if (width > 960u) continue;
+				std::vector<std::uint32_t> packed(960u * 720u, 0u);
+				scaler.ScaleFrame(src.data(), 800u, 320, 240, mode, crt, packed.data(), 960u);
+				for (unsigned oy = 0; oy < 720; ++oy)
+					assert(std::equal(packed.begin() + oy * 960u, packed.begin() + (oy + 1u) * 960u,
+						want.begin() + oy * 1280u + 160u));
+			}
+		}
+	}
+	helper.Stop();
+}
+
+void TestWorkerFollowsThePictureShape()
+{
+	for (CpuHdmiDeliveryMode mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::uint32_t sequence = 0;
+		auto show = [&] {
+			++sequence;
+			const unsigned slot = sequence % 3u;
+			rig.PublishCapture(slot, sequence, 320, 240, 0x00102030u);
+			rig.SetCaptureProgress(slot, sequence, true, 320, 240, 240);
+			for (int i = 0; i < 1000 && worker.Status().last_source_sequence < sequence; ++i)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(worker.Status().last_source_sequence == sequence);
+		};
+		auto front_row = [&] {
+			return rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords + 300u * 1280u;
+		};
+		show();
+		assert(rig.last_presented_crop.load());
+		// 3:2 no longer fits the cropped scanout; the shape is read every 100 ms.
+		rig.picture_width.store(1080);
+		std::this_thread::sleep_for(std::chrono::milliseconds(120));
+		show();
+		assert(!rig.last_presented_crop.load());
+		// The launcher draws its surround around the picture reported here.
+		assert(worker.Picture().x == 100 && worker.Picture().w == 1080 && worker.Picture().h == 720);
+		const std::uint32_t* row = front_row();
+		assert(row[99] == 0xFF000000u && row[100] == 0xFF102030u && row[1179] == 0xFF102030u && row[1180] == 0xFF000000u);
+		// Back to a picture that fits, in the packed 960 columns.
+		rig.picture_width.store(940);
+		std::this_thread::sleep_for(std::chrono::milliseconds(120));
+		show();
+		assert(rig.last_presented_crop.load());
+		row = rig.scanout_mem.data() + (rig.back_slot.load() ^ 1u) * kScanoutSlotWords + 300u * 960u;
+		assert(row[9] == 0xFF000000u && row[10] == 0xFF102030u && row[949] == 0xFF102030u && row[950] == 0xFF000000u);
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 int main()
 {
 	TestScalerModesAndResolutions();
@@ -2159,6 +2293,8 @@ int main()
 	TestCompactCaptureFormatsIndex8AndRgb565BitExact();
 	TestWorkerCompactIndex8FrameStripeAndBeam();
 	TestPackedBgr888Capture();
+	TestPictureShapes();
+	TestWorkerFollowsThePictureShape();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
 	std::puts("cpu_hdmi_test: passed");

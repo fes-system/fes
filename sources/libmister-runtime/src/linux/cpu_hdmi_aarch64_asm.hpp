@@ -22,19 +22,22 @@ void fes_cpu_hdmi_horiz_800_nearest_a64(const volatile std::uint32_t* src, std::
 void fes_cpu_hdmi_horiz_800_bilinear_a64(const volatile std::uint32_t* src, std::uint32_t* dst_h);
 
 void fes_cpu_hdmi_produce_crt_full_row_a64(const std::uint32_t* h0, const std::uint32_t* h1,
-	unsigned yw, unsigned scan_gain, std::uint32_t* masked_dst, std::uint32_t* bright_dst_at4);
+	unsigned yw, unsigned scan_gain, std::uint32_t* masked_dst, std::uint32_t* bright_dst_at4,
+	unsigned blocks48);
 void fes_cpu_hdmi_mask_grille_row_a64(const std::uint32_t* h0, unsigned scan_gain,
-	std::uint32_t* masked_dst);
-void fes_cpu_hdmi_blur_bloom_h_a64(const std::uint32_t* bright_padded, std::uint32_t* out_h);
+	std::uint32_t* masked_dst, unsigned blocks48);
+void fes_cpu_hdmi_blur_bloom_h_a64(const std::uint32_t* bright_padded, std::uint32_t* out_h,
+	unsigned blocks32);
 void fes_cpu_hdmi_add_bloom_store_a64(const std::uint32_t* masked_row,
 	const std::uint32_t* h0, const std::uint32_t* h1, const std::uint32_t* h2,
-	const std::uint32_t* h3, const std::uint32_t* h4, std::uint32_t* dst_active);
+	const std::uint32_t* h3, const std::uint32_t* h4, std::uint32_t* dst_active,
+	unsigned blocks32);
 
 void fes_cpu_hdmi_vert_store_none_a64(const std::uint32_t* h0, const std::uint32_t* h1,
-	unsigned yw, std::uint32_t* dst_active);
+	unsigned yw, std::uint32_t* dst_active, unsigned blocks32);
 void fes_cpu_hdmi_vert_store_crt_a64(const std::uint32_t* h0, const std::uint32_t* h1,
 	unsigned yw, unsigned scan_gain, unsigned mask_mode, unsigned oy_odd,
-	std::uint32_t* dst_active);
+	std::uint32_t* dst_active, unsigned blocks48);
 
 } // extern "C"
 
@@ -917,14 +920,15 @@ __asm__(
 
 	// -------------------------------------------------------------------------
 	// fes_cpu_hdmi_produce_crt_full_row_a64(h0=x0, h1=x1, yw=w2, scan_gain=w3,
-	//                                       masked_dst=x4, bright_dst_at4=x5)
+	//                                       masked_dst=x4, bright_dst_at4=x5,
+	//                                       blocks48=w6)
 	// -------------------------------------------------------------------------
 	".p2align 6\n"
 	".globl fes_cpu_hdmi_produce_crt_full_row_a64\n"
 	".hidden fes_cpu_hdmi_produce_crt_full_row_a64\n"
 	".type fes_cpu_hdmi_produce_crt_full_row_a64, %function\n"
 "fes_cpu_hdmi_produce_crt_full_row_a64:\n"
-	"mov x6, x5\n"
+	"mov x12, x5\n"
 	"mov w10, #197\n"
 	"mov w11, #152\n"
 	"dup v24.16b, w10\n"
@@ -933,7 +937,7 @@ __asm__(
 	"ldr q25, .Lfes_c_sel0\n"
 	"ldr q26, .Lfes_c_sel1\n"
 	"ldr q27, .Lfes_c_sel2\n"
-	"mov w9, #20\n"
+	"mov w9, w6\n"
 	"cbz w2, 3f\n"
 	"dup v29.16b, w2\n"
 	"mov w10, #256\n"
@@ -1056,15 +1060,16 @@ __asm__(
 	"subs w9, w9, #1\n"
 	"b.ne 4b\n"
 "5:\n"
-	"ldr w9, [x6]\n"
+	"ldr w9, [x12]\n"
 	"ldr w10, [x5, #-4]\n"
-	"stp w9, w9, [x6, #-8]\n"
+	"stp w9, w9, [x12, #-8]\n"
 	"stp w10, w10, [x5]\n"
 	"ret\n"
 	".size fes_cpu_hdmi_produce_crt_full_row_a64, .-fes_cpu_hdmi_produce_crt_full_row_a64\n"
 
 	// -------------------------------------------------------------------------
-	// fes_cpu_hdmi_mask_grille_row_a64(h0=x0, scan_gain=w1, masked_dst=x2)
+	// fes_cpu_hdmi_mask_grille_row_a64(h0=x0, scan_gain=w1, masked_dst=x2,
+	//                                  blocks48=w3)
 	// -------------------------------------------------------------------------
 	".p2align 6\n"
 	".globl fes_cpu_hdmi_mask_grille_row_a64\n"
@@ -1076,7 +1081,7 @@ __asm__(
 	"ldr q25, .Lfes_c_sel0\n"
 	"ldr q26, .Lfes_c_sel1\n"
 	"ldr q27, .Lfes_c_sel2\n"
-	"mov w9, #20\n"
+	"mov w9, w3\n"
 	"cmp w1, #255\n"
 	"b.eq 2f\n"
 	"add w1, w1, #1\n"
@@ -1131,8 +1136,8 @@ __asm__(
 	".size fes_cpu_hdmi_mask_grille_row_a64, .-fes_cpu_hdmi_mask_grille_row_a64\n"
 
 	// -------------------------------------------------------------------------
-	// fes_cpu_hdmi_blur_bloom_h_a64(bright_padded=x0, out_h=x1)
-	// 30 iters of 8 bloom words = 240 words. Uses umlal (zero umull+add).
+	// fes_cpu_hdmi_blur_bloom_h_a64(bright_padded=x0, out_h=x1, blocks32=w2)
+	// One iter per 32 output pixels, 8 bloom words. Uses umlal (zero umull+add).
 	// -------------------------------------------------------------------------
 	".p2align 6\n"
 	".globl fes_cpu_hdmi_blur_bloom_h_a64\n"
@@ -1144,7 +1149,7 @@ __asm__(
 	"dup v24.16b, w10\n"
 	"dup v25.8h, w11\n"
 	"ldp q0, q1, [x0], #32\n"
-	"mov w9, #30\n"
+	"mov w9, w2\n"
 	".p2align 4\n"
 "1:\n"
 	"ldp q3, q26, [x0], #32\n"
@@ -1188,8 +1193,8 @@ __asm__(
 
 	// -------------------------------------------------------------------------
 	// fes_cpu_hdmi_add_bloom_store_a64(masked_row=x0, h0=x1, h1=x2, h2=x3,
-	//                                  h3=x4, h4=x5, dst_active=x6)
-	// 30 iters of 32 output pixels (8 bloom words via ldp). Uses stnp to dst_active.
+	//                                  h3=x4, h4=x5, dst_active=x6, blocks32=w7)
+	// Iters of 32 output pixels (8 bloom words via ldp). Uses stnp to dst_active.
 	// -------------------------------------------------------------------------
 	".p2align 6\n"
 	".globl fes_cpu_hdmi_add_bloom_store_a64\n"
@@ -1203,7 +1208,7 @@ __asm__(
 	"dup v25.8h, w11\n"
 	"dup v26.16b, w12\n"
 	"ldr q27, .Lfes_c_alpha_mask\n"
-	"mov w9, #30\n"
+	"mov w9, w7\n"
 	".p2align 4\n"
 "1:\n"
 	"prfm pldl1strm, [x0, #256]\n"
@@ -1277,8 +1282,8 @@ __asm__(
 	".size fes_cpu_hdmi_add_bloom_store_a64, .-fes_cpu_hdmi_add_bloom_store_a64\n"
 
 	// -------------------------------------------------------------------------
-	// fes_cpu_hdmi_vert_store_none_a64(h0=x0, h1=x1, yw=w2, dst_active=x3)
-	// 30 iters of 32 pixels (128 bytes). Uses stnp to dst_active.
+	// fes_cpu_hdmi_vert_store_none_a64(h0=x0, h1=x1, yw=w2, dst_active=x3, blocks32=w4)
+	// Iters of 32 pixels (128 bytes). Uses stnp to dst_active.
 	// -------------------------------------------------------------------------
 	".p2align 6\n"
 	".globl fes_cpu_hdmi_vert_store_none_a64\n"
@@ -1286,7 +1291,7 @@ __asm__(
 	".type fes_cpu_hdmi_vert_store_none_a64, %function\n"
 "fes_cpu_hdmi_vert_store_none_a64:\n"
 	"ldr q27, .Lfes_c_alpha_mask\n"
-	"mov w9, #30\n"
+	"mov w9, w4\n"
 	"cbz w2, 2f\n"
 	"dup v29.16b, w2\n"
 	"mov w10, #256\n"
@@ -1398,9 +1403,10 @@ __asm__(
 
 	// -------------------------------------------------------------------------
 	// fes_cpu_hdmi_vert_store_crt_a64(h0=x0, h1=x1, yw=w2, scan_gain=w3,
-	//                                 mask_mode=w4, oy_odd=w5, dst_active=x6)
+	//                                 mask_mode=w4, oy_odd=w5, dst_active=x6,
+	//                                 blocks48=w7)
 	// mask_mode: 0=scanlines, 1=grille, 2=shadow_mask.
-	// 20 iters of 48 px.
+	// Iters of 48 px.
 	// -------------------------------------------------------------------------
 	".macro SM_ODD16 m0, m1, m2, m3\n"
 	"umull v16.8h, v0.8b, \\m0\\().8b\n"
@@ -1437,7 +1443,7 @@ __asm__(
 	".type fes_cpu_hdmi_vert_store_crt_a64, %function\n"
 "fes_cpu_hdmi_vert_store_crt_a64:\n"
 	"ldr q23, .Lfes_c_alpha_mask\n"
-	"mov w9, #20\n"
+	"mov w9, w7\n"
 	"cbz w2, 0f\n"
 	"dup v29.16b, w2\n"
 	"mov w10, #256\n"

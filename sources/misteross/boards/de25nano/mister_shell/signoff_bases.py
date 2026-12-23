@@ -98,6 +98,13 @@ AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_le
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
+ASPECT = ('Core to transport: the picture shape (VIDEO_ARX and VIDEO_ARY, fes.mister-shell 1.8). '
+          'fes_mister_aspect.v loads core_shape in CLK_VIDEO, from two equal samples in a row, only while '
+          'core_toggle equals its synchronised echo ack_sync[1] and flips core_toggle in the same edge, holding '
+          'all 26 bits until clk_sys has copied them into shape_q after the two-stage toggle_sync and echoed the '
+          'toggle in seen. Bounded to 10 ns '
+          'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree arrives 3-5 ns after '
+          'CLOCK1_50; setup is bounded by set_max_delay.')
 FILE_COUNT = ('Transport to core: the file burst\'s bank word counts (fes.mister-shell 1.6). '
               'fes_mister_file_burst.v writes count_a or count_b in clk_sys with the bank\'s FILE_COMMIT and '
               'flips that bank\'s commit toggle in the same write; the transport refuses FILE_DATA and '
@@ -202,6 +209,8 @@ BASES = (
              '(?:%s|%s|%s|%s)' % (reg('core_signed'), reg('core_left[*]'), reg('core_right[*]'), reg('core_mix[*]')),
              '(?:%s|%s|%s|%s)' % (reg('signed_q'), reg('left_q[*]'), reg('right_q[*]'), reg('mix_q[*]')),
              (CORE, MACHINE), None, BUNDLE_SDC, AUDIO_SAMPLE),
+    crossing('CDC-50001', 'aspect', reg('aspect|core_shape[*]'), reg('aspect|shape_q[*]'),
+             (CORE, SYS), None, BUNDLE_SDC, ASPECT),
     crossing('CDC-50006', 'file-count-a', reg('file_burst|count_a[*]'), reg('file_burst|held_a[*]'),
              (SYS, CORE), 1, BUNDLE_SDC, FILE_COUNT),
     crossing('CDC-50006', 'file-count-b', reg('file_burst|count_b[*]'), reg('file_burst|held_b[*]'),
@@ -292,6 +301,11 @@ BASES = (
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
                + r'core_signed .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
+    {'rule': 'TMC-20019', 'name': 'aspect-hold-multicycle', 'count': 1,
+     'sdc': ('        set_multicycle_path -hold -end 1 -from $launches -to $captures',), 'qualifier': ASPECT,
+     'match': {0: r'-from \[get_registers \{+' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|aspect|')
+               + r'core_shape\[\*\]\}+\] -to .*',
+               1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
     {'rule': 'TMC-20019', 'name': 'ddram-pointer-hold-multicycle', 'count': 6, 'minimum': 0,
      'sdc': ('            set_multicycle_path -hold -end 1 -from $launches -to $captures',),
      'qualifier': DDRAM_POINTER_HOLD,

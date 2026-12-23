@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.7 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.8 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -21,7 +21,8 @@
 // 0x30000000 (1.4, fes_mister_ddram and fes_mister_window), and file data
 // bursts the shell strobes into hps_io itself (1.6, fes_mister_file_burst),
 // and the board's second SDRAM chip for a port whose SDRAM table asks for it
-// (1.7, SDRAM_CHIPS = 2).
+// (1.7, SDRAM_CHIPS = 2), and VIDEO_ARX/ARY for the host to read (1.8,
+// fes_mister_aspect).
 // Not offered yet,
 // and held idle: CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
 // framebuffer ports. A core that needs one of these waits for the minor that
@@ -107,6 +108,7 @@ module fes_de25_mister_shell #(
     wire [15:0] display_argument, display_response_data;
     wire picture_valid;
     wire [11:0] picture_width, picture_height;
+    wire [12:0] aspect_x, aspect_y;
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
     wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
@@ -128,6 +130,7 @@ module fes_de25_mister_shell #(
         .display_response_data(display_response_data),
         .video_ready(video_ready_source), .picture_valid(picture_valid),
         .picture_width(picture_width), .picture_height(picture_height),
+        .aspect_x(aspect_x), .aspect_y(aspect_y),
         .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
@@ -398,6 +401,11 @@ module fes_de25_mister_shell #(
         else crop_960_sys <= cpu_hdmi_crop_960 && cpu_hdmi_owns_scanout;
     end
 
+    fes_mister_aspect aspect (
+        .core_clk(clk_video), .arx(video_arx), .ary(video_ary),
+        .clk(clk_sys), .shape_x(aspect_x), .shape_y(aspect_y)
+    );
+
     wire cap_line_we, cap_frame_done;
     wire [9:0] cap_line_y, cap_frame_width, cap_frame_height;
     wire [6:0] cap_line_beat, cap_frame_beats;
@@ -485,7 +493,7 @@ module fes_de25_mister_shell #(
         .idle(window_idle)
     );
 
-    wire unused_shell = ^{video_arx, video_ary, win_response};
+    wire unused_shell = ^win_response;
     fes_de25_hps_window_control window_control (
         .clk_sys(clk_sys), .reset_n(reset_n), .address(window_address), .read(window_read),
         .write(window_write), .byteenable(window_byteenable), .writedata(window_writedata),
