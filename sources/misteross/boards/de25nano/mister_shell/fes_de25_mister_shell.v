@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.10 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.13 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -22,7 +22,8 @@
 // bursts the shell strobes into hps_io itself (1.6, fes_mister_file_burst),
 // and the board's second SDRAM chip for a port whose SDRAM table asks for it
 // (1.7, SDRAM_CHIPS = 2), and VIDEO_ARX/ARY (1.8) and the rotation upstream's
-// screen_rotate asks for (1.9) for the host to read (fes_mister_aspect).
+// screen_rotate asks for (1.9) for the host to read (fes_mister_aspect),
+// and the same bursts for sector data (1.13).
 // Not offered yet,
 // and held idle: CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
 // framebuffer ports. A core that needs one of these waits for the minor that
@@ -188,18 +189,18 @@ module fes_de25_mister_shell #(
     wire [15:0] io_din;
     wire io_strobe, io_uio, io_fpga;
     // A file transfer's data words (1.6), strobed on the core's I/O clock.
-    wire file_active, file_clk, file_selected, io_ack;
+    wire file_active, file_clk, data_selected, io_ack;
     wire [15:0] file_din;
     fes_mister_file_burst file_burst (
         .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
         .writedata(computer_writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
-        .core_clk(io_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .core_clk(io_clk), .data_selected(data_selected), .io_ack(io_ack),
         .active(file_active), .file_clk(file_clk), .file_din(file_din)
     );
     fes_mister_hps_link link (
         .clk(io_clk), .gp_out(core_gpo), .gp_in(core_gpi),
         .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
-        .file_selected(file_selected), .io_ack_out(io_ack),
+        .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
         .out_vs(video_vs), .core_vs(vga_vs)

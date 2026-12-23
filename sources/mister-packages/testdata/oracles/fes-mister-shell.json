@@ -2,15 +2,15 @@
   "source": {
     "repository": "fes-system/fes",
     "runtime_base_commit": "f3fe966e55f7f16d7c61b34a6fd9e18d67c3157c",
-    "note": "Reviewed fes.mister-shell 1.10 ABI contract (48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR 0x38 and AUDIO_CAP_POP 0x3c) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "27995868851084bda21ba589570973c98a2eabc933a45423e082f1599dd8682d"
+    "note": "Reviewed fes.mister-shell 1.13 ABI contract (sector data through the file burst; from 1.10 the 48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR 0x38 and AUDIO_CAP_POP 0x3c) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "79c8b717211835b3f8fdd941ec70a3f1538fdcdf150df3c09efb64ca14d16b8a"
   },
   "abi_major": 1,
-  "abi_minor": 10,
+  "abi_minor": 13,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65546,
+    "FesMisterShellVersion": 65549,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -36,5 +36,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.10 stereo audio capture FIFO kit run; 1.9 rotation on mister.pacman; 1.8 picture shape on mister.gba, mister.nes and mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.13 sector burst on mister.psx; 1.10 stereo audio capture FIFO kit run; 1.9 rotation on mister.pacman; 1.8 picture shape on mister.gba, mister.nes and mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

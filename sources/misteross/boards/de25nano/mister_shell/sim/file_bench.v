@@ -21,7 +21,14 @@ module file_bench #(
     output wire [15:0] ioctl_index,
     output wire        ioctl_wr,
     output wire [26:0] ioctl_addr,
-    output wire [15:0] ioctl_dout
+    output wire [15:0] ioctl_dout,
+    // SD slot 1 of two, a disc's: its request and the words of a sector.
+    input  wire        sd_rd,
+    input  wire [31:0] sd_lba,
+    output wire        sd_ack,
+    output wire [13:0] sd_buff_addr,
+    output wire [15:0] sd_buff_dout,
+    output wire        sd_buff_wr
 );
     wire run, gpo_write, gpo_busy, file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     wire [31:0] gpo_data, gpi;
@@ -56,12 +63,12 @@ module file_bench #(
         .gpo_write(gpo_write), .gpo_data(gpo_data), .gpo_busy(gpo_busy), .gpi(gpi),
         .core_gpo(core_gpo), .core_gpi(core_gpi)
     );
-    wire file_active, file_clk, file_selected, io_ack;
+    wire file_active, file_clk, data_selected, io_ack;
     wire [15:0] file_din;
     fes_mister_file_burst file_burst (
         .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
         .writedata(writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
-        .core_clk(core_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .core_clk(core_clk), .data_selected(data_selected), .io_ack(io_ack),
         .active(file_active), .file_clk(file_clk), .file_din(file_din)
     );
     wire [45:0] hps_bus;
@@ -70,7 +77,7 @@ module file_bench #(
     fes_mister_hps_link link (
         .clk(core_clk), .gp_out(core_gpo), .gp_in(core_gpi),
         .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
-        .file_selected(file_selected), .io_ack_out(io_ack),
+        .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
         .out_vs(1'b0), .core_vs(1'b0)
@@ -79,16 +86,31 @@ module file_bench #(
     assign hps_bus[35:33] = {io_fpga, io_uio, io_strobe};
     assign hps_bus[31:16] = io_din;
 
-    wire [15:0] dout;
+    wire [15:0] dout, sector_dout;
+    wire [1:0] ack;
+    wire [31:0] lba [2];
+    wire [5:0] blocks [2];
+    wire [WIDE ? 15 : 7:0] sector_din [2];
+    assign lba[0] = 32'd0, lba[1] = sd_lba;
+    assign blocks[0] = 6'd0, blocks[1] = 6'd0;
+    assign sector_din[0] = '0, sector_din[1] = '0;
+    assign sd_ack = ack[1];
+    assign sd_buff_dout = sector_dout;
     localparam CONF_STR = {"FILE;;", "F0,BIN,Load;"};
-    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE)) hps_io (
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE), .VDNUM(2), .BLKSZ(3)) hps_io (
         .clk_sys(core_clk), .HPS_BUS(hps_bus), .EXT_BUS(),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
         .ioctl_addr(ioctl_addr), .ioctl_dout(dout[WIDE ? 15 : 7:0]), .ioctl_wait(ioctl_wait),
-        .ioctl_upload_req(1'b0), .ioctl_upload_index(8'd0), .ioctl_din({(WIDE ? 16 : 8){1'b0}})
+        .ioctl_upload_req(1'b0), .ioctl_upload_index(8'd0), .ioctl_din({(WIDE ? 16 : 8){1'b0}}),
+        .sd_lba(lba), .sd_blk_cnt(blocks), .sd_rd({sd_rd, 1'b0}), .sd_wr(2'b00), .sd_ack(ack),
+        .sd_buff_addr(sd_buff_addr[WIDE ? 12 : 13:0]), .sd_buff_dout(sector_dout[WIDE ? 15 : 7:0]),
+        .sd_buff_din(sector_din), .sd_buff_wr(sd_buff_wr)
     );
     generate if (!WIDE) begin : narrow
         assign dout[15:8] = 8'd0;
+        assign sector_dout[15:8] = 8'd0;
+    end else begin : words
+        assign sd_buff_addr[13] = 1'b0;
     end endgenerate
     assign ioctl_dout = dout;
     /* verilator lint_on PINCONNECTEMPTY */

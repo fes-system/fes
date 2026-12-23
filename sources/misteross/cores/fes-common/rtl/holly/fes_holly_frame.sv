@@ -106,7 +106,10 @@ module fes_holly_frame #(
     logic [1:0] palette_format, pending_palette_format, active_palette_format;
     logic [15:0] fog_density, pending_fog_density, active_fog_density;
     logic [1:0] fog_mode;
-    logic clamp_min_zero, clamp_max_full, pending_full_range, active_full_range;
+    logic color_clamp;
+    logic [23:0] clamp_max_rgb, pending_clamp_max_rgb, active_clamp_max_rgb;
+    logic [23:0] clamp_min_rgb, pending_clamp_min_rgb, active_clamp_min_rgb;
+    logic clamp_alpha_zero, clamp_alpha_full, pending_clamp_supported, active_clamp_supported;
     logic [3:0] mip_d_adjust;
     logic punch_through;
     logic strip_valid, strip_ready, textured, shadow, bin_idle, bin_fault, bin_valid, bin_write;
@@ -530,7 +533,7 @@ module fes_holly_frame #(
 
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .full_color_range(active_full_range),
+        .clamp_supported(active_clamp_supported), .color_clamp,
         .stride_32(pending_texture_stride),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(deliver_region || local_region),
         .rdata(region_word),
@@ -631,6 +634,7 @@ module fes_holly_frame #(
         .shadow_enable(shadow_frame),.modifier_draw,.modifier_or,.shadow_receiver,.shadow_scale(active_shadow_scale[7:0]),
         .shadow_command_valid(shadow_command_valid && !bank_conflict && !aborting && state==REGIONS),
         .shadow_command,.shadow_command_ready,
+        .color_clamp, .clamp_min_rgb(active_clamp_min_rgb), .clamp_max_rgb(active_clamp_max_rgb),
         .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .vertex_fog_rgb(active_vertex_fog_rgb), .fog_density(active_fog_density),
         .palette_wstrb, .palette_word, .palette_data, .palette_format(active_palette_format),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
@@ -679,8 +683,10 @@ module fes_holly_frame #(
             vertex_fog_rgb <= 0;
             fog_density <= 0;
             // PVR config resets both clamp registers to zero.
-            clamp_min_zero <= 1;
-            clamp_max_full <= 0;
+            clamp_alpha_zero <= 1;
+            clamp_min_rgb <= 0;
+            clamp_alpha_full <= 0;
+            clamp_max_rgb <= 0;
             palette_format <= 0;
             frame_fault <= 0;
             list_queue_fault <= 0;
@@ -701,8 +707,14 @@ module fes_holly_frame #(
                 7'h2c: fog_rgb <= reg_data[23:0];
                 7'h2d: vertex_fog_rgb <= reg_data[23:0];
                 7'h2e: fog_density <= reg_data[15:0];
-                7'h2f: clamp_max_full <= &reg_data;
-                7'h30: clamp_min_zero <= reg_data == 0;
+                7'h2f: begin
+                    clamp_alpha_full <= &reg_data[31:24];
+                    clamp_max_rgb <= reg_data[23:0];
+                end
+                7'h30: begin
+                    clamp_alpha_zero <= reg_data[31:24] == 0;
+                    clamp_min_rgb <= reg_data[23:0];
+                end
                 7'h39: texture_stride <= reg_data[4:0];
                 7'h42: palette_format <= reg_data[1:0];
                 7'h47: alpha_ref <= reg_data[7:0];
@@ -730,7 +742,12 @@ module fes_holly_frame #(
                 pending_fog_rgb <= fog_rgb;
                 pending_vertex_fog_rgb <= vertex_fog_rgb;
                 pending_fog_density <= fog_density;
-                pending_full_range <= clamp_min_zero && clamp_max_full;
+                pending_clamp_max_rgb <= clamp_max_rgb;
+                pending_clamp_min_rgb <= clamp_min_rgb;
+                pending_clamp_supported <= clamp_alpha_zero && clamp_alpha_full &&
+                    clamp_min_rgb[23:16] <= clamp_max_rgb[23:16] &&
+                    clamp_min_rgb[15:8] <= clamp_max_rgb[15:8] &&
+                    clamp_min_rgb[7:0] <= clamp_max_rgb[7:0];
                 pending_palette_format <= palette_format;
             end
             if (ta_valid && ta_ready && ta_last)
@@ -774,7 +791,9 @@ module fes_holly_frame #(
                     active_fog_rgb <= pending_fog_rgb;
                     active_vertex_fog_rgb <= pending_vertex_fog_rgb;
                     active_fog_density <= pending_fog_density;
-                    active_full_range <= pending_full_range;
+                    active_clamp_supported <= pending_clamp_supported;
+                    active_clamp_min_rgb <= pending_clamp_min_rgb;
+                    active_clamp_max_rgb <= pending_clamp_max_rgb;
                     active_palette_format <= pending_palette_format;
                     state <= REGIONS;
                 end

@@ -38,6 +38,13 @@ public:
 	{
 		return Exchange(kFileIoTarget, request, nullptr, deadline);
 	}
+	// One UIO_SECTOR_RD to a core whose sector buffer takes a word on every
+	// strobe: an SD slot has no wait of its own to hold them back.
+	virtual Error WriteSectorBurst(const std::vector<std::uint16_t>& request,
+		std::uint64_t deadline)
+	{
+		return Exchange(kUserIoTarget, request, nullptr, deadline);
+	}
 	// Some stock cores stretch the received file strobe inside their
 	// own clock domain and need time to see it fall between words.
 	virtual Error WriteFilePaced(const std::vector<std::uint16_t>& request,

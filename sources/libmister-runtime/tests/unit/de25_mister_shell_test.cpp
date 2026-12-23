@@ -98,7 +98,14 @@ public:
 			return {};
 		}
 		if (Burst() && offset == FesMisterShellFileCommitOffset) {
-			// The words drain only into a 0x54 command with the strobe low.
+			// The words drain only into a 0x54 command with the strobe low,
+			// or from 1.13 into a sector's 0x17.
+			if (Sector() && !(gpo & FesMisterShellGpStrobeMask) && value && value <= bank.size()) {
+				for (std::uint32_t i = 0; i < value; ++i) { ++count; sector_words.push_back(bank[i]); }
+				bank.clear();
+				++commits;
+				return {};
+			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
@@ -123,6 +130,11 @@ public:
 		return {};
 	}
 	bool Burst() const { return (version & 0xffffu) >= 6; }
+	bool Sector() const
+	{
+		return (version & 0xffffu) >= 13 && (gpo & FesMisterShellGpUserSelectMask) && count >= 0 &&
+			(command & 0xffu) == 0x17;
+	}
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (deaf) return;
@@ -143,6 +155,7 @@ public:
 			if (++count == 0) { command = word; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
+			else if ((command & 0xffu) == 0x17 && !sd_core) { sector_words.push_back(word); dout = 0; }
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
@@ -205,6 +218,7 @@ public:
 	std::uint16_t save_bit = 0, mounted = 0;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
+	std::vector<std::uint16_t> sector_words;
 	std::vector<std::uint16_t> times;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
@@ -693,6 +707,30 @@ void TestFileDataBurstsFromShellOneSix()
 	const auto writes = fake.files.size();
 	assert(shell.Exchange(kFileIoTarget, {0x53, 0}, nullptr, 100).code == mister::ErrorCode::io_failed);
 	assert(fake.files.size() == writes);
+}
+
+// From 1.13 a sector's words can go through the burst as well, behind the
+// 0x17 strobe; an older image takes them a word a strobe.
+void TestSectorDataBurstsFromShellOneThirteen()
+{
+	std::vector<std::uint16_t> request{0x117};
+	for (unsigned i = 0; i < 1176; ++i) request.push_back(std::uint16_t(i * 5 + 1));
+	for (const std::uint32_t minor : {12u, 13u}) {
+		FakeShell fake;
+		fake.version = FesMisterShellABIMajor << 16 | minor;
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		assert(shell.Identify(0, 100).ok() && shell.SynchronizeCore(100).ok());
+		assert(shell.WriteSectorBurst(request, 100).ok());
+		// 1176 words: a whole bank and one of 152.
+		assert(fake.commits == (minor == 13 ? 2 : 0));
+		assert(fake.command == 0x117 && std::equal(request.begin() + 1, request.end(),
+			fake.sector_words.begin(), fake.sector_words.end()));
+		assert(fake.fault == 0 && !fake.dropped && (fake.gpo & FesMisterShellGpUserSelectMask) == 0);
+		// Every other user command stays on GP.
+		assert(shell.Exchange(kUserIoTarget, {0x117, 1, 2}, nullptr, 100).ok());
+		assert(fake.commits == (minor == 13 ? 2 : 0));
+	}
 }
 
 void TestAWideCoreTakesWordsLowByteFirst()
@@ -1565,6 +1603,7 @@ int main()
 	TestTheFirstFileEntryIsWhereMainSendsAFile();
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
 	TestFileDataBurstsFromShellOneSix();
+	TestSectorDataBurstsFromShellOneThirteen();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
