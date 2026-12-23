@@ -242,6 +242,9 @@ N_PKGS=${#PKGS[@]}
 [ "$N_PKGS" -ge 1 ] || { echo NOTSTARTED > "$D/verdict"; echo "exact-head sealed package missing"; exit 3; }
 # Preflight the disk fixtures and prepare any generic package smoke before the claim.
 PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
+# This script passes the smoke tools its own options. A nightly can test a
+# package whose head is older than this script, so it uses this checkout's tools.
+SMOKE_TOOLS="$FES_SOURCE/scripts"; [ -z "${FES_NIGHTLY_CORE:-}" ] || SMOKE_TOOLS="$POLICY_DIR/.."
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
 NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
@@ -1036,7 +1039,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

@@ -1,0 +1,12 @@
+# The shell's SDRAM capture fixture (sources/misteross/boards/de25nano/
+# mister_shell/sim/sdram_capture), built as mister.sdram-capture. rtl/scan.sv
+# programs CAS latency 3 on the PLL's outclk_0 (126 MHz) and reads through the
+# shell's capture, whose pin registers run on outclk_1, 6349 ps later: they
+# sample 10.32 ns after the DRAM_CLK edge that launches the word. The
+# capture's hand-off register loads on the rising edge 5 clocks after the
+# edge that puts READ on the pins.
+version = 1
+cas_latency = 3
+read_clock = 5
+controller_clock = 0
+capture_clock = 1
