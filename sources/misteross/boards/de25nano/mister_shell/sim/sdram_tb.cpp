@@ -392,26 +392,32 @@ int main(int argc, char** argv)
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	// AUDIO_L and AUDIO_R stay apart, blended as each AUDIO_MIX setting asks.
 	// The probe holds both levels and steps the setting, 0 to 3 and round. The
-	// DC blocker takes the levels out slowly, so each step is still heard whole:
-	// it moves both channels by the difference between the two blends.
+	// low-pass filter smooths each step over some 60 us, and the DC blocker takes
+	// the levels out slowly, so levels are compared once the filter has settled:
+	// each step moves both channels by the difference between the two blends.
 	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
-	constexpr int kDrift = 32; // the blocker's own step, 1/1024 of full scale
+	constexpr int kMoving = 500;     // well past the blocker's own drift
+	constexpr int kSettled = 7000;   // 70 us of clk_sys; the probe holds a setting for 100 us
+	constexpr int kTolerance = 250;  // the blocker's drift and the filter's last 1 %
 	// Nothing plays until 84 ms after the probe's first level.
 	for (int i = 0; i < 16000000 && !b.t.audio_left; ++i) b.sys_cycle();
 	check(b.t.audio_left, "the probe's sound never started");
 	int mix = -1, steps = 0;
-	std::pair<int, int> last(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-	for (int i = 0; i < 40000 && steps < 8; ++i) {
-		b.step();
-		const std::pair<int, int> heard(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-		const std::pair<int, int> moved(heard.first - last.first, heard.second - last.second);
-		last = heard;
-		if (std::abs(moved.first) <= kDrift && std::abs(moved.second) <= kDrift) continue;
+	auto heard = [&] { return std::pair<int, int>(int16_t(b.t.audio_left), int16_t(b.t.audio_right)); };
+	auto last = heard();
+	for (int i = 0; i < 400000 && steps < 8; ++i) {
+		b.sys_cycle();
+		const auto now = heard();
+		if (std::abs(now.first - last.first) <= kMoving && std::abs(now.second - last.second) <= kMoving) continue;
+		for (int wait = 0; wait < kSettled; ++wait) b.sys_cycle();
+		const auto level = heard();
+		const std::pair<int, int> moved(level.first - last.first, level.second - last.second);
+		last = level;
 		// Only the step from 3 to 0 raises the left channel; count from there.
-		if (mix < 0 && moved.first < 0) continue;
+		if (mix < 0 && moved.first < kMoving) continue;
 		const int from = mix < 0 ? 3 : mix, to = (from + 1) % 4;
-		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kDrift &&
-			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kDrift,
+		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kTolerance &&
+			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kTolerance,
 			"AUDIO_MIX " + std::to_string(from) + " to " + std::to_string(to) + " moved the audio pair by " +
 			std::to_string(moved.first) + ", " + std::to_string(moved.second));
 		mix = to;

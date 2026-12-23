@@ -64,12 +64,14 @@ records why ports are forks behind one versioned shell. The contract is
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
-  upstream's `audio_out.v` uses. As there, a DC blocker
-  (`fes_mister_dc_blocker.v`) then takes out the level a core rests at, which
-  is the bottom of the range for one with unsigned samples (`AUDIO_S` = 0).
-  It also hides the step a core makes to its running level when its game
-  starts: sound begins 84 ms after the core's output first moves.
-  `sim.py --audio` is its bench.
+  upstream's `audio_out.v` uses. As there, a 20 kHz low-pass filter
+  (`fes_mister_audio_lowpass.v`) first averages an output that switches
+  faster than anyone can hear. A DC blocker (`fes_mister_dc_blocker.v`) then
+  takes out the level a core rests at, which is the bottom of the range for
+  one with unsigned samples (`AUDIO_S` = 0). It also hides the step a core
+  makes to its running level when its game starts: sound begins 84 ms after
+  the core's output first moves.
+  `sim.py --audio` runs their benches.
   From 1.10 the final stereo pair also crosses into `clk_sys` through a
   closed-loop toggle handshake and feeds a 2048-deep 48 kHz `0x4143` capture
   FIFO (`AUDIO_CAP_CSR` `0x38`, `AUDIO_CAP_POP` `0x3c`) for network audio.
