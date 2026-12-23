@@ -44,7 +44,7 @@ class Board {
     AtKeys keys;
     PrivateRun run;
     std::string program = "game.exe";
-    bool game, fes_bios;
+    bool game, fes_bios, screen_bios;
     std::vector<uint8_t> post_codes;
     uint64_t cycles = 0, ticks = 0, launch = 0;
     unsigned disk_beats = 0, vga_beats = 0, keyboard_reads = 0, edges = 0;
@@ -138,7 +138,7 @@ class Board {
             return console.size() >= suffix.size() &&
                    console.compare(console.size() - suffix.size(), suffix.size(), suffix) == 0;
         };
-        if (stage == 0 && ends("C:\\>")) {
+        if (!screen_bios && stage == 0 && ends("C:\\>")) {
             DosPrompt();
         } else if (stage == 1 && ends("C:\\ULTIMA6>")) {
             keys.Queue(program + "\r");
@@ -282,8 +282,9 @@ class Board {
     }
 
 public:
-    Board(const std::string &dir, const char *image, const char *script, uint64_t budget, bool fes_bios)
-        : game(script != nullptr), fes_bios(fes_bios) {
+    Board(const std::string &dir, const char *image, const char *script, uint64_t budget,
+          bool fes_bios, bool screen_bios)
+        : game(script != nullptr), fes_bios(fes_bios), screen_bios(screen_bios) {
         Load(image, disk.data(), disk.size());
         Load(dir + "/bios.bin", ram.data() + 0xf0000, 0x10000);
         Load(dir + "/vgabios.bin", ram.data() + 0xc0000, 0x8000);
@@ -310,7 +311,7 @@ public:
         top.reset = 0;
         for (;;) {
             Clock();
-            if (fes_bios && stage == 0 && cycles % 2048 == 0 && VgaDosPrompt()) DosPrompt();
+            if (screen_bios && stage == 0 && cycles % 2048 == 0 && VgaDosPrompt()) DosPrompt();
             if (top.unsupported || (top.halted && !(top.flags & 0x200))) {
                 Report();
                 throw std::runtime_error("CPU stopped");
@@ -365,15 +366,17 @@ public:
 int main(int argc, char **argv) {
     try {
         const bool fes_bios = argc == 4 && std::string_view(argv[3]) == "--fes-bios";
-        Check(argc == 3 || argc == 5 || fes_bios,
-              "usage: Vnative_board build-directory disk [--fes-bios | clocks key-script]");
+        const bool screen_bios = fes_bios ||
+            (argc == 4 && std::string_view(argv[3]) == "--board-bios");
+        Check(argc == 3 || argc == 5 || screen_bios,
+              "usage: Vnative_board build-directory disk [--fes-bios | --board-bios | clocks key-script]");
         uint64_t budget = 32'000'000;
         if (argc == 5) {
             const char *end = argv[3] + std::strlen(argv[3]);
             auto parsed = std::from_chars(argv[3], end, budget);
             Check(parsed.ec == std::errc{} && parsed.ptr == end && budget, "invalid game clock budget");
         }
-        Board board(argv[1], argv[2], argc == 5 ? argv[4] : nullptr, budget, fes_bios);
+        Board board(argv[1], argv[2], argc == 5 ? argv[4] : nullptr, budget, fes_bios, screen_bios);
         board.Run(budget);
         return 0;
     } catch (const std::exception &error) {

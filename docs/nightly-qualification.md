@@ -55,11 +55,19 @@ one of these holds (`scripts/core_ownership.py`):
 * Something the core owns changed between the commit its package was built
   from and tonight's SHA: the paths in
   [config/core-ownership.toml](../config/core-ownership.toml), its producer
-  script and toolchain lock, or its recipe entry.
+  script and toolchain lock, or its recipe entry. Documentation, test benches
+  and `signoff_bases.py` review tables inside those paths do not count: no
+  build reads the first two as design input, and the tables pin shared files'
+  digests, so any shared change edits them. The next build checks its findings
+  against the current table.
 * The platform no longer offers an interface the package declares at the same
   major version: its ABI, its interfaces and fabric contracts, or its target
-  programming profile (`sources/mister-packages/packages`). A minor bump stays
-  compatible and rebuilds nothing.
+  programming profile (`sources/mister-packages/packages`). Interfaces with
+  no contract there are listed with their major in
+  [config/core-interfaces.toml](../config/core-interfaces.toml). A minor bump
+  stays compatible and rebuilds nothing. A freshly built package that declares
+  an interface neither place offers fails its cell before any kit run, because
+  it would otherwise rebuild every night.
 * Someone asks: dispatch the nightly with `rebuild` set to cells such as
   `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
 
@@ -69,7 +77,9 @@ the generic producer
 `sources/misteross/boards/de25nano/producers/build_mister_port_package.py`
 with the fork and pinned commit as producer options. A moved pin is a new
 recipe, so the cell is stale; the port owns no paths in
-`core-ownership.toml`, only that producer and the board's Quartus lock. Its
+`core-ownership.toml`, only the board's Quartus lock. A change to the generic
+producer reaches a port at its next build; ask for a rebuild when a fix there
+must reach ports sooner. Its
 package declares `fes.mister-shell`, so a major bump of the DE25 MiSTer shell
 rebuilds every port and a minor bump rebuilds none. The producer fetches the
 fork into the shared cache, refuses a pin that is not on the fork's `fes`
