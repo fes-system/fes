@@ -83,7 +83,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-Pengo_MiSTer"
 commit = "6c204c20a075afe221c45cd89c66d909a5a3be39"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.taitosj"
@@ -99,7 +99,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-TimePilot_MiSTer"
 commit = "f72a3665bbdfe9fb31b77353c8fcceb6aec4a3ee"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.ladybug"
@@ -107,7 +107,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-LadyBug_MiSTer"
 commit = "015ad07a76d8daf92167c69348efa38389f491ab"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.arkanoid"
@@ -115,7 +115,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-Arkanoid_MiSTer"
 commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.psx"
