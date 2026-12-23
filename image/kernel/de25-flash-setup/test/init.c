@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* PID 1 of the test machine. "part=driver" tests the driver's own rules,
+ * "part=setup" runs the real installer with the card's approval file. */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define DEV "/dev/fes-flash-setup"
+#define STUB "/sys/module/fes_flash_stub/parameters/"
+static char line[2048], old[4096], new[4096], buf[4096];
+static int fails, total;
+
+static int load(const char *file, const char *args)
+{
+	int fd = open(file, O_RDONLY), r = syscall(SYS_finit_module, fd, args, 0) ? -errno : 0;
+	close(fd);
+	return r;
+}
+static int unload(void) { return syscall(SYS_delete_module, "fes_flash_setup", O_NONBLOCK) ? -errno : 0; }
+static void put(const char *name, const char *text)
+{
+	char path[128];
+	snprintf(path, sizeof(path), STUB "%s", name);
+	int fd = open(path, O_WRONLY);
+	if (fd < 0 || write(fd, text, strlen(text)) < 0) printf("FAIL cannot set %s\n", name), fails++;
+	close(fd);
+}
+static int get(const char *name)
+{
+	char path[128], b[64] = {0};
+	snprintf(path, sizeof(path), STUB "%s", name);
+	int fd = open(path, O_RDONLY);
+	if (fd < 0 || read(fd, b, 63) < 1) return -999;
+	close(fd);
+	return atoi(b);
+}
+static void check(const char *what, int ok)
+{
+	total++;
+	fails += !ok;
+	printf("%s %s (errno %d)\n", ok ? "PASS" : "FAIL", what, errno);
+}
+static int wr(int fd, long at, const void *data, size_t size) { errno = 0; return pwrite(fd, data, size, at) == (ssize_t)size ? 0 : -errno; }
+static void set_fault(const char *f, const char *cmd, const char *times)
+{
+	put("n", "0,0,0,0,0,0,0"); put("fault", f); put("fcmd", cmd); put("fat", "1"); put("ftimes", times);
+}
+static char *arg(const char *key)
+{
+	static char out[8][64]; static int i;
+	char *p = strstr(line, key);
+	char *o = out[i++ % 8];
+	*o = 0;
+	if (p) sscanf(p + strlen(key), "%63[^ \n]", o);
+	return o;
+}
+static void show(const char *what, const char *path)
+{
+	int fd = open(path, O_RDONLY), n;
+	printf("%s: ", what);
+	while (fd >= 0 && (n = read(fd, buf, sizeof(buf))) > 0) fwrite(buf, 1, n, stdout);
+	printf("\n");
+	close(fd);
+}
+
+static void driver(void)
+{
+	/* one block that the change touches, and one that it does not */
+	long in = strtol(arg("block="), 0, 0), out = strtol(arg("outside="), 0, 0);
+	int f = open("/old.bin", O_RDONLY); read(f, old, 4096); close(f);
+	f = open("/new.bin", O_RDONLY); read(f, new, 4096); close(f);
+	check("the real driver refuses to load without the service layer", load("/real.ko", "") == -517 /* EPROBE_DEFER */);
+	check("driver loads", load("/setup.ko", "") == 0);
+	int fd = open(DEV, O_RDWR);
+	check("opens", fd >= 0);
+	check("a second open is refused", open(DEV, O_RDONLY) < 0 && errno == EBUSY);
+	check("reads a block", pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, old, 4096));
+	check("odd reads are refused", pread(fd, buf, 512, in) < 0 && pread(fd, buf, 4096, in + 512) < 0 && pread(fd, buf, 4096, 1L << 24) == 0);
+	memcpy(buf, new, 4096); buf[17] ^= 1;
+	check("one wrong bit is refused", wr(fd, in, buf, 4096) == -EPERM);
+	check("our data in another place is refused", wr(fd, out, new, 4096) == -EPERM && wr(fd, in + 4096, new, 4096) == -EPERM);
+	memset(buf, 0xff, 4096);
+	check("a plain erase is refused", wr(fd, in, buf, 4096) == -EPERM);
+	check("odd writes are refused", wr(fd, in, new, 512) == -EINVAL && wr(fd, in + 1, new, 4096) == -EINVAL && wr(fd, 1L << 24, new, 4096) == -EINVAL);
+	check("nothing was changed so far", get("changes") == 0);
+	check("writes our block", wr(fd, in, new, 4096) == 0 && get("changes") == 2);
+	check("and it is there", pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, new, 4096));
+	check("the same again does nothing", wr(fd, in, new, 4096) == 0 && get("changes") == 2);
+	check("puts the factory block back", wr(fd, in, old, 4096) == 0 && pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, old, 4096));
+	set_fault("6", "5", "1"); check("a wrong bit in the flash is found", wr(fd, in, new, 4096) == -EILSEQ);
+	set_fault("5", "4", "1"); check("an erase that does nothing is found", wr(fd, in, old, 4096) == -EILSEQ);
+	set_fault("5", "5", "1"); check("a write that does nothing is found", wr(fd, in, new, 4096) == -EILSEQ);
+	set_fault("2", "4", "1"); check("a refused erase is reported", wr(fd, in, new, 4096) == -EREMOTEIO);
+	set_fault("1", "5", "1"); check("a full mailbox is reported", wr(fd, in, new, 4096) == -EBUSY);
+	set_fault("4", "3", "1"); check("a short read is an error", pread(fd, buf, 4096, in) < 0 && errno == ENODATA);
+	set_fault("5", "3", "1"); check("a read without data is an error", pread(fd, buf, 4096, in) < 0 && errno == ENODATA);
+	set_fault("0", "0", "1"); check("and it works again afterwards", wr(fd, in, old, 4096) == 0);
+	check("no unload while open", unload() < 0);
+	close(fd);
+	check("closing lets go of the flash", get("is_open") == 0);
+	check("unloads and frees the channel", unload() == 0 && get("held") == 0);
+	check("loads again", load("/setup.ko", "") == 0);
+	set_fault("2", "2", "1"); check("a refused chip select: no open, flash let go", open(DEV, O_RDWR) < 0 && get("is_open") == 0);
+	set_fault("0", "0", "1"); fd = open(DEV, O_RDWR);
+	set_fault("3", "4", "1"); check("no reply to an erase", wr(fd, in, new, 4096) == -ETIMEDOUT);
+	int sent = get("changes");
+	set_fault("0", "0", "1");
+	check("after that nothing is sent any more", wr(fd, in, new, 4096) < 0 && pread(fd, buf, 4096, 0) < 0 && get("changes") == sent);
+	close(fd);
+	check("no new open, no unload", open(DEV, O_RDWR) < 0 && unload() < 0);
+	check("no rule was broken", get("bad") == 0);
+}
+
+static void setup(void)
+{
+	char args[8][64];
+	const char *names[] = {"cut", "cut_point", "fault", "fcmd", "fat", "ftimes"};
+	int i, status = -1;
+	for (i = 0; i < 6; i++) {
+		snprintf(args[i], 64, " %s=", names[i]);
+		char *v = arg(args[i]);
+		if (*v) put(names[i], v);
+	}
+	if (load("/setup.ko", "") || mount("/dev/vda", "/card", "vfat", 0, "")) { printf("FAIL no driver or card (errno %d)\n", errno); fails++; return; }
+	pid_t pid = fork();
+	if (!pid) {
+		execl("/fes-flash-setup", "fes-flash-setup", "-data", "/share", "-card", "/card", "-light", "/light", NULL);
+		_exit(99);
+	}
+	/* The installer exits only if there is nothing to do. Else wait for its result. */
+	for (i = 0; i < 1000; i++) {
+		struct stat s;
+		if (waitpid(pid, &status, WNOHANG) == pid) { printf("EXIT %d\n", WEXITSTATUS(status)); break; }
+		if (!stat("/card/FLASH-SETUP.TXT", &s)) {
+			int fd = open("/card/FLASH-SETUP.TXT", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
+			close(fd); buf[n > 0 ? n : 0] = 0;
+			char *r = strstr(buf, "Last result: ");
+			if (r && strncmp(r + 13, "started", 7) && strncmp(r + 13, "please", 6)) { printf("RESULT %s", r + 13); break; }
+		}
+		usleep(100000);
+	}
+	sleep(2);
+	show("LIGHT", "/light/brightness");
+	printf("RULES BROKEN %d\n", get("bad"));
+	kill(pid, 9);
+	waitpid(pid, &status, 0);
+	sync();
+	umount("/card");
+}
+
+int main(void)
+{
+	mount("p", "/proc", "proc", 0, 0); mount("s", "/sys", "sysfs", 0, 0); mount("dev", "/dev", "devtmpfs", 0, 0);
+	int fd = open("/dev/console", O_RDWR);
+	dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); setvbuf(stdout, 0, _IONBF, 0);
+	fd = open("/proc/cmdline", O_RDONLY); read(fd, line, sizeof(line) - 1); close(fd);
+	char at[64]; snprintf(at, 64, "flash_at=%s", arg("flash_at="));
+	check("stub loads", load("/stub.ko", at) == 0);
+	if (!strcmp(arg("part="), "driver")) driver(); else setup();
+	fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK);
+	static char k[8193]; int n, faults = 0;
+	while ((n = read(fd, k, 8192)) > 0 || errno == EPIPE) {
+		if (n <= 0) { errno = 0; continue; }
+		k[n] = 0;
+		if (strstr(k, "Oops") || strstr(k, "WARNING:") || strstr(k, "BUG:") || strstr(k, "Unable to handle") || strstr(k, "Call trace")) faults++, printf("KERNEL %s", k);
+	}
+	check("no kernel faults", !faults);
+	printf("TESTS END: %d run, %d failed\n", total, fails);
+	sync();
+	reboot(RB_POWER_OFF);
+	for (;;) pause();
+}

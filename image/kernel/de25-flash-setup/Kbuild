@@ -1,0 +1,2 @@
+obj-m := fes_flash_setup.o
+ccflags-y := -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers
