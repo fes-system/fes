@@ -1,5 +1,6 @@
 """fes.mister-shell's port reader and board spec, on a small upstream-shaped tree."""
 from pathlib import Path
+import hashlib
 import importlib.util
 import re
 import sys
@@ -463,6 +464,113 @@ proc set_false_path {args} {lappend ::cuts $args}
                 self.assertEqual("port-project/VERILOG_MACRO" in spec.EXTERNAL_SHA256, macros["port"] is not None)
             files, _ = build.component_files(spec, shell_sources())
         self.assertIn(b"module screen_rotate", files["port/sys/arcade_video.v"])
+
+    def test_passes_through_port_verilog_macros_and_records_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "Core.qsf").write_text(
+                'set_global_assignment -name VERILOG_MACRO "MISTER_K503=1"\n'
+                'set_global_assignment -name VERILOG_MACRO ARCADE_SYS\n'
+                '#set_global_assignment -name VERILOG_MACRO "IGNORED_COMMENT=1"\n'
+            )
+            spec = build.port_spec(root, "mister.core")
+            self.assertEqual(spec.VERILOG_MACROS, ("ARCADE_SYS", "MISTER_K503=1"))
+            self.assertIn("port-project/VERILOG_MACRO", spec.EXTERNAL_SHA256)
+            for project in (
+                'set_global_assignment -name VERILOG_MACRO {ARCADE_SYS}\n'
+                'set_global_assignment -name VERILOG_MACRO MISTER_K503=1\n',
+                'set_global_assignment -name VERILOG_MACRO MISTER_K503=1\n'
+                'set_global_assignment -name VERILOG_MACRO "ARCADE_SYS"\n',
+            ):
+                (root / "Core.qsf").write_text(project)
+                other = build.port_spec(root, "mister.core")
+                self.assertEqual(other.VERILOG_MACROS, spec.VERILOG_MACROS)
+                self.assertEqual(other.EXTERNAL_SHA256["port-project/VERILOG_MACRO"],
+                                 spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"])
+            # Combining with screen_rotate + MISTER_FB keeps both in identity.
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace("endmodule", "screen_rotate screen_rotate (.*);\nendmodule"))
+            (root / "Core.qsf").write_text(
+                'set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"\n'
+                'set_global_assignment -name VERILOG_MACRO "MISTER_K503=1"\n'
+            )
+            rotating = build.port_spec(root, "mister.core")
+            self.assertEqual(rotating.MODELS, {"port": "MISTER_FB"})
+            self.assertEqual(rotating.VERILOG_MACROS, ("MISTER_K503=1",))
+            expected = hashlib.sha256(b"MISTER_FB=1\nMISTER_K503=1").hexdigest()
+            self.assertEqual(rotating.EXTERNAL_SHA256["port-project/VERILOG_MACRO"], expected)
+            # Standalone MISTER_FB=1 without extra port macros preserves the exact legacy digest.
+            (root / "Core.qsf").write_text('set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"\n')
+            fb_only = build.port_spec(root, "mister.core")
+            self.assertEqual(fb_only.VERILOG_MACROS, ())
+            self.assertEqual(fb_only.EXTERNAL_SHA256["port-project/VERILOG_MACRO"],
+                             hashlib.sha256(b"MISTER_FB=1").hexdigest())
+
+    def test_ignores_upstream_sys_only_verilog_macros(self):
+        sys_only = (
+            "MISTER_DEBUG_NOHDMI=1",
+            "MISTER_DISABLE_ADAPTIVE=1",
+            "MISTER_DISABLE_ALSA=1",
+            "MISTER_DISABLE_HQ2X=1",
+            "MISTER_DISABLE_YC=1",
+            "MISTER_DOWNSCALE_NN=1",
+            "MISTER_ENABLE_YC=1",
+            "MISTER_SMALL_VBUF=1",
+            "QUARTUS=1",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "Core.qsf").write_text(
+                "".join(f'set_global_assignment -name VERILOG_MACRO "{m}"\n' for m in sys_only)
+            )
+            self.assertEqual(build.check_port(root), [])
+            spec = build.port_spec(root, "mister.core")
+            self.assertEqual(spec.VERILOG_MACROS, ())
+            self.assertNotIn("port-project/VERILOG_MACRO", spec.EXTERNAL_SHA256)
+
+    def test_refuses_unsupported_conflicting_or_malformed_verilog_macros(self):
+        cases = (
+            ('set_global_assignment -name VERILOG_MACRO "MISTER_FB_PALETTE=1"\n', "does not support MISTER_FB_PALETTE"),
+            ('set_global_assignment -name VERILOG_MACRO "MISTER_DUAL_SDRAM=1"\n', "does not support MISTER_DUAL_SDRAM"),
+            ('set_global_assignment -name VERILOG_MACRO "MISTER_FB=0"\n', "only MISTER_FB or MISTER_FB=1"),
+            ('set_global_assignment -name VERILOG_MACRO "QUARTUS=0"\n', "defines QUARTUS=1"),
+            ('set_global_assignment -name VERILOG_MACRO "MISTER_K503=1"\n'
+             'set_global_assignment -name VERILOG_MACRO "MISTER_K503=2"\n', "conflicting values"),
+            ('set_global_assignment -name VERILOG_MACRO FOO\n'
+             'set_global_assignment -name VERILOG_MACRO FOO=1\n', "conflicting values"),
+            ('set_global_assignment -name VERILOG_MACRO "[expr 1]"\n', "unsupported VERILOG_MACRO assignment"),
+            ('set_global_assignment -name VERILOG_MACRO "$var"\n', "unsupported VERILOG_MACRO assignment"),
+            ('set_global_assignment -name VERILOG_MACRO "FOO=1 2"\n', "unsupported VERILOG_MACRO assignment"),
+            ('set_global_assignment -name VERILOG_MACRO "MISTER_FB=1\n', "unsupported VERILOG_MACRO assignment"),
+            ('set_global_assignment -name VERILOG_MACRO\n', "unsupported VERILOG_MACRO assignment"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            for project, expected in cases:
+                with self.subTest(project=project.strip()):
+                    (root / "Core.qsf").write_text(project)
+                    problems = build.check_port(root)
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertIn(expected, problems[0])
+
+    def test_board_verilog_macro_assignments_emits_and_validates(self):
+        board = build.load(build.HERE.parent / "machine/board.py", "de25_machine_board_macro_test")
+        plain_spec = types.SimpleNamespace(MODELS={"port": None})
+        self.assertEqual(board.verilog_macro_assignments(plain_spec, "port"),
+                         "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n")
+        port_spec = types.SimpleNamespace(MODELS={"port": "MISTER_FB"}, VERILOG_MACROS=("ARCADE_SYS", "MISTER_K503=1"))
+        self.assertEqual(
+            board.verilog_macro_assignments(port_spec, "port"),
+            "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
+            "set_global_assignment -name VERILOG_MACRO MISTER_FB=1\n"
+            'set_global_assignment -name VERILOG_MACRO "ARCADE_SYS"\n'
+            'set_global_assignment -name VERILOG_MACRO "MISTER_K503=1"\n',
+        )
+        for bad in (("QUARTUS=1",), ("MISTER_FB=1",), ("BAD MACRO=1",), ("$FOO",)):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    board.verilog_macro_assignments(
+                        types.SimpleNamespace(MODELS={"port": "MISTER_FB"}, VERILOG_MACROS=bad), "port")
 
     def test_refuses_a_core_that_lists_emus_ports_itself(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1114,12 +1222,41 @@ class FpgaDdrTest(unittest.TestCase):
                 (self.TABLE.replace("version = 1", "version = 2"), True, "version 1"),
                 (self.TABLE.replace("fpga", "hps"), True, "HPS DDR window"),
                 (self.TABLE + "extra = 1\n", True, "has the keys"),
+                (self.TABLE + "single_pll_ppm = 0\n", True, "1 to 1000"),
+                (self.TABLE + "single_pll_ppm = 1001\n", True, "1 to 1000"),
+                (self.TABLE + "single_pll_ppm = 450.0\n", True, "whole number"),
                 ("version", True, "fes/ddram.toml")):
             with self.subTest(table=table, drives=drives), tempfile.TemporaryDirectory() as directory:
                 root = self.port(directory, table, drives=drives)
                 with self.assertRaisesRegex(build.PortSpecError, message):
                     build.port_spec(root, "mister.core", pll_mode="single")
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
+
+    def test_one_iopll_only_within_the_reviewed_limit(self):
+        # Two of PSX's clocks: exact from two IOPLLs, 152.46 ppm off from one.
+        def port(directory, extra):
+            root = self.port(directory, self.TABLE + extra)
+            path = root / "rtl/pll/pll_0002.v"
+            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "67.737600")
+                            .replace("5820 ps", "0 ps"))
+            return root
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "")
+            self.assertEqual(build.port_spec(root, "mister.core").clocks[0].mode, "cascade")
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "single_pll_ppm = 153\n")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+            clock, = build.port_spec(root, "mister.core").clocks
+            self.assertEqual(clock.mode, "single")
+            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 152.46, 2)
+            self.assertIn("pll mode: single", build.pll_report(root))
+            # A plan named on the command line is the caller's own.
+            self.assertEqual(build.port_spec(root, "mister.core", pll_mode="cascade").clocks[0].mode, "cascade")
+        with tempfile.TemporaryDirectory() as directory:
+            root = port(directory, "single_pll_ppm = 152\n")
+            with self.assertRaisesRegex(build.PortSpecError, "152.5 ppm off"):
+                build.port_spec(root, "mister.core")
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), "152.5 ppm off")
 
     def test_refuses_a_retuned_ddram_clock(self):
         with tempfile.TemporaryDirectory() as directory:

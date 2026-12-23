@@ -30,8 +30,16 @@ SHELL = BOARD + "mister_shell/"
 #   memory = "fpga"   the board's 1 GiB of LPDDR4 on the FPGA's own pins
 #   clock = N         the core PLL output that is DDRAM_CLK; the memory
 #                     controller's port runs on it, so it is never retuned
+#   single_pll_ppm = N  optional: build the core's pll as one IOPLL, with every
+#                     output within N ppm of the core's own setting
+# One IOPLL has half the clock uncertainty of the shell's two-stage plan (0.070
+# ns against 0.140), and the controller's own hold limit in the DDRAM_CLK
+# domain leaves no room for the difference. Only a review can say that a core
+# runs right that far off its clock, so the shell never chooses it by itself.
 TABLE = "fes/ddram.toml"
 KEYS = {"version", "memory", "clock"}
+SINGLE_PLL = "single_pll_ppm"
+SINGLE_PLL_MAX_PPM = 1000
 RTL = "fes_mister_lpddr.v"
 BOARD_RTL = "fes_mister_lpddr_board.v"
 CALIBRATION_RTL = "fes_mister_lpddr_calibration.v"
@@ -68,9 +76,9 @@ def table(tree):
         values = tomllib.loads(data.decode())
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ValueError(f"{TABLE}: {error}") from error
-    if set(values) != KEYS:
-        raise ValueError(f"{TABLE} has the keys {', '.join(sorted(KEYS))}")
-    for name in ("version", "clock"):
+    if set(values) - {SINGLE_PLL} != KEYS:
+        raise ValueError(f"{TABLE} has the keys {', '.join(sorted(KEYS))} and may have {SINGLE_PLL}")
+    for name in sorted(set(values) - {"memory"}):
         if isinstance(values[name], bool) or not isinstance(values[name], int):
             raise ValueError(f"{TABLE}: {name} is a whole number")
     if values["version"] != 1:
@@ -79,6 +87,8 @@ def table(tree):
         raise ValueError(f'{TABLE}: memory is "fpga"; a port without this file has the HPS DDR window')
     if values["clock"] < 0:
         raise ValueError(f"{TABLE}: clock is a core PLL output index")
+    if not 0 < values.get(SINGLE_PLL, 1) <= SINGLE_PLL_MAX_PPM:
+        raise ValueError(f"{TABLE}: {SINGLE_PLL} is 1 to {SINGLE_PLL_MAX_PPM}")
     return data, values
 
 

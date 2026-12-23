@@ -278,6 +278,16 @@ records why ports are forks behind one versioned shell. The contract is
   clock = 2      # the core PLL output that is DDRAM_CLK
   ```
 
+  Its optional `single_pll_ppm = N` builds the core's `pll` as one IOPLL, with
+  every output within N ppm of the core's setting. The two-stage plan the
+  shell picks for exact clocks (PSX) has twice the clock uncertainty, which can
+  fail the memory controller's own hold limit in the `DDRAM_CLK` domain. The
+  number is a reviewed statement that the core runs right that far off; a plan
+  further off is refused. `build.py plan` prints the result. Clock names change
+  with the plan (`pll|fes_mister_core_pll_outclkN` in place of
+  `pll|u_s2|fes_mister_core_pll_s2_outclkN`), so rows of the port's
+  `fes/signoff.toml` that name them change with it.
+
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
   It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
@@ -316,6 +326,17 @@ A port must meet all of these:
   `VHDL_INPUT_VERSION`, it names one, `VHDL_1993` or `VHDL_2008`. The shell
   compiles the project's VHDL to that standard, as upstream's Quartus does;
   with none named, Quartus reads VHDL-93.
+- Active `VERILOG_MACRO` assignments in that project file are checked:
+  `MISTER_FB` (with `screen_rotate`) enables the shell's framebuffer ports;
+  upstream `sys/`-only options (`MISTER_DEBUG_NOHDMI`,
+  `MISTER_DISABLE_ADAPTIVE`, `MISTER_DISABLE_ALSA`, `MISTER_DISABLE_HQ2X`,
+  `MISTER_DISABLE_YC`, `MISTER_DOWNSCALE_NN`, `MISTER_ENABLE_YC`,
+  `MISTER_SMALL_VBUF`) are ignored because the shell replaces `sys/`;
+  `MISTER_FB_PALETTE`, `MISTER_DUAL_SDRAM`, `MISTER_FB`/`QUARTUS` values other
+  than `1`, conflicting definitions, and unsupported Tcl expressions are
+  refused by `check_port`. Any other active macro (such as a core's own
+  `MISTER_K503=1`) is passed through to Quartus and Verilator and recorded in
+  the build's external identity (`port-project/VERILOG_MACRO`).
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,

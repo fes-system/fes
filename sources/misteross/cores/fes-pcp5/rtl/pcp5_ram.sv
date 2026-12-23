@@ -407,11 +407,15 @@ endmodule
 // Physical RAM transport. Both pages of a split data write must already be
 // admitted RAM. MMIO and translation faults are handled before this port.
 // The memory owner quiesces outstanding Avalon reads before resetting it.
-// A refill reads its whole aligned group of lines in one burst. Every ROM,
-// VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
+// A refill reads one burst from the start of the aligned group of lines that
+// holds the one asked for: an instruction refill the group, a data refill on to
+// the end of the aligned block of groups. DDR takes far longer to answer than to
+// send a line, and the groups after a missing one are the likeliest to be asked
+// for next. Every ROM, VGA, page and RAM-top boundary is a block boundary, so no
+// burst crosses one.
 module pcp5_ram #(
     // D_INDEX_BITS: log2 of the data cache's lines, over D_WAYS ways.
-    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 2,
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, BLOCK_BITS = 5, D_WAYS = 2,
     // WB_CAP: stores the write buffer holds, counting the one on the bus. WB_COMBINE: a
     // store to the youngest waiting store's line merges into it.
     parameter int WB_CAP = 2, parameter bit WB_COMBINE = 0,
@@ -494,7 +498,7 @@ module pcp5_ram #(
     logic [31:0] low_part;
     // bus_line is the store's line, or the line of the next refill beat.
     logic [LINE_BITS-1:0] bus_line;
-    logic [GROUP_BITS-1:0] demand_beat, beats_left;
+    logic [BLOCK_BITS-1:0] demand_beat, beats_left;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata_reg, wb_read_data;
     logic bus_from_wb;
@@ -549,11 +553,11 @@ module pcp5_ram #(
     // the index read makes that read collide and retry.
     // Write-back: victims wait here for the bus, oldest first, ahead of any
     // buffered store, and no refill starts until it is empty.
-    localparam int VICTIMS = 8;
+    localparam int VICTIMS = 1 << BLOCK_BITS;   // a refill's every beat may replace one
     logic [LINE_BITS-1:0] victim_lines [VICTIMS];
     logic [127:0] victim_datas [VICTIMS];
-    logic [2:0] victim_head, victim_tail;
-    logic [3:0] victim_count;
+    logic [BLOCK_BITS-1:0] victim_head, victim_tail;
+    logic [BLOCK_BITS:0] victim_count;
     logic store_known, store_resident, d_victim_valid, bus_presented;
     logic [LINE_BITS-1:0] d_victim_line;
     logic [127:0] d_victim_data;
@@ -596,7 +600,7 @@ module pcp5_ram #(
     wire store_write = state == SEND_WRITE && !reset && !wb_absorb && (!WRITE_BACK || store_known || bus_presented);
     assign av_write = store_write || (state == SEND_VICTIM && !reset);
     assign av_be = av_write ? bus_be : 16'hffff;
-    assign av_burst = state == SEND_READ ? 8'(1 << GROUP_BITS) : 8'd1;
+    assign av_burst = state == SEND_READ ? 8'(beats_left) + 8'd1 : 8'd1;
     assign av_wdata = bus_wdata;
     assign store_pulse = (store_write && !av_wait) || wb_absorb;
     assign store_line = bus_line;
@@ -604,7 +608,7 @@ module pcp5_ram #(
     // A snoop owns the tag write port on its clock, so the beat is dropped.
     // A requester whose own beat is dropped asks again.
     wire fill = read_response && !discard && !snoop;
-    wire demanded = bus_line[GROUP_BITS-1:0] == demand_beat;
+    wire demanded = bus_line[BLOCK_BITS-1:0] == demand_beat;
     // A single-line operand can use its beat on the same edge that fills
     // L1. Split operands still assemble through the cache.
     wire return_refill = fill && read_data_port && refill_single && demanded;
@@ -691,7 +695,7 @@ module pcp5_ram #(
         // The probe reads the set of the beat a data refill fills next: the
         // line after this beat's when one arrives on this clock.
         wire refilling = (state == SEND_READ || state == WAIT_DATA) && read_data_port;
-        wire [LINE_BITS-1:0] next_beat = {bus_line[LINE_BITS-1:GROUP_BITS], bus_line[GROUP_BITS-1:0] + GROUP_BITS'(read_response)};
+        wire [LINE_BITS-1:0] next_beat = {bus_line[LINE_BITS-1:BLOCK_BITS], bus_line[BLOCK_BITS-1:0] + BLOCK_BITS'(read_response)};
         pcp5_line_cache2 #(.INDEX_BITS(D_INDEX_BITS),.WRITE_BACK(WRITE_BACK),.LINE_BITS(LINE_BITS)) dcache (
             .clk,.reset,.ready(d_cache_ready),.prefetch(second ? d_line : d_prefetch_line),.lookup(d_line),
             .early_line(d_early_line),.use_lookup(d_read_req),.lookup_done(d_lookup_done),
@@ -712,7 +716,7 @@ module pcp5_ram #(
     // A scan reads a set while the buffer has room for this one's victim and
     // the one before; the flush wraps flush_step back to 0 when done, and
     // scan_step's top bit ends a group scan.
-    assign scan_issue = WRITE_BACK && state == SCAN && victim_count < 4'(VICTIMS - 1) && !scan_step[GROUP_BITS];
+    assign scan_issue = WRITE_BACK && state == SCAN && victim_count < (BLOCK_BITS+1)'(VICTIMS - 1) && !scan_step[GROUP_BITS];
     // The clock a scan ends: its last set was read on the clock before.
     wire scan_end = WRITE_BACK && state == SCAN && !scan_issue && scan_step[GROUP_BITS];
     always_ff @(posedge clk) bus_presented <= !reset && store_write && av_wait;
@@ -726,7 +730,7 @@ module pcp5_ram #(
                 victim_datas[victim_tail] <= d_victim_data;
                 victim_tail <= victim_tail + 1'b1;
             end
-            victim_count <= victim_count + 4'(d_victim_valid) - 4'(state == SEND_VICTIM && !av_wait);
+            victim_count <= victim_count + (BLOCK_BITS+1)'(d_victim_valid) - (BLOCK_BITS+1)'(state == SEND_VICTIM && !av_wait);
             if (state == SEND_VICTIM && !av_wait) victim_head <= victim_head + 1'b1;
             // A group scan finishing leaves its group clean for the refill.
             if (scan_end && !scan_all && !absorbed) begin i_clean <= 1; i_clean_group <= scan_group; end
@@ -739,7 +743,7 @@ module pcp5_ram #(
             if (wb_absorb) begin any_modified <= 1; i_clean <= 0; flushed <= 0; absorbed <= scan_active; end
         end
 `ifndef SYNTHESIS
-        assert (reset || !WRITE_BACK || !(d_victim_valid && victim_count == 4'(VICTIMS)));
+        assert (reset || !WRITE_BACK || !(d_victim_valid && victim_count == (BLOCK_BITS+1)'(VICTIMS)));
         assert (reset || !WRITE_BACK || D_WAYS == 2);
 `endif
     end
@@ -752,7 +756,7 @@ module pcp5_ram #(
             scan_active <= 0; scan_step <= 0; scan_all <= 0; flush_step <= 0;
         end else begin
             data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
-            if (snoop && snoop_line[LINE_BITS-1:GROUP_BITS] == bus_line[LINE_BITS-1:GROUP_BITS] && state != IDLE) discard <= 1;
+            if (snoop && snoop_line[LINE_BITS-1:BLOCK_BITS] == bus_line[LINE_BITS-1:BLOCK_BITS] && state != IDLE) discard <= 1;
             // A detached store is a single line and no longer the request on
             // the port, so its bus write advances no half of the one that is.
             if (read_hit || (store_pulse && !bus_detached)) begin
@@ -806,15 +810,15 @@ module pcp5_ram #(
                         refill_single <= !split;
                         refill_offset <= d_addr[3:0];
                         bus_line <= {need_d_fill ? d_line[LINE_BITS-1:GROUP_BITS] : if_line[LINE_BITS-1:GROUP_BITS],GROUP_BITS'(0)};
-                        demand_beat <= need_d_fill ? d_line[GROUP_BITS-1:0] : if_line[GROUP_BITS-1:0];
-                        beats_left <= '1;
+                        demand_beat <= need_d_fill ? d_line[BLOCK_BITS-1:0] : if_line[BLOCK_BITS-1:0];
+                        beats_left <= {need_d_fill ? ~d_line[BLOCK_BITS-1:GROUP_BITS] : (BLOCK_BITS-GROUP_BITS)'(0), GROUP_BITS'('1)};
                     end
                 end
                 // No store is taken until the last beat has filled.
                 SEND_READ, WAIT_DATA: begin
                     if (av_read && !av_wait) state <= WAIT_DATA;
                     if (read_response) begin
-                        bus_line[GROUP_BITS-1:0] <= bus_line[GROUP_BITS-1:0] + 1'b1;
+                        bus_line[BLOCK_BITS-1:0] <= bus_line[BLOCK_BITS-1:0] + 1'b1;
                         beats_left <= beats_left - 1'b1;
                         if (beats_left == 0) state <= IDLE;
                     end

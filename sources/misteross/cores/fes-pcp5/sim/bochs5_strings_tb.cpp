@@ -1,6 +1,7 @@
 // String instructions under the Pentium oracle and the cached AT memory bus.
 #include "Vat_irq_probe.h"
 #include "i386_oracle.h"
+#include "refill.h"
 #include <deque>
 #include <algorithm>
 #include <array>
@@ -20,8 +21,6 @@ using namespace fes_i386;
 using Bytes=std::vector<uint8_t>;
 constexpr uint32_t bios=0xf0000, handler=0x800, es_base=0x30000;
 constexpr unsigned vector=8;
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 
 void check(bool ok,const char *why) { if (!ok) throw std::runtime_error(why); }
 struct Port {
@@ -268,11 +267,11 @@ struct Machine {
             if (cpu.av_write)
                 for (unsigned b=0;b<16;++b) if (cpu.av_be & (1u<<b)) ddr[base+b]=cpu.av_wdata[b/4]>>((b%4)*8);
             if (cpu.av_read) {
-                // A refill reads its whole group. Only the line the CPU
+                // A refill reads whole groups. Only the line the CPU
                 // asked for counts as a read of operand memory.
                 check(beats.empty(),"overlapping Avalon reads");
-                check(cpu.av_burst==group_lines && base%group_bytes==0 && mem.ram.size()%group_bytes==0,"refill is not one aligned group");
-                reads.push_back(base+16*cpu.av_demand);
+                check(whole_groups(cpu.av_burst,base,beyond ? 16u<<20 : mem.ram.size()),"refill is not whole groups of one block");
+                reads.push_back(base/block_bytes*block_bytes+16*cpu.av_demand);
                 reply=now+5;
                 for (unsigned n=0;n<cpu.av_burst;++n) {
                     beats.emplace_back();
