@@ -3298,6 +3298,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 {
 	using mister::ErrorCode;
 	struct BackendState {
+		std::atomic<unsigned> width{960};
 		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * (800u * 600u + 16u), 0);
 		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * (1280u * 720u), 0);
 		std::atomic<int> opens{0};
@@ -3331,6 +3332,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		{
 			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
 		}
+		unsigned PictureWidth() override { return st_.width.load(); }
 	private:
 		mister::Hardware& hw_;
 		BackendState& st_;
@@ -3418,12 +3420,17 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(st.state == "running");
 
 	// 3. Failed precheck switch (!mutation_attempted) restores CPU-HDMI on still-running persona.
+	// The restarted presenter reports the shape the core asks for by then.
+	state.width.store(1080);
 	hw.hdmi_pr_shell_switch_result = {{ErrorCode::invalid_request, "bad persona", "admission"}, false, ""};
 	req.persona = "missing";
 	assert(runtime.HdmiPrShell(req, &shell).code == ErrorCode::invalid_request);
 	assert(runtime.status().generation == pong_gen);
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 2 && state.closes.load() == 1);
+	const auto wide_pic = runtime.status().menu_display.picture;
+	assert(wide_pic.x == 100 && wide_pic.y == 0 && wide_pic.w == 1080 && wide_pic.h == 720);
+	state.width.store(960);
 	hw.hdmi_pr_shell_switch_result = {};
 
 	// 4. Switch to fes.computer 1.1 (486sx) with pc386-native stops previous worker and auto-starts new one.

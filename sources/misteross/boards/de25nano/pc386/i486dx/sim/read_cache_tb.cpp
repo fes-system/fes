@@ -24,6 +24,9 @@ constexpr uint32_t guest = 0x34000000 >> 4;  // Avalon addresses are 16-byte wor
 #ifndef READ_CACHE_RAM_MIB
 #define READ_CACHE_RAM_MIB 16
 #endif
+#ifndef READ_CACHE_PREFETCH
+#define READ_CACHE_PREFETCH 0
+#endif
 constexpr unsigned index_bits = READ_CACHE_INDEX_BITS;
 constexpr uint32_t ram_words = (uint32_t(READ_CACHE_RAM_MIB) << 20) >> 4;
 
@@ -87,7 +90,7 @@ class Bench {
     Beat held_data{};
     bool accepted = false;
 public:
-    unsigned cycle = 0, master_reads = 0, master_writes = 0, returned = 0;
+    unsigned cycle = 0, master_reads = 0, master_writes = 0, returned = 0, last_m_burst = 0;
     explicit Bench(unsigned seed) : rng(seed) {
         d.clk = 0; d.reset = 0; d.invalidate = 0;
         d.read = d.write = 0; d.address = 0; d.burstcount = 0; d.byteenable = 0xffff;
@@ -131,6 +134,7 @@ public:
                 at += 1 + rng() % 5;
                 pending.push_back({at, ddr.read(d.m_address + i)});
             }
+            last_m_burst = d.m_burstcount;
             ++master_reads;
         }
         if (!d.reset && !d.m_waitrequest && d.m_write) {
@@ -272,7 +276,7 @@ public:
         check_read(a,2,-1);
         write(a+1,1,0x0421); check_read(a,2,0);
         write(a,2,0xc007); check_read(a,2,0);
-        check_read(b,2,1);
+        check_read(b,2,READ_CACHE_PREFETCH ? 0 : 1);
         // Starting at the upper 128-bit half crosses two 32-byte lines.
         write(a+1,2,0x8181); check_read(a,2,1); check_read(b,2,1);
         if (READ_CACHE_MAX_BURST == 255) {
@@ -305,6 +309,52 @@ public:
         overwrite_while_held(a); check_read(a,2,1); check_read(a,2,0);
         // Legal next command presented before the upper beat of a hit.
         request(a,2); request(b,2); request(a+1,1); drain();
+#if READ_CACHE_PREFETCH
+        // 1. Sequential miss widens to 4 beats; next line hits with 0 downstream reads.
+        invalidate(); drain(); finish_sweep();
+        check_read(a,2,1);
+        must(last_m_burst == 4, "expected 4-beat prefetch burst on cacheable miss");
+        check_read(a,2,0);
+        check_read(b,2,0);
+        // 2. Store to prefetched line updates it cleanly without losing bytes.
+        write(b,2,0x3c5a);
+        check_read(b,2,0);
+        // 3. Page-end line (address[7:1] == 0x7f) must NOT widen past 4 KiB.
+        invalidate(); drain(); finish_sweep();
+        const uint32_t page_end = guest + (0x200000u >> 4) + (0xfe0u >> 4);
+        check_read(page_end,2,1);
+        must(last_m_burst == 2, "page-end miss must stay a 2-beat burst");
+        check_read(page_end+2,2,1);
+        // 4. Invalidate during LOOKUP keeps m_burstcount == 4 and caches neither line.
+        invalidate(); drain(); finish_sweep();
+        const uint32_t inv_base = guest + (0x210000u >> 4);
+        d.address = inv_base; d.read = 1; d.write = 0; d.burstcount = 2; d.byteenable = 0xffff;
+        tick(); // IDLE -> LOOKUP
+        d.invalidate = 1;
+        for (int i = 0; i < 500 && !accepted; ++i) tick();
+        d.read = 0; d.invalidate = 0;
+        must(accepted, "timed out accepting invalidated lookup read");
+        drain(); finish_sweep();
+        must(last_m_burst == 4, "invalidated lookup must keep burstcount 4");
+        overwrite_while_held(inv_base);
+        overwrite_while_held(inv_base+2);
+        check_read(inv_base,2,1);
+        check_read(inv_base+2,2,0);
+        // 5. Invalidate between beat 1 and beat 2 of a 4-beat fill caches neither line stale.
+        invalidate(); drain(); finish_sweep();
+        const uint32_t mid_base = guest + (0x220000u >> 4);
+        const unsigned mid_seen = returned;
+        request(mid_base,2);
+        for (int i = 0; i < 500 && mid_seen == returned; ++i) tick();
+        must(returned == mid_seen+1, "expected demand beat before mid-fill invalidate");
+        invalidate(); drain(); finish_sweep();
+        overwrite_while_held(mid_base);
+        overwrite_while_held(mid_base+2);
+        check_read(mid_base,2,1);
+        check_read(mid_base+2,2,0);
+        // 6. Confirm coherence after reset/invalidate.
+        invalidate(); drain(); finish_sweep();
+#endif
         for (unsigned i = 0; i < 300; ++i) {
             uint32_t k = a + 2 * (rng() % 30);
             switch (rng() % 9) {

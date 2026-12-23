@@ -118,11 +118,11 @@ def build_fpgaload_command(args: argparse.Namespace, out_dir: Path) -> list[str]
         "--rom-host-go",
         str(go_bin),
         "--agent-controllable",
-        "--network-dhcp-hostname",
-        args.hostname,
         "--output",
         str(out_dir / "fpgaload"),
     ]
+    if args.hostname:
+        fpgaload_cmd.extend(["--network-dhcp-hostname", args.hostname])
     if usb_input == "uart-only":
         fpgaload_cmd.append("--tenfoot-uart-only")
     if args.parity_profile:
@@ -488,7 +488,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--artifact", default="", help="Path to dual-boot u-boot.itb to upload")
     ap.add_argument("--build", action="store_true", help="Build DE25 u-boot.itb before uploading")
     ap.add_argument("--output", default=str(ROOT / "out/fesos-deploy"), help="Build output dir for --build")
-    ap.add_argument("--hostname", default="de25-fesos", help="DHCP hostname for --build")
+    ap.add_argument("--hostname", default="", help="Optional DHCP hostname override for --build (empty derives fes-de25-<last6mac> at runtime)")
     ap.add_argument("--parity-profile", action="store_true", help="Use --de25-parity-profile when building (includes PR shell and shared SD)")
     ap.add_argument(
         "--usb-input",

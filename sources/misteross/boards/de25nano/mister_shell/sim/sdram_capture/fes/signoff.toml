@@ -1,0 +1,5 @@
+# The shell's SDRAM capture fixture (sources/misteross/boards/de25nano/
+# mister_shell/sim/sdram_capture), built as mister.sdram-capture for kit tests
+# of the shell's read capture. It has no reviewed Design Assistant findings of
+# its own.
+version = 1

@@ -97,6 +97,10 @@ public:
 	virtual void NameMedia(const std::string&) {}
 	// Whether the core keeps a battery save for this file.
 	virtual bool KeepsSave(const std::vector<std::uint8_t>&) { return false; }
+	// Whether the core can take this file, and its save when it has one. The
+	// game that is running goes on.
+	virtual Error AdmitMedia(const std::vector<std::uint8_t>&, const std::vector<std::uint8_t>*, std::uint64_t)
+	{ return {}; }
 	virtual Error LoadCartridge(const std::vector<std::uint8_t>&, std::vector<std::uint8_t>*, std::uint64_t)
 	{ return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"}; }
 	virtual Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t)

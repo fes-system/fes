@@ -11,6 +11,8 @@
 // The runtime's keyboard commands take the GP path to the user target: each
 // must be one ps2_key change, and its bytes must leave on the PS/2 lines in
 // order, up to the 31 the runtime lets wait in hps_io's FIFO.
+// Its mount and sector commands must reach the slot they name, and a core's
+// sector requests on it must be served whole in both directions.
 #include "Vfile_bench.h"
 #include "verilated.h"
 
@@ -54,6 +56,13 @@ struct Bench {
 	int ps2_bits = 0;
 	bool ps2_clk = true, ps2_on = false;
 	uint64_t ps2_worst = 0, ps2_last = 0;
+	// The core's side of SD slot 2: its sector buffer, read a clock late as
+	// block RAM is, and each mount it was told of.
+	struct Mounted { uint8_t slots; bool read_only; uint64_t size; };
+	std::vector<Mounted> mounted;
+	std::vector<uint16_t> sd_buffer = std::vector<uint16_t>(16384);
+	uint16_t sd_address = 0;
+	uint8_t img_last = 0, sd_acked = 0;
 
 	explicit Bench(uint64_t core_period_ps)
 	{
@@ -88,6 +97,7 @@ struct Bench {
 					index = t.ioctl_index;
 				}
 				ps2_sample();
+				sd_sample();
 				// Change ioctl_wait after the edge, as a core's own register would.
 				if (wait_run > 0) --wait_run;
 				else if (wait_percent && rnd(100) < uint32_t(wait_percent)) wait_run = 1 + (rnd(8) ? rnd(4) : rnd(200));
@@ -100,6 +110,63 @@ struct Bench {
 			if (t.clk_sys) ++sys_edges;
 		}
 		t.eval();
+	}
+
+	void sd_sample()
+	{
+		if (t.img_mounted && !img_last) mounted.push_back({t.img_mounted, bool(t.img_readonly), t.img_size});
+		img_last = t.img_mounted;
+		// A core drops its request once it is acknowledged.
+		if (t.sd_ack) {
+			sd_acked |= t.sd_ack;
+			if (t.sd_ack & 4) t.sd_rd = t.sd_wr = 0;
+		}
+		if (t.sd_buff_wr) sd_buffer[t.sd_buff_addr] = t.sd_buff_dout;
+		t.sd_buff_din = sd_buffer[sd_address];
+		sd_address = t.sd_buff_addr;
+	}
+
+	// MisterSdMount and MisterSdServe's commands on slot 2.
+	void disk(bool wide)
+	{
+		constexpr uint64_t kSize = 0x123456789aull;
+		for (const bool read_only : {true, false}) {
+			mounted.clear();
+			exchange(kUserSelect, {0x1d, uint16_t(kSize), uint16_t(kSize >> 16), uint16_t(kSize >> 32), 0});
+			exchange(kUserSelect, {0x1c, uint16_t(4 | (read_only ? 0x80 : 0))});
+			for (int i = 0; i < 100; ++i) sys_cycle();
+			check(mounted.size() == 1 && mounted[0].slots == 4 && mounted[0].read_only == read_only &&
+				mounted[0].size == kSize, "the mount did not reach slot 2 as sent");
+		}
+		check(!(exchange(kUserSelect, {0x16, 0, 0, 0})[0] & 3), "a request without one");
+		for (const bool write : {false, true}) {
+			for (const unsigned blocks : {1u, 32u}) {
+				const uint32_t lba = rnd(0x7fffffff);
+				const size_t words = blocks * (wide ? 256 : 512);
+				std::vector<uint16_t> data(words);
+				for (auto& word : data) word = uint16_t(rnd(wide ? 0x10000 : 0x100));
+				std::fill(sd_buffer.begin(), sd_buffer.end(), 0);
+				if (write) std::copy(data.begin(), data.end(), sd_buffer.begin());
+				t.sd_lba = lba;
+				t.sd_blk_cnt = blocks - 1;
+				(write ? t.sd_wr : t.sd_rd) = 1;
+				for (int i = 0; i < 100; ++i) sys_cycle();
+				const std::vector<uint16_t> status = exchange(kUserSelect, {0x16, 0, 0, 0});
+				check(status[0] == (0x8000 | (blocks - 1) << 9 | 2 << 6 | 2 << 2 | (write ? 2 : 1)),
+					"the SD status is " + std::to_string(status[0]));
+				check((status[2] | uint32_t(status[3]) << 16) == lba, "the SD block address is wrong");
+				std::vector<uint16_t> request{uint16_t(write ? 0x218 : 0x217)};
+				if (write) request.resize(1 + words); else request.insert(request.end(), data.begin(), data.end());
+				sd_acked = 0;
+				const std::vector<uint16_t> reply = exchange(kUserSelect, request);
+				for (int i = 0; i < 100; ++i) sys_cycle();
+				check(sd_acked == 4 && !t.sd_ack, "the sector was not acknowledged on slot 2 alone");
+				if (write) check(std::equal(data.begin(), data.end(), reply.begin() + 1), "a written sector arrived wrong");
+				else check(std::equal(data.begin(), data.end(), sd_buffer.begin()), "a read sector arrived wrong");
+				check(!(exchange(kUserSelect, {0x16, 0, 0, 0})[0] & 3), "the request outlived its sectors");
+			}
+		}
+		std::printf("  slot 2 mounted, 1 and 32 blocks read and written\n");
 	}
 
 	void ps2_sample()
@@ -207,31 +274,37 @@ struct Bench {
 		write(kGpo, value);
 	}
 
-	void await_ack(bool high)
+	uint16_t await_ack(bool high)
 	{
-		for (int i = 0; i < 1000000; ++i)
-			if (bool(read(kGpi) & kStrobe) == high) return;
+		for (int i = 0; i < 1000000; ++i) {
+			const uint32_t gpi = read(kGpi);
+			if (bool(gpi & kStrobe) == high) return uint16_t(gpi);
+		}
 		check(false, "core never acknowledged a strobe");
+		return 0;
 	}
 
-	void strobe(uint32_t selected, uint16_t word)
+	uint16_t strobe(uint32_t selected, uint16_t word)
 	{
 		gpo(selected | word);
 		gpo(selected | word | kStrobe);
-		await_ack(true);
+		const uint16_t reply = await_ack(true);
 		gpo(selected | word);
 		await_ack(false);
+		return reply;
 	}
 
 	// LinuxSpi::ExchangeWords, unbatched: one GP handshake a word.
-	void exchange(uint32_t select, const std::vector<uint16_t>& words)
+	std::vector<uint16_t> exchange(uint32_t select, const std::vector<uint16_t>& words)
 	{
+		std::vector<uint16_t> replies;
 		const uint32_t original = read(kGpo);
 		const uint32_t owned = kStrobe | kFileSelect | kUserSelect;
 		const uint32_t selected = (original & ~(owned | 0xffffu)) | select;
 		gpo(selected);
-		for (uint16_t word : words) strobe(selected, word);
+		for (uint16_t word : words) replies.push_back(strobe(selected, word));
 		gpo(original & ~owned);
+		return replies;
 	}
 
 	// The 1.6 path: 0x54 over GP, then the data in banks through the burst.
@@ -346,6 +419,7 @@ void run(uint64_t core_period_ps, bool wide)
 	check(version >> 16 == 1 && (version & 0xffff) >= 6, "the shell is older than the file burst");
 	b.refusals();
 	b.keys();
+	b.disk(wide);
 	for (int wait : {0, 30}) {
 		b.wait_percent = wait;
 		for (size_t size : {size_t(1), size_t(2), size_t(1023), size_t(1024), size_t(1025), size_t(5000)}) {

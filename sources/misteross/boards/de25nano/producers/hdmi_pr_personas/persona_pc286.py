@@ -281,6 +281,7 @@ def build_pc286_firmware(fw_dir: Path) -> Path:
             "--defsym", "PC286_XMS=1",
             "--defsym", "PC286_ATA_WRITE=1",
             "--defsym", "PC286_SCREEN=1",
+            "--defsym", "PC286_FES_BIOS=1",
             "-o", str(bios_o),
             f"{_PC286_DIR}/sim/bootstrap.S",
         ],
