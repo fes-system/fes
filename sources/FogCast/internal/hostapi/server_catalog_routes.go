@@ -38,78 +38,7 @@ func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {
 		}
 		writeJSON(w, http.StatusOK, result)
 	})
-	mux.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		if target := r.URL.Query().Get("target"); target != "" {
-			if !configuredSessionTarget(service, target) {
-				writeError(w, http.StatusNotFound, string(protocol.CodeTargetNotFound), "target is not configured")
-				return
-			}
-			ctx = fogcast.WithSessionTarget(ctx, target)
-		}
-		status, err := service.Status(ctx)
-		if err != nil {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": apiError{Code: "TARGET_UNAVAILABLE", Message: "target status is unavailable"}, "connection": targetConnection(service, r.URL.Query().Get("target"))})
-			return
-		}
-		connection := targetConnection(service, r.URL.Query().Get("target"))
-		if targetID := fogcast.PairedTargetFromContext(r.Context()); targetID != "" {
-			state := "connected"
-			if status.State == "" {
-				state = "disconnected"
-			}
-			connection = &fogcast.TargetConnection{TargetID: targetID, State: state}
-		}
-		result := statusResult{State: status.State, GameID: status.GameID, System: status.System, Connection: connection}
-		if status.ObservedCore != nil {
-			result.Core = status.ObservedCore
-		} else {
-			result.Core = status.ExpectedCore
-		}
-		if status.LastError != nil {
-			result.Error = &apiError{Code: string(status.LastError.Code), Message: publicErrorMessage(status.LastError.Code)}
-			if status.LastError.Code == protocol.CodeDreamcastMemoryFault {
-				result.Error.Message = protocol.DreamcastMemoryNotice(status.State)
-			}
-		}
-		writeJSON(w, http.StatusOK, result)
-	})
-	mux.HandleFunc("GET /api/v1/targets", func(w http.ResponseWriter, r *http.Request) {
-		type targetSummary struct {
-			Name     string `json:"name"`
-			TargetID string `json:"target_id"`
-			Enabled  bool   `json:"enabled"`
-			Selected bool   `json:"selected"`
-		}
-		selected := ""
-		if sel, ok := service.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
-			selected = sel.SelectedTargetConfig().Name
-		}
-		items := []targetSummary{}
-		if lister, ok := service.(interface{ ConfiguredTargets() []fogcast.TargetConfig }); ok {
-			for _, t := range lister.ConfiguredTargets() {
-				if t.Name == "" {
-					continue
-				}
-				items = append(items, targetSummary{
-					Name:     t.Name,
-					TargetID: t.TargetID,
-					Enabled:  t.Enabled,
-					Selected: t.Name == selected,
-				})
-			}
-		} else if sel, ok := service.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
-			if t := sel.SelectedTargetConfig(); t.Name != "" {
-				items = append(items, targetSummary{
-					Name:     t.Name,
-					TargetID: t.TargetID,
-					Enabled:  t.Enabled,
-					Selected: true,
-				})
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"selected": selected, "targets": items})
-	})
+	registerMonitorStatusRoutes(mux, service)
 	mux.HandleFunc("GET /api/v1/mesh/nodes", func(w http.ResponseWriter, r *http.Request) {
 		nodes := []fogcast.MeshNode{}
 		if provider, ok := service.(interface{ MeshNodes() []fogcast.MeshNode }); ok {

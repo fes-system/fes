@@ -517,6 +517,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	configPath := flags.String("config", "", "FogCast configuration path")
 	launcherPath := flags.String("launcher-config", "", "private JSON configuration for the optional paired-kit listener")
 	sourceListen := flags.String("source-listen", "", "optional read-only library source listen address")
+	monitorListen := flags.String("monitor-listen", "", "optional read-only LAN address for the multi-kit live monitor web app, e.g. 0.0.0.0:8788")
 	contentListen := flags.String("content-listen", "", "kit mode: LAN address of the PIN-protected page for adding and deleting games")
 	metadataConfigPath := flags.String("metadata-config", "", "FogCast configuration path supplying the metadata section")
 	previewCaptureDevice := flags.String("preview-capture-device", "", "local capture device shown in the FPGA Play surface")
@@ -553,6 +554,12 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	if err != nil {
 		fmt.Fprintln(stderr, "fogcast-api: listen address must be loopback")
 		return 2
+	}
+	if *monitorListen != "" {
+		if _, port, splitErr := net.SplitHostPort(*monitorListen); splitErr != nil || port == "" {
+			fmt.Fprintln(stderr, "fogcast-api: invalid monitor listen address")
+			return 2
+		}
 	}
 	if open == nil {
 		fmt.Fprintln(stderr, "fogcast-api: service opener is unavailable")
@@ -662,11 +669,13 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	defer listener.Close()
 
-	serveErrors := make(chan error, 4)
+	serveErrors := make(chan error, 5)
 	serveCount := 1
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
-	mux.Handle("/monitor", hostapi.MonitorHandler())
+	monitorUI := hostapi.MonitorHandler()
+	mux.Handle("/monitor", monitorUI)
+	mux.Handle("/monitor/", monitorUI)
 	mux.Handle("/api/", handler)
 	if *kitMode {
 		// The kit's own screen sets its developer mode and wired address;
@@ -763,6 +772,31 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		serveCount++
 		fmt.Fprintf(stdout, "FogCast library source listening on http://%s\n", sourceListener.Addr())
 	}
+	var monitorServer *http.Server
+	if *monitorListen != "" {
+		var hub *hostapi.StreamHub
+		if provider, ok := handler.(interface{ StreamHub() *hostapi.StreamHub }); ok {
+			hub = provider.StreamHub()
+		}
+		monitorListener, err := net.Listen("tcp", *monitorListen)
+		if err != nil {
+			fmt.Fprintln(stderr, "fogcast-api: monitor listen failed")
+			return 1
+		}
+		defer monitorListener.Close()
+		monitorServer = &http.Server{
+			Handler:           hostapi.NewMonitorServerHandler(fogcastService, hub),
+			BaseContext:       func(net.Listener) context.Context { return ctx },
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      0,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+		}
+		defer monitorServer.Close()
+		go func() { serveErrors <- monitorServer.Serve(monitorListener) }()
+		serveCount++
+		fmt.Fprintf(stdout, "FogCast monitor listening on http://%s\n", monitorListener.Addr())
+	}
 	go func() { serveErrors <- server.Serve(listener) }()
 	fmt.Fprintf(stdout, "FogCast API listening on http://%s\n", listener.Addr())
 
@@ -770,6 +804,12 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if monitorServer != nil {
+			if err := monitorServer.Shutdown(shutdownCtx); err != nil {
+				fmt.Fprintln(stderr, "fogcast-api: monitor shutdown failed")
+				return 1
+			}
+		}
 		if contentServer != nil {
 			if err := contentServer.Shutdown(shutdownCtx); err != nil {
 				fmt.Fprintln(stderr, "fogcast-api: content page shutdown failed")

@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "d708836d57541abaaaba17cdcc8b406bd6c63595",
+  "source_revision": "bf48796e4a28db9e62cf3e95dfe19f5835fde181",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -96,7 +96,7 @@
     "sources/misteross/scripts/z80asm.py": "57cffffb40b75e64a7308d713d6e1290497d1f752469f6c20772cefc56dca1ab"
   },
   "test_runtime_source_sha256": {
-    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "57fd47ed90f02e98605dfae1537c0d9cce4566fce42183ec438e1c554b26e406",
+    "sources/libmister-runtime/include/libmister-runtime/runtime.h": "bdcec2efe73266db32f71330b1b7dab0a4732a7cfd5f1dae07c534077fb5c09d",
     "sources/libmister-runtime/src/native/artifacts.hpp": "1d1abad2c4bdbf02fe39e115b0b88cbc1c9ba7a66370d09a581d24955fcefeab",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
     "sources/libmister-runtime/src/native/atapi_cd.hpp": "1bf16ab88382d3678cf9b7a1a50dd9dbaba2dec640a68498bf2366895c9851b1",
@@ -114,7 +114,7 @@
     "sources/libmister-runtime/src/native/generated/fes_de25_computer.hpp": "587ffaf292f4f27359bf34fc00e4eb3ad309f74bd4f9313b674d8873077a7966",
     "sources/libmister-runtime/src/native/generated/fes_de25_pr_control.hpp": "4170d9b03db6e17af2956e8e26349f152429be148c7fc5305c55a5751979c702",
     "sources/libmister-runtime/src/native/generated/fes_pc386_mpu401.hpp": "ef471ae1c0fd2e2fd7f0565d05b058b949588bf12455e3c4fa1a6075ddc54364",
-    "sources/libmister-runtime/src/native/hardware.hpp": "34badacb0312659a3db01d726a4f505bade987a6dbf5e5ee999afb3ffb26ffef",
+    "sources/libmister-runtime/src/native/hardware.hpp": "5a2e2d91618ad34e71ad37753ec8d76e8a1c27a3489cb38bd428d9ceee382b2e",
     "sources/libmister-runtime/src/native/idle_recipe.hpp": "743d820a3bdba213a5d806dc834236b0e149ed930982b5104cba732e47e62527",
     "sources/libmister-runtime/src/native/linux/menu_window.hpp": "958b9612c8395706d1b74289a572b0d0aeb93fe94de702626272974280152137",
     "sources/libmister-runtime/src/native/linux/mmio.hpp": "056466ba59aeced086b9b38b88ab0e618e19f84348345efbc8a26abbfe86afcb",
@@ -325,7 +325,7 @@
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
     "client-native": "8fd7c7c3ff3116d4489b1adde1a450135f4d8164eaac5a96ce82e75f514316f4",
-    "Vfes_de25_combined_sim": "86741446eee641851fba7aed39d0c1008bb72d024530bfab756e8b4efbd89035",
+    "Vfes_de25_combined_sim": "7e8afac3a78f944ee641e6126a23a50dc604cb15f79431f7115ede23aadf9262",
     "client-aarch64": "a10133186a45a8f809bce524691e1b9948ffaf81a952a36d176e46e7ef5b5e12"
   },
   "physical_PR": "selection-mux-model-only",

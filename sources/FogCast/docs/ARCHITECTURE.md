@@ -5848,12 +5848,28 @@ transition lock:
   `fogcast.Service.ConfiguredTargets` returns cloned configured targets with
   credentials stripped, exposed at `GET /api/v1/targets` (returning only
   `name`, `target_id`, `enabled`, and `selected` — never `address` or agent
-  tokens). `hostapi.MonitorHandler` (mounted at `GET /monitor` by
-  `fogcast-api`, linked from `/` and protected by loopback `Host` validation,
-  `no-store`, `nosniff`, and CSP) serves a dependency-free multi-kit live grid
-  showing per-target `/api/v1/status` badges, live MJPEG streams, lazy WAV
-  audio toggles, PNG snapshot links, and MKV record links across all enabled
-  kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
+  tokens). `hostapi.StreamHub` (`internal/hostapi/stream_hub.go`) multiplexes
+  live display (`FESF`/`MJPEG`) and audio (`FESA`/`WAV`/`PCM`) streams on the
+  host keyed by `(target, options)` with frame/packet boundary reassembly,
+  last-frame/WAV-preamble delivery for late joiners, oldest-frame dropping for
+  slow subscribers, and immediate upstream cancellation when the last viewer
+  leaves so multiple browsers share one stream per kit. `hostapi.MonitorHandler`
+  (mounted at `GET /monitor` and `GET /monitor/` by `fogcast-api`, linked from
+  `/` and protected by loopback `Host` validation, `no-store`, `nosniff`,
+  `X-Frame-Options: DENY`, and CSP) serves the embedded dependency-free web app
+  (`internal/hostapi/monitorassets/*`): a WebGL2 `FESF` raw RGB24 viewer (Canvas
+  2D fallback) with `MJPEG` mode toggle, `auto`/`raw`/`display` source, FPS,
+  aspect/filter/layout, click-to-focus view, PNG snapshot and MKV record links,
+  and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
+  `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
+  meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
+  offset. Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
+  `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
+  `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
+  frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
+  and leaving control, launch, stop, and library routes on loopback only).
+  `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
 Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.

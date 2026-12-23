@@ -182,7 +182,12 @@ set_net_delay -max 10.000 -from $audio_sample -to $audio_pcm
 set_data_delay 10.000 -from $audio_sample -to $audio_pcm
 set_max_skew 10.000 -from $audio_sample -to $audio_pcm
 set_max_delay 10.000 -from $audio_sample -to $audio_pcm
-set_min_delay 0.000 -from $audio_sample -to $audio_pcm
+# The PLL runs in direct mode, so its clock tree arrives about 5 ns after
+# CLOCK1_50's, and the fitter cannot pad a zero bound at every corner. The
+# request/acknowledge handshake in fes_audio_output.v keeps held_sample still
+# from two audio edges before pcm reads it until two source edges (40 ns) after
+# the last read, so a sample may arrive up to 10 ns early (Deano, 22 Dec 2026).
+set_min_delay -10.000 -from $audio_sample -to $audio_pcm
 foreach {label source head} {
     pcm_request {fes_audio_inst|audio|request} {fes_audio_inst|audio|request_meta}
     pcm_acknowledge {fes_audio_inst|audio|acknowledge} {fes_audio_inst|audio|ack_meta}
