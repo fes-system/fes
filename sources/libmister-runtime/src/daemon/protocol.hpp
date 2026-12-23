@@ -156,6 +156,7 @@ struct AudioCaptureReply {
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;
 	std::uint32_t byte_count = 0;
+	std::uint32_t first_sequence = 0;
 	std::uint32_t sequence = 0;
 	std::uint64_t monotonic_ns = 0;
 };

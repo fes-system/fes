@@ -255,6 +255,15 @@ listener. Settings › Network shows Address (Automatic or Static), IP
 address, Gateway and DNS server rows typed on the on-screen keyboard, Use
 this address, and Keep with the trial's countdown.
 
+A kit also has a developer mode (`internal/kitdev`), off without its file
+`/media/fat/fogcast/dev-mode.json`. The kit host's loopback listener serves
+`GET` and `PUT /api/v1/kit/dev-mode` with `enabled`, `hold` and, read only,
+`user`: the test job named in `/run/fogcast/dev-user`. The file is read on every
+request because the pool writes the second one. A hold needs developer mode and
+ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
+About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
+uses for Hold kit. A kit host without the route shows none of this.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -344,11 +353,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
   gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
-  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
-  second column on shorter displays; top menu bar (`Workbench`, `Window`,
-  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
-  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
-  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
+  `Prefs`, `Packages`, `Logs`, `System`, `Hardware`, `DiskCheck`), wrapping
+  cleanly to a second column on shorter displays; top menu bar (`Workbench`,
+  `Window`, `Tools`, open-window switcher pills, `RW`/`RO` badge, and `Exit`
+  button); z-ordered bevelled windows with close, zoom, depth (send-to-back),
+  titlebar drag, bottom-right resize corner (`320×180` minimum), and
+  mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
     over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
   - **File Manager:** async directory browser with navigation, name/size sort,
@@ -371,6 +381,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
+    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
+    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
+    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
+    command, and attached pad list alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -383,7 +398,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
   prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
   windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
-  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately. When only a
+  controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
+  Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
+  backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
+  zoom, and `Y` toggles the `Workbench` menu).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -2749,7 +2768,11 @@ and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
 continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 `appliancedata.Prepare`) never automatically creates, grows, or formats
-partitions and does not run from the fixed bootstrap. On-demand partition
+partitions and does not run from the fixed bootstrap. The one automatic case is
+`fes-kit-data provision`, which the base image's `S22fes-provision` runs before
+kit software starts: on a card with no `agent.toml` it creates a missing p3
+through `ExpandDataPartition` and then writes `agent.toml` with a random token.
+An existing `agent.toml` ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -5756,13 +5779,16 @@ transition lock:
   `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`.
   Host unit/race tests cover this path; live DE25 kit HIL remains pending.
 - **Network audio stream**: `Client.CaptureAudio` sends Protocol 2
-  `capture_audio` (`after_seq`), receives a sealed `memfd` over
+  `capture_audio` (`after_seq`), which returns every contiguous block after
+  that sequence up to 1 s, and receives a sealed `memfd` over
   `SCM_RIGHTS` plus `audio_capture` metadata, and reads 48 kHz stereo
   `s16le` bytes. `GET /v1/audio/stream?format=pcm|wav|raw|fesa` is
   Bearer-authenticated, outside `guardKitLease`, capped at 4 concurrent
   streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
   and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
   header; `fesa` prefixes each chunk with a 32-byte little-endian header
+  carrying the payload's `first_sequence` and `sequence` (a break between
+  payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
   `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked

@@ -80,6 +80,7 @@ module fes_holly_region_batch_tb;
     wire unused_depth_background, unused_depth_clipped;
 `endif
     logic unused_depth_offer, unused_depth_present;
+    wire unused_color_clamp;
     fes_holly_region #(.TAG_LANES(4)) dut (
         .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
         .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
@@ -93,7 +94,7 @@ module fes_holly_region_batch_tb;
         .depth_offer(unused_depth_offer), .depth_present(unused_depth_present),
         .depth_read_address('0), .depth_read_data(raw_x0), .depth_background(unused_depth_background), .depth_clipped(unused_depth_clipped),
 `endif
-        .full_color_range(1'b1), .regular_bilinear,
+        .clamp_supported(1'b1), .color_clamp(unused_color_clamp), .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
         .stride_32(5'd0),.six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),

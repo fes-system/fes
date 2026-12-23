@@ -26,30 +26,28 @@ version = 1
 main = "main.lua"
 destination_panel = "none"
 `)},
-	"main.lua": {Data: []byte(`local games, i, read_once = {}, 1, false
+	"main.lua": {Data: []byte(`local games, i = {}, 1
 
 local function publish()
   local g = games[i]
   if g then
     destination.set{ kind = "game", label = g.title, game_id = g.id, system = g.system }
   else
-    destination.set{ kind = "unresolved", label = read_once and "No programs" or "Loading" }
+    destination.set{ kind = "unresolved", label = "No programs" }
   end
 end
 
 local function read()
   library.window({ limit = 50, editions = true }, function(page)
     games = (page and page.games) or {}
-    read_once = true
     i = math.max(1, math.min(i, #games))
     publish()
   end)
 end
 
-function load()
-  read()
-  publish()
-end
+-- Publish nothing until the programs are read: the serial state reports Home
+-- ready at its first destination, and a test then presses Confirm once.
+function load() read() end
 
 function on_resume() read() end
 

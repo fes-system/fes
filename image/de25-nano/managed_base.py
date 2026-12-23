@@ -249,7 +249,8 @@ def verify_rootfs(directory):
             raise ValueError('managed base dual-boot startup differs')
         for path in ('etc/fes-board', 'etc/inittab', 'etc/fstab', 'etc/mdev.conf',
                      'etc/init.d/S15fpga', 'etc/init.d/S15fes-network-id',
-                     'etc/init.d/S20mister-network', 'etc/init.d/S30mister-dropbear',
+                     'etc/init.d/S20mister-network', 'etc/init.d/S22fes-provision',
+                     'etc/init.d/S30mister-dropbear',
                      'etc/init.d/S31fes-dualboot',
                      'usr/share/fes/kernel-modules.json', 'usr/share/fes/managed-base.json'):
             checked.add(target / path)
