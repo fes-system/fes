@@ -4,7 +4,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     input logic clk, reset, start,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
-    input logic six_words, feed_presort, full_color_range,
+    input logic six_words, feed_presort, clamp_supported,
     input logic [4:0] stride_32,
     input logic [26:0] background_tag,
     input logic [31:0] background_depth,
@@ -30,6 +30,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
     output logic visibility, resolve, sorted_translucent, punch_through, repeat_decoded,
+    output logic color_clamp,
     output logic [1:0] fog_mode,
     output logic [3:0] mip_d_adjust,
     output logic regular_bilinear,
@@ -538,6 +539,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     assign regular_bilinear = !bg && tsp[14:13]==2'b01 &&
         (resolve || sorted_translucent) &&
         (tcw[29:27]==3'd1 || tcw[29:27]==3'd0 || (sorted_translucent && tcw[29:27]==3'd2));
+    assign color_clamp = !bg && tsp[21];
     assign fog_mode = bg ? 2'd2 : tsp[23:22];
     assign sorted_translucent = state == DRAW && drawing_sorted;
     assign punch_through = state == DRAW && list_word == 5;
@@ -1014,9 +1016,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 endcase
                 record_word <= next_record_word;
                 header_word <= header_word + 1'b1;
-                // ColorClamp is a no-op only for a full-range clamp at
-                // STARTRENDER. Reject a restricted range before shading.
-                if (header_word == 1 && rdata[21] && !full_color_range) state <= FAILED;
+                // The raster supports per-channel upper RGB bounds only.
+                // Reject nonzero minima or restricted alpha before shading.
+                if (header_word == 1 && rdata[21] && !clamp_supported) state <= FAILED;
                 else if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
