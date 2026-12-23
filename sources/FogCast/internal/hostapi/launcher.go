@@ -158,6 +158,11 @@ type applicationHandler struct {
 	service     Service
 	remoteInput host.RemoteInputController
 	session     *sessionCoordinator
+	streamHub   *StreamHub
+}
+
+func (a *applicationHandler) StreamHub() *StreamHub {
+	return a.streamHub
 }
 
 type launcherTargetContextKey struct{}

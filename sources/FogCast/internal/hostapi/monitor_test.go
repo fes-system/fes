@@ -1,7 +1,9 @@
 package hostapi_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type targetsTestService struct {
@@ -83,11 +86,13 @@ func TestTargetsEndpointIsPrivacySafe(t *testing.T) {
 	}
 }
 
-func TestMonitorHandlerHeadersAndLoopbackGuard(t *testing.T) {
+func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
+	handler := hostapi.MonitorHandler()
+
 	req := httptest.NewRequest(http.MethodGet, "/monitor", nil)
 	req.Host = "127.0.0.1:8787"
 	rec := httptest.NewRecorder()
-	hostapi.MonitorHandler().ServeHTTP(rec, req)
+	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -100,24 +105,140 @@ func TestMonitorHandlerHeadersAndLoopbackGuard(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("nosniff = %q", got)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") {
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/api/v1/targets", "/api/v1/session/stream", "/api/v1/session/audio/stream", "/api/v1/session/av/stream", "/api/v1/session/frame", "/api/v1/status", "scheduleStreamRetry", "img.addEventListener(\"error\"", "wasOffline", "tile.disposed"} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}
 	}
-	if strings.Contains(body, "innerHTML") {
-		t.Fatalf("monitor HTML must not use innerHTML")
+
+	assets := map[string]string{
+		"monitor.css":       "text/css; charset=utf-8",
+		"monitor.js":        "text/javascript; charset=utf-8",
+		"webgl_renderer.js": "text/javascript; charset=utf-8",
+		"fesf_stream.js":    "text/javascript; charset=utf-8",
+		"fesa_audio.js":     "text/javascript; charset=utf-8",
+		"pcm_worklet.js":    "text/javascript; charset=utf-8",
+	}
+	for name, wantCT := range assets {
+		aReq := httptest.NewRequest(http.MethodGet, "/monitor/assets/"+name, nil)
+		aReq.Host = "127.0.0.1:8787"
+		aRec := httptest.NewRecorder()
+		handler.ServeHTTP(aRec, aReq)
+		if aRec.Code != http.StatusOK {
+			t.Fatalf("asset %s status = %d", name, aRec.Code)
+		}
+		if got := aRec.Header().Get("Content-Type"); got != wantCT {
+			t.Fatalf("asset %s content type = %q, want %q", name, got, wantCT)
+		}
+		if strings.Contains(aRec.Body.String(), "innerHTML") {
+			t.Fatalf("asset %s must not use innerHTML", name)
+		}
+	}
+
+	trav := httptest.NewRequest(http.MethodGet, "/monitor/assets/..%2Fmonitor.go", nil)
+	trav.Host = "127.0.0.1:8787"
+	travRec := httptest.NewRecorder()
+	handler.ServeHTTP(travRec, trav)
+	if travRec.Code != http.StatusNotFound {
+		t.Fatalf("traversal status = %d, want 404", travRec.Code)
 	}
 
 	evil := httptest.NewRequest(http.MethodGet, "/monitor", nil)
 	evil.Host = "evil.example:8787"
 	evilRec := httptest.NewRecorder()
-	hostapi.MonitorHandler().ServeHTTP(evilRec, evil)
+	handler.ServeHTTP(evilRec, evil)
 	if evilRec.Code != http.StatusForbidden {
 		t.Fatalf("non-loopback host status = %d, want 403", evilRec.Code)
+	}
+}
+
+func TestNewMonitorServerHandlerReadOnlyAndLANHost(t *testing.T) {
+	svc := &displayFrameTestService{
+		displayHostService: displayHostService{
+			settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{
+				{Name: "kit-a", TargetID: launcherID, Enabled: true},
+			}},
+		},
+		frame: protocol.CapturedFrame{
+			Meta: protocol.DisplayFrameMetadata{
+				Source:      protocol.DisplayFrameSourceRaw,
+				PixelFormat: protocol.DisplayFramePixelFormatRGB24,
+				Width:       2,
+				Height:      1,
+				Sequence:    7,
+			},
+			Data:        []byte{10, 20, 30, 40, 50, 60},
+			ContentType: "application/octet-stream",
+		},
+	}
+	handler := hostapi.NewMonitorServerHandler(svc, hostapi.NewStreamHub())
+
+	// Root redirects to /monitor on a LAN Host header.
+	rootReq := httptest.NewRequest(http.MethodGet, "/", nil)
+	rootReq.Host = "powerboat:8788"
+	rootRec := httptest.NewRecorder()
+	handler.ServeHTTP(rootRec, rootReq)
+	if rootRec.Code != http.StatusFound || rootRec.Header().Get("Location") != "/monitor" {
+		t.Fatalf("root redirect = %d loc=%q", rootRec.Code, rootRec.Header().Get("Location"))
+	}
+
+	// Read-only routes work with non-loopback Host headers.
+	for _, path := range []string{"/monitor", "/monitor/assets/monitor.js", "/api/v1/targets", "/api/v1/status?target=kit-a"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host = "192.168.10.5:8788"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Single frame and stream endpoints work.
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	frameResp, err := http.Get(srv.URL + "/api/v1/session/frame?target=kit-a&format=raw")
+	if err != nil {
+		t.Fatalf("frame GET: %v", err)
+	}
+	frameBody, _ := io.ReadAll(frameResp.Body)
+	frameResp.Body.Close()
+	if frameResp.StatusCode != http.StatusOK || !bytes.Equal(frameBody, svc.frame.Data) {
+		t.Fatalf("frame unexpected: status=%d body=%x", frameResp.StatusCode, frameBody)
+	}
+
+	streamResp, err := http.Get(srv.URL + "/api/v1/session/stream?target=kit-a&format=raw&fps=10")
+	if err != nil {
+		t.Fatalf("stream GET: %v", err)
+	}
+	streamBody, _ := io.ReadAll(streamResp.Body)
+	streamResp.Body.Close()
+	if streamResp.StatusCode != http.StatusOK || !bytes.Equal(streamBody, svc.frame.Data) {
+		t.Fatalf("stream unexpected: status=%d body=%x", streamResp.StatusCode, streamBody)
+	}
+
+	// Mutations and control routes are rejected.
+	for _, tc := range []struct {
+		method string
+		path   string
+		want   int
+	}{
+		{http.MethodPost, "/api/v1/session/launch", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/api/v1/session/stop", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/monitor", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/api/v1/games", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/health", http.StatusNotFound},
+		{http.MethodGet, "/api/v1/library/core-entries", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Host = "powerboat:8788"
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s %s status = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
 	}
 }
