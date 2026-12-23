@@ -283,9 +283,16 @@ class FrameStatusTests(unittest.TestCase):
     # fits and not others, 0..6 rows each.
     DDRAM = {'ddram-pointer-hold-multicycle': 'TMC-20019', 'ddram-pointer-max-delay-no-min': 'TMC-20021'}
 
+    # The LPDDR4 controller's own constraint is there only in a port whose
+    # DDRAM is the FPGA's memory (fes/ddram.toml), one row.
+    FPGA_DDR = {'fpga-ddr-controller-min-delay-no-max': 'TMC-20021'}
+
     def test_only_the_frame_status_crop_gp_request_and_ddram_pointer_crossings_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
-                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM))
+                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR))
+        for name, rule in self.FPGA_DDR.items():
+            basis = self.by_name[name]
+            self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))
         for name, rule in self.DDRAM.items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 6))

@@ -187,6 +187,7 @@ def load(path, name):
 
 board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
 port = load(HERE / "port.py", "de25_mister_shell_port")
+fpga_ddr = load(HERE / "fpga_ddr.py", "de25_mister_shell_fpga_ddr")
 pll_calc = load(HERE.parents[2] / "cores/fes-common/rtl/clock/pll_calc.py", "de25_mister_shell_pll_calc")
 sha = board.sha
 
@@ -1076,6 +1077,8 @@ def record_parameters(spec, provenance=None):
         parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
     if getattr(spec, "PORT_SDRAM", None) is not None:
         parameters["port_sdram_sha256"] = sha(spec.PORT_SDRAM[0])
+    if getattr(spec, "PORT_DDRAM", None) is not None:
+        parameters["port_ddram_sha256"] = sha(spec.PORT_DDRAM[0])
     return parameters
 
 
@@ -1131,6 +1134,22 @@ def port_sdram(tree):
         raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
     sdram_read_multicycle(table, where)
     return data, table
+
+
+def port_ddram(tree):
+    """(bytes, table) of a port's reviewed DDRAM table (its fork's fes/ddram.toml), or None."""
+    # KIT TEST ONLY: PSX as if its fork had this table (PLL output 1 is clk_2x, its DDRAM_CLK).
+    metadata = Path(tree) / "fes/port.toml"
+    if metadata.is_file() and tomllib.loads(metadata.read_text()).get("core_id") == "mister.psx":
+        return b"KIT TEST ONLY", {"version": 1, "memory": "fpga", "clock": 1}
+    try:
+        return fpga_ddr.table(tree)
+    except ValueError as error:
+        raise PortSpecError(str(error)) from error
+
+
+def drives_ddram(tree):
+    return "DDRAM_CLK" not in _emu_tie_offs(tree)[1]
 
 
 def sdram_forwarded_clock(table):
@@ -1217,7 +1236,7 @@ def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles):
 
 
 def check_reviewed(tree, core_id):
-    """Every reason the port's reviewed files (its fes/port.sdc and fes/sdram.toml) refuse it.
+    """Every reason the port's reviewed files (its fes/port.sdc, fes/sdram.toml and fes/ddram.toml) refuse it.
 
     The producer's --check-only calls this beside check_port, which reads the tree alone."""
     tree = Path(tree).resolve()
@@ -1232,6 +1251,12 @@ def check_reviewed(tree, core_id):
         pll = port.core_pll(tree) if sdram is not None and drives else None
         profiles = load_reconfig_profiles(tree) if pll is not None and pll.has_reconfig else ()
         problems += _sdram_problems(core_id, sdram, drives, pll, profiles)
+    except (PortSpecError, port.PortError) as error:
+        problems.append(str(error))
+    try:
+        ddram = port_ddram(tree)
+        if ddram is not None:
+            problems += fpga_ddr.problems(ddram, drives_ddram(tree), port.core_pll(tree))
     except (PortSpecError, port.PortError) as error:
         problems.append(str(error))
     return problems
@@ -1396,10 +1421,19 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     pll = plls["pll"]
     problems = _sdram_problems(core_id, spec.PORT_SDRAM, spec.GUEST_MEMORY == "board-sdram", pll,
                                profiles if pll.has_reconfig else None)
+    spec.PORT_DDRAM = port_ddram(tree)
+    if spec.PORT_DDRAM is not None:
+        problems += fpga_ddr.problems(spec.PORT_DDRAM, drives_ddram(tree), pll)
     if problems:
         raise PortSpecError("; ".join(problems))
-    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC, spec.PORT_SDRAM)
-    spec.generate_ip = lambda project, tool: generate_core_plls(spec, project, tool)
+    if spec.PORT_DDRAM is not None:
+        spec.FPGA_DDR_HZ = fpga_ddr.clock_hz(spec.PORT_DDRAM, pll)
+        spec.SOURCES = SOURCES | fpga_ddr.SOURCES
+        spec.board = fpga_ddr.Board(board, load(HERE.parent / "ramtest/build.py", "de25_mister_shell_ramtest"))
+    spec.sdc_bytes = lambda sources: shell_sdc(
+        sources[SDC] + (sources[fpga_ddr.SHELL + fpga_ddr.SDC] if spec.PORT_DDRAM is not None else b""),
+        core_id, spec.PORT_SDC, spec.PORT_SDRAM)
+    spec.generate_ip = lambda project, tool: generate_ip(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
     spec.HERE, spec.load = HERE, load
@@ -1460,6 +1494,12 @@ def component_files(spec, sources):
     template = template.replace(SDRAM_CHIPS_PARAMETER,
                                 f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
     files["fes_de25_mister_shell_hw.tcl"] = template.encode()
+    if spec.PORT_DDRAM is not None:
+        files = fpga_ddr.component_files(files, sources)
+        derived["fes_de25_mister_shell.v"] = {
+            "original": "fes_de25_mister_shell.v", "derived": "fes_de25_mister_shell.v",
+            "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell.v"]),
+            "derived_sha256": sha(files["fes_de25_mister_shell.v"])}
     derived["fes_de25_mister_shell_hw.tcl"] = {
         "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
         "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),
@@ -1495,6 +1535,13 @@ def ip_clock_rates(data):
             if parameter.get("parameterId") == "clockRate" and name.startswith("outclk"):
                 rates[int(name[6:])] = int(parameter.findtext("i:value", namespaces=IPXACT))
     return rates
+
+
+def generate_ip(spec, project, quartus):
+    """The IP a port's own project needs, written just before its Qsys systems are generated."""
+    if spec.PORT_DDRAM is not None:
+        spec.board.generate_system(project, quartus)
+    return generate_core_plls(spec, project, quartus)
 
 
 def same_ip_value(written, requested):
@@ -1565,7 +1612,7 @@ def _generate_core_pll(clock, project, quartus):
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
-    return board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
+    return spec.board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
 
 
 def build(spec, archive, output, revision, quartus_root, *, action="build", package_build_id=None, seed=1):
@@ -1575,10 +1622,10 @@ def build(spec, archive, output, revision, quartus_root, *, action="build", pack
     if action == "project":
         return output
     tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
-    board.generate(spec, output, scanout, combined, hps, display, tool, version)
+    spec.board.generate(spec, output, scanout, combined, hps, display, tool, version)
     if action == "generate":
         return output
-    return board.compile_board(spec, output, scanout, hps, display, tool)
+    return spec.board.compile_board(spec, output, scanout, hps, display, tool)
 
 
 # ------------------------------------------------------------ producer
