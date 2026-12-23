@@ -278,6 +278,16 @@ records why ports are forks behind one versioned shell. The contract is
   clock = 2      # the core PLL output that is DDRAM_CLK
   ```
 
+  Its optional `single_pll_ppm = N` builds the core's `pll` as one IOPLL, with
+  every output within N ppm of the core's setting. The two-stage plan the
+  shell picks for exact clocks (PSX) has twice the clock uncertainty, which can
+  fail the memory controller's own hold limit in the `DDRAM_CLK` domain. The
+  number is a reviewed statement that the core runs right that far off; a plan
+  further off is refused. `build.py plan` prints the result. Clock names change
+  with the plan (`pll|fes_mister_core_pll_outclkN` in place of
+  `pll|u_s2|fes_mister_core_pll_s2_outclkN`), so rows of the port's
+  `fes/signoff.toml` that name them change with it.
+
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
   It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
