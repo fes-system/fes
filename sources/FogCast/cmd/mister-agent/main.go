@@ -796,6 +796,9 @@ func main() {
 	}
 	kitmemory.SetLimit(kitmemory.Agent)
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := kitquiet.Announce(); err != nil {
+		logger.Warn("quiet mode is not announced", "error", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := runWithCoreLoadTimeout(ctx, *configPath, logger, *localControl, *coreLoadTimeout); err != nil {

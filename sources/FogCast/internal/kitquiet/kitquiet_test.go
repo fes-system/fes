@@ -3,8 +3,22 @@ package kitquiet
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
+
+func TestAnnounceNamesThisProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fogcast", "quiet-ready")
+	for range 2 {
+		if err := announce(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if want := strconv.Itoa(os.Getpid()) + "\n"; err != nil || string(got) != want {
+		t.Fatalf("got %q, %v; want %q", got, err, want)
+	}
+}
 
 func TestJob(t *testing.T) {
 	dir := t.TempDir()

@@ -270,7 +270,9 @@ While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
 holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
 the job's name. The test's side keeps moving that end, so quiet mode ends by
 itself when the job stops, crashes or loses the kit, and after a restart. While
-it lasts, the target agent refuses `/v1/display/stream` and `/v1/audio/stream`
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
 with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
 job in `/v1/status` as `quiet_job`. The host passes both on, and the live
 monitor page shows "Paused for a performance test" and resumes by itself.
