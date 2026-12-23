@@ -41,6 +41,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 Error ParseInitializedCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);
 Error ParseInspectOrLoadCoreRequest(const json::Value& root, const std::string& operation, Request* parsed);
 Error ParseLibraryCoreOrDataRequest(const json::Value& root, const std::string& operation, Request* parsed);
+Error ParseAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed);
 Error ParseDevelopmentRbfRequest(const json::Value& root, const std::string& operation, Request* parsed);
 
 } // namespace detail

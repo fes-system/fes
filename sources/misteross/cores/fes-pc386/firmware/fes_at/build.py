@@ -47,15 +47,15 @@ def build(output=BUILD, download=False, jobs=4, *, pinned=False):
     return target
 
 
-def vga_image(output=BUILD, download=False, jobs=4, *, pinned=False):
+def vga_image(output=BUILD, download=False, jobs=4, *, pinned=False, cpu286=False):
     output.mkdir(parents=True, exist_ok=True)
-    target = output / 'fes-vga.bin'
+    target = output / ('fes-vga286.bin' if cpu286 else 'fes-vga.bin')
     with tempfile.TemporaryDirectory(dir=output) as temp:
         raw = Path(temp) / target.name
         for height in (8, 14, 16):
             (raw.parent / f'font{height}.bin').write_bytes(font(height))
         subprocess.run([assembler(download, jobs, pinned=pinned), '-f', 'bin', '-Werror', '-I', str(raw.parent.resolve()) + '/',
-                        '-l', output / 'fes-vga.lst', '-o', raw, 'vga.asm'], cwd=SOURCE, check=True)
+                        *(['-DFES_VGA_286'] if cpu286 else []), '-l', output / (target.stem + '.lst'), '-o', raw, 'vga.asm'], cwd=SOURCE, check=True)
         data = bytearray(raw.read_bytes())
         if len(data) != 32768 or data[:3] != bytes.fromhex('55 aa 40') or data[-1]:
             raise ValueError('invalid VGA option ROM layout')
@@ -105,11 +105,16 @@ def run_probe(binary, output, cpu, clock_hz, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--vga286', type=Path, help='assemble the 286 VGA option ROM into this directory')
     parser.add_argument('--rom', action='store_true', help='also generate a pc386_rom.sv memory file')
     parser.add_argument('--preview', choices=('gtk', 'sdl', 'curses'), help='boot a temporary disk snapshot in QEMU')
     parser.add_argument('--wfw', action='store_true', help='preview the local wfw-msdos drive instead of FreeDOS')
     parser.add_argument('--download', action='store_true', help='allow pinned tool downloads')
     args = parser.parse_args()
+    if args.vga286:
+        path = vga_image(args.vga286.resolve(), download=args.download, pinned=True, cpu286=True)
+        print(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}', flush=True)
+        return
     if args.wfw and not args.preview:
         parser.error('--wfw requires --preview')
     if args.wfw and args.preview == 'curses':

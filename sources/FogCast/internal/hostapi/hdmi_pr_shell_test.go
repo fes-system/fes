@@ -133,6 +133,11 @@ func TestHostAPIHdmiPrShellRoutesAndValidation(t *testing.T) {
 	if w := post(`{"target":"kit-a","action":"switch","persona":"486sx","requires_hps_window":true}`); w.Code != http.StatusOK || s.calls != 2 || s.lastReq.Persona != "486sx" || !s.lastReq.RequiresHpsWindow {
 		t.Fatalf("valid switch code=%d body=%s", w.Code, w.Body.String())
 	}
+	sha := strings.Repeat("a", 64)
+	diskReq := `{"target":"kit-a","action":"switch","persona":"pc286","game_id":"dos","ata_disk":{"sha256":"` + sha + `","size":1048576,"geometry":{"cylinders":2,"heads":16,"sectors_per_track":63}}}`
+	if w := post(diskReq); w.Code != http.StatusOK || s.lastReq.GameID != "dos" || s.lastReq.ATADisk == nil || s.lastReq.ATADisk.SHA256 != sha {
+		t.Fatalf("pc286 disk switch code=%d req=%+v body=%s", w.Code, s.lastReq, w.Body.String())
+	}
 
 	pkgID := strings.Repeat("b", 64)
 	if w := post(`{"target":"kit-a","action":"start","package_id":"` + pkgID + `"}`); w.Code != http.StatusOK || s.lastReq.PackageID != pkgID {

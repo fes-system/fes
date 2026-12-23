@@ -918,6 +918,32 @@ class PortInterfacesTest(unittest.TestCase):
         self.assertEqual(files[:-2], build.port_interfaces())
         self.assertEqual(files[-2:], (("fes.media.blob", 1, 0), ("fes.media.blob-stream", 1, 0)))
 
+    def test_a_port_takes_a_keyboard_only_when_its_metadata_lists_it(self):
+        shell = {"id": "fes.mister-shell", "major": 1, "minor": 2}
+        keyboard = {"id": "fes.keyboard.hid", "major": 1, "minor": 0}
+        self.assertEqual(build.port_interfaces({"interfaces": [shell]}), build.port_interfaces())
+        self.assertEqual(build.port_interfaces({"interfaces": [shell, keyboard]}),
+                         (*build.port_interfaces(), ("fes.keyboard.hid", 1, 0)))
+        with self.assertRaisesRegex(build.PortSpecError, "fes.keyboard.hid 1.0 only"):
+            build.port_interfaces({"interfaces": [shell, {**keyboard, "minor": 1}]})
+
+    def test_a_declared_keyboard_must_be_connected(self):
+        def problems(connection, interfaces='{ id = "fes.keyboard.hid", major = 1, minor = 0 }'):
+            with tempfile.TemporaryDirectory() as directory:
+                root = tree(directory)
+                (root / "fes").mkdir()
+                (root / "fes/port.toml").write_text(f"interfaces = [{interfaces}]\n")
+                top = root / "Core.sv"
+                top.write_text(top.read_text().replace("endmodule\n", f"hps_io hps_io ({connection});\nendmodule\n"))
+                return [p for p in build.check_port(root) if "keyboard" in p]
+
+        self.assertEqual(problems(".ps2_key(ps2_key)"), [])
+        self.assertEqual(problems(".ps2_kbd_clk_out ( kbd_clk )"), [])
+        self.assertEqual(problems(".joystick_0(joy)", ""), [])
+        for connection in (".joystick_0(joy)", ".ps2_key()", "/* .ps2_key(ps2_key) */"):
+            self.assertEqual(len(problems(connection)), 1, connection)
+        self.assertIn("1.0 only", problems(".ps2_key(k)", '{ id = "fes.keyboard.hid", major = 2, minor = 0 }')[0])
+
 
 class PortMachineTest(unittest.TestCase):
     def test_a_port_machine_programs_with_the_shell_profile(self):
@@ -966,6 +992,9 @@ class SdramReadTest(unittest.TestCase):
                 (SDRAM_TABLE.replace("read_clock = 3", "read_clock = \"3\""), "whole or half"),
                 (SDRAM_TABLE.replace("read_clock = 3", "read_clock = 1"), "before CAS latency"),
                 (SDRAM_TABLE.replace("controller_clock = 0", "controller_clock = -1"), "PLL output index"),
+                (SDRAM_TABLE + "forwarded_clock = -1\n", "other than controller_clock's"),
+                (SDRAM_TABLE + "forwarded_clock = 0\n", "other than controller_clock's"),
+                (SDRAM_TABLE + "forwarded_clock = true\n", "forwarded_clock is a whole"),
                 ("version = ", "fes/sdram.toml: ")):
             with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
                 with self.assertRaisesRegex(build.PortSpecError, message):
@@ -996,6 +1025,27 @@ class SdramReadTest(unittest.TestCase):
         retuned = [{"k": 1, "targets_hz": [50e6, 101e6]}]
         self.assertIn("K=1", build.sdram_controller_problems(pll, dict(table, controller_clock=1), retuned, "t")[0])
         self.assertIn("no output 2", build.sdram_controller_problems(pll, dict(table, controller_clock=2), (), "t")[0])
+
+    def test_a_forwarded_clock_is_a_phase_of_the_controller_clock(self):
+        def pll(rate=62.5, phase=3556, duty=50):
+            return build.port.CorePll(50.0, (build.port.PllOutput(0, 62.5, 0, 50),
+                                             build.port.PllOutput(1, rate, phase, duty)), (), False, None, False)
+        table = {"version": 1, "cas_latency": 2, "read_clock": 3, "controller_clock": 0, "forwarded_clock": 1}
+        self.assertEqual(build.sdram_controller_problems(pll(), table, (), "t"), [])
+        # The pin's clock is the output inverted: half of 16 ns after its phase.
+        self.assertEqual(build.sdram_pin_phase_ps(pll(), table), 11556)
+        self.assertEqual(build.sdram_pin_phase_ps(pll(), dict(table, forwarded_clock=0)), 8000)
+        for clocks, changed, profiles, message in (
+                (pll(), {"forwarded_clock": 2}, (), "no output 2"),
+                (pll(rate=93.75), {}, (), "not outclk_0's rate"),
+                (pll(duty=25), {}, (), "at half duty"),
+                (pll(phase=8000), {}, (), "rises with outclk_0"),
+                (pll(), {"read_clock": 2.5}, (), "on a rising edge"),
+                (pll(), {}, [{"k": 1, "targets_hz": [62.5e6, 62.5e6]}], "not retuned")):
+            with self.subTest(message=message):
+                problems = build.sdram_controller_problems(clocks, dict(table, **changed), profiles, "t")
+                self.assertEqual(len(problems), 1)
+                self.assertIn(message, problems[0])
 
     def test_a_reviewed_port_sdc_may_not_time_the_sdram_pins(self):
         for line in ("set_multicycle_path -from [get_clocks DRAM_CLK] -to $c -setup -end 2\n",
@@ -1066,6 +1116,49 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         refused = run("set ::master 0\n")
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("SDRAM controller clock not found", refused.stderr)
+
+    def test_a_forwarded_clocks_read_names_the_controllers_own_clock(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        table = {"version": 1, "cas_latency": 2, "read_clock": 3, "controller_clock": 1, "forwarded_clock": 3}
+        harness = r"""
+set base top
+set sdram_reference ref
+set sdram_data dq
+set ::master top|emu|pll|u_iopll_outclk3
+set ::clocks {top|emu|pll|u_iopll_outclk1 top|emu|pll|u_iopll_outclk3 top|emu|pll2|u_iopll_outclk1 other_outclk1}
+proc foreach_in_collection {name list body} {uplevel 1 [list foreach $name $list $body]}
+proc get_collection_size {c} {return [llength $c]}
+proc get_clocks {args} {
+    set pattern [lindex $args end]
+    if {$pattern eq "DRAM_CLK"} {return DRAM_CLK}
+    return [lsearch -all -inline $::clocks $pattern]
+}
+proc get_clock_info {what clock} {if {$what eq "-master_clock"} {return $::master} {return $clock}}
+proc set_input_delay {args} {}
+proc set_multicycle_path {args} {puts $args}
+"""
+        def run(prefix):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "read.tcl"
+                path.write_text(harness + prefix + build.sdram_read_sdc("mister.n64", table).decode())
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        ran = run("")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.splitlines(), [
+            f"-{check} -end {clocks} -from dq -rise_to top|emu|pll|u_iopll_outclk1"
+            for check, clocks in (("setup", 2), ("hold", 0))])
+        # A cascade's first stage has an output of the same name.
+        cascade = "set ::clocks {top|emu|pll|u_s1|u_iopll_outclk1 top|emu|pll|u_s2|u_iopll_outclk1}\n"
+        self.assertIn("-rise_to top|emu|pll|u_s2|u_iopll_outclk1", run(cascade).stdout)
+        for prefix, message in (("set ::clocks {}\n", "SDRAM controller clock changed"),
+                                ("set ::master top|emu|pll|u_iopll_outclk1\n", "forwards its controller clock")):
+            with self.subTest(message=message):
+                refused = run(prefix)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn(message, refused.stderr)
 
     def test_check_reviewed_reports_what_port_spec_would_refuse(self):
         with tempfile.TemporaryDirectory() as directory:

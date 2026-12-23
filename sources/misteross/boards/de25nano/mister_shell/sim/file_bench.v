@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bench top for the shell's file path (sim.py --file, sim/file_tb.cpp): the
+// Bench top for the shell's file and key paths (sim.py --file, sim/file_tb.cpp): the
 // MMIO transport, the GP crossing, the file burst and the HPS link as
 // fes_de25_mister_shell connects them, in front of the shell's own hps_io
-// with the core's ioctl_* brought out to the bench.
+// with the core's ioctl_* and PS/2 keyboard brought out to the bench.
 module file_bench #(
     parameter WIDE = 1
 ) (
@@ -21,7 +21,10 @@ module file_bench #(
     output wire [15:0] ioctl_index,
     output wire        ioctl_wr,
     output wire [26:0] ioctl_addr,
-    output wire [15:0] ioctl_dout
+    output wire [15:0] ioctl_dout,
+    output wire [10:0] ps2_key,
+    output wire        ps2_kbd_clk,
+    output wire        ps2_kbd_data
 );
     wire run, gpo_write, gpo_busy, file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     wire [31:0] gpo_data, gpi;
@@ -80,10 +83,12 @@ module file_bench #(
 
     wire [15:0] dout;
     localparam CONF_STR = {"FILE;;", "F0,BIN,Load;"};
-    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE)) hps_io (
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE), .PS2DIV(20)) hps_io (
         .clk_sys(core_clk), .HPS_BUS(hps_bus), .EXT_BUS(),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
         .ioctl_addr(ioctl_addr), .ioctl_dout(dout[WIDE ? 15 : 7:0]), .ioctl_wait(ioctl_wait),
+        .ps2_key(ps2_key), .ps2_kbd_clk_out(ps2_kbd_clk), .ps2_kbd_data_out(ps2_kbd_data),
+        .ps2_kbd_clk_in(1'b1), .ps2_kbd_data_in(1'b1), .ps2_mouse_clk_in(1'b1), .ps2_mouse_data_in(1'b1),
         .ioctl_upload_req(1'b0), .ioctl_upload_index(8'd0), .ioctl_din({(WIDE ? 16 : 8){1'b0}})
     );
     generate if (!WIDE) begin : narrow
