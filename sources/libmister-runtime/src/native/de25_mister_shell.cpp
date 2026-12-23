@@ -314,7 +314,7 @@ Error De25MisterShellSpi::SdramChips(unsigned* chips)
 	return error;
 }
 
-Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary)
+Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
 {
 	if (!HasPictureShape())
 		return {ErrorCode::unsupported_interface, "MiSTer shell image reports no picture shape", "menu"};
@@ -323,6 +323,7 @@ Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary)
 	if (!error.ok()) return error;
 	*arx = static_cast<std::uint16_t>((shape >> 16) & 0x1fffu);
 	*ary = static_cast<std::uint16_t>(shape & 0x1fffu);
+	*rotation = static_cast<std::uint8_t>((shape >> 29) & 3u);
 	return {};
 }
 
