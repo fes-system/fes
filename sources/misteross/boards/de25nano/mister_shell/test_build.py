@@ -405,6 +405,22 @@ proc set_false_path {args} {lappend ::cuts $args}
                                            "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008\n")
             self.assertIn("more than one", build.check_port(root)[0])
 
+    def test_gives_framebuffer_ports_to_a_core_with_screen_rotate(self):
+        macro = 'set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            core = root / "Core.sv"
+            plain, rotating = core.read_text(), core.read_text().replace("endmodule", "screen_rotate screen_rotate (.*);\nendmodule")
+            for text, project, macros in ((plain, macro, {"port": None}), (rotating, "#" + macro, {"port": None}),
+                                          (rotating, macro, {"port": "MISTER_FB"})):
+                core.write_text(text)
+                (root / "Core.qsf").write_text(project)
+                spec = build.port_spec(root, "mister.core")
+                self.assertEqual(spec.MODELS, macros)
+                self.assertEqual("port-project/VERILOG_MACRO" in spec.EXTERNAL_SHA256, macros["port"] is not None)
+            files, _ = build.component_files(spec, shell_sources())
+        self.assertIn(b"module screen_rotate", files["port/sys/arcade_video.v"])
+
     def test_refuses_a_core_that_lists_emus_ports_itself(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
@@ -503,7 +519,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.8 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.9 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -1462,8 +1478,8 @@ proc set_multicycle_path {args} {puts $args}
                 f"{base}|audio_seen": ["audio_seen"],
                 f"{base}|aspect|core_toggle": ["ast"],
                 f"{base}|aspect|seen": ["ass"],
-                f"{base}|aspect|core_shape[*]": ["asc" + str(i) for i in range(26)],
-                f"{base}|aspect|shape_q[*]": ["asq" + str(i) for i in range(26)],
+                f"{base}|aspect|core_shape[*]": ["asc" + str(i) for i in range(28)],
+                f"{base}|aspect|shape_q[*]": ["asq" + str(i) for i in range(28)],
                 f"{base}|file_burst|commit_a": ["fca"],
                 f"{base}|file_burst|commit_b": ["fcb"],
                 f"{base}|file_burst|done_a": ["fda"],

@@ -42,7 +42,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 8)
+INTERFACE = ("fes.mister-shell", 1, 9)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -75,10 +75,12 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
 # Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
 # compiled as SystemVerilog as upstream's .v ones are, and changed only where
-# Quartus Pro needs it (each change marked FES:). Only
-# non-video ones: FES scales and places the picture itself, so video_mixer,
-# video_freak and the effects under them are not offered.
-SYS_HELPERS = ("iir_filter.v",)
+# Quartus Pro needs it (each change marked FES:). FES
+# scales, places and turns the picture itself, so video_mixer, video_freak and
+# the effects under them are not offered, and arcade_video.v only stands in for
+# upstream's: arcade_video passes the native picture on, and screen_rotate says
+# which way to turn it.
+SYS_HELPERS = ("iir_filter.v", "arcade_video.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v",
@@ -1606,6 +1608,10 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     # The VHDL standard the core's own project names, for the project's VHDL.
     vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
+    if port.screen_rotate(_emu_tie_offs(tree)[0]):
+        spec.MODELS = {"port": "MISTER_FB"}
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha(b"MISTER_FB=1")
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})

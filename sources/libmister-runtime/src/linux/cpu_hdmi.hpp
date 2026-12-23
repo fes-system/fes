@@ -21,6 +21,22 @@ struct CpuHdmiMapping {
 	std::uint32_t* scanout_slots[2] = {nullptr, nullptr};
 };
 
+// How the CPU turns the captured picture, as a MiSTer core's screen_rotate
+// asks (the shell's ASPECT register).
+enum class CpuHdmiRotation : std::uint8_t {
+	none = 0,
+	clockwise = 1,
+	anticlockwise = 2,
+	upside_down = 3,
+};
+
+// The width of the shown picture on 720 lines, and its rotation. A core that
+// does not say keeps 4:3 as it is.
+struct CpuHdmiPicture {
+	unsigned width = 960u;
+	CpuHdmiRotation rotation = CpuHdmiRotation::none;
+};
+
 class CpuHdmiBackend {
 public:
 	virtual ~CpuHdmiBackend() {}
@@ -38,9 +54,7 @@ public:
 		(void)crop_960;
 		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
 	}
-	// The width the core wants its picture shown at, on 720 lines. A core that
-	// does not say keeps 4:3.
-	virtual unsigned PictureWidth() { return 960u; }
+	virtual CpuHdmiPicture Picture() { return {}; }
 	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
@@ -77,6 +91,8 @@ class CpuHdmiScaler {
 public:
 	static constexpr unsigned kMaxSourceWidth = 800;
 	static constexpr unsigned kMaxSourceHeight = 600;
+	// A turned picture is as high as the capture is wide.
+	static constexpr unsigned kMaxScaledHeight = kMaxSourceWidth;
 	static constexpr unsigned kCaptureStrideWords = 800;
 	static constexpr unsigned kCaptureRgb565StrideWords = 400;
 	static constexpr unsigned kCaptureBgr888StrideWords = 600;
@@ -122,6 +138,12 @@ public:
 		unsigned oy_begin, unsigned oy_end);
 	static void FillCroppedBlack(std::uint32_t* dst);
 
+	// Turns a whole captured frame into `out`, bgrx8888 with no gap between its
+	// rows. A quarter turn swaps the width and the height. Not for none.
+	void RotateFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette, CpuHdmiRotation rotation, std::vector<std::uint32_t>* out);
+
 	void ClearPillarboxes(std::uint32_t* dst, unsigned dst_stride_words) const;
 	void InvalidateFrameCache();
 	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
@@ -164,6 +186,9 @@ private:
 	unsigned CanvasWidth() const { return FitsCrop() ? kPictureWidth : kOutWidth; }
 	unsigned PictureMargin() const { return (CanvasWidth() - picture_width_) / 2u; }
 	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt);
+	// The row as bgrx8888: src_row_, or the capture itself when it is that.
+	const volatile std::uint32_t* DecodeRow(const volatile std::uint32_t* row, unsigned src_w,
+		CpuHdmiCaptureFormat format, const std::uint32_t* palette);
 	void ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned sy, unsigned src_w, std::uint32_t* dst_h_row,
 		CpuHdmiScaleMode mode, CpuHdmiCaptureFormat format,

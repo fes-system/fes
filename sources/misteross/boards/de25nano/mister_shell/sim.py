@@ -81,7 +81,7 @@ def shell_sources(core, output):
     """The shell's sources and includes with `core`'s, writing its build_id.v into `output`."""
     (output / "build_id.v").write_text('`define BUILD_DATE "000000"\n')
     sources = [*(HERE / name for name in SHELL_RTL), HERE / "sim/models.v", HERE / "sys/hps_io.sv",
-               HERE / "sys/altddio_out.v",
+               HERE / "sys/altddio_out.v", HERE / "sys/arcade_video.v",
                SHARED / "fes_menu_control.v", SHARED / "fes_de25_hps_window_capture.v",
                SHARED / "fes_de25_raw_capture_dyn.v",
                BOARD / "shared-rtl/fes_de25_hps_window_control.v",
@@ -102,8 +102,10 @@ def run(core, bench="shell_tb.cpp", sdram_chips=1):
     print(f"DE25 MiSTer shell simulation directory: {output}", flush=True)
     sources, includes = shell_sources(core, output)
     extra = optional_waivers()
+    shell = load(HERE / "port.py", "mister_shell_port")
+    rotates = any(shell.screen_rotate(path) for path in core_sources(core))
     subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
-                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)], *(["+define+MISTER_FB=1"] if rotates else []),
                     "--top-module", "fes_de25_mister_shell", f"-GSDRAM_CHIPS={sdram_chips}", "--Mdir", str(output),
                     *["-I" + str(path) for path in includes], "-CFLAGS", "-O2",
                     "-CFLAGS", f"-DFES_SDRAM_CHIPS={sdram_chips}",
@@ -189,6 +191,22 @@ def run_file():
         subprocess.run([str(output / "Vfile_bench"), *([] if wide else ["--narrow"])], cwd=output, check=True)
 
 
+def run_arcade():
+    parent = ROOT / "build/sim/de25-mister-shell"
+    parent.mkdir(parents=True, exist_ok=True)
+    output = Path(tempfile.mkdtemp(prefix="arcade-", dir=parent))
+    print(f"DE25 MiSTer shell arcade video simulation directory: {output}", flush=True)
+    extra = [w for w in OPTIONAL_WAIVERS
+             if subprocess.run(["verilator", f"-Wno-{w}", "--version"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
+    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-O3", "-Wall", "--pins-inout-enables",
+                    *["-Wno-" + name for name in (*WAIVERS, *extra)],
+                    "--top-module", "arcade_bench", "--Mdir", str(output), "-CFLAGS", "-O2",
+                    str(HERE / "sim/arcade_bench.v"), str(HERE / "sys/arcade_video.v"),
+                    str(HERE / "fes_mister_aspect.v"), str(HERE / "sim/arcade_tb.cpp")], cwd=ROOT, check=True)
+    subprocess.run([str(output / "Varcade_bench")], cwd=output, check=True)
+
+
 def run_capture():
     """The read capture bench, then the capture fixture's emu elaborated behind the shell."""
     parent = ROOT / "build/sim/de25-mister-shell"
@@ -256,6 +274,8 @@ def main():
     choice.add_argument("--ddram", action="store_true", help="the DDRAM path bench")
     choice.add_argument("--fpga-ddr", action="store_true", help="the DDRAM path bench on the FPGA-only LPDDR4")
     choice.add_argument("--file", action="store_true", help="the file transfer bench (GP and 1.6 burst)")
+    choice.add_argument("--arcade", action="store_true",
+                        help="the stand-ins for upstream's arcade_video and screen_rotate")
     choice.add_argument("--audio", action="store_true", help="the sound path benches")
     args = parser.parse_args()
     if args.fpga_ddr:
@@ -264,6 +284,8 @@ def main():
         run_capture()
     elif args.ddram:
         run_ddram()
+    elif args.arcade:
+        run_arcade()
     elif args.file:
         run_file()
     elif args.audio:

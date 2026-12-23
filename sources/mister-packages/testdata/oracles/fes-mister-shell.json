@@ -2,15 +2,15 @@
   "source": {
     "repository": "fes-system/fes",
     "runtime_base_commit": "f3fe966e55f7f16d7c61b34a6fd9e18d67c3157c",
-    "note": "Reviewed fes.mister-shell 1.8 ABI contract (the ASPECT register: the core's VIDEO_ARX and VIDEO_ARY) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "9bb0b7411d5160cd23c26d25457f1e3a9a5f25a8f61ead5a30543889149a0aeb"
+    "note": "Reviewed fes.mister-shell 1.9 ABI contract (the rotation in the ASPECT register) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "a8fdacff3b02b9a937d2104be991fa90a70c38a9e20e98160a3cceeb3ac6860c"
   },
   "abi_major": 1,
-  "abi_minor": 8,
+  "abi_minor": 9,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65544,
+    "FesMisterShellVersion": 65545,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -31,5 +31,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.8 picture shape on mister.gba, mister.nes and mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.9 rotation on mister.pacman; 1.8 picture shape on mister.gba, mister.nes and mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

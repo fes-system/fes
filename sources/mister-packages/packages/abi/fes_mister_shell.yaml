@@ -36,22 +36,25 @@ description: >-
   SDRAM_TWO_CHIPS says the image was built so. 1.8 adds the ASPECT register:
   the core's VIDEO_ARX and VIDEO_ARY as it drives them, with upstream's
   meaning (both 0 asks for the full screen, bit 12 of either marks a size in
-  pixels), for the CPU HDMI presenter to shape the picture by. CLK_AUDIO, SD-SPI, UART's other pins,
-  the user port, the ADC and the framebuffer are not offered yet; a minor adds
-  each. The
+  pixels), for the CPU HDMI presenter to shape the picture by. 1.9 adds the
+  rotation a core asks for with upstream's screen_rotate to that register (0
+  none, 1 a quarter turn clockwise, 2 anticlockwise, 3 upside down), and the
+  presenter turns the picture; earlier images read 0 there. CLK_AUDIO, SD-SPI,
+  UART's other pins, the user port, the ADC and the framebuffer are not
+  offered yet; a minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
   minor its package declares. Every port declares the major it was
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 8
+minor: 9
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010008
+    value: 0x00010009
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -84,7 +87,7 @@ constants:
     value: 0x2c
   - name: FesMisterShellFileCommitOffset
     value: 0x30
-  # ASPECT (1.8): [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
+  # ASPECT (1.8): [30:29] the rotation (1.9), [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
   - name: FesMisterShellAspectOffset
     value: 0x34
   # 0x38 and 0x3c are taken by the audio capture FIFO (PR 891, minor 1.10);

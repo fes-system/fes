@@ -98,10 +98,10 @@ AUDIO_SAMPLE = ('Core to machine: held audio sample bundle (core_signed, core_le
                 'two-stage audio_toggle_sync and flips audio_seen back. Bounded to 10 ns '
                 'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree '
                 'arrives 3-5 ns after CLOCK1_50.')
-ASPECT = ('Core to transport: the picture shape (VIDEO_ARX and VIDEO_ARY, fes.mister-shell 1.8). '
+ASPECT = ('Core to transport: the picture shape and rotation (fes.mister-shell 1.8 and 1.9). '
           'fes_mister_aspect.v loads core_shape in CLK_VIDEO, from two equal samples in a row, only while '
           'core_toggle equals its synchronised echo ack_sync[1] and flips core_toggle in the same edge, holding '
-          'all 26 bits until clk_sys has copied them into shape_q after the two-stage toggle_sync and echoed the '
+          'all 28 bits until clk_sys has copied them into shape_q after the two-stage toggle_sync and echoed the '
           'toggle in seen. Bounded to 10 ns '
           'net/data/skew/max delay, with -hold 1 because the core IOPLL clock tree arrives 3-5 ns after '
           'CLOCK1_50; setup is bounded by set_max_delay.')
