@@ -28,6 +28,11 @@ assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = '0;
 assign {SD_SCK, SD_MOSI, SD_CS, UART_RTS, UART_DTR, USER_OUT} = '0;
 assign ADC_BUS = 'Z;
 
+// outclk_0 is the SDRAM controller's 126 MHz, outclk_1 the capture's clock
+// (the same rate, 6349 ps later: fes/sdram.toml's capture_clock), and
+// outclk_2 42 MHz for hps_io and the picture.
+wire clk, clk_capture, clk_sys, locked;
+
 `include "build_id.v"
 localparam CONF_STR = {"SdramCapture;;", "V,v", `BUILD_DATE};
 hps_io #(.CONF_STR(CONF_STR)) hps_io
@@ -38,10 +43,6 @@ hps_io #(.CONF_STR(CONF_STR)) hps_io
 	.gamma_bus()
 );
 
-// outclk_0 is the SDRAM controller's 126 MHz, outclk_1 the capture's clock
-// (the same rate, 6349 ps later: fes/sdram.toml's capture_clock), and
-// outclk_2 42 MHz for hps_io and the picture.
-wire clk, clk_capture, clk_sys, locked;
 pll pll
 (
 	.refclk(CLK_50M),
