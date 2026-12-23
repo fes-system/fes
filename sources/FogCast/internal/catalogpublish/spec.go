@@ -83,9 +83,10 @@ type CoreSpec struct {
 	Source        *corecatalog.SourceV2       `toml:"source" json:"source,omitempty"`
 	Credits       []string                    `toml:"credits" json:"credits,omitempty"`
 
-	Kind       string          `toml:"kind" json:"kind,omitempty"`
-	Archive    string          `toml:"archive" json:"archive,omitempty"`
-	VideoParts []VideoPartSpec `toml:"video_parts" json:"video_parts,omitempty"`
+	Kind        string          `toml:"kind" json:"kind,omitempty"`
+	Archive     string          `toml:"archive" json:"archive,omitempty"`
+	OptionsFile string          `toml:"options_file" json:"options_file,omitempty"`
+	VideoParts  []VideoPartSpec `toml:"video_parts" json:"video_parts,omitempty"`
 
 	UpstreamURL     string   `toml:"upstream_url" json:"upstream_url,omitempty"`
 	MirrorURLs      []string `toml:"mirror_urls" json:"mirror_urls,omitempty"`

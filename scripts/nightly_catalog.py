@@ -237,7 +237,23 @@ def port_rows(cells, registry=cores.REGISTRY, cache_root=None):
     return rows
 
 
-def nightly_spec(spec_path, cells, extra_rows=()):
+def native_options(root):
+    """Discover declarations owned by in-tree families, even with an external distribution spec."""
+    owners = tomllib.loads((root / "config/core-ownership.toml").read_text())["cores"]
+    paths = {}
+    for core_id, directories in owners.items():
+        for directory in directories:
+            if Path(directory).parent != Path("cores"):
+                continue
+            path = root / "sources/misteross" / directory / "fes/options.json"
+            if path.is_file():
+                if core_id in paths:
+                    raise ValueError(f"multiple core option declarations for {core_id}")
+                paths[core_id] = path
+    return paths
+
+
+def nightly_spec(spec_path, cells, extra_rows=(), *, core_options=False):
     """The official spec's rows, and port rows, that have a qualified cell, pointed at its archive."""
     spec = tomllib.loads(Path(spec_path).read_text())
     if spec.get("publisher_id") != SOURCE_ID:
@@ -245,8 +261,14 @@ def nightly_spec(spec_path, cells, extra_rows=()):
     # The publisher reads the spec from a temporary directory, so a file the
     # official spec names relative to its own directory is made absolute here.
     spec_dir = Path(spec_path).resolve().parent
-    official = [dict(row, icon=str(spec_dir / row["icon"])) if row.get("icon") else row
-                for row in spec.get("cores", [])]
+    options = native_options(ROOT) if core_options else {}
+    official = spec.get("cores", [])
+    for row in official:
+        for field in ("icon", "options_file"):
+            if row.get(field):
+                row[field] = str(spec_dir / row[field])
+        if "options_file" not in row and row["core_id"] in options:
+            row["options_file"] = str(options[row["core_id"]])
     rows, used = [], set()
     listed = {row["core_id"] for row in official}
     clash = sorted(listed & {row["core_id"] for row in extra_rows})
@@ -258,7 +280,12 @@ def nightly_spec(spec_path, cells, extra_rows=()):
         if cell is None:
             continue
         used.add((platform, row["core_id"]))
-        rows.append(dict(row, archive=cell["archive"]))
+        published = dict(row, archive=cell["archive"])
+        # Older kits reject the whole signed index on unknown fields. Gate
+        # explicit files and auto-discovery alike until readers roll out.
+        if not core_options:
+            published.pop("options_file", None)
+        rows.append(published)
     if not rows:
         raise ValueError("no qualified cell has an official catalog row")
     unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
@@ -272,7 +299,7 @@ def publisher(args, publisher_bin):
 
 
 def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, kit_software=None,
-          os_images=None):
+          os_images=None, *, core_options=False):
     output = Path(output).absolute().parent.resolve() / Path(output).name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -280,7 +307,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         if not (Path(channel_key_dir) / name).is_file():
             raise FileNotFoundError(Path(channel_key_dir) / name)
     cells = qualified_cells(store)
-    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells))
+    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), core_options=core_options)
     if kit_software:
         spec["kit_software"] = kit_software_rows(kit_software)
     if os_images:
@@ -377,6 +404,8 @@ def main():
     s.add_argument("--root-pubkey", required=True, help="pinned official public key (hex or file)")
     s.add_argument("--output", type=Path, required=True)
     s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
+    s.add_argument("--core-options", action="store_true",
+                   help="publish core options after kits have catalog readers that understand them")
     s.add_argument("--kit-software", type=Path, metavar="HISTORY",
                    help="also publish the newest kit software bundles kept by `kit-software`")
     s.add_argument("--os-images", type=Path, metavar="HISTORY",
@@ -409,7 +438,7 @@ def main():
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
                        root_pubkey, args.output, publisher_bin,
                        args.kit_software.resolve() if args.kit_software else None,
-                       args.os_images.resolve() if args.os_images else None)
+                       args.os_images.resolve() if args.os_images else None, core_options=args.core_options)
     else:
         result = upload(args.feed, args.host, args.origin_root)
     json.dump(result, sys.stdout, indent=2)

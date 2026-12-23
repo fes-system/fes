@@ -95,6 +95,13 @@ func statusBit(name byte) int {
 // FirstFileEntry resolves the slot and primary extension of the core's first
 // visible F... menu entry under hideMask (from UIO 0x2E).
 func FirstFileEntry(config string, hideMask uint32) (FileEntry, bool) {
+	return firstFileEntry(config, hideMask, "")
+}
+
+// The low six FileIO index bits name a slot. The next two select one of
+// the core's three-byte file types (e.g. NES, FDS, NSF). As in Main_MiSTer,
+// an absent or unknown extension selects the primary type.
+func firstFileEntry(config string, hideMask uint32, extension string) (FileEntry, bool) {
 	fields := strings.Split(config, ";")
 	var positions [10]uint
 	for i := 2; i < len(fields); i++ {
@@ -105,7 +112,7 @@ func FirstFileEntry(config string, hideMask uint32) (FileEntry, bool) {
 		hidden := false
 		for len(entry) > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd') {
 			bit := statusBit(entry[1])
-			set := bit >= 0 && ((hideMask >> uint(bit)) & 1) != 0
+			set := bit >= 0 && ((hideMask>>uint(bit))&1) != 0
 			if entry[0] == 'H' && set {
 				hidden = true
 			}
@@ -135,14 +142,6 @@ func FirstFileEntry(config string, hideMask uint32) (FileEntry, bool) {
 			if comma < 0 {
 				return FileEntry{}, false
 			}
-			ext := entry[comma+1:]
-			if len(ext) > 3 {
-				ext = ext[:3]
-			}
-			ext = strings.TrimRight(ext, " ")
-			if ext == "" || strings.ContainsAny(ext, "*?,") {
-				return FileEntry{}, false
-			}
 			slot := uint(positions[page] + 1)
 			if digit {
 				slot = uint(entry[at] - '0')
@@ -150,7 +149,23 @@ func FirstFileEntry(config string, hideMask uint32) (FileEntry, bool) {
 			if slot >= 64 {
 				return FileEntry{}, false
 			}
-			return FileEntry{Slot: uint8(slot), Extension: ext}, true
+			list, _, _ := strings.Cut(entry[comma+1:], ",")
+			var primary FileEntry
+			for i := 0; i < 4 && len(list) > 0; i++ {
+				n := min(3, len(list))
+				ext := strings.TrimRight(list[:n], " ")
+				list = list[n:]
+				if ext == "" || strings.ContainsAny(ext, "*?") {
+					break
+				}
+				if i == 0 {
+					primary = FileEntry{Slot: uint8(slot), Extension: ext}
+				}
+				if strings.EqualFold(ext, extension[:min(3, len(extension))]) {
+					return FileEntry{Slot: uint8(slot) | uint8(i<<6), Extension: ext}, true
+				}
+			}
+			return primary, primary.Extension != ""
 		}
 		positions[page]++
 	}

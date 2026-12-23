@@ -521,7 +521,7 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 	case "local_shell":
 		a.openConsoleLocked(time.Now())
 	case "settings":
-		if a.settingsBlockedLocked() {
+		if a.settingsBlockedLocked() && !a.canOpenLiveCoreSettingsLocked() {
 			a.status = "Settings are unavailable during play."
 			return
 		}
