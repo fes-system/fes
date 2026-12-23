@@ -87,6 +87,12 @@ the manifest's blocks, and makes a directory. `build.py managed-factory --flash-
 DIR` puts it into the image. Without that option an image has no part of the setup:
 the flash contents are not in this repository.
 
+All FES kernels have the same version name, so Linux would load this driver into any
+of them. The directory therefore records the build ID (`/sys/kernel/notes`) of the
+kernel that the driver was checked against. The start script compares it with the
+running kernel before it loads the driver. If they differ, or one can't be read, it
+logs the reason and starts normally; a new board then gets no setup page.
+
 ## Why the driver calls the firmware itself
 
 In the FES kernel, service buffers are vmalloc addresses, but

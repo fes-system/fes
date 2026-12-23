@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the driver and its test, then run both in virtual machines. No hardware.
 
-  run.py --kernel-tree DIR --kernel-build DIR --cross PREFIX --image Image
+  run.py --kernel-tree DIR --kernel-build DIR --cross PREFIX --image Image (with its System.map beside it)
          --rootfs rootfs.tar --factory factory.bin --target target.bin
          --order RANGES --header-last ADDRESS --work DIR
 
@@ -25,7 +25,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 sys.path.insert(0, str(ROOT))
-from scripts import de25_flash_table as table  # noqa: E402
+sys.path.insert(0, str(ROOT / 'image/de25-nano'))
+import flash_setup  # noqa: E402
+from scripts import de25_flash_table as table, de25_owner_image  # noqa: E402
 
 RAM = 1 << 30
 LINUX_RAM = 896 << 20
@@ -87,6 +89,8 @@ def build(args):
               ('share/manifest.json', 0o100644, json.dumps(manifest).encode(), (0, 0)),
               ('share/flash.bin.gz', 0o100644, gzip.compress(target, 1), (0, 0)), ('light/brightness', 0o100644, b'', (0, 0)),
               ('light/trigger', 0o100644, b'', (0, 0))]
+    notes = flash_setup.notes({'kernel_notes_sha256': de25_owner_image.kernel_notes(args.image.parent)})
+    files.append(('share/' + flash_setup.NOTES, 0o100644, notes, (0, 0)))
     files += [('fes-flash-setup', 0o100755, b'#!/bin/sh\nexec /program -light /light -card /card -manager /card/manager "$@"\n', (0, 0)),
               ('crash/fes-flash-setup', 0o100755, b'#!/bin/sh\nkill -SEGV $$\n', (0, 0)),
               ('hang/fes-flash-setup', 0o100755, b'#!/bin/sh\nwhile :; do sleep 1; done\n', (0, 0))]
@@ -95,7 +99,7 @@ def build(args):
     folders += [(name, 0o120777, to, (0, 0)) for name, to in (
         ('bin', b'usr/bin'), ('sbin', b'usr/bin'), ('lib', b'usr/lib'), ('lib64', b'usr/lib'), ('usr/lib64', b'lib'))]
     folders += [(f'usr/bin/{name}', 0o120777, b'busybox', (0, 0))
-                for name in ('sh', 'cat', 'echo', 'sleep', 'rm', 'tail', 'killall', 'insmod', 'rmmod')]
+                for name in ('sh', 'cat', 'echo', 'sleep', 'rm', 'tail', 'killall', 'insmod', 'rmmod', 'sha256sum', 'tee')]
     with tarfile.open(args.rootfs) as rootfs:
         for item in rootfs:
             name = Path(item.name).name
@@ -226,6 +230,12 @@ def cases(args, factory, target, manifest, inside, outside, header):
         log = machine.start(**settings)
         return machine, clean(log) and 'NORMAL START' in log and machine.flash() == factory
 
+    def other_kernel(name):
+        """The driver isn't loaded, and the log on the screen says why."""
+        machine, good = broken(name, broken=name)
+        log = (args.work / f'{machine.name}-1.log').read_text()
+        return machine, good and 'running kernel is not the one of this image' in log and 'flash: ' not in log
+
     def failing(name, result, flash, **settings):
         machine = Machine(args, name, factory)
         log = machine.start(**settings)
@@ -263,6 +273,8 @@ def cases(args, factory, target, manifest, inside, outside, header):
         yield f'saved contents {path.name}: normal start', lambda path=path: not_ours('saved-' + path.stem, path.read_bytes(), False)
     for name in ('no-module', 'no-program', 'crash', 'hang', 'no-data', 'no-reply'):
         yield f'{name}: normal start', lambda name=name: broken(name, broken=name)
+    for name in ('other-kernel', 'no-build-id', 'no-record'):
+        yield f'{name}: driver not loaded, normal start', lambda name=name: other_kernel(name)
     yield 'one wrong bit once: written again', lambda: failing('retry', 'RESULT installed', target, fault=6, fcmd=5, fat=9)
     yield 'write keeps failing: old contents back', lambda: failing(
         'restore', 'RESULT restored', factory, fault=2, fcmd=5, fat=total // 4, ftimes=3)

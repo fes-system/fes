@@ -11,6 +11,12 @@ seconds=${FES_FLASH_SETUP_SECONDS:-20}
 case "${1:-start}" in
   start)
     [ -f "$data/fes_flash_setup.ko" ] || exit 0
+    # All FES kernels have the same version name, so Linux would load a driver
+    # built for another one, for example after a kernel was copied by hand.
+    if ! sha256sum -c "$data/kernel-notes.sha256" >/dev/null 2>&1; then
+      echo 'fes-flash-setup: the running kernel is not the one of this image, going on' | tee -a "$log" >&2
+      exit 0
+    fi
     if ! /sbin/insmod "$data/fes_flash_setup.ko" 2>>"$log"; then
       echo 'fes-flash-setup: no driver, going on' >&2
       exit 0
