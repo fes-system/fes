@@ -92,3 +92,11 @@ repo = "https://github.com/fes-system/SVI328_MiSTer"
 commit = "2af5c2ee4da8d0dbddd80dbeb6e44d6757a36a58"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.pacman"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Arcade-Pacman_MiSTer"
+commit = "14b4da538db324b42e616f0b8c5b8a7339c04262"
+boards = ["de25-nano"]
+release_scope = "held-back"
