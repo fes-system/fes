@@ -831,7 +831,7 @@ class Comparison {
         require(step(store).retired, "reference forwarded store");
         present(d, store);
         unsigned stalls = 0, issued = 0;
-        while (!(d.mem_valid && d.mem_write) && stalls < 100) {
+        for (unsigned clock = 0; clock < 100 && !(d.mem_valid && d.mem_write); ++clock) {
             tick(d);
             stalls += issued;
             if (d.retire_count) {
