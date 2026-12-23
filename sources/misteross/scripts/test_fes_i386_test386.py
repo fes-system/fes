@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -50,7 +51,11 @@ BUILD = ROOT / 'build/sim/fes-i386-test386'
 TEST386_REPOSITORY = 'https://github.com/barotto/test386.asm'
 TEST386_REVISION = 'cfd052d1e64d5375dea5a681c1eadeed64ceda2c'
 NASM_VERSION = '2.16.03'
-NASM_URL = f'https://www.nasm.us/pub/nasm/releasebuilds/{NASM_VERSION}/nasm-{NASM_VERSION}.tar.xz'
+# The release archive, then Ubuntu's byte-identical copy for when nasm.us is unreachable.
+NASM_URLS = (
+    f'https://www.nasm.us/pub/nasm/releasebuilds/{NASM_VERSION}/nasm-{NASM_VERSION}.tar.xz',
+    f'http://archive.ubuntu.com/ubuntu/pool/universe/n/nasm/nasm_{NASM_VERSION}.orig.tar.xz',
+)
 NASM_SHA256 = '1412a1c760bbd05db026b6c0d1657affd6631cd0a63cddb6f73cc6d4aa616148'
 # Every EQU of src/configuration.asm, set explicitly.
 CONFIGURATION = {
@@ -96,6 +101,23 @@ def test386_source(download: bool) -> Path:
     return source
 
 
+def _fetch_nasm() -> bytes:
+    failures = []
+    for url in NASM_URLS:
+        request = urllib.request.Request(url, headers={'User-Agent': 'FES-i386-test386'})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                data = response.read(16 * 1024 * 1024)
+        except (OSError, http.client.HTTPException) as error:
+            failures.append(f'{url}: {error}')
+            print(f'NASM fetch failed: {failures[-1]}', flush=True)
+            continue
+        if hashlib.sha256(data).hexdigest() != NASM_SHA256:
+            raise Test386Error(f'NASM archive from {url} does not match its pinned SHA-256')
+        return data
+    raise Test386Error('cannot fetch NASM: ' + '; '.join(failures))
+
+
 def nasm(download: bool, jobs: int) -> Path:
     tree = BUILD / f'nasm-{NASM_VERSION}'
     binary = tree / 'nasm'
@@ -107,12 +129,7 @@ def nasm(download: bool, jobs: int) -> Path:
             raise Test386Error(f'NASM {NASM_VERSION} is not in {BUILD}; pass --download')
         print(f'Fetching NASM {NASM_VERSION}', flush=True)
         BUILD.mkdir(parents=True, exist_ok=True)
-        request = urllib.request.Request(NASM_URL, headers={'User-Agent': 'FES-i386-test386'})
-        with urllib.request.urlopen(request, timeout=120) as response:
-            data = response.read(16 * 1024 * 1024)
-        if hashlib.sha256(data).hexdigest() != NASM_SHA256:
-            raise Test386Error('NASM archive does not match its pinned SHA-256')
-        archive.write_bytes(data)
+        archive.write_bytes(_fetch_nasm())
     if hashlib.sha256(archive.read_bytes()).hexdigest() != NASM_SHA256:
         raise Test386Error(f'{archive} does not match its pinned SHA-256')
     extract = BUILD / f'nasm-{NASM_VERSION}.partial'
