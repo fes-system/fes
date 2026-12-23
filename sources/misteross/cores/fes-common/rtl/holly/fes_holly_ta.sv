@@ -257,7 +257,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                                (words[2] & 32'hfff0_0000) == 32'h3050_0000);
     // Single-volume packed and intensity polygons, including type 2
     // with an offset, type 3 with a reused face, and split float colours.
-    wire texture_object = (sprite_header && words[0][7:0] == 8'h0d) ||
+    wire texture_object = (!sprite_header && words[0][6:1] == 6'h06) ||
+                          (sprite_header && words[0][7:0] == 8'h0d) ||
                           (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;

@@ -355,8 +355,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][31:0] offsets;
     for (genvar n = 0; n < 3; n++) begin : offset_color
+        // Flat shading takes both colours from the last vertex.
+        wire [31:0] offset = isp[23] ? offsets[n] : offsets[2];
         assign offset_argb[n] = isp[24] && skip == 4 ?
-            {tsp[23:22] == 1 ? offsets[n][31:24] : 8'd0, offsets[n][23:0]} : '0;
+            {tsp[23:22] == 1 ? offset[31:24] : 8'd0, offset[23:0]} : '0;
     end
     assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
     logic resolving, saw_opaque;

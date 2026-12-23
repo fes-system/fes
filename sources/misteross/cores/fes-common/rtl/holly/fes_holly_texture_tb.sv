@@ -827,6 +827,25 @@ module fes_holly_texture_tb;
                 end
             end
         end
+        // Packed flat UV32/UV16. Only the last vertex supplies base and offset.
+        for (int uv16 = 0; uv16 < 2; ++uv16) begin
+            list_init = 1;
+            texture_invalidate = 1;
+            @(negedge clk);
+            list_init = 0;
+            texture_invalidate = 0;
+            packet('{32'h828c000c | uv16, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'hffff0000, 32'hff00ff00});
+            packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 32'hff0000ff});
+            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'hff0000ff, 32'hff400000});
+            packet('{default:0});
+            render_frame();
+            assert (primitive_count == 1 && written == 7168 + uv16*1024);
+            for (int y = 0; y < 7; ++y)
+                for (int x = 0; x < 7-y; ++x)
+                    assert (pixels[y][x] == 16'h401f)
+                        else $fatal(1, "flat UV16=%d pixel (%d,%d) got %h", uv16, x, y, pixels[y][x]);
+        end
         for (int layout_index = 0; layout_index < 2; ++layout_index) begin
             check_direct_format(layout_index[0], 0, 16'hacf3, 16'h59d3);
             check_direct_format(layout_index[0], 0, 16'h2cf3, 16'h0000);
