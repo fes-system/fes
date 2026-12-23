@@ -133,6 +133,21 @@ public:
   // ENOTTY is a kernel from before the request; EOPNOTSUPP an older bitstream.
   return errno==ENOTTY||errno==EOPNOTSUPP?De25MenuOperations::SetRefresh(fd,generation,hz):Io("DE25 refresh rate");
  }
+ Error Edid(int fd,std::uint64_t generation,DisplayEdid* out) override {
+  fes_de25_dma_edid raw{};raw.version=FES_DE25_DMA_EDID_VERSION;raw.generation=generation;
+  if(ioctl(fd,FES_DE25_DMA_EDID,&raw)<0)
+   return errno==ENOTTY||errno==EOPNOTSUPP?De25MenuOperations::Edid(fd,generation,out):Io("DE25 display EDID");
+  static_assert(sizeof(raw.data)==sizeof(out->bytes),"EDID copy layout");
+  switch(raw.result) {
+  case FES_DE25_DMA_EDID_READING:out->result=DisplayEdid::Result::reading;break;
+  case FES_DE25_DMA_EDID_COMPLETE:out->result=DisplayEdid::Result::complete;break;
+  case FES_DE25_DMA_EDID_NONE:out->result=DisplayEdid::Result::none;break;
+  case FES_DE25_DMA_EDID_NO_ACKNOWLEDGE:out->result=DisplayEdid::Result::no_acknowledge;break;
+  default:return Failed("DE25 display EDID result is unknown");
+  }
+  std::memcpy(out->bytes.data(),raw.data,sizeof(raw.data));
+  return {};
+ }
  Error Publish(int fd,std::uint64_t generation,std::uint32_t sequence,std::uint32_t slot) override {
   fes_de25_dma_publish p{};p.version=kAbi;p.generation=generation;p.sequence=sequence;p.slot=slot;
   return ioctl(fd,FES_DE25_DMA_PUBLISH,&p)<0?Io("DE25 publish"):Error{};
@@ -430,6 +445,12 @@ Error LinuxDe25Menu::SetRefresh(std::uint32_t hz,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  wanted_refresh_hz_=hz;
  return grant_<0||faulted_||reap_done_?Error{}:ApplyRefresh(d);
+}
+Error LinuxDe25Menu::ReadEdid(DisplayEdid* out) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ *out={};
+ return grant_<0||faulted_||reap_done_?operations_->De25MenuOperations::Edid(-1,0,out):
+  operations_->Edid(grant_,info_.generation,out);
 }
 Error LinuxDe25Menu::Activate(bool clear,bool blitter) {
  std::lock_guard<std::mutex> lock(mutex_);

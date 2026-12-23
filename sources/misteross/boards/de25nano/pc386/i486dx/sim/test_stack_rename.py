@@ -77,7 +77,7 @@ def main():
         if match:
             multiply, index, swaps, pushes = map(int, match.groups())
             pop_overlaps[f"{multiply}:{index}"] = {"swaps": swaps, "pushes": pushes}
-            if args.depth and (not swaps or bool(pushes) != bool(index)):
+            if args.depth and (not swaps or not pushes):
                 raise RuntimeError(f"unexpected pop overlap: {line}")
     if len(pop_overlaps) != 16:
         raise RuntimeError("missing FADDP or FMULP register case")

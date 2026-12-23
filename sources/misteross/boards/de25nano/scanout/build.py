@@ -22,6 +22,7 @@ LOCAL = ("build.py", "linux_dma.py", "hdmi_inputs.py", "shared_resets.py", *MINI
          "fes_de25_scanout_board.v", "fes_de25_scanout_guard.v", "fes_de25_scanout_guard_hw.tcl",
          "generated/fes_de25_scanout.vh", "generated/fes_de25_scanout.h")
 DREAMCAST_MINIMAL_SDC = "clocks_min_dreamcast.sdc"
+EDID_LOCAL = ("fes_de25_edid_reader.v", "clocks_edid.sdc")
 TIMED_RESET_RELEASE = "timed-system-reset-release-v3"
 MANAGED_FABRIC = "managed-scanout-initiators-v4"
 SHARED_FIFO_RESETS = "shared-fifo-reset-release-v2"
@@ -47,7 +48,7 @@ def load(path, name):
     return module
 
 
-def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False):
+def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False):
     if minimal_scanout is not True:
         raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     def read(path):
@@ -63,7 +64,7 @@ def capture(revision=None, *, minimal_scanout=True, dreamcast_minimal_sdc=False)
     sources = helper.capture(revision)
     if sources[path] != source:
         raise ValueError("combined producer changed during capture")
-    names = LOCAL + ((DREAMCAST_MINIMAL_SDC,) if dreamcast_minimal_sdc else ())
+    names = LOCAL + ((DREAMCAST_MINIMAL_SDC,) if dreamcast_minimal_sdc else ()) + (EDID_LOCAL if edid else ())
     sources.update({BOARD + "scanout/" + name: read(BOARD + "scanout/" + name) for name in names})
     return sources
 
@@ -77,7 +78,10 @@ def replace_once(source, before, after):
 def timed_reset_release(inputs):
     scanout = inputs["scanout"]
     canonical = scanout["build_identity_scheme"] == "canonical-functional-record-v2"
-    mode = (scanout["build_identity_scheme"] == "canonical-standard-computer-v2" and
+    # A diagnostic build's identity is a source profile. It carries the same
+    # reset timing and must meet the same profile; no package accepts it.
+    mode = (scanout["build_identity_scheme"] in ("canonical-standard-computer-v2",
+                                                 "standard-board-integration-source-profile") and
             inputs.get("standard_zx81", {}).get("expansion_socket") is False)
     standard = (mode and
                 inputs.get("standard_zx81", {}).get("scope") == "standard-core-board-integration" and
@@ -207,12 +211,22 @@ def build_identity(sources, hps_first, linux_dma):
     return value
 
 
+def enable_edid_top(top):
+    """Build the EDID reader into the board block and join it to the scanout guard."""
+    top = replace_once(top, "fes_de25_scanout_board fes_video_inst (\n",
+                       "fes_de25_scanout_board #(.EDID(1'b1)) fes_video_inst (\n  .edid_serial(scanout_edid_serial),\n")
+    return replace_once(top, "qsys_top soc_inst (\n",
+                        "wire scanout_edid_serial;\nqsys_top soc_inst (\n.fes_scanout_edid_serial (scanout_edid_serial),\n")
+
+
 def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=False,
-            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False):
+            package_build_id=None, window=False, minimal_scanout=True, dreamcast_minimal_sdc=False, edid=False):
     if type(hps_first) is not bool:
         raise ValueError("HPS-first selection must be boolean")
     if type(dreamcast_minimal_sdc) is not bool:
         raise ValueError("Dreamcast minimal clock selection must be boolean")
+    if type(edid) is not bool:
+        raise ValueError("EDID selection must be boolean")
     if minimal_scanout is not True:
         raise ValueError("non-minimal scanout has been retired; minimal_scanout must be True")
     if type(window) is not bool or (window and not linux_dma):
@@ -224,10 +238,9 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("package build identity requires committed Linux-DMA source and nonzero 128-bit ID")
     boot_order = "HPS FIRST" if hps_first else "AFTER INIT_DONE"
-    if dreamcast_minimal_sdc:
-        sources = capture(revision, minimal_scanout=True, dreamcast_minimal_sdc=True)
-    else:
-        sources = capture(revision, minimal_scanout=True)
+    # Named only when selected: standard cores substitute a capture without them.
+    options = {name: True for name, chosen in (("dreamcast_minimal_sdc", dreamcast_minimal_sdc), ("edid", edid)) if chosen}
+    sources = capture(revision, minimal_scanout=True, **options)
     build_id = package_build_id or build_identity(sources, hps_first, linux_dma)
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else identity()
     if revision is None:
@@ -252,8 +265,8 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     staged_names = {name: ("scanout_build.py" if name == "build.py" else
                            "scanout_integrate.tcl" if name == "integrate_min.tcl" else
                            "clocks.sdc" if name == "clocks_min.sdc" else name)
-                    for name in LOCAL}
-    for name in LOCAL:
+                    for name in LOCAL + (EDID_LOCAL if edid else ())}
+    for name in staged_names:
         target = local / staged_names[name]; target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(sources[BOARD + "scanout/" + name])
     if dreamcast_minimal_sdc:
@@ -289,6 +302,9 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+SEED\b", qsf):
             raise ValueError("upstream already selects a seed; review before package compilation")
         qsf += "set_global_assignment -name SEED 1\n"
+    if edid:
+        qsf += ("set_global_assignment -name VERILOG_FILE fes_mailbox/fes_de25_edid_reader.v\n"
+                "set_global_assignment -name SDC_FILE fes_mailbox/clocks_edid.sdc\n")
     (project / "golden_top.qsf").write_text(qsf)
     top = (project / "golden_top.v").read_text()
     top = replace_once(top, "fes_de25_combined_video #(.MENU_PATTERN(1'b0)) fes_video_inst (",
@@ -305,12 +321,18 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         ".fes_scanout_ready_stream_ready (scanout_stream_ready),\n"
         ".fes_scanout_video_rgb (scanout_rgb), .fes_scanout_video_de (scanout_de),\n"
         ".fes_scanout_video_hs (scanout_hs), .fes_scanout_video_vs (scanout_vs),")
+    if edid:
+        top = enable_edid_top(top)
     (project / "golden_top.v").write_text(top)
     definition = sources[BOARD + "scanout/generated/fes_de25_scanout.vh"].decode()
     offset = re.search(r"^`define FES_DE25_SCANOUT_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", definition, re.M)
     if not offset: raise ValueError("missing generated scanout register offset")
     addition = sources[BOARD + "scanout/integrate_min.tcl"].decode().replace("@SCANOUT_BASE@", hex(int(offset[1], 16)))
     addition = addition.replace("@SCANOUT_BUILD_ID@", "0x" + build_id)
+    if edid:
+        addition += ("set_instance_parameter_value fes_scanout_guard EDID true\n"
+                     "add_interface fes_scanout_edid conduit end\n"
+                     "set_interface_property fes_scanout_edid EXPORT_OF fes_scanout_guard.edid\n")
     script = (project / "integrate-mailbox.tcl").read_text()
     script = replace_once(script, "save_system $peripheral_system\n\n# Refresh", addition + "\nsave_system $peripheral_system\n\n# Refresh")
     anchor = "set_connection_parameter_value subsys_periph.fes_probe_mem/subsys_hps.f2sdram_adapter_axi4_sub baseAddress 0x0\n"
@@ -332,7 +354,7 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
     exports += "add_connection fes_scanout_pixel_clock.out_clk subsys_periph.fes_scanout_pixel_clk\n"
     exports += "add_interface fes_scanout_pixel_clk clock sink\n"
     exports += "set_interface_property fes_scanout_pixel_clk EXPORT_OF fes_scanout_pixel_clock.in_clk\n"
-    for name in ("fes_scanout_video", "fes_scanout_clock_fault", "fes_scanout_ready"):
+    for name in ("fes_scanout_video", "fes_scanout_clock_fault", "fes_scanout_ready") + (("fes_scanout_edid",) if edid else ()):
         exports += "add_interface " + name + " conduit end\nset_interface_property " + name + " EXPORT_OF subsys_periph." + name + "\n"
     script = replace_once(script, before, exports + before)
     dma_profile, parameter_changes = None, {}
@@ -363,13 +385,14 @@ def prepare(archive, output=None, revision=None, *, hps_first=False, linux_dma=F
         "hps_initialization": boot_order, "peripheral_offset": int(offset[1], 16), "default_enabled": False,
         "pixel_hz": 74250000, "system_hz": 100000000,
         **({"dreamcast_minimal_sdc": True} if dreamcast_minimal_sdc else {}),
+        **({"edid": True} if edid else {}),
         "minimal_scanout": True,
         "control_bridge": "100 MHz bounded guard -> direct clk_sys fes_de25_min_scanout",
         "memory_bridge": "direct clk_sys AVM -> f2sdram_adapter",
         "allocation_bytes": 8388608,
         "reset_release": {"assertion": "asynchronous",
             "deassertion": {"pixel": "synchronous to 74250000 Hz", "peripheral": "synchronous to 100000000 Hz"}},
-        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in LOCAL},
+        "source_sha256": {staged_names[name]: hps.digest(local / staged_names[name]) for name in staged_names},
         "compiled_top_sha256": hps.digest(project / "golden_top.v"), "rendered_integration_sha256": hps.digest(project / "integrate-mailbox.tcl"),
         "clock_loss": "sticky fault/blank/drain when pixel resumes; never reset live bridges",
         "global_reset_ownership": "not-qualified; active-low warm acknowledgement remains inactive1",
@@ -549,6 +572,11 @@ def verify_handoff(project, hps, *, split_first_lock=False):
             "writeresponsevalid": (reverse, 1), "response": (reverse, 2)}
         if actual_ports != expected_ports:
             raise ValueError("generated scanout guard ports differ: " + interface)
+    if inputs["scanout"].get("edid") is True:
+        if hps.component_ports(guard, "edid") != {"serial": ("Input", 1)}:
+            raise ValueError("generated scanout guard lacks the EDID link")
+        parameters, _ = referenced_parameters(project, guard, hps)
+        require_parameters(parameters, {"EDID": 1}, "subsys_periph.fes_scanout_guard")
     # The inherited handoff check already validates all elaborated LW regions
     # pairwise for overlap. Require the actual scanout leaf region too.
     _, probe = hps.verify_memory_handoff(project, inputs)
@@ -717,7 +745,9 @@ def verify_hdmi_inputs(project, inputs, hps, *, profile="scanout", board_file="f
     for name, pin in (("hdmi_sda_sync", "HDMI_I2C_SDA"), ("hdmi_int_sync", "HDMI_TX_INT")):
         if name + "<={" + name + "[0]," + pin + "};" not in board:
             raise ValueError("HDMI input first-stage binding changed")
-    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1])"):
+    # Only the scanout board has the EDID reader, which holds off HDMI setup while it reads.
+    hold = "||edid_busy" if board_file == "fes_de25_scanout_board.v" else ""
+    for binding in (".I2C_SDAT_IN(hdmi_sda_sync[1])", ".HDMI_TX_INT(hdmi_int_sync[1]" + hold + ")"):
         if binding not in board:
             raise ValueError("HDMI input controller bypassed synchronizer")
     return {**expected, "input_clock_hz": 50000000, "input_stages": 2,

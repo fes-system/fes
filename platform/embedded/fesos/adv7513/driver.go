@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/i2c"
+	"github.com/fes-system/fes/sources/software/edid"
 )
 
 const defaultMaxEDIDPolls = 10_000
@@ -184,7 +185,7 @@ func (d *Device) ConfigureAudio48k(ctx context.Context, enablePackets bool) erro
 // ReadEDID triggers an ADV7513 DDC/EDID fetch, waits for INT0 EDID_READY, reads
 // block 0 plus all advertised extension blocks across segments, and returns
 // the parsed EDID and raw bytes.
-func (d *Device) ReadEDID(ctx context.Context) (*EDID, []byte, error) {
+func (d *Device) ReadEDID(ctx context.Context) (*edid.EDID, []byte, error) {
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("%w: context required", ErrInvalidConfig)
 	}
@@ -219,7 +220,7 @@ func (d *Device) ReadEDID(ctx context.Context) (*EDID, []byte, error) {
 		}
 		raw = append(raw, ext...)
 	}
-	parsed, err := ParseEDID(raw)
+	parsed, err := edid.Parse(raw)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -92,11 +92,12 @@ func audioStreamHandler(controller Controller) http.Handler {
 					monoNS = monotonicNowNS()
 				}
 				hdr, err := protocol.EncodeRawAudioStreamHeader(protocol.RawAudioStreamHeader{
-					SampleRate:   c.Meta.SampleRate,
-					Channels:     uint8(c.Meta.Channels),
-					Sequence:     c.Meta.Sequence,
-					MonoNS:       monoNS,
-					PayloadBytes: uint32(len(c.Data)),
+					SampleRate:    c.Meta.SampleRate,
+					Channels:      uint8(c.Meta.Channels),
+					Sequence:      c.Meta.Sequence,
+					MonoNS:        monoNS,
+					PayloadBytes:  uint32(len(c.Data)),
+					FirstSequence: c.Meta.FirstSequence,
 				})
 				if err != nil {
 					return err

@@ -36,6 +36,8 @@ struct fes_de25_dma_backend {
 	int (*read32)(void *context, u32 offset, u32 *value);
 	int (*write32)(void *context, u32 offset, u32 value);
 	int (*io_fence)(void *context);
+	/* Optional: called only on a scanout that reports the EDID registers. */
+	int (*edid)(void *context, u32 *result, u8 data[FES_DE25_SCANOUT_EDID_BYTES]);
 	void *context;
 };
 
@@ -60,6 +62,7 @@ void fes_de25_dma_info(struct file *file, struct fes_de25_dma_info *info);
 void fes_de25_dma_info_owned(struct fes_de25_dma *grant, struct fes_de25_dma_info *info);
 int fes_de25_dma_diagnostics(struct file *file, struct fes_de25_dma_diagnostics *diagnostics);
 int fes_de25_dma_mode(struct file *file, struct fes_de25_dma_mode *mode);
+int fes_de25_dma_edid(struct file *file, struct fes_de25_dma_edid *edid);
 int fes_de25_dma_retirement(struct file *file, struct fes_de25_dma_retirement *retirement);
 int fes_de25_dma_binding(struct device *dev);
 

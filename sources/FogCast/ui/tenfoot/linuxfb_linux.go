@@ -76,9 +76,11 @@ func runDirectDisplay(ctx context.Context, opts Options, dev directDisplay, labe
 				}
 				return err
 			})
+			app.SetDisplayEDIDReader(audioClient.DisplayEDID)
 			defer func() {
 				app.SetMenuAudio(nil)
 				app.SetDisplayRefreshSetter(nil)
+				app.SetDisplayEDIDReader(nil)
 				audioPlayer.Close()
 			}()
 		}

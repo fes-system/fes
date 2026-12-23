@@ -161,6 +161,9 @@ For a deliberately unprovisioned artifact, use the explicit CI/recovery mode:
 make media FES_UNPROVISIONED=1
 ```
 
+A card flashed from an unprovisioned image provisions itself on its first boot;
+see [First boot of an unprovisioned card](#first-boot-of-an-unprovisioned-card).
+
 An explicit target configuration remains available for a nonstandard kit:
 
 ```sh
@@ -197,6 +200,34 @@ image: `make verify-media` verifies `media/current/fes.img`, not a card whose
 configuration was changed after flashing. Never treat the post-flash card as
 byte-identical to an unprovisioned `fes.img`; bind acceptance to its base image
 SHA-256 and the recorded configuration digest.
+
+## First boot of an unprovisioned card
+
+One image can be flashed onto many cards, so it holds no credential. When
+`/media/fat/fogcast/agent.toml` is missing, `S22fes-provision` runs
+`/usr/sbin/fes-kit-data provision` on DE10 and DE25 Linux before
+`S40fes-kit-software`:
+
+1. If the card has no `FESDATA3` partition, it creates one in the free space
+   after the image, with the same code as Settings → Storage.
+2. It writes `agent.toml` with the listen address `0.0.0.0:8182` and a random
+   256-bit token.
+
+The token is written last, through a rename, so a power cut repeats the whole
+step on the next boot. If the partition can't be created, the kit still gets
+its token and starts on FAT; setup or Settings can create the partition later.
+Nothing is written when the card's FAT isn't mounted. `mister-agent` then makes
+the card's `target_id`, as it does on any card without one.
+
+A card that already has `agent.toml` is never changed, even if that file is
+invalid. The token is not logged. To use such a kit from a FogCast host, copy
+the token from the card's `agent.toml`, or replace the file as described above.
+
+`S20mister-network` names each kit after its Ethernet address, for example
+`fes-de10-a96a37` or `fes-de25-0a0b0c`, and sends that name with DHCP. This
+applies to every card, provisioned or not. The host tests are
+`image/scripts/tests/provision-init_test.sh` and
+`sources/FogCast/cmd/fes-kit-data/provision_test.go`.
 
 ## Per-card Ethernet MAC
 
@@ -341,9 +372,6 @@ kernel. The rootfs contract is checked by
 `image/scripts/tests/target-image-rootfs_test.sh`. These checks do not replace a
 DE10 QEMU image smoke or a kit boot; those remain required for this init-script
 change.
-
-The same CID could later seed a per-card `target_id` or credential; that is
-not implemented here.
 
 ## Wall-clock time
 

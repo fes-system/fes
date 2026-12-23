@@ -75,6 +75,12 @@ struct Operations final : De25MenuOperations {
   if(!refresh_offered)return De25MenuOperations::SetRefresh(fd,generation,hz);
   refreshes.push_back(hz);return {};
  }
+ bool edid_offered=false;
+ Error Edid(int fd,std::uint64_t generation,DisplayEdid* out) override {
+  assert(fd==100&&grant_open&&generation==state.generation);
+  if(!edid_offered)return De25MenuOperations::Edid(fd,generation,out);
+  out->result=DisplayEdid::Result::complete;out->bytes[1]=0xff;return {};
+ }
  Error Publish(int fd,std::uint64_t generation,std::uint32_t sequence,std::uint32_t slot) override {
   assert(fd==100&&grant_open&&ready&&generation==state.generation&&state.back_slot==slot);
   published.emplace_back(sequence,slot);state.accepted_sequence=sequence;
