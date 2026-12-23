@@ -1539,6 +1539,143 @@ void ProtectedInterrupts(Vfes_286 &dut) {
             mem.bytes[gdt + 29] == 0x9a && word(stack + 3) == 0xcccc,
             "unserviceable #DF changed the stack or target");
     std::cout << "PASS PC286 protected gates, faults, INTR, IRET, READY and HOLD\n";
+
+    // IRET from ring 0 to a local code segment at LDT index zero. A
+    // software gate switches to SS0:SP0, returns, then CLI faults back
+    // through the same TSS. Use distinct stacks and odd physical bases.
+    constexpr unsigned ldt = 0x151001, tss = 0x152003, user = 0x153001;
+    constexpr unsigned outer = 0x154003, data = 0x155001;
+    auto task = [&](unsigned ring) {
+        prepare({0xb8,32,0, 0x0f,0,0xd0,        // LLDT AX
+                 0x0f,0,0x1e,0x20,0,            // LTR [0020]
+                 0x0f,0,0x06,0x22,0,            // SLDT [0022]
+                 0x0f,0,0xc9,                   // STR CX
+                 0xbc,0x80,0,0xcf}, 13, {0xf4});
+        put(0x201, 47);
+        descriptor(gdt + 32, ldt, 23, 0x82);
+        descriptor(gdt + 40, tss, 43, 0x81);
+        descriptor(ldt, user, 0xff, 0x9a | (ring << 5));
+        descriptor(ldt + 8, outer, 0xff, 0x92 | (ring << 5));
+        descriptor(ldt + 16, data, 0xff, 0x92 | (ring << 5));
+        put(stack + 0x20, 40);
+        put(stack + 0x80, 0);
+        put(stack + 0x82, 4 + ring);
+        put(stack + 0x84, 0x202);
+        put(stack + 0x86, 0x70);
+        put(stack + 0x88, 12 + ring);
+        put(tss + 2, 0xe0);
+        put(tss + 4, 16);
+        gate(0x20, 0xe6);
+        put(idt + 0x100, 0x60);
+        mem.bytes[handler + 0x60] = 0xcf;
+        const uint8_t guest[]{
+            0x8c,0xdb,                          // MOV BX,DS (must have been cleared)
+            0xb8,uint8_t(20 + ring),0,0x8e,0xd8,// load local DS
+            0xb8,0x31,0x28,0x50,                // push a marker on the outer stack
+            0xcd,0x20,0x58,0xa3,1,0,0xfa        // INT / POP AX / store / CLI
+        };
+        std::copy(std::begin(guest), std::end(guest), mem.bytes.begin() + user);
+        put(outer + 0x6e, 0);
+        put(data + 1, 0);
+    };
+    auto outer_fault = [&](unsigned ring, unsigned error, unsigned ip) {
+        Require(dut.halted && !dut.unsupported && dut.cs == 24 && dut.ip == 0x42 &&
+                (dut.register_image[2] & 0xffff) == 0xd4 && word(stack + 0xd4) == error &&
+                word(stack + 0xd6) == ip && word(stack + 0xd8) == 4 + ring &&
+                word(stack + 0xda) == 0x202 && word(stack + 0xdc) == 0x70 &&
+                word(stack + 0xde) == 12 + ring, "privilege fault frame");
+    };
+    for (unsigned ring : {1u, 2u, 3u}) {
+        unsigned last = 0;
+        for (unsigned hold = 0; hold <= last; ++hold) {
+            task(ring);
+            run(hold);
+            if (!hold) last = mem.tick - 1;
+            outer_fault(ring, 0, 17);
+            Require(word(stack + 0x22) == 32 && (dut.register_image[0] >> 16) == 40 &&
+                    mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 37] == 0x82 &&
+                    (dut.register_image[1] >> 16) == 0 && word(outer + 0x6e) == 0x2831 &&
+                    word(data + 1) == 0x2831 && word(tss + 2) == 0xe0 && word(tss + 4) == 16,
+                    "system selector readback, busy bit, DS invalidation or outer IRET");
+        }
+    }
+    task(3);
+    mem.bytes[user] = 0xcd;
+    mem.bytes[user + 1] = 0x20;
+    gate(0x20, 0x86);
+    run();
+    outer_fault(3, 0x102, 0); // software gate DPL
+    for (unsigned sel : {16u, 31u}) {
+        task(3);
+        mem.bytes[user + 3] = sel; // kernel DS or outside LDT
+        run();
+        outer_fault(3, sel & ~3u, 5);
+    }
+    task(3);
+    put(stack + 0x88, 12); // wrong RPL in outer SS
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0x78) == 12 &&
+            word(stack + 0x80) == 0 && word(stack + 0x88) == 12, "invalid outer SS committed");
+    task(3);
+    mem.bytes[gdt + 45] = 0x83;
+    run();
+    fault_frame(40, at + 6); // LTR rejects a busy task
+    task(3);
+    put(stack + 0x20, 12);
+    run();
+    fault_frame(12, at + 6); // system selectors must use the GDT
+    // Route INT 20h via an intermediate privilege level. Only its own
+    // ring-specific TSS pair can reach this stack. A trap gate preserves IF
+    // because this handler lacks the IOPL to restore it with IRET.
+    constexpr unsigned middle = 0x156001;
+    auto intermediate = [&](unsigned ring) {
+        task(3);
+        put(0x201, 63);
+        descriptor(gdt + 48, handler, 0xff, 0x9a | (ring << 5));
+        descriptor(gdt + 56, middle, 0xff, 0x92 | (ring << 5));
+        put(tss + 2 + ring * 4, 0x90);
+        put(tss + 4 + ring * 4, 56 + ring);
+        gate(0x20, 0xe7, 48);
+        put(idt + 0x100, 0x60);
+        std::fill_n(mem.bytes.begin() + middle, 0x100, 0xcc);
+    };
+    for (unsigned ring : {1u, 2u}) {
+        intermediate(ring);
+        run();
+        outer_fault(3, 0, 17);
+        Require(word(middle + 0x86) == 13 && word(middle + 0x88) == 7 &&
+                word(middle + 0x8a) == 0x202 && word(middle + 0x8c) == 0x6e &&
+                word(middle + 0x8e) == 15 && mem.bytes[gdt + 61] == (0x93 | (ring << 5)),
+                "wrong intermediate stack or frame");
+    }
+    for (unsigned failure : {0u, 1u, 2u, 3u}) {
+        intermediate(2);
+        gate(failure < 2 ? 10 : 12);
+        if (failure == 0) put(gdt + 40, 12);       // truncated SS2
+        if (failure == 1) put(tss + 12, 57);       // SS2 has RPL 1
+        if (failure == 2) mem.bytes[gdt + 61] = 0x52; // not present
+        if (failure == 3) put(tss + 10, 9);        // frame would wrap
+        run();
+        Require(dut.halted && dut.cs == 24 && word(stack + 0xd4) == (failure ? 56 : 40) &&
+                word(stack + 0xd6) == 11 && word(stack + 0xd8) == 7 &&
+                word(stack + 0xdc) == 0x6e && word(stack + 0xde) == 15 && mem.bytes[gdt + 53] == 0xda &&
+                std::all_of(mem.bytes.begin() + middle, mem.bytes.begin() + middle + 0x100,
+                            [](uint8_t v) { return v == 0xcc; }),
+                "invalid TSS or stack committed a partial switch");
+    }
+    for (unsigned modrm : {0xd0u, 0xd8u}) {
+        task(3);
+        put(user, 0x000f);
+        mem.bytes[user + 2] = modrm; // LLDT / LTR outside ring zero
+        run();
+        outer_fault(3, 0, 0);
+    }
+    task(3);
+    put(code + at + 1, 0); // LLDT with a null selector disables local lookup
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0x22) == 0 &&
+            word(stack + 0x78) == 4 && mem.bytes[ldt + 5] == 0xfa, "null LDTR accepted local CS");
+    std::cout << "PASS PC286 LDT, TSS, interrupt stack switches and outer IRET\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {

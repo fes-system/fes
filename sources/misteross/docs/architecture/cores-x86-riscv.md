@@ -691,7 +691,7 @@ can follow the first half of an odd word directly with its second Ts.
 PUSHA, POPA, SGDT and SIDT can chain words on the last Tc. HOLD may
 separate words and the sequencer retains the next address until admission.
 The [experimental protected entry](../../cores/fes-pc286/README.md#experimental-protected-mode-entry)
-uses the same three-word bus sequence for LGDT and GDT descriptor reads.
+uses the same three-word bus sequence for LGDT, GDT and LDT descriptor reads.
 It validates the selector against the full eight-byte slot before any read.
 The execution unit checks the descriptor and waits for any accessed-bit
 store before installing the cache. A far jump uses the normal redirect to
@@ -699,8 +699,8 @@ flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
 Protected dispatch checks data and stack limits before the operand sequencer
 can start. Board configurations leave this path disabled.
 
-For ring 0 event delivery the execution unit reuses the table sequencer
-to read the IDT gate and its GDT code descriptor. The limit check covers
+For event delivery the execution unit reuses the table sequencer
+to read the IDT gate and its target code descriptor. The limit check covers
 the full eight-byte slot. Gate type, presence, target offset and space
 for the entire stack frame are checked before the first push. The handler
 receives FLAGS, CS, IP and, for faults that supply one, a final error word.
@@ -710,6 +710,18 @@ after it. Interrupt gates clear IF and trap gates preserve it. Both clear
 TF and NT. Same-level IRET reads all three words without advancing SP,
 validates the target descriptor and commits the return through the normal
 redirect path. An invalid return can therefore fault on the original stack.
+
+LLDT and LTR cache GDT system descriptors. LTR waits for its busy-bit
+store before exposing the new TR. A selector with TI set uses the cached
+LDT and preserves TI in selector errors. The execution unit checks CPL,
+RPL and descriptor privilege separately. Software interrupts also check
+the gate DPL. An inward gate reads SP and SS at offsets 2 + 4 × DPL and
+4 + 4 × DPL in the current TSS. An outward IRET obtains them from the
+last two words of the five-word frame. Both paths stage the code cache
+while validating the new stack. The original CPL determines which FLAGS
+bits IRET may change. Cached DS and ES privileges determine which data
+selectors must be cleared on return. The TSS supplies stacks within a
+single task. Hardware task switching remains unsupported.
 
 The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O

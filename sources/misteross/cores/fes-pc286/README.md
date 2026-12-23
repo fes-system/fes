@@ -14,8 +14,8 @@ make -C sources/misteross sim-fes-pc286
 
 ## Experimental protected-mode entry
 
-Run `make -C sources/misteross sim-fes-pc286-protected` for the ring 0
-bootstrap test. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
+Run `make -C sources/misteross sim-fes-pc286-protected` for the protected-mode
+guest tests. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
 The normal native regression also runs this separate build. DE10 and
 DE25 keep the parameter off.
 
@@ -25,8 +25,8 @@ SS from registers, accesses data through DS and ES and pushes and pops
 a word through SS. The test checks the accessed bits, sticky PE, reset,
 fetch and operand limits, and READY and HOLD throughout the transition.
 
-The supported descriptors are present ring 0 readable nonconforming code
-and writable expand-up data with GDT selectors at RPL 0. The instruction
+The core accepts readable nonconforming code and writable expand-up data
+in the GDT or LDT at all four privilege levels. The instruction
 subset includes direct far jumps, register SMSW and LMSW, immediate
 register moves, segment register transfers, accumulator moves with direct
 offsets, general-register PUSH and POP, register DIV and IDIV, CLI, STI,
@@ -37,8 +37,8 @@ NOP and HLT. Unsupported instructions stop explicitly.
 The same test loads and stores the IDTR in both modes. In real mode,
 LIDT relocates the four-byte vector table. In protected mode, INT n, INT3,
 INTO, external INTR and CPU exceptions use 16-bit interrupt and trap gates.
-Handlers run at ring 0 on the current stack. IRET validates the return
-frame before restoring CS:IP, FLAGS and SP. The
+Same-level handlers use the current stack. IRET validates the return
+frame before restoring CS:IP, FLAGS and the stack. The
 [Intel 80286 reference, chapter 9](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=172)
 describes the frame and error codes.
 
@@ -49,9 +49,26 @@ They check nested handlers, the external error-code bit, interrupt wake
 from HLT, and an IRET fault with the original frame intact. A handler
 can pop the error code, adjust the saved IP and resume the program.
 
+### Local descriptors and privilege changes
+
+LLDT and LTR load the hidden table bases and limits from GDT system
+descriptors. LTR marks the available 286 TSS busy. SLDT and STR expose
+the selectors. These instructions support register and memory operands.
+A null LDTR disables local lookup. With a loaded LDT, selector 0007h
+names its first slot at RPL 3.
+
+The guest returns from ring 0 to a local code segment with IRET, pushes
+a marker, calls an interrupt gate and recovers the marker on return.
+The CPU reads SS:SP for the target ring from the current TSS, checks
+the incoming stack and saves the previous SS and SP ahead of FLAGS,
+CS and IP. Tests exercise each TSS stack pair, invalid TSS (#TS),
+stack faults, gate DPL checks, denied privileged operations and the
+invalidation of inaccessible data segments on outer returns.
+See the [Intel iAPX 286 reference, task state](https://bitsavers.computerhistory.org/components/intel/80286/210498-003_iAPX_286_Programmers_Reference_1985.pdf#page=143).
+
 The bootstrap requires a loaded protected SS before servicing faults.
 Failed double-fault delivery stops with `unsupported`. There is no shutdown
-bus cycle, LDT, task gate, task return or privilege-level change yet.
+bus cycle, call gate, task gate, hardware task switch or nested task return.
 The protected path has no silicon timing calibration. Windows 3.1 Standard
 Mode remains a target.
 

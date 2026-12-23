@@ -3,13 +3,13 @@
 // Bootstrap length decoder. A partial instruction can be held by the IU
 // while the six-byte bus queue fetches more bytes. Segment and repeat
 // prefixes are carried with the decoded instruction, not made global.
-module fes_286_decode (
+module fes_286_decode #(parameter bit PROTECTED_ENTRY = 0) (
     input  wire [79:0] bytes,
     input  wire [3:0]  count,
     output logic [3:0] size,
     output logic [47:0] body,
     output logic [1:0] repeat_kind, segment_index,
-    output logic       segment_override, system_group,
+    output logic       segment_override, system_group, selector_group,
     output logic       complete, halt, transfer
 );
     logic [3:0] prefix_count, body_size, disp;
@@ -43,15 +43,16 @@ module fes_286_decode (
 
         body = 48'(bytes >> (8 * prefix_count));
         op = body[7:0];
-        // 0F 01 /r has an extra opcode byte. Keep the actual instruction
+        // 0F 00 and 0F 01 /r has an extra opcode byte. Keep the actual instruction
         // length but align ModR/M and displacement for the same EA unit.
         system_group = body[15:0] == 16'h010f;
-        if (system_group) body = {8'd0, body[47:16], op};
+        selector_group = PROTECTED_ENTRY && body[15:0] == 16'h000f;
+        if (system_group || selector_group) body = {8'd0, body[47:16], op};
         mode = body[15:14];
         rm = body[10:8];
         disp = mode == 2 || (mode == 0 && rm == 6) ? 4'd2 : mode == 1 ? 4'd1 : 4'd0;
         casez (op)
-            8'h0f: body_size = system_group ? 4'd3 + disp : 4'd2;
+            8'h0f: body_size = (system_group || selector_group) ? 4'd3 + disp : 4'd2;
             8'hb?, 8'h6a, 8'ha8, 8'hd4, 8'hd5, 8'he4, 8'he5, 8'he6, 8'he7, 8'heb, 8'hcd:
                 body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
             8'b101000??, 8'h68, 8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
@@ -76,6 +77,7 @@ module fes_286_decode (
             size = 10;
             body = 48'h0f;
             system_group = 0;
+            selector_group = 0;
         end
         complete = count >= size;
         halt = op == 8'hf4;
