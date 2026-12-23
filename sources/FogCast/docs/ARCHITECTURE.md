@@ -426,11 +426,14 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `dc` library, a scanned GDI selects the single installed Dreamcast
+For a `dc` library, a GDI or GD-ROM CHD selects the single installed Dreamcast
 CPU HDMI package. A package entry boots the BIOS with the drive empty.
-`catalog.OpenDreamcast` resolves regular sibling tracks under the library
-root, validates their boundaries and streams one digest over firmware and
-media. The agent stages that image by digest before the library load.
+`catalog.OpenDreamcast` resolves regular sibling files for a GDI or opens
+a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
+keeps the gap after each track in the disc address space and excludes it
+from the staged bytes. Four-frame alignment applies only inside the CHD.
+The host validates the density break and streams the same `FESGDI1` image
+and digest for either representation, including firmware. The agent stages that image by digest before the library load.
 Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
@@ -5819,7 +5822,7 @@ transition lock:
   kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores; the row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -6456,7 +6459,8 @@ and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `
 deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
-`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+`active_package` and `media_units`. A bound PC286 disk reports persistent;
+an unbound persona reports volatile. `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
 or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
 permits transitions while a shell persona is active, and `internal/misterruntime`
@@ -6478,6 +6482,16 @@ is rejected upfront as `invalid_request` without poisoning or disturbing the
 running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+For the PC286 persona, the same switch request accepts `game_id` and an
+`ata_disk` naming an already staged image, its size and its CHS geometry.
+The Linux agent resolves the staged image and per-game save root before sending
+the bound disk to the runtime; FesOS resolves the same request in its package
+store. Both start the paged ATA service and commit the disk while the 286 is
+held. Linux freezes and publishes the delta before replacement and retains the
+server until the guest is held; FesOS holds the guest and flushes before it
+releases the HPS window. A failed save prevents the switch. Kit tests are still
+needed to qualify boot and persistence on both environments.
 
 ### PC386 ATAPI CD-ROM media (unit 3)
 

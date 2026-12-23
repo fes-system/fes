@@ -649,6 +649,16 @@ public:
   return hardware_.SetDisplayRefresh(hz);
  }
 
+ Error ReadDisplayEdid(DisplayEdid* result)
+ {
+  if (!result) return Invalid("display EDID needs a result");
+  {
+   std::lock_guard<std::mutex> lock(mutex_);
+   if (!started_ || stopping_) return Busy("runtime is not started");
+  }
+  return hardware_.ReadDisplayEdid(result);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -2163,7 +2173,7 @@ public:
 	{
 		if (!result) return Invalid("missing HDMI+PR shell status output");
 		if (request.action == HdmiPrShellAction::status) {
-			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty())
 				return Invalid("HDMI+PR shell status takes no parameters");
 			return hardware_.GetHdmiPrShellStatus(result);
 		}
@@ -2171,7 +2181,7 @@ public:
 		case HdmiPrShellAction::status:
 			break;
 		case HdmiPrShellAction::start:
-			if (!request.persona.empty() || request.requires_hps_window ||
+			if (!request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty() ||
 				(request.bundle_path.empty() && request.package_id.empty()) ||
 				(!request.bundle_path.empty() && !ValidAbsolutePath(request.bundle_path)) ||
 				(!request.package_id.empty() && !ValidPackageId(request.package_id)))
@@ -2180,10 +2190,14 @@ public:
 		case HdmiPrShellAction::switch_persona:
 			if (!request.bundle_path.empty() || !request.package_id.empty() || !ValidShellPersona(request.persona))
 				return Invalid("HDMI+PR shell switch requires a valid persona");
+			if (request.has_ata_disk != !request.game_id.empty() ||
+				(request.has_ata_disk && (!native::ValidLibraryGameID(request.game_id) ||
+					(request.persona != "pc286" && request.persona != "fes.pc286"))))
+				return Invalid("HDMI+PR shell hard disk requires a pc286 persona and valid game identity");
 			break;
 		case HdmiPrShellAction::stop_to_idle:
 		case HdmiPrShellAction::shutdown:
-			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty())
 				return Invalid("HDMI+PR shell request carries unexpected parameters");
 			break;
 		}
@@ -2331,7 +2345,8 @@ public:
 				pending_fault_generation_ = 0;
 			}
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
-				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen, request.firmware_path)
+				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, request.has_ata_disk ? 120000 : 20000, result, next_gen, request.firmware_path,
+					request.game_id, request.has_ata_disk ? &request.ata_disk : nullptr)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {
@@ -2361,6 +2376,7 @@ public:
 						} else {
 							status_.capabilities.media_units = observed.media_units;
 						}
+						RecomputeComputerPersistence();
 						hdmi_pr_shell_persona_running_ = true;
 						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
 					} else {
@@ -3247,6 +3263,7 @@ Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t gen
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
 Error Runtime::SetDisplayRefresh(std::uint32_t hz) {return impl_->SetDisplayRefresh(hz);}
+Error Runtime::ReadDisplayEdid(DisplayEdid* result) {return impl_->ReadDisplayEdid(result);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,

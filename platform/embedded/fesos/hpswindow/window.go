@@ -318,17 +318,7 @@ func (w *Window) Release() error {
 	return w.releaseLocked()
 }
 
-// ReleaseAfterQuiesce polls STATUS until Held|Drained are both asserted without
-// Fault (respecting ctx and DrainTimeout), then clears the window grant.
-func (w *Window) ReleaseAfterQuiesce(ctx context.Context) error {
-	if w == nil {
-		return ErrPoisoned
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
+func (w *Window) waitForQuiesceLocked(ctx context.Context) error {
 	if err := w.checkLocked(); err != nil {
 		return err
 	}
@@ -346,7 +336,7 @@ func (w *Window) ReleaseAfterQuiesce(ctx context.Context) error {
 			return fmt.Errorf("%w while waiting for quiesce: %s", ErrFault, FaultText(w.fault))
 		}
 		if status&idleReady == idleReady {
-			return w.releaseLocked()
+			return nil
 		}
 		if time.Now().After(deadline) {
 			w.poisoned = true
@@ -361,4 +351,34 @@ func (w *Window) ReleaseAfterQuiesce(ctx context.Context) error {
 		case <-timer.C:
 		}
 	}
+}
+
+// WaitForQuiesce waits for held, drained ports without revoking the grant.
+// Paged media can keep serving accepted requests while the guest drains.
+func (w *Window) WaitForQuiesce(ctx context.Context) error {
+	if w == nil {
+		return ErrPoisoned
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.waitForQuiesceLocked(ctx)
+}
+
+// ReleaseAfterQuiesce waits for held, drained ports, then clears the grant.
+func (w *Window) ReleaseAfterQuiesce(ctx context.Context) error {
+	if w == nil {
+		return ErrPoisoned
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.waitForQuiesceLocked(ctx); err != nil {
+		return err
+	}
+	return w.releaseLocked()
 }

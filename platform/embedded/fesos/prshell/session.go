@@ -54,6 +54,15 @@ type CpuHdmiCaptureProvider interface {
 	CpuHdmiCaptureSlice(offset, length uint64) ([]byte, error)
 }
 
+// PersonaMedia owns a persona's storage while its HPS window is open.
+// Prepare runs with the new machine held; Save fences its writes while it is
+// running; Stop runs after it is held and the slot frozen, before revocation.
+type PersonaMedia interface {
+	Prepare(context.Context, corepackage.Descriptor, uint32, *BridgeGP, HPSWindowBackend) error
+	Save(context.Context, *BridgeGP) error
+	Stop(context.Context) error
+}
+
 // SessionConfig wires hardware or mock backends for a persistent HDMI+PR shell session.
 type SessionConfig struct {
 	FPGA      FPGABackend
@@ -91,6 +100,7 @@ type Session struct {
 	observedCaps    uint16
 	observedCaps32  uint32
 	hotSwapCount    uint64
+	activeMedia     PersonaMedia
 }
 
 // NewSession constructs an idle Session controller over cfg.
@@ -198,6 +208,11 @@ func (s *Session) SwitchPersona(ctx context.Context, personaIDOrCoreID string, r
 }
 
 func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool, firmware []byte) (protocol.HdmiPrShellStatus, error) {
+	return s.SwitchPersonaWithMedia(ctx, personaIDOrCoreID, requiresHPSWindow, firmware, nil)
+}
+
+// SwitchPersonaWithMedia installs media before releasing the selected machine.
+func (s *Session) SwitchPersonaWithMedia(ctx context.Context, personaIDOrCoreID string, requiresHPSWindow bool, firmware []byte, media PersonaMedia) (protocol.HdmiPrShellStatus, error) {
 	if s == nil {
 		return protocol.HdmiPrShellStatus{}, fmt.Errorf("%w: nil session", ErrInvalidRequest)
 	}
@@ -214,12 +229,18 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 	if !ok {
 		return s.statusLocked(), fmt.Errorf("%w: unknown PR persona %q", ErrInvalidRequest, personaIDOrCoreID)
 	}
-	needsWindow := requiresHPSWindow || target.Capture != ""
+	needsWindow := requiresHPSWindow || target.Capture != "" || media != nil
+	if media != nil && s.gp == nil {
+		return s.statusLocked(), fmt.Errorf("%w: persona media requires a GP bridge", ErrInvalidRequest)
+	}
 	if target.HardwareID == IdlePersonaID && needsWindow {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot claim an HPS DDR window", ErrInvalidRequest)
 	}
 	if target.HardwareID == IdlePersonaID && len(firmware) != 0 {
 		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept firmware", ErrInvalidRequest)
+	}
+	if target.HardwareID == IdlePersonaID && media != nil {
+		return s.statusLocked(), fmt.Errorf("%w: idle persona cannot accept media", ErrInvalidRequest)
 	}
 	// Validate the snapshot before disturbing the currently running persona.
 	required := map[string]int{"fes.spectrum": 16384, "fes.c64": 36864, "fes.pcxt-dos": 73728, "fes.atari-st": 196608, "fes.apple2": 16384}[target.CoreID]
@@ -236,6 +257,12 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 	// Step A: hold outgoing core reset and release any open HPS window while frozen.
 	s.hasDescriptor = false
 	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.activeMedia != nil {
+		if err := s.activeMedia.Save(ctx, s.gp); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+	}
 	if s.coreRunning && s.gp != nil {
 		if err := s.gp.HoldReset(ctx); err != nil {
 			s.poisoned = true
@@ -248,6 +275,15 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
+	}
+	if s.activeMedia != nil {
+		if err := s.activeMedia.Stop(ctx); err != nil {
+			s.poisoned = true
+			return s.statusLocked(), err
+		}
+		s.activeMedia = nil
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
 		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
 			s.poisoned = true
 			return s.statusLocked(), err
@@ -311,10 +347,25 @@ func (s *Session) SwitchPersonaWithFirmware(ctx context.Context, personaIDOrCore
 			s.poisoned = true
 			return s.statusLocked(), err
 		}
+		if media != nil {
+			s.activeMedia = media
+			if err := media.Prepare(ctx, desc, caps, s.gp, s.hpsWindow); err != nil {
+				// The machine has not been released, but the window's Held bit
+				// reflects the PR slot, not the execution reset. Freeze first.
+				if s.prControl.Freeze(ctx) == nil && media.Stop(ctx) == nil {
+					s.activeMedia = nil
+				}
+				s.poisoned = true
+				return s.statusLocked(), err
+			}
+		}
 		defersReleaseForMedia := (desc.ABI.ID == rag.FesApplicationABIID && caps&rag.FesApplicationCapabilityMediaBlob != 0) ||
 			(desc.ABI.ID == rag.FesSimpleComputerABIID && caps&rag.FesSimpleComputerCapabilityMediaBlobStream != 0)
 		if !defersReleaseForMedia {
 			progress("release", len(firmware))
+			// A failed exchange can still have released the guest. Shutdown
+			// must hold it before stopping media or revoking its window.
+			s.coreRunning = true
 			if err := s.gp.Release(ctx); err != nil {
 				s.poisoned = true
 				return s.statusLocked(), err
@@ -386,6 +437,12 @@ func (s *Session) Shutdown(ctx context.Context) error {
 	}
 	s.hasDescriptor = false
 	s.activeDesc = corepackage.Descriptor{}
+	if s.coreRunning && s.activeMedia != nil {
+		if err := s.activeMedia.Save(ctx, s.gp); err != nil {
+			s.poisoned = true
+			return err
+		}
+	}
 	if s.coreRunning && s.gp != nil {
 		if err := s.gp.HoldReset(ctx); err != nil {
 			s.poisoned = true
@@ -398,6 +455,15 @@ func (s *Session) Shutdown(ctx context.Context) error {
 			s.poisoned = true
 			return err
 		}
+	}
+	if s.activeMedia != nil {
+		if err := s.activeMedia.Stop(ctx); err != nil {
+			s.poisoned = true
+			return err
+		}
+		s.activeMedia = nil
+	}
+	if s.hpsWindow != nil && s.hpsWindow.IsOpen() {
 		if err := s.hpsWindow.ReleaseAfterQuiesce(ctx); err != nil {
 			s.poisoned = true
 			return err
