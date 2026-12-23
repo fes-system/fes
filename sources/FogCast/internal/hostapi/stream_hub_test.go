@@ -350,6 +350,7 @@ type selectableHubDisplayMock struct {
 	hubDisplayMock
 	mu       sync.Mutex
 	selected fogcast.TargetConfig
+	session  string
 	targets  []string
 }
 
@@ -357,6 +358,12 @@ func (m *selectableHubDisplayMock) SelectedTargetConfig() fogcast.TargetConfig {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.selected
+}
+
+func (m *selectableHubDisplayMock) SessionTargetName() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.session
 }
 
 func (m *selectableHubDisplayMock) setSelected(name string) {
@@ -432,6 +439,38 @@ func TestStreamHubDefaultTargetFollowsSelectedChange(t *testing.T) {
 	svc.mu.Unlock()
 	if len(gotTargets) != 2 || gotTargets[0] != "kit-a" || gotTargets[1] != "kit-b" {
 		t.Fatalf("expected opens [kit-a kit-b], got %v", gotTargets)
+	}
+}
+
+func TestStreamHubDefaultTargetPrefersSessionTargetName(t *testing.T) {
+	prA, pwA := io.Pipe()
+	defer pwA.Close()
+
+	svc := &selectableHubDisplayMock{
+		selected: fogcast.TargetConfig{Name: "kit-b", Enabled: true},
+		session:  "kit-a",
+	}
+	svc.fn = func(_ context.Context, _ string, _ protocol.DisplayStreamOptions) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/octet-stream"}},
+			Body:       prA,
+		}, nil
+	}
+
+	hub := hostapi.NewStreamHub()
+	opts := protocol.DisplayStreamOptions{Source: "raw", Format: "raw", FPS: 15}.Normalize()
+	sub, _, err := hub.SubscribeDisplay(context.Background(), svc, "", opts)
+	if err != nil {
+		t.Fatalf("sub failed: %v", err)
+	}
+	defer sub.Close()
+
+	svc.mu.Lock()
+	gotTargets := append([]string(nil), svc.targets...)
+	svc.mu.Unlock()
+	if len(gotTargets) != 1 || gotTargets[0] != "kit-a" {
+		t.Fatalf("expected SessionTargetName kit-a to take precedence over selected kit-b, got %v", gotTargets)
 	}
 }
 

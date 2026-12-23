@@ -241,20 +241,17 @@ func resolveStreamTarget(svc any, rawTarget string) string {
 	if name := strings.TrimSpace(rawTarget); name != "" {
 		return name
 	}
-	var fallback string
-	if sel, ok := svc.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
-		cfg := sel.SelectedTargetConfig()
-		if cfg.Name != "" && cfg.Enabled {
-			return strings.TrimSpace(cfg.Name)
-		}
-		fallback = strings.TrimSpace(cfg.Name)
-	}
 	if sess, ok := svc.(interface{ SessionTargetName() string }); ok {
 		if name := strings.TrimSpace(sess.SessionTargetName()); name != "" {
 			return name
 		}
 	}
-	return fallback
+	if sel, ok := svc.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
+		if name := strings.TrimSpace(sel.SelectedTargetConfig().Name); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // SubscribeDisplay attaches to the shared display stream for (target, opts),
