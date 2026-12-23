@@ -2,7 +2,7 @@
  * Stands in for the board's secure monitor: starts U-Boot at EL2 and answers
  * the one question of the start script as the test asked, at SIM.
  */
-#define SIM	0x90000000	/* +0 call status, +4 mailbox status, +8 firmware */
+#define SIM	0x90000000	/* +0 status, +4 firmware, +8 tries without answer */
 #define UART	0x09000000
 	.text
 	.global	_start
@@ -24,34 +24,27 @@ _start:	adr	x0, vectors
 	.balign	2048
 vectors:
 	.org	vectors + 0x400
-	ldr	x9, =SIM
-	ldr	w11, =0xc200003c
+	ldr	w11, =0xc200001f
 	cmp	x0, x11
-	ccmp	x1, #4, #0, eq
+	ccmp	x1, #0, #0, eq
 	ccmp	x2, #0, #0, eq
-	ccmp	x3, #0, #0, eq
-	ccmp	x4, #0, #0, eq
-	ccmp	x6, #6, #0, eq
-	b.ne	wrong
-	tst	x5, #63
-	b.ne	wrong
-	mov	x11, #0x82000000	/* the monitor's own memory is below */
-	cmp	x5, x11
-	b.lo	wrong
-	ldr	w0, [x9]
-	ldr	w1, [x9, #4]
-	ldr	w10, [x9, #8]
-	stp	wzr, w10, [x5]
-	mov	x2, #6
-	b	done
-wrong:	ldr	x9, =UART
-	adr	x10, text
+	adr	x10, right
+	adr	x11, wrong
+	csel	x10, x10, x11, eq
+	ldr	x9, =UART
 1:	ldrb	w11, [x10], #1
 	str	w11, [x9]
 	cbnz	w11, 1b
-	mov	x0, #4
-	mov	x1, #0x3ff
+	ldr	x9, =SIM
+	ldr	w0, [x9]
+	ldr	w1, [x9, #4]
+	ldr	w10, [x9, #8]
+	cbz	w10, done
+	sub	w10, w10, #1
+	str	w10, [x9, #8]
+	mov	x0, #4			/* no answer this time */
 done:	/* The calling rules let a monitor change these. */
+	mov	x2, #-1
 	mov	x3, #-1
 	mov	x4, #-1
 	mov	x5, #-1
@@ -68,7 +61,8 @@ done:	/* The calling rules let a monitor change these. */
 	mov	x16, #-1
 	mov	x17, #-1
 	eret
-text:	.asciz	"\nSIM wrong question\n"
+right:	.asciz	"\nSIM question\n"
+wrong:	.asciz	"\nSIM wrong question\n"
 	.balign	8
 	.ltorg
 	.org	vectors + 0x800

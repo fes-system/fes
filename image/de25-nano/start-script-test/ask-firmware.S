@@ -1,43 +1,36 @@
 /*
  * The program that the start script writes into memory and starts with "go":
- * returns 0 if the chip's firmware is the one in FES's flash contents, else 1.
- * U-Boot has no command for this question, but asks the secure monitor in the
- * same way for its own mailbox commands. scripts/de25_boot_contract.py holds the
- * words; run.py compares them with this file. It uses only registers that a
- * function may change.
+ * asks the secure monitor which firmware the chip runs and leaves the version
+ * in `answer`, or 0 if there was no answer in three tries. U-Boot has no command
+ * for this question. Linux's FPGA manager asks the same at every start.
  *
- * The secure monitor writes the answer past the caches and then cleans them. So
- * the zeros must leave the cache before the call, or they would overwrite the
- * answer, and the read after it must not come from the cache. The virtual
- * machine of run.py has no caches: only a board can test that.
+ * The monitor gives up after about 0.4 s, so this ends within 2 s. The version
+ * comes back in a register: no memory is shared with the monitor.
+ * scripts/de25_boot_contract.py holds the words; run.py compares them.
  */
 	.text
-	adr	x5, answer
-	stp	xzr, xzr, [x5]
-	dc	civac, x5
-	dsb	sy
-	mov	w0, #0x3c		/* INTEL_SIP_SMC_MBOX_SEND_CMD */
+	stp	x19, x20, [sp, #-16]!	/* the monitor may change x0 to x17 */
+	mov	w19, #3
+ask:	mov	w0, #0x1f		/* INTEL_SIP_SMC_FIRMWARE_VERSION */
 	movk	w0, #0xc200, lsl #16
-	mov	x1, #4			/* CONFIG_STATUS */
-	mov	x2, #0			/* no arguments */
-	mov	x3, #0
-	mov	x4, #0			/* not urgent */
-	mov	x6, #6			/* words of answer */
-	mov	x7, #0
+	mov	x1, #0
+	mov	x2, #0
 	smc	#0
-	orr	x0, x0, x1		/* the call's and the mailbox's status */
-	cbnz	x0, no
-	adr	x5, answer
-	dc	civac, x5
-	dsb	sy
-	ldr	w1, answer + 4		/* the firmware's version */
-	and	w1, w1, #0xffffff
-	mov	w2, #0x0300		/* 26.3.0 */
-	movk	w2, #0x1a, lsl #16
-	cmp	w1, w2
-	cset	w0, ne
+	cbz	x0, store
+	subs	w19, w19, #1
+	b.eq	end
+	mrs	x0, cntfrq_el0		/* a quarter of a second */
+	mrs	x20, cntpct_el0
+	add	x20, x20, x0, lsr #2
+wait:	isb
+	mrs	x0, cntpct_el0
+	cmp	x0, x20
+	b.lo	wait
+	b	ask
+store:	adr	x0, answer
+	str	w1, [x0]
+end:	ldp	x19, x20, [sp], #16
+	mov	w0, #0
 	ret
-no:	mov	w0, #1
-	ret
-	.balign	64
-answer:
+	.balign	8
+answer:	.quad	0

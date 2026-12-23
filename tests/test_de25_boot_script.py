@@ -52,9 +52,9 @@ class BootScriptTests(unittest.TestCase):
             "another register": text.replace("0x10d120dc", "0x10d120d8"),
             "another word of the program": text.replace("d4000003", "d4000002"),
             "no question": text.replace(contract.START_ORDER_CHECK, ""),
-            "splash for every start": text.replace("${fes_fpga_first} = 0", "${fes_fpga_first} = 1"),
+            "splash for every start": text.replace("${fes_fpga_firmware} = 1a0300", "${fes_fpga_firmware} != 0"),
             "manager always on": text.replace(manager, ""),
-            "changed again later": text.replace(tree, tree + "        setenv fes_fpga_first 0;\n"),
+            "changed again later": text.replace(tree, tree + "        setenv fes_fpga_firmware 1a0300;\n"),
             "tree changed before it is loaded": text.replace(manager, "").replace(tree, manager + tree),
             "twice": text.replace(manager, manager * 2),
         }.items():
@@ -69,13 +69,11 @@ class BootScriptTests(unittest.TestCase):
 
     def test_question_for_the_firmware(self):
         words = contract.ASK_FIRMWARE
-        # movz w2 and movk w2 hold the version.
-        low, high = (word >> 5 & 0xFFFF for word in words if word & 0xDF80001F in (0x52800002, 0x52A00002))
-        self.assertEqual(high << 16 | low, contract.FES_FLASH_FIRMWARE)
-        # The monitor writes past the caches: clean before the call and after it.
-        clean, smc = [0xD50B7E25, 0xD5033F9F], words.index(0xD4000003)
-        self.assertEqual(list(words[2:4]), clean)
-        self.assertEqual(list(words[smc + 4:smc + 6]), clean)
+        # One call, INTEL_SIP_SMC_FIRMWARE_VERSION, and an empty answer after the program.
+        self.assertEqual(words.count(0xD4000003), 1)
+        self.assertEqual(words[2:4], (0x528003E0, 0x72B84000))
+        self.assertEqual(words[-2:], (0, 0))
+        self.assertIn(f"*0x{contract.ASK_FIRMWARE_ANSWER:x} ", contract.START_ORDER_CHECK)
         # The script writes it in order.
         written = re.findall(r"mw\.q ([0-9a-f]+) ([0-9a-f]{16});", contract.START_ORDER_CHECK)
         self.assertEqual([int(address, 16) for address, _ in written],

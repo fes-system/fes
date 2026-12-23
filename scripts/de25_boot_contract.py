@@ -255,17 +255,18 @@ def parse_uboot_mmroot(data):
 # image/de25-nano/start-script-test/ask-firmware.S.
 FES_FLASH_FIRMWARE = 0x1A0300
 
-# image/de25-nano/start-script-test/ask-firmware.S, assembled: "go" returns
-# true if the chip's running firmware is FES_FLASH_FIRMWARE. U-Boot has no
-# command of its own for this question.
+# image/de25-nano/start-script-test/ask-firmware.S, assembled: "go" leaves the
+# version of the chip's running firmware in the last word pair, 0 for no answer.
+# U-Boot has no command of its own for this question.
 ASK_FIRMWARE = (
-    0x10000405, 0xA9007CBF, 0xD50B7E25, 0xD5033F9F, 0x52800780, 0x72B84000,
-    0xD2800081, 0xD2800002, 0xD2800003, 0xD2800004, 0xD28000C6, 0xD2800007,
-    0xD4000003, 0xAA010000, 0xB5000160, 0x10000225, 0xD50B7E25, 0xD5033F9F,
-    0x180001E1, 0x12005C21, 0x52806002, 0x72A00342, 0x6B02003F, 0x1A9F07E0,
-    0xD65F03C0, 0x52800020, 0xD65F03C0, 0xD503201F,
+    0xA9BF53F3, 0x52800073, 0x528003E0, 0x72B84000, 0xD2800001, 0xD2800002,
+    0xD4000003, 0xB4000160, 0x71000673, 0x54000160, 0xD53BE000, 0xD53BE034,
+    0x8B400A94, 0xD5033FDF, 0xD53BE020, 0xEB14001F, 0x54FFFFA3, 0x17FFFFF1,
+    0x100000C0, 0xB9000001, 0xA8C153F3, 0x52800000, 0xD65F03C0, 0xD503201F,
+    0x00000000, 0x00000000,
 )
 ASK_FIRMWARE_ADDRESS = 0x82000000
+ASK_FIRMWARE_ANSWER = ASK_FIRMWARE_ADDRESS + 4 * len(ASK_FIRMWARE) - 8
 
 
 def _write_ask_firmware() -> str:
@@ -285,21 +286,22 @@ def _write_ask_firmware() -> str:
 # - It is configured: either the FPGA started first, or this is a restart with a
 #   core still loaded. The chip runs the firmware that it read from the flash at
 #   power-on, so its version tells them apart, also between the flash change and
-#   switching the power off. No answer counts as "FPGA first".
+#   switching the power off.
+# - No answer in three tries: only the splash is left out. A finished board keeps
+#   its cores, and on a factory board Linux runs with the manager on, too.
+_OURS = f"{FES_FLASH_FIRMWARE:x}"
 START_ORDER_CHECK = (
-    '        setenv fes_fpga_first 0;\n'
+    f'        setenv fes_fpga_firmware {_OURS};\n'
     '        setenv fes_fpga_ready 0;\n'
     '        setexpr.l fes_fpga_ready *0x10d120dc "&" 3;\n'
     '        if test ${fes_fpga_ready} = 3; then\n'
+    '                setenv fes_fpga_firmware 0;\n'
     + _write_ask_firmware() +
     '                dcache flush;\n'
     '                icache flush;\n'
-    f'                if go {ASK_FIRMWARE_ADDRESS:x}; then\n'
-    '                        echo "Restart with a core loaded";\n'
-    '                else\n'
-    '                        echo "The FPGA started first: no splash, no cores";\n'
-    '                        setenv fes_fpga_first 1;\n'
-    '                fi;\n'
+    f'                go {ASK_FIRMWARE_ADDRESS:x};\n'
+    f'                setexpr.l fes_fpga_firmware *0x{ASK_FIRMWARE_ANSWER:x} "&" ffffff;\n'
+    '                echo "FPGA configured before U-Boot, firmware ${fes_fpga_firmware}";\n'
     '        fi;\n'
 )
 _SPLASH = (
@@ -308,12 +310,12 @@ _SPLASH = (
     '        fi;\n'
 )
 SPLASH_UNLESS_FPGA_FIRST = (
-    '        if test ${fes_fpga_first} = 0; then\n'
+    f'        if test ${{fes_fpga_firmware}} = {_OURS}; then\n'
     + "".join("        " + line for line in _SPLASH.splitlines(keepends=True)) +
     '        fi;\n'
 )
 NO_MANAGER_IF_FPGA_FIRST = (
-    '        if test ${fes_fpga_first} = 1; then\n'
+    f'        if test ${{fes_fpga_firmware}} != {_OURS} -a ${{fes_fpga_firmware}} != 0; then\n'
     '                fdt addr ${fdt_addr_r};\n'
     '                fdt resize 1000;\n'
     '                fdt set /firmware/svc/fpga-mgr status disabled;\n'

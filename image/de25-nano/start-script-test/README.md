@@ -12,13 +12,12 @@ board. The reasons are beside `START_ORDER_CHECK` in
 | Flash changed, power not switched off yet | yes | not 26.3.0 | no | off |
 | FES flash, power switched on | no | not asked | yes | on |
 | FES flash, restart with a core loaded | yes | 26.3.0 | yes | on |
-| Any, no answer | yes | none | no | off |
+| Any, no answer in three tries | yes | none | no | on |
 
 `run.py` runs the script in U-Boot in a virtual machine, with these stand-ins:
 `monitor.S` for the secure monitor, `fpga.c` for the `fpga` command, `kernel.S`
 for Linux. It also compares `ask-firmware.S` with the words in the script. It
-can't show that a real board gives the expected answers, and the virtual machine has
-no caches.
+can't show that a real board gives the expected answers.
 
 U-Boot has to be the board's source (terasic/u-boot-socfpga, commit
 d0f8813fd6bf8191d49c8b8d2035ffd2ae10c413), since the script depends on its

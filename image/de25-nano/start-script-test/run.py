@@ -29,28 +29,31 @@ REGISTER, SIM = "*0x10d120dc", 0x90000000
 OURS, FACTORY = contract.FES_FLASH_FIRMWARE, 0x00190101
 MANAGER = "/firmware/svc/fpga-mgr"
 SPLASH = bytes(12345)
-# name: register, monitor (call status, mailbox status, firmware), expected
+# name: register, monitor (status, firmware, tries without answer), expected
 # (questions, splash loads, manager on), other settings
 CASES = {
-    "finished board, power on": (0, (0, 0, OURS), (0, 1, True), {}),
-    "finished board, power on, other bits set": (0xFFFFFFFC, (0, 0, OURS), (0, 1, True), {}),
-    "finished board, FPGA half configured": (1, (0, 0, OURS), (0, 1, True), {}),
-    "finished board, restart with a core": (3, (0, 0, OURS), (1, 1, True), {}),
-    "finished board, restart, other bits set": (0xFFFFFFFF, (0, 0, 0x5A000000 | OURS), (1, 1, True), {}),
-    "factory flash": (3, (0, 0, FACTORY), (1, 0, False), {}),
-    "factory flash, newer firmware": (3, (0, 0, OURS + 1), (1, 0, False), {}),
-    "configured, the monitor refuses": (3, (2, 0x3FF, OURS), (1, 0, False), {}),
-    "configured, the mailbox fails": (3, (0, 0x3FF, OURS), (1, 0, False), {}),
-    "configured, empty answer": (3, (0, 0, 0), (1, 0, False), {}),
+    "finished board, power on": (0, (0, OURS, 0), (0, 1, True), {}),
+    "finished board, power on, other bits set": (0xFFFFFFFC, (0, OURS, 0), (0, 1, True), {}),
+    "finished board, FPGA half configured": (1, (0, OURS, 0), (0, 1, True), {}),
+    "finished board, restart with a core": (3, (0, OURS, 0), (1, 1, True), {}),
+    "finished board, restart, other bits set": (0xFFFFFFFF, (0, 0x5A000000 | OURS, 0), (1, 1, True), {}),
+    "finished board, restart, answers at the second try": (3, (0, OURS, 1), (2, 1, True), {}),
+    "finished board, restart, answers at the third try": (3, (0, OURS, 2), (3, 1, True), {}),
+    "finished board, restart, no answer": (3, (0, OURS, 9), (3, 0, True), {}),
+    "factory flash": (3, (0, FACTORY, 0), (1, 0, False), {}),
+    "factory flash, answers at the third try": (3, (0, FACTORY, 2), (3, 0, False), {}),
+    "factory flash, newer firmware": (3, (0, OURS + 1, 0), (1, 0, False), {}),
+    "configured, the monitor refuses": (3, (2, OURS, 0), (3, 0, True), {}),
+    "configured, unknown call": (3, (0xFFFFFFFF, OURS, 0), (3, 0, True), {}),
+    "configured, empty answer": (3, (0, 0, 0), (1, 0, True), {}),
     "wrong choice: factory flash taken as finished, splash fails":
-        (3, (0, 0, OURS), (1, 1, True), {"env": "setenv sim_fpga_fails 1;"}),
+        (3, (0, OURS, 0), (1, 1, True), {"env": "setenv sim_fpga_fails 1;"}),
     "wrong choice: factory flash, register reads 0, splash fails":
-        (0, (0, 0, FACTORY), (0, 1, True), {"env": "setenv sim_fpga_fails 1;"}),
-    "wrong choice: finished board, no answer": (3, (4, 4, 0), (1, 0, False), {}),
+        (0, (0, FACTORY, 0), (0, 1, True), {"env": "setenv sim_fpga_fails 1;"}),
     "saved settings from before":
-        (0, (0, 0, OURS), (0, 1, True), {"env": "setenv fes_fpga_first 1; setenv fes_fpga_ready 3;"}),
-    "no splash on the card": (0, (0, 0, OURS), (0, 0, True), {"splash": False}),
-    "factory flash, device tree without the manager": (3, (0, 0, FACTORY), (1, 0, None), {"manager": False}),
+        (0, (0, OURS, 0), (0, 1, True), {"env": "setenv fes_fpga_firmware 190101; setenv fes_fpga_ready 3;"}),
+    "no splash on the card": (0, (0, OURS, 0), (0, 0, True), {"splash": False}),
+    "factory flash, device tree without the manager": (3, (0, FACTORY, 0), (1, 0, None), {"manager": False}),
 }
 
 
@@ -141,7 +144,7 @@ def judge(log, expected):
     tree[reserve:reserve + 16] = bytes(16)
     nodes, _ = contract.parse_fdt(bytes(tree))
     found = {
-        "questions": (log.count("\n## Starting application at 0x82000000"), questions),
+        "questions": (log.count("\nSIM question\n"), questions),
         "splash loads": (log.count(f"\nSIM fpga load 0 0x82000000 {len(SPLASH):x}\n"), splashes),
         "bootargs": (nodes["/chosen"]["bootargs"], b"console=ttyS0,115200 root=/dev/mmcblk0p2 rw rootwait\0"),
         "manager": (nodes.get(MANAGER, {"status": None}).get("status", b"okay\0"),
