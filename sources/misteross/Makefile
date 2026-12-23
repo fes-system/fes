@@ -3260,7 +3260,7 @@ pc286-protected-system-build:
 		--defsym PC286_AT_SYSTEM=1 -o $(PC286_PM_SYSTEM)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_PM_SYSTEM)/bios.o $(PC286_PM_SYSTEM)/bios.bin
 	$(PYTHON) -B scripts/pc286_diagnostic.py --protected-system --firmware $(PC286_PM_SYSTEM) --file-list $(PC286_PM_SYSTEM)/system.f
-	$(call pc286_system_model,$(PC286_PM_SYSTEM)/obj,$(PC286_PM_SYSTEM)/system.f,-GPROTECTED_ENTRY=1)
+	$(call pc286_system_model,$(PC286_PM_SYSTEM)/obj,$(PC286_PM_SYSTEM)/system.f,"-GPROTECTED_ENTRY=1'b1")
 
 sim-fes-pc286-protected-system: pc286-protected-system-build
 	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_PM_SYSTEM)/video.img
