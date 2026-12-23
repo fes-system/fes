@@ -73,6 +73,13 @@ bios-gdrom-test:
 	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG -I"$(RUNTIME_SRC)" bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
 	"$(BUILD)/bios_gdrom_test" "$(BUILD)/gdrom_task_file.img"
 
+.PHONY: yuv-test
+yuv-test:
+	mkdir -p "$(BUILD)/yuv"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_yuv -CFLAGS "-UNDEBUG" \
+		--Mdir "$(BUILD)/yuv" fes_sh4_bram_system.sv "$(abspath yuv_test.cpp)"
+	"$(BUILD)/yuv/Vfes_dreamcast_yuv"
+
 pvr-display-test:
 	mkdir -p "$(BUILD)/display"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
@@ -93,7 +100,7 @@ serial-stub-test:
 		--top-module fes_sh7091_serial_stub_tb --Mdir "$(BUILD)/serial-stub" $(RTL) fes_sh7091_serial_stub_tb.sv
 	"$(BUILD)/serial-stub/Vfes_sh7091_serial_stub_tb"
 
-test: bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
+test: bios-gdrom-test yuv-test pvr-display-test sq-stage-test serial-stub-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall $(USER_BREAK_DEFINE) --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
 		--Mdir "$(BUILD)/$(SIM_DIR)" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv fes_sh4_gpr_monitor.sv
