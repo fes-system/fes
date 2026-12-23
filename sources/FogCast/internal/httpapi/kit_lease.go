@@ -32,6 +32,22 @@ func leaseError(w http.ResponseWriter, err error) {
 	writeError(w, status, code, code)
 }
 
+const kitLeaseRevokingClaimWait = 2 * time.Second
+
+func claimWithRevokingWait(ctx context.Context, manager *internallease.Manager, claim func() (contractlease.Grant, error)) (contractlease.Grant, error) {
+	grant, err := claim()
+	if !errors.Is(err, internallease.ErrBusy) || manager.Status().State != "revoking" {
+		return grant, err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, kitLeaseRevokingClaimWait)
+	defer cancel()
+	settled, settleErr := manager.Settled(waitCtx)
+	if settleErr != nil || (settled.State != "free" && settled.State != "blocked") {
+		return grant, err
+	}
+	return claim()
+}
+
 func registerKitLeaseRoutes(mux *http.ServeMux, token string, manager *internallease.Manager) {
 	for _, action := range []string{"claim", "resume"} {
 		mux.Handle("POST /v1/kit/local/"+action, authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +64,7 @@ func registerKitLeaseRoutes(mux *http.ServeMux, token string, manager *internall
 			}
 			var grant contractlease.Grant
 			if action == "claim" {
-				grant, err = manager.ClaimLocal()
+				grant, err = claimWithRevokingWait(r.Context(), manager, manager.ClaimLocal)
 			} else {
 				grant, err = manager.ResumeLocal()
 			}
@@ -115,7 +131,9 @@ func registerKitLeaseRoutes(mux *http.ServeMux, token string, manager *internall
 					leaseError(w, internallease.ErrInvalid)
 					return
 				}
-				result, err = manager.Claim(request)
+				result, err = claimWithRevokingWait(r.Context(), manager, func() (contractlease.Grant, error) {
+					return manager.Claim(request)
+				})
 			case "takeover":
 				var request contractlease.TakeoverRequest
 				if decoder.Decode(&request) != nil || decoder.Decode(&struct{}{}) != io.EOF {

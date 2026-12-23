@@ -3083,10 +3083,19 @@ The host session service owns lifecycle mutations; the kit launcher never
 creates a second hostless owner when the configured host is unavailable.
 
 Renew and release use empty POST bodies at `/v1/kit/renew` and
-`/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
+`/v1/kit/release`. `POST /v1/kit/release` acknowledges revocation while cleanup
+runs asynchronously (`revoking`). `POST /v1/kit/claim` and
+`POST /v1/kit/local/claim` wait up to 2 seconds (bounded by the request
+context) when the lease is transiently `revoking` and retry once after cleanup
+settles to `free`, while still rejecting a `held` lease immediately with
+`409 KIT_LEASE_BUSY`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+runtime Stop. When `Stop` returns `BUSY` because another brief transition
+(such as unleased `InspectCore`) holds the coordinator lock, lease cleanup
+retries until the lock clears or the cleanup deadline expires rather than
+blocking the lease, and `InspectCore` waits up to 2 seconds for a brief
+in-flight transition to finish before returning `BUSY`. If initial peripheral neutralization fails before Stop and Stop
 then reaches idle, lease cleanup retries peripheral neutralization once against
 that idle state before blocking the lease; unconfirmed input or unrecovered
 close failures still block. Ownership becomes available only after successful
