@@ -15,6 +15,15 @@
 // - unpacks returned 128-bit beats, each with the mask of the halves the core
 //   asked for, onto DOUT and DOUT_READY.
 //
+// Read-ahead. The window answers a read in several hundred nanoseconds, about
+// the same for one word as for four, and a read waits for the writes before
+// it. A core that reads DDR3 a word at a time, as the PSX's texture cache
+// does, would spend its frame waiting. So a one-word read, with no other read
+// owed, fetches the 32-byte line its word is in, and the line's other words
+// are kept for the reads that follow. A kept word is given once, is dropped by
+// a write to its line and by any write burst, and lasts READ_AHEAD_CLOCKS at
+// most: what a core reads again, or what the HPS writes, comes from the window.
+//
 // DOUT has no backpressure, so a read is accepted only when the return FIFO
 // is sure to hold every beat of it: credit counts the return entries owed
 // to accepted reads until the core side takes them.
@@ -27,7 +36,8 @@
 module fes_mister_ddram #(
     parameter integer CMD_AW = 4,     // 16 commands
     parameter integer WDATA_AW = 6,   // 64 packed write beats
-    parameter integer RDATA_AW = 9    // 512 return entries
+    parameter integer RDATA_AW = 9,   // 512 return entries
+    parameter integer READ_AHEAD_CLOCKS = 511
 ) (
     // The core's DDRAM port, in DDRAM_CLK.
     input  wire         ddram_clk,
@@ -136,13 +146,38 @@ module fes_mister_ddram #(
     wire beat_high = first_beat ? ddram_addr[0] : write_high;
     wire last_beat = first_beat ? ddram_burstcnt == 8'd1 : write_left == 8'd1;
     wire [8:0] read_pairs = ({8'd0, ddram_addr[0]} + {1'b0, ddram_burstcnt} + 9'd1) >> 1;
-    wire [RDATA_AW:0] read_entries = {{(RDATA_AW - 8){1'b0}}, read_pairs};
+
+    // The line read ahead: its words not yet given, and the fetch that fills it.
+    reg [26:0] line_addr = 27'd0;
+    reg [63:0] line_data [0:3];
+    reg [3:0] line_valid = 4'd0;
+    reg line_filling = 1'b0;          // the next words returned are the line's
+    reg line_drop = 1'b0;             // ... and only the one asked for is wanted
+    reg [1:0] line_word = 2'd0;       // the next word of the fetch
+    reg [1:0] line_asked = 2'd0;
+    reg [9:0] line_age = 10'd0;
+    wire same_line = ddram_addr[28:2] == line_addr;
+    wire one_word = ddram_burstcnt == 8'd1;
+    // With no read owed, a kept word cannot overtake one.
+    wire quiet = credit == {(RDATA_AW + 1){1'b0}};
+    wire take_kept = take_read && one_word && quiet && same_line && line_valid[ddram_addr[1:0]];
+    wire take_line = take_read && one_word && quiet && !take_kept;
+    wire line_written = take_write && (write_left != 8'd0 || !one_word || same_line);
+    // Once the word asked for is out, the core waits the few clocks until the
+    // rest of its line is in, so a read that follows at once finds it.
+    wire line_ending = line_filling && !(rdata_valid && line_word == 2'd3) &&
+                       (line_word > line_asked || (rdata_valid && line_word == line_asked));
+    wire line_old = line_age >= READ_AHEAD_CLOCKS[9:0];
+
+    wire [RDATA_AW:0] read_entries = take_kept ? {(RDATA_AW + 1){1'b0}} :
+        take_line ? {{(RDATA_AW - 1){1'b0}}, 2'd2} : {{(RDATA_AW - 8){1'b0}}, read_pairs};
 
     // The return side: each entry gives the core one or two words.
     wire take_low = rdata_out[128] && !out_high;
     wire entry_done = rdata_valid && !core_reset &&
                       (out_high || !rdata_out[129] || !rdata_out[128]);
     assign rdata_pop = entry_done;
+    wire [63:0] returned = take_low ? rdata_out[63:0] : rdata_out[127:64];
     wire [RDATA_AW:0] credit_next = credit
         + (take_read ? read_entries[RDATA_AW:0] : {(RDATA_AW + 1){1'b0}})
         - (entry_done ? {{RDATA_AW{1'b0}}, 1'b1} : {(RDATA_AW + 1){1'b0}});
@@ -157,6 +192,8 @@ module fes_mister_ddram #(
             held_valid <= 1'b0;
             credit <= {(RDATA_AW + 1){1'b0}};
             out_high <= 1'b0;
+            line_valid <= 4'd0;
+            line_filling <= 1'b0;
             ddram_busy <= 1'b1;
         end else begin
             if (take_write) begin
@@ -179,20 +216,46 @@ module fes_mister_ddram #(
                 end
                 write_high <= !beat_high;
                 write_left <= first_beat ? ddram_burstcnt - 8'd1 : write_left - 8'd1;
-            end else if (take_read) begin
+            end else if (take_read && !take_kept) begin
                 cmd_push <= 1'b1;
-                cmd_in <= {1'b0, ddram_addr, ddram_burstcnt};
+                cmd_in <= take_line ? {1'b0, ddram_addr[28:2], 2'b00, 8'd4} : {1'b0, ddram_addr, ddram_burstcnt};
             end
 
             if (rdata_valid) begin
-                ddram_dout_ready <= 1'b1;
-                ddram_dout <= take_low ? rdata_out[63:0] : rdata_out[127:64];
+                ddram_dout_ready <= !line_filling || line_word == line_asked;
+                ddram_dout <= returned;
                 out_high <= !entry_done;
+            end else if (take_kept) begin
+                ddram_dout_ready <= 1'b1;
+                ddram_dout <= line_data[ddram_addr[1:0]];
+            end
+
+            if (line_age != 10'h3ff) line_age <= line_age + 10'd1;
+            if (rdata_valid && line_filling) begin
+                line_data[line_word] <= returned;
+                line_valid[line_word] <= line_word != line_asked && !line_drop;
+                line_word <= line_word + 2'd1;
+                if (line_word == 2'd3) line_filling <= 1'b0;
+            end
+            if (take_kept) line_valid[ddram_addr[1:0]] <= 1'b0;
+            if (line_written || line_old) begin
+                line_valid <= 4'd0;
+                line_drop <= 1'b1;
+            end
+            if (take_line) begin
+                line_addr <= ddram_addr[28:2];
+                line_valid <= 4'd0;
+                line_filling <= 1'b1;
+                line_drop <= 1'b0;
+                line_word <= 2'd0;
+                line_asked <= ddram_addr[1:0];
+                line_age <= 10'd0;
             end
             credit <= credit_next;
             // One command or beat may still be in the push register.
             ddram_busy <= cmd_level >= (1 << CMD_AW) - 2 ||
                           wdata_level >= (1 << WDATA_AW) - 2 ||
+                          line_ending ||
                           credit_next > RDATA_DEPTH - MAX_READ_ENTRIES;
         end
     end
