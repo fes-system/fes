@@ -48,7 +48,8 @@ module fes_dreamcast_frame_export (
     logic [127:0] write_data;
 
     wire [9:0] last_source_row = fb_size[19:10];
-    wire field_mode = last_source_row == 10'd237 || last_source_row == 10'd239 ||
+    wire field_mode = last_source_row == 10'd236 || last_source_row == 10'd237 ||
+                      last_source_row == 10'd239 ||
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
     wire packed16 = !fb_depth[1] && fb_size[9:0] == 10'd319;

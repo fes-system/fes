@@ -26,6 +26,7 @@ struct Bus {
     std::vector<std::uint32_t> slots = std::vector<std::uint32_t>(3u * kWordsPerSlot, 0xfacebad0u);
     unsigned cycle = 0;
     unsigned reads = 0;
+    unsigned video_beats = 0;
     unsigned guest_replies = 0;
     unsigned writes = 0;
     std::vector<std::uint32_t> before_frame;
@@ -127,7 +128,7 @@ struct Bus {
             if (dut.guest_response_valid) {
                 assert(read_address == kGuestAddress);
                 ++guest_replies;
-            }
+            } else ++video_beats;
             if (dut.axi_response) bad_read = false;
             read_address += 32;
         }
@@ -234,6 +235,9 @@ int main()
     // starts once the capture has an active read so Reset/Idle can drain.
     struct Scene { unsigned depth, height, base; bool woven, allow239; };
     const Scene scenes[] = {
+        {0, 239, 0x00600000, true, true},
+        {1, 237, 0x00600000, true, false},
+        {1, 237, 0x00600500, true, false},
         {0, 240, 0x00600000, true, false},
         {0, 480, 0x00001000, false, false},
         {0, 238, 0x00600500, true, false},
@@ -248,6 +252,7 @@ int main()
         const Scene& scene = scenes[i];
         bus.before_frame = bus.slots;
         const unsigned start = bus.cycle;
+        const unsigned video_start = bus.video_beats;
         bus.Start(scene.depth, scene.height, scene.woven, scene.base, scene.allow239);
         bus.dut.fb_depth = scene.depth == 0 ? 1 : 0; // The active capture owns the latched format.
         while (bus.dut.capture_busy && bus.cycle - start < 1650000) {
@@ -258,6 +263,9 @@ int main()
         bus.dut.guest_valid = 0;
         bus.Idle();
         assert(bus.cycle - start < 1650000);
+        // A 32-byte AXI beat supplies 16 bytes from the selected VRAM bank.
+        // Padded rows must not issue reads.
+        assert(bus.video_beats - video_start == scene.height * 40 * std::max(2u, scene.depth + 1));
         bus.Check(i % 3, i + 1, scene.depth, scene.height, scene.woven, scene.base);
         std::printf("PASS format=%u rows=%u woven=%u cycles=%u guest_replies=%u\n",
             scene.depth, scene.height, scene.woven, bus.cycle - start, bus.guest_replies);
@@ -265,12 +273,13 @@ int main()
     assert(bus.starts == std::size(scenes) && bus.faults == 0 && bus.guest_replies > 1000);
 
     const unsigned before = bus.writes;
+    bus.Start(1, 236, true, 0, false);
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 3);
+    assert(bus.writes == before && bus.drops == 4);
 
-    const unsigned target = kCommitWord;  // Slot 0 was last published as sequence 7.
+    const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
     bus.Start(2, 480, false, 0);
     bus.Idle();
@@ -285,11 +294,11 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 4);
+    assert(bus.slots[target] == 0 && bus.drops == 5);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();
-    bus.Check(0, 10, 2, 480, false, 0);
+    bus.Check(0, std::size(scenes) + 1, 2, 480, false, 0);
     std::puts("PASS three-slot wrap, reuse, invalid geometry, source and destination faults, expired field, and recovery");
 
     bus.Start(3, 480, false, 0);
