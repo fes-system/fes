@@ -98,11 +98,12 @@ void TestCaptureAudioProtocol()
 	reply.channels = 2;
 	reply.frames = 960;
 	reply.byte_count = 3840;
+	reply.first_sequence = 8;
 	reply.sequence = 9;
 	reply.monotonic_ns = 123456789ull;
 	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
-	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
+	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"first_sequence":8,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
 }
 
 void TestNativeCaptureProtocol()
