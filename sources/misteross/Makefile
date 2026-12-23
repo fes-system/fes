@@ -3136,6 +3136,7 @@ sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-board-firmware pc286-v
 	objcopy -O binary -j .text $(PC286_FES_VGA_BUILD)/at_video.o $(PC286_FES_VGA_BUILD)/atvga.com
 	mcopy -o -i $(PC286_FES_VGA_BUILD)/video.img@@32256 $(PC286_FES_VGA_BUILD)/atvga.com ::ATVGA.COM
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_VGA_BUILD) $(PC286_FES_VGA_BUILD)/video.img --fes-bios
+	cmp $(PC286_BOARD_FW)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
 	cmp $(PC286_BOARD_FW)/vgabios.bin $(PC286_FES_VGA_BUILD)/vgabios.bin
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_BOARD_FW) $(PC286_FES_VGA_BUILD)/video.img --board-bios
 
@@ -3178,8 +3179,10 @@ PC286_BOARD_FW := $(PC286_NATIVE_BUILD)/board
 pc286-board-firmware:
 	mkdir -p $(PC286_BOARD_FW)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_BOARD_FW)/vgabios.bin
-	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
-		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
+	$(AS) --32 -I$(PC286)/sim -I$(PC286)/firmware/fes_at286 \
+		--defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_FES_BIOS=1 \
+		-o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_BOARD_FW)/bios.o $(PC286_BOARD_FW)/bios.bin
 
 PC286_DOS_DISK ?= $(PC286_NATIVE_BUILD)/pc286.img
