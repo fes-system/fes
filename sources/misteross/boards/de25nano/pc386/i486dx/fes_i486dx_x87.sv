@@ -257,7 +257,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [2:0]  ra_live;     // the index ra_val holds, a cycle behind ra_idx
     logic        rw_en;
     logic [79:0] rw_val;
-    logic [79:0] ra_val, rb_val;
+    logic [79:0] ra_val_mem, ra_val, rb_val;
+    logic        ra_use_wb, pre_take_use_wb;
     logic tag_override;
     ptag_t write_tag, physical_write;
     assign physical_write = tag_override ? write_tag : reg_name[rw_idx];
@@ -282,17 +283,21 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign rf_wr_en  = p4_rf_wr || (p1_pass_wb && p1.wr_en) || q_push || rw_en;
     assign rf_wr_tag = p4_rf_wr ? p4_rf_tag : ((p1_pass_wb && p1.wr_en) ? p1.tag : (q_push ? h_free_tag : physical_write));
     assign rf_wr_val = p4_rf_wr ? p4_rf_val : ((p1_pass_wb && p1.wr_en) ? p1_pass_val : (q_push ? q_push_val : rw_val));
+    assign pre_take_use_wb = pre_take && (
+           drain_q_push
+        || (drain_p4 && p4_rf_wr && (p4_rf_tag == reg_name[top]))
+        || (drain_p1_done && p1_pass_wb && p1.wr_en && (p1.tag == reg_name[top]))
+    );
+    assign ra_val = ra_use_wb ? wb_reg_val : ra_val_mem;
     always_ff @(posedge clk) begin
-        if (pre_take && drain_q_push)
-            ra_val <= q_push_val;
-        else if (pre_take && drain_p4 && p4_rf_wr && (p4_rf_tag == reg_name[top]))
-            ra_val <= p4_res_val;
-        else if (pre_take && drain_p1_done && p1_pass_wb && p1.wr_en && (p1.tag == reg_name[top]))
-            ra_val <= p1_pass_val;
+        if (!(p1_valid && !p1.is_scalar && (rnd_stall || mul_stall))) begin
+            ra_val_mem <= rf_a[ra_ptag];
+            rb_val     <= rf_b[rb_ptag];
+        end
+        if (reset || f1)
+            ra_use_wb <= 1'b0;
         else if (!(p1_valid && !p1.is_scalar && (rnd_stall || mul_stall)))
-            ra_val <= rf_a[ra_ptag];
-        if (!(p1_valid && !p1.is_scalar && (rnd_stall || mul_stall)))
-            rb_val <= rf_b[rb_ptag];
+            ra_use_wb <= pre_take_use_wb;
         ra_live <= ra_idx;
         if (reset) begin
             for (int n = 0; n < N_PHYS; n++) cls_bits[n] <= 2'b01;
@@ -1706,7 +1711,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         p1_mem_ext = (p1.mem32[30:0] == 31'd0)
                    ? {p1.mem32[31], 79'd0}
                    : {p1.mem32[31], (15'(p1.mem32[30:23]) + 15'd16256), 1'b1, p1.mem32[22:0], 40'd0};
-        p1_raw_a = p1.fwd_a_wb ? wb_reg_val : ra_val;
+        p1_raw_a = p1.fwd_a_wb ? wb_reg_val : ra_val_mem;
         p1_raw_b = p1.is_mem ? p1_mem_ext : (p1.fwd_b_wb ? wb_reg_val : rb_val);
         p1_va    = p1.rev ? p1_raw_b : p1_raw_a;
         p1_vb    = p1.rev ? p1_raw_a : p1_raw_b;
@@ -4098,6 +4103,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 end else begin
                     if (p4_rf_wr) wb_reg_val <= p4_res_val;
                     else if (p1_pass_wb && p1.wr_en) wb_reg_val <= p1_pass_val;
+                    else if (pre_take && drain_q_push) wb_reg_val <= q_push_val;
 
                     // Stage 3 -> Stage 4
                     p4_valid <= p3_valid;
