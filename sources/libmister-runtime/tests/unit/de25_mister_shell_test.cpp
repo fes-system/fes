@@ -1608,7 +1608,7 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 		"oI,Autosave,On,Off;P1,Audio & Video;P1-;P1oFH,Palette,Kitrinx,Smooth,Wavebeam;H1P1OP,Extra Sprites,Off,On;"
 		"h1P1OP,More Sprites,No,Yes;D2OUV,Audio Enable,Both,Internal,Cart Expansion,None,Extra;O0,Reset,Off,On;"
 		"O[200],Bad,Off,On;OA,One,Only;P2oJK,SNAC,Off,Controllers;R0,Reset;V,v1";
-	const auto options = MisterOptions(config, 0);
+	const auto options = MisterOptions(config, 0, true);
 	assert(options.size() == 4);
 	assert(options[0].low == 70 && options[0].width == 3 && options[0].label == "System Type" &&
 		options[0].page.empty() && options[0].values.size() == 5 && options[0].values[4] == "Vs.");
@@ -1616,14 +1616,17 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(options[1].low == 47 && options[1].width == 3 && options[1].page == "Audio & Video");
 	// Of two entries on one bit, the one the core shows.
 	assert(options[2].low == 25 && options[2].label == "Extra Sprites");
-	assert(MisterOptions(config, 2)[2].label != "Extra Sprites");
+	assert(MisterOptions(config, 2, true)[2].label != "Extra Sprites");
 	// No more values than the bits can hold, and greyed when the core says so.
 	assert(options[3].low == 30 && options[3].values.size() == 4 && !options[3].disabled);
-	assert(MisterOptions(config, 4)[3].disabled);
+	assert(MisterOptions(config, 4, true)[3].disabled);
 	// The Neo Geo's loader sets its system; another core's is the user's choice.
-	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0).size() == 1);
-	// Nothing follows a core's picture shape yet.
-	assert(MisterOptions("SNES;;P1o01,Aspect Ratio,Original,Full Screen;", 0).empty());
+	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0, true).size() == 1);
+	// An image that reports the picture's shape follows the setting, without the
+	// shapes only a MiSTer.ini names.
+	const char* shape = "SNES;;P1o01,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];";
+	assert(MisterOptions(shape, 0, true).at(0).values == (std::vector<std::string>{"Original", "Full Screen"}));
+	assert(MisterOptions(shape, 0, false).empty());
 
 	FakeShell fake;
 	fake.config = config;
@@ -1664,10 +1667,20 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	driver.BeginSession();
 	assert(driver.Identify(context, ~0ull).error.ok());
 	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && !states[0].next_launch && fake.status[4] == 0);
+	// The driver offers the aspect ratio by the image's version.
+	fake.config = "GBA;;O[33:32],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];";
+	for (const std::uint32_t minor : {7u, 8u}) {
+		fake.version = 0x00010000u | minor;
+		driver.BeginSession();
+		assert(driver.Identify(context, ~0ull).error.ok());
+		assert(driver.Options(&states, ~0ull).ok() && states.size() == (minor == 8 ? 1u : 0u));
+		assert(driver.SetOption(32, 1, ~0ull).ok() == (minor == 8) && fake.status[2] == (minor == 8 ? 1u : 0u));
+		assert(!driver.SetOption(32, 2, ~0ull).ok());
+	}
 	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
-		assert(MisterOptions(retunes, 0).at(0).retunes);
+		assert(MisterOptions(retunes, 0, true).at(0).retunes);
 	// The PSX retunes only its video clock.
-	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
+	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);
 }
 
 int main()
