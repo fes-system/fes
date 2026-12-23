@@ -10,6 +10,11 @@ func MediaStreamInterface() RuntimeContract {
 
 const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
 
+// MaxMisterBootOverheadBytes reserves room ahead of a MiSTer port's game
+// stream for its FESBOOT1 envelope and user-supplied boot ROMs so a 32 MiB
+// game (such as a GBA cartridge) launches alongside its BIOS (#724).
+const MaxMisterBootOverheadBytes int64 = 4 << 20
+
 const PceCDPlatform System = "pcecd"
 const MegaCDPlatform System = "segacd"
 const MegaCDProfile = "mister-megacd-v1"

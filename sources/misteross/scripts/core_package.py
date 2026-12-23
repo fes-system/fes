@@ -19,6 +19,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts import format6_slots
 from scripts.rfc3986_validator import validate_rfc3986
 
 
@@ -65,7 +66,7 @@ def package_identity(manifest: bytes, payload: bytes, rom_map: bytes | None = No
         raise TypeError("rom map must be bytes")
     if format_version is None:
         format_version = 2 if rom_map is None else 3
-    if format_version not in (2, 3, 4) or (format_version == 2) != (rom_map is None):
+    if format_version not in (2, 3, 4, 6) or (format_version in (2, 6)) != (rom_map is None):
         raise PackageError("identity members do not match format")
     digest.update(f"FES-CORE-PACKAGE-{format_version}\n".encode())
     digest.update(struct.pack("<Q", len(manifest)))
@@ -138,15 +139,20 @@ def _repository(value: object) -> str:
 
 def _validate_fields(fields: object, payload: bytes | None) -> dict:
     format_version = fields.get("format") if isinstance(fields, dict) else None
-    if type(format_version) is not int or format_version not in (2, 3, 4):
-        raise PackageError("format must be the TOML integer 2, 3 or 4")
+    if type(format_version) is not int or format_version not in (2, 3, 4, 6):
+        raise PackageError("format must be the TOML integer 2, 3, 4 or 6")
     root = _exact_dict(
         fields,
         {"format", "core", "target", "payload", "abi", "interfaces", "build"} |
         ({"rom"} if format_version == 3 else {"roms", "rom_map"} if format_version == 4 else set()),
-        {"source"},
+        {"source", "media", "firmware"} if format_version == 6 else {"source"},
         "manifest",
     )
+    if format_version == 6:
+        if "media" in root:
+            format6_slots.validate_media(root["media"], PackageError)
+        if "firmware" in root:
+            format6_slots.validate_firmware(root["firmware"], PackageError)
 
     core = _exact_dict(root["core"], {"id", "name", "description", "version"}, {"system"}, "core")
     _identifier(core["id"], "core.id")
@@ -165,7 +171,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
     cyclone_v = target["platform"] == "de10_nano" and target["device"] == "5CSEBA6U23I7"
     # Nano format 3 retains a separately delivered held ROM. It cannot use
     # Cyclone V frame destinations or format 4's two-source patch recipe.
-    nano = format_version in (2, 3) and target["platform"] == "de25_nano" and target["device"] == "A5EB013BB23BE4SCS"
+    nano = format_version in (2, 3, 6) and target["platform"] == "de25_nano" and target["device"] == "A5EB013BB23BE4SCS"
     if not cyclone_v and not nano:
         raise PackageError("unsupported core package target")
 
@@ -451,6 +457,8 @@ def encode_manifest(fields: dict) -> bytes:
         for key in ("license", "repository", "revision", "upstream_repository", "upstream_revision", "notice"):
             if key in root["source"]:
                 lines.append(f"{key} = {_toml_string(root['source'][key])}")
+    if root["format"] == 6:
+        lines.extend(format6_slots.encode_format6_tables(root, _toml_string))
     encoded = ("\n".join(lines) + "\n").encode("utf-8")
     if len(encoded) > MAX_MANIFEST_SIZE:
         raise PackageError(f"encoded manifest exceeds {MAX_MANIFEST_SIZE} bytes")
