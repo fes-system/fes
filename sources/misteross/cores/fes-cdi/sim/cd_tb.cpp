@@ -374,6 +374,28 @@ void reading() {
     equal("a downloaded word is held", part.read(0x26a0), 0xbeef);
 }
 
+// A sound buffer sent to the chip while a frame comes in: the drive's words
+// and the DMA's want the chip's memory in the same clocks, and both are kept.
+void sending_while_reading() {
+    for (unsigned at = 0; at < 2; ++at) {      // the DMA's words on either of the drive's clocks
+        Part part;
+        part.write(IER, 0x0005);
+        part.start(0xe1000216);
+        part.interrupt(6 * FRAME);
+        part.read(ISR);
+        part.write(BMAN, 0x003c);
+        while (part.feed < int(100 + at)) part.clock();
+        part.dma(0x0000, 1152, false, 0x4000);
+        unsigned lost = 0;
+        for (unsigned n = 0; n < 1152; ++n) lost += part.read(2 * n) != 0x4000 + n;
+        equal("DMA into the chip during a frame: words lost", lost, 0);
+        equal("DMA into the chip during a frame: the frame comes", part.interrupt(FRAME), 1);
+        lost = 0;
+        for (unsigned i = 0; i < 2340; i += 2) lost += part.read(DATA1 + i) != (disc_byte(17, 12 + i) << 8 | disc_byte(17, 13 + i));
+        equal("DMA into the chip during a frame: the sector's words lost", lost, 0);
+    }
+}
+
 // A frame that comes late, up to any part of a frame time: the next is still
 // a whole frame time behind it, as on a disc, so the host has the time it
 // always has to empty a buffer. No frame is lost, and a frame that is only a
@@ -682,6 +704,7 @@ int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
     status();
     reading();
+    sending_while_reading();
     late_frames();
     selection();
     contents();

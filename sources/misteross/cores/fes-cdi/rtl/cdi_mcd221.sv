@@ -264,6 +264,12 @@ module cdi_mcd221 #(
                         to_audio ? (aset ? 13'h0480 : 13'h0000) + 13'((main_n - 12'd12) >> 1) : data_base + 13'(main_n[11:1]);
     wire        dma_step = dma_req && dma_ack && dma_dtc;
     wire [12:0] dma_next = dma_at + 13'(dma_step);
+    // A word from memory that comes in a clock the drive's is stored in waits
+    // for the next: the drive's come every other clock at most.
+    wire         dma_in = dma_step && !dma_out;
+    logic        held;
+    logic [12:0] held_at;
+    logic [15:0] held_word;
 
     always_ff @(posedge clk) begin
         ack <= 1'b0;
@@ -276,10 +282,16 @@ module cdi_mcd221 #(
 
         // One write a clock: the drive's first, then the DMA's, then the host's.
         if (rx_word) ram[rx_at] <= {high, rx_data};
-        else if (dma_step && !dma_out) ram[dma_at] <= dma_rdata;
+        else if (held) ram[held_at] <= held_word;
+        else if (dma_in) ram[dma_at] <= dma_rdata;
         else if (mine && we) ram[addr] <= wdata;
+        if (dma_in && (rx_word || held)) begin
+            held <= 1'b1;
+            held_at <= dma_at;
+            held_word <= dma_rdata;
+        end else if (!rx_word) held <= 1'b0;
 
-        if (mine && !(we && (rx_word || (dma_step && !dma_out)))) begin
+        if (mine && !held && !(we && (rx_word || dma_in))) begin
             ack <= 1'b1;
             rdata_ram <= 1'b0;
             unique case (addr)
@@ -524,6 +536,7 @@ module cdi_mcd221 #(
             dma_req <= 1'b0;
             dma_out <= 1'b0;
             dma_at <= 13'd0;
+            held <= 1'b0;
         end
     end
 endmodule
