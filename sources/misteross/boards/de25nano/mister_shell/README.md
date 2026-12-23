@@ -273,6 +273,39 @@ records why ports are forks behind one versioned shell. The contract is
   line's other words at once. Each kept word is given once, a write to the line
   drops it, and it lasts 511 `DDRAM_CLK` clocks at most, so a core that polls a
   word the HPS writes still sees the change. `sim.py --ddram` is its bench.
+- **DDRAM on the FPGA's own memory.** The board has 1 GiB of LPDDR4 wired to
+  the FPGA alone. A port whose core waits on every DDRAM read (N64) asks for
+  it with a reviewed `fes/ddram.toml` in its fork:
+
+  ```toml
+  version = 1
+  memory = "fpga"
+  clock = 2      # the core PLL output that is DDRAM_CLK
+  ```
+
+  [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
+  [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
+  It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
+  straight to the vendor's memory controller in the board top
+  ([`fes_mister_lpddr_board.v`](fes_mister_lpddr_board.v)), so a read crosses
+  no clock and no interconnect. A read waits only for earlier writes to the
+  same beats, and a write only for earlier reads of them. The core's port is
+  the same; its byte address below 1 GiB is the memory's. `DDRAM_BUSY` stays
+  high until the memory has calibrated, and a hold completes what the core has
+  sent before the shell reports itself drained. `DDRAM_CLK` must come from a
+  PLL that is never retuned.
+  [`fes_mister_lpddr_calibration.v`](fes_mister_lpddr_calibration.v) reads the
+  controller's calibration status until it is set. It runs in `machine_clk` on
+  the machine's reset, which the component passes out with the conduit, so the
+  board gains no second reset synchronizer in that clock.
+
+  **The HPS cannot reach this memory.** A core whose host loads files straight
+  into DDRAM, or reads them back, must not ask for it. Capture keeps the HPS
+  window either way. A port without the file has none of this in its build: the
+  same sources, pins and constraints as before. `sim.py --fpga-ddr` runs
+  the benches. The one Design Assistant finding the memory controller brings
+  (its own minimum-delay constraint) is in the shell's reviewed table,
+  [`signoff_bases.py`](signoff_bases.py), which no other port's report matches.
 
 ## What a port may contain
 
@@ -352,6 +385,9 @@ A port must meet all of these:
   `datain_l` 1, enabled and never cleared: the form every upstream SDRAM
   controller has.
 - A port that drives `SDRAM_*` has a reviewed SDRAM table (above).
+- No `always` block declares a variable with an initial value. Quartus Pro
+  26.3 applies that value on every clock, with or without `static`, so the
+  register holds nothing. Declare it at module level instead.
 - The port's own SDC says nothing beyond `derive_pll_clocks` and
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in

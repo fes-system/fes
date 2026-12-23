@@ -19,7 +19,9 @@ description: >-
   core's 64-bit word addresses from upstream's 0x30000000 are window offsets,
   bursts and byte enables as upstream, over the 250 MiB from 0x30000000 to
   0x3F9FFFFF (the window less the capture slots, whose span of DDRAM offsets
-  the shell moves to the window's top). 1.5 builds a second core PLL module,
+  the shell moves to the window's top). A port may instead ask, in its
+  reviewed fes/ddram.toml, for the board's FPGA-only LPDDR4: its DDRAM_* is
+  then not in the window, and the host can neither read nor write it. 1.5 builds a second core PLL module,
   pll2, beside pll, either of them retunable through the core's one pll_cfg
   (PSX's video clock). 1.6 adds the file data burst: the host writes a file
   transfer's data words in pairs into one of two 1024-word banks
