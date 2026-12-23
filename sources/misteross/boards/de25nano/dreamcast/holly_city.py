@@ -433,14 +433,20 @@ BURST_FLAT_OFFSET_CPU_HDMI_SOURCES = {
     HOLLY + "fes_holly_ta.sv": "706b98e4094a1e55de97c82a8c0456cf9e1c351b996274566d37ecf28f6919ef",
     HOLLY + "fes_holly_region.sv": "8f982d3083e363c093e95d9ca4e3a696d648fc685713290a6e4d941389ffa397",
 }
-BURST_CPU_HDMI_SOURCES = {
+BURST_RGB555_CPU_HDMI_SOURCES = {
     **BURST_TRILINEAR_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_frame.sv": "dfaa2367da13bc7d4dd33865626cb97c4e3f1030f41123ab757682516fd5328e",
     HOLLY + "fes_holly_opaque.sv": "94a68dc1b9cc40cc8a74a636ea15ec95013dc1319d9e82fd8f25bfdc8857de58",
     HOLLY + "fes_holly_tile.sv": "ea89b3cc5268182501c547085a418660f00c797d71486a8718fc3d3fb9940d63",
 }
+BURST_CPU_HDMI_SOURCES = {
+    **BURST_RGB555_CPU_HDMI_SOURCES,
+    SH4 + "fes_sh4_bram_system.sv": "f4d6b44dad76ecd08cee1427742a470edc017608dc758b18b29f7db7b467591d",
+    SH4 + "fes_dreamcast_yuv.sv": "894a52027ba6f3e3d09d7cfbf42e4b140c8ec36310d1059f9e8b3e09396407ee",
+}
 BURST_SOURCE_VARIANTS = (
     BURST_CPU_HDMI_SOURCES,
+    BURST_RGB555_CPU_HDMI_SOURCES,
     BURST_TRILINEAR_CPU_HDMI_SOURCES,
     BURST_FLAT_OFFSET_CPU_HDMI_SOURCES,
     BURST_CLAMP_PUZZLE_CPU_HDMI_SOURCES,
@@ -565,6 +571,8 @@ def board_source_hashes(sources, *, hps_only_loader=False):
         compiled.update({path.removeprefix(SH4): digest for path, digest in MMU_SERIAL_COMPARISON_RTL.items()})
     if selected in BURST_SOURCE_VARIANTS:
         compiled.update({Path(path).name: selected[path] for path in BURST_RTL})
+        if selected is BURST_CPU_HDMI_SOURCES:
+            compiled["fes_dreamcast_yuv.sv"] = selected[SH4 + "fes_dreamcast_yuv.sv"]
         return {**compiled, SYSTEM_RTL: BURST_SYSTEM_SHA256, SAMPLER_RTL: BURST_SAMPLER_SHA256}
     return {**compiled, SYSTEM_RTL: wrapper, SAMPLER_RTL: SAMPLER_SHA256}
 

@@ -24,7 +24,7 @@ LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
 LPDDR4_TOP := fes_de25_dreamcast_system
 RUNTIME_SRC := $(abspath ../../../../../libmister-runtime/src)
 HOLLY_RTL := ../holly/narrow_vote_pipe.sv $(addprefix ../holly/fes_holly_,tile.sv fog.sv mip_affine.sv triangle.sv opaque.sv texture.sv plod_setup.sv plod_qfifo.sv texture_cache.sv coords.sv bin.sv page_epoch_table.sv batch_epoch_watch.sv vertex_batch_payload.sv region.sv region_line.sv ta.sv frame.sv framebuffer.sv)
-RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_aica_rtc.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv fes_dreamcast_sq_stage.sv $(TOP).sv
+RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_yuv.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_aica_rtc.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv fes_dreamcast_sq_stage.sv $(TOP).sv
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
@@ -73,6 +73,13 @@ bios-gdrom-test:
 	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG -I"$(RUNTIME_SRC)" bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
 	"$(BUILD)/bios_gdrom_test" "$(BUILD)/gdrom_task_file.img"
 
+.PHONY: yuv-test
+yuv-test:
+	mkdir -p "$(BUILD)/yuv"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_yuv -CFLAGS "-UNDEBUG" \
+		--Mdir "$(BUILD)/yuv" fes_dreamcast_yuv.sv "$(abspath yuv_test.cpp)"
+	"$(BUILD)/yuv/Vfes_dreamcast_yuv"
+
 pvr-display-test:
 	mkdir -p "$(BUILD)/display"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
@@ -93,7 +100,7 @@ serial-stub-test:
 		--top-module fes_sh7091_serial_stub_tb --Mdir "$(BUILD)/serial-stub" $(RTL) fes_sh7091_serial_stub_tb.sv
 	"$(BUILD)/serial-stub/Vfes_sh7091_serial_stub_tb"
 
-test: bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
+test: bios-gdrom-test yuv-test pvr-display-test sq-stage-test serial-stub-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall $(USER_BREAK_DEFINE) --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
 		--Mdir "$(BUILD)/$(SIM_DIR)" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv fes_sh4_gpr_monitor.sv

@@ -200,6 +200,8 @@ module fes_sh4_bram_system #(
     logic g1_selected, g1_rvalid, g1_complete, g1_address_error, g1_overrun, g1_rom_error;
     logic grant_g1, g1_ddt_valid, g1_device, g1_device_ready;
     logic [31:0] g1_rdata, g1_device_rdata;
+    logic yuv_selected, yuv_rvalid, yuv_complete;
+    logic [31:0] yuv_rdata;
     logic [21:0] internal_normal_event;
     logic [21:0] render_events;
     logic pvr_target_ready, ta_progress;
@@ -229,6 +231,7 @@ module fes_sh4_bram_system #(
     always_comb begin
         internal_normal_event = '0;
         internal_normal_event[5:3] = {pvr_irq_hblank, pvr_irq_vblank_out, pvr_irq_vblank_in};
+        internal_normal_event[6] = yuv_complete;
         internal_normal_event[11] = pvr_complete;
         internal_normal_event[12] = maple_complete;
         internal_normal_event[14] = g1_complete;
@@ -477,7 +480,7 @@ module fes_sh4_bram_system #(
                                  ({32{g2_device}} & g2_device_rdata) | ({32{pvr_device}} & pvr_device_rdata) |
                                  ({32{!internal_device}} & device_rdata);
     assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected ||
-                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected || pvr_display_selected;
+                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected || pvr_display_selected || yuv_selected;
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
@@ -490,7 +493,7 @@ module fes_sh4_bram_system #(
     if (EXTERNAL_MEMORY && INTERNAL_HOLLY) begin : staged_sq
         // Prevent a subsequent CPU command (including SOFTRESET, STARTRENDER,
         // TA list init, DMA kick or VRAM PIO) from passing an accepted packet.
-        wire ordered_access = pvr_config_selected || pvr_display_selected || pvr_pio_selected ||
+        wire ordered_access = yuv_selected || pvr_config_selected || pvr_display_selected || pvr_pio_selected ||
                               c2_selected || sort_selected || pvr_dma_selected || root_selected;
         wire [1:0] source;
         assign pvr_source = pvr_source_t'(source);
@@ -587,6 +590,20 @@ module fes_sh4_bram_system #(
         assign direct_selected = pvr_source == PVR_C2 && c2_pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
         // Capture the TA request before its wide packet decoder. The bus
         // owner holds its beat until the decoder actually accepts it.
+        // Both mirrors of the YUV FIFO lack bit 24, like the TA FIFO.
+        // Share direct writes so conversion uses the normal snoop and VRAM arbitration.
+        wire yuv_fifo = pvr_source == PVR_C2 && c2_pvr_address[28:23] inside {6'h21,6'h25};
+        logic yuv_ready, yuv_write;
+        logic [22:2] yuv_address;
+        logic [31:0] yuv_data;
+        fes_dreamcast_yuv converter (
+            .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address),
+            .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(yuv_selected),
+            .reg_rvalid(yuv_rvalid), .reg_rdata(yuv_rdata),
+            .in_valid(c2_pvr_valid && yuv_fifo), .in_data(c2_pvr_data), .in_ready(yuv_ready),
+            .out_valid(yuv_write), .out_address(yuv_address), .out_data(yuv_data),
+            .out_ready(direct_ready && yuv_write), .complete(yuv_complete)
+        );
         logic ta_pending, ta_last_word;
         logic [31:0] ta_word;
         wire capture_ta = !ta_pending && pvr_valid && ta_selected;
@@ -621,7 +638,7 @@ module fes_sh4_bram_system #(
             end
         end
         assign pvr_target_ready = ta_selected ? (ta_pending && renderer_ready) :
-                                  direct_selected ? direct_ready : pvr_ready;
+                                  direct_selected ? direct_ready : yuv_fifo ? yuv_ready : pvr_ready;
         assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
                                 {3{holly_frame_done}}};
         // Publish the TA allocation cursors on parameter or OPB allocation.
@@ -635,10 +652,13 @@ module fes_sh4_bram_system #(
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
         wire grant_port = !pvr_bin_pending && !port_granted && !writer_valid && pvr_port_valid;
-        wire direct_request = c2_pvr_valid && direct_selected;
+        wire direct_request = (c2_pvr_valid && direct_selected) || yuv_write;
+        wire [28:0] direct_address = yuv_write ? {6'h08,yuv_address,2'b0} :
+                                     {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]};
+        wire [31:0] direct_data = yuv_write ? yuv_data : c2_pvr_data;
         wire grant_scene = !pvr_bin_done && !port_granted && !texture_valid && scene_valid &&
                            (pvr_bin_pending || (!writer_valid && !pvr_port_valid && !direct_request));
-        wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
+        wire port_valid = (select_port && pvr_port_valid) || (select_direct && direct_request) ||
                           (select_writer && writer_valid) || (select_texture && texture_valid) ||
                           (select_scene && scene_valid);
         logic port_open;
@@ -671,17 +691,17 @@ module fes_sh4_bram_system #(
                                (select_port && pvr_port_write);
         assign pvr_mem_pio = select_port && pvr_port_pio;
         assign pvr_mem_last = select_scene || select_writer || select_texture ||
-                              (select_direct && c2_pvr_last) || (select_port && pvr_port_last);
+                              (select_direct && (yuv_write || c2_pvr_last)) || (select_port && pvr_port_last);
         assign pvr_mem_address = ({29{select_scene}} & {6'h0a,scene_address}) |
                                  ({29{select_writer}} & writer_address) |
                                  ({29{select_texture}} & texture_address) |
-                                 ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
+                                 ({29{select_direct}} & direct_address) |
                                  ({29{select_port}} & {port_bank,pvr_port_address[23:0]});
         assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
                               ({4{select_port}} & pvr_port_mask) |
                               {2'b0, {2{select_writer}} & writer_trim};
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
-                               ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
+                               ({32{select_direct}} & direct_data) | ({32{select_port}} & pvr_port_wdata);
         assign pvr_mem_pack_mask = scene_pack_mask & {16{select_scene && scene_write}};
         assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && port_done;
@@ -746,7 +766,7 @@ module fes_sh4_bram_system #(
                               {texture_write_word[2], texture_write_word[22:21]};
         wire [7:0] opb_first_page = 8'b1 << opb_page;
         wire [7:0] opb_row_next_page = opb_row_crosses_page ? {opb_first_page[6:0], opb_first_page[7]} : 8'b0;
-        wire raw_write_request = pvr_valid && !ta_selected && !direct_selected;
+        wire raw_write_request = pvr_valid && !ta_selected && !direct_selected && !yuv_fifo;
         wire [7:0] opb_external_write_pages = {8{raw_write_request}} |
             ({8{texture_write && !select_scene}} & (opb_first_page | opb_row_next_page));
 `ifdef VERILATOR
@@ -778,7 +798,7 @@ module fes_sh4_bram_system #(
         // completion signal and no connection to that shared port.
         logic direct_flush;
         always_ff @(posedge clk)
-            direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
+            direct_flush <= !reset && direct_request && direct_ready;
         assign texture_invalidate = direct_flush || (raw_write_request && pvr_ready);
 
         always_ff @(posedge clk) begin
@@ -880,6 +900,7 @@ module fes_sh4_bram_system #(
             .write_read_beat(framebuffer_read_beat), .write_beat(framebuffer_row_beat)
         );
     end else begin : external_renderer
+        assign {yuv_selected,yuv_rvalid,yuv_rdata,yuv_complete} = '0;
         wire unused_texture_line = &{1'b0, texture_line, pvr_region_line_available, pvr_region_snoop, pvr_region_snoop_line,
                                      framebuffer_read, framebuffer_read_beat};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_row_beat} = 0;
@@ -997,13 +1018,13 @@ module fes_sh4_bram_system #(
                     (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready)));
     assign routed_rvalid = rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid ||
                            g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid ||
-                           pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid;
+                           pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid || yuv_rvalid;
     assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
                    ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
                    ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
                    ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{g2_pio_rvalid}} & g2_pio_rdata) |
                    ({32{pvr_pio_rvalid}} & pvr_pio_rdata) | ({32{pvr_config_rvalid}} & pvr_config_rdata) |
-                   ({32{pvr_display_rvalid}} & pvr_display_rdata) |
+                   ({32{pvr_display_rvalid}} & pvr_display_rdata) | ({32{yuv_rvalid}} & yuv_rdata) |
                    ({32{rvalid}} & memory_rdata);
 
     // SB_C2DST is internal to Holly and does not appear on the external trace.
