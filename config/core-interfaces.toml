@@ -1,0 +1,26 @@
+# Interfaces core packages declare that have no contract in
+# sources/mister-packages/packages, with the major version fes offers.
+#
+# The nightly rebuilds a core when an interface its package declares is not
+# offered at that major (scripts/core_ownership.py). An interface missing from
+# both places would look withdrawn and rebuild its cores every night, so a
+# producer that declares a new one adds it here or as a contract
+# (tests/test_core_ownership.py checks). Bump a major here with the change that
+# makes older packages incompatible.
+version = 1
+
+[interfaces]
+"fes.capture.de25-native" = 1
+"fes.capture.pc386-native" = 1
+"fes.expansion.apple2-bus" = 1
+"fes.expansion.atari-st-bus" = 1
+"fes.expansion.c64-bus" = 1
+"fes.expansion.coleco-bus" = 2
+"fes.expansion.spectrum-bus" = 1
+"fes.expansion.zx81-bus" = 2
+"fes.joystick.keyboard-matrix" = 1
+"fes.media.spectrum-disk-plus3" = 1
+"fes.media.spectrum-disk-trdos" = 1
+"fes.media.spectrum-snapshot" = 1
+"fes.media.spectrum-snapshot-128" = 1
+"fes.media.spectrum-snapshot-plus3" = 1

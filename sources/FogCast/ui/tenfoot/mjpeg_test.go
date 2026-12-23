@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
-	"github.com/fes-system/fes/sources/software/ui/shared"
 	"image/color"
 	"io"
 	"net/http"
@@ -14,6 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func writeMJPEGPart(w io.Writer, jpeg []byte) {

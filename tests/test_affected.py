@@ -190,6 +190,12 @@ class AffectedTests(unittest.TestCase):
                 self.assertTrue(result['lanes']['fpga'])
                 self.assertEqual(result['cores'], [])
 
+    def test_nightly_rebuild_rules_run_only_parent_checks(self):
+        for path in ('config/core-interfaces.toml', 'config/core-ownership.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
@@ -462,10 +468,14 @@ class AffectedTests(unittest.TestCase):
                        if any(path == root or path.startswith(root + '/') for root in roots)}
             with self.subTest(producer=producer):
                 self.assertEqual(covered, compiled if producer == 'build_fes_ramtest' else set())
+        # The CPU HDMI wrapper generator specializes the existing Dreamcast
+        # PHY instance with the measured part's timing parameters.
+        wrapper = 'boards/de25nano/dreamcast/cpu_capture.py'
+        self.assertEqual(graph(['sources/misteross/' + wrapper])['cores'], ['sh4'])
         # No other tracked build file instantiates the controller or names its
         # sources: a new consumer must add itself to the CI and HIL plans.
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
+        consumers = {wrapper, 'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',
@@ -782,6 +792,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
+            'cores/fes-pc386/firmware/fes_at/vga.asm': {'pc286', 'pc386', 'pcp5'},
+            'cores/fes-pc386/firmware/vgabios/vgabios.c': {'pc386', 'pcp5'},
             'scripts/sim_fes_pc386.py': {'pc386', 'pcp5'},
             'scripts/build_pc386_firmware.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/build_pc386_freedos_image.py': {'pc286', 'pc386', 'pcp5'},

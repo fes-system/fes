@@ -23,6 +23,7 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -605,7 +606,6 @@ func (a *App) addSuggestedCoreFolder(ctx context.Context, system, path string) e
 		a.settingsDraftLibraries = cloneLibraryRoots(updated.Libraries)
 	}
 	a.status = fmt.Sprintf("Scanning %s folder", system)
-	a.reloadLocked()
 	a.mu.Unlock()
 	return nil
 }
@@ -869,6 +869,8 @@ func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogman
 const (
 	kitSoftwareFirstCheck = 2 * time.Minute
 	kitSoftwareInterval   = time.Hour
+	// quietRecheck is when a check put off by a performance test is tried again.
+	quietRecheck = time.Minute
 )
 
 type launcherKitSoftware struct {
@@ -933,6 +935,10 @@ func (l *launcherKitSoftware) followChannel(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		}
+		if kitquiet.Job() != "" {
+			timer.Reset(quietRecheck)
+			continue
 		}
 		l.checkOnce(ctx)
 		timer.Reset(kitSoftwareInterval)

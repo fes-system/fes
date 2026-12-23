@@ -163,7 +163,6 @@ Host API must already listen (default `http://127.0.0.1:8787`):
 ```sh
 bin/fogcast-tenfoot
 bin/fogcast-tenfoot -fullscreen
-bin/fogcast-tenfoot -layout shelf
 bin/fogcast-tenfoot -no-attract
 bin/fogcast-tenfoot -smoke -no-attract -api http://127.0.0.1:8787
 # container / host-gateway against the Darwin loopback API:

@@ -1,7 +1,8 @@
-# ADV7513 HDMI transmitter & EDID driver (`adv7513/`)
+# ADV7513 HDMI transmitter driver (`adv7513/`)
 
-`adv7513` provides a bare-metal Analog Devices ADV7513 HDMI TX driver and pure-Go
-EDID 1.4 / CEA-861 parser over [i2c](../i2c/README.md).
+`adv7513` provides a bare-metal Analog Devices ADV7513 HDMI TX driver over
+[i2c](../i2c/README.md). EDIDs are parsed by
+[FogCast's edid package](../../../../sources/FogCast/edid/edid.go).
 
 - **Register parity:** Initialization (`Menu720p60Initialization`), mode selection
   (`Menu720p60Mode`), EDID trigger (`HDMIWake`), 48 kHz I2S audio setup
@@ -16,10 +17,6 @@ EDID 1.4 / CEA-861 parser over [i2c](../i2c/README.md).
   `NewHDMIController` (`BringUp`, `Summary`, `PollHotplug`, `Quiesce`) and
   opt-in spec helpers `ParseHDMISpec`/`ValidateHDMISpec` consumed by `board`,
   `agentapi`, `cmd/tenfoot`, `cmd/fpgaload`, and `cmd/display`.
-- **EDID parser (`ParseEDID`):** Validates block checksums and extracts monitor
-  name, detailed timing descriptors (`PreferredTiming`), CEA VICs
-  (`SupportsVIC`), HDMI VSDB physical address, and LPCM audio formats
-  (`SupportsAudio48kLPCM`).
 
 ## DE25-Nano status (dormant on shipped `fpgaload` SD profiles)
 

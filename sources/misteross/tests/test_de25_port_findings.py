@@ -114,11 +114,25 @@ class PortTableTests(unittest.TestCase):
                '; Starting node ; Loop size ; Waived ;\n' + '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout') * 3)
         with self.assertRaisesRegex(m.BuildError, 'covers 3 rows, reviewed 1..2'):
             m.review(two, '', [basis], m.PORT_POLICY)
-        for minimum in ('0', '2', '"1"'):
+        for minimum in ('-1', '2', '"1"', 'true'):
             with self.subTest(minimum=minimum):
                 self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = %s\n' % minimum) % '<emu>x')
-                with self.assertRaisesRegex(m.BuildError, 'minimum is positive and below its count'):
+                with self.assertRaisesRegex(m.BuildError, 'minimum is a whole number below its count'):
                     m.port_bases('mister.demo', self.text)
+
+    def test_a_port_basis_may_cover_a_row_some_fits_leave_out(self):
+        self.table(self.BASIS.replace('count = 1\n', 'count = 1\nminimum = 0\n') % '<emu>mycore\\|lc\\|combout')
+        [basis] = m.port_bases('mister.demo', self.text)
+        self.assertEqual((basis['count'], basis['minimum']), (1, 0))
+        rest = m.advisory('TMC-20017', 'rest', 0, m.re.escape(E + 'other'), 'test')
+        report = ('Status: Failed\n; TMC-20017 - Loops Detected ; High ; %d ;\n; TMC-20017 - Loops Detected ;\n'
+                  '; Starting node ; Loop size ; Waived ;\n')
+        row, other = '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout'), '; %s ; 137 ; ;\n' % (E + 'other')
+        for rows, covered in ((other, 0), (row + other, 1)):
+            [entry] = m.review(report % rows.count('\n') + rows, '', [basis, rest], m.PORT_POLICY)
+            self.assertEqual(entry['groups'][0]['rows'], covered)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
+            m.review(report % 3 + row * 2 + other, '', [basis, rest], m.PORT_POLICY)
 
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
@@ -149,7 +163,7 @@ class PortTableTests(unittest.TestCase):
 class PortFindingsTests(unittest.TestCase):
     """The review reads the table the build copied into its project, checked against the record."""
 
-    def run_findings(self, copy, digest):
+    def run_findings(self, copy, digest, synthesis='Quartus Prime Synthesis was successful.\n'):
         import hashlib
         import json
         with tempfile.TemporaryDirectory() as directory:
@@ -157,6 +171,9 @@ class PortFindingsTests(unittest.TestCase):
             project = output / 'combined/hps/project'
             (project / 'fes_mailbox').mkdir(parents=True)
             (output / m.SDC).write_text('')
+            if synthesis is not None:
+                (output / m.SYNTHESIS).parent.mkdir()
+                (output / m.SYNTHESIS).write_text(synthesis)
             if copy is not None:
                 (output / m.PORT_TABLE_COPY).write_text(copy)
             shell = m.table_module(m.PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
@@ -176,6 +193,32 @@ class PortFindingsTests(unittest.TestCase):
             self.run_findings(table + '\n', hashlib.sha256(table.encode()).hexdigest())
         with self.assertRaisesRegex(m.BuildError, 'kept no copy'):
             self.run_findings(None, hashlib.sha256(table.encode()).hexdigest())
+
+    # Lines of the Pac-Man synthesis report of 2026-12-22, paths shortened: the
+    # shell's audio capture registers read as nothing on the kit.
+    SHELL = 'File: /b/ip/fes_de25_mister_shell_10/synth/fes_de25_mister_shell.v Line: '
+    LATE = ('    Warning (16746): Verilog HDL warning at fes_de25_mister_shell.v(602): audio_cap_csr is already '
+            'implicitly declared on line 139. All attributes, including initial values will be ignored. ' + SHELL + '602\n')
+    UNDRIVEN = ('    Warning (16788): Net "audio_cap_csr[31]" does not have a driver at '
+                'fes_de25_mister_shell.v(139) ' + SHELL + '139\n')
+    PORT = ('    Warning (16788): Net "SS_MAPB_BACK[63]" does not have a driver at ppu.sv(34) '
+            'File: /b/ip/fes_de25_mister_shell_10/synth/port/rtl/ppu.sv Line: 34\n')
+
+    def test_a_net_that_lost_its_driver_in_synthesis_is_refused(self):
+        import hashlib
+        table = 'version = 1\n'
+        digest = hashlib.sha256(table.encode()).hexdigest()
+        # Upstream cores leave unused nets undriven; those pass.
+        listed = '; 16788 ; Warning ; 1     ;\n'
+        self.assertEqual(self.run_findings(table, digest, self.PORT + listed), [])
+        late_in_port = self.LATE.replace('/synth/', '/synth/port/')
+        for text, message in ((self.LATE, '16746 .*audio_cap_csr is already implicitly declared'),
+                              (late_in_port, '16746 '), (self.UNDRIVEN, '16788 Net "audio_cap_csr'),
+                              (self.PORT + self.UNDRIVEN, '16788 Net "audio_cap_csr'),
+                              ('; 16746 ; Warning ; 3     ;\n', '16746 listed without its message'),
+                              (None, 'missing/linked synthesis report')):
+            with self.subTest(text=text), self.assertRaisesRegex(m.BuildError, message):
+                self.run_findings(table, digest, text)
 
 
 BUS = E + 'display|control|response_data'

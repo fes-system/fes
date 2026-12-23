@@ -110,14 +110,18 @@ func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
 // OpenArcade assembles an MRA's downloads into one FESMRA1 stream for the
 // MiSTer shell runtime (libmister-runtime mister_arcade.hpp). The header is
 // the 8-byte magic, then little-endian u32s: the download count, the sizes of
-// the button names and defaults, the NVRAM index and size, and zero. After it
-// come {u32 index, u32 size} per download, the names, the defaults, and the
-// downloads in the order Main_MiSTer sends them, the DIP switches last.
+// the button names and defaults, the NVRAM index and size, and the picture's
+// turn (arcadeTurns), zero for none given. After it come {u32 index, u32 size}
+// per download, the names, the defaults, and the downloads in the order
+// Main_MiSTer sends them, the DIP switches last.
+//
+// The turn is the MRA's rotation tag, which Main_MiSTer ignores. It is sent
+// only when turn is set, for a core that declares fes.arcade.rotation.
 //
 // The MAME zips are looked up as MiSTer lays them out: in a mame folder (or
 // hbmame, for a zip named with that path) beside the MRA or in any folder
 // above it up to the library root. A zip beside the MRA serves too.
-func OpenArcade(ctx context.Context, libraryRoot, mraPath, _ string) (*PceCDImage, error) {
+func OpenArcade(ctx context.Context, libraryRoot, mraPath string, turn bool) (*PceCDImage, error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -133,12 +137,25 @@ func OpenArcade(ctx context.Context, libraryRoot, mraPath, _ string) (*PceCDImag
 	if err := build.run(decoder); err != nil {
 		return nil, err
 	}
+	if !turn {
+		build.turn = 0
+	}
 	stream, err := build.stream()
 	if err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(stream)
 	return &PceCDImage{Reader: bytes.NewReader(stream), Size: int64(len(stream)), Digest: hex.EncodeToString(sum[:])}, nil
+}
+
+// arcadeTurns maps an MRA's rotation tag to the stream's word: one more than
+// the rotation fes.mister-shell reports for a picture turned that way. Any
+// other text leaves the turn to the core.
+var arcadeTurns = map[string]uint32{
+	"horizontal":       1,
+	"vertical (cw)":    2,
+	"vertical (ccw)":   3,
+	"horizontal (180)": 4,
 }
 
 type arcadeDownload struct {
@@ -155,6 +172,7 @@ type arcadeBuild struct {
 
 	buttonNames, buttonDefaults string
 	nvramIndex, nvramSize       uint32
+	turn                        uint32
 
 	// rom0Problem is the last thing that kept an index 0 ROM from being
 	// whole. A valid index 0 ROM, or another index 0 element, clears it.
@@ -345,6 +363,8 @@ func (b *arcadeBuild) end(tag string) error {
 		if b.insideROM {
 			b.rom.patch(b.patch.offset, mraHex(b.text.String()), b.patch.xor)
 		}
+	case "rotation":
+		b.turn = arcadeTurns[strings.ToLower(strings.TrimSpace(b.text.String()))]
 	case "switches":
 		b.insideSwitches = false
 	case "dip":
@@ -419,7 +439,7 @@ func (b *arcadeBuild) stream() ([]byte, error) {
 	}
 	stream := append(make([]byte, 0, size), arcadeMagic...)
 	for _, word := range []uint32{uint32(len(b.downloads)), uint32(len(b.buttonNames)), uint32(len(b.buttonDefaults)),
-		b.nvramIndex, b.nvramSize, 0} {
+		b.nvramIndex, b.nvramSize, b.turn} {
 		stream = binary.LittleEndian.AppendUint32(stream, word)
 	}
 	for _, download := range b.downloads {

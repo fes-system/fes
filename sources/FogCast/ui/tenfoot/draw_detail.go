@@ -56,7 +56,7 @@ func drawSessionPreview(dev gfx.Device, snap Snapshot, textures, labels map[stri
 	}
 	if tex, ok := textures["preview"]; ok {
 		stageH := 280
-		remain := snap.Grid.Height - snap.Grid.Safe.Bottom - y - 160
+		remain := snap.Screen.Height - snap.Screen.Safe.Bottom - y - 160
 		if remain < stageH {
 			stageH = remain
 		}
@@ -76,12 +76,12 @@ func drawNowPlaying(dev gfx.Device, snap Snapshot, textures, labels map[string]g
 	used := map[string]struct{}{}
 	drawHeader(dev, snap, labels, used)
 	pad := 48
-	x := snap.Grid.contentLeft() + pad
-	y := snap.Grid.headerY() + snap.Grid.HeaderHeight + 40
-	maxW := snap.Grid.contentWidth() - 2*pad
+	x := snap.Screen.contentLeft() + pad
+	y := snap.Screen.headerY() + snap.Screen.HeaderHeight + 40
+	maxW := snap.Screen.contentWidth() - 2*pad
 	if maxW < 1 {
-		maxW = snap.Grid.contentWidth()
-		x = snap.Grid.contentLeft() + 8
+		maxW = snap.Screen.contentWidth()
+		x = snap.Screen.contentLeft() + 8
 	}
 	title := strings.TrimSpace(snap.Session.Title)
 	if title == "" {
@@ -174,9 +174,6 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 		title = "* " + title
 	}
 	textW := w - 2*pad
-	if primary, _ := libraryActionRects(snap); primary.W > 0 {
-		textW = min(textW, primary.X-x-pad-24)
-	}
 	if geom.Carousel.W > 0 {
 		textW = geom.Carousel.X - x - 2*pad
 		if textW < 160 {
@@ -271,7 +268,6 @@ func drawDetail(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	if geom.Carousel.W > 0 {
 		drawScreenshotCarousel(dev, snap, labels, used, textures, geom.Carousel.X, geom.Carousel.Y, geom.Carousel.W, geom.Carousel.H)
 	}
-	drawLibraryActions(dev, snap, labels, used)
 	if action, cancel, ok := detailRemoveRects(snap); ok {
 		if snap.Detail.RemoveConfirm {
 			// Explain exactly what will happen before any removal is requested.

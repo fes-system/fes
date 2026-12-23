@@ -46,7 +46,7 @@ else
 DAEMON_ARCHIVE_LINK = -Wl,-force_load,$(ARCHIVE)
 endif
 
-LIB_SOURCES := src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp \
+LIB_SOURCES := src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp \
 	src/runtime.cpp \
 	src/linux/cpu_hdmi.cpp \
 	src/linux/native_capture.cpp \
@@ -414,7 +414,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
 		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/linux/menu_window.cpp \
-		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
+		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES)
@@ -429,7 +429,7 @@ $(BUILD_DIR)/tests/unit/native_hardware_test: tests/unit/native_hardware_test.cp
 		src/native/fes_gp.cpp src/native/menu_display.cpp src/native/diagnostic.cpp \
 		src/native/video_recipe.cpp src/native/video.cpp \
 		src/native/hardware.cpp  src/native/de25_ata_paged.cpp src/native/de25_hps_window.cpp src/runtime.cpp src/linux/cpu_hdmi.cpp src/linux/native_capture.cpp src/linux/audio_tap.cpp src/native/linux/menu_window.cpp \
-		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
+		src/linux/production_hardware.cpp src/native/mister_cartridge.cpp src/native/mister_pce_cd.cpp src/native/raw_cd_file.cpp src/native/mister_megacd.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/linux/spi.cpp src/native/de25_core_driver.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/de25_computer.cpp src/native/de25_pr_control.cpp src/native/de25_hdmi_pr_shell.cpp src/native/de25_hdmi_pr_shell_session.cpp src/native/linux/de25_fpga_manager.cpp src/native/linux/de25_menu.cpp \
 		src/native/linux/mmio.cpp src/native/linux/fpga_manager.cpp \
 		src/native/linux/i2c.cpp src/native/linux/input.cpp src/native/linux/window_driver.cpp \
 		src/daemon/json.cpp $(PROTOCOL_SOURCES) \
@@ -493,11 +493,13 @@ test-routine: run-tests
 	@tests/incremental_build_test.sh --check-only "$(CURDIR)" $(TEST_BINS)
 	@tests/version_build_test.sh "$(CURDIR)"
 	@$(MAKE) active-tree-test
+	@$(MAKE) archive-audit
 	@$(MAKE) hardware-support-truth-test
 
 test: incremental-build-test
 	@tests/version_build_test.sh "$(CURDIR)"
 	@$(MAKE) active-tree-test
+	@$(MAKE) archive-audit
 	@$(MAKE) hardware-support-truth-test
 
 sanitize:
@@ -533,9 +535,10 @@ archive-audit: $(ARCHIVE)
 		printf '%s\n' "$$duplicate_members" >&2; \
 		exit 1; \
 	}; \
+	expected_count="$$(printf '%s\n' "$$expected_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
 	member_count="$$(printf '%s\n' "$$actual_members" | sed '/^$$/d' | wc -l | tr -d ' ')"; \
-	[[ "$$member_count" == 49 ]] || { \
-		echo "canonical archive must contain exactly 49 production members" >&2; \
+	[[ "$$member_count" -gt 0 && "$$member_count" == "$$expected_count" ]] || { \
+		echo "canonical archive must contain all $$expected_count production members (found $$member_count)" >&2; \
 		exit 1; \
 	}; \
 	archive_list="$$(find "$(BUILD_DIR)" -maxdepth 1 -type f -name '*.a' | sed 's|^.*/||' | LC_ALL=C sort)"; \
@@ -552,7 +555,7 @@ archive-audit: $(ARCHIVE)
 	for required in runtime.o cpu_hdmi.o native_capture.o artifacts.o core_composition.o core_data.o media_data.o core_package.o core_driver.o fes_gp.o de25_ata_paged.o de25_computer.o de25_hps_window.o de25_core_driver.o de25_mister_shell.o de25_fpga_manager.o de25_menu.o de25_pr_control.o de25_hdmi_pr_shell.o de25_hdmi_pr_shell_session.o json.o \
 		diagnostic.o sha256.o input.o hardware.o \
 		fpga_manager.o mmio.o production_hardware.o video_recipe.o \
-		video.o i2c.o linux_input.o mister_pce_cd.o raw_cd_file.o mister_megacd.o mister_sd.o mister_psx.o mister_arcade.o mister_neogeo.o; do \
+		video.o i2c.o linux_input.o mister_pce_cd.o raw_cd_file.o mister_megacd.o mister_sd.o mister_keyboard.o mister_psx.o mister_arcade.o mister_neogeo.o; do \
 		grep -Fx "$$required" <<<"$$actual_members" >/dev/null || { \
 			echo "archive omits required native member: $$required" >&2; \
 			exit 1; \
@@ -566,7 +569,7 @@ archive-audit: $(ARCHIVE)
 		else source="$${relative_object%.o}.cpp"; fi; \
 		[[ -f "$$source" ]] || { echo "object has no production source: $$relative_object" >&2; exit 1; }; \
 		case "$$source" in \
-			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/linux/audio_tap.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mpu401.cpp|src/native/mpu401_service.cpp|src/native/mpu401_tsf.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_sd.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_arcade.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
+			src/runtime.cpp|src/linux/cpu_hdmi.cpp|src/linux/native_capture.cpp|src/linux/audio_tap.cpp|src/daemon/json.cpp|src/native/artifacts.cpp|src/native/core_package.cpp|src/native/core_composition.cpp|src/native/core_data.cpp|src/native/media_data.cpp|src/native/ata_disk.cpp|src/native/atapi_cd.cpp|src/native/atapi_cd_service.cpp|src/native/mpu401.cpp|src/native/mpu401_service.cpp|src/native/mpu401_tsf.cpp|src/native/mister_cartridge.cpp|src/native/mister_pce_cd.cpp|src/native/raw_cd_file.cpp|src/native/mister_megacd.cpp|src/native/mister_sd.cpp|src/native/mister_keyboard.cpp|src/native/mister_psx.cpp|src/native/linux/spi.cpp|src/native/core_driver.cpp|src/native/fes_gp.cpp|src/native/de25_ata_paged.cpp|src/native/de25_computer.cpp|src/native/de25_hps_window.cpp|src/native/de25_core_driver.cpp|src/native/de25_mister_shell.cpp|src/native/mister_arcade.cpp|src/native/mister_neogeo.cpp|src/native/de25_pr_control.cpp|src/native/de25_hdmi_pr_shell.cpp|src/native/de25_hdmi_pr_shell_session.cpp|src/native/menu_display.cpp|src/native/linux/menu_window.cpp|src/native/linux/de25_menu.cpp|src/native/diagnostic.cpp|src/native/sha256.cpp|src/native/input.cpp|src/native/video_recipe.cpp|src/native/video.cpp|src/native/hardware.cpp|src/native/linux/de25_fpga_manager.cpp|src/native/linux/fpga_manager.cpp|src/native/linux/i2c.cpp|src/native/linux/input.cpp|src/native/linux/mmio.cpp|src/native/linux/window_driver.cpp|src/linux/production_hardware.cpp) ;; \
 			*) echo "archive contains non-production source: $$source" >&2; exit 1 ;; \
 		esac; \
 		compiled_sources+="$$source"$$'\n'; \
@@ -679,7 +682,7 @@ $(BUILD_DIR)/tests/unit/spi_test: tests/unit/spi_test.cpp tests/support/fake_mmi
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 
-$(BUILD_DIR)/tests/unit/de25_mister_shell_test: tests/unit/de25_mister_shell_test.cpp tests/support/fake_mmio.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/mister_sd.cpp src/native/mister_psx.cpp src/native/raw_cd_file.cpp src/native/diagnostic.cpp src/native/sha256.cpp
+$(BUILD_DIR)/tests/unit/de25_mister_shell_test: tests/unit/de25_mister_shell_test.cpp tests/support/fake_mmio.cpp src/native/de25_mister_shell.cpp src/native/mister_arcade.cpp src/native/mister_neogeo.cpp src/native/mister_sd.cpp src/native/mister_keyboard.cpp src/native/mister_psx.cpp src/native/raw_cd_file.cpp src/native/diagnostic.cpp src/native/sha256.cpp
 	@mkdir -p "$(dir $@)"
 	$(CXX) $(TEST_CPPFLAGS) $(CXXFLAGS) $(filter %.cpp,$^) -o "$@"
 

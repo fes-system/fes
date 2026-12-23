@@ -11,12 +11,13 @@ import (
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 	var mu sync.Mutex
 	region := uint(0)
-	refuse := false
+	refuse, offline := false, false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/session/core-options" {
 			http.NotFound(w, r)
@@ -28,7 +29,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if req.Set != nil && refuse {
+		if offline || req.Set != nil && refuse {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -43,7 +44,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: options})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	listed := func() bool {
@@ -112,6 +113,15 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return strings.HasPrefix(snap.Settings.Status, "Core settings: ") && rowsAre("Border=Off Region=PAL")(snap)
 	})
+	waitIdle()
+	// A failed refresh must not offer a stale cartridge's controls.
+	mu.Lock()
+	offline = true
+	mu.Unlock()
+	app.mu.Lock()
+	app.refreshCoreOptionsLocked()
+	app.mu.Unlock()
+	waitSnapshot(t, app, rowsAre("Core settings=unavailable"))
 	// The next game's settings are its own.
 	waitIdle()
 	app.mu.Lock()
@@ -119,5 +129,113 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 	app.mu.Unlock()
 	if !rowsAre("Core settings=no game running")(app.Snapshot()) {
 		t.Fatalf("rows=%+v", app.Snapshot().Settings.Rows)
+	}
+}
+
+func TestLiveCoreSettingsGameOverridesAndBack(t *testing.T) {
+	// Exercise CmdSettings with an already-active port. The portal sends
+	// only the current game identity, regardless of what the shelf selected.
+	const gameID = "kit-release-7"
+	id := uint(70)
+	var mu sync.Mutex
+	one := uint(1)
+	option := protocol.CoreOption{ID: id, Label: "Palette", Page: "Video", Values: []string{"Normal", "Arcade", "Soft"}, Value: 1, CoreValue: &one}
+	var writes []protocol.CoreOptionsRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.CoreOptionsRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.Valid() {
+			t.Errorf("bad settings request: %+v %v", req, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if req.Set != nil {
+			writes = append(writes, req)
+			if req.Set.ID != id || req.GameID != "" && req.GameID != gameID {
+				t.Errorf("wrong target: %+v", req)
+			}
+			value := &req.Set.Value
+			if req.Reset {
+				value = nil
+			}
+			if req.GameID == gameID {
+				option.GameValue = value
+			} else {
+				option.CoreValue = value
+			}
+			option.Value = 0
+			if option.CoreValue != nil {
+				option.Value = *option.CoreValue
+			}
+			if option.GameValue != nil {
+				option.Value = *option.GameValue
+			}
+		}
+		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{GameID: gameID, Options: []protocol.CoreOption{option}})
+	}))
+	defer server.Close()
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
+	t.Cleanup(a.Stop)
+	a.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, systemRoomID, activeSetupIdentityScript)}), "")
+	a.mu.Lock()
+	a.session = hostclient.SessionResult{State: "active", ID: "running", GameID: "shelf-entry", Target: "kit", TargetID: "test-kit",
+		CorePackage: &hostclient.SessionCorePackage{CoreID: "mister.test", PackageID: strings.Repeat("c", 64), Generation: 22, ABI: hostclient.SessionCoreABI{ID: "fes.mister-shell", Major: 1}}}
+	a.gpuParked = true
+	a.mu.Unlock()
+	press := func(cmd Command) { a.HandleCommand(cmd, time.Now()) }
+	press(CmdSettings)
+	if a.Snapshot().Settings.Open {
+		t.Fatal("opened while display was parked")
+	}
+	press(CmdHome) // Guide opens the system workbench.
+	if s := a.Snapshot(); !s.Room.DuringPlay || !strings.Contains(roomFooterStatus(s), "Core settings") {
+		t.Fatalf("no settings shortcut on the running system: %q", roomFooterStatus(s))
+	}
+	press(CommandFromButton(ButtonWest))
+	expect := func(scope, value, source string) {
+		t.Helper()
+		waitSnapshot(t, a, func(s Snapshot) bool {
+			p := s.Settings
+			return p.Open && p.LiveCore && len(p.Rows) == 2 && p.Rows[0].Value == scope &&
+				p.Rows[1].Value == value && p.Rows[1].InheritedFrom == source && p.Rows[1].IsCustom == (source == "")
+		})
+	}
+	expect("This game", "Arcade", "Core")
+	snap := a.Snapshot()
+	if got := liveCoreOptionTitle(snap); got != gameID {
+		t.Fatalf("inspector targets %q instead of the current cartridge", got)
+	}
+	snap.Room.Destination.Candidates = []hostclient.Game{{ID: gameID, Title: "New cartridge"}}
+	if got := liveCoreOptionTitle(snap); got != "New cartridge" {
+		t.Fatalf("inspector didn't resolve the current title: %q", got)
+	}
+	press(CmdDown)
+	press(CmdLeft) // Pin zero so it can override a non-zero core choice.
+	expect("This game", "Normal", "")
+	press(CmdFilterPrev)
+	expect("Core", "Arcade", "")
+	press(CmdRight) // Edit the hidden parent independently.
+	expect("Core", "Soft", "")
+	press(CmdFilterNext)
+	expect("This game", "Normal", "")
+	press(CmdSortCycle)
+	expect("This game", "Soft", "Core")
+	press(CmdBack)
+	if s := a.Snapshot(); s.Settings.Open || !s.Room.DuringPlay {
+		t.Fatal("Back did not return to the running system workbench")
+	}
+	press(CmdSettings)
+	expect("This game", "Soft", "Core")
+	press(CmdBack)
+	press(CmdHome)
+	if s := a.Snapshot(); s.Room.DuringPlay || !s.GPUParked || s.Session.State != "active" {
+		t.Fatal("Guide did not return to the game")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(writes) != 3 || writes[0].GameID != gameID || writes[0].Set.Value != 0 || writes[0].Reset ||
+		writes[1].GameID != "" || writes[1].Set.Value != 2 || !writes[2].Reset || writes[2].GameID != gameID {
+		t.Fatalf("wrong scope or reset: %+v", writes)
 	}
 }

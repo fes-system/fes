@@ -297,12 +297,11 @@ func TestFullTenfootSerialNativeLaunchReturnAndFailures(t *testing.T) {
 			}
 			defer device.Close()
 			platform.SetCatalog(b.CatalogGames)
-			app = tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480, 100)
+			app = tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 10 * time.Second}), 640, 480)
 			if err := app.SetPreferenceStore(&ProgramPreferences{}); err != nil {
 				t.Fatal(err)
 			}
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
-			app.SetHomeRooms(true)
 			app.EnableNativeLocalCores()
 			app.SetAllCores(true)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

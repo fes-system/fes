@@ -234,8 +234,12 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // Logical slots retain the architected TOP and empty-bit numbering.
     // A slot names one of eight physical value/tag cells. A successful FXCH
     // between nonempty slots permutes two 3-bit names without reading data.
-    logic [2:0] reg_name [0:7];
-    logic [1:0] cls_bits [0:7];
+    localparam int N_PHYS = 16;
+    localparam int P_BITS = $clog2(N_PHYS);
+    typedef logic [P_BITS-1:0] ptag_t;
+    ptag_t reg_name [0:7];
+    logic [1:0] cls_bits [0:N_PHYS-1];
+    logic [N_PHYS-1:0] narrow24_bits;
     always_comb begin
         tw_o = 16'd0;
         for (int n = 0; n < 8; n++) tw_o[2*n +: 2] = empty[n] ? 2'b11 : cls_bits[reg_name[n]];
@@ -243,10 +247,11 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign error = present && es;
 
     // ---- The register stack. ----
-    // Eight 80-bit registers; ST(i) is the physical register
-    // (TOP + i) & 7. Two read ports, so two copies, each written together.
-    logic [79:0] rf_a [0:7];
-    logic [79:0] rf_b [0:7];
+    // Sixteen 80-bit physical registers (eight architectural slots via
+    // reg_name[]). Keep exactly one synchronous read and write port per
+    // copy so Yosys/Quartus infer MLABs rather than flip-flops.
+    logic [79:0] rf_a [0:N_PHYS-1];
+    logic [79:0] rf_b [0:N_PHYS-1];
     logic [79:0] rf_q [0:7];   // the values the tag word and the bench read
     logic [2:0]  ra_idx, rb_idx, rw_idx;
     logic [2:0]  ra_live;     // the index ra_val holds, a cycle behind ra_idx
@@ -254,18 +259,40 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [79:0] rw_val;
     logic [79:0] ra_val, rb_val;
     logic tag_override;
-    logic [2:0] write_tag, physical_write;
+    ptag_t write_tag, physical_write;
     assign physical_write = tag_override ? write_tag : reg_name[rw_idx];
+    // Overlapped fast-pipe read/write port mux signals (driven below).
+    logic        rf_wr_en;
+    ptag_t       rf_wr_tag, ra_ptag, rb_ptag;
+    logic [79:0] rf_wr_val;
+    logic        p4_rf_wr;
+    ptag_t       p4_rf_tag;
+    logic [79:0] p4_rf_val;
+    logic        pipe_rf_rd_en;
+    ptag_t       pipe_rf_ra_tag, pipe_rf_rb_tag;
+    ptag_t       h_free_tag;
+    logic [79:0] q_push_val;
+    assign ra_ptag = pipe_rf_rd_en ? pipe_rf_ra_tag
+                   : (seq == S_IDLE && take && val_form) ? reg_name[top]
+                   : reg_name[ra_idx];
+    assign rb_ptag = pipe_rf_rd_en ? pipe_rf_rb_tag : reg_name[rb_idx];
+    assign rf_wr_en  = p4_rf_wr || q_push || rw_en;
+    assign rf_wr_tag = p4_rf_wr ? p4_rf_tag : (q_push ? h_free_tag : physical_write);
+    assign rf_wr_val = p4_rf_wr ? p4_rf_val : (q_push ? q_push_val : rw_val);
     always_ff @(posedge clk) begin
-        ra_val <= rf_a[reg_name[ra_idx]];
-        rb_val <= rf_b[reg_name[rb_idx]];
+        if (!(p1_valid && !p1.is_scalar && (rnd_stall || mul_stall))) begin
+            ra_val <= rf_a[ra_ptag];
+            rb_val <= rf_b[rb_ptag];
+        end
         ra_live <= ra_idx;
-        if (reset)
-            for (int n = 0; n < 8; n++) cls_bits[n] <= 2'b01;
-        else if (rw_en) begin
-            rf_a[physical_write] <= rw_val;
-            rf_b[physical_write] <= rw_val;
-            cls_bits[physical_write] <= tag_of(class_of(rw_val, 1'b0));
+        if (reset) begin
+            for (int n = 0; n < N_PHYS; n++) cls_bits[n] <= 2'b01;
+            narrow24_bits <= '1;
+        end else if (rf_wr_en) begin
+            rf_a[rf_wr_tag] <= rf_wr_val;
+            rf_b[rf_wr_tag] <= rf_wr_val;
+            cls_bits[rf_wr_tag] <= tag_of(class_of(rf_wr_val, 1'b0));
+            narrow24_bits[rf_wr_tag] <= (rf_wr_val[39:0] == 40'd0);
         end
     end
     always_comb for (int n = 0; n < 8; n++) rf_q[n] = rf_a[reg_name[n]];
@@ -290,7 +317,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         mul_v <= reset ? 4'd0 : {mul_v[2:0], mul_start};
         if (mul_start) mul_p <= {64'd0, sh_src} << sh_pow;
     end
-    assign mul_done = mul_v[3];
+    assign mul_done = mul_v[0];
+
+    // The leading-zero count of a 32-bit magnitude (32 when it is zero).
+    function automatic logic [5:0] clz32(input logic [31:0] v);
+        clz32 = 6'd32;
+        for (int n = 0; n < 32; n++) if (v[n]) clz32 = 6'(31 - n);
+    endfunction
 
     // The leading-zero count of a 64-bit magnitude (64 when it is zero).
     function automatic logic [6:0] clz64(input logic [63:0] v);
@@ -438,9 +471,11 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [31:0] q_mem [QUEUE_DEPTH];
     logic [10:0] head_op;
     logic [31:0] head_mem;
-    logic [2:0] q_arith_tag, q_swap_slot;
+    ptag_t q_arith_tag;
+    logic [2:0] q_swap_slot;
     logic q_captured, q_clear_c1;
-    assign busy_o = busy || q_count != 0;
+    logic pipe_busy;
+    assign busy_o = busy || q_count != 0 || pipe_busy;
     assign trace_seq = 6'(seq);
 
     // ---- Packed decimal: FBLD and FBSTP (DF /4 and /6, #1958). ----
@@ -1327,20 +1362,526 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [2:0]               tr_prem_q;
     logic                     tr_prem_part, tr_rnd_pe, tr_rnd_c1;
     assign tr_start = seq == T_GO;
-    // One operation in flight, so the fast lane is one registered stage: the
-    // unit never uses its throughput (#2027 slice 6).
-    fes_x87_core #(.PIPELINED(1'b0)) core (
+    // ---- Unified backend: shared fes_x87_slow + 4-stage II=1 fast pipe ----
+    // Replaces fes_x87_core #(.PIPELINED(1'b0)) (9 DSP combinational fast lane)
+    // with a 4-stage II=1 overlapped pipeline, 16-physical-register rename,
+    // and a bit-exact 1-DSP narrow-24 FMUL with 9-limb iterative 64x64 fallback.
+    // All stage registers use packed structs (no unpacked arrays of structs).
+    localparam logic [2:0] XOP_ADD  = 3'(fes_x87_pkg::OP_ADD);
+    localparam logic [2:0] XOP_SUB  = 3'(fes_x87_pkg::OP_SUB);
+    localparam logic [2:0] XOP_MUL  = 3'(fes_x87_pkg::OP_MUL);
+    localparam logic [2:0] XOP_DIV  = 3'(fes_x87_pkg::OP_DIV);
+    localparam logic [2:0] XOP_SQRT = 3'(fes_x87_pkg::OP_SQRT);
+
+    function automatic logic [6:0] fast_lzc67(input logic [66:0] x);
+        if (x[66]) return 7'd0;
+        if (x[65]) return 7'd1;
+        if (x[64]) return 7'd2;
+        if (x[63:0] == 64'd0) return 7'd67;
+        return 7'd3 + {1'b0, fes_x87_pkg::normalization_shift(x[63:0])};
+    endfunction
+
+    function automatic logic signed [17:0] fast_biased(input logic [14:0] field);
+        return field == 15'd0 ? 18'sd1 : $signed({3'd0, field});
+    endfunction
+
+    // Scalar / transcendental admission & serial denormal normalizer (from fes_x87_core g_serial).
+    logic        sc_req_valid;
+    logic [2:0]  sc_req_op;
+    logic [79:0] sc_req_a, sc_req_b;
+    logic [1:0]  sc_req_pc, sc_req_rc;
+    assign sc_req_valid = tr_busy ? tr_req_valid : bk_req_valid;
+    assign sc_req_op    = tr_busy ? tr_req_op    : bk_op;
+    assign sc_req_a     = tr_busy ? tr_req_a     : pa;
+    assign sc_req_b     = tr_busy ? tr_req_b     : pb;
+    assign sc_req_pc    = tr_busy ? 2'd3         : wprec;
+    assign sc_req_rc    = tr_busy ? 2'd0         : rc;
+
+    logic        sc_is_slow, sc_norm_slow, sc_norm_busy, sc_norm_valid;
+    logic        sc_disp_valid, sc_slow_reserved;
+    logic        slow_ready, slow_valid, sc_fast_accept, sc_fast_ready;
+    fes_x87_pkg::raw_t slow_raw;
+    fes_x87_pkg::request_t sc_req_s, sc_disp, sc_norm;
+
+    assign sc_is_slow   = (sc_req_op == XOP_DIV) || (sc_req_op == XOP_SQRT);
+    assign sc_norm_slow = (sc_norm.op == fes_x87_pkg::OP_DIV) || (sc_norm.op == fes_x87_pkg::OP_SQRT);
+    assign bk_req_ready = !(reset || f1) && !bk_cancel && !sc_norm_busy && !sc_disp_valid && !sc_norm_valid
+                       && !(p1_valid && p1.is_scalar) && (sc_req_op != 3'd7)
+                       && (!sc_is_slow || (slow_ready && !sc_slow_reserved));
+    wire sc_accept = sc_req_valid && bk_req_ready;
+    wire sc_op_needs_norm = (sc_disp.op != fes_x87_pkg::OP_CMP) && (sc_disp.op != fes_x87_pkg::OP_UCMP);
+    wire sc_need_norm_a = sc_disp_valid && sc_op_needs_norm && sc_disp.ua.is_denormal && !sc_disp.ua.significand[63];
+    wire sc_need_norm_b = sc_disp_valid && sc_op_needs_norm && (sc_disp.op != fes_x87_pkg::OP_SQRT)
+                       && sc_disp.ub.is_denormal && !sc_disp.ub.significand[63];
+    assign sc_norm_busy = sc_need_norm_a || sc_need_norm_b;
+    wire [63:0] sc_nsig = sc_need_norm_a ? sc_disp.ua.significand : sc_disp.ub.significand;
+    wire signed [17:0] sc_nexp = sc_need_norm_a ? sc_disp.ua.exponent : sc_disp.ub.exponent;
+    wire sc_sh_byte = (sc_nsig[63:56] == 8'd0);
+    wire [63:0] sc_nsig_next = sc_sh_byte ? {sc_nsig[55:0], 8'd0} : {sc_nsig[62:0], 1'b0};
+    wire signed [17:0] sc_nexp_next = sc_nexp - (sc_sh_byte ? 18'sd8 : 18'sd1);
+    wire sc_fast_fire = sc_norm_valid && !sc_norm_slow && sc_fast_ready;
+    wire sc_slow_fire = sc_norm_valid && sc_norm_slow && slow_ready;
+
+    always_comb begin
+        sc_req_s.op   = fes_x87_pkg::op_t'(sc_req_op);
+        sc_req_s.pc   = sc_req_pc;
+        sc_req_s.rc   = sc_req_rc;
+        sc_req_s.slot = 4'd0;
+        sc_req_s.ua   = fes_x87_pkg::make_unpack(sc_req_a, sc_req_a[63:0], fast_biased(sc_req_a[78:64]));
+        sc_req_s.ub   = fes_x87_pkg::make_unpack(sc_req_b, sc_req_b[63:0], fast_biased(sc_req_b[78:64]));
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset || f1 || bk_cancel) begin
+            sc_disp_valid    <= 1'b0;
+            sc_norm_valid    <= 1'b0;
+            sc_slow_reserved <= 1'b0;
+        end else begin
+            if (sc_norm_busy) begin
+                if (sc_need_norm_a) begin
+                    sc_disp.ua.significand <= sc_nsig_next;
+                    sc_disp.ua.exponent    <= sc_nexp_next;
+                end else begin
+                    sc_disp.ub.significand <= sc_nsig_next;
+                    sc_disp.ub.exponent    <= sc_nexp_next;
+                end
+            end else if (!sc_norm_valid || sc_fast_fire || sc_slow_fire) begin
+                if (sc_disp_valid) begin
+                    sc_norm       <= sc_disp;
+                    sc_norm_valid <= 1'b1;
+                    sc_disp_valid <= 1'b0;
+                end else if (sc_accept) begin
+                    if (sc_req_a[63] && sc_req_b[63]) begin
+                        sc_norm       <= sc_req_s;
+                        sc_norm_valid <= 1'b1;
+                    end else begin
+                        sc_disp       <= sc_req_s;
+                        sc_disp_valid <= 1'b1;
+                        sc_norm_valid <= 1'b0;
+                    end
+                end else begin
+                    sc_norm_valid <= 1'b0;
+                end
+            end
+            if (slow_valid && !p4_sc_valid) sc_slow_reserved <= 1'b0;
+            if (sc_accept && sc_is_slow)    sc_slow_reserved <= 1'b1;
+        end
+    end
+
+    // Shared iterative divide / square root lane.
+    fes_x87_slow slow (
         .clk, .reset(reset || f1), .flush(bk_cancel),
-        .req_valid(tr_busy ? tr_req_valid : bk_req_valid), .ext_ready(1'b1),
-        .req_ready(bk_req_ready),
-        .req_op(tr_busy ? tr_req_op : bk_op), .req_a(tr_busy ? tr_req_a : pa),
-        .req_b(tr_busy ? tr_req_b : pb),
-        .req_pc(tr_busy ? 2'd3 : wprec), .req_rc(tr_busy ? 2'd0 : rc), .req_slot(4'd0),
-        .raw_valid(bk_raw_valid), .raw(bk_raw)
+        .in_valid(sc_norm_valid && sc_norm_slow), .in_ready(slow_ready), .req(sc_norm),
+        .out_valid(slow_valid), .out_ready(!p4_sc_valid), .res(slow_raw)
     );
+
+    // ---- 4-stage unified II=1 fast pipeline (p1 -> p2 -> p3 -> p4) ----
+    typedef struct packed {
+        logic        is_scalar;
+        logic        is_pass;
+        logic        is_cmp;
+        logic        narrow24;
+        logic        mul_needs_iter;
+        logic [1:0]  pass_kind; // 0=copy(FLD ST/FST ST), 1=FCHS, 2=FABS
+        logic [2:0]  op;        // XOP_ADD / XOP_SUB / XOP_MUL
+        logic        is_mem;
+        logic        rev;
+        logic [31:0] mem32;
+        logic [1:0]  pc, rc;
+        logic        fwd_a_wb, fwd_b_wb;
+        logic        wr_en;
+        ptag_t       tag;
+        logic [7:0]  c1_seq;
+    } p1_t;
+
+    typedef struct packed {
+        logic               is_scalar, wr_en, special, is_mul, is_narrow24, subtract;
+        logic [1:0]         pc, rc;
+        ptag_t              tag;
+        logic [7:0]         c1_seq;
+        logic               sign;
+        logic signed [17:0] exponent;
+        logic [66:0]        larger, smaller;
+        logic [79:0]        value;
+        logic [5:0]         flags;
+    } p2_t;
+
+    typedef struct packed {
+        logic               is_scalar, wr_en, special, is_mul;
+        logic [1:0]         pc, rc;
+        ptag_t              tag;
+        logic [7:0]         c1_seq;
+        logic               sign;
+        logic signed [17:0] exponent;
+        logic [66:0]        sum_norm;
+        logic               carry;
+        logic [79:0]        value;
+        logic [5:0]         flags;
+    } p3_t;
+
+    typedef struct packed {
+        logic              is_scalar, wr_en, denorm_done, was_tiny;
+        ptag_t             tag;
+        logic [7:0]        c1_seq;
+        fes_x87_pkg::raw_t raw;
+    } p4_t;
+
+    logic p1_valid, p2_valid, p3_valid, p4_valid;
+    p1_t  p1;
+    p2_t  p2;
+    p3_t  p3;
+    p4_t  p4;
+    logic [79:0] wb_reg_val;
+    logic [7:0]  last_c1_seq;
+
+    // Single 24x24->48 DSP multiplier shared between II=1 narrow-24 fast path
+    // and 10-cycle iterative 22x22-limb wide-64 fallback.
+    typedef enum logic [1:0] { M_IDLE = 2'd0, M_RUN = 2'd1, M_LAST = 2'd2 } mul_st_e;
+    mul_st_e mul_state;
+    logic [63:0]  mul_a, mul_b;
+    logic         mul_sign, mul_de;
+    logic signed [17:0] mul_exp;
+    logic [3:0]   mul_idx;
+    logic [2:0]   mul_sh_reg;
+    logic [127:0] mul_acc, mul_shifted, mul_prod_128;
+    logic [23:0]  dsp_a, dsp_b;
+    (* multstyle = "dsp" *) logic [47:0] dsp_p_reg, dsp_p_comb;
+    assign dsp_p_comb = dsp_a * dsp_b;
+
+    wire p4_sc_valid = p4_valid && p4.is_scalar;
+    assign bk_raw_valid = (p4_sc_valid || slow_valid) && !(reset || f1) && !bk_cancel;
+    assign bk_raw       = p4_sc_valid ? p4.raw : slow_raw;
+
+    assign pipe_busy = (p1_valid && !p1.is_scalar)
+                    || (p2_valid && !p2.is_scalar)
+                    || (p3_valid && !p3.is_scalar)
+                    || (p4_valid && !p4.is_scalar);
+
+    // Stage 4 stall (1-cycle denormalization before masked rounding) & safe forwarding.
+    logic rnd_stall, p4_fwd_ok, p4_tiny_cond, p4_prec_carry, p4_disc_raw;
+    logic [66:0] p4_rp;
+    logic [63:0] p4_mag;
+    logic signed [17:0] p4_e2;
+    logic [5:0]  p4_res_fl;
+    logic [79:0] p4_res_val;
+    logic        p4_res_c1;
+
+    assign rnd_stall = p4_valid && !p4.is_scalar && !p4.raw.special && !p4.denorm_done
+                    && (p4.raw.significand != 67'd0) && (p4.raw.exponent < 18'sd1);
+    assign p4_fwd_ok = p4_valid && !p4.is_scalar && !p4.raw.special && !rnd_stall
+                    && (p4.raw.significand != 67'd0)
+                    && (p4.raw.exponent >= 18'sd2) && (p4.raw.exponent <= 18'sd32765);
+
+    always_comb begin
+        case (p4.raw.pc)
+            2'b00: begin
+                p4_disc_raw   = |p4.raw.significand[42:0];
+                p4_prec_carry = &p4.raw.significand[66:43];
+                if (p4.raw.rc == 2'd0) p4_prec_carry = p4_prec_carry && p4.raw.significand[42];
+            end
+            2'b10: begin
+                p4_disc_raw   = |p4.raw.significand[13:0];
+                p4_prec_carry = &p4.raw.significand[66:14];
+                if (p4.raw.rc == 2'd0) p4_prec_carry = p4_prec_carry && p4.raw.significand[13];
+            end
+            default: begin
+                p4_disc_raw   = |p4.raw.significand[2:0];
+                p4_prec_carry = &p4.raw.significand[66:3];
+                if (p4.raw.rc == 2'd0) p4_prec_carry = p4_prec_carry && p4.raw.significand[2];
+            end
+        endcase
+        if (p4.raw.rc != 2'd0)
+            p4_prec_carry = p4_prec_carry && p4_disc_raw
+                         && ((p4.raw.rc == 2'd1 && p4.raw.sign) || (p4.raw.rc == 2'd2 && !p4.raw.sign));
+        p4_tiny_cond = (p4.raw.exponent < 18'sd0) || (p4.raw.exponent == 18'sd0 && !p4_prec_carry);
+
+        p4_rp      = round_pc(p4.raw.significand[66:3], p4.raw.significand[2],
+                              p4.raw.significand[1], p4.raw.significand[0],
+                              p4.raw.sign, p4.raw.rc, p4.raw.pc);
+        p4_mag     = p4_rp[66] ? 64'h8000_0000_0000_0000 : p4_rp[63:0];
+        p4_e2      = p4.raw.exponent + (p4_rp[66] ? 18'sd1 : 18'sd0);
+        p4_res_fl  = p4.raw.flags;
+        p4_res_val = p4.raw.value;
+        p4_res_c1  = 1'b0;
+        if (p4.raw.special) begin
+            p4_res_val = p4.raw.value;
+            p4_res_fl  = p4.raw.flags;
+            p4_res_c1  = 1'b0;
+        end else if (p4.raw.significand == 67'd0) begin
+            p4_res_val = {p4.raw.sign, 79'd0};
+            p4_res_fl  = p4.raw.flags;
+            p4_res_c1  = 1'b0;
+        end else if (p4.denorm_done) begin
+            p4_res_fl[5] = p4_res_fl[5] | p4_rp[65];
+            if (p4.was_tiny && p4_rp[65]) p4_res_fl[4] = 1'b1;
+            p4_res_val = {p4.raw.sign, (p4_mag == 64'd0 || !p4_mag[63]) ? 15'd0 : 15'd1, p4_mag};
+            p4_res_c1  = p4_rp[64];
+        end else if ((p4.raw.exponent > 18'sd32766) || (p4.raw.exponent == 18'sd32766 && p4_rp[66])) begin
+            logic ovf_inf;
+            ovf_inf      = (p4.raw.rc == 2'd0) || (p4.raw.rc == 2'd1 && p4.raw.sign) || (p4.raw.rc == 2'd2 && !p4.raw.sign);
+            p4_res_fl[3] = 1'b1;
+            p4_res_fl[5] = 1'b1;
+            p4_res_c1    = ovf_inf;
+            p4_res_val   = ovf_inf ? {p4.raw.sign, 15'h7fff, 64'h8000_0000_0000_0000}
+                                   : {p4.raw.sign, 15'h7ffe, max_sig(p4.raw.pc)};
+        end else begin
+            p4_res_fl[5] = p4_res_fl[5] | p4_rp[65];
+            p4_res_val   = {p4.raw.sign, p4_e2[14:0], p4_mag};
+            p4_res_c1    = p4_rp[64];
+        end
+    end
+
+    assign p4_rf_wr  = p4_valid && !p4.is_scalar && p4.wr_en && !rnd_stall;
+    assign p4_rf_tag = p4.tag;
+    assign p4_rf_val = p4_res_val;
+
+    // Stage 1 combinational operand unpack, special cases, FADD compare, and FMUL DSP mux.
+    logic [79:0] p1_mem_ext, p1_raw_a, p1_raw_b, p1_va, p1_vb;
+    fes_x87_pkg::unpack_t p1_ua, p1_ub;
+    logic p1_b_sign, p1_a_larger, p1_subtract, p1_narrow24, p1_is_mul, p1_needs_mul_iter, mul_stall;
+    logic [63:0] p1_large_sig, p1_small_sig;
+    logic [17:0] p1_distance;
+    p2_t  p2_d;
+
+    logic [1:0]  mul_ai, mul_bi;
+    logic [21:0] mul_limb_a, mul_limb_b;
+
+    always_comb begin
+        case (mul_idx)
+            4'd0: begin mul_ai = 2'd0; mul_bi = 2'd0; end
+            4'd1: begin mul_ai = 2'd0; mul_bi = 2'd1; end
+            4'd2: begin mul_ai = 2'd1; mul_bi = 2'd0; end
+            4'd3: begin mul_ai = 2'd0; mul_bi = 2'd2; end
+            4'd4: begin mul_ai = 2'd1; mul_bi = 2'd1; end
+            4'd5: begin mul_ai = 2'd2; mul_bi = 2'd0; end
+            4'd6: begin mul_ai = 2'd1; mul_bi = 2'd2; end
+            4'd7: begin mul_ai = 2'd2; mul_bi = 2'd1; end
+            default: begin mul_ai = 2'd2; mul_bi = 2'd2; end
+        endcase
+        case (mul_ai)
+            2'd0:    mul_limb_a = mul_a[21:0];
+            2'd1:    mul_limb_a = mul_a[43:22];
+            default: mul_limb_a = {2'd0, mul_a[63:44]};
+        endcase
+        case (mul_bi)
+            2'd0:    mul_limb_b = mul_b[21:0];
+            2'd1:    mul_limb_b = mul_b[43:22];
+            default: mul_limb_b = {2'd0, mul_b[63:44]};
+        endcase
+        case (mul_sh_reg)
+            3'd0: mul_shifted = {84'd0, dsp_p_reg[43:0]};
+            3'd1: mul_shifted = {62'd0, dsp_p_reg[43:0], 22'd0};
+            3'd2: mul_shifted = {40'd0, dsp_p_reg[43:0], 44'd0};
+            3'd3: mul_shifted = {20'd0, dsp_p_reg[41:0], 66'd0};
+            default: mul_shifted = {dsp_p_reg[39:0], 88'd0};
+        endcase
+        mul_prod_128 = mul_acc + mul_shifted;
+    end
+
+    always_comb begin
+        p1_mem_ext = (p1.mem32[30:0] == 31'd0)
+                   ? {p1.mem32[31], 79'd0}
+                   : {p1.mem32[31], (15'(p1.mem32[30:23]) + 15'd16256), 1'b1, p1.mem32[22:0], 40'd0};
+        p1_raw_a = p1.fwd_a_wb ? wb_reg_val : ra_val;
+        p1_raw_b = p1.is_mem ? p1_mem_ext : (p1.fwd_b_wb ? wb_reg_val : rb_val);
+        p1_va    = p1.rev ? p1_raw_b : p1_raw_a;
+        p1_vb    = p1.rev ? p1_raw_a : p1_raw_b;
+        if (p1.is_scalar) begin
+            p1_ua = sc_norm.ua;
+            p1_ub = sc_norm.ub;
+        end else begin
+            p1_ua = fes_x87_pkg::make_unpack(p1_va, p1_va[63:0], fast_biased(p1_va[78:64]));
+            p1_ub = fes_x87_pkg::make_unpack(p1_vb, p1_vb[63:0], fast_biased(p1_vb[78:64]));
+        end
+        p1_is_mul  = !p1.is_pass && !p1.is_cmp && (p1.op == XOP_MUL);
+        p1_b_sign  = p1_ub.sign ^ (p1.op == XOP_SUB);
+        p1_a_larger = p1_ub.is_zero
+                   || (!p1_ua.is_zero && (p1_ua.exponent > p1_ub.exponent
+                       || (p1_ua.exponent == p1_ub.exponent && p1_ua.significand >= p1_ub.significand)));
+        p1_large_sig = p1_a_larger ? p1_ua.significand : p1_ub.significand;
+        p1_small_sig = p1_a_larger ? p1_ub.significand : p1_ua.significand;
+        p1_distance  = (p1_ua.is_zero || p1_ub.is_zero) ? 18'd0
+                     : 18'(p1_a_larger ? p1_ua.exponent - p1_ub.exponent : p1_ub.exponent - p1_ua.exponent);
+        p1_subtract  = p1_ua.sign != p1_b_sign;
+        p1_narrow24  = p1.narrow24;
+
+        p2_d             = '0;
+        p2_d.is_scalar   = p1.is_scalar;
+        p2_d.wr_en       = p1.wr_en;
+        p2_d.is_mul      = p1_is_mul;
+        p2_d.is_narrow24 = p1_narrow24;
+        p2_d.subtract    = p1_subtract;
+        p2_d.pc          = p1.pc;
+        p2_d.rc          = p1.rc;
+        p2_d.tag         = p1.tag;
+        p2_d.c1_seq      = p1.c1_seq;
+        p2_d.sign        = p1_is_mul ? (p1_ua.sign ^ p1_ub.sign) : (p1_a_larger ? p1_ua.sign : p1_b_sign);
+        p2_d.exponent    = p1_is_mul ? (p1_ua.exponent + p1_ub.exponent - 18'sd16383)
+                                     : (p1_a_larger ? p1_ua.exponent : p1_ub.exponent);
+        p2_d.larger      = {p1_large_sig, 3'b000};
+        p2_d.smaller     = {p1_small_sig, 3'b000};
+
+        if (p1.is_pass) begin
+            p2_d.special = 1'b1;
+            p2_d.is_mul  = 1'b0;
+            case (p1.pass_kind)
+                2'd1:    p2_d.value = {~p1_raw_a[79], p1_raw_a[78:0]};
+                2'd2:    p2_d.value = {1'b0, p1_raw_a[78:0]};
+                default: p2_d.value = p1_raw_a;
+            endcase
+        end else if (p1_ua.is_unsupported || p1_ub.is_unsupported || p1_ua.is_nan || p1_ub.is_nan) begin
+            p2_d.special  = 1'b1;
+            p2_d.value    = fes_x87_pkg::nan_value_u(p1_ua, p1_ub);
+            p2_d.flags[0] = p1_ua.is_unsupported || p1_ub.is_unsupported
+                         || fes_x87_pkg::is_snan_u(p1_ua) || fes_x87_pkg::is_snan_u(p1_ub);
+        end else begin
+            p2_d.flags[1] = p1_ua.is_denormal || p1_ub.is_denormal;
+            if (p1_is_mul) begin
+                if ((p1_ua.is_inf && p1_ub.is_zero) || (p1_ub.is_inf && p1_ua.is_zero)) begin
+                    p2_d.special = 1'b1;
+                    p2_d.value   = 80'hffffc000000000000000;
+                    p2_d.flags   = 6'b000001;
+                end else if (p1_ua.is_inf || p1_ub.is_inf) begin
+                    p2_d.special = 1'b1;
+                    p2_d.value   = {p2_d.sign, 15'h7fff, 64'h8000000000000000};
+                end else if (p1_ua.is_zero || p1_ub.is_zero) begin
+                    p2_d.special = 1'b1;
+                    p2_d.value   = {p2_d.sign, 79'd0};
+                end
+            end else if (p1_ua.is_inf || p1_ub.is_inf) begin
+                p2_d.special = 1'b1;
+                if (p1_ua.is_inf && p1_ub.is_inf && p1_subtract) begin
+                    p2_d.value = 80'hffffc000000000000000;
+                    p2_d.flags = 6'b000001;
+                end else begin
+                    p2_d.value = {p1_ua.is_inf ? p1_ua.sign : p1_b_sign, 15'h7fff, 64'h8000000000000000};
+                end
+            end else if (p1_ua.is_zero && p1_ub.is_zero) begin
+                p2_d.special = 1'b1;
+                p2_d.value   = {p1_subtract ? (p1.rc == 2'b01) : p1_ua.sign, 79'd0};
+            end
+        end
+
+        p1_needs_mul_iter = (mul_state != M_IDLE) || (p1_valid && p1.mul_needs_iter);
+        mul_stall         = p1_needs_mul_iter && (mul_state != M_LAST);
+        if (mul_state == M_LAST) begin
+            p2_d.special     = 1'b0;
+            p2_d.is_mul      = 1'b1;
+            p2_d.is_narrow24 = 1'b0;
+            p2_d.sign        = mul_sign;
+            p2_d.flags       = {4'd0, mul_de, 1'b0};
+            p2_d.exponent    = mul_exp + $signed({17'd0, mul_prod_128[127]});
+            p2_d.larger      = mul_prod_128[127] ? {mul_prod_128[127:62], |mul_prod_128[61:0]}
+                                                 : {mul_prod_128[126:61], |mul_prod_128[60:0]};
+        end
+
+        if (mul_state == M_IDLE) begin
+            dsp_a = p1_ua.significand[63:40];
+            dsp_b = p1_ub.significand[63:40];
+        end else begin
+            dsp_a = {2'd0, mul_limb_a};
+            dsp_b = {2'd0, mul_limb_b};
+        end
+    end
+
+    // Store FADD alignment distance in p2_d.smaller? No, align right into p2 register
+    // on p1->p2 OR keep a 18-bit distance field? Use a dedicated 18-bit p2_dist FF so
+    // FADD right-shift sits cleanly in stage 2 (balanced timing with 68-bit add/sub).
+    logic [17:0] p2_dist;
+
+    // Stage 2 combinational: FADD align + add/sub, narrow-24 normalize.
+    p3_t p3_d;
+    always_comb begin
+        logic [66:0] s2_sm;
+        logic [67:0] s2_sum;
+        s2_sm  = fes_x87_pkg::shr_sticky(p2.smaller, p2_dist);
+        s2_sum = p2.subtract ? ({1'b0, p2.larger} - {1'b0, s2_sm})
+                             : ({1'b0, p2.larger} + {1'b0, s2_sm});
+        p3_d           = '0;
+        p3_d.is_scalar = p2.is_scalar;
+        p3_d.wr_en     = p2.wr_en;
+        p3_d.special   = p2.special;
+        p3_d.is_mul    = p2.is_mul;
+        p3_d.pc        = p2.pc;
+        p3_d.rc        = p2.rc;
+        p3_d.tag       = p2.tag;
+        p3_d.c1_seq    = p2.c1_seq;
+        p3_d.sign      = p2.sign;
+        p3_d.value     = p2.value;
+        p3_d.flags     = p2.flags;
+        if (p2.is_mul && !p2.special) begin
+            if (p2.is_narrow24) begin
+                p3_d.exponent = p2.exponent + $signed({17'd0, dsp_p_reg[47]});
+                p3_d.sum_norm = dsp_p_reg[47] ? {dsp_p_reg, 19'd0} : {dsp_p_reg[46:0], 20'd0};
+            end else begin
+                p3_d.exponent = p2.exponent;
+                p3_d.sum_norm = p2.larger;
+            end
+        end else begin
+            p3_d.exponent = p2.exponent;
+            p3_d.sum_norm = s2_sum[67] ? {s2_sum[67:2], |s2_sum[1:0]} : s2_sum[66:0];
+            p3_d.carry    = s2_sum[67];
+        end
+    end
+
+    // Stage 3 combinational: FADD LZC + normalize, emit raw_t.
+    p4_t p4_d;
+    always_comb begin
+        logic [6:0] s3_lz;
+        s3_lz            = 7'd0;
+        p4_d             = '0;
+        p4_d.is_scalar   = p3.is_scalar;
+        p4_d.wr_en       = p3.wr_en;
+        p4_d.denorm_done = 1'b0;
+        p4_d.was_tiny    = 1'b0;
+        p4_d.tag         = p3.tag;
+        p4_d.c1_seq      = p3.c1_seq;
+        p4_d.raw.slot    = 4'd0;
+        p4_d.raw.pc      = p3.pc;
+        p4_d.raw.rc      = p3.rc;
+        p4_d.raw.sign    = p3.sign;
+        p4_d.raw.special = p3.special;
+        p4_d.raw.value   = p3.value;
+        p4_d.raw.flags   = p3.flags;
+        p4_d.raw.cc      = 3'd0;
+        if (p3.is_mul || p3.special) begin
+            p4_d.raw.exponent    = p3.exponent;
+            p4_d.raw.significand = p3.sum_norm;
+        end else begin
+            s3_lz                = p3.carry ? 7'd0 : fast_lzc67(p3.sum_norm);
+            p4_d.raw.significand = p3.sum_norm << s3_lz;
+            p4_d.raw.exponent    = p3.exponent + $signed({17'd0, p3.carry}) - $signed({11'd0, s3_lz});
+            if (p3.sum_norm == 67'd0)
+                p4_d.raw.sign = (p3.rc == 2'b01);
+        end
+    end
+
+    // Fast 1-cycle FCOM/FCOMP/FCOMPP comparison (guaranteed NORM/ZERO operands).
+    logic [3:0] cmp_fast_cc;
+    always_comb begin
+        logic za, zb, c_eq, c_gt;
+        za   = (p1_va[78:64] == 15'd0) && (p1_va[63:0] == 64'd0);
+        zb   = (p1_vb[78:64] == 15'd0) && (p1_vb[63:0] == 64'd0);
+        c_eq = (p1_va[78:0] == p1_vb[78:0]);
+        c_gt = (p1_va[78:0] > p1_vb[78:0]);
+        if (za && zb)
+            cmp_fast_cc = 4'b1000;
+        else if (za)
+            cmp_fast_cc = p1_vb[79] ? 4'b0000 : 4'b0001;
+        else if (zb)
+            cmp_fast_cc = p1_va[79] ? 4'b0001 : 4'b0000;
+        else if (p1_va[79] != p1_vb[79])
+            cmp_fast_cc = p1_va[79] ? 4'b0001 : 4'b0000;
+        else
+            cmp_fast_cc = c_eq ? 4'b1000 : ((p1_va[79] == c_gt) ? 4'b0001 : 4'b0000);
+    end
+
+    wire pipe_ready = !rnd_stall && !mul_stall;
+    assign sc_fast_ready = pipe_ready && !pipe_do_arith && !pipe_do_unary && !pipe_do_cmp;
+    assign sc_fast_accept = sc_norm_valid && !sc_norm_slow && sc_fast_ready;
     // x is ST(0) and y ST(1): a two-operand form has them in `pb`
     // and `pa`, a one-operand form has x in `pa`.
-    fes_x87_trans trans (
+    fes_i486dx_x87_trans trans (
         .clk, .reset(reset || f1), .cancel(bk_cancel),
         .start(tr_start), .instruction(t_ins), .rc(rc),
         .xs(t_two ? pb[79] : pa[79]), .xe((t_two ? ob_e : oa_e) - 18'sd16383),
@@ -1389,6 +1930,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     always_ff @(posedge clk) begin
         if (bk_req_valid) bk_offered[bk_op] <= bk_offered[bk_op] + 32'd1;
         if (bk_req_valid && bk_req_ready) bk_taken[bk_op] <= bk_taken[bk_op] + 32'd1;
+        if (pipe_do_arith) begin
+            bk_offered[h_arith_op] <= bk_offered[h_arith_op] + 32'd1;
+            bk_taken[h_arith_op]   <= bk_taken[h_arith_op] + 32'd1;
+        end
     end
     logic bk_form;
     assign bk_form = cur == X87_ARITH || cur == X87_DIV || cur == X87_SQRT;
@@ -1400,50 +1945,226 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // with multiple (possibly faulting) operand accesses keeps the original
     // issue and WB protocol. With all exceptions masked an accepted older
     // operation cannot raise the board's asynchronous BUSY# latch.
-    logic q_candidate, q_work, q_idle, q_can_bypass, q_normal32, q_early_pop;
+    // ---- Overlapped issue decode & free-tag allocator ----
+    logic        q_candidate, q_work, q_idle, q_pipe_open, q_can_bypass, q_normal32, q_early_pop;
+    logic        h_is_d8, h_is_dc, h_is_de, h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
+    logic        h_is_push32, h_is_push_i32, q_push_any, h_is_fchs_fabs, h_is_fld_st, h_is_fst_st, h_is_fstp_st;
+    logic        h_is_cmp_m32, h_is_cmp_reg, h_is_fcompp, h_is_cmp, h_cmp_pop1, h_cmp_pop2, h_cmp_ea, h_cmp_eb;
+    logic [2:0]  h_cmp_ti_idx;
+    ptag_t       h_cmp_tb;
+    logic        h_pipe_elig_arith, h_pipe_elig_unary, h_pipe_elig_cmp;
+    logic [2:0]  h_arith_op, h_dst_slot, h_u_dst_slot;
+    logic        h_ea, h_eb, h_u_wr;
+    ptag_t       h_ta, h_tb, h_t0, h_ti;
+    logic        h_has_free_tag;
+    logic        h_p4_match_a, h_p4_match_b, h_cls_ok_a, h_cls_ok_b;
+    logic        h_raw_a, h_raw_b, h_fwd_a, h_fwd_b;
+    logic        p4_fwd_n24, h_n24_a, h_n24_b, h_z_a, h_z_b, sc_n24, sc_spec;
+    logic        pipe_do_arith, pipe_do_unary, pipe_do_cmp, pipe_raw_stall, pipe_drain_stall;
+    logic [31:0] i32_mag;
+    logic [5:0]  i32_lz;
+    logic [79:0] q_push_val_f32, q_push_val_i32;
+
     assign q_candidate = iss_first && iss_last && !iss_wait && (&cw[5:0])
-                      && ((iss_op[10:8] == 3'b000 && (iss_dec == X87_ARITH || iss_dec == X87_DIV))
+                      && ((iss_op[10:8] == 3'b000 && (iss_dec == X87_ARITH || iss_dec == X87_DIV || iss_dec == X87_CMP))
+                          || iss_op[10:4] == 7'h4c  // DC C0..CF: FADD/FMUL ST(i), ST
+                          || iss_op[10:4] == 7'h4e  // DC E0..EF: FSUBR/FSUB ST(i), ST
                           || iss_op[10:4] == 7'h6c  // DE C0..CF: FADDP/FMULP ST(i), ST
+                          || iss_op[10:4] == 7'h6e  // DE E0..EF: FSUBRP/FSUBP ST(i), ST
+                          || iss_op == 11'h6d9      // DE D9: FCOMPP
                           || iss_dec == X87_XCH
-                          || (iss_dec == X87_LD_M && iss_op[10:8] == 3'b001 && iss_fmt == X87F_F32));
+                          || iss_op == 11'h1e0 || iss_op == 11'h1e1  // FCHS / FABS
+                          || iss_op[10:3] == 8'h38  // D9 C0..C7: FLD ST(i)
+                          || iss_op[10:4] == 7'h5d  // DD D0..DF: FST/FSTP ST(i)
+                          || (iss_dec == X87_LD_M && iss_op[10:8] == 3'b001 && iss_fmt == X87F_F32)
+                          || (iss_dec == X87_LD_M && iss_op[10:8] == 3'b011 && iss_fmt == X87F_I32));
     assign q_accept = present && iss && q_candidate && !latched && nw == 0
-                   && (q_active || (!started && !busy));
-    assign scalar_iss = iss && !q_accept && q_count == 0 && !q_active;
+                   && (q_active || pipe_busy || (!started && !busy));
+    assign scalar_iss = iss && !q_accept && q_count == 0 && !q_active && !pipe_busy;
     assign hold = q_accept ? q_count == q_ptr_t'(QUEUE_DEPTH)
-                           : (scalar_hold || (present && iss && !unbuilt && (q_count != 0 || q_active)));
+                           : (scalar_hold || (present && iss && !unbuilt && (q_count != 0 || q_active || pipe_busy)));
     assign q_enqueue = q_accept && !hold && iss_fire && !flush;
     // The scalar interface gives flush priority over an uncommitted ESC
     // even when its WB pulse is present on the same edge.
     assign q_commit = wb && wb_last && !flush && q_wbptr != q_tail;
-    assign scalar_wb = wb && q_wbptr == q_tail && !q_active;
+    assign scalar_wb = wb && q_wbptr == q_tail && !q_active && !pipe_busy;
     assign head_op = q_op[q_slot_t'(q_head)];
     // On an empty committed prefix, the first retiring instruction can go
     // directly to the executor; its load operand is on the WB bus this edge.
     assign head_mem = q_head == q_wbptr ? wb_val : q_mem[q_slot_t'(q_head)];
     assign q_work = q_head != q_wbptr || q_commit;
-    assign q_idle = !busy && !started && nw == 0;
+    assign q_idle = !busy && !started && nw == 0 && !pipe_busy;
+    assign q_pipe_open = !busy && !started && nw == 0 && !latched;
     assign q_can_bypass = q_active && q_captured;
-    // Only a retired, masked DE operation with two occupied operands can pop
-    // during capture. Empty operands take the scalar stack-fault path.
-    assign q_early_pop = q_active && seq == A_CAP && cur_op_raw[10]
+    // Only a retired, masked DE arithmetic operation with two occupied operands can pop
+    // during capture. Empty operands and FCOMPP take the scalar path.
+    assign q_early_pop = q_active && seq == A_CAP && cur != X87_CMP && cur_op_raw[10:9] == 2'b11
                       && !empty[top] && !empty[top + cur_i];
     assign q_swap_slot = top + head_op[2:0];
-    assign q_swap = q_work && (q_idle || q_can_bypass) && head_op[10:3] == 8'h39
-                 && !empty[top] && !empty[q_swap_slot];
-    // Bypass only exact, exception-free memory conversions into empty
-    // slots. Denormals, specials and stack overflow use the full sequencer.
     assign q_normal32 = (head_mem[30:23] != 0 && head_mem[30:23] != 8'hff)
                      || head_mem[30:0] == 0;
-    assign q_push = q_work && (q_idle || q_can_bypass) && !rw_en && seq != S_APPLY
-                 // DE ST(0),ST writes the very physical cell it pops. A push
-                 // may reuse that cell only after the pending write lands.
-                 && !(q_can_bypass && cur_op_raw[10] && cur_i == 0)
-                 && head_op[10:8] == 3'd1 && head_op[7:6] != 2'b11
-                 && head_op[5:3] == 0 && q_normal32 && empty[push_i];
-    assign q_rename_while_arith = q_swap && q_can_bypass;
-    assign q_push_while_arith = q_push && q_can_bypass;
-    assign q_start = q_work && q_idle && !q_swap && !q_push;
-    assign q_pop = q_start || q_swap || q_push;
+    assign h_is_push32 = head_op[10:8] == 3'd1 && head_op[7:6] != 2'b11
+                      && head_op[5:3] == 0 && q_normal32 && empty[push_i];
+    assign h_is_push_i32 = head_op[10:8] == 3'b011 && head_op[7:6] != 2'b11
+                        && head_op[5:3] == 3'd0 && empty[push_i];
+    assign q_push_any = h_is_push32 || h_is_push_i32;
+    assign q_push_val_f32 = head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
+                          : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
+    assign i32_mag = head_mem[31] ? (~head_mem + 32'd1) : head_mem;
+    assign i32_lz  = clz32(i32_mag);
+    assign q_push_val_i32 = (head_mem == 32'd0) ? 80'd0
+                          : {head_mem[31], 15'(16'd16414 - {10'd0, i32_lz}), (i32_mag << i32_lz), 32'd0};
+    assign q_push_val = h_is_push_i32 ? q_push_val_i32 : q_push_val_f32;
+
+    // Free physical tag finder (marks architectural slots and in-flight non-scalar tags).
+    // Uses a function loop and explicit assignments (avoids locked-Yosys for-loop quirk in always_comb).
+    function automatic logic [P_BITS:0] find_free_tag(input logic [N_PHYS-1:0] used_mask);
+        find_free_tag = '0;
+        for (int idx = N_PHYS - 1; idx >= 0; idx--) begin
+            if (!used_mask[idx])
+                find_free_tag = {1'b1, ptag_t'(idx)};
+        end
+    endfunction
+
+    always_comb begin
+        logic [N_PHYS-1:0] used;
+        logic [P_BITS:0]   free_pick;
+        used = (N_PHYS'(1) << reg_name[0]) | (N_PHYS'(1) << reg_name[1])
+             | (N_PHYS'(1) << reg_name[2]) | (N_PHYS'(1) << reg_name[3])
+             | (N_PHYS'(1) << reg_name[4]) | (N_PHYS'(1) << reg_name[5])
+             | (N_PHYS'(1) << reg_name[6]) | (N_PHYS'(1) << reg_name[7]);
+        if (p1_valid && !p1.is_scalar && p1.wr_en) used |= (N_PHYS'(1) << p1.tag);
+        if (p2_valid && !p2.is_scalar && p2.wr_en) used |= (N_PHYS'(1) << p2.tag);
+        if (p3_valid && !p3.is_scalar && p3.wr_en) used |= (N_PHYS'(1) << p3.tag);
+        if (p4_valid && !p4.is_scalar && p4.wr_en) used |= (N_PHYS'(1) << p4.tag);
+        if (q_active && q_captured)                used |= (N_PHYS'(1) << q_arith_tag);
+        free_pick      = find_free_tag(used);
+        h_has_free_tag = free_pick[P_BITS];
+        h_free_tag     = free_pick[P_BITS-1:0];
+    end
+
+    always_comb begin
+        h_is_d8    = (head_op[10:8] == 3'b000);
+        h_is_dc    = (head_op[10:8] == 3'b100);
+        h_is_de    = (head_op[10:8] == 3'b110);
+        h_is_mem   = h_is_d8 && (head_op[7:6] != 2'b11);
+        h_is_reg_i = (head_op[7:6] == 2'b11) && (h_is_d8 || h_is_dc || h_is_de);
+        h_is_pop   = h_is_de && (head_op[7:6] == 2'b11);
+        h_dsti     = (h_is_dc || h_is_de) && (head_op[7:6] == 2'b11);
+        case (head_op[5:3])
+            3'd0:    h_arith_op = XOP_ADD;
+            3'd1:    h_arith_op = XOP_MUL;
+            3'd4,
+            3'd5:    h_arith_op = XOP_SUB;
+            default: h_arith_op = 3'd7;
+        endcase
+        h_rev = (h_arith_op == XOP_SUB)
+             && (h_is_reg_i ? (h_dsti ? !head_op[3] : head_op[3]) : (head_op[5:3] == 3'd5));
+        h_is_arith   = (h_is_mem || h_is_reg_i) && (h_arith_op != 3'd7);
+        h_dst_slot   = h_dsti ? (top + head_op[2:0]) : top;
+        h_ea         = h_dsti ? empty[top + head_op[2:0]] : empty[top];
+        h_eb         = h_dsti ? empty[top] : (h_is_mem ? 1'b0 : empty[top + head_op[2:0]]);
+        h_ta         = reg_name[h_dsti ? (top + head_op[2:0]) : top];
+        h_tb         = reg_name[h_dsti ? top : (top + head_op[2:0])];
+        h_t0         = reg_name[top];
+        h_ti         = reg_name[top + head_op[2:0]];
+
+        h_is_fchs_fabs = (head_op == 11'h1e0) || (head_op == 11'h1e1);
+        h_is_fld_st    = (head_op[10:3] == 8'h38);
+        h_is_fst_st    = (head_op[10:4] == 7'h5d);
+        h_is_fstp_st   = h_is_fst_st && head_op[3];
+        h_u_wr         = h_is_fchs_fabs || h_is_fld_st || (h_is_fst_st && !(h_is_fstp_st && head_op[2:0] == 3'd0));
+        h_u_dst_slot   = h_is_fld_st ? push_i : (h_is_fst_st ? (top + head_op[2:0]) : top);
+
+        h_is_cmp_m32 = (head_op[10:8] == 3'b000) && (head_op[7:6] != 2'b11) && (head_op[5:4] == 2'b01);
+        h_is_cmp_reg = (head_op[10:4] == 7'b000_1101);
+        h_is_fcompp  = (head_op == 11'h6d9);
+        h_is_cmp     = h_is_cmp_m32 || h_is_cmp_reg || h_is_fcompp;
+        h_cmp_pop1   = (h_is_cmp_m32 || h_is_cmp_reg) && head_op[3];
+        h_cmp_pop2   = h_is_fcompp;
+        h_cmp_ti_idx = h_is_fcompp ? 3'd1 : head_op[2:0];
+        h_cmp_tb     = reg_name[top + h_cmp_ti_idx];
+        h_cmp_ea     = empty[top];
+        h_cmp_eb     = h_is_cmp_m32 ? 1'b0 : empty[top + h_cmp_ti_idx];
+
+        // RAW hazard and 1-mux forwarding checks against p1..p4.
+        h_p4_match_a = p4_valid && !p4.is_scalar && p4.wr_en && (p4.tag == (h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0)));
+        h_p4_match_b = (h_is_arith && !h_is_mem && p4_valid && !p4.is_scalar && p4.wr_en && (p4.tag == h_tb))
+                    || (h_is_cmp && !h_is_cmp_m32 && p4_valid && !p4.is_scalar && p4.wr_en && (p4.tag == h_cmp_tb));
+        h_raw_a = (p1_valid && !p1.is_scalar && p1.wr_en && (p1.tag == (h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0))))
+               || (p2_valid && !p2.is_scalar && p2.wr_en && (p2.tag == (h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0))))
+               || (p3_valid && !p3.is_scalar && p3.wr_en && (p3.tag == (h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0))))
+               || (h_p4_match_a && !p4_fwd_ok);
+        h_raw_b = (h_is_arith && !h_is_mem && (
+                  (p1_valid && !p1.is_scalar && p1.wr_en && (p1.tag == h_tb))
+               || (p2_valid && !p2.is_scalar && p2.wr_en && (p2.tag == h_tb))
+               || (p3_valid && !p3.is_scalar && p3.wr_en && (p3.tag == h_tb))
+               || (h_p4_match_b && !p4_fwd_ok)))
+               || (h_is_cmp && !h_is_cmp_m32 && (
+                  (p1_valid && !p1.is_scalar && p1.wr_en && (p1.tag == h_cmp_tb))
+               || (p2_valid && !p2.is_scalar && p2.wr_en && (p2.tag == h_cmp_tb))
+               || (p3_valid && !p3.is_scalar && p3.wr_en && (p3.tag == h_cmp_tb))
+               || (h_p4_match_b && !p4_fwd_ok)));
+        h_fwd_a = h_p4_match_a && p4_fwd_ok;
+        h_fwd_b = h_p4_match_b && p4_fwd_ok;
+
+        // Treat in-flight p1..p4 tags as eligible until checked by h_raw_*.
+        // For settled tags, require NORM/ZERO (cls_bits[1] == 0).
+        h_cls_ok_a = h_raw_a || h_fwd_a || !cls_bits[h_is_cmp ? h_t0 : h_ta][1];
+        h_cls_ok_b = h_is_cmp ? (h_is_cmp_m32 || h_raw_b || h_fwd_b || !cls_bits[h_cmp_tb][1])
+                              : (h_is_mem || h_raw_b || h_fwd_b || !cls_bits[h_tb][1]);
+
+        h_pipe_elig_arith = h_is_arith && !h_ea && !h_eb && (!h_is_mem || q_normal32) && h_cls_ok_a && h_cls_ok_b;
+        h_pipe_elig_unary = (h_is_fchs_fabs && !empty[top])
+                         || (h_is_fld_st && !empty[top + head_op[2:0]] && empty[push_i])
+                         || (h_is_fst_st && !empty[top]);
+        h_pipe_elig_cmp   = h_is_cmp && !h_cmp_ea && !h_cmp_eb && (!h_is_cmp_m32 || q_normal32) && h_cls_ok_a && h_cls_ok_b;
+
+        pipe_do_arith    = 1'b0;
+        pipe_do_unary    = 1'b0;
+        pipe_do_cmp      = 1'b0;
+        pipe_raw_stall   = 1'b0;
+        pipe_drain_stall = 1'b0;
+        if (q_work && q_pipe_open && !(head_op[10:3] == 8'h39 && !empty[top] && !empty[q_swap_slot]) && !q_push_any) begin
+            if (h_pipe_elig_arith) begin
+                if (h_raw_a || h_raw_b) pipe_raw_stall = 1'b1;
+                else if (pipe_ready && (h_has_free_tag || (h_is_pop && head_op[2:0] == 3'd0))) pipe_do_arith = 1'b1;
+            end else if (h_pipe_elig_unary) begin
+                if (h_raw_a) pipe_raw_stall = 1'b1;
+                else if (pipe_ready && (h_has_free_tag || !h_u_wr)) pipe_do_unary = 1'b1;
+            end else if (h_pipe_elig_cmp) begin
+                if (h_raw_a || h_raw_b) pipe_raw_stall = 1'b1;
+                else if (pipe_ready) pipe_do_cmp = 1'b1;
+            end else if (pipe_busy) begin
+                pipe_drain_stall = 1'b1;
+            end
+        end
+    end
+
+    assign pipe_rf_rd_en  = pipe_do_arith || pipe_do_unary || pipe_do_cmp;
+    assign pipe_rf_ra_tag = h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0);
+    assign pipe_rf_rb_tag = h_is_cmp ? h_cmp_tb : h_tb;
+    assign p4_fwd_n24 = p4_rp[66] || (p4_rp[39:0] == 40'd0);
+    assign h_n24_a    = h_fwd_a ? p4_fwd_n24 : narrow24_bits[h_ta];
+    assign h_n24_b    = h_is_mem ? 1'b1 : (h_fwd_b ? p4_fwd_n24 : narrow24_bits[h_tb]);
+    assign h_z_a      = h_fwd_a ? 1'b0 : (cls_bits[h_ta] == 2'b01);
+    assign h_z_b      = h_is_mem ? (head_mem[30:0] == 31'd0) : (h_fwd_b ? 1'b0 : (cls_bits[h_tb] == 2'b01));
+    assign sc_n24     = (sc_norm.ua.significand[39:0] == 40'd0) && (sc_norm.ub.significand[39:0] == 40'd0);
+    assign sc_spec    = sc_norm.ua.is_unsupported || sc_norm.ub.is_unsupported
+                     || sc_norm.ua.is_nan || sc_norm.ub.is_nan
+                     || sc_norm.ua.is_inf || sc_norm.ub.is_inf
+                     || sc_norm.ua.is_zero || sc_norm.ub.is_zero;
+
+    assign q_swap = q_work && (q_pipe_open || q_can_bypass) && head_op[10:3] == 8'h39
+                 && !empty[top] && !empty[q_swap_slot];
+    assign q_push = q_work && (q_pipe_open || q_can_bypass) && !rw_en && seq != S_APPLY
+                 && !p4_rf_wr && h_has_free_tag && q_push_any;
+    assign q_rename_while_arith = q_swap && (q_can_bypass || pipe_busy);
+    assign q_push_while_arith   = q_push && (q_can_bypass || pipe_busy);
+    assign q_start = q_work && q_idle && !q_swap && !q_push && !q_push_any
+                  && !h_pipe_elig_arith && !h_pipe_elig_unary && !h_pipe_elig_cmp
+                  && !pipe_raw_stall && !pipe_drain_stall;
+    assign q_pop   = q_start || q_swap || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp;
 
     // The three pointers bound the executed prefix, CPU-retired prefix
     // and issued suffix. CPU flush discards only the last one. A page-fault
@@ -1478,24 +2199,31 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 q_captured <= 0;
                 q_clear_c1 <= 0;
             end
-            if ((q_active && seq == A_CAP && cur_op_raw[10:8] == 0 && !empty[top]) || q_early_pop)
+            if ((q_active && seq == A_CAP && cur != X87_CMP && ((cur_op_raw[10:8] == 3'b000 && !empty[top]) || (cur_op_raw[10:8] == 3'b100 && !empty[top + cur_i]))) || q_early_pop)
                 q_captured <= 1;
             if (q_can_bypass && (q_push || q_swap)) q_clear_c1 <= 1;
             if (q_active && seq == S_APPLY) begin
                 q_active <= 0;
                 q_captured <= 0;
             end
-            tag_override <= q_push || (q_active && seq == S_APPLY && bk_form);
-            if (q_push) write_tag <= reg_name[push_i];
-            else write_tag <= q_arith_tag;
+            tag_override <= q_active && seq == S_APPLY && bk_form;
+            write_tag    <= q_arith_tag;
         end
         // F1 resets the x87 state and empties the stack. Its previous
         // physical contents, which FRSTOR/FLDENV may expose, keep their names.
         if (reset)
-            for (int i = 0; i < 8; ++i) reg_name[i] <= 3'(i);
-        else if (!f1 && q_swap) begin
-            reg_name[top] <= reg_name[q_swap_slot];
-            reg_name[q_swap_slot] <= reg_name[top];
+            for (int i = 0; i < 8; ++i) reg_name[i] <= ptag_t'(i);
+        else if (!f1) begin
+            if (q_swap) begin
+                reg_name[top] <= reg_name[q_swap_slot];
+                reg_name[q_swap_slot] <= reg_name[top];
+            end else if (q_push) begin
+                reg_name[push_i] <= h_free_tag;
+            end else if (pipe_do_arith && !(h_is_pop && head_op[2:0] == 3'd0)) begin
+                reg_name[h_dst_slot] <= h_free_tag;
+            end else if (pipe_do_unary && h_u_wr) begin
+                reg_name[h_u_dst_slot] <= h_free_tag;
+            end
         end
     end
     assign env_load = started && (cur == X87_LDENV || cur == X87_RSTOR);
@@ -1654,13 +2382,27 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 S_IDLE: if (q_start) begin
                     // Its CPU uop has already retired; both register-format
                     // instructions and m32 loads have all their data now.
-                    if (head_op[8])
-                        cur <= head_op[7:6] == 2'b11 ? X87_XCH : X87_LD_M;
+                    if (head_op == 11'h1e0)
+                        cur <= X87_CHS;
+                    else if (head_op == 11'h1e1)
+                        cur <= X87_ABS;
+                    else if (head_op[10:3] == 8'h38)
+                        cur <= X87_LD_ST;
+                    else if (head_op[10:3] == 8'h39)
+                        cur <= X87_XCH;
+                    else if (head_op[10:4] == 7'h5d)
+                        cur <= head_op[3] ? X87_STP_ST : X87_ST_ST;
+                    else if ((head_op[10:8] == 3'b001 || head_op[10:8] == 3'b011) && head_op[7:6] != 2'b11)
+                        cur <= X87_LD_M;
+                    else if ((head_op[10:8] == 3'b000 && head_op[5:4] == 2'b01) || head_op == 11'h6d9)
+                        cur <= X87_CMP;
+                    else if (head_op[10:8] == 3'b000 && head_op[5:4] == 2'b11)
+                        cur <= X87_DIV;
                     else
-                        cur <= head_op[5:4] == 2'b11 ? X87_DIV : X87_ARITH;
-                    cur_fmt <= X87F_F32;
+                        cur <= X87_ARITH;
+                    cur_fmt <= head_op[10:8] == 3'b011 ? X87F_I32 : X87F_F32;
                     cur_i <= head_op[2:0];
-                    cur_pop <= 1'b0;
+                    cur_pop <= head_op[10:4] == 7'h5d && head_op[3];
                     cur_op_raw <= head_op;
                     cur_ctrl <= 1'b0;
                     started <= 1'b1;
@@ -1705,7 +2447,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     pcc_wr <= 1'b0;
                     if (val_form) begin
                         ra_idx <= top;
-                        seq <= S_ARG;
+                        seq <= S_PRE;
                     end else if (iss_dec == X87_SAVE) begin
                         ra_idx <= top + iss_part[4:2];
                         seq <= S_SAVE_RD;
@@ -1769,6 +2511,71 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                         sres <= st_v;
                         pnx <= mem_held(st_fl, cw);
                         seq <= S_RDY;
+                    end else if (!f_int && !f_f64 && !bcd && cur_fmt == X87F_F32
+                                 && st_cls == C_NORM && st_exp >= 15'd16257 && st_exp <= 15'd16509) begin
+                        // Fast 1-cycle normal-range FST/FSTP m32 (guaranteed no denormal/ovf/unf).
+                        logic [23:0] q24;
+                        logic [24:0] sum25;
+                        logic        gf, sf_b, inexf, incf, carryf;
+                        logic [7:0]  exp8;
+                        q24   = st_sig[63:40];
+                        gf    = st_sig[39];
+                        sf_b  = |st_sig[38:0];
+                        inexf = gf || sf_b;
+                        case (rc)
+                            2'd0:    incf = gf && (sf_b || q24[0]);
+                            2'd1:    incf = st_sign && inexf;
+                            2'd2:    incf = !st_sign && inexf;
+                            default: incf = 1'b0;
+                        endcase
+                        sum25  = {1'b0, q24} + {24'd0, incf};
+                        carryf = sum25[24];
+                        exp8   = 8'(st_exp - 15'd16256) + {7'd0, carryf};
+                        sres   <= {48'd0, st_sign, exp8, carryf ? 23'd0 : sum25[22:0]};
+                        pfl    <= {inexf, 5'd0};
+                        pc1    <= incf;
+                        pnx    <= 1'b0;
+                        seq    <= S_RDY;
+                    end else if (f_int && f_iw == 2'd1 && !bcd && st_cls == C_NORM && st_exp < 15'd16383) begin
+                        // Fast 1-cycle FISTP m32 for 0 < |x| < 1.0 (always inexact, never overflows).
+                        logic g0, s0, inc0;
+                        g0 = (st_exp == 15'd16382);
+                        s0 = (st_exp < 15'd16382) || (st_sig[62:0] != 63'd0);
+                        case (rc)
+                            2'd0:    inc0 = g0 && s0;
+                            2'd1:    inc0 = st_sign;
+                            2'd2:    inc0 = !st_sign;
+                            default: inc0 = 1'b0;
+                        endcase
+                        sres <= {48'd0, inc0 ? (st_sign ? 32'hffff_ffff : 32'd1) : 32'd0};
+                        pfl  <= 6'b10_0000;
+                        pc1  <= inc0;
+                        pnx  <= 1'b0;
+                        seq  <= S_RDY;
+                    end else if (f_int && f_iw == 2'd1 && !bcd && st_cls == C_NORM
+                                 && st_exp >= 15'd16383 && st_exp <= 15'd16412) begin
+                        // Fast 1-cycle FISTP m32 for 1.0 <= |x| < 2^30 (guaranteed no overflow).
+                        logic [4:0]  ki;
+                        logic [31:0] q32, rem32, rmag;
+                        logic        gi, si, inexi, inci;
+                        ki    = 5'(15'd16414 - st_exp);
+                        q32   = st_sig[63:32] >> ki;
+                        rem32 = st_sig[63:32] << (6'd32 - {1'b0, ki});
+                        gi    = rem32[31];
+                        si    = (|rem32[30:0]) || (|st_sig[31:0]);
+                        inexi = gi || si;
+                        case (rc)
+                            2'd0:    inci = gi && (si || q32[0]);
+                            2'd1:    inci = st_sign && inexi;
+                            2'd2:    inci = !st_sign && inexi;
+                            default: inci = 1'b0;
+                        endcase
+                        rmag = q32 + {31'd0, inci};
+                        sres <= {48'd0, st_sign ? (~rmag + 32'd1) : rmag};
+                        pfl  <= {inexi, 5'd0};
+                        pc1  <= inci;
+                        pnx  <= 1'b0;
+                        seq  <= S_RDY;
                     end else if (st_shift && st_k < 7'd64) begin
                         sh_norm <= 1'b0;
                         sh_pow <= 6'(7'd64 - st_k);
@@ -2590,7 +3397,24 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                     end
                 end
                 S_RDY: if (flush) seq <= S_IDLE;
-                       else if (scalar_wb && wb_last) seq <= S_APPLY;
+                       else if (scalar_wb && wb_last) begin
+                           if (cur == X87_ST_M || cur == X87_STP_M) begin
+                               if (unmasked(pfl, cw)) latched <= 1'b1;
+                               fl <= fl | pfl;
+                               if (psf) sf <= 1'b1;
+                               cc[1] <= pc1;
+                               if (!mem_held(pfl, cw) && cur_pop) begin
+                                   empty[top] <= 1'b1;
+                                   top <= top + 3'd1;
+                               end
+                               seq <= S_IDLE;
+                               started <= 1'b0;
+                               fired <= 1'b0;
+                               committed <= 1'b0;
+                               pnx <= 1'b0;
+                           end else
+                               seq <= S_APPLY;
+                       end
                 // FNSAVE's register read, one for each register's three
                 // chunks: the first chunk waits for it.
                 S_SAVE_RD: begin
@@ -3004,15 +3828,50 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             if (q_push) begin
                 top <= push_i;
                 empty[push_i] <= 1'b0;
-                rw_idx <= push_i;
-                rw_en <= 1'b1;
-                rw_val <= head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
-                        : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
+            end
+            if (pipe_do_arith && h_is_pop) begin
+                empty[top] <= 1'b1;
+                top <= top + 3'd1;
+            end
+            if (pipe_do_unary) begin
+                if (h_is_fld_st) begin
+                    top <= push_i;
+                    empty[push_i] <= 1'b0;
+                end else if (h_is_fstp_st) begin
+                    empty[top] <= 1'b1;
+                    top <= top + 3'd1;
+                    if (head_op[2:0] != 3'd0) empty[top + head_op[2:0]] <= 1'b0;
+                end else if (h_is_fst_st) begin
+                    empty[top + head_op[2:0]] <= 1'b0;
+                end
+            end
+            if (pipe_do_cmp) begin
+                if (h_cmp_pop2) begin
+                    empty[top] <= 1'b1;
+                    empty[top + 3'd1] <= 1'b1;
+                    top <= top + 3'd2;
+                end else if (h_cmp_pop1) begin
+                    empty[top] <= 1'b1;
+                    top <= top + 3'd1;
+                end
+            end
+            // Fast FCOM/FCOMP/FCOMPP result from stage 1 (no p2..p4 stage).
+            if (!rnd_stall && !mul_stall && p1_valid && !p1.is_scalar && p1.is_cmp) begin
+                cc[3] <= cmp_fast_cc[3];
+                cc[2] <= cmp_fast_cc[2];
+                cc[0] <= cmp_fast_cc[0];
+                if (p1.c1_seq == last_c1_seq && !(q_swap || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp))
+                    cc[1] <= 1'b0;
             end
             // FXCH and a non-faulting FLD both clear C1. If either one
             // passed an older arithmetic operation, its later completion
             // still records its sticky exceptions but cannot overwrite C1.
             if (q_swap || q_push || (q_active && q_clear_c1 && seq == S_APPLY)) cc[1] <= 1'b0;
+            if (p4_valid && !p4.is_scalar && !rnd_stall) begin
+                fl <= fl | p4_res_fl;
+                if (p4.c1_seq == last_c1_seq && !(q_swap || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp))
+                    cc[1] <= p4_res_c1;
+            end
             // The instruction the unit owns has issued its first uop, which
             // is set after the case so that a take and an issue in the same
             // cycle -- a load form, which does not hold -- leaves it set.
@@ -3062,4 +3921,163 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             if (es && !es_q && !env_load && !f0) latched <= 1'b1;
         end
     end
+
+    // Unified 4-stage fast pipeline state machine (non-scalar ops survive CPU flush).
+    always_ff @(posedge clk) begin
+        if (reset || f1) begin
+            p1_valid    <= 1'b0;
+            p2_valid    <= 1'b0;
+            p3_valid    <= 1'b0;
+            p4_valid    <= 1'b0;
+            mul_state   <= M_IDLE;
+            mul_idx     <= 4'd0;
+            mul_sh_reg  <= 3'd0;
+            mul_acc     <= 128'd0;
+            last_c1_seq <= 8'd0;
+            wb_reg_val  <= 80'd0;
+        end else begin
+            // Sequence counter for C1 ordering across overlapped ops.
+            if (q_swap || q_push || pipe_do_arith || pipe_do_unary || pipe_do_cmp)
+                last_c1_seq <= last_c1_seq + 8'd1;
+
+            // Cancel in-flight scalar op only (never retired overlapped ops).
+            if (bk_cancel) begin
+                if (p1_valid && p1.is_scalar) begin
+                    p1_valid  <= 1'b0;
+                    mul_state <= M_IDLE;
+                end
+                if (p2_valid && p2.is_scalar) p2_valid <= 1'b0;
+                if (p3_valid && p3.is_scalar) p3_valid <= 1'b0;
+                if (p4_valid && p4.is_scalar) p4_valid <= 1'b0;
+            end else begin
+                // Stage 4: 1-cycle denormalize stall for tiny non-scalar results.
+                if (rnd_stall) begin
+                    p4.raw.significand <= fes_x87_pkg::shr_sticky(p4.raw.significand, 18'(18'sd1 - p4.raw.exponent));
+                    p4.raw.exponent    <= 18'sd1;
+                    p4.denorm_done     <= 1'b1;
+                    p4.was_tiny        <= p4_tiny_cond;
+                end else begin
+                    if (p4_rf_wr) wb_reg_val <= p4_res_val;
+
+                    // Stage 3 -> Stage 4
+                    p4_valid <= p3_valid;
+                    p4       <= p4_d;
+
+                    // Stage 2 -> Stage 3
+                    p3_valid <= p2_valid;
+                    p3       <= p3_d;
+
+                    // Stage 1 -> Stage 2 + 1-DSP multiplier FSM
+                    if (p1_needs_mul_iter) begin
+                        case (mul_state)
+                            M_IDLE: begin
+                                mul_a      <= p1_ua.significand;
+                                mul_b      <= p1_ub.significand;
+                                mul_sign   <= p2_d.sign;
+                                mul_de     <= p2_d.flags[1];
+                                mul_exp    <= p2_d.exponent;
+                                dsp_p_reg  <= 48'd0;
+                                mul_sh_reg <= 3'd0;
+                                mul_acc    <= 128'd0;
+                                mul_idx    <= 4'd0;
+                                mul_state  <= M_RUN;
+                                p2_valid   <= 1'b0;
+                            end
+                            M_RUN: begin
+                                mul_acc    <= mul_prod_128;
+                                dsp_p_reg  <= dsp_p_comb;
+                                mul_sh_reg <= {1'b0, mul_ai} + {1'b0, mul_bi};
+                                if (mul_idx == 4'd8) mul_state <= M_LAST;
+                                else mul_idx <= mul_idx + 4'd1;
+                                p2_valid   <= 1'b0;
+                            end
+                            M_LAST: begin
+                                p2_valid  <= 1'b1;
+                                p2        <= p2_d;
+                                p2_dist   <= p1_distance;
+                                mul_state <= M_IDLE;
+                            end
+                            default: begin
+                                mul_state <= M_IDLE;
+                                p2_valid  <= 1'b0;
+                            end
+                        endcase
+                    end else begin
+                        p2_valid <= p1_valid && !p1.is_cmp;
+                        p2       <= p2_d;
+                        p2_dist  <= p1_distance;
+                        if (p1_valid && p1_is_mul && !p2_d.special && p1_narrow24)
+                            dsp_p_reg <= dsp_p_comb;
+                    end
+
+                    // Stage 0 -> Stage 1 (only when !mul_stall && !rnd_stall)
+                    if (!mul_stall) begin
+                        if (pipe_do_arith) begin
+                            p1_valid    <= 1'b1;
+                            p1          <= '0;
+                            p1.op       <= h_arith_op;
+                            p1.is_mem   <= h_is_mem;
+                            p1.rev      <= h_rev;
+                            p1.mem32    <= head_mem;
+                            p1.pc       <= pc;
+                            p1.rc       <= rc;
+                            p1.fwd_a_wb <= h_fwd_a;
+                            p1.fwd_b_wb <= h_fwd_b;
+                            p1.narrow24       <= h_n24_a && h_n24_b;
+                            p1.mul_needs_iter <= (h_arith_op == XOP_MUL) && !h_z_a && !h_z_b && !(h_n24_a && h_n24_b);
+                            p1.wr_en    <= !(h_is_pop && head_op[2:0] == 3'd0);
+                            p1.tag      <= h_free_tag;
+                            p1.c1_seq   <= last_c1_seq + 8'd1;
+                        end else if (pipe_do_unary) begin
+                            p1_valid     <= 1'b1;
+                            p1           <= '0;
+                            p1.is_pass   <= 1'b1;
+                            p1.pass_kind <= h_is_fchs_fabs ? (head_op[0] ? 2'd2 : 2'd1) : 2'd0;
+                            p1.pc        <= pc;
+                            p1.rc        <= rc;
+                            p1.fwd_a_wb  <= h_fwd_a;
+                            p1.wr_en     <= h_u_wr;
+                            p1.tag       <= h_free_tag;
+                            p1.c1_seq    <= last_c1_seq + 8'd1;
+                        end else if (pipe_do_cmp) begin
+                            p1_valid    <= 1'b1;
+                            p1          <= '0;
+                            p1.is_cmp   <= 1'b1;
+                            p1.is_mem   <= h_is_cmp_m32;
+                            p1.mem32    <= head_mem;
+                            p1.fwd_a_wb <= h_fwd_a;
+                            p1.fwd_b_wb <= h_fwd_b;
+                            p1.c1_seq   <= last_c1_seq + 8'd1;
+                        end else if (sc_fast_accept) begin
+                            p1_valid     <= 1'b1;
+                            p1           <= '0;
+                            p1.is_scalar <= 1'b1;
+                            p1.op        <= 3'(sc_norm.op);
+                            p1.pc        <= sc_norm.pc;
+                            p1.rc        <= sc_norm.rc;
+                            p1.narrow24       <= sc_n24;
+                            p1.mul_needs_iter <= (3'(sc_norm.op) == XOP_MUL) && !sc_spec && !sc_n24;
+                        end else begin
+                            p1_valid <= 1'b0;
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    // synthesis translate_off
+    always_ff @(posedge clk) begin
+        if (!(reset || f1) && p1_valid) begin
+            if (p1_is_mul && !p2_d.special) begin
+                if (p1.narrow24 !== ((p1_ua.significand[39:0] == 40'd0) && (p1_ub.significand[39:0] == 40'd0)))
+                    $fatal(1, "fes_i486dx_x87: p1.narrow24 mismatch");
+                if (p1.mul_needs_iter !== !p1.narrow24)
+                    $fatal(1, "fes_i486dx_x87: p1.mul_needs_iter mismatch on mul");
+            end else if (p1.mul_needs_iter) begin
+                $fatal(1, "fes_i486dx_x87: p1.mul_needs_iter asserted on non-mul/special");
+            end
+        end
+    end
+    // synthesis translate_on
 endmodule

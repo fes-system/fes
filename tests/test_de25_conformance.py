@@ -902,6 +902,43 @@ class Frames(unittest.TestCase):
         self.assertEqual(bands, [(2, 12), (20, 30), (36, 46), (46, 56)])
         self.assertEqual(conf.text_rows(bytes(width * height * 3), width), [])
 
+    def test_text_rows_finds_native_7px_rows_without_bleed(self):
+        width, height = 384, 272
+        bg = bytes([46, 44, 155])
+        fg = bytes([112, 109, 235])
+        raw = bytearray(bg * (width * height))
+
+        def paint_text(y0, y1):
+            for y in range(y0, y1):
+                for x in range(40, 220, 3):
+                    i = (y * width + x) * 3
+                    raw[i:i + 3] = fg
+
+        # Simulate C64 7px rows: reverse-video row (171..178) with 1px solid bar
+        # on y=178 (4 transitions), then 664 BLOCKS FREE. (179..186) and READY. (187..194).
+        paint_text(171, 178)
+        raw[(178 * width + 48) * 3:(178 * width + 250) * 3] = fg * (250 - 48)
+        paint_text(179, 186)
+        paint_text(187, 194)
+
+        self.assertEqual(conf.text_rows(bytes(raw), width), [(171, 178), (179, 186), (187, 194)])
+        self.assertEqual(conf.text_rows(b"", width), [])
+        self.assertEqual(conf.text_rows(bytes(raw), 0), [])
+
+    def test_text_rows_preserves_hd_threshold_and_padding(self):
+        width, height = 1280, 720
+        raw = bytearray(width * height * 3)
+
+        def paint_text(y0, y1):
+            for y in range(y0, y1):
+                for x in range(40, 400, 4):
+                    i = (y * width + x) * 3
+                    raw[i:i + 6] = bytes([255]) * 6
+
+        paint_text(100, 107)  # 7px noise: ignored at >=500p
+        paint_text(200, 220)  # 20px text row: kept with pad=4
+        self.assertEqual(conf.text_rows(bytes(raw), width), [(196, 224)])
+
     def test_frame_delta(self):
         a = bytes(300)
         self.assertEqual(conf.frame_delta(a, a), 0.0)
@@ -1367,6 +1404,77 @@ class Main(unittest.TestCase):
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray", filters)
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray,negate", filters)
 
+    def test_ocr_small_and_hd_frames(self) -> None:
+        def make_png(width: int, height: int) -> bytes:
+            ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + ihdr + b"\x00" * 120
+
+        with tempfile.TemporaryDirectory() as tmp:
+            small_png = Path(tmp) / "small.png"
+            small_png.write_bytes(make_png(384, 272))
+            raw_small = bytearray([46, 44, 155] * (384 * 272))
+            for y in range(179, 186):
+                for x in range(40, 200, 3):
+                    i = (y * 384 + x) * 3
+                    raw_small[i:i + 3] = bytes([112, 109, 235])
+
+            calls = []
+
+            def fake_run(cmd, **_kw):
+                if "-vf" in cmd:
+                    calls.append(("vf", cmd[cmd.index("-vf") + 1], Path(cmd[-1]).name))
+                if "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=bytes(raw_small))
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            tess_calls = []
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", side_effect=lambda p, psm: (tess_calls.append((p.name, psm)) or "")):
+                conf.ocr(small_png)
+
+            frame_filters = [f for _, f, name in calls if name.startswith("frame-")]
+            row_filters = [f for _, f, name in calls if name.startswith("row-")]
+            self.assertNotIn("format=gray,scale=iw/2:-1:flags=area", frame_filters)
+            self.assertIn("scale=iw*4:ih*4:flags=neighbor,format=gray,normalize", frame_filters)
+            self.assertIn("scale=iw*4:ih*4:flags=neighbor,format=gray,normalize,negate", frame_filters)
+            self.assertEqual(row_filters, [
+                "crop=iw:7:0:179,format=gray,normalize,scale=iw*4:ih*4:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+                "crop=iw:7:0:179,format=gray,normalize,negate,scale=iw*4:ih*4:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+            ])
+            self.assertIn(("row-0179-0.png", 7), tess_calls)
+            self.assertIn(("row-0179-1.png", 7), tess_calls)
+
+            hd_png = Path(tmp) / "hd.png"
+            hd_png.write_bytes(make_png(1280, 720))
+            calls.clear()
+            tess_calls.clear()
+            raw_hd = bytearray(1280 * 720 * 3)
+            for y in range(100, 120):
+                for x in range(40, 400, 4):
+                    i = (y * 1280 + x) * 3
+                    raw_hd[i:i + 6] = bytes([255]) * 6
+
+            def fake_run_hd(cmd, **_kw):
+                if "-vf" in cmd:
+                    calls.append(("vf", cmd[cmd.index("-vf") + 1], Path(cmd[-1]).name))
+                if "rawvideo" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=bytes(raw_hd))
+                return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+            with mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run_hd), \
+                 mock.patch("scripts.de25_conformance.tesseract", side_effect=lambda p, psm: (tess_calls.append((p.name, psm)) or "")):
+                conf.ocr(hd_png)
+
+            self.assertEqual(
+                [f for _, f, name in calls if name.startswith("frame-")],
+                ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"],
+            )
+            self.assertEqual(
+                [f for _, f, name in calls if name.startswith("row-")],
+                ["crop=iw:28:0:96,format=gray"],
+            )
+            self.assertIn(("row-0096.png", 7), tess_calls)
+
     def test_skip_hdmi_audio_marks_report_and_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"
@@ -1428,6 +1536,27 @@ class Main(unittest.TestCase):
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
         return srv, t, f"http://127.0.0.1:{srv.server_port}/api/v1/session/audio/stream?format=wav"
+
+    def _recorder_after(self, tmp: str, *, recorded_s: float, elapsed_s: float):
+        rec = conf.NetworkAudioRecorder(Path(tmp), "http://127.0.0.1/unused")
+        rec.frames = int(recorded_s * 48000)
+        rec._first_audio = 100.0
+        return rec, mock.patch("scripts.de25_conformance.time.monotonic", return_value=100.0 + elapsed_s)
+
+    def test_network_audio_recorder_refuses_a_recording_shorter_than_real_time(self) -> None:
+        # The 2026-12-22 CD-i kit recordings: 5.6 s of sound from 20.5 s.
+        for recorded_s, elapsed_s in ((5.6, 20.5), (18.0, 20.5), (1.0, 3.0)):
+            with self.subTest(recorded_s=recorded_s), tempfile.TemporaryDirectory() as tmp:
+                rec, clock = self._recorder_after(tmp, recorded_s=recorded_s, elapsed_s=elapsed_s)
+                with clock, self.assertRaisesRegex(conf.AudioError, "lost sound"):
+                    rec.stop()
+
+    def test_network_audio_recorder_accepts_a_real_time_recording(self) -> None:
+        for recorded_s, elapsed_s in ((20.3, 20.5), (0.1, 0.2), (30.0, 5.0)):
+            with self.subTest(recorded_s=recorded_s), tempfile.TemporaryDirectory() as tmp:
+                rec, clock = self._recorder_after(tmp, recorded_s=recorded_s, elapsed_s=elapsed_s)
+                with clock:
+                    rec.stop()
 
     def test_network_audio_fpga_fifo_tone_passes(self) -> None:
         srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=8000.0, freq_hz=440.0, chunks=50)

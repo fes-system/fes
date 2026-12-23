@@ -44,9 +44,10 @@ NATIVE_COMPUTER_CONTRACT_INPUTS = frozenset({
 # receipt. Three readers have to agree about this set:
 #
 #   boards/de25nano/link-proof/zx81-computer/proof.py hashes these files into
-#   tests/fixtures/de25-combined-proof.json; boards/de25nano/link-proof/
-#   build_test.py asserts the receipt still matches them; and affected.plan
-#   routes a change to one of them to the fpga lane that runs that assertion.
+#   tests/fixtures/de25-combined-proof.json; scripts/
+#   check_de25_combined_receipt.py compares the receipt with them (in the
+#   nightly, and for the bench inputs in link-proof/build_test.py); and
+#   affected.plan routes a change to one of them to a lane that checks it.
 #
 # They used to be three hand-copied lists that agreed by habit. That is how
 # DeanoC/fes#1842 happened: #1804 changed five captured runtime headers, the

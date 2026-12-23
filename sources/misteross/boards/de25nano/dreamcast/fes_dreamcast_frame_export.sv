@@ -1,4 +1,4 @@
-// Copies native PVR pixels into the existing DE25 CPU HDMI capture slots.
+// Copies PVR pixels into the existing DE25 CPU HDMI capture slots.
 // The source is the Dreamcast Bank B video reader. The destination is a
 // granted HPS capture window. Addresses on both sides count 128-bit beats.
 module fes_dreamcast_frame_export (
@@ -34,6 +34,7 @@ module fes_dreamcast_frame_export (
     logic [1:0] init_beat;
     logic [31:0] sequence_number;
     logic [31:0] format_magic;
+    logic expand555;
     logic [8:0] source_rows, output_rows, row;
     logic [7:0] row_beats, column;
     logic [8:0] source_stride;
@@ -47,20 +48,21 @@ module fes_dreamcast_frame_export (
     logic [127:0] write_data;
 
     wire [9:0] last_source_row = fb_size[19:10];
-    wire field_mode = last_source_row == 10'd237 || last_source_row == 10'd239 ||
+    wire field_mode = last_source_row == 10'd236 || last_source_row == 10'd237 ||
+                      last_source_row == 10'd239 ||
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
-    wire rgb565 = fb_depth == 2'd1 && fb_size[9:0] == 10'd319;
+    wire packed16 = !fb_depth[1] && fb_size[9:0] == 10'd319;
     wire bgr888 = fb_depth == 2'd2 && fb_size[9:0] == 10'd479;
     wire bgrx8888 = fb_depth == 2'd3 && fb_size[9:0] == 10'd639;
-    wire [9:0] woven_modulus = rgb565 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
+    wire [9:0] woven_modulus = packed16 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
     wire woven = field_mode && fb_size[29:20] == woven_modulus;
-    wire [7:0] native_beats = rgb565 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
+    wire [7:0] native_beats = packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
     // Conservative bound at 240 source rows even for short fields.
-    wire [23:0] linear_limit = rgb565 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
-    wire [23:0] field_limit = rgb565 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
-    wire [23:0] woven_limit = linear_limit + (rgb565 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
-    wire supported = fb_enable && (rgb565 || bgr888 || bgrx8888) &&
+    wire [23:0] linear_limit = packed16 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
+    wire [23:0] field_limit = packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
+    wire [23:0] woven_limit = linear_limit + (packed16 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
+    wire supported = fb_enable && (packed16 || bgr888 || bgrx8888) &&
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
                      fb_address[3:0] == 0 &&
                      fb_address <= (woven ? woven_limit : field_mode ? field_limit : linear_limit);
@@ -113,13 +115,22 @@ module fes_dreamcast_frame_export (
         endcase
     end
 
+    // FV56 carries both 16-bit modes. Discard the unused high bit of
+    // RGB555 and replicate green's MSB into the extra green bit.
+    wire [127:0] capture_pixels;
+    for (genvar lane = 0; lane < 8; lane++) begin : convert_pixel
+        wire [15:0] pixel = memory_pixels[lane*16+:16];
+        assign capture_pixels[lane*16+:16] = expand555 ?
+            {pixel[14:5], pixel[9], pixel[4:0]} : pixel;
+    end
+
     // The Bank B video reader returns a burst without backpressure. Buffer
     // one group and then hold the outbound beat until Avalon accepts it.
     wire buffer_read = state == LOAD || (writing_pixels && write_accepted && !data_last);
     wire [2:0] buffer_address = state == LOAD ? 3'd0 : beat + 3'd1;
     always_ff @(posedge clk) begin
         if (memory_read && memory_ready && !memory_fault)
-            burst_data[beat] <= memory_pixels;
+            burst_data[beat] <= capture_pixels;
         if (buffer_read)
             write_data <= burst_data[buffer_address];
     end
@@ -146,12 +157,13 @@ module fes_dreamcast_frame_export (
                 end
                 IDLE: if (scanout_latch) begin
                     source_expired <= 0;
-                    format_magic <= rgb565 ? 32'h36355646 : bgr888 ? 32'h34325646 : 32'h31435646;
+                    expand555 <= fb_depth == 2'd0;
+                    format_magic <= packed16 ? 32'h36355646 : bgr888 ? 32'h34325646 : 32'h31435646;
                     source_rows <= last_source_row[8:0] + 9'd1;
                     output_rows <= field_mode ? 9'd240 : 9'd480;
                     row_beats <= native_beats;
                     source_stride <= woven ? {native_beats, 1'b0} : {1'b0, native_beats};
-                    destination_stride <= rgb565 ? 8'd100 : bgr888 ? 8'd150 : 8'd200;
+                    destination_stride <= packed16 ? 8'd100 : bgr888 ? 8'd150 : 8'd200;
                     source_row <= fb_address[22:4];
                     source_cursor <= fb_address[22:4];
                     destination_cursor <= 0;

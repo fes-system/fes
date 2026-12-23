@@ -338,7 +338,11 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 // joysticks 0 and 1, which the shell driver maps from its jn line. From 1.3
 // upward the shell owns an HPS DDR capture window (`fes.fabric.de25-hps-window`,
 // `fes.memory.hps-ddr`, and optional `fes.capture.de25-native`). A core that
-// loads files also declares the media blob and its stream, both required.
+// loads files also declares the media blob and its stream, both required, and
+// one that reads hps_io's PS/2 keyboard declares fes.keyboard.hid, required.
+// An arcade core that leaves its picture's turn to the game's MRA declares
+// kArcadeRotationInterfaceID, required.
+constexpr const char* kArcadeRotationInterfaceID = "fes.arcade.rotation";
 inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -369,7 +373,9 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 	const std::size_t files = declares(media[0].id, 1, 0) ? sizeof media / sizeof media[0] : 0;
 	const std::size_t window = descriptor.abi.minor >= 3 ? sizeof window_ifaces / sizeof window_ifaces[0] : 0;
 	const std::size_t capture = (descriptor.abi.minor >= 3 && declares(kDe25RawCaptureInterfaceID, 1, 0, false)) ? 1 : 0;
-	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture)
+	const std::size_t keyboard = declares(FesComputerInterfaceKeyboardHidID, 1, 0) ? 1 : 0;
+	const std::size_t turn = declares(kArcadeRotationInterfaceID, 1, 0) ? 1 : 0;
+	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0] + files + window + capture + keyboard + turn)
 		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
 	for (const auto& expected : shell)
 		if (!declares(expected.id, expected.major, expected.minor))

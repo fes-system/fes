@@ -15,9 +15,9 @@ SOURCES = {
     'boards/de25nano/shared-rtl/fes_de25_hps_window_control.v':
         'e908ff30afeec9e1ea0fc51a7c85afe8d8a572b81a1604c1dde09e859ed695bf',
     'boards/de25nano/scanout/fes_de25_min_scanout.v':
-        'e5719d0b4845ae2b3b2f8290cfb8251fd0836af634e4c32c45a854525106f667',
+        'fdf4fb6ff0914e6f2d8039e32c936111b51b7c9099cb4b0151e3f8ef9e620222',
     'boards/de25nano/scanout/clocks_min.sdc':
-        '6046168ac54dfb1a8e6415591963e81c42b4f82ad7dd7f3596beb040ba760acc',
+        '1f91823522dbe396ca2090de205347a54a1dc11dcfdb07568779b45a47844adb',
 }
 TOGGLE_ASSIGNMENT = ()
 
@@ -115,6 +115,19 @@ MIN_SCANOUT_FRAME_STATUS = (
     'two-stage synchronisation. clocks_min.sdc bounds frame_start_ok and frame_end_meta '
     'net, data, skew and max delay to 9.500 ns.')
 
+VIC_COLOR_ADDRESS_HOLD = (
+    'Area advisory, fes.c64 (PR #892 hilq fes.c64-pal seal, all_reported_timing_pass true): '
+    'c64_vic.color_address[0:2] (18-bit wide after DE25 frame-address retargeting) is an intentional '
+    '3-stage cycle-alignment pipeline matching the VIC pixel and color lookup latency (c64_vic.v:363-390). '
+    'The reviewed row is this one bus, 18 bits, recommended adjustment -1, with 18.421 ns of minimum '
+    'average slack. Removing a stage would misalign color writes relative to VIC pixel writes; area is '
+    'bounded by the fit\'s resource report, not by this rule.')
+VIC_COLOR_ADDRESS_PIPELINE = advisory(
+    'FLP-40006', 'c64-vic-color-address-pipeline', 0,
+    E + re.escape('core|machine|vic|color_address'), VIC_COLOR_ADDRESS_HOLD)
+VIC_COLOR_ADDRESS_PIPELINE['match'][1] = '-1'
+VIC_COLOR_ADDRESS_PIPELINE['match'][3] = '18'
+
 BASES = (
     {'rule': 'CDC-50001', 'name': 'window-base', 'count': None, 'sdc': WINDOW_BASE_SDC,
      'qualifier': WINDOW_BASE,
@@ -178,6 +191,7 @@ BASES = (
         r'(?:' + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|cmd_fifo|') + r'[^ ]+|'
         + re.escape('soc_inst|subsys_periph|fes_win_cdc|fes_win_cdc|rsp_fifo|') + r'[^ ]+)(?:\|[^ ]+)?'),
         'Platform Designer mm_ccb clock-crossing FIFOs for fes_win_cdc.'),
+    VIC_COLOR_ADDRESS_PIPELINE,
 )
 
 

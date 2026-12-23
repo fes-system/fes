@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -19,8 +20,11 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type libraryTestFS struct {
@@ -142,9 +146,25 @@ func TestLibraryPersistencePCXTMediaSaveExportAndDiscard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The initial floppy supplies the title ID without a machine save
+	// binding. Options still apply, but must not create a machine save.
+	prefs := r.f.s.state.preferences
+	record := machineOptionRecord(t, "fes-pcxt", "fes.pcxt-dos", pcxtPkgID)
+	target.backend.SetCoreOptionRecords([]corecatalog.CoreRecord{record})
+	entry := coreoptions.Target{CoreID: "fes.pcxt-dos", GameID: "pcxt-disk", Schema: *record.Core.Options}
+	var profiles coreoptions.Profiles
+	pinOption(t, &profiles, entry, coreoptions.Core, "video_card", "mda")
+	pinOption(t, &profiles, entry, coreoptions.Game, "mono_tint", "amber")
+	writeOptionProfiles(t, prefs, profiles)
 	stMedia, apiErr := target.LoadLibraryCore(ctx, int64(len(romInMedia)), bytes.NewReader(romInMedia), pcxtPkgID)
 	if apiErr != nil || stMedia.CorePackage == nil || stMedia.CorePackage.PersistenceMode != "persistent" {
 		t.Fatalf("LoadLibraryCore(initial media) = %+v err=%v", stMedia, apiErr)
+	}
+	if len(pcxtPort.dataWords) < 2 || pcxtPort.dataWords[0] != 1 || pcxtPort.dataWords[1] != 2 {
+		t.Fatalf("initial media settings: %v", pcxtPort.dataWords)
+	}
+	if r.f.s.state.dataLayout.WordCount != 0 {
+		t.Fatal("initial media unexpectedly selected a machine save")
 	}
 	binding := protocol.MediaUnitBinding{PackageID: pcxtPkgID, Generation: stMedia.CorePackage.Generation, Unit: 0}
 	saveUnmod, apiErr := target.SaveMedia(ctx, binding)
@@ -273,6 +293,10 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 	if err := r.f.s.AttachNetwork(controller); err != nil {
 		t.Fatal(err)
 	}
+	prefs := &ProgramPreferences{}
+	if err := r.f.s.AttachPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
 	backend, err := NewProgramBackend(r.f.s, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -297,6 +321,15 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 		t.Fatalf("StageDiskImage(floppy) = %v", err)
 	}
 
+	record := machineOptionRecord(t, "fes-pc386", "fes.pc386", req.PackageID)
+	backend.SetCoreOptionRecords([]corecatalog.CoreRecord{record})
+	entry := coreoptions.Target{CoreID: "fes.pc386", GameID: "doom-386", DiskID: hdSHA, Schema: *record.Core.Options}
+	var profiles coreoptions.Profiles
+	pinOption(t, &profiles, entry, coreoptions.Core, "sb_irq", "irq3")
+	pinOption(t, &profiles, entry, coreoptions.Disk, "sb_base", "240h")
+	pinOption(t, &profiles, entry, coreoptions.Game, "sb_irq", "irq5")
+	writeOptionProfiles(t, prefs, profiles)
+
 	geom := protocol.DiskGeometry{Cylinders: 64, Heads: 2, SectorsPerTrack: 16, Translation: protocol.AtaDiskTranslationLBA}
 	st, apiErr := target.LoadLibraryMachineCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), req.PackageID, protocol.LibraryMachineBinding{
 		GameID: "doom-386",
@@ -309,12 +342,91 @@ func TestLibraryPersistencePC386MachineLaunchWithStagedDisk(t *testing.T) {
 	if apiErr != nil || st.State != protocol.StateActive || st.CorePackage == nil || st.CorePackage.PersistenceMode != "persistent" {
 		t.Fatalf("LoadLibraryMachineCore(pc386) = %+v err=%v", st, apiErr)
 	}
+	if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != entry.GameID || got[0].DiskID != hdSHA {
+		t.Fatalf("missing host launch in Tenfoot: %+v", got)
+	}
 	if !pc386Port.ataCommitted || pc386Port.ataSectors != uint32(len(hdBytes)/512) {
 		t.Fatalf("unexpected committed ATA state: committed=%t sectors=%d", pc386Port.ataCommitted, pc386Port.ataSectors)
 	}
+	if pc386Port.dataWords[4] != 0x240 || pc386Port.dataWords[5] != 5 {
+		t.Fatalf("disk and game were not applied to Sound Blaster: %v", pc386Port.dataWords)
+	}
+	pc386Port.dataWords[40] = 1234     // firmware changes CMOS during play
+	writeOptionProfiles(t, prefs, nil) // edit affects the next launch only
 	if _, stopErr := target.Stop(ctx); stopErr != nil {
 		t.Fatalf("Stop = %v", stopErr)
 	}
+
+	saved, err := store.ReadGameCoreData(ctx, entry.CoreID, entry.GameID, entry.Schema.Layout)
+	if err != nil || saved.Words[4] != 0x220 || saved.Words[5] != 7 || saved.Words[40] != 1234 {
+		t.Fatalf("Stop saved a transient setting or lost CMOS: %+v %v", saved, err)
+	}
+
+	// The host-only launch above gives the editor a real library and disk
+	// identity. Drive Tenfoot from that snapshot, then boot through the same
+	// service again without constructing profiles in the test.
+	ui := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 3 * time.Second}), 1280, 720)
+	defer ui.Stop()
+	if err := ui.SetPreferenceStore(prefs); err != nil {
+		t.Fatal(err)
+	}
+	ui.SetKitDisplay("test-25")
+	ui.SetCoreOptions(backend.CoreOptionTargets)
+	press := func(c tenfoot.Command) { ui.HandleCommand(c, time.Now()) }
+	focus := func(label string) {
+		t.Helper()
+		for i := 0; i < 32; i++ {
+			s := ui.Snapshot().Settings
+			if s.Open && s.Index >= 0 && s.Index < len(s.Rows) && s.Rows[s.Index].Label == label {
+				return
+			}
+			press(tenfoot.CmdDown)
+		}
+		t.Fatalf("cannot focus %q: %+v", label, ui.Snapshot().Settings.Rows)
+	}
+	openEditor := func() {
+		t.Helper()
+		press(tenfoot.CmdSettings)
+		focus("Core settings")
+		press(tenfoot.CmdSelect)
+	}
+	openEditor()
+	focus("Base port")
+	press(tenfoot.CmdFilterNext) // Hard disk
+	press(tenfoot.CmdRight)      // 240h
+	press(tenfoot.CmdFilterNext) // This game
+	press(tenfoot.CmdDown)
+	press(tenfoot.CmdLeft) // IRQ 5
+	press(tenfoot.CmdBack)
+	press(tenfoot.CmdBack)
+
+	relaunch := func(game string, irq, cmos uint16) {
+		t.Helper()
+		pc386Port.dataWords = [72]uint16{}
+		pc386Port.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+		pc386Port.ataCommitted = false
+		state, err := target.LoadLibraryMachineCore(ctx, int64(len(romIn)), bytes.NewReader(romIn), req.PackageID, protocol.LibraryMachineBinding{
+			GameID: game, Disk: &protocol.StagedDisk{SHA256: hdSHA, Geometry: geom},
+		})
+		if err != nil || state.State != protocol.StateActive {
+			t.Fatalf("relaunch %q: state=%s err=%v", game, state.State, err)
+		}
+		if w := pc386Port.dataWords; w[4] != 0x240 || w[5] != irq || w[40] != cmos {
+			t.Fatalf("%s: port=%xh IRQ=%d CMOS=%d, want 240h/%d/%d", game, w[4], w[5], w[40], irq, cmos)
+		}
+		if _, stopErr := target.Stop(ctx); stopErr != nil {
+			t.Fatal(stopErr)
+		}
+	}
+	relaunch("second-title", 7, 0)
+	relaunch(entry.GameID, 5, 1234)
+	openEditor()
+	focus("Interrupt")
+	press(tenfoot.CmdFilterPrev) // This game
+	press(tenfoot.CmdSortCycle)  // Reset only the title's interrupt.
+	press(tenfoot.CmdBack)
+	press(tenfoot.CmdBack)
+	relaunch(entry.GameID, 7, 1234)
 
 	// Corrupt staged floppy must be removed and return CodeDigestMismatch.
 	corruptPath := store.DiskImagePath(floppySHA)

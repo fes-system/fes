@@ -109,10 +109,28 @@ config_ok:
     movw $0x0600, %di
     movw $0x1234, %ax
     movw $3, %dx
+.ifdef PC286_ATA_WRITE
+    movw $0x4567, %bp
+    movb $0x20, %bl
+    call ata_transfer_sector
+.else
     call ata_read_sector
+.endif
     jc bad_sector
     cmpw $0xaa55, 0x07fe
     jne bad_sector
+.ifdef PC286_ATA_WRITE
+    cmpw $0x4567, %bp
+    jne bad_sector
+    movw $0x0600, %di
+    movw $0x1234, %ax
+    movw $3, %dx
+    movb $0x30, %bl
+    call ata_transfer_sector
+    jc bad_sector
+    cmpw $0x4567, %bp
+    jne bad_sector
+.endif
     ljmp $0x0000, $0x0600
 bad_sector:
     movb $0xee, %al

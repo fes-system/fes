@@ -172,6 +172,18 @@ class LicenceScanTest(unittest.TestCase):
             with self.assertRaises(port_licenses.LicenceError):
                 port_licenses.compiled_files(tmp, "NES")
 
+    def test_compiled_files_refuse_a_kind_the_scan_does_not_read(self):
+        # Quartus compiles a SOURCE_FILE by its extension; the scan once skipped it.
+        with tempfile.TemporaryDirectory() as tmp:
+            write_tree(tmp, port_files())
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SOURCE_FILE rtl/nes.v\n"})
+            with self.assertRaisesRegex(port_licenses.LicenceError, "rtl/nes.v as SOURCE_FILE"):
+                port_licenses.compiled_files(tmp, "NES")
+            write_tree(tmp, {"files.qip": "set_global_assignment -name SDC_FILE NES.sdc\n"
+                                          "set_global_assignment -name MISC_FILE rtl/pll.cmp\n"
+                                          "set_global_assignment -name TOP_LEVEL_ENTITY sys_top\n"})
+            self.assertEqual(port_licenses.compiled_files(tmp, "NES"), ["NES.sv"])
+
     def test_scan_uses_repository_default_only_with_a_root_licence(self):
         with tempfile.TemporaryDirectory() as tmp:
             write_tree(tmp, port_files())
@@ -340,8 +352,7 @@ class RegistryTest(unittest.TestCase):
             moved = self.registry(tmp, self.ROW.replace("a" * 40, "b" * 40))
             moved_recipe = recipes.load_recipes(board="de25-nano", cores_path=moved)["mister.nes"]
             self.assertNotEqual(core_ownership.recipe_digest(recipe), core_ownership.recipe_digest(moved_recipe))
-            self.assertEqual(core_ownership.owned_paths(recipe), sorted(
-                "sources/misteross/" + p for p in (cores.PRODUCER_SCRIPT, cores.LOCK_PATH)))
+            self.assertEqual(core_ownership.owned_paths(recipe), ["sources/misteross/" + cores.LOCK_PATH])
 
     def test_de25_seal_planner_leaves_ports_to_the_farm(self):
         from scripts import de25_seal_plan
@@ -541,6 +552,8 @@ class PortInitTest(unittest.TestCase):
         self.assertEqual(self.init.media_extensions(entries), [".nes", ".fds", ".nsf"])
         self.assertEqual(self.init.media_extensions(["X", "H1F2,BIN,Load", "P1FC3,PAL,Palette"]), [])
         self.assertEqual(self.init.media_extensions(["GAMEBOY", "FS1,GBCGB BIN,Load ROM"]), [".gbc", ".gb", ".bin"])
+        self.assertEqual(self.init.media_extensions(["COCO2", "-", "S0,DSKJVC,Drive 0", "S1,DSK,Drive 1", "H1S2,VHD,Disk",
+                                                     "F1,CCCROM,Load", "F2,CAS,Tape"]), [".dsk", ".jvc", ".ccc", ".rom"])
 
     def test_init_scaffolds_a_fork_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as tmp:

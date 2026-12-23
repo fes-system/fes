@@ -9,7 +9,8 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   (`0x10300`, expanded to 64 B with generic audio capture FIFO at `0x10328`/`0x1032c`, magic `0x4143`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
   and freeze-safe `clk_sys` `fes_hdmi_pr_audio_mux` resident across partial reconfiguration.
   `fes_de25_scanout_board` drives HDMI directly; the PR slot boundary is strictly single-clock
-  (`100 MHz` `clk`) with no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.
+  (`100 MHz` `clk`) with stereo `audio_left[15:0]` / `audio_right[15:0]` outputs feeding
+  `fes_hdmi_pr_audio_mux` and the `0x4143` capture FIFO, and no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.
 - **Reviewed Logic Lock `slot_inst` region**: placement `X2 Y5 X100 Y49`, routing
   `X1 Y4 X101 Y50` (~83% of fabric).
 - **Personas** (all 13 non-idle personas use raw capture + CPU-HDMI with manifest `capture` — `486sx` via `pc386-native`, the other 12 via `de25-native`; Phase 3 removed `fes_hdmi_pr_video_mux`, `persona_idle_b2.sdc`, `persona_486sx_b2.sdc`, and all `pixel_clk` / `machine_video` / `video_active` PR boundary ports):
@@ -27,6 +28,11 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   - `sg1000` (`0xc003000c`, `fes.sg1000`, `persona_sg1000_b2` / `hdmi_pr_realcore_slot_sg1000`, emitting `persona_sg1000_b2.slot0.rbf` -> `persona_sg1000.rbf`; `capture: "de25-native"`, runs `sg1000_machine` + `fes_application_gp` (`.ENABLE_HPS_DDR(1)` `.ENABLE_SESSION_DISPLAY(1)`) + `256x192` TMS9918 `pix_step` packer -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) + `fes_de25_hps_window_capture` at 100 MHz with M20K RAM inference, declares `fes.application` `1.0` `caps=0x0936` with 16 KiB `fes.media.blob` cartridge upload and deferred `ExecutionRelease`; `coleco_video_720p.v` and `sg1000_application_gp.v` removed; `coleco_video_dpram.v` retained for `coleco_vdp` line buffers)
   - `coleco` (`0xc003000d`, `fes.coleco`, `persona_coleco_b2` / `hdmi_pr_realcore_slot_coleco`, emitting `persona_coleco_b2.slot0.rbf` -> `persona_coleco.rbf`; `capture: "de25-native"`, runs `coleco_machine` + `coleco_application_gp` (`.ENABLE_SESSION_DISPLAY(1)`) + `256x192` TMS9918 `pix_step` packer -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=4`) + `fes_de25_hps_window_capture` at 100 MHz with a built-in 8 KiB reset ROM (`coleco_reset_rom.hex`) and M20K RAM inference, declares `fes.application` `1.0` `caps=0x097e` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`; `coleco_video_720p.v` removed; `coleco_video_dpram.v` retained for `coleco_vdp` line buffers)
   - `sms` (`0xc003000e`, `fes.sms`, `persona_sms_b2` / `hdmi_pr_realcore_slot_sms`, emitting `persona_sms_b2.slot0.rbf` -> `persona_sms.rbf`; `capture: "de25-native"`, runs `sms_machine` + `fes_computer_gp` + `256x192` RGB222 `pix_step` packer -> `fes_de25_raw_capture` (`FVI1`, `PALETTE_WORDS=16`) + `fes_de25_hps_window_capture` at 100 MHz with M20K RAM inference, declares `fes.simple-computer` `1.0` `caps=0x011f` with 32 KiB `fes.media.blob`/`fes.media.blob-stream` cartridge upload and deferred `ExecutionRelease`; `sms_video_720p.v` removed; `coleco_video_dpram.v` retained for VDP line buffers)
+
+The PC286 persona resets its memory-port hold state and ATA endpoint when
+the PR slot resets. Each launch starts with an empty drive so the host can
+attach the base disk and its saved changes. Holding the CPU in reset during
+a session preserves the attached disk.
 
 *Note: the dated resource/timing sections below (5-, 6-, 7-, and 8-persona builds) are historical records prior to the Phase 2A raw-capture migration (`build_id=e046ff2a70b8ae6d37d846e5981305bd`, `control_build_id=d96bf595f9ac4dbbdd14a4f87d72dc66`, `15/15` pass, `0` negative STA rows, worst slack `+0.002 ns`).*
 

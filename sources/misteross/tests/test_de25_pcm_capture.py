@@ -1,0 +1,36 @@
+"""Unit tests for the shared DE25 128-bit PCM2 stereo capture writer."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SHARED = ROOT / "boards/de25nano/shared-rtl"
+RTL = SHARED / "fes_de25_pcm_capture.v"
+TB = SHARED / "pcm_capture_tb.cpp"
+
+
+class De25PcmCaptureTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("verilator"), "verilator not installed")
+    def test_lint_and_verilator_simulation(self):
+        subprocess.run(
+            ["verilator", "--lint-only", "-Wall", str(RTL)],
+            check=True,
+        )
+        with tempfile.TemporaryDirectory(prefix="fes-pcm-capture-") as tmp:
+            subprocess.run(
+                [
+                    "verilator", "--cc", "--exe", "--build", "-j", "4", "-O2", "-Wall",
+                    "-GSAMPLE_ACC_INC=16'd1", "-GSAMPLE_ACC_MOD=16'd64",
+                    "--top-module", "fes_de25_pcm_capture",
+                    "--Mdir", tmp,
+                    str(RTL), str(TB),
+                ],
+                check=True,
+            )
+            subprocess.run([str(Path(tmp) / "Vfes_de25_pcm_capture")], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

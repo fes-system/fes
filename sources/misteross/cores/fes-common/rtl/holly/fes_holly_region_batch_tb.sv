@@ -79,6 +79,8 @@ module fes_holly_region_batch_tb;
     wire [31:0] raw_x0;
     wire unused_depth_background, unused_depth_clipped;
 `endif
+    logic unused_depth_offer, unused_depth_present;
+    wire unused_color_clamp;
     fes_holly_region #(.TAG_LANES(4)) dut (
         .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
         .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
@@ -89,9 +91,10 @@ module fes_holly_region_batch_tb;
         .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
         .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
 `ifdef FES_DE25_HOLLY_FP_DEPTH
+        .depth_offer(unused_depth_offer), .depth_present(unused_depth_present),
         .depth_read_address('0), .depth_read_data(raw_x0), .depth_background(unused_depth_background), .depth_clipped(unused_depth_clipped),
 `endif
-        .full_color_range(1'b1), .regular_bilinear,
+        .clamp_supported(1'b1), .color_clamp(unused_color_clamp), .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
         .stride_32(5'd0),.six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
@@ -398,8 +401,8 @@ module fes_holly_region_batch_tb;
         $display("PASS dirty fill below held owner, late raw cancel and fresh recovery: cancelled=%0d",cancelled_ack);
         load_uv_case(2'b00,2'b00,0,2'b00); // point
         load_uv_case(2'b01,2'b00,0,2'b11); // bilinear
-        load_uv_case(2'b10,2'b00,0,2'b00); // trilinear-A follows point
-        load_uv_case(2'b11,2'b00,0,2'b11); // trilinear-B follows bilinear
+        load_uv_case(2'b10,2'b00,0,2'b11); // single-level trilinear A
+        load_uv_case(2'b11,2'b00,0,2'b11); // single-level trilinear B
         load_uv_case(2'b01,2'b10,0,2'b10); // U clamped only
         load_uv_case(2'b01,2'b01,0,2'b01); // V clamped only
         load_uv_case(2'b01,2'b11,0,2'b00); // both clamped

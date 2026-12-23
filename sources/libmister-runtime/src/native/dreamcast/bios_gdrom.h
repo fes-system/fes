@@ -361,6 +361,12 @@ public:
           audio_.state, audio_.start, audio_.end, audio_.fraction, audio_.cycle, audio_.repeats);
         cached_audio_fad_ = 0;
     }
+    bool mount_image(const std::string& path, std::vector<uint8_t>& firmware) {
+        if (phase_ != Phase::idle || !media_.mount_image(path, firmware))
+            return false;
+        reset_task_file();
+        return true;
+    }
     bool mount(const char* path, bool gd = false, bool strict = false) {
         if (phase_ != Phase::idle || !media_.mount(path, gd, strict))
             return false;

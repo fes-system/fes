@@ -10,7 +10,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-func registerSessionRoutes(mux *http.ServeMux, service Service, session *sessionCoordinator, mediaPreview http.Handler) {
+func registerSessionRoutes(mux *http.ServeMux, service Service, session *sessionCoordinator, mediaPreview http.Handler, streamHub *StreamHub) {
 	mux.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 		target := r.URL.Query().Get("target")
 		if !configuredSessionTarget(service, target) {
@@ -148,8 +148,8 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 	registerDevelopmentMediaRoute(mux, session)
 	registerLiveMediaSessionRoutes(mux, session)
 	registerSessionDisplayRoute(mux, session)
-	registerDisplayFrameRoutes(mux, service)
-	registerAudioStreamRoutes(mux, service)
+	registerDisplayFrameRoutes(mux, service, streamHub)
+	registerAudioStreamRoutes(mux, service, streamHub)
 	registerAVStreamRoutes(mux, service)
 	registerCpuHdmiRoute(mux, session)
 	registerCoreOptionsRoute(mux, session)

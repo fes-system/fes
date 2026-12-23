@@ -516,10 +516,12 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 		a.openRoomControllersLocked()
 	case "games_folders":
 		a.openRoomGamesFoldersLocked(system)
+	case "kit_hold":
+		a.toggleKitHoldLocked()
 	case "local_shell":
 		a.openConsoleLocked(time.Now())
 	case "settings":
-		if a.settingsBlockedLocked() {
+		if a.settingsBlockedLocked() && !a.canOpenLiveCoreSettingsLocked() {
 			a.status = "Settings are unavailable during play."
 			return
 		}
@@ -638,13 +640,6 @@ func (a *App) queueRoomDetailWorkLocked(now time.Time, queue []pendingWork) []pe
 	return a.queueDetailGameWorkLocked(now, queue, a.roomDetail)
 }
 
-func (a *App) queueLibraryDetailWorkLocked(now time.Time, queue []pendingWork) []pendingWork {
-	if a.room != nil || !a.detailOpen || strings.TrimSpace(a.libraryDetail.ID) == "" || a.gpuParked {
-		return queue
-	}
-	return a.queueDetailGameWorkLocked(now, queue, a.libraryDetail)
-}
-
 func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game hostclient.Game) []pendingWork {
 	if len(a.inflight) >= maxInflight {
 		return queue
@@ -661,7 +656,7 @@ func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game
 	if _, have := a.details[game.ID]; !have && slot.phase != coverIdle && slot.phase != coverArtwork {
 		if _, busy := a.inflight[game.ID]; !busy && !now.Before(slot.detailNext) {
 			a.inflight[game.ID] = workPresentation
-			return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+			return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 		}
 	}
 	if _, busy := a.inflight[game.ID]; busy {
@@ -670,14 +665,14 @@ func (a *App) queueDetailGameWorkLocked(now time.Time, queue []pendingWork, game
 	switch slot.phase {
 	case coverIdle:
 		a.inflight[game.ID] = workPresentation
-		return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+		return append(queue, pendingWork{item: workItem{kind: workPresentation, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 	case coverArtwork:
 		if slot.handle == "" {
 			slot.phase = coverMissing
 			return queue
 		}
 		a.inflight[game.ID] = workArtwork
-		return append(queue, pendingWork{item: workItem{kind: workArtwork, gameID: game.ID, handle: slot.handle, gen: a.loadGen}, key: game.ID})
+		return append(queue, pendingWork{item: workItem{kind: workArtwork, gameID: game.ID, handle: slot.handle, gen: a.workGen}, key: game.ID})
 	}
 	return queue
 }

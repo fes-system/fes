@@ -255,6 +255,33 @@ listener. Settings › Network shows Address (Automatic or Static), IP
 address, Gateway and DNS server rows typed on the on-screen keyboard, Use
 this address, and Keep with the trial's countdown.
 
+A kit also has a developer mode (`internal/kitdev`), off without its file
+`/media/fat/fogcast/dev-mode.json`. The kit host's loopback listener serves
+`GET` and `PUT /api/v1/kit/dev-mode` with `enabled`, `hold` and, read only,
+`user`: the test job named in `/run/fogcast/dev-user`. The file is read on every
+request because the pool writes the second one. A hold needs developer mode and
+ends with it. Tenfoot asks every five seconds, shows the setting in Settings →
+About, and gives rooms `room.dev_mode()` and the `kit_hold` action, which Home
+uses for Hold kit. Turning the mode on or off runs the image's
+`/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
+says `"enabled": true`. A kit host without the route shows none of this.
+
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -344,11 +371,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   DE25-Nano multi-input keyboards, `Ctrl-Alt-T` opens the desktop outside active
   gameplay.
 - **Window manager & applets:** Desktop icons (`FES:`, `FESDATA3:`, `Shell`,
-  `Prefs`, `Packages`, `Logs`, `System`, `DiskCheck`), wrapping cleanly to a
-  second column on shorter displays; top menu bar (`Workbench`, `Window`,
-  `Tools`, plus `RW`/`RO` badge and `Exit` button); z-ordered bevelled windows
-  with close, zoom, depth (send-to-back), titlebar drag, and mouse-wheel
-  scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
+  `Prefs`, `Packages`, `Logs`, `System`, `Hardware`, `DiskCheck`), wrapping
+  cleanly to a second column on shorter displays; top menu bar (`Workbench`,
+  `Window`, `Tools`, open-window switcher pills, `RW`/`RO` badge, and `Exit`
+  button); z-ordered bevelled windows with close, zoom, depth (send-to-back),
+  titlebar drag, bottom-right resize corner (`320×180` minimum), and
+  mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
     over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
   - **File Manager:** async directory browser with navigation, name/size sort,
@@ -371,10 +399,16 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
+  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
+    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
+    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
+    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
+    command, and attached pad list alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
-    `Sync`, and `Screenshot`, plus FAT32/ext4 checks and confirmation-gated
-    FAT32 repair (`fsck -y fat`).
+    `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
+    FAT32 repair (`fsck -y fat`), and confirmation-gated offline boot repair
+    (`fsck schedule fat --reboot`) with `Status`, `Log`, and `Cancel`.
 - **Mouse & keyboard routing:** While `App.ConsoleOpen()` is true, SDL
   (`sdl_events.go`), Tenfoot (`pointer.go`), and FesOS `ProgramMultiInputPlatform`
   route USB/BT relative mouse deltas (`FeedDesktopMouseDelta`), absolute clicks
@@ -382,7 +416,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   (`FeedConsoleBytes`) directly to the active Workbench focus target (inline
   prompt → Text Editor → File Manager → Shell `consoleIO`). `Alt+Tab` cycles
   windows (`CycleDesktopWindow`), `Escape` dismisses menus/prompts before closing
-  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately.
+  (`HandleDesktopEscape`), and `Ctrl-]` exits immediately. When only a
+  controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
+  Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
+  backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
+  zoom, and `Y` toggles the `Workbench` menu).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -403,6 +441,18 @@ Tenfoot (`fogcast-tenfoot`), kit launcher, or `fogcast launch|status|stop`
 The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
+
+For a `dc` library, a GDI or GD-ROM CHD selects the single installed Dreamcast
+CPU HDMI package. A package entry boots the BIOS with the drive empty.
+`catalog.OpenDreamcast` resolves regular sibling files for a GDI or opens
+a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
+keeps the gap after each track in the disc address space and excludes it
+from the staged bytes. Four-frame alignment applies only inside the CHD.
+The host validates the density break and streams the same `FESGDI1` image
+and digest for either representation, including firmware. The agent stages that image by digest before the library load.
+Only its digest and the game ID cross in the binding. The agent rechecks
+the cached bytes, resolves the local path and sends `load_dreamcast_core`
+to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
 
 For a `pcecd` library, the scanner lists CUE and CHD disc images as raw catalog
 games and omits BIN files referenced by CUE sheets. Tenfoot sends the disc's
@@ -464,15 +514,19 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
 A MiSTer port's library launch can also carry the user's own boot ROMs,
 named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
 declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there). `readCoreEntrySlot` puts them ahead
+files only and required there; `mister.svi328`: `svi328_basic`, required, and
+`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
 of the streamed file as one FESBOOT1 stream, and the runtime's
 `MisterBootPlan` sends each to its download index before the file, as
 Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
@@ -1031,7 +1085,7 @@ on `/api/v1/session`. Tenfoot reads the notice on its next session poll.
 When the display is available, rooms including setup and Home show the
 recovery instructions across the footer. The kit pauses MENU presentation
 during Stop. The notice clears on a clean session and carries no private
-media paths or input authority. Only the local launcher can restart this profile.
+media paths or input authority. After recovery, Play starts a fresh session.
 
 The runtime retains the loader diagnostic after a successful return to
 MENU. The input observer accepts this as evidence of retirement only for a
@@ -1932,6 +1986,12 @@ preferences still apply.
 
 ## Native 10-foot launcher
 
+[Core options](../../../docs/core-options.md) enter Tenfoot as a snapshot
+of available targets from the backend. The shared `coreoptions` package
+owns the ordered schema and sparse core, disk and game selection rules.
+The launcher edits choice IDs in its preference store. Hardware bindings
+remain in the native machine and MiSTer drivers.
+
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
 and setup action follow the selected ZX81, ZX80, TS1000 or TS1500 model.
@@ -2206,7 +2266,9 @@ tap support, then sends one generation-bound operation. The target waits at
 most 500 ms for a concurrent kit-local input operation to leave the lifecycle
 fence, then observes the active generation again; cancellation, a longer
 transition, a changed lease or generation, or a focus handoff during that wait
-rejects the tap without a press. An admitted bridge follows the target execution
+rejects the tap without a press: the bridge replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and the host returns
+HTTP 409 `INPUT_REFUSED`. An admitted bridge follows the target execution
 lease lifetime, so revocation cancels a pending tap even before ownership
 cleanup has drained the CONNECT request. Ordinary stream disconnects do not
 end that lease. The target
@@ -2243,17 +2305,18 @@ could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
 budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
-TV overscan insets, sofa layout (`grid`, `shelf`, or `list`), the local
-attract on/off gate, reduced motion, the look name, the optional debug HUD, and
-Home (optional `home_room` id) are local to the tenfoot process (CLI
-`-safe-area` / `-layout` / `-no-attract` / `-theme` / `-debug-hud` /
-`-home-room` and optional `tenfoot.json` prefs). Start and Home open
+TV overscan insets, the local attract on/off gate, reduced motion, the look
+name, the optional debug HUD, and Home (optional `home_room` id) are local to
+the tenfoot process (CLI `-safe-area` / `-no-attract` / `-theme` /
+`-debug-hud` / `-home-room` and optional `tenfoot.json` prefs). Every screen
+is a room; Tenfoot has no Library grid, so an old `tenfoot.json` `layout` is
+ignored. Start and Home open
 `home_room` as the root; if it is unset or cannot open, the built-in Home
 (`example.home`) opens. There is no room picker. The old `tenfoot.json`
 `home` choice is not read, and `-home` accepts only `rooms`, which older kit
 images still pass. On FesOS, `cmd/fpgaload`'s paired build opens the saved
 `home_room` or `example.home` (`ProgramPreferences.NativeHomeRoom`); a saved
-`"home":"library"` no longer selects the Library grid.
+`"home":"library"` opens `example.home` too.
 
 On a kit, Tenfoot waits for the local host to report an idle or failed
 session before opening the initial room. An unavailable host or a running
@@ -2409,10 +2472,10 @@ in `ui/tenfoot/sdl.go`, while events, gamepad, mouse, key mapping, and smoke hel
 are split across `ui/tenfoot/sdl_events.go`, `ui/tenfoot/sdl_keys.go`, and
 `ui/tenfoot/sdl_smoke.go` (sharing `ui/tenfoot/sdl_cgo.h`). USB keyboard is first-class browse/nav on that
 path (`CommandFromKey` in `ui/tenfoot/keyboard.go`): arrows, Enter, Esc, and
-Tab drive shelf, detail, and search without a gamepad. USB mouse/pointer is
+Tab drive Home and its rooms without a gamepad. USB mouse/pointer is
 first-class on the same path (`PointerMove` / `PointerClick` in
 `ui/tenfoot/pointer.go`): hover moves focus, primary click activates
-select/launch/confirm on shelf, detail, and search, and it coexists with
+Confirm in rooms, and it coexists with
 keyboard nav. Hints and focus ownership follow the last-used keyboard, mouse,
 or gamepad (`ui/tenfoot/affinity.go`). SDL keyboard, mouse, and gamepad
 add/remove events claim affinity on plug without restarting the process, and
@@ -2422,7 +2485,7 @@ an attached play session is live (`ForwardsPlayHID`), USB keyboard events go to
 `POST /api/v1/session/input/event` instead of the sofa focus graph and do not
 steal browse or ZX81/session affinity; pointer browse stays off that session.
 Escape stays in play after returning from a room, while Backspace remains session-stop chrome. Letter `s` stays a core key.
-A `fes.computer` session with `fes.keyboard.hid` 1.0 or
+A `fes.computer` or `fes.mister-shell` session with `fes.keyboard.hid` 1.0 or
 `fes.keyboard.events` 1.0 (`CoreKeyboardHID`) is the exception: `HandlePlayHIDScancode` forwards every SDL scancode that is a
 HID Keyboard/Keypad usage, including Esc, Backspace and `/`, with no chrome
 keys; Stop stays on the session chrome and the controller Select+Start chord.
@@ -2467,16 +2530,12 @@ frame without a checkpoint invalidates reuse. Identical whole frames keep
 the last overlay damage and still do no pixel copies. Other devices
 replay their normal commands; the Device and runtime wire contracts are
 unchanged.
-The grid CLI and tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
+The tenfoot CPU kit backends (`menu-display` / `linuxfb`) default
 to a 96 MiB soft Go memory limit; the target agent defaults to 64 MiB. An
 explicit `GOMEMLIMIT` overrides either default. These limits make Go collect
 and scavenge temporary decode heaps sooner; they are not hard RSS caps. Desktop
-SDL retains the normal runtime policy. Wheel summaries are rebuilt on
-catalog replacement and volatile-field refresh; idle prefetch reads those
-representatives without catalog scans, and frame construction follows the paint
-gate. Bounded wheel refreshes compare the complete frame content and reuse
-the rendered revision when it is identical; motion bypasses reuse and forces
-a final settled paint. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
+SDL retains the normal runtime policy. Frame construction follows the paint
+gate. Input polling, App updates, scripted rooms and snapshots continue at 30 Hz.
 The runtime menu backend is selected as `menu-display` or `menudisplay`.
 Its kit frame trace records the duration and outcome of actual `FrameCache`
 scene-command comparisons separately from whole-render and worker-present timings; see
@@ -2525,16 +2584,6 @@ profiles. On exit, CPU sampling stops before heap GC and serialization.
 Benchmark recipes and measurement limits are in
 [native CPU rendering](native-tenfoot-launcher/CPU.md).
 
-The Linux direct-display kit-host launcher provides the kit-local diagnostic
-`fogcast-tenfoot library-reload`. It triggers the same asynchronous library
-reload while a session is busy and exits successfully only after that exact
-generation has completed successfully. A failed, superseded, stopped or
-timed-out reload reports an error. The command talks to the running launcher
-over a Linux abstract Unix socket, so no stale socket file survives a crash;
-the listener is absent for smoke and non-kit hosts. Completion describes the
-library load, not display presentation: HIL should wait for the command and
-capture the footer separately while the session is still busy.
-
 The framebuffer shell reads native-width evdev records for US keyboard text
 and gamepad buttons plus range-normalized stick/hat axes, merges held commands across devices,
 and applies each pad's saved profile and the shared hold gate. `nativeInputs.poll` takes those
@@ -2555,8 +2604,10 @@ Unplugging a device drops it without turning held buttons
 into synthetic click actions; it releases that device's held input and leaves the UI running. Explicit input paths remain
 strict. It restores the mapped display bytes on normal exit. Pointer input is
 outside this development-testing slice. The framebuffer smoke
-uses no physical input and only verifies library loading and rendering; it
-is separate from the broader SDL smoke.
+uses no physical input and only verifies that Home (or first-run setup)
+opened, read the library and rendered; it is separate from the broader SDL
+smoke, which drives Home with keyboard, mouse and a virtual gamepad and then
+launches a title with Confirm.
 
 | Backend | Construction | Role |
 | --- | --- | --- |
@@ -2747,7 +2798,18 @@ and clears the marker. This one-time reconciliation does not overwrite an
 existing p3 file or repeat on normal startup. Without p3, all these paths
 continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 `appliancedata.Prepare`) never automatically creates, grows, or formats
-partitions and does not run from the fixed bootstrap. On-demand partition
+partitions and does not run from the fixed bootstrap. The one automatic case is
+`fes-kit-data provision`, which the base image's `S22fes-provision` runs before
+kit software starts: on a card with no `agent.toml` it creates a missing p3
+through `ExpandDataPartition`, then checks `FES/AGENT.JSN` beside `fogcast/`
+for a valid regular-file FesOS provisioning record (canonical UUID `target_id`,
+valid bearer `token`, and non-zero `port`, bounded to 8 KiB). When present and
+valid, it adopts that `token` and atomically writes `fogcast/target-id` (if
+absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
+last so a power loss before the final commit retries cleanly on the next boot.
+If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
+to generating a random token and writing `agent.toml`. An existing `agent.toml`
+ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -3040,8 +3102,12 @@ Renew and release use empty POST bodies at `/v1/kit/renew` and
 `/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. Ownership becomes available only after successful cleanup;
-failed recovery leaves it blocked. Agent startup performs the same cleanup.
+runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+then reaches idle, lease cleanup retries peripheral neutralization once against
+that idle state before blocking the lease; unconfirmed input or unrecovered
+close failures still block. Ownership becomes available only after successful
+cleanup; failed recovery leaves it blocked. Agent startup performs the same
+cleanup.
 The retained uinput device survives lease release. Its event records follow the
 target's native `input_event` (16 bytes on ARMv7, 24 on AArch64): a refused write
 keeps the button tracked as pressed, and then blocks this cleanup.
@@ -3618,13 +3684,7 @@ FogCast host ([kit mode](#kit-mode)), and `--print-kit-ui` still prints
 `tenfoot` for bases whose supervisor probes it before starting the launcher.
 
 The DE10-Nano has two CPUs, and room callbacks run against a wall-clock
-budget, so while a room is open the launcher stops library grid cover work:
-the hidden grid queues no new cover requests, and opening a room or resuming
-one suspended for the Library drops grid cover jobs still queued (before the
-room's callbacks run), so they are requested again when the grid returns.
-Each frame with a room on screen repeats that drop, which covers the other
-paths that show a room. Decodes a worker already started finish and are kept.
-Room covers use their own workers and are unaffected.
+budget. Room covers use their own workers.
 
 `POST /v1/launcher/pairing` updates the fixed
 `/media/fat/fogcast/launcher.json` through the authenticated target agent. It
@@ -4444,7 +4504,11 @@ or `fes.keyboard.events` 1.0 takes USB HID key state, not a machine-shaped
 matrix. A core declares one of the two, and pc386 declares
 `fes.keyboard.events`. FogCast treats them alike (`KeyboardHIDCapable`): the
 path below, up to and including `set_keyboard_hid`, is the same for both, and
-what differs is inside libmister-runtime (see the end of this section). Clients send physical keys as keyboard
+what differs is inside libmister-runtime (see the end of this section). A
+MiSTer port (`fes.mister-shell` 1.x, `KeyboardHIDABI`) that declares
+`fes.keyboard.hid` 1.0 takes the same path, and the runtime turns the key state
+into the core's PS/2 keyboard. A port that does not declare it keeps the
+keyboard as a pad: its keys arrive as gamepad buttons. Clients send physical keys as keyboard
 events whose code is `0x1000 + usage` (`internal/hidkeys`; usages 0x04..0x7f and
 the modifiers 0xe0..0xe7): tenfoot uses
 SDL scancodes, and the kit maps evdev `KEY_*`. There is no per-core character
@@ -4777,7 +4841,9 @@ the event may have applied. The host closes its connection
 without replay, clears its held-input snapshot and attempts to stop the bridge;
 the error does not confirm remote release. This adds a bridge round trip to each
 event. A timed key tap separately probes its capability and waits for a
-completion receipt. Receipt capability is
+completion receipt; a pre-post refusal returns `InputFlagReceiptRefused` and
+HTTP 409 `INPUT_REFUSED` while leaving the stream open, whereas post-press or
+unconfirmed failures close the stream and return 503 `INPUT_UNCONFIRMED`. Receipt capability is
 probed before the first confirmed event on each connection; an older kit bridge
 still attaches but cannot accept confirmed remote input. Kit-local pads stay on the unix socket
 and do not silently fall back to the host.
@@ -5714,9 +5780,15 @@ the settings of the core's own menu across `POST /v1/session/core-options`
 paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
 one choice first. Both answer with every setting the core shows now, because one
 choice can show, hide or grey others. They are backed by Protocol 2
-`core_options` and `set_core_option`. The agent keeps each choice that is not the
-core's default under the kit's core-data root in `options/<core_id>.json`, by
-page, label and value, not by status bit. For a streamed file on such a package
+`core_options` and `set_core_option`. The agent stores core choices by page, label and
+value in `options/<core_id>.json` under the kit's core-data root. A
+confirmed library stream also enables `options/<core_id>/<sha256(game_id)>.json`.
+The response carries `game_id` and optional `core_value` and `game_value`
+indices, including explicit zero. A write with `game_id` must match the
+current stream, package, generation and runtime instance. Omit it for core
+defaults. Send `{"set":{"id":70,"value":0},"game_id":"demo","reset":true}`
+to clear only that game's pin. Only the effective value reaches the daemon.
+For a streamed file on such a package
 it sets them before `load_media_stream` and again after it, for settings the core
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
@@ -5725,7 +5797,8 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings**, which is present only while a MiSTer port runs.
+**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
@@ -5756,19 +5829,27 @@ transition lock:
   `fogcast --api <origin> screenshot [--target NAME] [--source auto|raw|display] [--format png|jpeg|raw] [--quality N] [OUTPUT]`.
   Host unit/race tests cover this path; live DE25 kit HIL remains pending.
 - **Network audio stream**: `Client.CaptureAudio` sends Protocol 2
-  `capture_audio` (`after_seq`), receives a sealed `memfd` over
+  `capture_audio` (`after_seq`), which returns every contiguous block after
+  that sequence up to 1 s, and receives a sealed `memfd` over
   `SCM_RIGHTS` plus `audio_capture` metadata, and reads 48 kHz stereo
   `s16le` bytes. `GET /v1/audio/stream?format=pcm|wav|raw|fesa` is
   Bearer-authenticated, outside `guardKitLease`, capped at 4 concurrent
   streams, and uses a per-chunk `SetWriteDeadline(10s)`. Default `pcm`
   and `raw` are headerless samples; `wav` prepends a streaming PCM WAV
   header; `fesa` prefixes each chunk with a 32-byte little-endian header
+  carrying the payload's `first_sequence` and `sequence` (a break between
+  payloads is lost sound, `RawAudioStreamHeader.Follows`) and
   whose capture-time `CLOCK_MONOTONIC` `mono_ns` matches `FESF`
   (`monotonic_ns` from runtime `capture_frame`/`capture_audio`, with a
-  `CLOCK_MONOTONIC` fallback when unset). PCM1 samples are fenced and CRC-checked
-  before publish; core retirement unmaps the tap. When `PCM1` is absent,
-  `AudioTap` drains the DE25 `0x4143` FPGA audio capture FIFO
-  (`source=fpga_fifo`) if present. Idle or unmapped PCM emits timed silence.
+  `CLOCK_MONOTONIC` fallback when unset). `PCM1` (legacy mono upmixed to
+  stereo, `source=pcm1`) and `PCM2` (128-frame interleaved stereo,
+  `channels=2`, `source=pcm2`, written by `fes_de25_pcm_capture.v` on
+  standalone DE25 Spectrum family, C64, Atari ST, and PC/XT cores;
+  host/Verilator-verified, kit HIL pending core rebuilds) are fenced and
+  CRC-checked before publish; core retirement unmaps the tap. When no
+  `PCM1`/`PCM2` ring is mapped, `AudioTap` drains the DE25 `0x4143` FPGA
+  audio capture FIFO (`source=fpga_fifo`) if present. Idle or unmapped
+  PCM emits timed silence.
   `targetclient.Client.OpenAudioStream` backs
   `fogcast.Service.OpenAudioStream` and
   `GET /api/v1/session/audio/stream`.
@@ -5786,15 +5867,41 @@ transition lock:
   `fogcast.Service.ConfiguredTargets` returns cloned configured targets with
   credentials stripped, exposed at `GET /api/v1/targets` (returning only
   `name`, `target_id`, `enabled`, and `selected` — never `address` or agent
-  tokens). `hostapi.MonitorHandler` (mounted at `GET /monitor` by
-  `fogcast-api`, linked from `/` and protected by loopback `Host` validation,
-  `no-store`, `nosniff`, and CSP) serves a dependency-free multi-kit live grid
-  showing per-target `/api/v1/status` badges, live MJPEG streams, lazy WAV
-  audio toggles, PNG snapshot links, and MKV record links across all enabled
-  kits. `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
+  tokens). `hostapi.StreamHub` (`internal/hostapi/stream_hub.go`) multiplexes
+  live display (`FESF`/`MJPEG`) and audio (`FESA`/`WAV`/`PCM`) streams on the
+  host keyed by `(target, options)` with frame/packet boundary reassembly,
+  last-frame/WAV-preamble delivery for late joiners, oldest-frame dropping for
+  slow subscribers, and immediate upstream cancellation when the last viewer
+  leaves so multiple browsers share one stream per kit. `hostapi.MonitorHandler`
+  (mounted at `GET /monitor` and `GET /monitor/` by `fogcast-api`, linked from
+  `/` and protected by loopback `Host` validation, `no-store`, `nosniff`,
+  `X-Frame-Options: DENY`, and CSP) serves the embedded dependency-free web app
+  (`internal/hostapi/monitorassets/*`): a WebGL2 `FESF` raw RGB24 viewer (Canvas
+  2D fallback) with `MJPEG` mode toggle, `auto`/`raw`/`display` source, FPS,
+  aspect/filter/layout, click-to-focus view, PNG snapshot and MKV record links,
+  and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
+  `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
+  meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
+  `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
+  `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
+  frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
+  and leaving control, launch, stop, and library routes on loopback only).
+  `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
-Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. Editable HDMI resolution and refresh-rate controls in **Settings › Display** stay read-only unless gated on via `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` until the hardware mode-switch runtime path lands. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
+Tenfoot presents Settings as a full-screen vintage Control Panel (`settings_control_panel_draw.go`, `settings_icons.go`) in the active theme's 2× pixel-grid look, grouping overridable Hardware & Picture icons (`Display`, `Screen FX`, `Controllers`, `Bluetooth`) above kit-wide Library & System icons (`Games folders`, `Firmware`, `Storage`, `Network`, `Updates`, `About & help`, and `Library & rooms` when `Show all cores` is on). The persistent DE25 CPU HDMI controls (`CPU HDMI CRT · DE25`, `CPU HDMI scale · DE25`, `CPU HDMI sync · DE25`, defaulting to `"none"`, `"bilinear"`, and `"beam"`, with mode cycling `"beam"` / `"stripe"` / `"frame"` and legacy `"off"` normalizing to `"beam"`) live in **Settings › Screen FX**. Both `syncCpuHdmiLocked` (`POST /api/v1/session/cpu-hdmi`) and `surroundOfferedLocked` (`POST /api/v1/session/display`) resolve `tenfoot.json` `overrides` (`systems` and `games`) through `activeSessionEffectiveSettingsLocked` using one canonical system key (`canonicalOverrideSystemKey`, mapping e.g. `fes.pc386` and `fpga-pc386` to `pc386`) so per-system and per-game Screen FX and TV surround overrides apply live to the active session. The 50/60 Hz output rate in **Settings › Display** goes straight to the local platform (`display_refresh.go`: the runtime's protocol-2 `display_refresh` on Linux, `scanout.HDMIOutput` on FesOS), which remembers it for later cores. Outside a session, Settings also polls the TV's EDID every 5 seconds (`pollDisplayEDIDLocked`: the runtime's `display_edid` on Linux, `scanout.OutputRefresh.EDID` on FesOS, both parsed by the `edid` package). When a valid EDID lacks 720p50, the row does not offer 50 Hz and the output stays at 60 Hz, while a saved 50 Hz choice stays in `tenfoot.json`; with no readable EDID both rates are offered. The row is hidden without `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` (or a FesOS `--display-modes` build) until sealed cores carry the modes. Resolution is fixed at 1280×720. CPU HDMI auto-starts on DE25 `pc386` core load (`stripes=8` for `beam`/`stripe`) with in-place reconfiguration on `cpu_hdmi_start`, and stays active across TV surround and focused launcher overlays, compositing the runtime menu window overlay directly on the CPU so surround and launcher focus transitions do not tear down or restart `CpuHdmi`. When opening TV surround or starting CPU-HDMI, Tenfoot retries transient `409 BUSY` responses up to a bounded limit so concurrent media uploads during session startup do not permanently latch either feature failed.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -6431,7 +6538,8 @@ and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `
 deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
-`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+`active_package` and `media_units`. A bound PC286 disk reports persistent;
+an unbound persona reports volatile. `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
 or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
 permits transitions while a shell persona is active, and `internal/misterruntime`
@@ -6453,6 +6561,16 @@ is rejected upfront as `invalid_request` without poisoning or disturbing the
 running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+For the PC286 persona, the same switch request accepts `game_id` and an
+`ata_disk` naming an already staged image, its size and its CHS geometry.
+The Linux agent resolves the staged image and per-game save root before sending
+the bound disk to the runtime; FesOS resolves the same request in its package
+store. Both start the paged ATA service and commit the disk while the 286 is
+held. Linux freezes and publishes the delta before replacement and retains the
+server until the guest is held; FesOS holds the guest and flushes before it
+releases the HPS window. A failed save prevents the switch. Kit tests are still
+needed to qualify boot and persistence on both environments.
 
 ### PC386 ATAPI CD-ROM media (unit 3)
 

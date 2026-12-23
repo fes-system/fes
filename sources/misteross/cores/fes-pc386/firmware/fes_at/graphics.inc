@@ -53,12 +53,12 @@ field:
     mov al,1
 .scale:
     movzx si,al
-    imul bx,si
+    multiply bx,si
     movzx ax,dl
-    imul ax,si
+    multiply ax,si
     mov [bp-6],ax
     movzx ax,cl
-    imul ax,si
+    multiply ax,si
     mov si,[HEIGHT]
     cmp byte [MODE],6
     ja .column
@@ -66,25 +66,25 @@ field:
 .column:
     add di,ax
     movzx ax,ch
-    imul ax,si
-    imul ax,bx
+    multiply ax,si
+    multiply ax,bx
     add di,ax
     movzx ax,dh
-    imul ax,si
+    multiply ax,si
     movzx cx,byte [bp-3]
-    imul cx,si
+    multiply cx,si
     mov [bp-8],cx
     cmp byte [bp-2],7
     jne .first
     mov dx,ax
     dec dx
-    imul dx,bx
+    multiply dx,bx
     add di,dx
     neg bx
 .first:
     mov dx,ax
     sub dx,cx
-    imul cx,bx
+    multiply cx,bx
     mov si,di
     add si,cx
     test dx,dx
@@ -142,7 +142,7 @@ draw_characters:
 .next:
     pusha
     movzx si,al
-    imul si,[HEIGHT]
+    multiply si,[HEIGHT]
     push dx
     mov ax,si
     call rom_font
@@ -151,7 +151,7 @@ draw_characters:
     movzx cx,dl
     shl cx,3
     movzx dx,dh
-    imul dx,[HEIGHT]
+    multiply dx,[HEIGHT]
     mov di,[HEIGHT]
 .row:
     mov ah,[cs:si]
@@ -205,7 +205,7 @@ plot:
     jae .done
     movzx ax,byte [ROWS]
     inc ax
-    imul ax,[HEIGHT]
+    multiply ax,[HEIGHT]
     cmp dx,ax
     jae .done
     mov ax,si
@@ -281,8 +281,8 @@ planar_pixel:
     push word 0xa000
     pop es
     movzx di,bh
-    imul di,[SIZE]
-    imul dx,[COLS]
+    multiply di,[SIZE]
+    multiply dx,[COLS]
     add di,dx
     mov bx,cx
     shr bx,3

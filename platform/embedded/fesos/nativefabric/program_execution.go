@@ -69,6 +69,9 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if p.plan != nil && p.plan.state != nil {
 		program = p.plan.state.program
 	}
+	if program != nil && program.dreamcast {
+		return p.startDreamcast(ctx, view, program, o)
+	}
 	upload := program != nil && program.role.isUploadShell()
 	misterShell := program != nil && program.misterShell
 	standard := program != nil && program.standardCore && !misterShell
@@ -299,6 +302,9 @@ func (p *programService) startMisterShellExecution(
 	if err := m.SetButtons(ctx, 0); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
+	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, false); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
 	if err := m.Start(ctx); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
@@ -325,6 +331,9 @@ func (p *programService) startMisterShellExecution(
 			baseSHA256: program.media0BaseSHA,
 		}
 		p.viewMu.Unlock()
+	}
+	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, true); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
 	end := p.limits.Now()
 	if end.Before(start) {

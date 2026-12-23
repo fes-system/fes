@@ -2263,15 +2263,55 @@ class JobsTests(unittest.TestCase):
         self.assertIn("export QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus", script)
         self.assertIn("scripts/quartus_jobs.py run --edition pro --label x87-fit --cap-minutes 240 --", script)
         self.assertIn(f"worktree add -q --detach {run_dir}/src " + "a" * 40, script)
-        # Codex P2 at 9b3488e06: the caller's origin, even on a mirror another
-        # caller created.
-        self.assertLess(script.index("remote set-url origin https://github.com/DeanoC/fes"),
+        self.assertLess(script.index("git clone -q --bare --filter=blob:none https://github.com/DeanoC/fes "),
                         script.index("fetch -q origin"))
         with qt.stdin_program():
             self.assertEqual(subprocess.run(["bash", "-n", "-s"], input=script, text=True).returncode, 0)
         lite, _ = self.jobs.remote_script(commit="b" * 40, host="powerboat", home="/home/u", edition="lite",
                                          label="", command=["true"], stamp="s", origin="https://example/x")
         self.assertIn("export QUARTUS_ROOTDIR=/home/u/intelFPGA_lite/17.0/quartus", lite)
+
+    def test_a_dispatch_never_changes_the_origin_an_earlier_run_sees(self):
+        # 22 Dec 2026: a dispatch spelling origin with .git rewrote the URL
+        # under a running seal, whose end-of-build input check then refused it.
+        root = Path(self.directory.name)
+        git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def git(*argv):
+            return subprocess.run(["git", *argv], env=git_env, check=True, capture_output=True, text=True).stdout.strip()
+
+        work = root / "work"
+        git("init", "-q", str(work))
+        (work / "sources/misteross").mkdir(parents=True)
+        (work / "sources/misteross/input").write_text("x\n")
+        git("-C", str(work), "add", ".")
+        git("-C", str(work), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
+        commit = git("-C", str(work), "rev-parse", "HEAD")
+        git("clone", "-q", "--bare", str(work), str(root / "up/fes.git"))
+        plain, dotted = f"file://{root}/up/fes", f"file://{root}/up/fes.git"
+        fake = root / "bin"
+        fake.mkdir()
+        (fake / "df").write_text("#!/bin/sh\necho Avail; echo 400G\n")
+        (fake / "df").chmod(0o755)
+        runs = []
+        # The third dispatch reuses the first one's mirror.
+        for origin in (plain, dotted, plain):
+            script, run_dir = self.jobs.remote_script(
+                commit=commit, host="powerboat", home="/home/u", edition="lite", label="",
+                command=["true"], stamp="s", origin=origin)
+            setup, found, _ = script.partition("flock -u 9\n")
+            self.assertTrue(found)
+            with qt.stdin_program():
+                result = subprocess.run(["bash", "-s"], input=setup.replace(self.jobs.PROJECTS, str(root / "projects")),
+                                        env=dict(git_env, PATH=f"{fake}:{os.environ['PATH']}"),
+                                        capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            runs.append((Path(run_dir.replace(self.jobs.PROJECTS, str(root / "projects"))) / "src", origin))
+            for tree, expected in runs:
+                self.assertEqual(git("-C", str(tree), "remote", "get-url", "--all", "origin"), expected)
+                self.assertEqual(git("-C", str(tree), "rev-parse", "HEAD"), commit)
+                self.assertEqual(git("-C", str(tree), "status", "--porcelain"), "")
+        self.assertEqual(len(list((root / "projects").glob("mirror-*.git"))), 2)
 
     def test_the_wait_for_a_slot_is_capped_and_cancellable(self):
         # Codex P2 at 7f7121f88: run could wait for a slot forever.

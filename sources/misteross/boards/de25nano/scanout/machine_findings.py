@@ -90,6 +90,7 @@ NODE_COLUMNS = {'From', 'To', 'Starting node', 'Driver', 'Source Nodes', 'Synchr
                 'Register Name', 'Logical RAM Name'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
+SYNTHESIS = 'combined/hps/project/output_files/golden_top.syn.rpt'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
 S = E + re.escape('system|')
 MACHINE = 'fes_machine_pll|machine_pll_outclk0'
@@ -172,9 +173,10 @@ def port_bases(core_id, text):
                 core_id + ' basis count is exact and positive')
         # As in the shell's table: a crossing some fits report and others do
         # not (a bounded bus Quartus forms in one fit and not the next) may
-        # name the fewest rows it covers. It never covers more than its count.
-        require('minimum' not in item or (type(item['minimum']) is int and 0 < item['minimum'] < item['count']),
-                core_id + ' basis minimum is positive and below its count')
+        # name the fewest rows it covers, down to none. It never covers more
+        # than its count.
+        require('minimum' not in item or (type(item['minimum']) is int and 0 <= item['minimum'] < item['count']),
+                core_id + ' basis minimum is a whole number below its count')
         require(isinstance(item['qualifier'], str) and item['qualifier'].strip(), core_id + ' basis has no qualifier')
         require(isinstance(item['match'], dict) and item['match'] and
                 all(isinstance(k, str) and k.isdigit() and isinstance(v, str) for k, v in item['match'].items()),
@@ -311,8 +313,30 @@ def findings(directory, drc):
     return [dict(entry, sdc_sha256=digest, sources_sha256=bound) for entry in entries]
 
 
+def dropped_drivers(report):
+    """Synthesis warnings that mean a net lost its driver, as (id, message) pairs.
+
+    Quartus Pro makes an implicit net of a name used before its declaration,
+    then drops the declaration with any value it assigns (16746): simulation
+    passes and the hardware reads nothing. An undriven net (16788) counts
+    unless it is in the port's own files, where upstream leaves unused ones.
+    """
+    found = re.findall(r'(?m)^\s*Warning \((16746|16788)\): (.*)$', report)
+    # The report's message table repeats the ids. One the text above lacks is
+    # a report this does not understand, so it counts as found.
+    listed = set(re.findall(r'(?m)^; (16746|16788) ', report)) - {number for number, _ in found}
+    return [(number, text.strip()) for number, text in found
+            if number == '16746' or '/synth/port/' not in text] + \
+           [(number, 'listed without its message') for number in sorted(listed)]
+
+
 def port_findings(directory, drc, record):
     """A MiSTer port's findings: the shell's table and the port's own, both as the record pinned them."""
+    synthesis = directory / SYNTHESIS
+    require(synthesis.is_file() and not synthesis.is_symlink(), 'missing/linked synthesis report')
+    dropped = dropped_drivers(synthesis.read_text(errors='replace'))
+    require(not dropped, 'synthesis dropped a net\'s driver; declare each net before its first use: ' +
+            '; '.join('%s %s' % entry for entry in dropped))
     core_id = record['parameters']['core_id']
     shell = table_module(PORT_SHELL_TABLE, 'de25_mister_shell_signoff_bases')
     bound = sources(record, shell)

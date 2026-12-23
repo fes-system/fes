@@ -14,10 +14,10 @@ namespace generated {
 
 constexpr const char* FesMisterShellABIID = "fes.mister-shell";
 constexpr std::uint16_t FesMisterShellABIMajor = 1u;
-constexpr std::uint16_t FesMisterShellABIMinor = 7u;
+constexpr std::uint16_t FesMisterShellABIMinor = 9u;
 constexpr std::uint16_t FesMisterShellABITag = 5u;
 constexpr std::uint32_t FesMisterShellIdentity = 0x44324d53u;
-constexpr std::uint32_t FesMisterShellVersion = 0x10007u;
+constexpr std::uint32_t FesMisterShellVersion = 0x10009u;
 constexpr std::uint32_t FesMisterShellPeripheralOffset = 0x10300u;
 constexpr std::uint32_t FesMisterShellSpan = 0x40u;
 constexpr std::uint32_t FesMisterShellAddressBits = 0x6u;
@@ -34,6 +34,7 @@ constexpr std::uint32_t FesMisterShellPictureOffset = 0x24u;
 constexpr std::uint32_t FesMisterShellUartOffset = 0x28u;
 constexpr std::uint32_t FesMisterShellFileDataOffset = 0x2cu;
 constexpr std::uint32_t FesMisterShellFileCommitOffset = 0x30u;
+constexpr std::uint32_t FesMisterShellAspectOffset = 0x34u;
 constexpr std::uint32_t FesMisterShellControlRun = 0x1u;
 constexpr std::uint32_t FesMisterShellStatusGpoBusy = 0x1u;
 constexpr std::uint32_t FesMisterShellStatusVideoReady = 0x2u;

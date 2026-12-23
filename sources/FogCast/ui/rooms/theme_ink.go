@@ -31,7 +31,8 @@ func relativeLuminance(c gfx.Color) float64 {
 	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
 }
 
-func contrastRatio(a, b gfx.Color) float64 {
+// ContrastRatio is the WCAG contrast ratio of two colours.
+func ContrastRatio(a, b gfx.Color) float64 {
 	la, lb := relativeLuminance(a), relativeLuminance(b)
 	if la < lb {
 		la, lb = lb, la
@@ -44,7 +45,7 @@ func contrastRatio(a, b gfx.Color) float64 {
 func hexContrast(a, b string) float64 {
 	ca, _ := ParseHexColor(a)
 	cb, _ := ParseHexColor(b)
-	return contrastRatio(ca, cb)
+	return ContrastRatio(ca, cb)
 }
 
 // inkFor returns the first candidate that reaches min against every colour

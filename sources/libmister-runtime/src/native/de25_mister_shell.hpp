@@ -7,6 +7,7 @@
 #include "native/linux/mmio.hpp"
 #include "native/linux/spi.hpp"
 #include "native/menu_display_channel.hpp"
+#include "native/mister_keyboard.hpp"
 #include "native/mister_psx.hpp"
 #include "native/mister_sd.hpp"
 
@@ -62,6 +63,11 @@ public:
 	// The board SDRAM chips the image gives the core: 2 when STATUS says so
 	// (1.7, SDRAM_TWO_CHIPS), else 1.
 	Error SdramChips(unsigned* chips);
+	bool HasPictureShape() const { return minor_ >= 8; }
+	// The core's VIDEO_ARX and VIDEO_ARY (1.8) and the rotation it asks for (1.9,
+	// 0 before: 1 clockwise, 2 anticlockwise, 3 upside down). An older image has
+	// no ASPECT register and says it is unsupported.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
@@ -113,11 +119,22 @@ struct MisterFileEntry {
 	// The extensions it takes, in order, as written there without padding.
 	std::vector<std::string> extensions;
 };
-bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry);
+// With an extension, the first entry that takes it, and only failing that the
+// core's first.
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* entry,
+	const std::string& extension = "");
 // The position of a file's extension in the entry's list, as Main_MiSTer's
 // user_io_ext_idx finds it: on its first three letters, 0 when it is not there.
 // The core's file index has two bits for it.
 std::size_t MisterExtensionIndex(const MisterFileEntry& entry, const std::string& extension);
+// The core's drive for a file type: the first visible S entry that takes the
+// extension, and the SD slot it names (0 when it names none).
+struct MisterMountEntry {
+	std::uint8_t slot = 0;
+	std::vector<std::string> extensions;
+};
+bool MisterMountFor(const std::string& config, std::uint32_t hide_mask, const std::string& extension,
+	MisterMountEntry* entry);
 // The core's "Save Backup RAM" menu entry: the status bit it pulses to write
 // its battery RAM to SD slot 0. The OSD mask greys the entry out (D<n>, d<n>)
 // while the running cartridge has no battery RAM. An entry with no such flag
@@ -172,8 +189,9 @@ struct MisterOption {
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
 // Entries for what FES does not have (savestates, SNAC and the like) or
-// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
+// decides itself are left out, as is the aspect ratio when the image does not
+// report the picture's shape. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape);
 // Each FES controller bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
@@ -202,6 +220,9 @@ public:
 	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
 	// One player's pad: port 0 is the core's joystick 0, port 1 its joystick 1.
 	Error SetController(std::uint8_t port, std::uint16_t buttons, std::uint16_t keypad, std::uint64_t deadline);
+	// The core's PS/2 keyboard. A later step sends what its FIFO had no room for.
+	Error SetKeyboardHid(const KeyboardHidRows&, std::uint64_t deadline) override;
+	Error ServiceKeyboard(std::uint64_t deadline, bool* pending) override;
 	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 	// The lines the core has finished on UART_TXD since the last step. A
 	// step that finds the driver in another call takes nothing.
@@ -211,8 +232,14 @@ public:
 	// entry's extension NameMedia named, or its first. The core runs it as upstream does.
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
 	void NameMedia(const std::string& extension) override;
-	// Its first file entry opens a save and its menu can write it back.
+	// Its first file entry opens a save and its menu can write it back, or
+	// the file is a disk small enough to keep its writes as the game's save.
 	bool KeepsSave(const std::vector<std::uint8_t>& bytes) override;
+	// Load checks this before it lets go of the game that is running.
+	Error AdmitMedia(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
+		std::uint64_t deadline) override;
+	// A file of a type that one of the core's drives and no file entry takes is mounted
+	// there instead of sent, read-only unless LoadCartridge brings its save.
 	// LoadMedia with the game's save mounted on SD slot 0 as Main_MiSTer
 	// mounts it, at the end of the download. The core reads it before it
 	// runs the game; a worker serves it until the core is held.
@@ -226,8 +253,12 @@ public:
 	// The mounted save after the core has written it back. For the PSX,
 	// memory card 1 after Main's "Save Memory Cards" (status bit 13), once the
 	// core reports none pending; for a cartridge, the image after its "Save
-	// Backup RAM", once its writes stop.
+	// Backup RAM", once its writes stop; for a disk, the image once writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
+	// The CPU HDMI presenter reads this from its own thread. It is one
+	// register read, so it does not wait for a lifecycle call. An arcade
+	// game's own turn replaces the rotation the core reports, not its shape.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -242,10 +273,16 @@ private:
 	Error SendStatus(bool reset, int trigger, std::uint64_t deadline);
 	Error PulseStatus(unsigned bit, std::uint64_t deadline);
 	Error SendTime(std::uint64_t deadline);
+	// Whether the file is for one of the core's drives, not its file entry.
+	bool Mounts(std::uint32_t mask, MisterMountEntry* entry) const;
+	Error MountDisk(const MisterMountEntry&, const std::uint8_t* data, std::size_t size,
+		const std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	Error Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
 	Error SendGame(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
 	Error OsdMask(std::uint16_t* mask, std::uint64_t deadline);
 	Error ReadPsxCard(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
+	Error ReadDisk(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	// Serves the save until the core has asked for nothing for quiet_ms.
 	Error SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline);
 	Error PollSd(std::uint64_t deadline);
@@ -274,13 +311,19 @@ private:
 	// The settings as the user chose them: status_ but for those that wait.
 	std::array<std::uint16_t, 8> chosen_{};
 	bool file_sent_ = false;
+	// The launched game's MisterArcadeLoad::turn, read by the presenter.
+	std::atomic<std::uint8_t> turn_{0};
 	std::vector<std::pair<std::uint16_t, std::uint32_t>> joystick_;
+	MisterKeyboard keyboard_;
 	std::string uart_line_;
 	// After a reported loss, drop bytes through the next newline.
 	bool uart_skip_ = false;
 	// What the core's SD slots reach, at most one of them, and its worker.
 	std::unique_ptr<MisterPsxDisc> psx_;
 	std::unique_ptr<MisterSaveImage> save_;
+	std::unique_ptr<MisterDiskImage> disk_;
+	// The save disk_ was launched with; empty for none.
+	std::vector<std::uint8_t> disk_save_;
 	std::thread sd_thread_;
 	std::atomic<bool> poll_sd_{false};
 };

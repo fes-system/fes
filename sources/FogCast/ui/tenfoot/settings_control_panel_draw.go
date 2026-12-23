@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
@@ -135,7 +136,7 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 	if !snap.Settings.Open || len(snap.Settings.Rows) == 0 {
 		return settingsControlLayout{}, false
 	}
-	g := snap.Grid
+	g := snap.Screen
 	fx, fy := g.contentLeft(), g.contentTop()
 	fw, fh := g.contentWidth(), g.contentHeight()
 	if fw < 240 || fh < 160 {
@@ -163,7 +164,8 @@ func settingsControlPanelLayout(snap Snapshot) (settingsControlLayout, bool) {
 	if compact && scale == 2 {
 		inspectorH = 26 * scale
 	}
-	if snap.Settings.Section == settingsSectionOverrides {
+	// Core options have their own scope selector, including disk profiles.
+	if snap.Settings.Section == settingsSectionOverrides || snap.Settings.Section == settingsSectionCoreOptions {
 		scopeH = 0
 	}
 
@@ -394,7 +396,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	s := lay.Scale
 
 	// Full navy-to-indigo gradient inside the content area (overscan border stays dark).
-	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Grid.Width), H: float32(snap.Grid.Height)}, pal.bgTop)
+	dev.FillRect(gfx.Rect{X: 0, Y: 0, W: float32(snap.Screen.Width), H: float32(snap.Screen.Height)}, pal.bgTop)
 	drawRetroGradient(dev, lay.Frame, pal.bgTop, pal.bgBot, 16)
 	if cache, ok := dev.(interface{ CacheBackdrop() }); ok {
 		cache.CacheBackdrop()
@@ -417,9 +419,13 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	}
 	drawRetroLine(dev, labels, used, "", hx, hy, 80*s, titleSize, pal.titleFace, pal.hiTop, "FES")
 	hx += retroMeasure("FES", titleSize, pal.titleFace) + 16*s
-	drawRetroLine(dev, labels, used, "", hx, hy, 90*s, titleSize, pal.titleFace, pal.bevelLight, "GAMES")
+	tabInk := pal.bevelLight
+	if !pal.isRetro {
+		tabInk = pal.textLight
+	}
+	drawRetroLine(dev, labels, used, "", hx, hy, 90*s, titleSize, pal.titleFace, tabInk, "GAMES")
 	hx += retroMeasure("GAMES", titleSize, pal.titleFace) + 16*s
-	drawRetroLine(dev, labels, used, "", hx, hy, 110*s, titleSize, pal.titleFace, pal.bevelLight, "SYSTEMS")
+	drawRetroLine(dev, labels, used, "", hx, hy, 110*s, titleSize, pal.titleFace, tabInk, "SYSTEMS")
 
 	// Right-aligned [Settings] active tab pill
 	setW := retroMeasure("Settings", bodySize, pal.bodyFace) + 10*s
@@ -429,7 +435,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	drawRetroLine(dev, labels, used, "", setX+5*s, lay.Header.Y+3*s, setW-6*s, bodySize, pal.bodyFace, pal.textDark, "Settings")
 
 	gmW := retroMeasure("Get More", bodySize, pal.bodyFace)
-	drawRetroLine(dev, labels, used, "", setX-14*s-gmW, lay.Header.Y+3*s, gmW+8, bodySize, pal.bodyFace, pal.bevelLight, "Get More")
+	drawRetroLine(dev, labels, used, "", setX-14*s-gmW, lay.Header.Y+3*s, gmW+8, bodySize, pal.bodyFace, tabInk, "Get More")
 
 	// 2. Scope bar (All Systems -> System -> Game + Overrides badge)
 	if lay.ScopeBar.H > 0 {
@@ -503,7 +509,7 @@ func drawSettingsControlPanel(dev gfx.Device, snap Snapshot, labels map[string]g
 	kitW := 0
 	if kitName != "" {
 		kitW = retroMeasure(kitName, titleSize, pal.titleFace) + 16*s
-		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, pal.bevelLight, kitName)
+		drawRetroLine(dev, labels, used, "", lay.Footer.X+lay.Footer.W-kitW+8*s, lay.Footer.Y+(lay.Footer.H-8*s)/2, kitW-8*s, titleSize, pal.titleFace, tabInk, kitName)
 	}
 	statusCol := pal.textLight
 	if strings.TrimSpace(snap.Settings.Status) != "" {
@@ -653,7 +659,11 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 	drawRetroLine(dev, labels, used, "", tx, lay.TitleStrip.Y+4*s, lay.TitleStrip.W/2, titleSize, pal.titleFace, pal.hiTop, strings.ToUpper(snap.Settings.Title))
 
 	scopeTag := "All Systems (Default)"
-	if snap.Settings.Section == settingsSectionOverrides {
+	if snap.Settings.LiveCore {
+		scopeTag = "Running core"
+	} else if snap.Settings.Section == settingsSectionCoreOptions {
+		scopeTag = "Next launch"
+	} else if snap.Settings.Section == settingsSectionOverrides {
 		scopeTag = fmt.Sprintf("%d active scope(s)", snap.Settings.OverrideCount)
 	} else if !settingsSectionOverridable(snap.Settings.Section) {
 		scopeTag = "Kit-wide setting"
@@ -671,6 +681,8 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 			drawDisplayPreviewPane(dev, snap, lay.LeftPane, s, pal, labels, used)
 		case settingsSectionEffects:
 			drawEffectsPreviewPane(dev, snap, lay.LeftPane, s, pal, labels, used)
+		case settingsSectionCoreOptions:
+			drawCoreOptionPreview(dev, snap.Settings, lay.LeftPane, s, pal, labels, used)
 		default:
 			drawGenericPreviewPane(dev, snap, lay.LeftPane, s, pal, labels, used)
 		}
@@ -680,6 +692,9 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 	drawRetroBevel(dev, lay.RightPane, pal.panel, pal.bevelLight, pal.bevelDark, s, false)
 	rp := lay.RowsPanel
 	rows := snap.Settings.Rows
+	if pal.isRetro && snap.Settings.Section == settingsSectionCoreOptions && s == 2 && rp.W < 300*s {
+		bodySize = 6 * s
+	}
 	labelW := rp.W * 48 / 100
 	if labelW > 280*s/2 {
 		labelW = rp.W * 46 / 100
@@ -701,14 +716,21 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 			dev.FillRect(gfx.Rect{X: float32(rowRect.X + s), Y: float32(rowRect.Y + s), W: float32(3 * s), H: float32(rowRect.H - 2*s)}, pal.hiBot)
 		}
 
-		textY := rowRect.Y + (rowRect.H-14*s)/2
+		textY := rowRect.Y + (rowRect.H-bodySize*7/4)/2
 		if !pal.isRetro {
 			textY = rowRect.Y + (rowRect.H-bodySize)/2
 		}
 		if focused {
-			drawRetroLine(dev, labels, used, "", rowRect.X+5*s, rowRect.Y+(rowRect.H-8*s)/2, 10*s, titleSize, pal.titleFace, pal.textDark, "▶")
+			drawRetroLine(dev, labels, used, "", rowRect.X+5*s, rowRect.Y+(rowRect.H-8*s)/2, 10*s, 8*s, gfx.WeightPixel, pal.textDark, "▶")
 		}
-		drawRetroLine(dev, labels, used, fmt.Sprintf("set-l-%s", row.ID), rowRect.X+15*s, textY, labelW-10*s, bodySize, pal.bodyFace, pal.textDark, row.Label)
+		ink := pal.textDark
+		if !focused && !pal.isRetro && snap.Settings.Section == settingsSectionCoreOptions {
+			ink = pal.textLight
+		}
+		if row.Disabled && !focused {
+			ink = pal.bevelDark
+		}
+		drawRetroLine(dev, labels, used, fmt.Sprintf("set-l-%s", row.ID), rowRect.X+15*s, textY, labelW-10*s, bodySize, pal.bodyFace, ink, row.Label)
 
 		valText := row.Value
 		if row.IsCustom {
@@ -719,9 +741,84 @@ func drawSettingsSectionSheet(dev gfx.Device, snap Snapshot, lay settingsControl
 		valX := rowRect.X + 8*s + labelW
 		valW := rowRect.X + rowRect.W - 6*s - valX
 		if valW > 20 {
-			drawRetroLine(dev, labels, used, fmt.Sprintf("set-v-%s-%d", row.ID, idx), valX, textY, valW, bodySize, pal.bodyFace, pal.textDark, valText)
+			drawRetroLine(dev, labels, used, fmt.Sprintf("set-v-%s-%d", row.ID, idx), valX, textY, valW, bodySize, pal.bodyFace, ink, valText)
 		}
 	}
+}
+
+// A stream can switch cartridges without replacing the launch session.
+// Show the kit's current target even when it isn't in the filtered library.
+func liveCoreOptionTitle(snap Snapshot) string {
+	id := snap.Settings.LiveCoreGameID
+	if id == snap.Session.GameID && snap.Session.Title != "" {
+		return snap.Session.Title
+	}
+	if id != "" && id == snap.DetailPlay.GameID && snap.FocusDetail.Title != "" {
+		return snap.FocusDetail.Title
+	}
+	for _, dest := range []rooms.Destination{snap.DetailPlay, snap.Room.Destination} {
+		for _, list := range [][]hostclient.Game{dest.Matches, dest.Candidates} {
+			for _, game := range list {
+				if game.ID == id && game.Title != "" {
+					return game.Title
+				}
+			}
+		}
+	}
+	return id
+}
+
+// Keep core-authored help separate from the editing target, which stays in
+// the inspector even when a long option list scrolls past its selectors.
+func drawCoreOptionPreview(dev gfx.Device, settings SettingsSnapshot, pane rectI, s int, pal settingsControlPalette, labels map[string]gpuTexture, used map[string]struct{}) {
+	if settings.Index < 0 || settings.Index >= len(settings.Rows) {
+		return
+	}
+	row := settings.Rows[settings.Index]
+	group := row.Badge
+	if group == "" {
+		group = row.Label
+	}
+	body, title := 8*s, 8*s
+	ink := pal.textDark
+	if !pal.isRetro {
+		body, title = 16, 16
+		ink = pal.textLight
+	}
+	pad := 6 * s
+	drawRetroLine(dev, labels, used, "", pane.X+pad, pane.Y+pad, pane.W-2*pad, title, pal.titleFace, ink, strings.ToUpper(group))
+	box := rectI{pane.X + pad, pane.Y + 20*s, pane.W - 2*pad, pane.H - 26*s}
+	drawRetroBevel(dev, box, pal.barBG, pal.bevelLight, pal.bevelDark, s, true)
+	px := body
+	if pal.bodyFace == gfx.WeightTerminal {
+		px *= 2
+	}
+	lineH := 14 * s
+	if !pal.isRetro {
+		lineH = max(lineH, gfx.TextHeightWeight(px, pal.bodyFace))
+	}
+	y, w := box.Y+4*s, box.W-10*s
+	wrap := func(text string, color gfx.Color, limit int) {
+		n := min(limit, (box.Y+box.H-3*s-y)/lineH)
+		if n <= 0 || w < 1 {
+			return
+		}
+		for _, line := range gfx.WrapTextWeight(text, px, w, n, pal.bodyFace) {
+			drawRetroLine(dev, labels, used, "", box.X+5*s, y, w, body, pal.bodyFace, color, line)
+			y += lineH
+		}
+	}
+	if row.Badge != "" {
+		wrap(row.Label, pal.textCyan, 2)
+	}
+	wrap(row.Value, pal.hiTop, 2)
+	if row.IsCustom {
+		wrap("Custom setting", pal.textCyan, 1)
+	} else if row.InheritedFrom != "" {
+		wrap("Inherited from "+row.InheritedFrom, pal.textCyan, 1)
+	}
+	y += 5 * s
+	wrap(row.Description, pal.textLight, box.H/lineH)
 }
 
 func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pal settingsControlPalette, labels map[string]gpuTexture, used map[string]struct{}) {
@@ -734,12 +831,9 @@ func drawDisplayPreviewPane(dev gfx.Device, snap Snapshot, pane rectI, s int, pa
 	}
 	drawRetroLine(dev, labels, used, "", pane.X+pad, pane.Y+pad, pane.W-2*pad, titleSize, pal.titleFace, pal.textDark, "SCREEN MODE")
 
-	resLabel := fmt.Sprintf("%dx%d", snap.Grid.Width, snap.Grid.Height)
+	resLabel := fmt.Sprintf("%dx%d", snap.Screen.Width, snap.Screen.Height)
 	hzLine := "Hz: Fixed"
 	if snap.Settings.DisplayModesEnabled {
-		if normalizeDisplayResolution(snap.Settings.DisplayResolution) != "auto" {
-			resLabel = displayResolutionLabel(snap.Settings.DisplayResolution)
-		}
 		hzLine = "Hz: " + displayRefreshLabel(snap.Settings.DisplayRefresh)
 	}
 	screen := rectI{pane.X + pad, pane.Y + pad + 14*s, pane.W - 2*pad, max(48*s, pane.H*46/100)}
@@ -893,6 +987,27 @@ func drawSettingsInspector(dev gfx.Device, snap Snapshot, lay settingsControlLay
 		return
 	}
 	row := snap.Settings.Rows[snap.Settings.Index]
+	if snap.Settings.Section == settingsSectionCoreOptions {
+		var core, title, scope string
+		for _, selector := range snap.Settings.Rows {
+			switch selector.ID {
+			case coreOptionCoreRow:
+				core = selector.Value
+			case coreOptionTitleRow:
+				title = selector.Value
+			case coreOptionScopeRow:
+				scope = selector.Value
+			}
+		}
+		if snap.Settings.LiveCore {
+			core = liveCoreOptionTitle(snap)
+		} else if title != "" && title != core {
+			core += " · " + title
+		}
+		if scope != "" {
+			row = SettingsRow{Label: "Editing", Value: scope, Description: core}
+		}
+	}
 	head := strings.ToUpper(row.Label)
 	drawRetroLine(dev, labels, used, "", lay.Inspector.X+6*s, lay.Inspector.Y+4*s, lay.Inspector.W/3, titleSize, pal.titleFace, pal.hiTop, head)
 	headW := retroMeasure(head, titleSize, pal.titleFace) + 14*s

@@ -46,13 +46,14 @@ module fes_holly_visibility_pair_tb;
                 .tri_x(xs), .tri_y(ys), .tri_depth(zs), .fragment_valid(frag[i]), \
                 .fragment_ready(go[i]), .fragment_x(x[i]), .fragment_y(y[i]), .fragment_depth(z[i]), \
                 .triangle_area(unused_area[i]), .fragment_weights(unused_weights[i]), \
+                .mip_mul(1'b0), .mip_y(1'b0), .mip_left('0), .mip_right('0), .mip_difference(), \
                 .mip_setup_valid(unused_mip_valid[i]), .mip_area(unused_mip_area[i]), \
                 .mip_dx(unused_mip_dx[i]), .mip_dy(unused_mip_dy[i])
   fes_holly_triangle g0 (`TPORT(0),.fragment_pair(unused_scalar_pair),.fragment_depth_pair(unused_scalar_depth));
   fes_holly_triangle #(.VIS_PAIR(1)) g1 (`TPORT(1),.fragment_pair(pair),.fragment_depth_pair(z2));
 `undef TPORT
   wire [1:0] unused_prefetch_grant, unused_prefetch_return;
-`define MPORT(i) .clk, .reset, .dither(1'b0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
+`define MPORT(i) .clk, .reset, .dither(1'b0), .argb1555(1'b0), .fb_alpha_threshold('0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
                 .visibility(vis && !clearing), .primitive_tag(tag), .tag_read(1'b0), .tag_address(10'd0), \
                 .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0), \
                 .prefetch_grant(unused_prefetch_grant[i]), .prefetch_return(unused_prefetch_return[i]), \
@@ -127,12 +128,20 @@ module fes_holly_visibility_pair_tb;
     end
   end
   function automatic logic[31:0] actual_dep(input int i);
-    return i[0] ? d1.alpha_blending.paired_depth.lane[1].depths[i>>1] :
-                  d1.alpha_blending.paired_depth.lane[0].depths[i>>1];
+    case(i%4)
+      0:return d1.alpha_blending.paired_depth.lane[0].depths[i>>2];
+      1:return d1.alpha_blending.paired_depth.lane[1].depths[i>>2];
+      2:return d1.alpha_blending.paired_depth.lane[2].depths[i>>2];
+      default:return d1.alpha_blending.paired_depth.lane[3].depths[i>>2];
+    endcase
   endfunction
   function automatic logic[31:0] actual_color(input int i);
-    return i[0] ? d1.alpha_blending.colors[0].paired.lane[1].pixels[i>>1] :
-                  d1.alpha_blending.colors[0].paired.lane[0].pixels[i>>1];
+    case(i%4)
+      0:return d1.alpha_blending.colors[0].paired.lane[0].pixels[i>>2];
+      1:return d1.alpha_blending.colors[0].paired.lane[1].pixels[i>>2];
+      2:return d1.alpha_blending.colors[0].paired.lane[2].pixels[i>>2];
+      default:return d1.alpha_blending.colors[0].paired.lane[3].pixels[i>>2];
+    endcase
   endfunction
   function automatic logic[27:0] golden_tag(input int i);
     case(i%4)

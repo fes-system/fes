@@ -21,6 +21,22 @@ struct CpuHdmiMapping {
 	std::uint32_t* scanout_slots[2] = {nullptr, nullptr};
 };
 
+// How the CPU turns the captured picture, as a MiSTer core's screen_rotate
+// asks (the shell's ASPECT register).
+enum class CpuHdmiRotation : std::uint8_t {
+	none = 0,
+	clockwise = 1,
+	anticlockwise = 2,
+	upside_down = 3,
+};
+
+// The width of the shown picture on 720 lines, and its rotation. A core that
+// does not say keeps 4:3 as it is.
+struct CpuHdmiPicture {
+	unsigned width = 960u;
+	CpuHdmiRotation rotation = CpuHdmiRotation::none;
+};
+
 class CpuHdmiBackend {
 public:
 	virtual ~CpuHdmiBackend() {}
@@ -38,6 +54,8 @@ public:
 		(void)crop_960;
 		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
 	}
+	virtual CpuHdmiPicture Picture() { return {}; }
+	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
 std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
@@ -61,13 +79,20 @@ enum class CpuHdmiCaptureFormat : std::uint8_t {
 };
 
 // L1-line-buffered nearest/bilinear scaler from FVC1/FV56/FVI1/FV24 capture
-// slots (up to 800x600) into centered 960x720 inside a 1280x720 BGRA8888 slot
-// with opaque alpha (0xFF), opaque-black sidebars, optional CRT effects, and
-// optional single-pass premultiplied-alpha UI overlay compositing.
+// slots (up to 800x600) into a centered picture on all 720 lines of a 1280x720
+// BGRA8888 slot with opaque alpha (0xFF), opaque-black sides, optional CRT
+// effects, and optional single-pass premultiplied-alpha UI overlay compositing.
+//
+// The picture is 960 wide unless SetPictureWidth says otherwise. Rows are
+// produced one canvas at a time: the centre 960 columns, which cropped scanout
+// can pack, for a picture that fits them, else all 1280. A picture narrower
+// than its canvas has black beside it in the canvas.
 class CpuHdmiScaler {
 public:
 	static constexpr unsigned kMaxSourceWidth = 800;
 	static constexpr unsigned kMaxSourceHeight = 600;
+	// A turned picture is as high as the capture is wide.
+	static constexpr unsigned kMaxScaledHeight = kMaxSourceWidth;
 	static constexpr unsigned kCaptureStrideWords = 800;
 	static constexpr unsigned kCaptureRgb565StrideWords = 400;
 	static constexpr unsigned kCaptureBgr888StrideWords = 600;
@@ -86,7 +111,10 @@ public:
 	static constexpr unsigned kPictureLeft = 160;
 	static constexpr unsigned kPictureWidth = 960;
 	static constexpr unsigned kPictureHeight = 720;
-	static constexpr unsigned kBloomWidth = kPictureWidth / 4;
+	// The row kernels work in blocks of 32 and 48 pixels, so a row buffer
+	// holds the full output rounded up to whole 48-pixel blocks.
+	static constexpr unsigned kMaxRowWidth = 1296;
+	static constexpr unsigned kMaxBloomWidth = kMaxRowWidth / 4;
 	static constexpr unsigned kBloomRingRows = 9;
 	static constexpr unsigned kBloomRadiusY = 4;
 	static constexpr unsigned kMaskedRingRows = kBloomRadiusY + 1;
@@ -94,12 +122,27 @@ public:
 
 	CpuHdmiScaler();
 
+	// The width on 720 lines of a picture shaped as a MiSTer core's VIDEO_ARX
+	// and VIDEO_ARY ask: a ratio, or a size in pixels when bit 12 of either is
+	// set, or the full screen when either is 0. All 720 lines are always used,
+	// so a shape wider than 16:9 is shown at 16:9.
+	static unsigned PictureWidthForShape(unsigned arx, unsigned ary);
+	void SetPictureWidth(unsigned width);
+	// Whether the picture fits the 960 columns that cropped scanout packs.
+	bool FitsCrop() const { return picture_width_ <= kPictureWidth; }
+
 	static void AnalyzeOverlay(const std::uint32_t* src, unsigned src_stride_words,
 		CpuHdmiOverlayView* out);
 	static void CompositeOverlayOverBlack(const CpuHdmiOverlayView* overlay,
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end);
 	static void FillCroppedBlack(std::uint32_t* dst);
+
+	// Turns a whole captured frame into `out`, bgrx8888 with no gap between its
+	// rows. A quarter turn swaps the width and the height. Not for none.
+	void RotateFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette, CpuHdmiRotation rotation, std::vector<std::uint32_t>* out);
 
 	void ClearPillarboxes(std::uint32_t* dst, unsigned dst_stride_words) const;
 	void InvalidateFrameCache();
@@ -140,7 +183,12 @@ public:
 		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
 
 private:
+	unsigned CanvasWidth() const { return FitsCrop() ? kPictureWidth : kOutWidth; }
+	unsigned PictureMargin() const { return (CanvasWidth() - picture_width_) / 2u; }
 	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt);
+	// The row as bgrx8888: src_row_, or the capture itself when it is that.
+	const volatile std::uint32_t* DecodeRow(const volatile std::uint32_t* row, unsigned src_w,
+		CpuHdmiCaptureFormat format, const std::uint32_t* palette);
 	void ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned sy, unsigned src_w, std::uint32_t* dst_h_row,
 		CpuHdmiScaleMode mode, CpuHdmiCaptureFormat format,
@@ -152,12 +200,13 @@ private:
 
 	alignas(64) std::uint32_t compact_row_[kCaptureBgr888StrideWords]{};
 	alignas(64) std::uint32_t src_row_[kMaxSourceWidth];
-	alignas(64) std::uint32_t h_row_[2][kPictureWidth];
-	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kPictureWidth];
-	alignas(64) std::uint32_t bloom_bright_padded_[4 + kBloomWidth + 4];
-	alignas(64) std::uint32_t bloom_h_ring_[kBloomRingRows][kBloomWidth];
-	alignas(64) std::uint32_t out_row_scratch_[kPictureWidth]{};
+	alignas(64) std::uint32_t h_row_[2][kMaxRowWidth];
+	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kMaxRowWidth];
+	alignas(64) std::uint32_t bloom_bright_padded_[4 + kMaxBloomWidth + 4];
+	alignas(64) std::uint32_t bloom_h_ring_[kBloomRingRows][kMaxBloomWidth];
+	alignas(64) std::uint32_t out_row_scratch_[kMaxRowWidth]{};
 
+	unsigned picture_width_ = kPictureWidth;
 	unsigned cached_w_ = 0;
 	unsigned cached_h_ = 0;
 	CpuHdmiScaleMode cached_mode_ = CpuHdmiScaleMode::bilinear;
@@ -181,11 +230,11 @@ private:
 	unsigned cached_last_bloom_sy_ = ~0u;
 	unsigned cached_last_bloom_ring_ = 0;
 
-	std::array<std::uint16_t, kPictureWidth> x_idx0_{};
-	std::array<std::uint16_t, kPictureWidth> x_idx1_{};
-	std::array<std::uint16_t, kPictureWidth> x_w_{};
-	alignas(64) std::uint8_t x_w8_[kPictureWidth * 4]{};
-	alignas(64) std::uint8_t x_invw8_[kPictureWidth * 4]{};
+	std::array<std::uint16_t, kOutWidth> x_idx0_{};
+	std::array<std::uint16_t, kOutWidth> x_idx1_{};
+	std::array<std::uint16_t, kOutWidth> x_w_{};
+	alignas(64) std::uint8_t x_w8_[kOutWidth * 4]{};
+	alignas(64) std::uint8_t x_invw8_[kOutWidth * 4]{};
 	std::array<std::uint16_t, kPictureHeight> y_idx0_{};
 	std::array<std::uint16_t, kPictureHeight> y_idx1_{};
 	std::array<std::uint16_t, kPictureHeight> y_w_{};
@@ -206,6 +255,8 @@ public:
 	void Stop();
 	bool Active() const { return active_; }
 	void InvalidateFrameCache() { scaler_.InvalidateFrameCache(); }
+	// Only between jobs, as InvalidateFrameCache.
+	void SetPictureWidth(unsigned width) { scaler_.SetPictureWidth(width); }
 
 	void Dispatch(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
@@ -268,6 +319,8 @@ public:
 	CpuHdmiStatus Status() const;
 	CpuHdmiStatus Stop();
 	bool Running() const;
+	// Where the picture is on the 1280x720 screen.
+	MenuRect Picture() const;
 	Error QueuePresentedFrame(std::future<DreamcastFrame>* result);
 	Error QueueFrameCapture(FrameCaptureSource source, std::future<CapturedFrame>* result);
 	Error DupOverlayFd(int* fd) const;
@@ -292,6 +345,7 @@ private:
 	std::thread thread_;
 	std::atomic<bool> stop_requested_{false};
 	std::atomic<bool> running_{false};
+	std::atomic<unsigned> picture_width_{CpuHdmiScaler::kPictureWidth};
 	std::uint64_t start_ns_ = 0;
 	std::uint64_t end_ns_ = 0;
 	CpuHdmiStatus status_;

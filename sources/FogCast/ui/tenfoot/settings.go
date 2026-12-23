@@ -8,7 +8,7 @@ import (
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,
 // Settings map). Settings opens on the section list; a section is listed
-// only when it has rows, Core settings only while a MiSTer port runs, and
+// only when it has rows, Core settings for an installed profile or live port, and
 // Controllers only while a pad is attached. Library &
 // rooms holds the rows outside v1 and is listed with Show all cores.
 const (
@@ -130,6 +130,7 @@ type SettingsRow struct {
 	IsCustom      bool
 	InheritedFrom string
 	Alert         bool
+	Disabled      bool
 }
 
 // SettingsSnapshot is the settings view shown by the renderer.
@@ -139,6 +140,8 @@ type SettingsSnapshot struct {
 	Section string
 	// Title is "Settings" on the Control Panel root, else the section's name.
 	Title               string
+	LiveCore            bool
+	LiveCoreGameID      string // Current cartridge confirmed by the kit, which can differ from the launch.
 	Index               int
 	Rows                []SettingsRow
 	Loading             bool
@@ -157,7 +160,6 @@ type SettingsSnapshot struct {
 	SafeAreaPct         float64
 	Surround            bool
 	DisplayModesEnabled bool
-	DisplayResolution   string
 	DisplayRefresh      string
 	CpuHdmiCRT          string
 	CpuHdmiScale        string
@@ -196,13 +198,23 @@ func (a *App) settingsBlockedLocked() bool {
 	return a.gpuParked || a.session.State == "active" || a.session.State == "launching" || a.stopPhase == "stopping" || a.developmentLoadingLocked()
 }
 
+func (a *App) canOpenLiveCoreSettingsLocked() bool {
+	return a.settingsCoreOptionsAvailableLocked() && !a.gpuParked && !a.sessionDisplayBusy &&
+		!a.sessionDisplayUncertain && !a.mediaControlsDirect && !a.retryStopLock &&
+		a.stopPhase != "stopping" && !a.developmentLoadingLocked()
+}
+
 func (a *App) openSettingsLocked() {
 	if a.settingsBlockedLocked() {
+		// During play only the running port's own menu is available.
+		// Never unpark the GPU or open kit-wide settings over a game.
+		if a.canOpenLiveCoreSettingsLocked() {
+			a.settingsOpen = true
+			a.openSettingsSectionLocked(settingsSectionCoreOptions)
+		}
 		return
 	}
-	a.searchOpen = false
-	a.closeCollectionOverlaysLocked()
-	a.closeFiltersLocked()
+	hasGameOptions := a.refreshCoreProfilesLocked()
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false
@@ -221,6 +233,11 @@ func (a *App) openSettingsLocked() {
 	a.settingsRegionIndex = 0
 	a.closeSettingsOSKLocked()
 	a.settingsGen++
+	// In Game info, Settings goes straight to the selected release.
+	// Back still exposes the rest of the Control Panel.
+	if hasGameOptions && a.room != nil && a.room.ID() == gameInfoRoomID {
+		a.openSettingsSectionLocked(settingsSectionCoreOptions)
+	}
 	a.fetchSettingsFirmwareLocked()
 	if a.catalogSvc != nil && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
@@ -404,6 +421,14 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	if a.settingsBusy && settingsRowWaitsOnHost(id) {
 		return
 	}
+	if a.settingsSection == settingsSectionCoreOptions {
+		if a.coreProfiles.provider != nil {
+			a.handleCoreProfilesLocked(cmd, id)
+		} else {
+			a.handleLiveCoreOptionsLocked(cmd, id)
+		}
+		return
+	}
 	if cmd == CmdSortCycle && settingsSectionOverridable(a.settingsSection) && a.settingsScopeKind != SettingsScopeDefault {
 		if a.resetSettingsFieldOverrideLocked(id) {
 			return
@@ -501,11 +526,18 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if _, ok := settingsSectionTitles[id]; !ok {
 		return
 	}
-	if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && !settingsSectionOverridable(id) {
+	a.settingsStatus = ""
+	if id == settingsSectionCoreOptions && a.coreProfiles.provider != nil {
+		if len(a.coreProfiles.cores) == 0 {
+			return
+		}
+		if err := a.loadCoreProfilesLocked(); err != nil {
+			a.settingsStatus = "Cannot read core settings · " + err.Error()
+			return
+		}
+	} else if a.settingsScopeKind != SettingsScopeDefault && id != settingsSectionOverrides && id != settingsSectionCoreOptions && !settingsSectionOverridable(id) {
 		a.settingsScopeKind = SettingsScopeDefault
 		a.settingsStatus = settingsSectionTitles[id] + " is kit-wide — switched to All Systems"
-	} else {
-		a.settingsStatus = ""
 	}
 	a.settingsSection = id
 	a.settingsIndex = 0
@@ -521,7 +553,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
 	}
-	if id == settingsSectionCoreOptions {
+	if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
 		a.refreshCoreOptionsLocked()
 	}
 	if id == settingsSectionStorage {
@@ -532,7 +564,7 @@ func (a *App) openSettingsSectionLocked(id string) {
 // settingsBackLocked goes up one level, focusing the section it left, and
 // closes Settings from the section list.
 func (a *App) settingsBackLocked() {
-	if a.settingsSection == settingsSectionList {
+	if a.settingsSection == settingsSectionList || a.settingsSection == settingsSectionCoreOptions && a.session.State == "active" {
 		a.closeSettingsLocked()
 		return
 	}

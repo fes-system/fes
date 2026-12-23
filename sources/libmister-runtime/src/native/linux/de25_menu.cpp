@@ -127,6 +127,27 @@ public:
   out->first_fault_occupancy=raw.first_fault_occupancy;out->first_fault_gaps=raw.first_fault_gaps;
   return {};
  }
+ Error SetRefresh(int fd,std::uint64_t generation,std::uint32_t hz) override {
+  fes_de25_dma_mode raw{};raw.version=FES_DE25_DMA_MODE_VERSION;raw.generation=generation;raw.refresh_hz=hz;
+  if(ioctl(fd,FES_DE25_DMA_MODE,&raw)==0)return {};
+  // ENOTTY is a kernel from before the request; EOPNOTSUPP an older bitstream.
+  return errno==ENOTTY||errno==EOPNOTSUPP?De25MenuOperations::SetRefresh(fd,generation,hz):Io("DE25 refresh rate");
+ }
+ Error Edid(int fd,std::uint64_t generation,DisplayEdid* out) override {
+  fes_de25_dma_edid raw{};raw.version=FES_DE25_DMA_EDID_VERSION;raw.generation=generation;
+  if(ioctl(fd,FES_DE25_DMA_EDID,&raw)<0)
+   return errno==ENOTTY||errno==EOPNOTSUPP?De25MenuOperations::Edid(fd,generation,out):Io("DE25 display EDID");
+  static_assert(sizeof(raw.data)==sizeof(out->bytes),"EDID copy layout");
+  switch(raw.result) {
+  case FES_DE25_DMA_EDID_READING:out->result=DisplayEdid::Result::reading;break;
+  case FES_DE25_DMA_EDID_COMPLETE:out->result=DisplayEdid::Result::complete;break;
+  case FES_DE25_DMA_EDID_NONE:out->result=DisplayEdid::Result::none;break;
+  case FES_DE25_DMA_EDID_NO_ACKNOWLEDGE:out->result=DisplayEdid::Result::no_acknowledge;break;
+  default:return Failed("DE25 display EDID result is unknown");
+  }
+  std::memcpy(out->bytes.data(),raw.data,sizeof(raw.data));
+  return {};
+ }
  Error Publish(int fd,std::uint64_t generation,std::uint32_t sequence,std::uint32_t slot) override {
   fes_de25_dma_publish p{};p.version=kAbi;p.generation=generation;p.sequence=sequence;p.slot=slot;
   return ioctl(fd,FES_DE25_DMA_PUBLISH,&p)<0?Io("DE25 publish"):Error{};
@@ -404,7 +425,32 @@ Error LinuxDe25Menu::BindLocked(const std::array<std::uint32_t,4>& expected,std:
  if(!e.ok())return Fault(e);
  if(grant_<0)return Fault(Failed("DE25 owner returned no allocation"));
  e=operations_->Info(grant_,&info_);if(e.ok())e=Deadline(d);if(e.ok())e=Validate(info_);
+ if(e.ok()) {
+  // A core that only outputs 60 Hz still binds and runs.
+  e=ApplyRefresh(d);if(e.code==ErrorCode::unsupported_interface)e={};
+ }
  return Fault(e);
+}
+Error LinuxDe25Menu::ApplyRefresh(std::uint64_t d) {
+ Error e=operations_->SetRefresh(grant_,info_.generation,wanted_refresh_hz_);
+ if(e.ok())refresh_hz_=wanted_refresh_hz_;
+ else if(e.code==ErrorCode::unsupported_interface) {
+  refresh_hz_=60;
+  if(wanted_refresh_hz_==60)e={};
+ }
+ return e.ok()?Deadline(d):e;
+}
+Error LinuxDe25Menu::SetRefresh(std::uint32_t hz,std::uint64_t d) {
+ if(hz!=50&&hz!=60)return Invalid("DE25 output refresh must be 50 or 60 Hz");
+ std::lock_guard<std::mutex> lock(mutex_);
+ wanted_refresh_hz_=hz;
+ return grant_<0||faulted_||reap_done_?Error{}:ApplyRefresh(d);
+}
+Error LinuxDe25Menu::ReadEdid(DisplayEdid* out) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ *out={};
+ return grant_<0||faulted_||reap_done_?operations_->De25MenuOperations::Edid(-1,0,out):
+  operations_->Edid(grant_,info_.generation,out);
 }
 Error LinuxDe25Menu::Activate(bool clear,bool blitter) {
  std::lock_guard<std::mutex> lock(mutex_);

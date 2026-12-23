@@ -724,4 +724,48 @@ void VerifyDisplayedSlot()
 #endif
 }
 
-int main(){VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();TransientUnderflowRecoverabilityAndFailClosed();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}
+void RefreshIsRememberedAndAppliedToEveryAllocation() {
+ Operations o;o.refresh_offered=true;LinuxDe25Menu m(o.clock,o);
+ // Chosen with nothing bound: kept for the next allocation.
+ assert(m.SetRefresh(50,o.clock.now+100).ok()&&o.refreshes.empty()&&m.RefreshHz()==60);
+ Start(m,o);assert(o.refreshes==std::vector<std::uint32_t>({50})&&m.RefreshHz()==50);
+ // Live: neither the allocation nor its frames change.
+ const auto published=o.published.size();const auto generation=o.state.generation;
+ assert(m.SetRefresh(60,o.clock.now+100).ok()&&m.RefreshHz()==60);
+ assert(m.SetRefresh(50,o.clock.now+100).ok()&&m.RefreshHz()==50);
+ assert(o.published.size()==published&&o.state.generation==generation&&o.allocations==1);
+ assert(!m.SetRefresh(70,o.clock.now+100).ok()&&!m.SetRefresh(0,o.clock.now+100).ok()&&m.RefreshHz()==50);
+ assert(m.Submit(1,1,o.clock.now+100).ok());Complete(m,o,1);
+ // The next core's scanout starts at 60 Hz and is given the rate again, and
+ // a persistent shell that kept 50 is told 60 when that is the choice.
+ assert(m.Revoke().ok());o.refreshes.clear();Start(m,o);
+ assert(o.refreshes==std::vector<std::uint32_t>({50}));
+ assert(m.Revoke().ok());assert(m.SetRefresh(60,o.clock.now+100).ok());o.refreshes.clear();Start(m,o);
+ assert(o.refreshes==std::vector<std::uint32_t>({60})&&m.RefreshHz()==60);
+}
+void RefreshOnA60HzCoreDoesNotStopIt() {
+ Operations o;LinuxDe25Menu m(o.clock,o);
+ assert(m.SetRefresh(50,o.clock.now+100).ok());Start(m,o);
+ assert(m.RefreshHz()==60);
+ assert(m.SetRefresh(50,o.clock.now+100).code==ErrorCode::unsupported_interface&&m.RefreshHz()==60);
+ assert(m.SetRefresh(60,o.clock.now+100).ok());
+ assert(m.Submit(1,1,o.clock.now+100).ok());Complete(m,o,1);
+ // The refused rate still reaches a later core that offers it.
+ assert(m.SetRefresh(50,o.clock.now+100).code==ErrorCode::unsupported_interface);
+ assert(m.Revoke().ok());o.refresh_offered=true;Start(m,o);assert(m.RefreshHz()==50);
+ // A transport failure is a failure, not "60 Hz only".
+ Operations x;x.refresh_error=true;LinuxDe25Menu broken(x.clock,x);
+ assert(broken.Bind(build,x.clock.now+100).code==ErrorCode::io_failed);
+}
+void EdidComesFromTheBoundScanoutOnly() {
+ Operations o;o.edid_offered=true;LinuxDe25Menu m(o.clock,o);DisplayEdid edid;
+ assert(m.ReadEdid(&edid).code==ErrorCode::unsupported_interface);
+ Start(m,o);assert(m.ReadEdid(&edid).ok()&&edid.result==DisplayEdid::Result::complete&&edid.bytes[1]==0xff);
+ // Nothing of an earlier display stays in the answer, and asking harms nothing.
+ o.edid_offered=false;assert(m.ReadEdid(&edid).code==ErrorCode::unsupported_interface);
+ assert(edid.result==DisplayEdid::Result::reading&&edid.bytes[1]==0);
+ assert(m.Submit(1,1,o.clock.now+100).ok());Complete(m,o,1);
+ assert(m.Revoke().ok());o.edid_offered=true;
+ assert(m.ReadEdid(&edid).code==ErrorCode::unsupported_interface);
+}
+int main(){EdidComesFromTheBoundScanoutOnly();RefreshIsRememberedAndAppliedToEveryAllocation();RefreshOnA60HzCoreDoesNotStopIt();VerifyDisplayedSlot();ConfigurationDeadlineDuringSessionInfoRequiresCleanRetirement();ConfigurationCancellationPreservesNonzeroLogicalHistory();ConfigurationTimeoutRequiresExactCleanRetirementReceipt();ConfigurationIntervalPreservesExactRunningGrant();RetainedAllocationRequiresIndependentDrainAndLastPeer();SessionRetirementConfirmsPendingFrameBeforeClear();SessionRetirementRefusesUnconfirmedOrUnclearedCounters();SelectedSessionContractBindsBeforeAnyExposure();MisterShellSessionBindsTheDisplayPlane();SessionReopenUsesNewStorageAndMonotonicLogicalFrames();SessionPinnedPeerAndUncertainCloseBlockReopen();SessionUncertainPublicationIsNotRetried();SelectedMenuDriverUsesItsOwnReadiness();AllocatedMenuContractRejectsFixedDdrAndOldIdentity();PollScanoutUsesKernelOnlyWithoutGpReadInfo();StopExposureDrainsGrantWithoutReapingOwner();TransientUnderflowRecoverabilityAndFailClosed();AbiAndIdentityBeforeExposure();ConfirmBlackAndReuseOneAllocation();WaitForReadyBeforeAnyDma();RetainOnIdentityFaultAndUseKernelRetirement();FailedPollReportsCachedFaultWithoutRecovery();FailedPollReportsOnlyVerifiedFirstFault();LatePublicationDoesNotAcknowledgeOrReplay();FailedRetirementRemainsSticky();PeerReferencesCannotBecomeIdleByClosingRuntimeFd();UnsupportedPathsAndBounds();ShareErrorDetailReportsAllocationState();}

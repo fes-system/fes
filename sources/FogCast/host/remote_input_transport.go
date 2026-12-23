@@ -320,6 +320,9 @@ func (r *RemoteInput) waitReceiptLocked(ctx context.Context, sequence uint32, no
 			if (flags == protocol.InputFlagTapSupported || flags == protocol.InputFlagTapChordSupported) && pong.Header.Flags == 0 {
 				return errTapUnsupported
 			}
+			if flags == 0 && pong.Header.Flags == protocol.InputFlagReceiptRefused {
+				return ErrRemoteInputRefused
+			}
 			if pong.Header.Flags != flags {
 				return ErrRemoteInputUnconfirmed
 			}

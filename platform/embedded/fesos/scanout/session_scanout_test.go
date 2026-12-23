@@ -35,6 +35,12 @@ type fakeSessionScanoutIO struct {
 	displayedSeq     uint32
 	pendingTicks     int
 	injectFaultOnSub bool
+	mode             uint32
+	modeWrites       int
+	edidStatus       uint32
+	edidIndex        uint32
+	edidReplaceAt    uint32
+	edidAccesses     int
 }
 
 func newFakeSessionScanoutIO(buildID [4]uint32) *fakeSessionScanoutIO {
@@ -48,6 +54,17 @@ func (f *fakeSessionScanoutIO) Read32(offset uint32) (uint32, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch offset {
+	case cg.FesDe25ScanoutCommandOffset:
+		return f.mode, nil
+	case cg.FesDe25ScanoutGuardEdidStatusOffset:
+		f.edidAccesses++
+		return f.edidStatus, nil
+	case cg.FesDe25ScanoutGuardEdidDataOffset: // byte n is n
+		f.edidAccesses++
+		if f.edidReplaceAt != 0 && f.edidIndex == f.edidReplaceAt {
+			f.edidStatus += 0x100
+		}
+		return f.edidIndex*0x01010101 + 0x03020100, nil
 	case cg.FesDe25ScanoutIdOffset:
 		return cg.FesDe25ScanoutIdentity, nil
 	case cg.FesDe25ScanoutVersionOffset:
@@ -101,6 +118,9 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch offset {
+	case cg.FesDe25ScanoutGuardEdidStatusOffset:
+		f.edidAccesses++
+		f.edidIndex = value
 	case cg.FesDe25ScanoutGrantLoOffset:
 		f.staged[0] = value
 	case cg.FesDe25ScanoutGrantHiOffset:
@@ -117,6 +137,12 @@ func (f *fakeSessionScanoutIO) Write32(offset, value uint32) error {
 		f.staged[6] = value
 	case cg.FesDe25ScanoutCommandOffset:
 		switch value {
+		case cg.FesDe25ScanoutCommandMode720p60, cg.FesDe25ScanoutCommandMode720p50:
+			f.modeWrites++
+			f.mode &^= cg.FesDe25ScanoutModeRequested720p50
+			if value == cg.FesDe25ScanoutCommandMode720p50 {
+				f.mode |= cg.FesDe25ScanoutModeRequested720p50
+			}
 		case cg.FesDe25ScanoutCommandSubmit:
 			if f.injectFaultOnSub {
 				f.status |= cg.FesDe25ScanoutStatusFault

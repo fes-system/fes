@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/audio_tap.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <thread>
 
 #if defined(__linux__)
@@ -20,10 +22,12 @@ namespace {
 constexpr std::uint32_t kPcm1Slots = 64;
 constexpr std::uint32_t kPcm1SlotBytes = 1024;
 constexpr std::uint32_t kPcm1Samples = 256;
+constexpr std::uint32_t kPcm2Frames = 128;
 constexpr std::uint32_t kPcm1Head = kPcm1Slots * kPcm1SlotBytes;
 constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
 constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
 constexpr std::uint32_t kPcm1Magic = 0x314d4350u; // PCM1
+constexpr std::uint32_t kPcm2Magic = 0x324d4350u; // PCM2
 constexpr std::uint64_t kLiveHoldNs = 80000000ull; // 80 ms
 
 std::uint64_t MonoNs()
@@ -86,11 +90,14 @@ void AudioTap::Start(Hardware* hardware)
 	hardware_ = hardware;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		ring_.assign(kRingChunks, Slot{});
-		next_seq_ = 1;
-		newest_seq_ = 0;
+		ring_.clear();
+		ring_frames_ = 0;
+		// Numbers continue across restarts, with a gap, so a reader's
+		// after_seq from the previous run cannot match a new block.
+		lost_samples_ = next_seq_ != 1;
 		dropped_ = 0;
 		pcm1_last_ = 0;
+		pcm_last_magic_ = 0;
 		fifo_attached_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;
@@ -115,20 +122,20 @@ void AudioTap::Stop()
 void AudioTap::Publish(CapturedAudioChunk chunk)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (ring_.empty()) ring_.assign(kRingChunks, Slot{});
-	chunk.sequence = next_seq_++;
-	if (chunk.sequence == 0) chunk.sequence = next_seq_++;
+	if (lost_samples_) ++next_seq_;
+	lost_samples_ = false;
+	if (next_seq_ == 0) next_seq_ = 1;
+	chunk.first_sequence = chunk.sequence = next_seq_++;
 	if (chunk.monotonic_ns == 0) chunk.monotonic_ns = MonoNs();
 	chunk.sample_rate = kSampleRate;
 	chunk.channels = kChannels;
-	const std::uint32_t seq = chunk.sequence;
-	Slot& slot = ring_[seq % kRingChunks];
-	if (slot.chunk.sequence != 0 && newest_seq_ >= kRingChunks &&
-		seq - slot.chunk.sequence >= kRingChunks) {
+	ring_frames_ += chunk.frames;
+	ring_.push_back(std::move(chunk));
+	while (ring_frames_ > kRingFrames) {
+		ring_frames_ -= ring_.front().frames;
+		ring_.pop_front();
 		dropped_.fetch_add(1);
 	}
-	slot.chunk = std::move(chunk);
-	newest_seq_ = seq;
 	cv_.notify_all();
 }
 
@@ -148,24 +155,28 @@ Error AudioTap::Capture(std::uint32_t after_seq, CapturedAudioChunk* result)
 	*result = {};
 	std::unique_lock<std::mutex> lock(mutex_);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-	while (running_ && (newest_seq_ == 0 || newest_seq_ == after_seq)) {
+	while (running_ && (ring_.empty() || ring_.back().sequence == after_seq)) {
 		if (cv_.wait_until(lock, deadline) == std::cv_status::timeout) break;
 	}
-	if (newest_seq_ == 0)
+	if (ring_.empty())
 		return {ErrorCode::io_failed, "audio tap produced no chunk", "capture"};
-	if (after_seq != 0 && newest_seq_ == after_seq)
+	if (ring_.back().sequence == after_seq)
 		return {ErrorCode::io_failed, "audio tap produced no new chunk", "capture"};
-	std::uint32_t want = after_seq == 0 ? newest_seq_ : after_seq + 1;
-	if (after_seq != 0 && newest_seq_ > after_seq + kRingChunks) {
-		want = newest_seq_ - static_cast<std::uint32_t>(kRingChunks) + 1;
-		if (want == 0) want = 1;
+	auto block = std::prev(ring_.end());
+	if (after_seq != 0) {
+		// The serial comparison survives sequence wrap. An after_seq the tap has
+		// not reached is from before a daemon restart: resume at the oldest.
+		block = std::find_if(ring_.begin(), ring_.end(), [&](const CapturedAudioChunk& entry) {
+			return static_cast<std::int32_t>(entry.sequence - after_seq) > 0;
+		});
+		if (block == ring_.end()) block = ring_.begin();
 	}
-	if (want > newest_seq_) want = newest_seq_;
-	const Slot& slot = ring_[want % kRingChunks];
-	if (slot.chunk.sequence != want) {
-		*result = ring_[newest_seq_ % kRingChunks].chunk;
-	} else {
-		*result = slot.chunk;
+	*result = *block;
+	while (++block != ring_.end() && block->sequence == result->sequence + 1 &&
+		block->source == result->source) {
+		result->pcm += block->pcm;
+		result->frames += block->frames;
+		result->sequence = block->sequence;
 	}
 	if (result->pcm.empty() || result->frames == 0)
 		return {ErrorCode::io_failed, "audio tap chunk empty", "capture"};
@@ -222,48 +233,71 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 #if defined(__linux__)
 	if (!pcm1_map_ && !MapPcm1()) return false;
 	if (!pcm1_map_) return false;
+	auto next_seq = [](std::uint32_t s) { return s == 0xffffffffu ? 1u : s + 1u; };
 	auto* words = static_cast<volatile std::uint32_t*>(pcm1_map_);
 	const volatile std::uint32_t* head = words + kPcm1Head / 4;
 	const std::uint32_t newest = LoadU32(head);
-	if (newest == 0 || LoadU32(head + 1) != kPcm1Magic) return false;
+	const std::uint32_t magic = LoadU32(head + 1);
+	if (newest == 0 || (magic != kPcm1Magic && magic != kPcm2Magic)) return false;
+	if (magic != pcm_last_magic_) {
+		if (pcm_last_magic_ != 0) lost_samples_ = true;
+		pcm1_last_ = 0;
+	}
 	if (pcm1_last_ == newest) return false;
-	std::uint32_t sequence = pcm1_last_ == 0 ? newest :
-		(pcm1_last_ == 0xffffffffu ? 1u : pcm1_last_ + 1);
+	std::uint32_t expected_next = newest;
+	std::uint32_t candidate = newest;
+	std::uint32_t steps = 1;
 	if (pcm1_last_ != 0) {
 		const std::uint32_t dist = newest >= pcm1_last_ ? newest - pcm1_last_ :
 			(0xffffffffu - pcm1_last_) + newest;
 		if (dist > kPcm1Slots) {
-			pcm1_last_ = newest;
-			sequence = newest;
+			lost_samples_ = true;
+		} else {
+			expected_next = next_seq(pcm1_last_);
+			candidate = expected_next;
+			steps = dist;
 		}
 	}
-	const volatile std::uint32_t* slot =
-		words + ((sequence - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
-	if (LoadU32(slot) != sequence) return false;
-	WindowFence();
-	if (LoadU32(slot + 1) != kPcm1Magic || LoadU32(slot + 5) != kSampleRate)
-		return false;
-	const std::uint32_t crc = LoadU32(slot + 6);
-	std::uint32_t pcm[kPcm1Samples / 2];
-	for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
-		pcm[i] = LoadU32(slot + 16 + i);
-	WindowFence();
-	if (LoadU32(slot) != sequence || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
-		return false;
-	std::int16_t stereo[kPcm1Samples * 2];
-	const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
-	for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
-		const std::int16_t s = samples[i];
-		stereo[i * 2] = s;
-		stereo[i * 2 + 1] = s;
+	for (std::uint32_t step = 0; step < steps; ++step, candidate = next_seq(candidate)) {
+		const volatile std::uint32_t* slot =
+			words + ((candidate - 1u) % kPcm1Slots) * (kPcm1SlotBytes / 4);
+		if (LoadU32(slot) != candidate) continue;
+		WindowFence();
+		if (LoadU32(slot + 1) != magic || LoadU32(slot + 5) != kSampleRate)
+			continue;
+		if (magic == kPcm2Magic && LoadU32(slot + 7) != kChannels)
+			continue;
+		const std::uint32_t crc = LoadU32(slot + 6);
+		std::uint32_t pcm[kPcm1Samples / 2];
+		for (std::uint32_t i = 0; i < kPcm1Samples / 2; ++i)
+			pcm[i] = LoadU32(slot + 16 + i);
+		WindowFence();
+		if (LoadU32(slot) != candidate || Pcm1Crc32(pcm, kPcm1Samples / 2) != crc)
+			continue;
+		if (candidate != expected_next) lost_samples_ = true;
+		pcm1_last_ = candidate;
+		pcm_last_magic_ = magic;
+		if (magic == kPcm2Magic) {
+			chunk->source = "pcm2";
+			chunk->frames = kPcm2Frames;
+			chunk->pcm.assign(reinterpret_cast<const char*>(pcm), sizeof(pcm));
+		} else {
+			std::int16_t stereo[kPcm1Samples * 2];
+			const auto* samples = reinterpret_cast<const std::int16_t*>(pcm);
+			for (std::uint32_t i = 0; i < kPcm1Samples; ++i) {
+				const std::int16_t s = samples[i];
+				stereo[i * 2] = s;
+				stereo[i * 2 + 1] = s;
+			}
+			chunk->source = "pcm1";
+			chunk->frames = kPcm1Samples;
+			chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
+		}
+		chunk->monotonic_ns = MonoNs();
+		last_live_ns_ = chunk->monotonic_ns;
+		return true;
 	}
-	pcm1_last_ = sequence;
-	chunk->source = "pcm1";
-	chunk->frames = kPcm1Samples;
-	chunk->pcm.assign(reinterpret_cast<const char*>(stereo), sizeof(stereo));
-	chunk->monotonic_ns = MonoNs();
-	last_live_ns_ = chunk->monotonic_ns;
-	return true;
+	return false;
 #else
 	(void)chunk;
 	return false;
@@ -281,6 +315,8 @@ bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
 		return false;
 	}
 	if (status != Hardware::AudioCaptureFifoRead::ok) {
+		// Reattaching clears the FIFO, so its samples until then are lost.
+		if (fifo_attached_) lost_samples_ = true;
 		fifo_attached_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;
@@ -330,6 +366,7 @@ void AudioTap::Run()
 	while (running_) {
 		CapturedAudioChunk live;
 		if (ReadPcm1(&live)) {
+			if (!fifo_accum_.empty()) lost_samples_ = true;
 			fifo_accum_.clear();
 			fifo_accum_start_ns_ = 0;
 			Publish(std::move(live));
@@ -348,7 +385,10 @@ void AudioTap::Run()
 		const auto tick = std::chrono::steady_clock::now();
 		if (tick >= next_silence) {
 			EmitSilence();
-			next_silence = tick + std::chrono::milliseconds(20);
+			// Pace from the previous deadline: pacing from now would lose the
+			// polling delay on every block.
+			next_silence += std::chrono::milliseconds(20);
+			if (next_silence < tick) next_silence = tick + std::chrono::milliseconds(20);
 		} else {
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		}

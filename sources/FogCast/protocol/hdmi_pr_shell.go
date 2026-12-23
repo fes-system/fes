@@ -15,12 +15,14 @@ const (
 // HdmiPrShellRequest controls the opt-in DE25 persistent HDMI+PR shell
 // (Tier 1) session on an idle DE25 target.
 type HdmiPrShellRequest struct {
-	Action            string `json:"action"`
-	BundlePath        string `json:"bundle_path,omitempty"`
-	PackageID         string `json:"package_id,omitempty"`
-	Persona           string `json:"persona,omitempty"`
-	FirmwarePath      string `json:"firmware_path,omitempty"`
-	RequiresHpsWindow bool   `json:"requires_hps_window,omitempty"`
+	Action            string      `json:"action"`
+	BundlePath        string      `json:"bundle_path,omitempty"`
+	PackageID         string      `json:"package_id,omitempty"`
+	Persona           string      `json:"persona,omitempty"`
+	FirmwarePath      string      `json:"firmware_path,omitempty"`
+	RequiresHpsWindow bool        `json:"requires_hps_window,omitempty"`
+	GameID            string      `json:"game_id,omitempty"`
+	ATADisk           *StagedDisk `json:"ata_disk,omitempty"`
 }
 
 func validShellPersonaName(persona string) bool {
@@ -46,9 +48,9 @@ func validShellAbsPath(p string) bool {
 func (r HdmiPrShellRequest) Valid() bool {
 	switch r.Action {
 	case "status", "stop_to_idle", "shutdown":
-		return r.BundlePath == "" && r.PackageID == "" && r.Persona == "" && r.FirmwarePath == "" && !r.RequiresHpsWindow
+		return r.BundlePath == "" && r.PackageID == "" && r.Persona == "" && r.FirmwarePath == "" && !r.RequiresHpsWindow && r.GameID == "" && r.ATADisk == nil
 	case "start":
-		if r.Persona != "" || r.FirmwarePath != "" || r.RequiresHpsWindow {
+		if r.Persona != "" || r.FirmwarePath != "" || r.RequiresHpsWindow || r.GameID != "" || r.ATADisk != nil {
 			return false
 		}
 		if r.BundlePath != "" && !validShellAbsPath(r.BundlePath) {
@@ -63,6 +65,9 @@ func (r HdmiPrShellRequest) Valid() bool {
 			return false
 		}
 		if r.FirmwarePath != "" && !validShellAbsPath(r.FirmwarePath) {
+			return false
+		}
+		if (r.ATADisk == nil) != (r.GameID == "") || (r.ATADisk != nil && (!ValidMediaGameID(r.GameID) || !r.ATADisk.Valid())) {
 			return false
 		}
 		return true

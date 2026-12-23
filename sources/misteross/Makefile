@@ -104,6 +104,7 @@ help:
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
+		"  check-fes-de25-combined-receipt  Check the committed two-client proof receipt against this tree" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -167,9 +168,14 @@ help:
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
+		"  sim-fes-pc286-protected-dos  Run protected-mode guests and launch PM.COM from FreeDOS" \
 		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
+		"  sim-fes-pc286-at-slow-ata  Check a delayed ATA read on the native 286 AT fabric" \
+		"  sim-fes-pc286-at-timeout  Check the bounded BIOS error for an unresponsive ATA disk" \
 		"  pc286-fes-bios  Assemble the experimental GPLv3 AT/286 system ROM" \
 		"  sim-fes-pc286-fes-bios  Check FES AT/286 POST and boot FreeDOS with native VGA and ATA" \
+		"  pc286-fes-vga   Assemble the original 80286 ISA VGA ROM" \
+		"  sim-fes-pc286-fes-vga  Boot FreeDOS and verify the original VGA/286 services" \
 		"  build-fes-pc286  Quartus DE10 PC/AT 286 package (real mode)" \
 		"  pc286-dos-disk  Create a local bootable FreeDOS ATA disk for PC286" \
 		"  sim-fes-pc386  Check pc386 devices, the fes.computer 1.1 exchanges, audio, OPL2, presenter and display plane on port 2" \
@@ -300,7 +306,8 @@ sim-fes-de25-x87:
 
 # The DE25 combined client proof against the runtime's DE25 computer and PR
 # control code, native client only. Pull requests that change its runtime
-# inputs run this for real; the nightly checks the committed native+AArch64
+# inputs run this for real; the nightly also runs
+# check-fes-de25-combined-receipt, which checks the committed native+AArch64
 # receipt (tests/fixtures/de25-combined-proof.json).
 .PHONY: sim-fes-de25-combined
 sim-fes-de25-combined:
@@ -308,6 +315,10 @@ sim-fes-de25-combined:
 	rm -rf build/sim/de25-combined-native
 	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
 		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
+
+.PHONY: check-fes-de25-combined-receipt
+check-fes-de25-combined-receipt:
+	$(PYTHON) scripts/check_de25_combined_receipt.py
 
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
@@ -3020,18 +3031,57 @@ sim-fes-pc286-memory-path:
 	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
-sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-memory
+PC286_SHUTDOWN := $(PC286_NATIVE_BUILD)/shutdown
+.PHONY: sim-fes-pc286-shutdown
+sim-fes-pc286-shutdown:
+	mkdir -p $(PC286_SHUTDOWN)
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_PROTECTED_RETURN=1 \
+		-o $(PC286_SHUTDOWN)/bios.o $(PC286)/sim/bootstrap.S
+	$(AS) --32 -o $(PC286_SHUTDOWN)/guest.o $(PC286)/sim/shutdown286.S
+	objcopy -O verilog -j .text $(PC286_SHUTDOWN)/bios.o $(PC286_SHUTDOWN)/bios.hex
+	objcopy -O verilog -j .text $(PC286_SHUTDOWN)/guest.o $(PC286_SHUTDOWN)/guest.hex
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_shutdown_tb \
+		--Mdir $(PC286_SHUTDOWN) $(VERILATOR_WAIVERS) \
+		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286)/rtl/pc286_native_cpu.sv \
+		$(PC286)/rtl/pc286_at_bus.sv $(PC286)/sim/native_shutdown_tb.sv $(PC286_LOCKSTEP)
+	cd $(PC286_SHUTDOWN) && ./Vnative_shutdown_tb
+
+.PHONY: sim-fes-pc286-protected
+sim-fes-pc286-protected: sim-fes-pc286-shutdown
+	mkdir -p $(PC286_NATIVE_BUILD)/protected
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 "-GPROTECTED_ENTRY=1'b1" \
+		--Mdir $(PC286_NATIVE_BUILD)/protected $(VERILATOR_WAIVERS) \
+		$(PC286_NATIVE_RTL) $(abspath $(PC286)/sim/native_tb.cpp)
+	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-entry
+
+# Run the same real-mode captures on the default and experimental CPUs.
+define pc286_native_replay
+	$(1) --mov-sample $(PC286)/sim/reference/harris-mov.tsv
+	$(1) --dos-sample $(PC286)/sim/reference/harris-dos.tsv
+	$(1) --port-sample $(PC286)/sim/reference/harris-ports.tsv
+	$(1) --branch-sample $(PC286)/sim/reference/harris-branches.tsv
+	$(1) $(2) $(PC286_REFERENCE) $(3) \
+		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+endef
+
+# Boot the same pinned FreeDOS kernel, then enter protected mode from a
+# relocated .COM program. Never write the source floppy.
+.PHONY: sim-fes-pc286-protected-dos
+sim-fes-pc286-protected-dos: sim-fes-pc286-protected pc286-test-rom
+	$(AS) --32 -o $(PC286_NATIVE_BUILD)/protected/pm.o $(PC286)/sim/pm286.S
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/protected/PM.COM $(PC286_NATIVE_BUILD)/protected/pm.o
+	cp $(PC286_FLOPPY) $(PC286_NATIVE_BUILD)/protected/pm.img
+	mcopy -o -i $(PC286_NATIVE_BUILD)/protected/pm.img $(PC286_NATIVE_BUILD)/protected/PM.COM ::PM.COM
+	$(call pc286_native_replay,$(PC286_NATIVE_BUILD)/protected/Vfes_286,--protected-dos,$(PC286_NATIVE_BUILD)/protected/pm.img)
+
+sim-fes-pc286-native: sim-fes-pc286-protected-dos sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_NATIVE_RTL) \
 		$(abspath $(PC286)/sim/native_tb.cpp)
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --mov-sample $(PC286)/sim/reference/harris-mov.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --dos-sample $(PC286)/sim/reference/harris-dos.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --port-sample $(PC286)/sim/reference/harris-ports.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --branch-sample $(PC286)/sim/reference/harris-branches.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \
-		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+	$(call pc286_native_replay,$(PC286_NATIVE_BUILD)/obj/Vfes_286,,$(PC286_FLOPPY))
 
 sim-fes-pc286-fabric:
 	mkdir -p $(PC286_NATIVE_BUILD)/fabric
@@ -3069,6 +3119,20 @@ sim-fes-pc286-at-bus: pc286-at-bus-build
 	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
 	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb \
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_WRITE=1 -o $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286)/sim/at_bus_boot.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286_NATIVE_BUILD)/at-bus/write.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +writeata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/write.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+.PHONY: sim-fes-pc286-at-slow-ata
+sim-fes-pc286-at-slow-ata: sim-fes-pc286-at-bus
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +slowata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+.PHONY: sim-fes-pc286-at-timeout
+sim-fes-pc286-at-timeout: sim-fes-pc286-at-bus
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +timeoutata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
 
 sim-fes-pc286-at-dos: pc286-test-rom pc286-at-bus-build
 	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 -o $(PC286_NATIVE_BUILD)/at-bus/dos.o $(PC286)/sim/bootstrap.S
@@ -3089,8 +3153,8 @@ sim-fes-pc286-at-fixed: pc286-test-rom pc286-at-bus-build
 PC286_VIDEO_BUILD := $(PC286_NATIVE_BUILD)/video
 PC286_AT_CLOCKS ?= 379_000_000
 export PC286_AT_PROGRAM PC286_AT_INBOX PC286_AT_SAVE
-.PHONY: pc286-at-firmware pc286-at-image pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
-# The FES ROM is assembled on demand and uses the existing 286 VGA ROM.
+.PHONY: pc286-at-firmware pc286-at-image pc286-video-model pc286-video-build sim-fes-pc286-at-video sim-fes-pc286-at-game
+# The FES AT/286 ROM is assembled on demand and uses the default FES VGA/286 ROM.
 PC286_FES_BIOS_BUILD := $(PC286_NATIVE_BUILD)/fes-at286
 .PHONY: pc286-fes-bios sim-fes-pc286-fes-bios
 pc286-fes-bios:
@@ -3098,12 +3162,30 @@ pc286-fes-bios:
 	$(AS) --32 -I$(PC286)/sim -I$(PC286)/firmware/fes_at286 \
 		--defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
 		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_FES_BIOS=1 \
+		--defsym PC286_AT_SYSTEM=1 --defsym PC286_PROTECTED_RETURN=1 \
 		-o $(PC286_FES_BIOS_BUILD)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_FES_BIOS_BUILD)/bios.o $(PC286_FES_BIOS_BUILD)/bios.bin
 
 sim-fes-pc286-fes-bios: pc286-fes-bios pc286-video-build pc286-at-image
 	cp $(PC286_VIDEO_BUILD)/vgabios.bin $(PC286_FES_BIOS_BUILD)/vgabios.bin
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_BIOS_BUILD) $(PC286_VIDEO_BUILD)/video.img --fes-bios
+
+PC286_FES_VGA_BUILD := $(PC286_NATIVE_BUILD)/fes-vga286
+.PHONY: pc286-fes-vga sim-fes-pc286-fes-vga
+pc286-fes-vga:
+	mkdir -p $(PC286_FES_VGA_BUILD)
+	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_FES_VGA_BUILD)/vgabios.bin
+
+sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-board-firmware pc286-video-model pc286-at-image
+	cp $(PC286_FES_BIOS_BUILD)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
+	cp $(PC286_VIDEO_BUILD)/video.img $(PC286_FES_VGA_BUILD)/video.img
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_FES_VGA=1 -o $(PC286_FES_VGA_BUILD)/at_video.o $(PC286)/sim/at_video.S
+	objcopy -O binary -j .text $(PC286_FES_VGA_BUILD)/at_video.o $(PC286_FES_VGA_BUILD)/atvga.com
+	mcopy -o -i $(PC286_FES_VGA_BUILD)/video.img@@32256 $(PC286_FES_VGA_BUILD)/atvga.com ::ATVGA.COM
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_VGA_BUILD) $(PC286_FES_VGA_BUILD)/video.img --fes-bios
+	cmp $(PC286_BOARD_FW)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
+	cmp $(PC286_BOARD_FW)/vgabios.bin $(PC286_FES_VGA_BUILD)/vgabios.bin
+	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_BOARD_FW) $(PC286_FES_VGA_BUILD)/video.img --board-bios
 
 pc286-at-firmware:
 	mkdir -p $(PC286_VIDEO_BUILD)
@@ -3112,7 +3194,10 @@ pc286-at-firmware:
 		-o $(PC286_VIDEO_BUILD)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_VIDEO_BUILD)/bios.o $(PC286_VIDEO_BUILD)/bios.bin
 
-pc286-video-build: pc286-at-firmware
+pc286-video-build: pc286-at-firmware pc286-video-model
+
+pc286-video-model:
+	mkdir -p $(PC286_VIDEO_BUILD)
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module native_board \
 		--Mdir $(PC286_VIDEO_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
@@ -3141,8 +3226,11 @@ PC286_BOARD_FW := $(PC286_NATIVE_BUILD)/board
 pc286-board-firmware:
 	mkdir -p $(PC286_BOARD_FW)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_BOARD_FW)/vgabios.bin
-	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
-		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
+	$(AS) --32 -I$(PC286)/sim -I$(PC286)/firmware/fes_at286 \
+		--defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_FES_BIOS=1 \
+		--defsym PC286_AT_SYSTEM=1 --defsym PC286_PROTECTED_RETURN=1 \
+		-o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_BOARD_FW)/bios.o $(PC286_BOARD_FW)/bios.bin
 
 PC286_DOS_DISK ?= $(PC286_NATIVE_BUILD)/pc286.img
@@ -3169,25 +3257,45 @@ pc286-de10-lockstep: pc286-de10-project
 	$(MAKE) pc286-check-step
 
 pc286-check-step:
-	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh \
+	$(MAKE) sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-shutdown \
 		PC286_NATIVE_BUILD="$(abspath $(PC286_PROJECT))/lockstep" \
-		PC286_LOCKSTEP="-j 4 $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
+		PC286_LOCKSTEP="-j 4 -DPC286_CHECK_PROTECTED $(PC286_PIPELINE_RTL) $(PC286)/sim/pc286_lockstep.sv $(abspath $(PC286_PROJECT))/pc286_step.v"
 
 pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
 		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
-sim-fes-pc286-system: pc286-board-firmware pc286-at-image
-	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
+define pc286_system_model
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module pc286_system_tb \
-		--Mdir $(PC286_NATIVE_BUILD)/system $(VERILATOR_WAIVERS) \
+		--Mdir $(1) $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
-		$(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))) \
-		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(PC286_VIDEO_BUILD)/system.f \
+		$(3) \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(2) \
 		$(PC286)/sim/pc286_system_tb.sv $(abspath $(PC286)/sim/pc286_system_tb.cpp)
+endef
+
+sim-fes-pc286-system: pc286-board-firmware pc286-at-image
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
+	$(call pc286_system_model,$(PC286_NATIVE_BUILD)/system,$(PC286_VIDEO_BUILD)/system.f,"-GPROTECTED_ENTRY=1'b1" $(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))))
 	$(PC286_NATIVE_BUILD)/system/Vpc286_system_tb $(PC286_VIDEO_BUILD)/video.img
+
+# A separate working directory keeps the test ROM away from board builds.
+PC286_PM_SYSTEM := $(PC286_NATIVE_BUILD)/protected-system
+.PHONY: pc286-protected-system-build sim-fes-pc286-protected-system
+pc286-protected-system-build: pc286-board-firmware
+	mkdir -p $(PC286_PM_SYSTEM)
+	cp $(PC286_BOARD_FW)/bios.bin $(PC286_BOARD_FW)/vgabios.bin $(PC286_PM_SYSTEM)/
+	$(PYTHON) -B scripts/pc286_diagnostic.py --protected-system --firmware $(PC286_PM_SYSTEM) --file-list $(PC286_PM_SYSTEM)/system.f
+	$(call pc286_system_model,$(PC286_PM_SYSTEM)/obj,$(PC286_PM_SYSTEM)/system.f,"-GPROTECTED_ENTRY=1'b1")
+
+sim-fes-pc286-protected-system: pc286-protected-system-build
+	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_PM_SYSTEM)/video.img
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_AT_SYSTEM=1 -o $(PC286_PM_SYSTEM)/at_video.o $(PC286)/sim/at_video.S
+	objcopy -O binary -j .text $(PC286_PM_SYSTEM)/at_video.o $(PC286_PM_SYSTEM)/atvga.com
+	mcopy -i $(PC286_PM_SYSTEM)/video.img@@32256 $(PC286_PM_SYSTEM)/atvga.com ::ATVGA.COM
+	cd $(PC286_PM_SYSTEM) && obj/Vpc286_system_tb video.img
 
 sim-fes-pc286-at-game: pc286-video-build
 	test -n "$(PC286_GAME_DISK)" && test -r "$(PC286_GAME_DISK)"

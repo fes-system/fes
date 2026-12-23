@@ -23,9 +23,7 @@ var (
 // Lounge type roles at the 1280×720 baseline, from the visual-language
 // seeds.
 const (
-	loungeKickerPx = 16
-	loungeStatePx  = 20
-	loungeButtonPx = 22
+	loungeStatePx = 20
 )
 
 // Readiness names. Missing is a reason within Unavailable.
@@ -117,25 +115,6 @@ func loungeOutline(dev gfx.Device, x, y, w, h, t int, c gfx.Color) {
 	dev.FillRect(gfx.Rect{X: float32(x + w - t), Y: float32(y), W: float32(t), H: float32(h)}, c)
 }
 
-// loungeButton draws one action with its prompt word and returns its width.
-// Filled is the primary action; an outline is a secondary one.
-func loungeButton(snap Snapshot, dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, x, y, h int, prompt, label string, filled bool) int {
-	prompt = snap.padHint(prompt)
-	text := strings.TrimSpace(prompt + "  " + label)
-	w := loungeButtonWidth(snap, prompt, label)
-	fg := loungeText
-	if filled {
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeAccent)
-		fg = loungeOnAccent
-	} else {
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(h)}, loungeSurface)
-		loungeOutline(dev, x, y, w, h, 2, loungeDivider)
-	}
-	th := gfx.TextHeightWeight(loungeButtonPx, gfx.WeightBold)
-	loungeLine(dev, labels, used, x+20, y+(h-th)/2, w-40, loungeButtonPx, true, fg, text)
-	return w
-}
-
 // pillStyle is the readiness pill's palette and size.
 type pillStyle struct {
 	px                     int
@@ -184,18 +163,6 @@ func statePill(dev gfx.Device, labels map[string]gpuTexture, used map[string]str
 	return w, h
 }
 
-// Action button geometry.
-const (
-	loungeButtonH   = 48
-	loungeButtonGap = 14
-)
-
-func loungeButtonWidth(snap Snapshot, prompt, label string) int {
-	return gfx.MeasureTextWeight(strings.TrimSpace(snap.padHint(prompt)+"  "+label), loungeButtonPx, gfx.WeightBold) + 40
-}
-
-func lineStep(size int, w gfx.Weight) int { return gfx.TextHeightWeight(size, w) + size/6 }
-
 // roomFooterStatus is the footer's left line: only conditions a player can
 // act on. Lease generations and routine health stay in Settings/Details.
 func roomFooterStatus(snap Snapshot) string {
@@ -204,6 +171,9 @@ func roomFooterStatus(snap Snapshot) string {
 		// conditions that bear on their Start and Stop. Their own title is
 		// already the room's heading.
 		if status := hardwareRoomStatus(snap); status != snap.Room.Title {
+			if snap.Room.CoreSettings && (status == playingHardwareRoomStatus || status == "") {
+				return snap.padHint(westWord(snap.Affinity) + " Core settings  ·  Machine keeps running")
+			}
 			return status
 		}
 		return ""
@@ -237,7 +207,7 @@ func roomFooterStatus(snap Snapshot) string {
 		return status
 	}
 	switch status {
-	case "Settings are unavailable during play.", "That action is not available.", staleBrowseActionStatus:
+	case "Settings are unavailable during play.", "That action is not available.":
 		return status
 	}
 	if snap.Health.Line != "" && (snap.Health.HostUnreachable || !snap.Health.TargetReachable) {

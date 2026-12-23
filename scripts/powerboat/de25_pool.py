@@ -31,6 +31,18 @@ Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
 holds an exclusive ``flock`` on its own ticket file, so crashed or ``SIGKILL``ed
 waiters are pruned automatically with zero daemon processes.
+
+A FREE kit is also asked for its developer mode before it is claimed: a kit
+whose person holds it, or who left developer mode, takes no new job. The kit's
+screen shows ``--owner`` while the job runs.
+
+Every job's conditions (kit CPU, network and open streams) are recorded by
+``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
+``/home/deano/fes-hil/conditions``) and as ``conditions.json`` in the job's run
+directory. A recorder that fails never fails the job.
+
+``--quiet`` is for performance tests: ``hil_quiet.py`` makes the kit pause live
+monitor streams and background work until the job ends, however it ends.
 """
 
 from __future__ import annotations
@@ -46,6 +58,9 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
+import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -59,6 +74,16 @@ from typing import Iterable
 DEFAULT_KIT_STATUS_DIR = Path("/home/deano/kit-status")
 DEFAULT_LOCKS_DIR = Path("/home/deano/fes-hil/locks")
 DEFAULT_BASELINES_DIR = Path("/home/deano/fes-hil/baselines")
+DEFAULT_KSSH = Path("/home/deano/lander-hilq/kits/kssh")
+# Both paths belong to sources/FogCast/internal/kitdev.
+DEV_MODE_FILE = "/media/fat/fogcast/dev-mode.json"
+DEV_USER_FILE = "/run/fogcast/dev-user"
+KIT_ANSWER_SECONDS = 5
+DEFAULT_CONDITIONS_DIR = Path("/home/deano/fes-hil/conditions")
+CONDITIONS_KEPT_PER_KIT = 60
+CONDITIONS_STOP_SECONDS = 15
+QUIET_START_SECONDS = 20
+QUIET_STOP_SECONDS = 15
 DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
@@ -494,6 +519,136 @@ def _heading_free(board: dict, heading: str) -> bool:
     if state and state.group(1) in ("HELD", "HOLD"):
         return False
     return any(m in heading for m in board.get("free_markers", (board["free_marker"],)))
+
+
+_KEEP_OUT_SEEN: dict[str, str] = {}
+
+
+def _on_kit(board: dict, command: str) -> str | None:
+    """Run one short command on the kit; None when the kit does not answer."""
+    kssh = Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH)
+    if not kssh.is_file():
+        return None
+    try:
+        result = subprocess.run([str(kssh), short_name(board["serial"]), command], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=KIT_ANSWER_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.decode(errors="replace") if result.returncode == 0 else None
+
+
+def _keep_out(board: dict) -> str:
+    """Why the kit's own developer mode keeps new jobs off it, or "" to go on.
+
+    The person at the kit sets this on its screen (docs/kit-sharing.md). A kit
+    without the file predates developer mode and stays in the pool. A kit that
+    does not answer is left to the job's own identity check.
+    """
+    answer = _on_kit(board, f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi")
+    if not answer or not answer.strip():
+        return ""
+    try:
+        mode = json.loads(answer)
+    except ValueError:
+        mode = None
+    if not isinstance(mode, dict):
+        return "its developer mode file is unreadable"
+    if mode.get("enabled") is not True:
+        return "developer mode is off"
+    return "held by the person at the kit" if mode.get("hold") is True else ""
+
+
+def _note_keep_out(board: dict, reason: str) -> None:
+    """Say once per change why a free kit is passed over."""
+    if _KEEP_OUT_SEEN.get(board["serial"], "") != reason:
+        _KEEP_OUT_SEEN[board["serial"]] = reason
+        if reason:
+            print(f"de25_pool: {short_name(board['serial'])} is not taking jobs: {reason}", file=sys.stderr, flush=True)
+
+
+def _show_user(board: dict, owner: str | None) -> None:
+    """Name the job on the kit's Home screen, or clear the name."""
+    if owner is None:
+        _on_kit(board, f"rm -f {DEV_USER_FILE}")
+    else:
+        _on_kit(board, f"mkdir -p {DEV_USER_FILE.rpartition('/')[0]} && "
+                       f"printf '%s\\n' {shlex.quote(owner)} > {DEV_USER_FILE}")
+
+
+def _start_conditions(board: dict) -> tuple[subprocess.Popen, Path] | None:
+    """Record what else uses the kit while the job runs; None when that is not possible."""
+    recorder = Path(__file__).resolve().parent / "hil_conditions.py"
+    if not recorder.is_file() or not Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH).is_file():
+        return None
+    name = short_name(board["serial"])
+    kit_dir = Path(os.environ.get("DE25_CONDITIONS_DIR") or DEFAULT_CONDITIONS_DIR) / name
+    try:
+        kit_dir.mkdir(parents=True, exist_ok=True)
+        for old in sorted(path for path in kit_dir.iterdir() if path.is_dir())[:-(CONDITIONS_KEPT_PER_KIT - 1)]:
+            shutil.rmtree(old, ignore_errors=True)
+        out = kit_dir / f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S.%fZ}"
+        # It ends with this process even if this process is killed. Popen gives
+        # it none of the claim's lock descriptors, so it can never hold the kit.
+        process = subprocess.Popen(
+            [sys.executable, str(recorder), "--kit", name, "--out", str(out), "--while-pid", str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True)
+    except OSError as exc:
+        print(f"de25_pool: conditions are not recorded: {exc}", file=sys.stderr, flush=True)
+        return None
+    return process, out
+
+
+def _start_quiet(board: dict, owner: str | None) -> subprocess.Popen | None:
+    """Put the kit in quiet mode, and wait a moment for it to say so."""
+    # Like the recorder, it ends with this process and holds no claim lock.
+    try:
+        process = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve().parent / "hil_quiet.py"),
+             "--kit", short_name(board["serial"]), "--name", owner or "a test job", "--while-pid", str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True)
+    except OSError as exc:
+        print(f"de25_pool: quiet mode did not start: {exc}", file=sys.stderr, flush=True)
+        return None
+    ready = select.select([process.stdout], [], [], QUIET_START_SECONDS)[0] and process.stdout.readline()
+    print("de25_pool: " + ("the kit is in quiet mode" if ready else
+                           "WARNING: the kit did not confirm quiet mode (its software may be too old); the job runs without it for now"),
+          file=sys.stderr, flush=True)
+    return process
+
+
+def _stop_quiet(process: subprocess.Popen | None) -> None:
+    if process is None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=QUIET_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()  # closes its session's input, which also ends quiet mode
+        process.wait()
+    process.stdout.close()
+
+
+def _stop_conditions(recording: tuple[subprocess.Popen, Path] | None, command: list[str]) -> None:
+    """End the recording before the kit is released, and leave its summary with the job."""
+    if recording is None:
+        return
+    process, out = recording
+    process.terminate()
+    try:
+        process.wait(timeout=CONDITIONS_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    try:
+        result = json.loads((out / "conditions.json").read_text())
+        print(f"de25_pool: conditions: {result['summary']} ({out})", file=sys.stderr, flush=True)
+        run_dir, _ = _resolve_job_run_dirs(command)
+        if run_dir is not None and run_dir.is_dir():
+            shutil.copyfile(out / "conditions.json", run_dir / "conditions.json")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"de25_pool: conditions were not recorded: {exc}", file=sys.stderr, flush=True)
 
 
 def available_boards() -> tuple[str, ...]:
@@ -1421,6 +1576,10 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
                 fds.append(fd)
             if not _heading_free(board, _last_heading(board["status"])):
                 continue
+            keep_out = _keep_out(board)
+            _note_keep_out(board, keep_out)
+            if keep_out:
+                continue
             claimed = True
             return name, board, fds
         except BlockingIOError:
@@ -1455,7 +1614,7 @@ def _sigterm_as_system_exit():
 def run_job(needs_video: bool | None, command: list[str], only: str | None = None, *,
             wait: bool = False, wait_timeout: float = 0.0, owner: str | None = None,
             queue_dir_override: str | os.PathLike | None = None,
-            poll_seconds: float | None = None) -> int:
+            poll_seconds: float | None = None, quiet: bool = False) -> int:
     """Claim the first eligible free board (or wait in FIFO queue when ``wait=True``) and run ``command``."""
     if not command:
         raise ValueError("--run requires a command after --")
@@ -1497,7 +1656,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
             if note:
                 print(note, file=sys.stderr)
             return 3
-        return _execute_claimed(claim, needs_video, owner, command)
+        return _execute_claimed(claim, needs_video, owner, command, quiet)
 
     ticket_id = None
     ticket_path = None
@@ -1540,11 +1699,11 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
                     _drop_ticket(ticket_path, ticket_fd)
 
     assert claim is not None
-    return _execute_claimed(claim, needs_video, owner, command)
+    return _execute_claimed(claim, needs_video, owner, command, quiet)
 
 
 def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | None,
-                     owner: str | None, command: list[str]) -> int:
+                     owner: str | None, command: list[str], quiet: bool = False) -> int:
     name, board, fds = claim
     try:
         stamp = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -1565,6 +1724,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "DE25_RESTORE_BASELINE": board["restore_baseline"],
             "DE25_VIDEO_MODE": mode,
             "DE25_POOL_HELD": "1",
+            "DE25_QUIET": "1" if quiet else "0",
             "DE25_CLAIM_TOKEN": claim_token,
         })
         if owner:
@@ -1578,19 +1738,31 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "command": command,
         }), flush=True)
         result = None
+        _show_user(board, owner or "a test job")
+        recording = quieting = None
         try:
+            if quiet:
+                quieting = _start_quiet(board, owner)
+            recording = _start_conditions(board)
             try:
                 result = subprocess.run(command, env=env).returncode
             except OSError as exc:
                 print(f"de25_pool: could not start command: {exc}", file=sys.stderr)
                 result = 127
         finally:
-            end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-            _append_status(
-                board["status"],
-                _release_text(board, name, result, end, command,
-                              claim_token=claim_token, pre_existing=pre_existing),
-            )
+            try:
+                try:
+                    _stop_conditions(recording, command)
+                finally:
+                    _stop_quiet(quieting)
+            finally:
+                _show_user(board, None)
+                end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+                _append_status(
+                    board["status"],
+                    _release_text(board, name, result, end, command,
+                                  claim_token=claim_token, pre_existing=pre_existing),
+                )
         return result
     finally:
         for fd in reversed(fds):
@@ -1624,6 +1796,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds to wait in FIFO queue before returning exit 124 (0 = wait indefinitely)")
     parser.add_argument("--owner", default=None,
                         help="optional owner label recorded in the queue ticket and claim line")
+    parser.add_argument("--quiet", action="store_true",
+                        help="for performance tests: the kit pauses monitor streams and background work until the job ends")
     parser.add_argument("--run", nargs=argparse.REMAINDER,
                         help="claim a board and run the command after --")
     args = parser.parse_args(raw_argv)
@@ -1645,7 +1819,7 @@ def main(argv: list[str] | None = None) -> int:
     if run_cmd is not None:
         return run_job(
             need, run_cmd, args.kit,
-            wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner,
+            wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner, quiet=args.quiet,
         )
     free = available_boards()
     out = {

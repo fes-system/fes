@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -148,6 +149,137 @@ class De25PoolQueueTests(unittest.TestCase):
     def test_capability_routing_matrix_passes(self) -> None:
         report = pool.check()
         self.assertTrue(report["passed"], report)
+
+    @contextmanager
+    def kits(self, modes: dict[str, str | None]):
+        """Boards whose kits answer kssh from a directory: modes maps short name to dev-mode.json.
+
+        None is a kit that does not answer.
+        """
+        with tempfile.TemporaryDirectory(prefix="fes-pool-dev-") as tmp:
+            root = Path(tmp)
+            for name, mode in modes.items():
+                if mode is not None:
+                    (root / name).mkdir()
+                    if mode:
+                        (root / name / "dev-mode.json").write_text(mode)
+            kssh = root / "kssh"
+            kssh.write_text("#!/bin/sh\n"
+                            f"cd {root}/$1 2>/dev/null || exit 255\n"
+                            "shift; [ \"$1\" = -i ] && shift\n"
+                            "command=$(printf '%s' \"$1\" | sed 's|/media/fat/fogcast/||g; s|/run/fogcast|run|g')\n"
+                            "exec bash -c \"$command\"\n")
+            kssh.chmod(0o755)
+            boards = _make_boards(root)
+            with patch.object(pool, "BOARDS", boards), patch.dict(os.environ, {
+                    "DE25_KSSH": str(kssh), "DE25_CONDITIONS_DIR": str(root / "conditions")}), \
+                    patch.dict(pool._KEEP_OUT_SEEN, clear=True):
+                yield root, boards
+
+    def run_pool(self, root: Path, code: str = "pass", **kwargs) -> tuple[int, str]:
+        errors = io.StringIO()
+        with patch("sys.stderr", errors), patch("sys.stdout", io.StringIO()):
+            status = pool.run_job(False, [sys.executable, "-c", code], queue_dir_override=root / "queue", **kwargs)
+        return status, errors.getvalue()
+
+    def test_held_kit_takes_no_new_job(self) -> None:
+        held = '{"enabled":true,"hold":true}'
+        with self.kits({"CBL": held, "J8G": '{"enabled":true,"hold":false}'}) as (root, boards):
+            before = boards["TRWU8CBL"]["status"].read_text()
+            status, errors = self.run_pool(root)
+            self.assertEqual(status, 0)
+            self.assertIn("CBL is not taking jobs: held by the person at the kit", errors)
+            self.assertEqual(boards["TRWU8CBL"]["status"].read_text(), before)
+            self.assertIn("IN USE", boards["TRWU8J8G"]["status"].read_text())
+            self.assertEqual(self.run_pool(root, only="CBL")[0], 3)
+
+    def test_waiting_job_starts_when_the_hold_ends(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, _):
+            timer = threading.Timer(0.5, (root / "CBL/dev-mode.json").write_text, ['{"enabled":true,"hold":false}'])
+            timer.start()
+            self.addCleanup(timer.join)
+            started = time.monotonic()
+            status, errors = self.run_pool(root, only="CBL", wait=True, wait_timeout=20, poll_seconds=0.05)
+            self.assertEqual(status, 0, errors)
+            self.assertGreaterEqual(time.monotonic() - started, 0.4)
+            self.assertEqual(errors.count("not taking jobs"), 1)
+
+    def test_kit_outside_developer_mode_takes_no_job(self) -> None:
+        for mode in ('{"enabled":false,"hold":false}', "{broken", "[]"):
+            with self.subTest(mode), self.kits({"CBL": mode}) as (root, _):
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 3)
+
+    def test_kit_without_developer_mode_or_answer_stays_in_the_pool(self) -> None:
+        for mode in ("", None):
+            with self.subTest(mode), self.kits({"CBL": mode}) as (root, _):
+                self.assertEqual(self.run_pool(root, only="CBL")[0], 0)
+
+    def test_kit_shows_the_job_only_while_it_runs(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
+            user = root / "CBL/run/dev-user"
+            code = f"import pathlib; assert pathlib.Path({str(user)!r}).read_text() == \"pr-1 'x'; exit\\n\""
+            self.assertEqual(self.run_pool(root, code, only="CBL", owner="pr-1 'x'; exit")[0], 0)
+            self.assertFalse(user.exists())
+            self.assertEqual(self.run_pool(root, "raise SystemExit(7)", only="CBL")[0], 7)
+            self.assertFalse(user.exists())
+
+    def test_job_conditions_are_recorded_with_its_evidence(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            run = root / "run"
+            run.mkdir()
+            code = "import time; time.sleep(1); raise SystemExit(3)"
+            with patch.dict(os.environ, {"DE25_RUN_DIR": str(run)}):
+                status, errors = self.run_pool(root, code, only="CBL")
+            self.assertEqual(status, 3)
+            self.assertIn("de25_pool: conditions: ", errors)
+            self.assertEqual(json.loads((run / "conditions.json").read_text())["kit"], "CBL")
+            self.assertEqual(len(list((root / "conditions/CBL").iterdir())), 1)
+
+    def test_recorder_trouble_does_not_touch_the_job(self) -> None:
+        with self.kits({"CBL": ""}) as (root, boards):
+            (root / "conditions").write_text("in the way")
+            status, errors = self.run_pool(root, "raise SystemExit(7)", only="CBL")
+            self.assertEqual(status, 7)
+            self.assertIn("conditions are not recorded", errors)
+            self.assertNotIn("IN USE", pool._last_heading(boards["TRWU8CBL"]["status"]))
+
+    def test_quiet_job_has_a_quiet_kit_only_while_it_runs(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
+            file = root / "CBL/run/quiet"
+            file.parent.mkdir()
+            Path(f"{file}-ready").write_text(f"{os.getpid()}\n")
+            code = f"import os; assert not os.path.exists({str(file)!r}) and os.environ['DE25_QUIET'] == '0'"
+            self.assertEqual(self.run_pool(root, code, only="CBL")[0], 0)
+            code = (f"import os, pathlib; text = pathlib.Path({str(file)!r}).read_text(); "
+                    "assert text.endswith(' psx-frames\\n') and os.environ['DE25_QUIET'] == '1', text; raise SystemExit(7)")
+            status, errors = self.run_pool(root, code, only="CBL", owner="psx-frames", quiet=True)
+            self.assertEqual(status, 7, errors)
+            self.assertIn("the kit is in quiet mode", errors)
+            self.assertFalse(file.exists())
+
+    def test_kit_software_without_quiet_mode_is_reported(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _), patch.object(pool, "QUIET_START_SECONDS", 0.5):
+            status, errors = self.run_pool(root, "import time; time.sleep(1)", only="CBL", quiet=True)
+            self.assertEqual(status, 0)
+            self.assertIn("did not confirm quiet mode", errors)
+            self.assertFalse((root / "CBL/run/quiet").exists())
+            result, = (root / "conditions/CBL").glob("*/conditions.json")
+            self.assertEqual(json.loads(result.read_text())["quiet_samples"], 0)
+
+    def test_quiet_kit_that_does_not_answer_still_runs_the_job(self) -> None:
+        with self.kits({"CBL": None}) as (root, boards), patch.object(pool, "QUIET_START_SECONDS", 0.5):
+            status, errors = self.run_pool(root, "raise SystemExit(7)", only="CBL", quiet=True)
+            self.assertEqual(status, 7)
+            self.assertIn("did not confirm quiet mode", errors)
+            self.assertNotIn("IN USE", pool._last_heading(boards["TRWU8CBL"]["status"]))
+
+    def test_old_conditions_are_cleared(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _), patch.object(pool, "CONDITIONS_KEPT_PER_KIT", 2):
+            for name in ("20260101T000000", "20260102T000000", "20260103T000000"):
+                (root / "conditions/CBL" / name).mkdir(parents=True)
+            self.run_pool(root, "import time; time.sleep(1)", only="CBL")
+            kept = sorted(path.name for path in (root / "conditions/CBL").iterdir())
+            self.assertEqual((len(kept), kept[0]), (2, "20260103T000000"))
 
     def test_wait_preserves_strict_fifo_order_and_sets_pool_held_env(self) -> None:
         with tempfile.TemporaryDirectory(prefix="fes-pool-fifo-") as tmp:

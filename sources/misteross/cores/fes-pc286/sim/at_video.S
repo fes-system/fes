@@ -4,6 +4,65 @@
 .code16
 .arch i286
 start:
+.ifdef PC286_AT_SYSTEM
+    /* The fixed disk parameter table and all three descriptions of
+     * the empty drive must agree with the simulated devices. */
+    pushw %es
+    xorw %ax, %ax
+    movw %ax, %es
+    lesw %es:0x104, %di
+    cmpw $260, %es:(%di)
+    jne fail
+    cmpb $16, %es:2(%di)
+    jne fail
+    cmpb $63, %es:14(%di)
+    jne fail
+    int $0x11
+    testb $1, %al
+    jz fail
+    movb $0x10, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    cmpb $0x40, %al
+    jne fail
+    xorw %dx, %dx
+    movb $8, %ah
+    int $0x13
+    jc fail
+    cmpw $0x4f12, %cx
+    jne fail
+    cmpw $0x0101, %dx
+    jne fail
+    cmpb $4, %bl
+    jne fail
+    cmpb $18, %es:4(%di)
+    jne fail
+    /* Reset the controller and wait for IRQ6 via the real PIC and
+     * BIOS handler. Absent hardware returning FFh must not pass. */
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $0x3f2, %dx
+    outb %al, %dx
+    andb $0x7f, %es:0x43e
+    movb $0x0c, %al
+    outb %al, %dx
+    movw $1024, %cx
+    sti
+.Lwait_floppy:
+    testb $0x80, %es:0x43e
+    loope .Lwait_floppy
+    jz fail
+    movw $0x3f5, %dx
+    movb $8, %al
+    outb %al, %dx
+    inb %dx, %al
+    cmpb $0xc0, %al
+    jne fail
+    inb %dx, %al
+    testb %al, %al
+    jnz fail
+    popw %es
+.endif
     /* DOS calls these services even when the BDA lists no ports. */
     movw $0x00a3, %ax
     movw $3, %dx
@@ -153,6 +212,53 @@ start:
     outb %al, $0x60
     popw %ds
     sti
+    .ifdef PC286_FES_VGA
+    /* Original VGA only. Verify VBE is absent, text cursor outputs survive
+     * the 16-bit INT 10h frame, and the six-bit DAC can be read back. */
+    movw $0x4f00, %ax
+    int $0x10
+    cmpw $0x004f, %ax
+    je fail
+    movw $3, %ax
+    int $0x10
+    movw $0x0200, %ax
+    xorw %bx, %bx
+    movw $0x040a, %dx
+    int $0x10
+    movw $0x0300, %ax
+    xorw %dx, %dx
+    int $0x10
+    cmpw $0x040a, %dx
+    jne fail
+    movw $0x0f00, %ax
+    int $0x10
+    cmpw $0x5003, %ax
+    jne fail
+    movw $0x1010, %ax
+    movw $0x007e, %bx
+    movw $0x1122, %cx
+    movw $0x3300, %dx
+    int $0x10
+    movw $0x1015, %ax
+    xorw %cx, %cx
+    xorw %dx, %dx
+    int $0x10
+    cmpw $0x1122, %cx
+    jne fail
+    cmpb $0x33, %dh
+    jne fail
+    movw $0x0012, %ax
+    int $0x10
+    xorw %bx, %bx
+    movw $40, %cx
+    movw $25, %dx
+    movw $0x0c09, %ax
+    int $0x10
+    movw $0x0d00, %ax
+    int $0x10
+    cmpb $9, %al
+    jne fail
+    .endif
     movw $0x0013, %ax
     int $0x10
     /* Civilization programs the VGA DAC with REP OUTSB. Write two

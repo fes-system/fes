@@ -123,6 +123,9 @@ func (c *TargetController) Detach(ctx context.Context, session uint64) error {
 	if pendingErr != nil {
 		c.mu.Lock()
 		c.needsRelease = c.persistent != nil
+		if c.persistent == nil || !pureReleaseCloseError(pendingErr) {
+			c.unrecoveredCloseErr = errors.Join(c.unrecoveredCloseErr, pendingErr)
+		}
 		c.mu.Unlock()
 	}
 
@@ -142,10 +145,14 @@ func (c *TargetController) Detach(ctx context.Context, session uint64) error {
 	}
 	c.active = nil
 	c.mu.Unlock()
-	releaseErr := errors.Join(pendingErr, stopLease(current))
+	stopErr := stopLease(current)
+	releaseErr := errors.Join(pendingErr, stopErr)
 	if releaseErr != nil {
 		c.mu.Lock()
 		c.needsRelease = c.persistent != nil
+		if stopErr != nil && (c.persistent == nil || !pureReleaseCloseError(stopErr)) {
+			c.unrecoveredCloseErr = errors.Join(c.unrecoveredCloseErr, stopErr)
+		}
 		c.mu.Unlock()
 	}
 	if ctx == nil {
@@ -197,7 +204,9 @@ func (c *TargetController) ReleaseAll(ctx context.Context) error {
 	c.mu.Lock()
 	c.localKeyboardGrant = nil
 	persistent := c.persistent
+	unrecovered := c.unrecoveredCloseErr
 	c.mu.Unlock()
+	result = errors.Join(result, unrecovered)
 	if persistent != nil {
 		releaseErr := c.releasePersistentLocked(ctx, persistent)
 		result = errors.Join(result, releaseErr)
@@ -287,13 +296,22 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if s.hid == nil || s.hid.focusFence.Load() {
-		return errTapUnavailable
+	refuse := func(reason string, cause error) error {
+		if ctx.Err() != nil {
+			return errors.Join(errTapUnavailable, ctx.Err())
+		}
+		return tapRefused(reason, cause)
+	}
+	if s.hid == nil {
+		return refuse("session hid sink unavailable", nil)
+	}
+	if s.hid.focusFence.Load() {
+		return refuse("session display focused", nil)
 	}
 	focusEpoch := s.hid.fenceEpoch.Load()
 	transitionEpoch := s.controller.transitionEpoch.Load()
 	if s.controller.transitionPending.Load() != 0 {
-		return errTapUnavailable
+		return refuse("session transition pending", nil)
 	}
 	s.controller.mu.Lock()
 	admittedLease, closed := s.controller.active, s.controller.closed
@@ -311,18 +329,18 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 	defer ticker.Stop()
 	for {
 		if err := wait.Err(); err != nil {
-			return errors.Join(errTapUnavailable, err)
+			return refuse("session lifecycle busy", err)
 		}
 		if s.controller.lifecycle.TryLock() {
 			if err := wait.Err(); err != nil {
 				s.controller.lifecycle.Unlock()
-				return errors.Join(errTapUnavailable, err)
+				return refuse("session lifecycle busy", err)
 			}
 			break
 		}
 		select {
 		case <-wait.Done():
-			return errors.Join(errTapUnavailable, wait.Err())
+			return refuse("session lifecycle busy", wait.Err())
 		case <-ticker.C:
 		}
 	}
@@ -338,9 +356,12 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 	s.controller.mu.Lock()
 	sameLease := s.controller.active == admittedLease && !s.controller.closed
 	s.controller.mu.Unlock()
-	if !sameLease || s.controller.transitionPending.Load() != 0 || s.controller.transitionEpoch.Load() != transitionEpoch ||
-		s.hid.focusFence.Load() || s.hid.fenceEpoch.Load() != focusEpoch {
+	if !sameLease {
 		return errTapUnavailable
+	}
+	if s.controller.transitionPending.Load() != 0 || s.controller.transitionEpoch.Load() != transitionEpoch ||
+		s.hid.focusFence.Load() || s.hid.fenceEpoch.Load() != focusEpoch {
+		return refuse("session focus or transition changed", nil)
 	}
 	observeCtx, cancel := context.WithTimeout(ctx, localCoreObserveTimeout)
 	s.controller.mu.Lock()
@@ -348,7 +369,7 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 	s.controller.mu.Unlock()
 	if observe == nil {
 		cancel()
-		return errTapUnavailable
+		return refuse("session observer unavailable", nil)
 	}
 	obs, err := observe(observeCtx)
 	if err == nil && observeCtx.Err() != nil {
@@ -356,17 +377,25 @@ func (s retainedTapSink) Tap(ctx context.Context, f protocol.InputFrame) error {
 	}
 	if err != nil || !obs.Active || s.binding == nil || obs.KeyboardHID == nil || *obs.KeyboardHID != *s.binding || obs.KeyboardHID.Generation != f.ServerMonoNS {
 		cancel()
-		return errors.Join(errTapUnavailable, err)
+		return refuse("session core generation mismatch", err)
 	}
 	err = s.controller.setLocalObservation(observeCtx, obs)
 	cancel()
 	if err != nil {
-		return errors.Join(errTapUnavailable, err)
+		return refuse("session observation update failed", err)
 	}
 	return s.hid.tap(ctx, f, func() {
 		locked = false
 		s.controller.lifecycle.Unlock()
 	})
+}
+
+func pureReleaseCloseError(err error) bool {
+	if err == nil {
+		return false
+	}
+	closeErr, ok := err.(*bridge.CloseError)
+	return ok && closeErr.OnlyRelease()
 }
 
 func stopLease(current *lease) error {

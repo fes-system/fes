@@ -43,6 +43,11 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openKitNameOSKLocked()
 		}
+	case devModeRow:
+		switch cmd {
+		case CmdLeft, CmdRight, CmdSelect:
+			a.toggleDevModeLocked()
+		}
 	case netModeRow, netAddressRow, netGatewayRow, netDNSRow, netApplyRow, netKeepRow:
 		a.handleKitNetworkRowLocked(id, cmd)
 	case "reduced-motion":
@@ -54,33 +59,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.toggleMenuSoundsLocked()
-		}
-	case "resolution":
-		if !a.displayModesEnabled {
-			return
-		}
-		delta := 0
-		switch cmd {
-		case CmdLeft:
-			delta = -1
-		case CmdRight, CmdSelect:
-			delta = 1
-		}
-		if delta != 0 {
-			if a.settingsScopeKind == SettingsScopeDefault {
-				a.setDisplayResolutionLocked(stepDisplayResolution(a.displayResolution, delta), true)
-			} else {
-				cur := a.currentScopeEffectiveSettingsLocked().DisplayResolution
-				next := stepDisplayResolution(cur, delta)
-				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
-					if next == parent.DisplayResolution {
-						ov.DisplayResolution = ""
-					} else {
-						ov.DisplayResolution = next
-					}
-				})
-				a.status = a.settingsScopeLabelLocked() + " resolution " + displayResolutionLabel(next)
-			}
 		}
 	case "refresh-rate":
 		if !a.displayModesEnabled {
@@ -95,9 +73,19 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		}
 		if delta != 0 {
 			if a.settingsScopeKind == SettingsScopeDefault {
-				a.setDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), true)
+				if cmd == CmdSelect && a.displayRefreshRevertActiveLocked() {
+					a.confirmDisplayRefreshLocked()
+					return
+				}
+				if a.refuseDisplayRefreshStepLocked(a.displayRefresh) {
+					return
+				}
+				a.chooseDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), a.clockNowLocked())
 			} else {
 				cur := a.currentScopeEffectiveSettingsLocked().DisplayRefresh
+				if a.refuseDisplayRefreshStepLocked(cur) {
+					return
+				}
 				next := stepDisplayRefresh(cur, delta)
 				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
 					if next == parent.DisplayRefresh {
@@ -420,8 +408,6 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 			a.handleSettingsLibraryEntryLocked(cmd, index)
 		} else if index, ok := parseSettingsFirmwareRowID(id); ok && cmd == CmdSelect {
 			a.openSettingsFirmwareCardLocked(index)
-		} else if option, ok := a.settingsCoreOptionLocked(id); ok {
-			a.stepCoreOptionLocked(option, cmd)
 		} else if addr, ok := parseSettingsBluetoothDeviceRowID(id); ok && cmd == CmdSelect {
 			a.handleSettingsBluetoothDeviceLocked(id, addr)
 		}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 	"github.com/fes-system/fes/sources/software/libraryuser"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -264,6 +265,7 @@ func (s *Service) RunFolderWatch(ctx context.Context) error {
 		},
 		Roots:    s.folderWatchRoots,
 		Interval: interval,
+		Paused:   func() bool { return kitquiet.Job() != "" },
 		OnError:  s.noteFolderWatchReconcileFailure,
 	}
 	return watcher.Run(ctx)
@@ -484,7 +486,7 @@ func (s *Service) QueryWindow(ctx context.Context, query catalog.WindowQuery) (c
 func (s *Service) PlatformLaunchable(system protocol.System) bool {
 	return system == catalog.CorePlatform || system == protocol.ArcadePlatform || (system == protocol.PceCDPlatform && s.pceCDSystemCard != "") || (system == protocol.MegaCDPlatform && s.megaCDBIOS != "") ||
 		(system == protocol.NeoGeoPlatform && s.neoGeoBIOS != "") ||
-		(system == protocol.PsxPlatform && s.psxBIOS != "")
+		(system == protocol.PsxPlatform && s.psxBIOS != "") || (system == protocol.DreamcastPlatform && s.dreamcastBIOS != "")
 }
 
 func (s *Service) Platforms(ctx context.Context) ([]catalog.PlatformInfo, error) {
