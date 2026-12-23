@@ -1323,6 +1323,8 @@ void paged_packet_load_chain() {
     constexpr unsigned start=0x3000;
     paged_packet_entry(m,start);
     m.put(start,{0xbb,0x80,0x70,0,0,                               // MOV EBX,7080h
+                 // Three MOV BP, which issue alone: a load whose base is still being written does not pair.
+                 0x66,0xbd,0,0,0x66,0xbd,0,0,0x66,0xbd,0,0,
                  0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // MOV EAX/EDX/ESI/EDI,[EBX+0/4/8/12]
                  0x8b,0x7b,0x0c,0x8b,0x73,0x08,0x8b,0x53,0x04,0x8b,0x03,   // and again, in reverse
                  0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // and forward
@@ -1335,8 +1337,9 @@ void paged_packet_load_chain() {
         m.tick();
         for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
     }
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==13 && m.reg(0)==value[0] &&
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==16 && m.reg(0)==value[0] &&
           m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
+    retired_at.erase(retired_at.begin(),retired_at.begin()+3);
     // The first pair finds its line absent: the refill answers only its first load.
     check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
     check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7] &&
