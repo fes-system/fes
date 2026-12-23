@@ -671,7 +671,9 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	if *kitMode {
 		// The kit's own screen sets its developer mode and wired address;
 		// this listener is loopback only.
-		mux.Handle("/api/v1/kit/dev-mode", hostapi.KitDevModeHandler(kitdev.New(kitdev.DefaultPath, kitdev.DefaultUserPath)))
+		devMode := kitdev.New(kitdev.DefaultPath, kitdev.DefaultUserPath)
+		devMode.OnSwitch = func() { restartKitSSH(ctx, stderr) }
+		mux.Handle("/api/v1/kit/dev-mode", hostapi.KitDevModeHandler(devMode))
 		if network := startKitNetwork(ctx, stderr); network != nil {
 			defer network.Close()
 			kitNetwork := hostapi.KitNetworkHandler(network)

@@ -332,6 +332,31 @@ func TestComputerInputCapabilitiesIncludeMinorOne(t *testing.T) {
 	}
 }
 
+func TestMisterShellTakesKeyboardHID(t *testing.T) {
+	keyboard := KeyboardHIDInterface()
+	status := func(id string, major uint16, interfaces ...RuntimeInterface) *CorePackageStatus {
+		return &CorePackageStatus{ABI: RuntimeContract{ID: id, Major: major, Minor: 7}, ActiveInterfaces: interfaces}
+	}
+	hid := RuntimeInterface{ID: keyboard.ID, Major: keyboard.Major, Minor: keyboard.Minor}
+	if !KeyboardHIDCapable(status(MisterShellABIID, 1, hid)) {
+		t.Fatal("a MiSTer port that declares the keyboard takes no keys")
+	}
+	for name, p := range map[string]*CorePackageStatus{
+		"no package":           nil,
+		"undeclared keyboard":  status(MisterShellABIID, 1, RuntimeInterface{ID: "fes.gamepad", Major: 1}),
+		"another shell major":  status(MisterShellABIID, 2, hid),
+		"another keyboard":     status(MisterShellABIID, 1, RuntimeInterface{ID: keyboard.ID, Major: 2}),
+		"another package type": status("fes.simple-computer", 1, hid),
+	} {
+		if KeyboardHIDCapable(p) {
+			t.Fatalf("%s took keys", name)
+		}
+	}
+	if MouseRelativeCapable(status(MisterShellABIID, 1, RuntimeInterface{ID: MouseRelativeInterface().ID, Major: 1})) {
+		t.Fatal("the shell has no mouse contract")
+	}
+}
+
 func TestZx81TapeProjection(t *testing.T) {
 	descriptor := apple2Descriptor(corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true})
 	got := DeclaredCoreMediaCapabilities(descriptor)

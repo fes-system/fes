@@ -146,7 +146,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   single-pad cores retain their existing uinput path. See
   [shared controller ports](docs/ARCHITECTURE.md#shared-controller-ports).
 
-- [Dreamcast GDI](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
+- [Dreamcast GDI and GD-ROM CHD](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
   uses the package library, private firmware, CPU HDMI and a read-only disc.
   A standalone entry boots the BIOS with an empty drive.
 
@@ -377,7 +377,8 @@ fixed 1 GiB image; expanding leftover card capacity is an explicit live-card
 mutation (`fes-kit-data expand`, Tenfoot Settings → Storage → Data partition via
 `POST /api/v1/library/storage/expand`, or on bare-metal DE25 FesOS
 `POST /v1/storage/data-partition/expand` and `POST /api/v1/library/storage/expand`)
-gated on the update gate and never run automatically at boot. Build the operator
+gated on the update gate. At boot it runs only once, to create the partition on
+a new card that has no `agent.toml` yet (`fes-kit-data provision`). Build the operator
 client with `make build-fes-update`, then use `bin/fes-update --action status`
 with the existing private host configuration. See [appliance updates](docs/appliance-updates.md).
 Hardware acceptance of this new boot path is tracked separately from game tests.

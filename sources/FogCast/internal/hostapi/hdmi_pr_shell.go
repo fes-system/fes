@@ -23,12 +23,14 @@ type hdmiPrShellStoreHostService interface {
 }
 
 type hostHdmiPrShellPostRequest struct {
-	Target            string `json:"target"`
-	Action            string `json:"action"`
-	BundlePath        string `json:"bundle_path,omitempty"`
-	PackageID         string `json:"package_id,omitempty"`
-	Persona           string `json:"persona,omitempty"`
-	RequiresHpsWindow bool   `json:"requires_hps_window,omitempty"`
+	Target            string               `json:"target"`
+	Action            string               `json:"action"`
+	BundlePath        string               `json:"bundle_path,omitempty"`
+	PackageID         string               `json:"package_id,omitempty"`
+	Persona           string               `json:"persona,omitempty"`
+	RequiresHpsWindow bool                 `json:"requires_hps_window,omitempty"`
+	GameID            string               `json:"game_id,omitempty"`
+	ATADisk           *protocol.StagedDisk `json:"ata_disk,omitempty"`
 }
 
 type hostHdmiPrShellSelectRequest struct {
@@ -78,6 +80,8 @@ func registerHdmiPrShellRoute(mux *http.ServeMux, service Service, s *sessionCoo
 			PackageID:         body.PackageID,
 			Persona:           body.Persona,
 			RequiresHpsWindow: body.RequiresHpsWindow,
+			GameID:            body.GameID,
+			ATADisk:           body.ATADisk,
 		}
 		if req.Action == "status" || !req.Valid() {
 			writeSessionError(w, protocol.HdmiPrShellRequestError())

@@ -96,6 +96,14 @@ Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
 	parsed->operation = Operation::display_refresh;
 	return {};
 }
+Error ParseDisplayEdid(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation"};
+	if (!HasOnly(root, fields, 2, &error)) return error;
+	parsed->operation = Operation::display_edid;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -763,10 +771,10 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 		if (req.bundle_path.empty() && req.package_id.empty())
 			return Invalid("hdmi_pr_shell_start requires bundle_path or package_id");
 	} else if (action == HdmiPrShellAction::switch_persona) {
-		const char* const fields[] = {"protocol", "operation", "persona", "firmware_path", "requires_hps_window"};
+		const char* const fields[] = {"protocol", "operation", "persona", "firmware_path", "requires_hps_window", "game_id", "ata_disk"};
 		const std::string* persona = nullptr;
 		const std::string* firmware = nullptr;
-		if (!HasOnly(root, fields, 5, &error) || !StringMember(root, "persona", &persona, &error))
+		if (!HasOnly(root, fields, 7, &error) || !StringMember(root, "persona", &persona, &error))
 			return error;
 		if (persona->empty() || persona->size() > 128)
 			return Invalid("hdmi_pr_shell_switch requires a non-empty persona");
@@ -784,6 +792,19 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 			if (window->type != json::Type::boolean)
 				return Invalid("hdmi_pr_shell requires_hps_window must be boolean");
 			req.requires_hps_window = window->boolean_value;
+		}
+		const auto* disk = Find(root, "ata_disk");
+		const auto* game = Find(root, "game_id");
+		if ((disk != nullptr) != (game != nullptr))
+			return Invalid("hdmi_pr_shell_switch requires both game_id and ata_disk");
+		if (disk) {
+			if (game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
+				return Invalid("invalid hard-disk game identity");
+			error = detail::ParseAtaDisk(root, *disk, parsed);
+			if (!error.ok()) return error;
+			req.game_id = game->string_value;
+			req.has_ata_disk = true;
+			req.ata_disk = parsed->ata_disk;
 		}
 		req.persona = *persona;
 	} else {
@@ -865,6 +886,8 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameCommit(root, parsed);
 	if (operation == "display_refresh")
 		return ParseDisplayRefresh(root, parsed);
+	if (operation == "display_edid")
+		return ParseDisplayEdid(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")

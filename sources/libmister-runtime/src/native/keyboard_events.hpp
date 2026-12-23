@@ -14,6 +14,48 @@
 namespace mister {
 namespace native {
 
+struct KeyboardEvent {
+	std::uint8_t code;
+	bool press;
+};
+
+// fes.keyboard.hid's rows as the usages that are down.
+inline std::bitset<256> KeyboardUsages(const KeyboardHidRows& rows)
+{
+	using namespace generated;
+	std::bitset<256> usages;
+	for (unsigned row = 0; row < FesComputerKeyboardUsageRows; ++row)
+		for (unsigned bit = 0; bit < 16; ++bit)
+			if (rows[row] >> bit & 1u) usages.set(row * 16 + bit);
+	for (unsigned bit = 0; bit < 8; ++bit)
+		if (rows[FesComputerKeyboardModifierRow] >> bit & 1u)
+			usages.set(FesComputerKeyboardModifierFirstUsage + bit);
+	return usages;
+}
+
+// The next event that takes reported to desired: other keys' releases,
+// modifiers' releases, modifiers' presses, other keys' presses, each in code
+// order.
+inline bool NextKeyboardEvent(const std::bitset<256>& desired, const std::bitset<256>& reported, KeyboardEvent* event)
+{
+	if (desired == reported) return false;
+	const auto modifier = [](unsigned code) {
+		return code >= generated::FesComputerKeyboardModifierFirstUsage &&
+			code < generated::FesComputerKeyboardModifierFirstUsage + 8u;
+	};
+	for (unsigned pass = 0; pass < 4; ++pass) {
+		const bool press = pass >= 2;
+		for (unsigned code = 0; code < 256; ++code) {
+			if (modifier(code) != (pass == 1 || pass == 2)) continue;
+			if (desired[code] == press && reported[code] != press) {
+				*event = {static_cast<std::uint8_t>(code), press};
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // The host's side of fes.keyboard.events (mister-packages docs/computer-io.md,
 // "Key events"): the keys that are down, the keys the core has accepted as
 // down, and the queued events it has not yet counted delivered or dropped.
@@ -34,17 +76,7 @@ public:
 		delivered_ = dropped_ = 0;
 	}
 	// fes.keyboard.hid's rows as the keys that are down.
-	void SetDesired(const KeyboardHidRows& rows)
-	{
-		using namespace generated;
-		desired_.reset();
-		for (unsigned row = 0; row < FesComputerKeyboardUsageRows; ++row)
-			for (unsigned bit = 0; bit < 16; ++bit)
-				if (rows[row] >> bit & 1u) desired_.set(row * 16 + bit);
-		for (unsigned bit = 0; bit < 8; ++bit)
-			if (rows[FesComputerKeyboardModifierRow] >> bit & 1u)
-				desired_.set(FesComputerKeyboardModifierFirstUsage + bit);
-	}
+	void SetDesired(const KeyboardHidRows& rows) { desired_ = KeyboardUsages(rows); }
 	// A later Service is needed: the core refused part of the difference, or
 	// queued events are neither delivered nor dropped yet.
 	bool pending() const { return desired_ != reported_ || !unsettled_.empty(); }
@@ -53,10 +85,10 @@ public:
 	Error Service(const Exchange& exchange)
 	{
 		using namespace generated;
-		Event event{};
+		KeyboardEvent event{};
 		// A bound on one call: a difference the core keeps dropping is
 		// taken up again by the next.
-		for (unsigned sent = 0; sent < kMaxQueued && Next(&event); ++sent) {
+		for (unsigned sent = 0; sent < kMaxQueued && NextKeyboardEvent(desired_, reported_, &event); ++sent) {
 			std::uint16_t status = 0;
 			Error error = exchange(FesComputerOpcodeKeyboardEvent, event.code,
 				event.press ? FesComputerKeyboardEventPress : FesComputerKeyboardEventRelease, &status);
@@ -80,34 +112,8 @@ public:
 	}
 
 private:
-	struct Event {
-		std::uint8_t code;
-		bool press;
-	};
 	static constexpr unsigned kMaxQueued = 32;
 	static Error Invalid() { return {ErrorCode::io_failed, "invalid keyboard event status", "input"}; }
-	static bool Modifier(unsigned code)
-	{
-		return code >= generated::FesComputerKeyboardModifierFirstUsage &&
-			code < generated::FesComputerKeyboardModifierFirstUsage + 8u;
-	}
-	// The next event of the difference: other keys' releases, modifiers'
-	// releases, modifiers' presses, other keys' presses, each in code order.
-	bool Next(Event* event) const
-	{
-		if (desired_ == reported_) return false;
-		for (unsigned pass = 0; pass < 4; ++pass) {
-			const bool press = pass >= 2;
-			for (unsigned code = 0; code < 256; ++code) {
-				if (Modifier(code) != (pass == 1 || pass == 2)) continue;
-				if (desired_[code] == press && reported_[code] != press) {
-					*event = {static_cast<std::uint8_t>(code), press};
-					return true;
-				}
-			}
-		}
-		return false;
-	}
 	// A rise in delivered settles the oldest queued events; a rise in dropped
 	// removes the newest and undoes each in the reported set.
 	Error Counts(std::uint16_t status)
@@ -132,7 +138,7 @@ private:
 	}
 
 	std::bitset<256> desired_, reported_;
-	std::deque<Event> unsettled_;
+	std::deque<KeyboardEvent> unsettled_;
 	unsigned delivered_ = 0, dropped_ = 0;
 };
 

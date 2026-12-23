@@ -10,6 +10,9 @@
 // must not be needed: the host never writes GPO while FILE_BUSY is set.
 // From 1.13 a sector (UIO_SECTOR_RD) goes both ways too, and every word must
 // reach sd_buff_* in order, with sd_ack held from the command to the end.
+// The runtime's keyboard commands take the GP path to the user target: each
+// must be one ps2_key change, and its bytes must leave on the PS/2 lines in
+// order, up to the 31 the runtime lets wait in hps_io's FIFO.
 #include "Vfile_bench.h"
 #include "verilated.h"
 
@@ -47,6 +50,12 @@ struct Bench {
 	struct Write { uint32_t addr; uint16_t data; };
 	std::vector<Write> writes, sector;
 	uint16_t index = 0xffff;
+	// The PS/2 line: one frame of 11 bits, each taken on a falling clock.
+	std::vector<uint8_t> ps2;
+	uint32_t ps2_frame = 0;
+	int ps2_bits = 0;
+	bool ps2_clk = true, ps2_on = false;
+	uint64_t ps2_worst = 0, ps2_last = 0;
 
 	explicit Bench(uint64_t core_period_ps)
 	{
@@ -87,6 +96,7 @@ struct Bench {
 					sector.push_back({t.sd_buff_addr, t.sd_buff_dout});
 				}
 				if (t.sd_ack) t.sd_rd = 0;
+				ps2_sample();
 				// Change ioctl_wait after the edge, as a core's own register would.
 				if (wait_run > 0) --wait_run;
 				else if (wait_percent && rnd(100) < uint32_t(wait_percent)) wait_run = 1 + (rnd(8) ? rnd(4) : rnd(200));
@@ -99,6 +109,73 @@ struct Bench {
 			if (t.clk_sys) ++sys_edges;
 		}
 		t.eval();
+	}
+
+	void ps2_sample()
+	{
+		if (ps2_on && ps2_clk && !t.ps2_kbd_clk) {
+			ps2_frame |= uint32_t(t.ps2_kbd_data) << ps2_bits;
+			if (++ps2_bits == 11) {
+				const uint8_t byte = uint8_t(ps2_frame >> 1);
+				check(!(ps2_frame & 1) && (ps2_frame >> 10 & 1), "PS/2 start or stop bit");
+				check((__builtin_popcount(byte) + (ps2_frame >> 9 & 1)) % 2 == 1, "PS/2 parity");
+				if (!ps2.empty()) ps2_worst = std::max(ps2_worst, core_edges - ps2_last);
+				ps2_last = core_edges;
+				ps2.push_back(byte);
+				ps2_frame = 0;
+				ps2_bits = 0;
+			}
+		}
+		ps2_clk = t.ps2_kbd_clk;
+	}
+
+	// The commands MisterKeyboard sends, and what a core sees of each:
+	// ps2_key is {toggle, pressed, extended, code}.
+	void keys()
+	{
+		struct Key { std::vector<uint16_t> bytes; uint16_t key; };
+		const std::vector<Key> events = {
+			{{0x1c}, 0x21c}, {{0xf0, 0x1c}, 0x01c},                                              // A
+			{{0xe0, 0x75}, 0x375}, {{0xe0, 0xf0, 0x75}, 0x175},                                  // Up
+			{{0x12}, 0x212}, {{0xe0, 0x14}, 0x314}, {{0xe0, 0xf0, 0x14}, 0x114}, {{0xf0, 0x12}, 0x012},  // Shift, right Ctrl
+			{{0xe0, 0x12, 0xe0, 0x7c}, 0x37c}, {{0xe0, 0xf0, 0x7c, 0xe0, 0xf0, 0x12}, 0x17c},    // Print Screen
+			{{0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77}, 0x377},                           // Pause
+		};
+		check(t.ps2_kbd_clk, "the PS/2 clock does not idle high");
+		ps2_on = true;
+		std::vector<uint8_t> sent;
+		const auto drain = [&] {
+			for (int i = 0; i < 4000000 && ps2.size() < sent.size(); ++i) sys_cycle();
+		};
+		uint16_t toggle = t.ps2_key & 0x400;
+		for (const Key& event : events) {
+			std::vector<uint16_t> words{0x05};
+			for (uint16_t byte : event.bytes) {
+				words.push_back(byte);
+				sent.push_back(uint8_t(byte));
+			}
+			exchange(kUserSelect, words);
+			for (int i = 0; i < 100; ++i) sys_cycle();
+			toggle ^= 0x400;
+			check(t.ps2_key == (toggle | event.key), "ps2_key is " + std::to_string(t.ps2_key) + ", not " +
+				std::to_string(toggle | event.key));
+			drain();
+		}
+		// A full FIFO at once.
+		std::vector<uint16_t> full{0x05};
+		for (int i = 0; i < 31; ++i) {
+			full.push_back(uint16_t(0x40 + i));
+			sent.push_back(uint8_t(0x40 + i));
+		}
+		exchange(kUserSelect, full);
+		drain();
+		check(ps2 == sent, "the PS/2 line sent " + std::to_string(ps2.size()) + " of " + std::to_string(sent.size()) + " bytes");
+		// PS2DIV is 20: a PS/2 clock is 42 core clocks. The runtime allows a
+		// byte 2 ms, 20 clocks at the slowest rate a keyboard may run.
+		const uint64_t clocks = ps2_worst / 42;
+		check(clocks <= 20, "a PS/2 byte took " + std::to_string(clocks) + " clocks");
+		std::printf("  %zu key commands, %zu PS/2 bytes, at most %llu PS/2 clocks a byte\n", events.size(), ps2.size(),
+			(unsigned long long)clocks);
 	}
 
 	void sys_cycle()
@@ -319,8 +396,10 @@ void run(uint64_t core_period_ps, bool wide)
 {
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
-	check(b.read(kVersion) == 0x0001000d, "wrong fes.mister-shell version");
+	const uint32_t version = b.read(kVersion);
+	check(version >> 16 == 1 && (version & 0xffff) >= 13, "the shell is older than the sector burst");
 	b.refusals();
+	b.keys();
 	for (int wait : {0, 30}) {
 		b.wait_percent = wait;
 		for (size_t size : {size_t(1), size_t(2), size_t(1023), size_t(1024), size_t(1025), size_t(5000)}) {

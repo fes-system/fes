@@ -153,6 +153,53 @@ start:
     outb %al, $0x60
     popw %ds
     sti
+    .ifdef PC286_FES_VGA
+    /* Original VGA only. Verify VBE is absent, text cursor outputs survive
+     * the 16-bit INT 10h frame, and the six-bit DAC can be read back. */
+    movw $0x4f00, %ax
+    int $0x10
+    cmpw $0x004f, %ax
+    je fail
+    movw $3, %ax
+    int $0x10
+    movw $0x0200, %ax
+    xorw %bx, %bx
+    movw $0x040a, %dx
+    int $0x10
+    movw $0x0300, %ax
+    xorw %dx, %dx
+    int $0x10
+    cmpw $0x040a, %dx
+    jne fail
+    movw $0x0f00, %ax
+    int $0x10
+    cmpw $0x5003, %ax
+    jne fail
+    movw $0x1010, %ax
+    movw $0x007e, %bx
+    movw $0x1122, %cx
+    movw $0x3300, %dx
+    int $0x10
+    movw $0x1015, %ax
+    xorw %cx, %cx
+    xorw %dx, %dx
+    int $0x10
+    cmpw $0x1122, %cx
+    jne fail
+    cmpb $0x33, %dh
+    jne fail
+    movw $0x0012, %ax
+    int $0x10
+    xorw %bx, %bx
+    movw $40, %cx
+    movw $25, %dx
+    movw $0x0c09, %ax
+    int $0x10
+    movw $0x0d00, %ax
+    int $0x10
+    cmpb $9, %al
+    jne fail
+    .endif
     movw $0x0013, %ax
     int $0x10
     /* Civilization programs the VGA DAC with REP OUTSB. Write two

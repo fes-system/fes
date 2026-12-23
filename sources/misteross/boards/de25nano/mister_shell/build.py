@@ -80,7 +80,7 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 # video_freak and the effects under them are not offered.
 SYS_HELPERS = ("iir_filter.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
+LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
@@ -99,7 +99,7 @@ IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
@@ -131,9 +131,12 @@ PORT_SDC = "fes/port.sdc"
 #                               SDRAM_nCS picks one of the board's two chips, as
 #                               on MiSTer's 128 MB module, and the runtime tells
 #                               the core it has 128 MB
+#   forwarded_clock = N         optional: the core PLL output the altddio_out
+#                               forwards, when it is not the controller's clock
+#                               but a phase of its own at the same rate (N64)
 PORT_SDRAM = "fes/sdram.toml"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
-SDRAM_TABLE_OPTIONAL = {"chips"}
+SDRAM_TABLE_OPTIONAL = {"chips", "forwarded_clock"}
 SDRAM_CHIPS = (1, 2)
 # The component parameter build.py sets from a port's table (1.7).
 SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
@@ -437,6 +440,7 @@ def _inspect(tree, *, reconfig_profiles=None):
         if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
             problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
     except port.PortError as error:
         problems.append(str(error))
@@ -1117,11 +1121,19 @@ def port_sdram(tree):
         raise PortSpecError(f"{where}: chips is 1 or 2, the board's SDRAM chips the core addresses")
     if whole("controller_clock") < 0:
         raise PortSpecError(f"{where}: controller_clock is a core PLL output index")
+    if "forwarded_clock" in table and (whole("forwarded_clock") < 0
+                                       or table["forwarded_clock"] == table["controller_clock"]):
+        raise PortSpecError(f"{where}: forwarded_clock is a core PLL output index other than controller_clock's")
     read = table["read_clock"]
     if isinstance(read, bool) or not isinstance(read, (int, float)) or read <= 0 or (read * 2) != int(read * 2):
         raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
     sdram_read_multicycle(table, where)
     return data, table
+
+
+def sdram_forwarded_clock(table):
+    """The core PLL output SDRAM_CLK forwards inverted: the controller's own clock unless the table names one."""
+    return table.get("forwarded_clock", table["controller_clock"])
 
 
 def sdram_chips(sdram):
@@ -1143,7 +1155,12 @@ def sdram_read_multicycle(table, where):
     next DRAM_CLK edge, one clock after its launch, and the setup multicycle
     already moves the hold check to the capture edge against that next word.
     A hold multicycle of 1 would move it a clock earlier, to an edge whose
-    sample nothing reads, and time nothing."""
+    sample nothing reads, and time nothing.
+
+    A forwarded clock of its own (forwarded_clock) has the controller clock's
+    rate and rises on the pin within the clock after the edge that puts READ
+    there (sdram_controller_problems checks both), so a rising-edge register's
+    count of capture edges is the same whatever its phase."""
     gap = table["read_clock"] - table["cas_latency"] + 0.5
     falling = int(table["read_clock"] * 2) % 2 == 1
     setup = int(gap - (1.0 if falling else 0.5)) + 1
@@ -1153,11 +1170,32 @@ def sdram_read_multicycle(table, where):
     return setup, 0, falling
 
 
+def sdram_pin_phase_ps(pll, table):
+    """How long after the controller clock's edge the pin's clock (the forwarded clock inverted) rises."""
+    controller = pll.outputs[table["controller_clock"]]
+    forwarded = pll.outputs[sdram_forwarded_clock(table)]
+    period = 1e6 / controller.frequency_mhz
+    return (forwarded.phase_ps - controller.phase_ps + period / 2) % period
+
+
 def sdram_controller_problems(pll, table, profiles, where):
     """The settings in which the controller clock runs faster than the chips allow at its CAS latency."""
     index, latency = table["controller_clock"], table["cas_latency"]
     if index >= len(pll.outputs):
         return [f"{where}: the core PLL has no output {index}"]
+    forwarded = sdram_forwarded_clock(table)
+    if forwarded != index:
+        if forwarded >= len(pll.outputs):
+            return [f"{where}: the core PLL has no output {forwarded}"]
+        if profiles:
+            return [f"{where}: forwarded_clock needs a PLL that is not retuned"]
+        controller, pin = pll.outputs[index], pll.outputs[forwarded]
+        if pin.frequency_mhz != controller.frequency_mhz or pin.duty_cycle != 50:
+            return [f"{where}: outclk_{forwarded} is not outclk_{index}'s rate at half duty"]
+        if table["read_clock"] != int(table["read_clock"]):
+            return [f"{where}: forwarded_clock takes a read on a rising edge"]
+        if sdram_pin_phase_ps(pll, table) <= 0:
+            return [f"{where}: the pin's clock rises with outclk_{index}"]
     settings = [("setting 0", pll.outputs[index].frequency_mhz * 1e6)]
     settings += [(f"K={entry['k']}", float(entry["targets_hz"][index])) for entry in profiles or ()]
     tck_ns = SDRAM_CAS[latency]["tck_ns"]
@@ -1203,19 +1241,40 @@ def sdram_read_sdc(core_id, table):
     setup, hold, falling = sdram_read_multicycle(table, core_id)
     edge, to = ("falling", "-fall_to") if falling else ("rising", "-rise_to")
     tac = SDRAM_CAS[latency]["tac_ns"]
+    if "forwarded_clock" in table:
+        # DRAM_CLK's master is a phase of its own; the controller's clock is
+        # the last IOPLL's output of the table's index, whatever the plan
+        # made of the PLL (single, _s2 of a cascade).
+        index = table["controller_clock"]
+        owner = f" (the core PLL's outclk_{index})"
+        gap = f"{read - latency + 1:g} capture edges"
+        controller = f"""set sdram_controller {{}}
+foreach_in_collection clock [get_clocks -nowarn "${{base}}|emu|pll|*_outclk{index}"] {{
+    set name [get_clock_info -name $clock]
+    if {{![string match "*|u_s1|*" $name]}} {{lappend sdram_controller $name}}
+}}
+if {{[llength $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock changed: $sdram_controller"}}
+set sdram_controller [get_clocks $sdram_controller]
+if {{[get_clock_info -master_clock [get_clocks DRAM_CLK]] eq [get_clock_info -name $sdram_controller]}} {{
+    error "{core_id} forwards its controller clock, not the clock its table names"
+}}"""
+    else:
+        owner = " (DRAM_CLK's master)"
+        gap = f"{read - latency + 0.5:g} clocks"
+        controller = "set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]"
     return f"""
 # {core_id}'s SDRAM read (its {PORT_SDRAM}): CAS latency {latency}; the
 # controller takes the word on the {edge} edge {read:g} clocks after the edge
 # that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
 # tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6, Rev. 0A,
-# Table 11). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
+# Table 11). The capture edge is {gap} after that DRAM_CLK
 # edge: a setup multicycle of {setup} from the default. Hold is checked at that
 # edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
-# Only registers on the controller clock (DRAM_CLK's master) take it, and
+# Only registers on the controller clock{owner} take it, and
 # only on that edge; any other capture of DRAM_DQ keeps the default analysis.
 if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
-set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]
+{controller}
 if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
 set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
@@ -1533,6 +1592,37 @@ CAPTURE_INTERFACES = (("fes.fabric.de25-hps-window", 1, 0, True),
 # A port that names file types (fes/port.toml media_profile.extensions) also
 # requires these: the runtime sends a file to the core as Main_MiSTer does.
 FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
+# A port that lists this in fes/port.toml interfaces takes a keyboard: the
+# runtime sends hps_io the keys as Main_MiSTer does. Any other core has none,
+# so a console core's keys stay pad buttons.
+KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
+# hps_io's keyboard outputs, connected to something.
+KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
+
+
+def _keyboard_declared(metadata):
+    """Whether the port metadata lists fes.keyboard.hid; any version but 1.0 is refused."""
+    for item in (metadata or {}).get("interfaces") or ():
+        if item["id"] == KEYBOARD_INTERFACE[0]:
+            if (item["major"], item["minor"]) != KEYBOARD_INTERFACE[1:]:
+                raise PortSpecError("fes.mister-shell offers fes.keyboard.hid 1.0 only")
+            return True
+    return False
+
+
+def _keyboard_problems(tree, top):
+    """What stops a port that declares the keyboard from having one."""
+    source = Path(tree) / "fes/port.toml"
+    if not source.is_file():
+        return []
+    try:
+        if not _keyboard_declared(tomllib.loads(source.read_text())):
+            return []
+    except (PortSpecError, tomllib.TOMLDecodeError) as error:
+        return [f"fes/port.toml: {error}"]
+    if KEYBOARD_PORT.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+        return []
+    return [f"fes/port.toml lists fes.keyboard.hid, but {top.name} connects neither ps2_key nor ps2_kbd_clk_out of hps_io"]
 
 
 def port_interfaces(metadata=None):
@@ -1540,7 +1630,8 @@ def port_interfaces(metadata=None):
     files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
-            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
+            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
+            *((KEYBOARD_INTERFACE,) if _keyboard_declared(metadata) else ()))
 
 
 def _machine(spec=None, port_source=None, root=None):
