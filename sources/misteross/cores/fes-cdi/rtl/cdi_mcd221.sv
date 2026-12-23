@@ -25,7 +25,9 @@
 //               bit 11 stereo, 12 18.9 kHz, 13 8 bits, 3 emphasis, the
 //               coding byte's bits 0, 2, 4 and 6
 //   h25A6 APCR  a word with bit 5 asks the audio processor for its
-//               interrupt: ISR bit 3 and ASTAT bit 7 are set at once
+//               interrupt, ISR bit 3 and ASTAT bit 7: at once, or with bit
+//               7 when the sound in the ADPCM buffers has been played; a
+//               word with bit 6 takes such a wait back
 //   h25AA ASTAT h0400, and bit 7 once the audio processor has interrupted
 //   h25B4       read: where the audio processor is playing, the word of the
 //               ADPCM buffers its sound group starts at
@@ -98,11 +100,17 @@
 //     one in FILE. Its Q is given as any sector's is, and the next sector
 //     goes to the same buffers, so the last one given stays as it was. A
 //     sector that is not mode 2 has no subheader and is always given.
-//   - The ROM writes APCR h00A0 for an interrupt now and h0020 for one when
-//     playing is done, and then waits for ISR bit 3 with ASTAT bit 7. With
-//     nothing ever playing, both are answered at once. ASTAT's bit 7 is not
-//     cleared again, and its h0400 is the reset value the cdichips notes
-//     give; the ROM is not seen to need either.
+//   - The ROM writes APCR h0020 or h00A0 and then waits for ISR bit 3 with
+//     ASTAT bit 7. It writes h0020 to break off, and h00A0 once a sound
+//     map's last buffer is filled, or for a play asked for while another's
+//     sound is on; at the interrupt it stops the player. When more sound is
+//     queued before that, it writes h0040 and fills the free buffer. So
+//     h00A0 is taken as asking for the end of the sound and h0040 as no
+//     longer asking; with nothing to play h00A0 is answered at once.
+//     Answered at once while a buffer was still to play, it cost
+//     Burn:Cycle's music the last buffer of each sound map. ASTAT's bit 7 is not cleared
+//     again, and its h0400 is the reset value the cdichips notes give; the
+//     ROM is not seen to need either.
 //   - The registers repeat every 16 KB: the chip has address pins A13-A1.
 //   - An audio sector of a TACS channel goes to an ADPCM buffer while
 //     decoding is on: the cdichips notes say it is decoded "without being
@@ -187,6 +195,7 @@ module cdi_mcd221 #(
     logic [15:0] ier, isr;
     logic [7:0]  bman;
     logic        decoding, taking, set, between, audio_int;
+    logic        end_asked;                    // an interrupt asked for at the sound's end
     logic [11:0] main_n;
     logic [3:0]  q_n;
     logic [7:0]  high;
@@ -300,10 +309,11 @@ module cdi_mcd221 #(
                     armed <= 1'b0;
                 end else if (wdata[3]) selecting <= 1'b1;
                 APCR: begin
-                    if (wdata[5]) begin
+                    if (wdata[5] && !wdata[7]) begin
                         isr[3] <= 1'b1;
                         audio_int <= 1'b1;
                     end
+                    if (wdata[5] || wdata[6]) end_asked <= wdata[5] && wdata[7];
                     if (wdata[9]) begin
                         playing <= 1'b0;
                         bman[1:0] <= 2'b00;
@@ -390,6 +400,14 @@ module cdi_mcd221 #(
             skip <= 1'b0;
             main_n <= 12'd0;
             q_n <= 4'd0;
+        end
+
+        // The interrupt asked for at the sound's end; a write that takes the
+        // asking back comes first.
+        if (end_asked && !(playing && bman[1:0] != 2'b00) && !(mine && we && addr == APCR)) begin
+            end_asked <= 1'b0;
+            isr[3] <= 1'b1;
+            audio_int <= 1'b1;
         end
 
         // The audio processor: a tick at 37.8 kHz, and between ticks the
@@ -497,6 +515,7 @@ module cdi_mcd221 #(
             file <= 8'd0;
             skip <= 1'b0;
             audio_int <= 1'b0;
+            end_asked <= 1'b0;
             taking <= 1'b0;
             between <= 1'b0;
             set <= 1'b0;

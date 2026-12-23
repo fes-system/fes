@@ -263,6 +263,9 @@ void status() {
     part.write(APCR, 0x00a0);
     equal("audio: asked for its interrupt, the audio processor gives it", part.top.c_irq, 1);
     equal("audio: ISR bit 3, with ASTAT bit 7", uint32_t(part.read(ISR)) << 16 | part.read(ASTAT), 0x00080480);
+    part.write(APCR, 0x0020);
+    equal("audio: and at once without bit 7", part.top.c_irq, 1);
+    part.read(ISR);
     part.write(IER, 0x0000);
     equal("drive: status with a disc in and the tray shut", part.ask(0xb0000000), 0xb0000205);
     equal("drive: the disc's start", part.ask(0xb1000000), 0xb1000200);
@@ -639,6 +642,38 @@ void from_memory() {
     const std::vector<long> gaps = find(part.sound, from, {a, b, c}, silent);
     equal("sound from memory: stereo 18.9 kHz, mono 37.8 kHz, 8-bit mono, each exact, one after another",
           gaps.size() == 2 && gaps[0] == 0 && gaps[1] == 0, 1);
+    // The sound's end, asked for as ciapdriv asks once a sound map's last
+    // buffer is filled: not before that buffer is played, and not at all
+    // when more sound is queued first.
+    part.write(APCR, 0x0200);
+    part.write(IER, 0x000a);
+    fill(0, a);
+    fill(1, b);
+    const size_t again = part.sound.size();
+    part.write(APCR, 0x0140);
+    part.interrupt(20 * FRAME);
+    equal("sound's end: a buffer still to play", uint32_t(part.read(ISR)) << 16 | (part.read(BMAN) & 3), 0x00020002);
+    part.write(APCR, 0x00a0);
+    equal("sound's end: asked for, not given yet", part.interrupt(2 * FRAME), 0);
+    part.write(APCR, 0x0040);
+    fill(0, c);
+    part.interrupt(20 * FRAME);
+    equal("sound's end: taken back, only the buffer's end is told", part.read(ISR), 0x0002);
+    part.write(APCR, 0x00a0);
+    equal("sound's end: asked for again, not given yet", part.interrupt(FRAME), 0);
+    part.interrupt(20 * FRAME);
+    part.clock();
+    equal("sound's end: given when the last buffer is played", uint32_t(part.read(ISR)) << 16 | (part.read(BMAN) & 3), 0x000a0000);
+    equal("sound's end: given once", part.interrupt(FRAME), 0);
+    const std::vector<long> whole = find(part.sound, again, {a, b, c}, silent);
+    equal("sound's end: and no sound is lost by the asking", whole.size() == 2 && whole[0] == 0 && whole[1] == 0, 1);
+    fill(0, a);
+    part.write(APCR, 0x0140);
+    part.write(APCR, 0x00a0);
+    equal("sound's end: with the sound going on, not given", part.interrupt(FRAME), 0);
+    part.write(APCR, 0x0200);
+    for (unsigned n = 0; n < 4; ++n) part.clock();
+    equal("sound's end: stopped, there is no more to wait for", part.read(ISR), 0x0008);
 }
 
 }  // namespace
