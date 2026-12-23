@@ -20,14 +20,15 @@ type protocol2CaptureAudioControl interface {
 }
 
 type captureAudioEnvelope struct {
-	Source       string `json:"source"`
-	SampleRate   uint32 `json:"sample_rate"`
-	Channels     uint16 `json:"channels"`
-	SampleFormat string `json:"sample_format"`
-	Frames       uint32 `json:"frames"`
-	ByteCount    uint32 `json:"byte_count"`
-	Sequence     uint32 `json:"sequence"`
-	MonotonicNS  uint64 `json:"monotonic_ns"`
+	Source        string `json:"source"`
+	SampleRate    uint32 `json:"sample_rate"`
+	Channels      uint16 `json:"channels"`
+	SampleFormat  string `json:"sample_format"`
+	Frames        uint32 `json:"frames"`
+	ByteCount     uint32 `json:"byte_count"`
+	FirstSequence uint32 `json:"first_sequence"`
+	Sequence      uint32 `json:"sequence"`
+	MonotonicNS   uint64 `json:"monotonic_ns"`
 }
 
 func (c *Client) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, error) {
@@ -113,6 +114,7 @@ func decodeCaptureAudioResponse(line []byte, fds []int) (protocol.CapturedAudio,
 		meta.SampleRate != protocol.AudioSampleRate ||
 		meta.Channels != protocol.AudioChannels ||
 		meta.Frames == 0 ||
+		meta.FirstSequence == 0 ||
 		uint64(meta.ByteCount) != uint64(meta.Frames)*uint64(meta.Channels)*2 ||
 		meta.ByteCount > protocol.MaxAudioChunkBytes {
 		return protocol.CapturedAudio{}, errInvalidRuntimeResponse
@@ -145,14 +147,15 @@ func decodeCaptureAudioResponse(line []byte, fds []int) (protocol.CapturedAudio,
 
 	out := protocol.CapturedAudio{
 		Meta: protocol.AudioChunkMetadata{
-			Source:       meta.Source,
-			SampleRate:   meta.SampleRate,
-			Channels:     meta.Channels,
-			SampleFormat: meta.SampleFormat,
-			Frames:       meta.Frames,
-			ByteCount:    meta.ByteCount,
-			Sequence:     meta.Sequence,
-			MonotonicNS:  meta.MonotonicNS,
+			Source:        meta.Source,
+			SampleRate:    meta.SampleRate,
+			Channels:      meta.Channels,
+			SampleFormat:  meta.SampleFormat,
+			Frames:        meta.Frames,
+			ByteCount:     meta.ByteCount,
+			FirstSequence: meta.FirstSequence,
+			Sequence:      meta.Sequence,
+			MonotonicNS:   meta.MonotonicNS,
 		},
 		Data: data,
 	}

@@ -667,15 +667,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
-// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+// Contiguous 48 kHz stereo s16le blocks of one source, copied from the
+// non-blocking audio tap. The capture follows the previous one without a gap
+// when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
 	std::string source;          // "pcm1", "pcm2", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
-	std::uint32_t sequence = 0;
-	std::uint64_t monotonic_ns = 0;
+	std::uint32_t first_sequence = 0; // first tap block in pcm
+	std::uint32_t sequence = 0;       // last tap block in pcm
+	std::uint64_t monotonic_ns = 0;   // when the first block was captured
 	std::string pcm;             // frames * channels * 2 bytes, little-endian
 };
 
@@ -736,6 +739,13 @@ struct HdmiPrShellStatus {
 	// Internal runtime metadata (omitted from wire serialization).
 	bool has_active_descriptor = false;
 	CoreDescriptor active_descriptor;
+};
+
+// The first two EDID blocks, unchecked; the bytes are zero unless complete.
+struct DisplayEdid {
+ enum class Result { reading, complete, none, no_acknowledge };
+ Result result = Result::reading;
+ std::array<std::uint8_t, 256> bytes{};
 };
 
 class Hardware {
@@ -816,6 +826,11 @@ public:
  }
  // The refresh rate the 720p raster was last given.
  virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
+ // The display's EDID as the loaded design last read it. unsupported_interface:
+ // what is loaded now does not read it, which says nothing about the display.
+ virtual Error ReadDisplayEdid(DisplayEdid*) {
+  return {ErrorCode::unsupported_interface, "the display's EDID is not readable now", "menu"};
+ }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
   (void)frames;
@@ -1151,6 +1166,7 @@ public:
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
  Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
  Error SetDisplayRefresh(std::uint32_t hz);
+ Error ReadDisplayEdid(DisplayEdid* result);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live

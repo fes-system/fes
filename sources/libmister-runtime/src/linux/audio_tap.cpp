@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "linux/audio_tap.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <ctime>
+#include <iterator>
 #include <thread>
 
 #if defined(__linux__)
@@ -88,9 +90,11 @@ void AudioTap::Start(Hardware* hardware)
 	hardware_ = hardware;
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
-		ring_.assign(kRingChunks, Slot{});
-		next_seq_ = 1;
-		newest_seq_ = 0;
+		ring_.clear();
+		ring_frames_ = 0;
+		// Numbers continue across restarts, with a gap, so a reader's
+		// after_seq from the previous run cannot match a new block.
+		lost_samples_ = next_seq_ != 1;
 		dropped_ = 0;
 		pcm1_last_ = 0;
 		pcm_last_magic_ = 0;
@@ -118,20 +122,20 @@ void AudioTap::Stop()
 void AudioTap::Publish(CapturedAudioChunk chunk)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (ring_.empty()) ring_.assign(kRingChunks, Slot{});
-	chunk.sequence = next_seq_++;
-	if (chunk.sequence == 0) chunk.sequence = next_seq_++;
+	if (lost_samples_) ++next_seq_;
+	lost_samples_ = false;
+	if (next_seq_ == 0) next_seq_ = 1;
+	chunk.first_sequence = chunk.sequence = next_seq_++;
 	if (chunk.monotonic_ns == 0) chunk.monotonic_ns = MonoNs();
 	chunk.sample_rate = kSampleRate;
 	chunk.channels = kChannels;
-	const std::uint32_t seq = chunk.sequence;
-	Slot& slot = ring_[seq % kRingChunks];
-	if (slot.chunk.sequence != 0 && newest_seq_ >= kRingChunks &&
-		seq - slot.chunk.sequence >= kRingChunks) {
+	ring_frames_ += chunk.frames;
+	ring_.push_back(std::move(chunk));
+	while (ring_frames_ > kRingFrames) {
+		ring_frames_ -= ring_.front().frames;
+		ring_.pop_front();
 		dropped_.fetch_add(1);
 	}
-	slot.chunk = std::move(chunk);
-	newest_seq_ = seq;
 	cv_.notify_all();
 }
 
@@ -151,24 +155,28 @@ Error AudioTap::Capture(std::uint32_t after_seq, CapturedAudioChunk* result)
 	*result = {};
 	std::unique_lock<std::mutex> lock(mutex_);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
-	while (running_ && (newest_seq_ == 0 || newest_seq_ == after_seq)) {
+	while (running_ && (ring_.empty() || ring_.back().sequence == after_seq)) {
 		if (cv_.wait_until(lock, deadline) == std::cv_status::timeout) break;
 	}
-	if (newest_seq_ == 0)
+	if (ring_.empty())
 		return {ErrorCode::io_failed, "audio tap produced no chunk", "capture"};
-	if (after_seq != 0 && newest_seq_ == after_seq)
+	if (ring_.back().sequence == after_seq)
 		return {ErrorCode::io_failed, "audio tap produced no new chunk", "capture"};
-	std::uint32_t want = after_seq == 0 ? newest_seq_ : after_seq + 1;
-	if (after_seq != 0 && newest_seq_ > after_seq + kRingChunks) {
-		want = newest_seq_ - static_cast<std::uint32_t>(kRingChunks) + 1;
-		if (want == 0) want = 1;
+	auto block = std::prev(ring_.end());
+	if (after_seq != 0) {
+		// The serial comparison survives sequence wrap. An after_seq the tap has
+		// not reached is from before a daemon restart: resume at the oldest.
+		block = std::find_if(ring_.begin(), ring_.end(), [&](const CapturedAudioChunk& entry) {
+			return static_cast<std::int32_t>(entry.sequence - after_seq) > 0;
+		});
+		if (block == ring_.end()) block = ring_.begin();
 	}
-	if (want > newest_seq_) want = newest_seq_;
-	const Slot& slot = ring_[want % kRingChunks];
-	if (slot.chunk.sequence != want) {
-		*result = ring_[newest_seq_ % kRingChunks].chunk;
-	} else {
-		*result = slot.chunk;
+	*result = *block;
+	while (++block != ring_.end() && block->sequence == result->sequence + 1 &&
+		block->source == result->source) {
+		result->pcm += block->pcm;
+		result->frames += block->frames;
+		result->sequence = block->sequence;
 	}
 	if (result->pcm.empty() || result->frames == 0)
 		return {ErrorCode::io_failed, "audio tap chunk empty", "capture"};
@@ -240,6 +248,7 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 		if (dist > kPcm1Slots) {
 			pcm1_last_ = newest;
 			sequence = newest;
+			lost_samples_ = true;
 		}
 	}
 	const volatile std::uint32_t* slot =
@@ -295,6 +304,8 @@ bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
 		return false;
 	}
 	if (status != Hardware::AudioCaptureFifoRead::ok) {
+		// Reattaching clears the FIFO, so its samples until then are lost.
+		if (fifo_attached_) lost_samples_ = true;
 		fifo_attached_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;
@@ -344,6 +355,7 @@ void AudioTap::Run()
 	while (running_) {
 		CapturedAudioChunk live;
 		if (ReadPcm1(&live)) {
+			if (!fifo_accum_.empty()) lost_samples_ = true;
 			fifo_accum_.clear();
 			fifo_accum_start_ns_ = 0;
 			Publish(std::move(live));
@@ -362,7 +374,10 @@ void AudioTap::Run()
 		const auto tick = std::chrono::steady_clock::now();
 		if (tick >= next_silence) {
 			EmitSilence();
-			next_silence = tick + std::chrono::milliseconds(20);
+			// Pace from the previous deadline: pacing from now would lose the
+			// polling delay on every block.
+			next_silence += std::chrono::milliseconds(20);
+			if (next_silence < tick) next_silence = tick + std::chrono::milliseconds(20);
 		} else {
 			std::this_thread::sleep_for(std::chrono::milliseconds(2));
 		}

@@ -487,6 +487,7 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		CoreIcon:               a.coreInfo.Icon,
 		KitName:                a.shownKitName,
 		SetupStatus:            a.shownSetupStatus,
+		DevMode:                a.shownDevMode,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
 		InitialCoreID:          coreID,

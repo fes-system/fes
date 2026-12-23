@@ -2125,12 +2125,16 @@ the corresponding black RGB24 image before the first presenter frame.
 
 ### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
 
-`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
-48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
-non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
-IPC consumers, and a full ring drops the oldest chunk. Live samples are
-read from the HPS window audio ring at offset `0x01005000` (64 slots ×
-1024 B + 4 KiB head page) when mapped, accepting either:
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies every
+contiguous 48 kHz stereo `s16le` block of one source after `after_seq` from
+`AudioTap` (only the newest block when `after_seq` is 0). The tap is a bounded
+non-blocking ring holding 1 s whatever the block size: the producer never
+waits for HTTP or IPC consumers, and a full ring drops the oldest block.
+Blocks are numbered consecutively, and a number is skipped where the tap lost
+samples or restarted, so a capture whose `first_sequence` is not the previous
+`sequence + 1` follows a gap. Overflow inside the FPGA capture FIFO itself is
+not reported. Live samples are read from the HPS window audio ring at offset
+`0x01005000` (64 slots × 1024 B + 4 KiB head page) when mapped, accepting either:
 
 - **`PCM1`** (magic `0x314d4350`, `source="pcm1"`): legacy pc386/pcp5 ring
   carrying 256 signed-16 LE mono samples upmixed to dual-mono stereo.
@@ -2143,8 +2147,10 @@ read from the HPS window audio ring at offset `0x01005000` (64 slots ×
 
 Each `PCM1`/`PCM2` block is accepted only after publication fences,
 `sample_rate == 48000` (plus `channels == 2` for `PCM2`), and a matching
-IEEE CRC-32 of the 512-byte payload; changing magic resets sequence
-tracking cleanly. When no `PCM1`/`PCM2` ring is available and the DE25
+IEEE CRC-32 of the 512-byte payload. Intentional producer sequence skips
+(e.g. a dropped `PCM2` block under DDR backpressure) advance forward to the
+next valid published slot up to `head` and mark the gap in `first_sequence`;
+changing magic resets sequence tracking cleanly. When no `PCM1`/`PCM2` ring is available and the DE25
 persistent HDMI+PR shell exposes the `0x4143` stereo capture FIFO
 (`fes_pr_bridge.computer` offsets `0x28`/`0x2c`, `source="fpga_fifo"`),
 the tap drains LRCLK-paced stereo frames from it without blocking
@@ -2156,5 +2162,6 @@ keep moving. Daemon Protocol 2 operation
 `capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
 `memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
 (`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
-`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`byte_count`, `first_sequence`, `sequence`, `monotonic_ns` of the first
+block) for `mister-agent`'s
 `/v1/audio/stream` endpoint.

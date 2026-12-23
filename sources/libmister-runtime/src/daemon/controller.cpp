@@ -63,6 +63,12 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
   result=runtime_.PlayMenuAudio(request.menu_audio_pcm);break;
  case Operation::display_refresh:
   result=runtime_.SetDisplayRefresh(request.refresh_hz);break;
+ case Operation::display_edid: {
+  DisplayEdid edid;
+  result=runtime_.ReadDisplayEdid(&edid);
+  return Respond(request.protocol,result,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,nullptr,
+   nullptr,nullptr,nullptr,result.ok()?&edid:nullptr);
+ }
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
@@ -355,6 +361,7 @@ std::string Controller::CaptureAudio(const Request& request, int* fd)
     reply.channels = chunk.channels;
     reply.frames = chunk.frames;
     reply.byte_count = static_cast<std::uint32_t>(chunk.pcm.size());
+    reply.first_sequence = chunk.first_sequence;
     reply.sequence = chunk.sequence;
     reply.monotonic_ns = chunk.monotonic_ns;
     *fd = image;
@@ -421,11 +428,12 @@ std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
 	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi,
 	const HdmiPrShellStatus* hdmi_pr_shell, const FrameCaptureReply* frame_capture,
-	const AudioCaptureReply* audio_capture, const std::vector<CoreOption>* core_options)
+	const AudioCaptureReply* audio_capture, const std::vector<CoreOption>* core_options,
+	const DisplayEdid* display_edid)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, display_edid);
 }
 
 } // namespace daemon

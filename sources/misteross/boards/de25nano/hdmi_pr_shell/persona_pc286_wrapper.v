@@ -21,7 +21,8 @@ module hdmi_pr_realcore_slot_pc286 (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0]  PERSONA_ID = 32'hc003000b;
     localparam [127:0] PC286_BUILD_ID = 128'h000000000000000000000000c003000b;
@@ -204,7 +205,8 @@ module hdmi_pr_realcore_slot_pc286 (
             pr_rsp_valid <= 1'b0;
             pr_rsp_data  <= 32'd0;
             gpi          <= 32'd0;
-            audio_sample <= 16'd0;
+            audio_left   <= 16'd0;
+            audio_right  <= 16'd0;
         end else begin
             if (grant_q && exec_reset && ddr_hold) begin
                 restart_held <= 5'b00000;
@@ -221,7 +223,8 @@ module hdmi_pr_realcore_slot_pc286 (
                 endcase
             end
             gpi          <= sys_gpi;
-            audio_sample <= sys_sample;
+            audio_left   <= sys_sample;
+            audio_right  <= sys_sample;
         end
     end
 endmodule

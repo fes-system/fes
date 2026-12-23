@@ -1537,6 +1537,27 @@ class Main(unittest.TestCase):
         t.start()
         return srv, t, f"http://127.0.0.1:{srv.server_port}/api/v1/session/audio/stream?format=wav"
 
+    def _recorder_after(self, tmp: str, *, recorded_s: float, elapsed_s: float):
+        rec = conf.NetworkAudioRecorder(Path(tmp), "http://127.0.0.1/unused")
+        rec.frames = int(recorded_s * 48000)
+        rec._first_audio = 100.0
+        return rec, mock.patch("scripts.de25_conformance.time.monotonic", return_value=100.0 + elapsed_s)
+
+    def test_network_audio_recorder_refuses_a_recording_shorter_than_real_time(self) -> None:
+        # The 2026-12-22 CD-i kit recordings: 5.6 s of sound from 20.5 s.
+        for recorded_s, elapsed_s in ((5.6, 20.5), (18.0, 20.5), (1.0, 3.0)):
+            with self.subTest(recorded_s=recorded_s), tempfile.TemporaryDirectory() as tmp:
+                rec, clock = self._recorder_after(tmp, recorded_s=recorded_s, elapsed_s=elapsed_s)
+                with clock, self.assertRaisesRegex(conf.AudioError, "lost sound"):
+                    rec.stop()
+
+    def test_network_audio_recorder_accepts_a_real_time_recording(self) -> None:
+        for recorded_s, elapsed_s in ((20.3, 20.5), (0.1, 0.2), (30.0, 5.0)):
+            with self.subTest(recorded_s=recorded_s), tempfile.TemporaryDirectory() as tmp:
+                rec, clock = self._recorder_after(tmp, recorded_s=recorded_s, elapsed_s=elapsed_s)
+                with clock:
+                    rec.stop()
+
     def test_network_audio_fpga_fifo_tone_passes(self) -> None:
         srv, t, url = self._start_wav_server(source="fpga_fifo", amplitude=8000.0, freq_hz=440.0, chunks=50)
         try:

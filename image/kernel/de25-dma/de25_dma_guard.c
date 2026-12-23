@@ -3,12 +3,13 @@
 #include <linux/errno.h>
 #include <linux/build_bug.h>
 #include <linux/kernel.h>
+#include <linux/string.h>
 
 #include "de25_dma_guard.h"
 #include "generated/fes_de25_scanout.h"
 
 static_assert(FES_DE25_SCANOUT_SPAN == FES_DE25_SCANOUT_GUARD_ID_OFFSET);
-static_assert(FES_DE25_SCANOUT_GUARD_TIMEOUT_OFFSET + sizeof(u32) <= FES_DE25_SCANOUT_CONTROL_SPAN);
+static_assert(FES_DE25_SCANOUT_GUARD_EDID_DATA_OFFSET + sizeof(u32) <= FES_DE25_SCANOUT_CONTROL_SPAN);
 
 static u32 guard_read(struct fes_de25_dma_guard *guard, u32 offset)
 {
@@ -159,6 +160,44 @@ int fes_de25_guard_write(struct fes_de25_dma_guard *guard, u32 offset, u32 value
 		mb();
 		ret = guard_ready(guard);
 	}
+	mutex_unlock(&guard->lock);
+	return ret;
+}
+
+int fes_de25_guard_edid(struct fes_de25_dma_guard *guard, u32 *result,
+		u8 data[FES_DE25_SCANOUT_EDID_BYTES])
+{
+	u32 status, offset;
+	__le32 word;
+	int ret;
+
+	if (!result || !data)
+		return -EINVAL;
+	*result = FES_DE25_SCANOUT_EDID_RESULT_READING;
+	memset(data, 0, FES_DE25_SCANOUT_EDID_BYTES);
+	if (!guard || !guard->base)
+		return -EINVAL;
+	mutex_lock(&guard->lock);
+	ret = guard_ready(guard);
+	if (ret)
+		goto out;
+	status = guard_read(guard, FES_DE25_SCANOUT_GUARD_EDID_STATUS_OFFSET);
+	if (status & FES_DE25_SCANOUT_EDID_VALID)
+		for (offset = 0; offset < FES_DE25_SCANOUT_EDID_BYTES; offset += sizeof(u32)) {
+			guard_write(guard, FES_DE25_SCANOUT_GUARD_EDID_STATUS_OFFSET, offset);
+			word = cpu_to_le32(guard_read(guard, FES_DE25_SCANOUT_GUARD_EDID_DATA_OFFSET));
+			memcpy(data + offset, &word, sizeof(word));
+		}
+	/* The pass number changes when the bytes become void. */
+	if (guard_read(guard, FES_DE25_SCANOUT_GUARD_EDID_STATUS_OFFSET) != status)
+		status = FES_DE25_SCANOUT_EDID_RESULT_READING;
+	mb();
+	ret = guard_ready(guard);
+	if (!ret)
+		*result = status & FES_DE25_SCANOUT_EDID_RESULT_MASK;
+	if (*result != FES_DE25_SCANOUT_EDID_RESULT_COMPLETE)
+		memset(data, 0, FES_DE25_SCANOUT_EDID_BYTES);
+out:
 	mutex_unlock(&guard->lock);
 	return ret;
 }

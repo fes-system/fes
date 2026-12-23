@@ -1344,6 +1344,7 @@ void TestCaptureAudioSocketExchange()
 	Contains(frame.line, "\"sample_format\":\"s16le\"");
 	Contains(frame.line, "\"sample_rate\":48000");
 	Contains(frame.line, "\"channels\":2");
+	Contains(frame.line, "\"first_sequence\":");
 	assert(frame.fds.size() == 1u);
 	char buf[4096]{};
 	const auto n = read(frame.fds[0], buf, sizeof(buf));
