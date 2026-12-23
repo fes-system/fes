@@ -3,7 +3,7 @@
     "repository": "fes-system/fes",
     "runtime_base_commit": "03b2fe6a2058ac0401a55a080828a40265159466",
     "note": "Reviewed fes.mister-shell 1.10 ABI contract (48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR 0x38 and AUDIO_CAP_POP 0x3c) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "6b70deb9dc3221081a540065d7a3c7c2576d4ad588e6c31b69bf3bb2aad62cf3"
+    "header_sha256": "27995868851084bda21ba589570973c98a2eabc933a45423e082f1599dd8682d"
   },
   "abi_major": 1,
   "abi_minor": 10,
@@ -27,6 +27,7 @@
     "FesMisterShellUartOffset": 40,
     "FesMisterShellFileDataOffset": 44,
     "FesMisterShellFileCommitOffset": 48,
+    "FesMisterShellAspectOffset": 52,
     "FesMisterShellAudioCapCsrOffset": 56,
     "FesMisterShellAudioCapPopOffset": 60,
     "FesMisterShellAudioCapMagic": 16707,
@@ -35,5 +36,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.10 stereo audio capture FIFO kit run; pending: 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

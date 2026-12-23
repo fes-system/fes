@@ -104,6 +104,7 @@ help:
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
+		"  check-fes-de25-combined-receipt  Check the committed two-client proof receipt against this tree" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -304,7 +305,8 @@ sim-fes-de25-x87:
 
 # The DE25 combined client proof against the runtime's DE25 computer and PR
 # control code, native client only. Pull requests that change its runtime
-# inputs run this for real; the nightly checks the committed native+AArch64
+# inputs run this for real; the nightly also runs
+# check-fes-de25-combined-receipt, which checks the committed native+AArch64
 # receipt (tests/fixtures/de25-combined-proof.json).
 .PHONY: sim-fes-de25-combined
 sim-fes-de25-combined:
@@ -312,6 +314,10 @@ sim-fes-de25-combined:
 	rm -rf build/sim/de25-combined-native
 	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
 		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
+
+.PHONY: check-fes-de25-combined-receipt
+check-fes-de25-combined-receipt:
+	$(PYTHON) scripts/check_de25_combined_receipt.py
 
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
@@ -3136,6 +3142,7 @@ sim-fes-pc286-fes-vga: pc286-fes-vga pc286-fes-bios pc286-board-firmware pc286-v
 	objcopy -O binary -j .text $(PC286_FES_VGA_BUILD)/at_video.o $(PC286_FES_VGA_BUILD)/atvga.com
 	mcopy -o -i $(PC286_FES_VGA_BUILD)/video.img@@32256 $(PC286_FES_VGA_BUILD)/atvga.com ::ATVGA.COM
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_FES_VGA_BUILD) $(PC286_FES_VGA_BUILD)/video.img --fes-bios
+	cmp $(PC286_BOARD_FW)/bios.bin $(PC286_FES_VGA_BUILD)/bios.bin
 	cmp $(PC286_BOARD_FW)/vgabios.bin $(PC286_FES_VGA_BUILD)/vgabios.bin
 	$(PC286_VIDEO_BUILD)/obj/Vnative_board $(PC286_BOARD_FW) $(PC286_FES_VGA_BUILD)/video.img --board-bios
 
@@ -3178,8 +3185,10 @@ PC286_BOARD_FW := $(PC286_NATIVE_BUILD)/board
 pc286-board-firmware:
 	mkdir -p $(PC286_BOARD_FW)
 	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_BOARD_FW)/vgabios.bin
-	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
-		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 -o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
+	$(AS) --32 -I$(PC286)/sim -I$(PC286)/firmware/fes_at286 \
+		--defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_FES_BIOS=1 \
+		-o $(PC286_BOARD_FW)/bios.o $(PC286)/sim/bootstrap.S
 	objcopy -O binary -j .text $(PC286_BOARD_FW)/bios.o $(PC286_BOARD_FW)/bios.bin
 
 PC286_DOS_DISK ?= $(PC286_NATIVE_BUILD)/pc286.img

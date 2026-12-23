@@ -34,6 +34,7 @@ constexpr std::uint32_t FesMisterShellPictureOffset = 0x24u;
 constexpr std::uint32_t FesMisterShellUartOffset = 0x28u;
 constexpr std::uint32_t FesMisterShellFileDataOffset = 0x2cu;
 constexpr std::uint32_t FesMisterShellFileCommitOffset = 0x30u;
+constexpr std::uint32_t FesMisterShellAspectOffset = 0x34u;
 constexpr std::uint32_t FesMisterShellAudioCapCsrOffset = 0x38u;
 constexpr std::uint32_t FesMisterShellAudioCapPopOffset = 0x3cu;
 constexpr std::uint32_t FesMisterShellAudioCapMagic = 0x4143u;

@@ -1215,10 +1215,12 @@ Native package admission also checks the board review, HPS I/O and seal inputs.
 `make test-frame-export` exercises the Dreamcast Bank B video reader and
 the prototype fixed-slot HPS DDR writer. It models Avalon
 wait and response cycles, concurrent guest reads, a 4 MiB VRAM bank crossing,
-slot reuse and three formats. RGB565 uses `FV56`, BGRX8888 uses `FVC1`, and
+slot reuse and four input formats. RGB555 expands to RGB565 by repeating
+the high green bit in the low green position. Both use `FV56`.
+BGRX8888 uses `FVC1`, and
 packed BGR888 uses `FV24`. The latter keeps the three native bytes per
 pixel and lets the runtime expand them before scaling. The first prototype
-copies 640-pixel rows of progressive 480-line frames or native 238-, 239-,
+copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. Short fields are padded to 240 rows. The PVR's
 latched field address and source stride determine which lines are copied.
 

@@ -31,14 +31,19 @@ description: >-
   drained. 1.7 adds the board's second SDRAM chip for a port whose reviewed
   SDRAM table asks for both: the core's SDRAM_nCS picks the chip, as on
   MiSTer's 128 MB module (DRAM_CS_n[1] its inverse), and STATUS
-  SDRAM_TWO_CHIPS says the image was built so. 1.8 and 1.9 are
-  the picture shape and rotation at 0x34 (PRs 821 and 850). 1.10 adds the 48 kHz stereo
-  0x4143 audio capture FIFO at AUDIO_CAP_CSR (0x38, read
+  SDRAM_TWO_CHIPS says the image was built so. 1.8 adds the ASPECT register:
+  the core's VIDEO_ARX and VIDEO_ARY as it drives them, with upstream's
+  meaning (both 0 asks for the full screen, bit 12 of either marks a size in
+  pixels), for the CPU HDMI presenter to shape the picture by. 1.9 adds the
+  rotation a core asks for with upstream's screen_rotate to that register (0
+  none, 1 a quarter turn clockwise, 2 anticlockwise, 3 upside down), and the
+  presenter turns the picture; earlier images read 0 there. 1.10 adds the
+  48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR (0x38, read
   {16'h4143, 1'b0, overflow, full, empty, level[11:0]}, write bit 0 to clear)
   and AUDIO_CAP_POP (0x3c, read packed signed-16 {L[15:0], R[15:0]}, or 0 when
-  empty), matching the PR shell's capture registers. CLK_AUDIO, SD-SPI, UART's other pins,
-  the user port, the ADC and the framebuffer are not offered yet; a minor adds
-  each. The
+  empty), matching the PR shell's capture registers. CLK_AUDIO, SD-SPI, UART's
+  other pins, the user port, the ADC and the framebuffer are not offered yet; a
+  minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
   minor its package declares. Every port declares the major it was
   built against, and a major bump rebuilds every port. The tag is this ABI's
@@ -84,7 +89,10 @@ constants:
     value: 0x2c
   - name: FesMisterShellFileCommitOffset
     value: 0x30
-  # 1.10: 48 kHz stereo audio capture FIFO (magic 0x4143).
+  # ASPECT (1.8): [30:29] the rotation (1.9), [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
+  - name: FesMisterShellAspectOffset
+    value: 0x34
+  # 1.10: 48 kHz stereo audio capture FIFO (magic 0x4143). The block is then full.
   - name: FesMisterShellAudioCapCsrOffset
     value: 0x38
   - name: FesMisterShellAudioCapPopOffset

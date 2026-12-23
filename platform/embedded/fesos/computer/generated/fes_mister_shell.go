@@ -26,6 +26,7 @@ const (
 	FesMisterShellUartOffset          uint32 = 0x28
 	FesMisterShellFileDataOffset      uint32 = 0x2c
 	FesMisterShellFileCommitOffset    uint32 = 0x30
+	FesMisterShellAspectOffset        uint32 = 0x34
 	FesMisterShellAudioCapCsrOffset   uint32 = 0x38
 	FesMisterShellAudioCapPopOffset   uint32 = 0x3c
 	FesMisterShellAudioCapMagic       uint32 = 0x4143

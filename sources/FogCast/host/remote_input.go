@@ -31,6 +31,7 @@ var (
 	ErrRemoteInputBusy        = errors.New("remote input is already attached")
 	ErrRemoteInputInvalid     = errors.New("remote input configuration is invalid")
 	ErrRemoteInputNoStream    = errors.New("no live input stream")
+	ErrRemoteInputRefused     = errors.New("input was refused before delivery")
 	ErrRemoteInputUnconfirmed = errors.New("input processing was not confirmed")
 	errTapUnsupported         = errors.New("target bridge does not support timed taps")
 )

@@ -314,6 +314,19 @@ Error De25MisterShellSpi::SdramChips(unsigned* chips)
 	return error;
 }
 
+Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
+{
+	if (!HasPictureShape())
+		return {ErrorCode::unsupported_interface, "MiSTer shell image reports no picture shape", "menu"};
+	std::uint32_t shape = 0;
+	const Error error = mmio_.Read32(FesMisterShellAspectOffset, &shape);
+	if (!error.ok()) return error;
+	*arx = static_cast<std::uint16_t>((shape >> 16) & 0x1fffu);
+	*ary = static_cast<std::uint16_t>(shape & 0x1fffu);
+	*rotation = static_cast<std::uint8_t>((shape >> 29) & 3u);
+	return {};
+}
+
 Hardware::AudioCaptureFifoRead De25MisterShellSpi::ReadAudioCaptureFifo(
 	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
 {
@@ -628,31 +641,75 @@ std::vector<std::uint8_t> MisterSnesImage(const std::vector<std::uint8_t>& file)
 	return image;
 }
 
-bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found)
+namespace {
+// Main_MiSTer's menu (menu.cpp) starts at the third field: the first is the
+// core's name and the second its own options.
+constexpr std::size_t kFirstMenuField = 2;
+
+// One menu entry without its H/h/D/d flags and page. P<n>... is on page n, and
+// P<n>, is the first page's link to it. False when the menu does not show it.
+bool VisibleEntry(std::string* entry, unsigned* page, std::uint32_t hide_mask)
 {
-	// Main_MiSTer's menu (menu.cpp) starts at the third field: the first is
-	// the core's name and the second its own options.
+	if (*entry == "DIP" || entry->compare(0, 7, "DEFMRA,") == 0) return false;
+	bool hidden = false;
+	while (entry->size() > 2 && ((*entry)[0] == 'H' || (*entry)[0] == 'h' || (*entry)[0] == 'D' || (*entry)[0] == 'd')) {
+		const int bit = StatusBit((*entry)[1]);
+		const bool set = bit >= 0 && (hide_mask >> bit) & 1u;
+		if ((*entry)[0] == 'H') hidden = hidden || set;
+		if ((*entry)[0] == 'h') hidden = hidden || !set;
+		entry->erase(0, 2);
+	}
+	*page = 0;
+	if (entry->size() > 2 && (*entry)[0] == 'P' && (*entry)[1] >= '1' && (*entry)[1] <= '9' && (*entry)[2] != ',') {
+		*page = unsigned((*entry)[1] - '0');
+		entry->erase(0, 2);
+	}
+	return !hidden && !entry->empty() && (*entry)[0] >= 'A' && (*entry)[0] != 'f';
+}
+
+// An entry's extensions: three letters each, padded with spaces, up to the
+// next comma. Empty without a list or for a wildcard.
+std::vector<std::string> EntryExtensions(const std::string& entry)
+{
+	std::vector<std::string> extensions;
+	const std::size_t comma = entry.find(',');
+	if (comma == std::string::npos) return extensions;
+	const std::string list = entry.substr(comma + 1, entry.find(',', comma + 1) - comma - 1);
+	for (std::size_t from = 0; from < list.size(); from += 3) {
+		std::string extension = list.substr(from, 3);
+		extension.erase(extension.find_last_not_of(' ') + 1);
+		if (extension.empty() || extension.find_first_of("*?") != std::string::npos) break;
+		extensions.push_back(extension);
+	}
+	return extensions;
+}
+
+bool TakesExtension(const std::vector<std::string>& extensions, const std::string& extension)
+{
+	return std::any_of(extensions.begin(), extensions.end(),
+		[&](const std::string& taken) { return CaseEqual(taken, extension.substr(0, 3).c_str()); });
+}
+
+// Types Main_MiSTer rewrites before it mounts them or as it serves them: 1541
+// and 1571 disks as GCR tracks, Spectrum images as .trd, CDs by their tracks.
+// The plain file is no use to the core.
+bool ConvertedDisk(const std::string& extension)
+{
+	return TakesExtension({"d64", "g64", "d71", "g71", "t64", "scl", "fdi", "udi", "cue", "chd"}, extension);
+}
+} // namespace
+
+bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, MisterFileEntry* found,
+	const std::string& extension)
+{
+	bool any = false;
 	const std::vector<std::string> fields = ConfigFields(config);
-	// Each page counts its own visible entries: P<n>... is on page n, and
-	// P<n>, is the first page's link to it.
+	// Each page counts its own visible entries.
 	unsigned positions[10] = {};
-	for (std::size_t index = 2; index < fields.size(); ++index) {
+	for (std::size_t index = kFirstMenuField; index < fields.size(); ++index) {
 		std::string entry = fields[index];
-		if (entry == "DIP" || entry.compare(0, 7, "DEFMRA,") == 0) continue;
-		bool hidden = false;
-		while (entry.size() > 2 && (entry[0] == 'H' || entry[0] == 'h' || entry[0] == 'D' || entry[0] == 'd')) {
-			const int bit = StatusBit(entry[1]);
-			const bool set = bit >= 0 && (hide_mask >> bit) & 1u;
-			if (entry[0] == 'H') hidden = hidden || set;
-			if (entry[0] == 'h') hidden = hidden || !set;
-			entry.erase(0, 2);
-		}
 		unsigned page = 0;
-		if (entry.size() > 2 && entry[0] == 'P' && entry[1] >= '1' && entry[1] <= '9' && entry[2] != ',') {
-			page = unsigned(entry[1] - '0');
-			entry.erase(0, 2);
-		}
-		if (hidden || entry.empty() || entry[0] < 'A' || entry[0] == 'f') continue;
+		if (!VisibleEntry(&entry, &page, hide_mask)) continue;
 		unsigned& position = positions[page];
 		if (entry[0] == 'F') {
 			std::size_t at = 1;
@@ -660,24 +717,39 @@ bool MisterFirstFileEntry(const std::string& config, std::uint32_t hide_mask, Mi
 			if (opens_save) ++at;
 			if (at < entry.size() && entry[at] == 'C') ++at;
 			const bool digit = at < entry.size() && entry[at] >= '0' && entry[at] <= '9';
-			const std::size_t comma = entry.find(',');
-			if (comma == std::string::npos) return false;
-			// Three letters each, padded with spaces, up to the next comma.
-			const std::string list = entry.substr(comma + 1, entry.find(',', comma + 1) - comma - 1);
-			std::vector<std::string> extensions;
-			for (std::size_t from = 0; from < list.size(); from += 3) {
-				std::string extension = list.substr(from, 3);
-				extension.erase(extension.find_last_not_of(' ') + 1);
-				if (extension.empty() || extension.find_first_of("*?") != std::string::npos) break;
-				extensions.push_back(extension);
+			std::vector<std::string> extensions = EntryExtensions(entry);
+			const unsigned slot = digit ? unsigned(entry[at] - '0') : position + 1;
+			const bool takes = TakesExtension(extensions, extension);
+			if (!any && (extensions.empty() || slot >= 64) && extension.empty()) return false;
+			if (!extensions.empty() && slot < 64 && (!any || takes)) {
+				found->slot = static_cast<std::uint8_t>(slot);
+				found->extensions = std::move(extensions);
+				found->opens_save = opens_save;
+				any = true;
+				if (takes || extension.empty()) return true;
 			}
-			if (extensions.empty()) return false;
-			found->slot = static_cast<std::uint8_t>(digit ? entry[at] - '0' : position + 1);
-			found->extensions = std::move(extensions);
-			found->opens_save = opens_save;
-			return found->slot < 64;
 		}
 		++position;
+	}
+	return any;
+}
+
+bool MisterMountFor(const std::string& config, std::uint32_t hide_mask, const std::string& extension,
+	MisterMountEntry* found)
+{
+	const std::vector<std::string> fields = ConfigFields(config);
+	for (std::size_t index = kFirstMenuField; index < fields.size() && !extension.empty(); ++index) {
+		std::string entry = fields[index];
+		unsigned page = 0;
+		if (!VisibleEntry(&entry, &page, hide_mask) || entry[0] != 'S') continue;
+		std::vector<std::string> extensions = EntryExtensions(entry);
+		if (!TakesExtension(extensions, extension)) continue;
+		const std::size_t at = entry[1] == 'C' ? 2 : 1;
+		found->slot = static_cast<std::uint8_t>(entry[at] >= '0' && entry[at] <= '9' ? entry[at] - '0' : 0);
+		found->extensions = std::move(extensions);
+		// UIO_SET_SDSTAT has a bit for each of eight slots, bit 7 shared
+		// with the read-only flag.
+		return found->slot < 7;
 	}
 	return false;
 }
@@ -766,14 +838,14 @@ bool OptionBits(const std::string& name, bool upper, unsigned* low, unsigned* wi
 	return true;
 }
 
-// Settings that act on hardware or services FES does not have, that FES decides
-// itself (when a save is written), or that nothing here follows (the picture's
-// shape). The Neo Geo's system and BIOS come from the user's files.
+// Settings that act on hardware or services FES does not have, or that FES
+// decides itself (when a save is written). The Neo Geo's system and BIOS come
+// from the user's files.
 bool UnsupportedOption(const std::string& core, const std::string& label)
 {
 	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
 		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
-		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled", "Aspect ratio"};
+		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled"};
 	const auto is = [&](const char* name) { return CaseEqual(label, name); };
 	return std::any_of(std::begin(names), std::end(names), is) ||
 		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
@@ -798,7 +870,7 @@ void SetField(std::array<std::uint16_t, 8>* status, const MisterOption& option, 
 }
 } // namespace
 
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask)
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape)
 {
 	std::vector<MisterOption> options;
 	std::string pages[10];
@@ -837,9 +909,12 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		// An empty value ends the list, as in Main_MiSTer's menu.
 		if (parts.size() < 3 || !OptionBits(parts[0].substr(1), entry[0] == 'o', &option.low, &option.width)) continue;
 		option.label = parts[1];
-		option.values.assign(parts.begin() + 2, std::find(parts.begin() + 2, parts.end(), std::string()));
+		// [ARC1] and [ARC2] stand for shapes from a MiSTer.ini, which FES has not.
+		option.values.assign(parts.begin() + 2, std::find_if(parts.begin() + 2, parts.end(),
+			[](const std::string& value) { return value.empty() || value == "[ARC1]" || value == "[ARC2]"; }));
 		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
-		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label)) continue;
+		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label) ||
+			(!picture_shape && CaseEqual(option.label, "Aspect ratio"))) continue;
 		bool taken = false;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
@@ -920,6 +995,7 @@ void De25MisterShellCoreDriver::StopSd()
 	std::lock_guard<std::mutex> lock(mutex_);
 	psx_.reset();
 	save_.reset();
+	disk_.reset();
 }
 
 void De25MisterShellCoreDriver::StartSd()
@@ -934,7 +1010,7 @@ Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
 	bool served = true;
 	Error error;
 	for (int request = 0; error.ok() && served && request < 4; ++request)
-		error = MisterSdServe(shell_, wide_, *save_, &served, deadline);
+		error = MisterSdServe(shell_, wide_, disk_ ? static_cast<MisterSdBackend&>(*disk_) : *save_, &served, deadline);
 	return error;
 }
 
@@ -944,9 +1020,11 @@ void De25MisterShellCoreDriver::RunSd()
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			if (!poll_sd_.load()) return;
-			const Error error = PollSd(shell_.NowMs() + 100);
+			// Up to four requests of 16 KiB, each some 70 ms on a core that
+			// takes bytes: only a core that stopped answering takes a second.
+			const Error error = PollSd(shell_.NowMs() + 1000);
 			if (!error.ok()) {
-				EmitDiagnostic(kDiagnosticLayerFpga, psx_ ? "mister_psx.cd" : "mister_shell.save", "error",
+				EmitDiagnostic(kDiagnosticLayerFpga, psx_ ? "mister_psx.cd" : disk_ ? "mister_shell.disk" : "mister_shell.save", "error",
 					{DiagnosticString("message", error.message)});
 				poll_sd_.store(false);
 				return;
@@ -999,7 +1077,7 @@ Error De25MisterShellCoreDriver::Options(std::vector<CoreOption>* options, std::
 	std::uint16_t mask = 0;
 	const Error error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
-	for (MisterOption& option : MisterOptions(config_, mask)) {
+	for (MisterOption& option : MisterOptions(config_, mask, shell_.HasPictureShape())) {
 		CoreOption state;
 		state.id = option.low;
 		for (unsigned at = 0; at < option.width; ++at) {
@@ -1023,7 +1101,7 @@ Error De25MisterShellCoreDriver::SetOption(unsigned low, unsigned value, std::ui
 	std::uint16_t mask = 0;
 	const Error masked = OsdMask(&mask, deadline);
 	if (!masked.ok()) return masked;
-	for (const MisterOption& option : MisterOptions(config_, mask)) {
+	for (const MisterOption& option : MisterOptions(config_, mask, shell_.HasPictureShape())) {
 		if (option.low != low) continue;
 		if (option.disabled) return {ErrorCode::invalid_request, "the core has this setting greyed out now", "input"};
 		if (value >= option.values.size()) break;
@@ -1208,8 +1286,14 @@ Error De25MisterShellCoreDriver::ServiceConsole(std::uint64_t, std::vector<Conso
 
 Error De25MisterShellCoreDriver::LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline)
 {
-	std::lock_guard<std::mutex> lock(mutex_);
-	return SendGame(bytes, nullptr, deadline);
+	return Load(bytes, nullptr, deadline);
+}
+
+bool De25MisterShellCoreDriver::Mounts(std::uint32_t mask, MisterMountEntry* entry) const
+{
+	MisterFileEntry file;
+	if (MisterFirstFileEntry(config_, mask, &file, extension_) && TakesExtension(file.extensions, extension_)) return false;
+	return MisterMountFor(config_, mask, extension_, entry);
 }
 
 void De25MisterShellCoreDriver::NameMedia(const std::string& extension)
@@ -1221,9 +1305,14 @@ void De25MisterShellCoreDriver::NameMedia(const std::string& extension)
 bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	MisterMountEntry drive;
+	if (identified_ && Mounts(0, &drive)) {
+		MisterBootLoad boot;
+		return MisterBootPlan(bytes, &boot).ok() && bytes.size() - boot.file_offset <= kMisterSaveMaximumBytes;
+	}
 	MisterFileEntry entry;
 	MisterSaveEntry save;
-	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry) || !entry.opens_save ||
+	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry, extension_) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
 	// An FDS game saves by writing its disk; an NSF has nothing to save.
@@ -1242,14 +1331,61 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 Error De25MisterShellCoreDriver::LoadCartridge(const std::vector<std::uint8_t>& bytes,
 	std::vector<std::uint8_t>* backup, std::uint64_t deadline)
 {
-	if (!backup) return LoadMedia(bytes, deadline);
+	return Load(bytes, backup, deadline);
+}
+
+Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& bytes,
+	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
+	// These two loaders read their own streams.
+	if (CaseEqual(MisterCoreName(config_), "NEOGEO") || MisterArcadeStream(bytes)) return {};
+	MisterBootLoad boot;
+	Error error = MisterBootPlan(bytes, &boot);
+	std::uint16_t mask = 0;
+	if (error.ok()) error = OsdMask(&mask, deadline);
+	if (!error.ok()) return error;
+	MisterMountEntry drive;
+	if (Mounts(mask, &drive)) {
+		if (ConvertedDisk(extension_))
+			return {ErrorCode::unsupported_interface, "this disk type needs a conversion FES does not have", "request"};
+		if (save && !save->empty() && save->size() != bytes.size() - boot.file_offset)
+			return {ErrorCode::invalid_request, "the saved disk is not the size of the game's", "media_data"};
+		return {};
+	}
+	MisterFileEntry entry;
+	if (!MisterFirstFileEntry(config_, mask, &entry, extension_))
+		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
+	return {};
+}
+
+Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
+	std::uint64_t deadline)
+{
+	Error error = AdmitMedia(bytes, save, deadline);
+	if (!error.ok()) return error;
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	const Error error = SendGame(bytes, backup, deadline);
-	if (!error.ok()) return error;
-	save_.reset(new MisterSaveImage(*backup));
-	StartSd();
+	error = SendGame(bytes, save, deadline);
+	if (!error.ok()) {
+		disk_.reset();
+		return error;
+	}
+	if (save && !disk_) save_.reset(new MisterSaveImage(*save));
+	if (save_ || disk_) StartSd();
 	return {};
+}
+
+Error De25MisterShellCoreDriver::MountDisk(const MisterMountEntry& entry, const std::uint8_t* data, std::size_t size,
+	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+{
+	disk_save_ = save ? *save : std::vector<std::uint8_t>();
+	// Without a place to keep them the core must not take writes.
+	disk_.reset(new MisterDiskImage(entry.slot,
+		disk_save_.empty() ? std::vector<std::uint8_t>(data, data + size) : disk_save_, !save));
+	return MisterSdMount(shell_, entry.slot, size, !save, deadline);
 }
 
 std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std::uint8_t>& game)
@@ -1279,8 +1415,6 @@ std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std:
 Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
 	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
-	if (!identified_) return Unidentified();
-	if (bytes.empty()) return {ErrorCode::invalid_request, "empty MiSTer core file", "request"};
 	file_sent_ = true;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
@@ -1296,8 +1430,11 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	std::uint16_t mask = 0;
 	error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
+	MisterMountEntry drive;
+	if (Mounts(mask, &drive))
+		return MountDisk(drive, bytes.data() + boot.file_offset, bytes.size() - boot.file_offset, save, deadline);
 	MisterFileEntry entry;
-	if (!MisterFirstFileEntry(config_, mask, &entry))
+	if (!MisterFirstFileEntry(config_, mask, &entry, extension_))
 		return {ErrorCode::unsupported_interface, "MiSTer core offers no file to load", "request"};
 	// user_io_file_tx: the index is the extension's position above the slot
 	// (user_io_ext_idx), then the extension with its dot, upper case.
@@ -1462,6 +1599,7 @@ Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, st
 	std::lock_guard<std::mutex> lock(mutex_);
 	if (psx_) return ReadPsxCard(bytes, deadline);
 	if (save_) return ReadCartridgeSave(bytes, deadline);
+	if (disk_ && !disk_->read_only()) return ReadDisk(bytes, deadline);
 	return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
 }
 
@@ -1480,6 +1618,27 @@ Error De25MisterShellCoreDriver::ReadPsxCard(std::vector<std::uint8_t>* bytes, s
 		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
 	}
 	if (error.ok()) *bytes = psx_->memcard();
+	return error;
+}
+
+Error De25MisterShellCoreDriver::ReadDisk(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
+	// Sectors of one write follow each other within microseconds. The core may
+	// go on reading: its drive keeps turning.
+	constexpr std::uint64_t kQuietMs = 50;
+	Error error;
+	std::size_t writes = disk_->writes();
+	std::uint64_t last = shell_.NowMs();
+	while (error.ok() && shell_.NowMs() - last < kQuietMs) {
+		error = PollSd(deadline);
+		if (disk_->writes() != writes) {
+			writes = disk_->writes();
+			last = shell_.NowMs();
+		}
+		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
+	}
+	// A disk nobody has written has no save of its own.
+	if (error.ok()) *bytes = writes ? disk_->image() : disk_save_;
 	return error;
 }
 

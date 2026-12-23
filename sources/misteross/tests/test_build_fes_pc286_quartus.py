@@ -26,6 +26,8 @@ class Pc286Package(unittest.TestCase):
         for path in (*project.STEP_SOURCES, *project.MACHINE, *project.SHELL,
                      "scripts/pc286_pipeline.py", "scripts/pc286_diagnostic.py",
                      "scripts/build_pc286_vgabios.py", "cores/fes-pc286/sim/bootstrap.S",
+                     "cores/fes-pc286/firmware/fes_at286/post286.inc",
+                     "cores/fes-pc286/firmware/fes_at286/COPYING",
                      "cores/fes-pc286/firmware/fes_at286/vga.lock",
                      "cores/fes-pc386/firmware/fes_at/vga.asm",
                      "cores/fes-pc386/firmware/fes_at/font.py",
@@ -57,10 +59,11 @@ class Pc286Package(unittest.TestCase):
             fields = tomllib.loads(producer.manifest(self.record, payload).decode())
             self.assertEqual("fes.pc286", fields["core"]["id"])
             self.assertEqual(fields["build"]["id"], build_identity(self.record))
-            self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
             self.assertEqual(fields["source"]["license"], "GPL-3.0-only")
-            self.assertIn("/firmware/fes_at/COPYING", fields["source"]["notice"])
             self.assertIn(fields["build"]["revision"], fields["source"]["notice"])
+            self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
+            self.assertIn("/firmware/fes_at/COPYING", fields["source"]["notice"])
+            self.assertIn("/firmware/fes_at286/COPYING", fields["source"]["notice"])
             self.assertEqual({i["id"] for i in fields["interfaces"] if i["required"]},
                              {"fes.video.fixed-720p60", "fes.keyboard.events", "fes.memory.hps-ddr",
                               "fes.video.session-display", "fes.fabric.video.display-plane",
