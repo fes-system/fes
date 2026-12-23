@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -80,6 +81,29 @@ class ContractTest(unittest.TestCase):
         for manifest in cases:
             with self.subTest(manifest=manifest):
                 self.assertTrue(core_ownership.incompatibilities(manifest, self.registry))
+
+    def test_every_interface_a_producer_declares_is_offered(self):
+        # An unlisted interface reads as withdrawn and rebuilds its cores every night.
+        misteross = ROOT / 'sources/misteross'
+        declared = re.compile(r"""['"](fes\.(?:capture|expansion|joystick|media|fabric|video)\.[a-z0-9.-]*[a-z0-9])['"]""")
+        missing = {}
+        for folder in ('scripts', 'boards', 'cores'):
+            for path in (misteross / folder).rglob('*.py'):
+                name = path.relative_to(misteross).as_posix()
+                if 'test' in name:
+                    continue
+                for interface in declared.findall(path.read_text()):
+                    if interface not in self.registry['interfaces']:
+                        missing.setdefault(interface, set()).add(name)
+        self.assertEqual(missing, {})
+
+    def test_a_package_declaring_contractless_interfaces_is_kept(self):
+        manifest = dict(self.manifest, interfaces=[
+            {'id': 'fes.expansion.coleco-bus', 'major': 2, 'minor': 0, 'required': False},
+            {'id': 'fes.capture.de25-native', 'major': 1, 'minor': 0, 'required': False}])
+        self.assertEqual(core_ownership.incompatibilities(manifest, self.registry), [])
+        manifest['interfaces'][0]['major'] = 1
+        self.assertEqual(len(core_ownership.incompatibilities(manifest, self.registry)), 1)
 
 
 if __name__ == '__main__':
