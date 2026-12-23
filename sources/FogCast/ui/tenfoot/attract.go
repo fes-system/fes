@@ -94,6 +94,9 @@ func (a *App) persistPrefsLocked(field string) error {
 			a.warnPreferenceWriteLocked(fmt.Errorf("read existing settings: %w", err))
 			return err
 		}
+		if field == "core-options" && !os.IsNotExist(err) {
+			return err
+		}
 		existing = tenfootPrefs{
 			SafeAreaPct: DefaultSafeAreaPct,
 		}
@@ -121,6 +124,8 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.CpuHdmiScale = normalizeCpuHdmiScale(a.cpuHdmiScale)
 	case "overrides":
 		existing.Overrides = a.settingsOverrides.Clone()
+	case "core-options":
+		existing.CoreOptions = a.coreProfiles.profiles
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":

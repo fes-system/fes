@@ -820,6 +820,14 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The picture shape the active core asks for, as upstream's VIDEO_ARX and
+ // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
+ virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {
+  (void)arx;
+  (void)ary;
+  (void)rotation;
+  return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
+ }
  // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
  // every later core. unsupported_interface: what is loaded now outputs 60 Hz
  // only; a later core that offers the rate still gets it.
@@ -843,12 +851,14 @@ public:
   unavailable,
   busy,
   ok,
+  overflowed,
  };
  // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
  // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
  // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
  // were currently queued), `busy` when the shell mutex is temporarily contended
- // (callers preserve attachment and buffered samples and retry), or
+ // (callers preserve attachment and buffered samples and retry), `overflowed`
+ // when samples were lost after the returned frames because the FIFO filled, or
  // `unavailable` when no capture FIFO is available.
  virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
   std::size_t* frames_read, bool clear_first = false) {

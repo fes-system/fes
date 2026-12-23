@@ -785,6 +785,11 @@ public:
 		std::lock_guard<std::mutex> lock(mutex_);
 		Status result = status_;
 		result.runtime_instance = instance_;
+		// The core may change its picture's shape while it runs.
+		const auto& geometry = result.menu_display.geometry;
+		if (cpu_hdmi_active_ && result.menu_display.session && geometry.width >= CpuHdmiScaler::kOutWidth &&
+			geometry.height >= CpuHdmiScaler::kOutHeight)
+			result.menu_display.picture = cpu_hdmi_.Picture();
 		return result;
 	}
 
@@ -2114,15 +2119,6 @@ public:
 				status_.menu_display.blitter_minor = 0;
 				status_.menu_display.frame_mapping = false;
 				status_.menu_display.available = overlay_was_open;
-				if (status_.menu_display.geometry.width >= CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth &&
-					status_.menu_display.geometry.height >= CpuHdmiScaler::kPictureHeight) {
-					status_.menu_display.picture = {
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureLeft),
-						0u,
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureWidth),
-						static_cast<std::uint16_t>(CpuHdmiScaler::kPictureHeight),
-					};
-				}
 				if (overlay_was_open) {
 					status_.menu_display.generation = ++next_menu_generation_;
 					status_.menu_display.live.scanout_frame = MenuScanoutFrame::matching;

@@ -3298,6 +3298,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 {
 	using mister::ErrorCode;
 	struct BackendState {
+		std::atomic<unsigned> width{960};
 		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * (800u * 600u + 16u), 0);
 		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * (1280u * 720u), 0);
 		std::atomic<int> opens{0};
@@ -3331,6 +3332,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		{
 			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
 		}
+		mister::CpuHdmiPicture Picture() override { return {st_.width.load(), mister::CpuHdmiRotation::none}; }
 	private:
 		mister::Hardware& hw_;
 		BackendState& st_;
@@ -3418,12 +3420,17 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(st.state == "running");
 
 	// 3. Failed precheck switch (!mutation_attempted) restores CPU-HDMI on still-running persona.
+	// The restarted presenter reports the shape the core asks for by then.
+	state.width.store(1080);
 	hw.hdmi_pr_shell_switch_result = {{ErrorCode::invalid_request, "bad persona", "admission"}, false, ""};
 	req.persona = "missing";
 	assert(runtime.HdmiPrShell(req, &shell).code == ErrorCode::invalid_request);
 	assert(runtime.status().generation == pong_gen);
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 2 && state.closes.load() == 1);
+	const auto wide_pic = runtime.status().menu_display.picture;
+	assert(wide_pic.x == 100 && wide_pic.y == 0 && wide_pic.w == 1080 && wide_pic.h == 720);
+	state.width.store(960);
 	hw.hdmi_pr_shell_switch_result = {};
 
 	// 4. Switch to fes.computer 1.1 (486sx) with pc386-native stops previous worker and auto-starts new one.
@@ -4017,6 +4024,39 @@ int main(int argc, char** argv)
 			}
 		}
 		assert(saw_silence);
+	}
+	{
+		// Samples lost to a full FIFO show as a sequence gap, after the frames
+		// it kept and before the ones that follow.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			*got = n < 2 ? 2048 : 0;
+			assert(*got <= max_frames);
+			for (std::size_t i = 0; i < *got; ++i)
+				out[i * 2] = out[i * 2 + 1] = static_cast<std::int16_t>(1 + i + n * 10000);
+			return n == 0 ? mister::Hardware::AudioCaptureFifoRead::overflowed : mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		std::vector<std::int16_t> heard;
+		std::vector<std::size_t> gaps;
+		// after_seq 0 starts at the newest block, so ask from before the first.
+		std::uint32_t after = 0xffffffffu;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (heard.size() < 4096 && std::chrono::steady_clock::now() < deadline) {
+			mister::CapturedAudioChunk chunk;
+			if (!f.runtime.CaptureAudio(after, &chunk).ok()) continue;
+			if (chunk.source == "fpga_fifo") {
+				if (!heard.empty() && chunk.first_sequence != after + 1) gaps.push_back(heard.size());
+				const auto* stereo = reinterpret_cast<const std::int16_t*>(chunk.pcm.data());
+				for (std::uint32_t i = 0; i < chunk.frames; ++i) heard.push_back(stereo[i * 2]);
+			}
+			after = chunk.sequence;
+		}
+		assert(heard.size() == 4096 && heard[2047] == 2048 && heard[2048] == 10001);
+		assert(gaps == std::vector<std::size_t>{2048});
 	}
 #if defined(__linux__)
 	{

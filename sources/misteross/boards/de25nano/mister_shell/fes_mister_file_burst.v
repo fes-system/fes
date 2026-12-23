@@ -14,7 +14,7 @@
 // side flips the bank's done toggle back. The bank's words sit in a
 // dual-clock RAM written well before the commit crosses. The core side
 // drains banks in commit order, and only while the host has the file target,
-// or from 1.13 the user target, selected with its own strobe low. Sector data
+// or from 1.11 the user target, selected with its own strobe low. Sector data
 // (UIO_SECTOR_RD, 0x17) has no wait of its own: the host bursts it only to a core
 // that stores a word on every strobe.
 module fes_mister_file_burst #(

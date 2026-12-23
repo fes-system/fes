@@ -76,6 +76,10 @@ func registerSessionInputRoutes(mux *http.ServeMux, service Service, session *se
 			if writeRemoteInputMissing(w, err) {
 				return
 			}
+			if errors.Is(err, host.ErrRemoteInputRefused) {
+				writeError(w, http.StatusConflict, "INPUT_REFUSED", "input tap was refused before delivery")
+				return
+			}
 			if errors.Is(err, host.ErrRemoteInputUnconfirmed) {
 				writeError(w, http.StatusServiceUnavailable, "INPUT_UNCONFIRMED", "input may have applied but could not be confirmed")
 				return

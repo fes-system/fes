@@ -106,13 +106,19 @@ and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
 
-The live shell is `fes.mister-shell` 1.3
+The live shell is `fes.mister-shell` 1.9
 (`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
 `sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
 programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
 native picture as RGB565 `FV56` into the HPS DDR window
-(`fes.capture.de25-native`) so CPU HDMI scales and composites. DDRAM is
-not offered. A package runs on any image of the same major whose
+(`fes.capture.de25-native`) so CPU HDMI scales and composites. 1.4 offers
+DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, 1.8 reports the
+core's `VIDEO_ARX`/`VIDEO_ARY`, and 1.9 the way its `screen_rotate` turns the
+picture, which CPU HDMI then does. Upstream's rules apply to that shape: a ratio,
+the full screen when either is 0, or a size in pixels with bit 12 set. CPU HDMI
+always fills the 720 lines and sets the width from the shape, so GBA's 3:2 is
+1080 wide and a shape wider than 16:9 is shown at 16:9. A package built before
+1.8 keeps 4:3. A package runs on any image of the same major whose
 VERSION minor is at least the minor the package declares. A major bump
 of the shell rebuilds every port; a minor bump rebuilds none
 ([nightly qualification](nightly-qualification.md)).
@@ -216,20 +222,24 @@ configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
 are not supported.
 
-A port's own menu settings (region, palette, sound, controller types) are in the
+On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
 shows the ones the core shows. The core takes a change at once, except the
 region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
 a running game does not survive, so it waits for the next launch. A port whose
 region setting does the same needs a line in the driver's `RetunesMemory`. The kit
-keeps a change in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
-again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`.
+keeps shared choices in `/media/fat/fogcast/core-data/options/<core_id>.json`.
+A library cartridge can override each choice in
+`options/<core_id>/<sha256-of-game-id>.json` under the same core-data root.
+Press X to clear a pin. Selecting the first value explicitly still overrides
+the parent. See [Core settings](core-options.md) for the DE25 FesOS path.
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
-cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
-BIOS. One-shot entries (`R`, `T`) are not offered.
+cheats, pause with the OSD open, and the Neo Geo's system type and
+BIOS. The aspect ratio needs a package built with shell 1.8 or later, and
+offers no `[ARC1]` or `[ARC2]`. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is

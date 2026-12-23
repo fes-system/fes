@@ -14,7 +14,7 @@
 //
 // From 1.6 fes_mister_file_burst drives io_din and io_clk in the host's place
 // while it strobes a committed bank's words; the host keeps the file target,
-// or from 1.13 the user target, selected with its own strobe low meanwhile
+// or from 1.11 the user target, selected with its own strobe low meanwhile
 // (data_selected).
 module fes_mister_hps_link (
     input  wire        clk,            // the core's clk_sys (HPS_BUS[36])

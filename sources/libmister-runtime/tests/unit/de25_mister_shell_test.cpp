@@ -7,9 +7,12 @@
 #include "native/sha256.hpp"
 
 #include <assert.h>
+#include <functional>
 #include <stdio.h>
 #include <stdlib.h>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +48,7 @@ public:
 		case FesMisterShellControlOffset: *value = run; break;
 		case FesMisterShellGpoOffset: *value = gpo; break;
 		case FesMisterShellGpiOffset:
+			if (during_read) std::exchange(during_read, nullptr)();
 			// The first reads after a write still show the last word.
 			if (stale) { --stale; *value = gpi_before; } else *value = gpi;
 			break;
@@ -59,6 +63,17 @@ public:
 			*value = uart.empty() ? 0 : FesMisterShellUartValid | std::uint8_t(uart[0]);
 			if (uart_overflow) *value |= FesMisterShellUartOverflow;
 			if (!uart.empty()) { uart.erase(0, 1); uart_overflow = false; }
+			break;
+		case FesMisterShellAspectOffset: *value = aspect; break;
+		case FesMisterShellAudioCapCsrOffset: {
+			const std::uint32_t level = std::uint32_t(audio_fifo.size());
+			*value = audio_cap_magic << 16 | (audio_fifo.empty() ? (1u << 12) : 0u) |
+				(audio_overflow ? FesMisterShellAudioCapOverflow : 0u) | (level & FesMisterShellAudioCapLevelMask);
+			break;
+		}
+		case FesMisterShellAudioCapPopOffset:
+			if (audio_fifo.empty()) { *value = 0; }
+			else { *value = audio_fifo.front(); audio_fifo.erase(audio_fifo.begin()); }
 			break;
 		case FesMisterShellReplyOffset:
 			// The reply completes display_latency reads after the command.
@@ -77,6 +92,10 @@ public:
 	{
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
+		if (offset == FesMisterShellAudioCapCsrOffset) {
+			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
+			return {};
+		}
 		if (Burst() && offset == FesMisterShellFileDataOffset) {
 			if (bank.size() == FesMisterShellFileBankWords) { fault |= FesMisterShellFaultFile; return {}; }
 			bank.push_back(std::uint16_t(value));
@@ -85,7 +104,7 @@ public:
 		}
 		if (Burst() && offset == FesMisterShellFileCommitOffset) {
 			// The words drain only into a 0x54 command with the strobe low,
-			// or from 1.13 into a sector's 0x17.
+			// or from 1.11 into a sector's 0x17.
 			if (Sector() && !(gpo & FesMisterShellGpStrobeMask) && value && value <= bank.size()) {
 				for (std::uint32_t i = 0; i < value; ++i) { ++count; sector_words.push_back(bank[i]); }
 				bank.clear();
@@ -118,7 +137,7 @@ public:
 	bool Burst() const { return (version & 0xffffu) >= 6; }
 	bool Sector() const
 	{
-		return (version & 0xffffu) >= 13 && (gpo & FesMisterShellGpUserSelectMask) && count >= 0 &&
+		return (version & 0xffffu) >= 11 && (gpo & FesMisterShellGpUserSelectMask) && count >= 0 &&
 			(command & 0xffu) == 0x17;
 	}
 	void Step(std::uint32_t old, std::uint32_t now)
@@ -222,10 +241,16 @@ public:
 	std::vector<std::uint32_t> displays;
 	int display_busy = 0, display_latency = 2;
 	bool reply_toggle = false, display_hang = false;
+	std::uint32_t aspect = 4u << 16 | 3u;
 	std::uint32_t reply = 0, extra_reply_bits = 0, version = FesMisterShellVersion;
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
 	bool uart_overflow = false;
+	std::uint32_t audio_cap_magic = FesMisterShellAudioCapMagic;
+	std::vector<std::uint32_t> audio_fifo;
+	unsigned audio_clears = 0;
+	bool audio_overflow = false;
+	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
 	// Each file I/O command as the core received it, command word first.
@@ -776,13 +801,13 @@ void TestFileDataBurstsFromShellOneSix()
 	assert(fake.files.size() == writes);
 }
 
-// From 1.13 a sector's words can go through the burst as well, behind the
+// From 1.11 a sector's words can go through the burst as well, behind the
 // 0x17 strobe; an older image takes them a word a strobe.
-void TestSectorDataBurstsFromShellOneThirteen()
+void TestSectorDataBurstsFromShellOneEleven()
 {
 	std::vector<std::uint16_t> request{0x117};
 	for (unsigned i = 0; i < 1176; ++i) request.push_back(std::uint16_t(i * 5 + 1));
-	for (const std::uint32_t minor : {12u, 13u}) {
+	for (const std::uint32_t minor : {10u, 11u}) {
 		FakeShell fake;
 		fake.version = FesMisterShellABIMajor << 16 | minor;
 		FixedClock clock;
@@ -790,13 +815,13 @@ void TestSectorDataBurstsFromShellOneThirteen()
 		assert(shell.Identify(0, 100).ok() && shell.SynchronizeCore(100).ok());
 		assert(shell.WriteSectorBurst(request, 100).ok());
 		// 1176 words: a whole bank and one of 152.
-		assert(fake.commits == (minor == 13 ? 2 : 0));
+		assert(fake.commits == (minor == 11 ? 2 : 0));
 		assert(fake.command == 0x17 && fake.ack_slot == 1 && std::equal(request.begin() + 1, request.end(),
 			fake.sector_words.begin(), fake.sector_words.end()));
 		assert(fake.fault == 0 && !fake.dropped && (fake.gpo & FesMisterShellGpUserSelectMask) == 0);
 		// Every other user command stays on GP.
 		assert(shell.Exchange(kUserIoTarget, {0x117, 1, 2}, nullptr, 100).ok());
-		assert(fake.commits == (minor == 13 ? 2 : 0));
+		assert(fake.commits == (minor == 11 ? 2 : 0));
 	}
 }
 
@@ -1319,6 +1344,28 @@ void TestOnlyThePsxCoreTakesAPsxDisc()
 	assert(fake.files.empty());
 }
 
+void TestTheCoresPictureShapeIsRead()
+{
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	std::uint16_t arx = 0, ary = 0;
+	std::uint8_t rotation = 3;
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 4 && ary == 3 && rotation == 0);
+	fake.aspect = 0x13acu << 16 | 0x12d0u;
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 0x13ac && ary == 0x12d0 && rotation == 0);
+	fake.aspect = 2u << 29 | 2219u << 16 | 2880u;
+	assert(driver.PictureShape(&arx, &ary, &rotation).ok() && arx == 2219 && ary == 2880 && rotation == 2);
+	// An image from before 1.8 has no such register.
+	fake.version = 0x00010007;
+	driver.BeginSession();
+	IdentifyAndStart(driver, descriptor);
+	assert(driver.PictureShape(&arx, &ary, &rotation).code == mister::ErrorCode::unsupported_interface);
+}
+
 // Every reading of the clock is a millisecond later, so waits end.
 class SteppingClock final : public Clock {
 public:
@@ -1625,7 +1672,7 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 		"oI,Autosave,On,Off;P1,Audio & Video;P1-;P1oFH,Palette,Kitrinx,Smooth,Wavebeam;H1P1OP,Extra Sprites,Off,On;"
 		"h1P1OP,More Sprites,No,Yes;D2OUV,Audio Enable,Both,Internal,Cart Expansion,None,Extra;O0,Reset,Off,On;"
 		"O[200],Bad,Off,On;OA,One,Only;P2oJK,SNAC,Off,Controllers;R0,Reset;V,v1";
-	const auto options = MisterOptions(config, 0);
+	const auto options = MisterOptions(config, 0, true);
 	assert(options.size() == 4);
 	assert(options[0].low == 70 && options[0].width == 3 && options[0].label == "System Type" &&
 		options[0].page.empty() && options[0].values.size() == 5 && options[0].values[4] == "Vs.");
@@ -1633,14 +1680,17 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(options[1].low == 47 && options[1].width == 3 && options[1].page == "Audio & Video");
 	// Of two entries on one bit, the one the core shows.
 	assert(options[2].low == 25 && options[2].label == "Extra Sprites");
-	assert(MisterOptions(config, 2)[2].label != "Extra Sprites");
+	assert(MisterOptions(config, 2, true)[2].label != "Extra Sprites");
 	// No more values than the bits can hold, and greyed when the core says so.
 	assert(options[3].low == 30 && options[3].values.size() == 4 && !options[3].disabled);
-	assert(MisterOptions(config, 4)[3].disabled);
+	assert(MisterOptions(config, 4, true)[3].disabled);
 	// The Neo Geo's loader sets its system; another core's is the user's choice.
-	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0).size() == 1);
-	// Nothing follows a core's picture shape yet.
-	assert(MisterOptions("SNES;;P1o01,Aspect Ratio,Original,Full Screen;", 0).empty());
+	assert(MisterOptions("NEOGEO;;O1,System Type,Console(AES),Arcade(MVS);OM,BIOS,UniBIOS,Original;O3,Video Mode,NTSC,PAL;", 0, true).size() == 1);
+	// An image that reports the picture's shape follows the setting, without the
+	// shapes only a MiSTer.ini names.
+	const char* shape = "SNES;;P1o01,Aspect Ratio,Original,Full Screen,[ARC1],[ARC2];";
+	assert(MisterOptions(shape, 0, true).at(0).values == (std::vector<std::string>{"Original", "Full Screen"}));
+	assert(MisterOptions(shape, 0, false).empty());
 
 	FakeShell fake;
 	fake.config = config;
@@ -1681,14 +1731,108 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	driver.BeginSession();
 	assert(driver.Identify(context, ~0ull).error.ok());
 	assert(driver.Options(&states, ~0ull).ok() && states[0].value == 0 && !states[0].next_launch && fake.status[4] == 0);
+	// The driver offers the aspect ratio by the image's version.
+	fake.config = "GBA;;O[33:32],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];";
+	for (const std::uint32_t minor : {7u, 8u}) {
+		fake.version = 0x00010000u | minor;
+		driver.BeginSession();
+		assert(driver.Identify(context, ~0ull).error.ok());
+		assert(driver.Options(&states, ~0ull).ok() && states.size() == (minor == 8 ? 1u : 0u));
+		assert(driver.SetOption(32, 1, ~0ull).ok() == (minor == 8) && fake.status[2] == (minor == 8 ? 1u : 0u));
+		assert(!driver.SetOption(32, 2, ~0ull).ok());
+	}
 	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
-		assert(MisterOptions(retunes, 0).at(0).retunes);
+		assert(MisterOptions(retunes, 0, true).at(0).retunes);
 	// The PSX retunes only its video clock.
-	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
+	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);
+}
+
+void TestStereoAudioCaptureFifoFromShellOneTen()
+{
+	// An older shell must never have these offsets touched: they fault before
+	// 1.10.
+	for (const std::uint16_t minor : {std::uint16_t(7), std::uint16_t(8), std::uint16_t(9)}) {
+		FakeShell fake;
+		fake.version = 0x00010000u | minor;
+		fake.audio_fifo = {0x12345678u};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = minor;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		assert(driver.Start(ctx, 1000).error.ok());
+		fake.reads.clear();
+		std::int16_t buf[8]{};
+		std::size_t got = 99;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(got == 0 && fake.audio_clears == 0);
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapCsrOffset) == fake.reads.end());
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapPopOffset) == fake.reads.end());
+	}
+	// 1.10 shell gates capture on active Start()..Quiesce() and preserves distinct stereo L/R.
+	{
+		FakeShell fake;
+		fake.version = FesMisterShellVersion;
+		fake.audio_fifo = {0x12345678u, 0x80017fffu};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = 10;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		std::int16_t buf[8]{};
+		std::size_t got = 0;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		// Before Start(): unavailable.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(driver.Start(ctx, 1000).error.ok());
+		// Active stereo drain.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2);
+		assert(buf[0] == 0x1234 && buf[1] == 0x5678);
+		assert(buf[2] == static_cast<std::int16_t>(0x8001) && buf[3] == 0x7fff);
+		// clear_first clears FIFO before draining.
+		fake.audio_fifo = {0x11112222u};
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 0 && fake.audio_clears == 1);
+		// A filled FIFO gives the frames it kept, then restarts.
+		fake.audio_fifo = {0x00010002u, 0x00030004u, 0x00050006u};
+		fake.audio_overflow = true;
+		assert(driver.ReadAudioCaptureFifo(buf, 2, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2 && fake.audio_clears == 1);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::overflowed);
+		assert(got == 1 && buf[0] == 5 && buf[1] == 6 && fake.audio_clears == 2);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 0);
+		// A command to the core, however long, does not keep the reader out.
+		bool read_during = false;
+		fake.during_read = [&] {
+			std::thread([&] {
+				fake.audio_fifo = {0x00070008u};
+				read_during = driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 1;
+			}).join();
+		};
+		assert(driver.SetButtons(ctx, 1, 1000).error.ok());
+		assert(read_during);
+		// Magic mismatch fails cleanly.
+		fake.audio_cap_magic = 0xdead;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		fake.audio_cap_magic = FesMisterShellAudioCapMagic;
+		// After Quiesce(): unavailable.
+		assert(driver.Quiesce(ctx, 1000).error.ok());
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+	}
 }
 
 int main()
 {
+	TestTheCoresPictureShapeIsRead();
+	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
@@ -1716,7 +1860,7 @@ int main()
 	TestTheFirstFileEntryIsWhereMainSendsAFile();
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
 	TestFileDataBurstsFromShellOneSix();
-	TestSectorDataBurstsFromShellOneThirteen();
+	TestSectorDataBurstsFromShellOneEleven();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();

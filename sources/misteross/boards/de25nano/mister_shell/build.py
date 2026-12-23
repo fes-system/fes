@@ -42,7 +42,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 13)
+INTERFACE = ("fes.mister-shell", 1, 11)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -75,13 +75,15 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
 # Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
 # compiled as SystemVerilog as upstream's .v ones are, and changed only where
-# Quartus Pro needs it (each change marked FES:). Only
-# non-video ones: FES scales and places the picture itself, so video_mixer,
-# video_freak and the effects under them are not offered.
-SYS_HELPERS = ("iir_filter.v",)
+# Quartus Pro needs it (each change marked FES:). FES
+# scales, places and turns the picture itself, so video_mixer, video_freak and
+# the effects under them are not offered, and arcade_video.v only stands in for
+# upstream's: arcade_video passes the native picture on, and screen_rotate says
+# which way to turn it.
+SYS_HELPERS = ("iir_filter.v", "arcade_video.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
 LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
+               "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
                "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "sys/altddio_out_cell.v",
@@ -94,14 +96,15 @@ SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
-            COMMON + "rtl/fes_hps_ddr_guard.v"})
+            COMMON + "rtl/fes_hps_ddr_guard.v",
+            COMMON + "rtl/fes_audio_capture_fifo.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -1585,6 +1588,10 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     # The VHDL standard the core's own project names, for the project's VHDL.
     vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
+    if port.screen_rotate(_emu_tie_offs(tree)[0]):
+        spec.MODELS = {"port": "MISTER_FB"}
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha(b"MISTER_FB=1")
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -1644,6 +1651,7 @@ def component_files(spec, sources):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["fes_audio_capture_fifo.v"] = sources[COMMON + "rtl/fes_audio_capture_fifo.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
@@ -180,6 +181,8 @@ type CoreV2 struct {
 	// Presentation is the launcher's machine copy for this core. Optional:
 	// a launcher shows a core without it by label alone.
 	Presentation *PresentationV2 `json:"presentation,omitempty"`
+	// Options describes the settings words exposed by this package's layout.
+	Options *coreoptions.Schema `json:"options,omitempty"`
 	// Source names the repository and commit the core was built from and,
 	// for a port, the upstream it follows. Required for mister-port.
 	Source *SourceV2 `json:"source,omitempty"`
@@ -651,6 +654,9 @@ func validateCoreV2(c CoreV2) error {
 	if err := validateMediaProfileV2(c.MediaProfile); err != nil {
 		return fmt.Errorf("media_profile: %w", err)
 	}
+	if err := validateOptionsV2(c); err != nil {
+		return fmt.Errorf("options: %w", err)
+	}
 	if c.Presentation != nil {
 		if err := validatePresentationV2(*c.Presentation); err != nil {
 			return fmt.Errorf("presentation: %w", err)
@@ -668,6 +674,33 @@ func validateCoreV2(c CoreV2) error {
 		return fmt.Errorf("artifact: %w", err)
 	}
 	return nil
+}
+
+// Only a sealed core can declare a settings layout. The runtime checks the
+// selected package again and owns which words and encodings it can restore.
+func validateOptionsV2(c CoreV2) error {
+	if c.Options == nil {
+		return nil
+	}
+	if c.Artifact.Kind != ArtifactFCore {
+		return errors.New("options require an fcore")
+	}
+	if err := c.Options.Validate(); err != nil {
+		return err
+	}
+	seen := make(map[int]bool)
+	for _, o := range c.Options.Options {
+		if seen[o.Word] {
+			return fmt.Errorf("duplicate settings word %d", o.Word)
+		}
+		seen[o.Word] = true
+	}
+	for _, iface := range c.Compatibility.RequiredInterfaces {
+		if iface.ID == c.Options.Layout && iface.Major == 1 {
+			return nil
+		}
+	}
+	return fmt.Errorf("package must require %s 1.x", c.Options.Layout)
 }
 
 func validateCompatibilityV2(c CompatibilityV2) error {

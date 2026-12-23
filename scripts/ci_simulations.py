@@ -46,12 +46,17 @@ TARGETS = {
     'de25-clktest': ('sim-fes-de25-clktest',),
     'clock': ('sim-fes-clock',),
     'sdram': ('sim-fes-sdram',),
-    'de25-combined': ('sim-fes-de25-combined',),
+    # The proof with the native client, then the committed two-client receipt
+    # against every file it records. A stale receipt holds back the cells that
+    # depend on this family, not every core.
+    'de25-combined': ('sim-fes-de25-combined', 'check-fes-de25-combined-receipt'),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).
 # Families not listed are already fast and run the same target in both tiers.
 SMOKE_TARGETS = {
+    # Refreshing the receipt needs the DE25 SDK, so only the full tier checks it.
+    'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),
     'c64': ('sim-fes-c64-smoke',),

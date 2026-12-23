@@ -1967,6 +1967,12 @@ preferences still apply.
 
 ## Native 10-foot launcher
 
+[Core options](../../../docs/core-options.md) enter Tenfoot as a snapshot
+of available targets from the backend. The shared `coreoptions` package
+owns the ordered schema and sparse core, disk and game selection rules.
+The launcher edits choice IDs in its preference store. Hardware bindings
+remain in the native machine and MiSTer drivers.
+
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
 and setup action follow the selected ZX81, ZX80, TS1000 or TS1500 model.
@@ -2241,7 +2247,9 @@ tap support, then sends one generation-bound operation. The target waits at
 most 500 ms for a concurrent kit-local input operation to leave the lifecycle
 fence, then observes the active generation again; cancellation, a longer
 transition, a changed lease or generation, or a focus handoff during that wait
-rejects the tap without a press. An admitted bridge follows the target execution
+rejects the tap without a press: the bridge replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and the host returns
+HTTP 409 `INPUT_REFUSED`. An admitted bridge follows the target execution
 lease lifetime, so revocation cancels a pending tap even before ownership
 cleanup has drained the CONNECT request. Ordinary stream disconnects do not
 end that lease. The target
@@ -4814,7 +4822,9 @@ the event may have applied. The host closes its connection
 without replay, clears its held-input snapshot and attempts to stop the bridge;
 the error does not confirm remote release. This adds a bridge round trip to each
 event. A timed key tap separately probes its capability and waits for a
-completion receipt. Receipt capability is
+completion receipt; a pre-post refusal returns `InputFlagReceiptRefused` and
+HTTP 409 `INPUT_REFUSED` while leaving the stream open, whereas post-press or
+unconfirmed failures close the stream and return 503 `INPUT_UNCONFIRMED`. Receipt capability is
 probed before the first confirmed event on each connection; an older kit bridge
 still attaches but cannot accept confirmed remote input. Kit-local pads stay on the unix socket
 and do not silently fall back to the host.
@@ -5751,9 +5761,15 @@ the settings of the core's own menu across `POST /v1/session/core-options`
 paired launcher listener). `{}` reads them; `{"set":{"id":70,"value":1}}` makes
 one choice first. Both answer with every setting the core shows now, because one
 choice can show, hide or grey others. They are backed by Protocol 2
-`core_options` and `set_core_option`. The agent keeps each choice that is not the
-core's default under the kit's core-data root in `options/<core_id>.json`, by
-page, label and value, not by status bit. For a streamed file on such a package
+`core_options` and `set_core_option`. The agent stores core choices by page, label and
+value in `options/<core_id>.json` under the kit's core-data root. A
+confirmed library stream also enables `options/<core_id>/<sha256(game_id)>.json`.
+The response carries `game_id` and optional `core_value` and `game_value`
+indices, including explicit zero. A write with `game_id` must match the
+current stream, package, generation and runtime instance. Omit it for core
+defaults. Send `{"set":{"id":70,"value":0},"game_id":"demo","reset":true}`
+to clear only that game's pin. Only the effective value reaches the daemon.
+For a streamed file on such a package
 it sets them before `load_media_stream` and again after it, for settings the core
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
@@ -5762,7 +5778,8 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings**, which is present only while a MiSTer port runs.
+**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator

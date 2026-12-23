@@ -8,7 +8,7 @@
 // FILE_COMMIT without a free bank, a commit of no words or of more than were
 // written) must set FAULT bit 4 and change nothing, and a refused GP write
 // must not be needed: the host never writes GPO while FILE_BUSY is set.
-// From 1.13 a sector (UIO_SECTOR_RD) goes both ways too, and every word must
+// From 1.11 a sector (UIO_SECTOR_RD) goes both ways too, and every word must
 // reach sd_buff_* in order, with sd_ack held from the command to the end.
 // The runtime's keyboard commands take the GP path to the user target: each
 // must be one ps2_key change, and its bytes must leave on the PS/2 lines in
@@ -316,7 +316,7 @@ struct Bench {
 	}
 
 	// The burst: the command over GP, then the data in banks. The file target
-	// takes 0x54 (1.6) and the user target a sector's 0x17 (1.13).
+	// takes 0x54 (1.6) and the user target a sector's 0x17 (1.11).
 	void burst(uint32_t select, uint16_t command, const std::vector<uint16_t>& words, uint64_t* mmio)
 	{
 		const uint32_t original = read(kGpo);
@@ -470,7 +470,7 @@ void run(uint64_t core_period_ps, bool wide)
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
 	const uint32_t version = b.read(kVersion);
-	check(version >> 16 == 1 && (version & 0xffff) >= 13, "the shell is older than the sector burst");
+	check(version >> 16 == 1 && (version & 0xffff) >= 11, "the shell is older than the sector burst");
 	b.refusals();
 	b.keys();
 	b.disk(wide);

@@ -1021,10 +1021,11 @@ def de25_combined_proof_source(path):
 
     A pull request that changes one of the runtime files runs the proof itself
     (the `de25-combined` simulation, native client), not a hash check of the
-    committed receipt. `boards/de25nano/link-proof/build_test.py` compares the
-    receipt with the runtime files only in the nightly (a stale receipt fails
-    the nightly and is refreshed by rerunning the proof with both clients); on
-    pull requests it checks the ZX81 bench's own inputs. That keeps a runtime change from failing every
+    committed receipt. The nightly compares the receipt with the runtime files
+    (`make check-fes-de25-combined-receipt`; a stale receipt holds back the DE25
+    ZX81-family cells and is refreshed by rerunning the proof with both
+    clients); `boards/de25nano/link-proof/build_test.py` checks the ZX81
+    bench's own inputs. That keeps a runtime change from failing every
     later pull request's fpga lane (DeanoC/fes#1842, and fes#531, #529, #538).
 
     The set is not restated here. `scripts/test_policy.py` declares it once and

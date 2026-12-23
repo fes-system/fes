@@ -64,6 +64,18 @@ public:
 	// The board SDRAM chips the image gives the core: 2 when STATUS says so
 	// (1.7, SDRAM_TWO_CHIPS), else 1.
 	Error SdramChips(unsigned* chips);
+	bool HasPictureShape() const { return minor_ >= 8; }
+	// The core's VIDEO_ARX and VIDEO_ARY (1.8) and the rotation it asks for (1.9,
+	// 0 before: 1 clockwise, 2 anticlockwise, 3 upside down). An older image has
+	// no ASPECT register and says it is unsupported.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
+	std::uint16_t minor() const { return minor_; }
+	// Non-blocking drain of interleaved 48 kHz stereo signed-16 PCM frames
+	// from the 1.10 0x4143 capture FIFO (0x38 / 0x3c). Images older than 1.10
+	// return unavailable without touching those offsets. When the FIFO has
+	// filled, the frames it kept come first, then it restarts: overflowed.
+	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
+		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
@@ -75,7 +87,7 @@ private:
 	Mmio& mmio_;
 	Clock& clock_;
 	std::uint32_t gpo_ = 0;
-	std::uint16_t minor_ = 0;
+	std::atomic<std::uint16_t> minor_{0};
 };
 
 // The session display's command channel: the shell's DISPLAY and REPLY
@@ -187,8 +199,9 @@ struct MisterOption {
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
 // Entries for what FES does not have (savestates, SNAC and the like) or
-// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
+// decides itself are left out, as is the aspect ratio when the image does not
+// report the picture's shape. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape);
 // Each FES controller bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
@@ -252,6 +265,12 @@ public:
 	// core reports none pending; for a cartridge, the image after its "Save
 	// Backup RAM", once its writes stop; for a disk, the image once writes stop.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
+	// The CPU HDMI presenter reads this from its own thread. It is one
+	// register read, so it does not wait for a lifecycle call.
+	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
+	{
+		return shell_.PictureShape(arx, ary, rotation);
+	}
 	const std::string& config() const { return config_; }
 	// The settings the core shows now, and their values.
 	Error Options(std::vector<CoreOption>* options, std::uint64_t deadline);
@@ -259,6 +278,10 @@ public:
 	// Once a file is loaded, one that retunes the memory clock is only
 	// reported back, for the caller to set before the next launch's file.
 	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
+	// Non-blocking drain of the 1.10 0x4143 stereo capture FIFO while the core
+	// is actively running. Returns busy on mutex contention.
+	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
+		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);
 private:
 	Error Status(bool reset, std::uint64_t deadline);
 	// Upstream's 128-bit status: the session's bits, reset (bit 0) and, for
@@ -288,12 +311,17 @@ private:
 	void StartSd();
 	void RunSd();
 	void StopSd();
+	void SetAudioRunning(bool running);
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
 	std::mutex mutex_;
 	bool shell_seen_ = false;
 	bool identified_ = false;
+	// The capture FIFO holds 43 ms, less than a disc or save request may hold
+	// mutex_, so the audio reader takes only this one. Taken after mutex_.
+	std::mutex audio_mutex_;
+	bool audio_running_ = false;
 	std::string config_;
 	std::string extension_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.
