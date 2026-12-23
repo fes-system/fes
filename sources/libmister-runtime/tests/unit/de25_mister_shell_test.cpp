@@ -1589,6 +1589,30 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0).at(0).retunes);
 }
 
+void TestAnN64GameThatSavedNothingStillStops()
+{
+	// The core writes its save only once the game has changed it. A game
+	// stopped before that keeps the save it was given, and the stop succeeds.
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = kN64Config;
+	fake.sd_core = true;
+	fake.saves = false;
+	fake.ram.assign(512, 0);
+	SteppingClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+	std::vector<std::uint8_t> save, saved;
+	assert(driver.LoadCartridge(N64Rom("NSME"), &save, ~0ull).ok());
+	assert(save.size() == 512 && fake.mounted == 1 && fake.mount_size == 512);
+	assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == save);
+	assert(driver.Quiesce(context, ~0ull).error.ok());
+}
+
 int main()
 {
 	TestTheCoresMenuSettingsAreReadAndSet();
@@ -1628,6 +1652,7 @@ int main()
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();
 	TestABoundN64StreamPastTheSnapshotIsReadWhole();
+	TestAnN64GameThatSavedNothingStillStops();
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();

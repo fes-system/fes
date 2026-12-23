@@ -1514,8 +1514,10 @@ Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* by
 		const std::uint64_t first = std::min(deadline, shell_.NowMs() + kFirstWriteMs);
 		while (error.ok() && save_->writes() == before && shell_.NowMs() < first) error = PollSd(deadline);
 		if (error.ok() && save_->writes() != before) error = SettleSave(kQuietMs, deadline);
-		// A hidden entry may be out of use; an offered one must save.
-		else if (error.ok() && !entry.hidden)
+		// A hidden entry may be out of use; an offered one must save. The N64
+		// core writes only a save the game has changed (savemem's
+		// changePending), so its silence is an unchanged save.
+		else if (error.ok() && !entry.hidden && !CaseEqual(MisterCoreName(config_), "N64"))
 			error = {ErrorCode::save_failed, "MiSTer core did not write its battery RAM", "media_data"};
 	}
 	if (error.ok()) *bytes = save_->image();
