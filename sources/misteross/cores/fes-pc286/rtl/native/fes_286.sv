@@ -3,7 +3,7 @@
 // First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
 module fes_286 #(
-    // Experimental ring-zero bootstrap. Board builds keep the real-mode CPU.
+    // Experimental protected mode. Board builds keep the real-mode CPU.
     parameter bit PROTECTED_ENTRY = 0
 ) (
     input  wire        clk, reset, enable, intr, hold,
@@ -36,7 +36,8 @@ module fes_286 #(
     typedef enum logic [4:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_DIVIDE_FAULT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
-        EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC, EU_DESCRIPTOR, EU_GATE, EU_ENTER_HANDLER, EU_SWITCH
+        EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC, EU_DESCRIPTOR, EU_GATE, EU_ENTER_HANDLER, EU_SWITCH,
+        EU_TASK_SAVE, EU_TASK_LOAD, EU_TASK_SEG, EU_TASK_NEXT, EU_TASK_START
     } eu_state_t;
     typedef enum logic [6:0] {
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -51,7 +52,9 @@ module fes_286 #(
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
         IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS,
         MEM_DT_LIMIT, MEM_DT_BASE, MEM_DT_HIGH, MEM_LMSW, MEM_ACCESSED, INT_PUSH_ERROR,
-        MEM_SELECTOR, MEM_BUSY, SWITCH_ACCESSED, SWITCH_SP, SWITCH_SS, PUSH_OLD_SS, PUSH_OLD_SP
+        MEM_SELECTOR, MEM_BUSY, SWITCH_ACCESSED, SWITCH_SP, SWITCH_SS, PUSH_OLD_SS, PUSH_OLD_SP, PARAM_READ, PARAM_WRITE,
+        TASK_BACKLINK, TASK_SAVE, TASK_CLEAR_READ, TASK_CLEAR_WRITE,
+        TASK_SET_BUSY, TASK_LINK, TASK_LOAD, TASK_ACCESSED, TASK_ERROR
     } mem_op_t;
     typedef enum logic [1:0] {PTR_LOAD, PTR_JUMP, PTR_CALL} pointer_action_t;
     eu_state_t eu;
@@ -83,7 +86,7 @@ module fes_286 #(
     logic [15:0] mem_wdata, saved_next_ip, return_adjust;
     logic [15:0] exchange_read;
     logic [7:0] int_vector;
-    typedef enum logic [2:0] {NORMAL, SOFTWARE, EXTERNAL, EXCEPTION, RETURNING} event_t;
+    typedef enum logic [2:0] {NORMAL, SOFTWARE, EXTERNAL, EXCEPTION, RETURNING, FAR_CALL, FAR_JUMP, GATE_CALL} event_t;
     event_t event_kind;
     localparam logic [7:0] DE=0, UD=6, NM=7, DOUBLE_FAULT=8, INVALID_TSS=10, NP=11, STACK_FAULT=12, GP=13;
     logic [15:0] event_ip, event_error, return_flags;
@@ -94,7 +97,14 @@ module fes_286 #(
     wire [15:0] active_idt_limit = PROTECTED_ENTRY ? idt_limit : 16'h03ff;
     wire [15:0] gate_offset = {5'd0, int_vector, 3'b000};
     wire [15:0] gate_error = {5'd0, int_vector, 2'b01, event_kind == EXTERNAL};
-    wire entering = event_kind inside {SOFTWARE, EXTERNAL, EXCEPTION};
+    wire far_operand = event_kind inside {FAR_CALL, FAR_JUMP};
+    wire calling = event_kind inside {FAR_CALL, GATE_CALL};
+    wire entering = event_kind inside {SOFTWARE, EXTERNAL, EXCEPTION, FAR_CALL, GATE_CALL};
+    logic retf, task_loading;
+    logic [4:0] param_words;
+    logic [23:0] param_base;
+    wire [15:0] param_bytes = {10'd0, param_words, 1'b0};
+    wire [16:0] return_size = retf ? 17'd4 + {1'b0, return_adjust} : 17'd6;
     wire push_error = event_kind == EXCEPTION && int_vector inside {DOUBLE_FAULT, INVALID_TSS, NP, STACK_FAULT, GP};
     logic intr_q, intr_eligible, intr_shadow, inta_second, inta_second_tc;
     wire [15:0] push_offset = gpr[SP] - 16'd2;
@@ -337,22 +347,27 @@ module fes_286 #(
     wire privileged = (cpl != 0 && (op == 8'hf4 || (pm_selector && reg_field[1]) ||
                        (decoded[0].system_group && reg_field inside {2,3,6}))) ||
                       (cpl > flags[13:12] && op inside {8'hfa,8'hfb});
-    wire pm_supported = pm_stack || pm_selector || pm_table || pm_direct || op[7:4] == 4'hb ||
-                        op inside {8'h90,8'hea,8'hfa,8'hfb,8'hf4,8'hcc,8'hcd,8'hce,8'hcf,8'h9b} ||
+    wire pm_pointer = op == 8'hff && mode != 3 && reg_field inside {3,5};
+    wire clts = !decoded[0].selector_group && !decoded[0].system_group && insn[15:0] == 16'h060f;
+    wire pm_supported = clts || pm_pointer || pm_stack || pm_selector || pm_table || pm_direct || op[7:4] == 4'hb ||
+                        op inside {8'h90,8'h9a,8'hca,8'hcb,8'hea,8'hfa,8'hfb,8'hf4,8'hcc,8'hcd,8'hce,8'hcf,8'h9b} ||
                         (mode == 3 && (op == 8'h8c || op == 8'h8e ||
                          (op[7:1] == 7'h7b && reg_field >= 6) ||
                          (decoded[0].system_group && reg_field inside {4,6})));
-    wire [1:0] checked_segment = pm_table ? ea_index : source_index;
-    wire [16:0] checked_last = pm_table ? {1'b0, ea_offset} + (pm_selector ? 17'd1 : 17'd5) :
+    wire [1:0] checked_segment = (pm_table || pm_pointer) ? ea_index : source_index;
+    wire [16:0] checked_last = pm_pointer ? {1'b0, ea_offset} + 17'd3 :
+                               pm_table ? {1'b0, ea_offset} + (pm_selector ? 17'd1 : 17'd5) :
                                            {1'b0, insn[23:8]} + 17'(word_op);
-    wire operand_fault = (pm_direct || pm_table) &&
+    wire operand_fault = (pm_direct || pm_table || pm_pointer) &&
                          (!descriptor_loaded[checked_segment] ||
                           checked_last > {1'b0, seg_limit[checked_segment]} ||
-                          (checked_segment == CS && (pm_table ? !reg_field[1] : op[1])));
+                          (!pm_pointer && checked_segment == CS && (pm_table ? !reg_field[1] : op[1])));
     wire stack_operand_fault = pm_stack && (!descriptor_loaded[SS] || stack_offset >= seg_limit[SS]);
     wire [16:0] stack_top = gpr[SP] == 0 ? 17'h10000 : {1'b0, gpr[SP]};
-    wire frame_fits = descriptor_loaded[SS] && stack_top >= (push_error ? 17'd8 : 17'd6) &&
+    wire frame_fits = descriptor_loaded[SS] && stack_top >= (calling ? 17'd4 : push_error ? 17'd8 : 17'd6) &&
                       stack_top - 17'd1 <= {1'b0, seg_limit[SS]};
+    wire [16:0] inner_size = calling ? 17'd8 + {1'b0, param_bytes} : push_error ? 17'd12 : 17'd10;
+    wire [17:0] outer_end = {2'd0, gpr[SP]} + {1'b0, return_size} + 18'd3;
     wire iret_fits = descriptor_loaded[SS] && {1'b0, gpr[SP]} + 17'd5 <= {1'b0, seg_limit[SS]};
     wire dispatch_ready = instruction_boundary && !intr_pending && !take_step && cold_ready &&
                           decoded_count != 0 && !unsupported && !halted;
@@ -455,7 +470,7 @@ module fes_286 #(
     // a transfer, don't consume any more bytes from the six-byte FIFO.
     // Complete the initial refill burst (Harris cold Jcc has a fourth
     // fetch at T6), then hold sequential requests until resolution.
-    wire fetch = !(transfer_queued && cold_ready) && !imul_disp8_hold &&
+    wire fetch = !(PROTECTED_ENTRY && task_loading) && !(transfer_queued && cold_ready) && !imul_disp8_hold &&
                  !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
                  !cmp_prefetch_hold && !operand_fetch_hold &&
                  eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !past_limit &&
@@ -677,8 +692,10 @@ module fes_286 #(
 
     task automatic fault(input logic [7:0] vector, input logic [15:0] error_code);
         // 80286 PRM ch. 9. A second fault during a contributory fault
-        // selects #DF. Stop on shutdown or an unavailable initial stack.
-        if (!descriptor_loaded[SS] || (event_kind == EXCEPTION && int_vector == DOUBLE_FAULT)) begin
+        // selects #DF. A fault while loading a task can still use a task
+        // gate before SS is usable. Initial bootstrap needs its own stack.
+        if ((!descriptor_loaded[SS] && !task_loading) ||
+            (event_kind == EXCEPTION && int_vector == DOUBLE_FAULT)) begin
             unsupported <= 1;
             eu <= EU_IDLE;
         end else if (event_kind == EXCEPTION && int_vector inside {DE, INVALID_TSS, NP, STACK_FAULT, GP})
@@ -711,6 +728,23 @@ module fes_286 #(
         end
     endtask
 
+    // The first lookup may name code, a TSS or a gate. Only a direct
+    // code transfer requires RPL <= CPL before considering descriptor DPL.
+    task automatic far_transfer(input logic is_call, input logic [15:0] sel, offset, resume_ip);
+        if (outside_table(sel[15:2]))
+            fault(GP, {sel[15:2], 2'b00});
+        else begin
+            event_kind <= is_call ? FAR_CALL : FAR_JUMP;
+            event_ip <= resume_ip;
+            param_words <= 0;
+            descriptor_selector <= sel;
+            descriptor_ip <= offset;
+            descriptor_target <= CS;
+            access_memory(MEM_DT_LIMIT, 0, 1, sel[2] ? ldt_base : active_gdt_base,
+                          {sel[15:3], 3'b000}, 0, 0);
+        end
+    endtask
+
     localparam logic [2:0] LOAD_LDT=5, LOAD_TR=6, LOAD_STACK=7;
     task automatic load_system(input logic is_tr, input logic [15:0] sel, resume_ip);
         if (!is_tr && sel[15:2] == 0) begin
@@ -731,12 +765,112 @@ module fes_286 #(
     wire [1:0] dpl = data_rdata[14:13];
     wire [1:0] rpl = descriptor_selector[1:0];
     wire code_target = descriptor_target == CS;
-    wire valid_privilege = code_target ? (entering ? dpl <= cpl :
+    wire valid_privilege = code_target ? (far_operand ? dpl == cpl && rpl <= cpl :
+                            entering ? dpl <= cpl :
                             event_kind == RETURNING ? dpl == rpl : dpl == cpl) :
                            descriptor_target == SS ? dpl == cpl && rpl == cpl :
                            dpl >= cpl && dpl >= rpl;
     wire changing_ring = code_target && dpl != cpl;
     wire [15:0] system_selector = reg_field[0] ? tr : ldtr;
+
+    // A task switch saves the dynamic words at 0Eh..28h. The LDT
+    // selector at 2Ah, the privilege stacks and the link are static.
+    localparam logic [2:0] TASK_TABLE = 1;
+    typedef enum logic [2:0] {TSS_DESC, TSS_LDT, TSS_SS, TSS_CS, TSS_ES, TSS_DS} task_part_t;
+    task_part_t task_part;
+    logic [3:0] task_word;
+    logic [15:0] next_tr, next_tss_limit;
+    logic [23:0] next_tss_base;
+    logic [7:0] next_tss_access;
+    wire task_return = event_kind == RETURNING;
+    wire nesting = !task_return && event_kind != FAR_JUMP;
+    wire [15:0] task_offset = 16'd14 + {11'd0, task_word, 1'b0};
+    wire [1:0] task_seg = task_part == TSS_CS ? CS : task_part == TSS_SS ? SS :
+                          task_part == TSS_DS ? DS : ES;
+    wire [15:0] task_sel = task_part == TSS_LDT ? ldtr : segment[task_seg];
+    wire [15:0] task_error_code = {task_sel[15:2], 2'b00};
+    wire [15:0] old_tss_error = {tr[15:2], 1'b0, event_kind == EXTERNAL};
+    // Indices 2..9 map to AX..DI and 10..13 to ES, CS, SS, DS.
+    wire [2:0] task_gpr_index = task_word[2:0] - 3'd2;
+    wire [1:0] task_seg_index = task_word[1:0] - 2'd2;
+    wire [15:0] task_save_data = task_word == 0 ? event_ip :
+                                 task_word == 1 ? (task_return ? flags & 16'hbfff : flags) :
+                                 task_word < 10 ? gpr[task_gpr_index] :
+                                                  segment[task_seg_index];
+
+    // Task gates bypass the TSS DPL check. IRET requires a busy backlink.
+    task automatic lookup_task(input logic [15:0] sel, input logic returning);
+        if (sel[2] || outside_table(sel[15:2]))
+            fault(returning ? INVALID_TSS : GP, {sel[15:2], 1'b0, event_kind == EXTERNAL});
+        else begin
+            descriptor_selector <= sel;
+            task_part <= TSS_DESC;
+            mem_dest <= TASK_TABLE;
+            continue_memory(MEM_DT_LIMIT, 0, 1, active_gdt_base, {sel[15:3], 3'b000}, 0);
+        end
+    endtask
+
+    task automatic begin_switch();
+        if (descriptor_selector[2] || data_rdata[12:8] != (task_return ? 5'd3 : 5'd1))
+            fault(task_return ? INVALID_TSS : GP, selector_error);
+        else if (!data_rdata[15]) fault(NP, selector_error);
+        else if (table_limit < 43) fault(INVALID_TSS, selector_error);
+        else if (tr[15:2] == 0 || tss_limit < 43) fault(INVALID_TSS, old_tss_error);
+        else begin
+            next_tr <= descriptor_selector;
+            next_tss_limit <= table_limit;
+            next_tss_base <= {data_rdata[7:0], table_low};
+            next_tss_access <= data_rdata[15:8];
+            task_word <= 0;
+            eu <= EU_TASK_SAVE;
+        end
+    endtask
+
+    task automatic set_task_busy();
+        continue_memory(TASK_SET_BUSY, 1, 0, active_gdt_base,
+                        {next_tr[15:3], 3'd5}, {8'd0, next_tss_access | 8'h02});
+    endtask
+
+    task automatic install_task();
+        tr <= next_tr;
+        tss_base <= next_tss_base;
+        tss_limit <= next_tss_limit;
+        // No sequential fetch may use a partly reloaded CS. Keep the
+        // old local table inaccessible until the incoming LDTR validates.
+        task_loading <= 1;
+        ldt_base <= 0;
+        ldt_limit <= 0;
+        control_bits[3] <= 1; // TS
+        descriptor_loaded <= 0;
+        intr_shadow <= 0;
+        step_pending <= 0;
+        task_word <= 0;
+        eu <= EU_TASK_LOAD;
+    endtask
+
+    task automatic load_task_descriptor();
+        if (task_part == TSS_DESC) begin_switch();
+        else if (task_part == TSS_LDT) begin
+            if (data_rdata[12:8] != 2 || !data_rdata[15]) fault(INVALID_TSS, task_error_code);
+            else begin
+                ldt_base <= {data_rdata[7:0], table_low};
+                ldt_limit <= table_limit;
+                eu <= EU_TASK_NEXT;
+            end
+        end else if (data_rdata[12:9] != (task_seg == CS ? 4'hd : 4'h9) ||
+                     (task_seg == CS || task_seg == SS ? dpl != cpl || task_sel[1:0] != cpl :
+                      dpl < cpl || dpl < task_sel[1:0]))
+            fault(INVALID_TSS, task_error_code);
+        else if (!data_rdata[15]) fault(task_seg == SS ? STACK_FAULT : NP, task_error_code);
+        else begin
+            seg_limit[task_seg] <= table_limit;
+            seg_base[task_seg] <= {data_rdata[7:0], table_low};
+            seg_dpl[task_seg] <= dpl;
+            descriptor_loaded[task_seg] <= 1;
+            if (data_rdata[8]) eu <= EU_TASK_NEXT;
+            else continue_memory(TASK_ACCESSED, 1, 0, mem_address, 1, {8'd0, data_rdata[15:9], 1'b1});
+        end
+    endtask
 
     task automatic return_to_outer();
         // Segment caches retain their DPL even if the table has changed.
@@ -748,7 +882,7 @@ module fes_286 #(
             descriptor_loaded[ES] <= 0;
             segment[ES] <= 0;
         end
-        flags <= restored_flags;
+        if (!retf) flags <= restored_flags;
         event_kind <= NORMAL;
     endtask
 
@@ -885,6 +1019,9 @@ module fes_286 #(
             seg_base[CS] <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
             flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
             control_bits <= 0;
+            task_loading <= 0;
+            retf <= 0;
+            param_words <= 0;
             event_kind <= NORMAL;
             step_pending <= 0;
             idt_base <= 0;
@@ -1054,6 +1191,44 @@ module fes_286 #(
                         redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
                     end
                 end
+                EU_TASK_SAVE: continue_memory(TASK_SAVE, 1, 1, tss_base, task_offset, task_save_data);
+                EU_TASK_LOAD: continue_memory(TASK_LOAD, 0, 1, tss_base, task_offset, 0);
+                EU_TASK_SEG: begin
+                    // Load the new LDT before resolving any local selectors.
+                    // Load SS first so later faults run on the incoming stack.
+                    if (task_sel[15:2] == 0 && task_part inside {TSS_LDT, TSS_DS, TSS_ES})
+                        eu <= EU_TASK_NEXT;
+                    else if ((task_part == TSS_LDT && task_sel[2]) || outside_table(task_sel[15:2]))
+                        fault(INVALID_TSS, task_error_code);
+                    else begin
+                        mem_dest <= TASK_TABLE;
+                        continue_memory(MEM_DT_LIMIT, 0, 1, task_sel[2] ? ldt_base : active_gdt_base,
+                                        {task_sel[15:3], 3'b000}, 0);
+                    end
+                end
+                EU_TASK_NEXT: begin
+                    eu <= EU_TASK_SEG;
+                    case (task_part)
+                        TSS_LDT: task_part <= TSS_SS;
+                        TSS_SS: task_part <= TSS_CS;
+                        TSS_CS: task_part <= TSS_ES;
+                        TSS_ES: task_part <= TSS_DS;
+                        default: begin
+                            if (push_error) begin
+                                if (push_offset >= seg_limit[SS]) fault(STACK_FAULT, 0);
+                                else continue_memory(TASK_ERROR, 1, 1, seg_base[SS], push_offset, event_error);
+                            end else eu <= EU_TASK_START;
+                        end
+                    endcase
+                end
+                EU_TASK_START: begin
+                    if (ip > seg_limit[CS]) fault(GP, 0);
+                    else begin
+                        cs_read_only <= 1;
+                        event_kind <= NORMAL;
+                        redirect_to(ip, segment[CS], seg_base[CS], 1);
+                    end
+                end
                 EU_GATE: begin
                     if ((gate_offset | 16'd7) > active_idt_limit) fault(GP, gate_error);
                     else access_memory(MEM_DT_LIMIT, 0, 1, active_idt_base, gate_offset, 0, 4);
@@ -1062,9 +1237,11 @@ module fes_286 #(
                     descriptor_loaded[CS] <= 1;
                     seg_limit[CS] <= table_limit;
                     cs_read_only <= 1;
-                    flags[TF] <= 0;
-                    flags[14] <= 0; // NT
-                    if (interrupt_gate) flags[IF_BIT] <= 0;
+                    if (!calling) begin
+                        flags[TF] <= 0;
+                        flags[14] <= 0; // NT
+                        if (interrupt_gate) flags[IF_BIT] <= 0;
+                    end
                     event_kind <= NORMAL;
                     redirect_to(descriptor_ip, {descriptor_selector[15:2], cpl}, descriptor_base, 1);
                 end
@@ -1084,6 +1261,7 @@ module fes_286 #(
                     if (entering) begin
                         // Preserve the old SS:SP, then share the ordinary pushes.
                         old_sp <= gpr[SP];
+                        param_base <= seg_base[SS];
                         continue_memory(PUSH_OLD_SS, 1, 1, descriptor_base,
                                         switch_sp - 16'd2, segment[SS]);
                         table_limit <= switch_limit;
@@ -1091,6 +1269,7 @@ module fes_286 #(
                         descriptor_high <= switch_base[23:16];
                         descriptor_selector <= switch_cs;
                     end else begin
+                        if (retf) gpr[SP] <= switch_sp + return_adjust;
                         seg_limit[CS] <= switch_limit;
                         return_to_outer();
                         redirect_to(descriptor_ip, switch_cs, switch_base, 1);
@@ -1104,10 +1283,11 @@ module fes_286 #(
                         if (tr[15:2] == 0 || tss_slot + 16'd3 > tss_limit)
                             fault(INVALID_TSS, {tr[15:2], 1'b0, event_kind == EXTERNAL});
                         else continue_memory(SWITCH_SP, 0, 1, tss_base, tss_slot, 0);
-                    end else continue_memory(SWITCH_SP, 0, 1, seg_base[SS], gpr[SP] + 16'd6, 0);
+                    end else continue_memory(SWITCH_SP, 0, 1, seg_base[SS], gpr[SP] + return_size[15:0], 0);
                 end else if (entering) begin
-                    // Cache the target only after all frame writes complete.
-                    continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+                    // CALL saves only CS:IP. Interrupts save FLAGS first.
+                    if (calling) continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], push_offset, segment[CS]);
+                    else continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
                 end else begin
                     // A fault or stalled accessed-bit write must never expose
                     // a partially installed segment cache.
@@ -1115,10 +1295,10 @@ module fes_286 #(
                     seg_limit[descriptor_target] <= table_limit;
                     if (descriptor_target == CS) begin
                         if (event_kind == RETURNING) begin
-                            gpr[SP] <= gpr[SP] + 16'd6;
-                            flags <= restored_flags;
-                            event_kind <= NORMAL;
+                            gpr[SP] <= gpr[SP] + return_size[15:0];
+                            if (!retf) flags <= restored_flags;
                         end
+                        event_kind <= NORMAL;
                         cs_read_only <= 1;
                         redirect_to(descriptor_ip, {descriptor_selector[15:2], cpl}, descriptor_base, 1);
                     end else begin
@@ -1134,6 +1314,7 @@ module fes_286 #(
                     else if (accept) begin
                         // Ts already carries the target, so cancel the
                         // sequential response and both queues on this edge.
+                        task_loading <= 0;
                         fetch_ip <= {1'b0, branch_ip} + (restart_lanes == 2'b11 ? 17'd2 : 17'd1);
                         ip <= branch_ip;
                         seg_base[CS] <= branch_base;
@@ -1209,7 +1390,7 @@ module fes_286 #(
                     finish_memory();
                 end else if (data_done) begin
                     if ((!protected_mode && mem_op inside {STACK_CALL_CS, STACK_RETF_CS, INT_READ_CS, IRET_READ_CS}) ||
-                        (mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
+                        (!protected_mode && mem_op == MEM_PTR_SEG && pointer_action == PTR_JUMP)) cs_read_only <= 0;
                     case (mem_op)
                         MEM_STORE: finish_memory();
                         OUTS_LOAD: mem_op <= OUTS_WRITE;
@@ -1242,7 +1423,8 @@ module fes_286 #(
                             if (!PROTECTED_ENTRY || mem_write) begin
                                 clocks_left <= mem_dest[0] ? 3 : 2;
                                 finish_memory();
-                            end else if (mem_dest == 2) begin // LGDT
+                            end else if (mem_dest == TASK_TABLE) load_task_descriptor();
+                            else if (mem_dest == 2) begin // LGDT
                                 gdt_limit <= table_limit;
                                 gdt_base <= {data_rdata[7:0], table_low};
                                 finish_memory();
@@ -1253,9 +1435,10 @@ module fes_286 #(
                             end else if (mem_dest == 4) begin
                                 // Only software interrupts check the gate DPL.
                                 // The first two words are offset and selector.
-                                if (data_rdata[12:9] != 4'b0011 ||
+                                if ((data_rdata[12:9] != 4'b0011 && data_rdata[12:8] != 5) ||
                                     (event_kind == SOFTWARE && cpl > dpl)) fault(GP, gate_error);
                                 else if (!data_rdata[15]) fault(NP, gate_error);
+                                else if (data_rdata[12:8] == 5) lookup_task(table_low, 0);
                                 else begin
                                     interrupt_gate <= !data_rdata[8];
                                     read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit);
@@ -1279,12 +1462,24 @@ module fes_286 #(
                                 if (data_rdata[12:9] != 4'h9 || dpl != target_ring)
                                     fault(entering ? INVALID_TSS : GP, switch_error);
                                 else if (!data_rdata[15]) fault(STACK_FAULT, switch_error);
-                                else if (entering && (new_top < (push_error ? 17'd12 : 17'd10) ||
+                                else if (entering && (new_top < inner_size ||
                                          new_top - 17'd1 > {1'b0, table_limit}))
                                     fault(STACK_FAULT, switch_error);
                                 else if (data_rdata[8]) eu <= EU_SWITCH;
                                 else continue_memory(MEM_ACCESSED, 1, 0, mem_address, 1,
                                                      {8'd0, data_rdata[15:9], 1'b1});
+                            end else if (far_operand && !data_rdata[12]) begin
+                                if (dpl < cpl || dpl < rpl || !(data_rdata[11:8] inside {1,4,5}))
+                                    fault(GP, selector_error);
+                                else if (data_rdata[11:8] == 1) begin_switch();
+                                else if (!data_rdata[15]) fault(NP, selector_error);
+                                else if (data_rdata[11:8] == 5) lookup_task(table_low, 0);
+                                else begin
+                                    // Ignore the operand offset and the embedded selector RPL.
+                                    event_kind <= calling ? GATE_CALL : NORMAL;
+                                    param_words <= data_rdata[4:0];
+                                    read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit);
+                                end
                             end else begin
                                 descriptor_high <= data_rdata[7:0];
                                 target_ring <= dpl;
@@ -1295,7 +1490,10 @@ module fes_286 #(
                                 else if (code_target && descriptor_ip > table_limit) fault(GP, 0);
                                 else if (entering && !changing_ring && !frame_fits) fault(STACK_FAULT, 0);
                                 else if (event_kind == RETURNING && changing_ring &&
-                                         {1'b0, gpr[SP]} + 17'd9 > {1'b0, seg_limit[SS]})
+                                         outer_end > {2'b0, seg_limit[SS]})
+                                    fault(STACK_FAULT, 0);
+                                else if (calling && changing_ring && param_words != 0 &&
+                                         {1'b0, gpr[SP]} + {1'b0, param_bytes} > {1'b0, seg_limit[SS]} + 17'd1)
                                     fault(STACK_FAULT, 0);
                                 else if (changing_ring) begin
                                     switch_access_address <= mem_address;
@@ -1305,6 +1503,49 @@ module fes_286 #(
                                 else continue_memory(MEM_ACCESSED, 1, 0, mem_address, 1,
                                                      {8'd0, data_rdata[15:9], 1'b1});
                             end
+                        end
+                        TASK_BACKLINK: lookup_task(data_rdata, 1);
+                        TASK_SAVE: begin
+                            if (task_word != 13) begin
+                                task_word <= task_word + 1'b1;
+                                eu <= EU_TASK_SAVE;
+                            end else if (nesting) set_task_busy();
+                            else continue_memory(TASK_CLEAR_READ, 0, 0, active_gdt_base,
+                                                 {tr[15:3], 3'd5}, 0);
+                        end
+                        TASK_CLEAR_READ:
+                            continue_memory(TASK_CLEAR_WRITE, 1, 0, mem_address, 0, data_rdata & 16'h00fd);
+                        TASK_CLEAR_WRITE: begin
+                            if (task_return) install_task();
+                            else set_task_busy();
+                        end
+                        TASK_SET_BUSY: begin
+                            if (nesting) continue_memory(TASK_LINK, 1, 1, next_tss_base, 0, tr);
+                            else install_task();
+                        end
+                        TASK_LINK: install_task();
+                        TASK_LOAD: begin
+                            if (task_word == 0) ip <= data_rdata;
+                            else if (task_word == 1)
+                                flags <= (data_rdata & 16'h7fd5) | (nesting ? 16'h4002 : 16'h0002);
+                            else if (task_word < 10) gpr[task_gpr_index] <= data_rdata;
+                            else if (task_word < 14) begin
+                                segment[task_seg_index] <= data_rdata;
+                                if (task_word == 11) cpl <= data_rdata[1:0];
+                            end
+                            if (task_word == 14) begin
+                                ldtr <= data_rdata;
+                                task_part <= TSS_LDT;
+                                eu <= EU_TASK_SEG;
+                            end else begin
+                                task_word <= task_word + 1'b1;
+                                eu <= EU_TASK_LOAD;
+                            end
+                        end
+                        TASK_ACCESSED: eu <= EU_TASK_NEXT;
+                        TASK_ERROR: begin
+                            gpr[SP] <= push_offset;
+                            eu <= EU_TASK_START;
                         end
                         MEM_SELECTOR: load_system(mem_dest[0], data_rdata, saved_next_ip);
                         MEM_BUSY: begin
@@ -1337,9 +1578,19 @@ module fes_286 #(
                             gpr[SP] <= push_offset;
                             continue_memory(PUSH_OLD_SP, 1, 1, seg_base[SS], entry_next_push, old_sp);
                         end
-                        PUSH_OLD_SP: begin
+                        PUSH_OLD_SP, PARAM_WRITE: begin
                             gpr[SP] <= push_offset;
-                            continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], entry_next_push, flags);
+                            // Copy from the last word down so the caller's first
+                            // argument lies immediately above the return CS.
+                            if (calling && param_words != 0)
+                                continue_memory(PARAM_READ, 0, 1, param_base, old_sp + param_bytes - 16'd2, 0);
+                            else if (calling)
+                                continue_memory(INT_PUSH_CS, 1, 1, seg_base[SS], entry_next_push, segment[CS]);
+                            else continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], entry_next_push, flags);
+                        end
+                        PARAM_READ: begin
+                            param_words <= param_words - 1'b1;
+                            continue_memory(PARAM_WRITE, 1, 1, seg_base[SS], push_offset, data_rdata);
                         end
                         MEM_LMSW: begin
                             control_bits <= data_rdata[3:0] | {3'd0, protected_mode};
@@ -1432,7 +1683,9 @@ module fes_286 #(
                             pointer_offset <= data_rdata;
                             continue_memory(MEM_PTR_SEG, 0, 1, pointer_base, pointer_next, 0);
                         end
-                        MEM_PTR_SEG: case (pointer_action)
+                        MEM_PTR_SEG: if (protected_mode)
+                            far_transfer(pointer_action == PTR_CALL, data_rdata, pointer_offset, saved_next_ip);
+                        else case (pointer_action)
                             PTR_JUMP: redirect_to(pointer_offset, data_rdata, linear(data_rdata, 0), 1);
                             PTR_CALL: start_call(1, pointer_offset, data_rdata, linear(data_rdata, 0), saved_next_ip);
                             default: begin
@@ -1598,7 +1851,9 @@ module fes_286 #(
                             branch_ip <= data_rdata;
                             continue_memory(IRET_READ_CS, 0, 1, seg_base[SS], pop_offset, 0);
                         end
-                        IRET_READ_CS: begin
+                        IRET_READ_CS: if (protected_mode && retf)
+                            read_descriptor(CS, data_rdata, branch_ip);
+                        else begin
                             if (!protected_mode) gpr[SP] <= pop_offset;
                             branch_cs <= data_rdata;
                             branch_base <= linear(data_rdata, 0);
@@ -1749,7 +2004,13 @@ module fes_286 #(
                     unsupported <= 1;
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
-                    else if (protected_mode && pm_selector) begin
+                    else if (protected_mode && clts) begin
+                        if (cpl != 0) fault(GP, 0);
+                        else begin
+                            control_bits[3] <= 0;
+                            ip <= next_ip;
+                        end
+                    end else if (protected_mode && pm_selector) begin
                         if (reg_field[1]) begin // LLDT / LTR
                             if (mode == 3) load_system(reg_field[0], gpr[rm], next_ip);
                             else access_memory(MEM_SELECTOR, 0, 1, ea_seg, ea_offset, 0, reg_field);
@@ -1808,7 +2069,7 @@ module fes_286 #(
                         end
                     end
                     8'heb, 8'he9, 8'hea: if (protected_mode)
-                        read_descriptor(CS, insn[39:24], insn[23:8]);
+                        far_transfer(0, insn[39:24], insn[23:8], next_ip);
                     else begin
                         if (op == 8'hea) cs_read_only <= 0;
                         branch_ip <= op == 8'hea ? insn[23:8] :
@@ -2074,9 +2335,19 @@ module fes_286 #(
                                       seg_base[SS], stack_first, flags, 0);
                         if (stack_start) eu <= EU_DATA_WAIT;
                     end
-                    8'h9a: start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
+                    8'h9a: if (protected_mode) far_transfer(1, insn[39:24], insn[23:8], next_ip);
+                    else start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
                     8'he8: start_call(0, next_ip + insn[23:8], segment[CS], base, next_ip);
-                    8'hc2, 8'hc3, 8'hca, 8'hcb: begin
+                    8'hc2, 8'hc3, 8'hca, 8'hcb: if (protected_mode) begin
+                        if (!descriptor_loaded[SS] || {1'b0, gpr[SP]} + 17'd3 > {1'b0, seg_limit[SS]})
+                            fault(STACK_FAULT, 0);
+                        else begin
+                            retf <= 1;
+                            event_kind <= RETURNING;
+                            return_adjust <= op[0] ? 16'd0 : insn[23:8];
+                            access_memory(IRET_READ_IP, 0, 1, seg_base[SS], gpr[SP], 0, 0);
+                        end
+                    end else begin
                         return_adjust <= op[0] ? 16'd0 : insn[23:8];
                         access_memory(op[3] ? STACK_RETF_IP : STACK_RET, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                     end
@@ -2178,10 +2449,17 @@ module fes_286 #(
                     8'hce: if (!protected_mode) unsupported <= 1;
                     else if (flags[OF]) start_event(SOFTWARE, 4, next_ip, 0);
                     else ip <= next_ip;
-                    8'hcf: if (protected_mode && flags[14]) unsupported <= 1; // task return
+                    8'hcf: if (protected_mode && flags[14]) begin
+                        if (tr[15:2] == 0 || tss_limit < 43) fault(INVALID_TSS, {tr[15:2], 2'b00});
+                        else begin
+                            event_kind <= RETURNING;
+                            event_ip <= next_ip;
+                            continue_memory(TASK_BACKLINK, 0, 1, tss_base, 0, 0);
+                        end
+                    end
                     else if (protected_mode && !iret_fits) fault(STACK_FAULT, 0);
                     else begin
-                        if (protected_mode) event_kind <= RETURNING;
+                        if (protected_mode) begin retf <= 0; event_kind <= RETURNING; end
                         access_memory(IRET_READ_IP, 0, 1, seg_base[SS], gpr[SP], 0, 0);
                     end
                     8'hd4, 8'hd5: begin

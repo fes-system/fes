@@ -720,8 +720,26 @@ the gate DPL. An inward gate reads SP and SS at offsets 2 + 4 × DPL and
 last two words of the five-word frame. Both paths stage the code cache
 while validating the new stack. The original CPL determines which FLAGS
 bits IRET may change. Cached DS and ES privileges determine which data
-selectors must be cleared on return. The TSS supplies stacks within a
-single task. Hardware task switching remains unsupported.
+selectors must be cleared on return.
+
+A protected far transfer first resolves the operand selector. Code
+descriptors, call gates, task gates and TSS descriptors have separate
+privilege checks. Inward call gates use the current task’s privilege
+stack. The CPU checks both stack ranges and copies up to 31 parameter
+words in descending address order before saving CS and IP. Outer RETF
+skips the inner arguments to find SP and SS and applies the same byte
+adjustment to the restored SP. CALL and RETF leave FLAGS alone.
+
+Task switches use ordinary operand bus transfers. After checking the
+target TSS descriptor the CPU saves IP through DS at offsets 0Eh through
+28h of the old TSS. The static LDT selector at 2Ah stays in memory.
+CALL and IDT task gates retain the old busy bit and write a backlink.
+JMP releases the outgoing task. IRET with NT set follows a busy backlink
+and saves the outgoing flags with NT cleared. Each switch sets MSW.TS.
+The CPU suspends sequential fetch while loading the incoming registers,
+LDT and segment caches. A bad incoming selector faults in the new task.
+A task gate can handle that fault even before SS is usable. A fault with
+an error code pushes it on the incoming task’s stack before redirect.
 
 The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O

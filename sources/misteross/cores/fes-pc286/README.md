@@ -66,11 +66,29 @@ stack faults, gate DPL checks, denied privileged operations and the
 invalidation of inaccessible data segments on outer returns.
 See the [Intel iAPX 286 reference, task state](https://bitsavers.computerhistory.org/components/intel/80286/210498-003_iAPX_286_Programmers_Reference_1985.pdf#page=143).
 
-The bootstrap requires a loaded protected SS before servicing faults.
-Failed double-fault delivery stops with `unsupported`. There is no shutdown
-bus cycle, call gate, task gate, hardware task switch or nested task return.
-The protected path has no silicon timing calibration. Windows 3.1 Standard
-Mode remains a target.
+### Call gates and hardware tasks
+
+The protected guest tests exercise immediate and memory-indirect far
+transfers. A ring 3 caller pushes two arguments and calls a ring 0
+procedure through an LDT call gate. The callee reads the copied words
+through SS and executes `RETF 4`. The test checks argument order and
+the restored caller SP. It also checks a same-ring GDT gate, a direct
+far call, denied gate access and truncated arguments and pointers.
+
+Far CALL and JMP can select a 286 TSS or a task gate. IDT task gates
+also handle interrupts and faults. The guest tests switch between
+three tasks and follow both backlinks with nested IRET. They check
+saved registers, busy bits, the NT flag, the incoming LDT, MSW.TS and
+CLTS under READY waits and HOLD. Negative cases include a busy target,
+a short TSS, an invalid backlink, an invalid incoming data selector
+and task-gate recovery when the new SS cannot be loaded.
+See the [Intel 286 OS Writer’s Guide, switching tasks](https://www.bitsavers.org/components/intel/80286/1983_iAPX_286_Operating_System_Writers_Guide.pdf#page=85).
+
+The initial bootstrap requires a loaded protected SS to service faults.
+Failed double-fault delivery stops with `unsupported` without a shutdown
+bus cycle. The segment and instruction subset above still applies.
+These are functional simulations. Protected-mode silicon timing and
+Windows 3.1 Standard Mode boot remain unverified.
 
 ## First-party timing slice
 

@@ -1235,13 +1235,17 @@ void ProtectedEntry(Vfes_286 &dut) {
         run(0);
         Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system load");
     }
-    for (unsigned selector : {0u, 4u, 9u, 24u, 0xfff8u}) {
+    for (unsigned selector : {0u, 4u, 24u, 0xfff8u}) {
         prepare();
         word(sizeof(bootstrap) - 3, selector);
         run(0);
         Require(dut.unsupported && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
                 mem.operands.size() == 9, "bad selector issued a descriptor read");
     }
+    prepare();
+    word(sizeof(bootstrap) - 3, 9); // RPL requires knowing whether this is a gate
+    run(0);
+    Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "direct jump RPL");
     for (unsigned rights : {0x1au, 0x92u, 0xbau, 0x82u}) {
         prepare();
         descriptor(8, code, limit, rights);
@@ -1350,10 +1354,10 @@ void ProtectedInterrupts(Vfes_286 &dut) {
         mem.operands.clear();
         Begin(dut, true, 0, 0, 0);
     };
-    auto run = [&](unsigned hold_at = 0, bool external = false) {
+    auto run = [&](unsigned hold_at = 0, bool external = false, unsigned budget = 2000) {
         BusHold request{hold_at};
         unsigned acknowledgements = 0;
-        while (mem.tick < 2000 && !dut.unsupported) {
+        while (mem.tick < budget && !dut.unsupported) {
             if (dut.halted && external && !acknowledgements) dut.intr = 1;
             else if (dut.halted && !request.Pending() && !dut.intr) break;
             request.Drive(dut, mem.tick);
@@ -1369,7 +1373,7 @@ void ProtectedInterrupts(Vfes_286 &dut) {
                 ++mem.tick;
             } else mem.Step(dut);
         }
-        Require(mem.tick < 2000 && acknowledgements == (external ? 2 : 0), "event delivery stalled");
+        Require(mem.tick < budget && acknowledgements == (external ? 2 : 0), "event delivery stalled");
     };
     auto returned = [&](unsigned ip) {
         Require(dut.halted && !dut.unsupported && dut.cs == 8 && dut.ip == ip &&
@@ -1676,6 +1680,220 @@ void ProtectedInterrupts(Vfes_286 &dut) {
     Require(dut.halted && dut.cs == 24 && word(stack + 0x22) == 0 &&
             word(stack + 0x78) == 4 && mem.bytes[ldt + 5] == 0xfa, "null LDTR accepted local CS");
     std::cout << "PASS PC286 LDT, TSS, interrupt stack switches and outer IRET\n";
+
+    auto emit = [&](unsigned a, std::initializer_list<uint8_t> bytes) {
+        std::copy(bytes.begin(), bytes.end(), mem.bytes.begin() + a);
+    };
+    auto call_gate = [&](unsigned a, unsigned rights, unsigned count) {
+        put(a, 0x60);
+        put(a + 2, 27); // handler selector RPL is ignored
+        put(a + 4, rights << 8 | count);
+    };
+    // Two words copied in order. The callee reads them through SS before
+    // RETF 4 removes the copies and advances the caller's saved SP.
+    for (bool indirect : {false, true}) {
+        task(3);
+        put(gdt + 32, 31);
+        call_gate(ldt + 24, 0xe4, 2);
+        emit(user, {0xb8,0x78,0x56,0x50,0xb8,0x34,0x12,0x50,0x9a,0xff,0xff,31,0,0xfa});
+        if (indirect) {
+            emit(user + 8, {0x36,0xff,0x1e,0x30,0});
+            put(outer + 0x30, 0xffff);
+            put(outer + 0x32, 31);
+        }
+        emit(handler + 0x60, {0x36,0xa1,0xd8,0,0x50,0x5b,0x36,0xa1,0xda,0,0xca,4,0});
+        run();
+        outer_fault(3, 0, 13);
+        Require((dut.register_image[1] >> 16) == 0x1234 && (dut.register_image[0] & 0xffff) == 0x5678 &&
+                mem.bytes[ldt + 29] == 0xe4, "call gate parameters or gate overwritten");
+    }
+    prepare({0x9a,0,0,35,0}, 13, {0xf4});
+    put(0x201, 39);
+    call_gate(gdt + 32, 0xe4, 31); // same ring ignores count
+    emit(handler + 0x60, {0xcb});
+    run();
+    returned(at + 6);
+    Require(word(stack + 0xfc) == at + 5 && word(stack + 0xfe) == 8, "same-ring gate frame");
+    prepare({0x9a,0,0,35,0}, 13, {0xf4});
+    put(0x201, 39);
+    call_gate(gdt + 32, 0x84, 0);
+    run();
+    fault_frame(32, at);
+    // Neither an overlong parameter list nor a truncated memory pointer
+    // may start writing the privilege stack. Use a separate #SS handler.
+    for (bool indirect : {false, true}) {
+        task(3);
+        gate(12);
+        put(gdt + 32, 31);
+        call_gate(ldt + 24, 0xe4, 2);
+        // Keep the frame of the resulting #SS within SS0:SP0.
+        put(ldt + 8, 0x72);
+        if (indirect) emit(user, {0x36,0xff,0x1e,0x70,0});
+        else emit(user, {0x9a,0,0,31,0});
+        run();
+        outer_fault(3, 0, 0);
+        Require(std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+            return b.status == MemRead && b.addr >= outer && b.addr < outer + 0x100;
+        }), "faulting CALL read beyond outer SS");
+    }
+    prepare({0x9a,0x60,0,24,0}, 13, {0xf4});
+    emit(handler + 0x60, {0xcb});
+    run();
+    returned(at + 6);
+    std::cout << "PASS PC286 direct and indirect call gates, parameter copy and RETF\n";
+
+    constexpr unsigned child = 0x157001, grandchild = 0x158003;
+    auto image = [&](unsigned selector, unsigned address, unsigned entry) {
+        descriptor(gdt + selector, address, 43, 0x81);
+        std::fill_n(mem.bytes.begin() + address, 44, 0);
+        put(address + 14, entry);
+        put(address + 16, 3);
+        for (unsigned i = 0; i < 8; i++) put(address + 18 + 2*i, 0x3100 + i);
+        put(address + 26, 0x90);
+        put(address + 36, 24);
+        put(address + 38, 12);
+        put(address + 40, 4);
+        put(address + 42, 32);
+    };
+    constexpr unsigned transfer = at + 6;
+    auto switch_setup = [&] {
+        prepare({0xb8,40,0,0x0f,0,0xd8,       // LTR AX
+                 0x9a,0xff,0xff,48,0,         // CALL child TSS
+                 0x0f,1,0xe1,0x0f,6,          // SMSW CX / CLTS
+                 0x0f,1,0xe2,0x0f,0,0xc8},    // SMSW DX / STR AX
+                13, {0xf4});
+        put(0x201, 71);
+        descriptor(gdt + 32, ldt, 15, 0x82);
+        descriptor(ldt, data, 0xff, 0x92);
+        descriptor(ldt + 8, outer, 0xff, 0x92);
+        descriptor(gdt + 40, tss, 43, 0x81);
+        std::fill_n(mem.bytes.begin() + tss, 44, 0);
+        image(48, child, 0x60);
+        image(64, grandchild, 0x80);
+        put(gdt + 58, 64);
+        put(gdt + 60, 0x8500);
+        emit(handler + 0x60, {0xa3,1,0,0x0f,0,0xc8,0xcf}); // save marker / STR AX / IRET
+        emit(handler + 0x80, {0xb8,0xef,0xbe,0xcf});
+        put(data + 1, 0);
+    };
+    auto resumed = [&] {
+        returned(transfer + 17);
+        Require(dut.register_image[0] == 0xfff90028 && dut.register_image[1] == 0xfff1 &&
+                word(tss + 14) == transfer + 5 && word(tss + 16) == 0x202 &&
+                word(tss + 18) == 40 && word(tss + 26) == 0x100 && word(tss + 36) == 8 &&
+                word(tss + 38) == 16 && word(tss + 40) == 16 && word(tss + 42) == 0 &&
+                word(child) == 40 && word(child + 16) == 3 && word(child + 42) == 32 &&
+                mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 53] == 0x81,
+                "task return registers, busy bits, NT, TS or saved context");
+    };
+    // Sweep HOLD through the TSS reads, context writes and both busy changes.
+    for (unsigned waits : {0u, 2u}) {
+        mem.code_waits = mem.data_waits = waits;
+        unsigned last = 0;
+        for (unsigned hold = 0; hold <= last; ++hold) {
+            switch_setup();
+            run(hold);
+            if (!hold) last = mem.tick - 1;
+            resumed();
+            Require(word(data + 1) == 0x3100 && word(child + 14) == 0x67 && word(child + 18) == 48 &&
+                    word(child + 32) == 0x3107 && word(child + 38) == 12 && word(child + 40) == 4,
+                    "incoming LDT, TR or dynamic TSS words");
+        }
+    }
+    // A second CALL through a GDT task gate must preserve the middle
+    // task's NT while suspended, so both IRETs follow their own links.
+    switch_setup();
+    emit(handler + 0x60, {0x9a,0,0,56,0,0xcf});
+    run(0, false, 5000);
+    resumed();
+    Require(word(grandchild) == 48 && word(grandchild + 18) == 0xbeef &&
+            word(grandchild + 14) == 0x84 && word(child + 14) == 0x66 &&
+            mem.bytes[gdt + 69] == 0x81, "nested task gate backlink chain");
+
+    switch_setup();
+    mem.bytes[code + transfer] = 0xea; // JMP releases the old TSS
+    mem.bytes[handler + 0x60] = 0xf4;
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 3 && word(child) == 0 &&
+            mem.bytes[gdt + 45] == 0x81 && mem.bytes[gdt + 53] == 0x83, "task JMP nested");
+
+    switch_setup();
+    gate(0x20, 0x85, 48);
+    emit(code + transfer, {0xcd,0x20,0xf4});
+    run();
+    returned(transfer + 3);
+    Require(word(tss + 14) == transfer + 2 && word(child) == 40, "IDT task gate return");
+
+    switch_setup();
+    gate(13, 0x85, 48);
+    emit(code + transfer, {0xcd,0x21});
+    mem.bytes[handler + 0x60] = 0xf4;
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 0x4003 && word(tss + 14) == transfer &&
+            word(outer + 0x8e) == 0x10a && (dut.register_image[2] & 0xffff) == 0x8e,
+            "task gate exception error or restart IP");
+
+    switch_setup();
+    mem.bytes[gdt + 53] = 0x83;
+    run();
+    fault_frame(48, transfer);
+    switch_setup();
+    gate(10);
+    put(gdt + 48, 42);
+    run();
+    fault_frame(48, transfer);
+    Require(word(tss + 14) == 0 && word(child) == 0 && mem.bytes[gdt + 53] == 0x81,
+            "short task modified context");
+    // Overwrite the backlink from inside the child. An available target
+    // must fault on the current stack, leaving both running tasks busy.
+    switch_setup();
+    gate(10);
+    descriptor(ldt, child, 43, 0x92);
+    emit(handler + 0x60, {0xb8,64,0,0xa3,0,0,0xcf});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(outer + 0x88) == 64 &&
+            word(outer + 0x8a) == 0x66 && word(outer + 0x8e) == 0x4003 &&
+            mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 53] == 0x83 &&
+            mem.bytes[gdt + 69] == 0x81, "IRET accepted a non-busy backlink");
+
+    // An invalid incoming data selector faults after the task switch.
+    switch_setup();
+    gate(10);
+    put(child + 40, 20);
+    run();
+    Require(dut.halted && dut.cs == 24 && word(outer + 0x88) == 20 &&
+            word(outer + 0x8a) == 0x60 && word(outer + 0x8e) == 0x4003 &&
+            mem.bytes[gdt + 53] == 0x83, "incoming #TS used the outgoing context");
+
+    // A task gate can recover even when the incoming SS is invalid.
+    switch_setup();
+    gate(10, 0x85, 64);
+    put(child + 38, 20);
+    mem.bytes[handler + 0x80] = 0xf4;
+    put(outer + 0x8e, 0);
+    run(0, false, 3500);
+    Require(dut.halted && dut.ip == 0x81 && word(grandchild) == 48 &&
+            word(outer + 0x8e) == 20 && word(child + 14) == 0x60,
+            "task gate recovery without a valid SS");
+
+    // Ring 3 may call a DPL-3 task gate targeting a DPL-0 TSS. The
+    // outgoing task's static LDT field is supplied by the operating system.
+    task(3);
+    put(0x201, 63);
+    put(tss + 42, 32);
+    image(48, child, 0x60);
+    put(child + 38, 16);
+    put(child + 40, 16);
+    put(child + 42, 0);
+    put(gdt + 58, 48);
+    put(gdt + 60, 0xe500);
+    emit(user, {0x9a,0,0,59,0,0xfa});
+    mem.bytes[handler + 0x60] = 0xcf;
+    run(0, false, 3500);
+    outer_fault(3, 0, 5);
+    Require(word(tss + 36) == 7 && word(tss + 38) == 15 && word(child) == 40 &&
+            word(child + 14) == 0x61, "task gate privilege or local segment restore");
+    std::cout << "PASS PC286 hardware task CALL/JMP, task gates, nested IRET, TS, READY and HOLD\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {
