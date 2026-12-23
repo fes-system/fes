@@ -911,6 +911,7 @@
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/*",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -918,6 +919,13 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
+            "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
+            "sources/FogCast/internal/hostapi/monitorassets/index.html",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.css",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.js",
+            "sources/FogCast/internal/hostapi/monitorassets/pcm_worklet.js",
+            "sources/FogCast/internal/hostapi/monitorassets/webgl_renderer.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1010,6 +1018,7 @@
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/*",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1017,6 +1026,13 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
+            "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
+            "sources/FogCast/internal/hostapi/monitorassets/index.html",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.css",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.js",
+            "sources/FogCast/internal/hostapi/monitorassets/pcm_worklet.js",
+            "sources/FogCast/internal/hostapi/monitorassets/webgl_renderer.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1110,6 +1126,7 @@
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/*",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1117,6 +1134,13 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
+            "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
+            "sources/FogCast/internal/hostapi/monitorassets/index.html",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.css",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.js",
+            "sources/FogCast/internal/hostapi/monitorassets/pcm_worklet.js",
+            "sources/FogCast/internal/hostapi/monitorassets/webgl_renderer.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1203,6 +1227,7 @@
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/*",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -1210,6 +1235,13 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
+            "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
+            "sources/FogCast/internal/hostapi/monitorassets/index.html",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.css",
+            "sources/FogCast/internal/hostapi/monitorassets/monitor.js",
+            "sources/FogCast/internal/hostapi/monitorassets/pcm_worklet.js",
+            "sources/FogCast/internal/hostapi/monitorassets/webgl_renderer.js",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
