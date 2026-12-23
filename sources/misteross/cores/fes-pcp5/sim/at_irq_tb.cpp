@@ -2320,8 +2320,8 @@ void fill_pattern(Guest& m, unsigned address, unsigned bytes) {
     for (unsigned i=0;i<bytes;++i) m.ram[address+i]=uint8_t(i*7+(i>>8)+0x31);
 }
 
-// Resident source lines and plain destination lines: three clocks an element
-// through the registered link, after four to start.
+// Resident source lines and a page already written: a pair is loaded and
+// stored every two clocks, after eight to start and finish.
 void string_move_throughput() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2353,7 +2353,7 @@ void string_move_throughput() {
     check(m.cpu.pc==measured+2 && m.cpu.stop_reason==1 && retired==1 && m.reg(1)==0 &&
           m.reg(6)==string_src+4*count && m.reg(7)==string_dst+0x400+4*count && same_memory(m,expected),
           "fast REP MOVSD lost data, a register or its single retirement");
-    check(clocks==3*count+4,"resident aligned REP MOVSD did not cost three clocks an element");
+    check(clocks==count+8,"resident aligned REP MOVSD did not cost a clock an element");
 }
 
 // Every alignment of source and destination in their lines, and every
@@ -2393,6 +2393,40 @@ void string_move_alignments() {
     for (int apart : {-12,-8,-5,-4,-3,-1,1,2,3,4,5,6,7,8,9,12,16,0x1004,0x1008})
         for (unsigned from : {0u,2u,4u,8u,12u})
             for (unsigned count : {2u,9u,70u}) string_move_case(string_src+0x200+from,string_src+0x200+from+apart,count);
+    // Loads run ahead of stores only outside the distances they could reach.
+    for (int apart : {-128,-64,-24,20,24,28,32,40,64,120,124,125,126,127,128,129,132,136,0x1010,0x1080})
+        for (unsigned from : {0u,4u}) string_move_case(string_src+0x200+from,string_src+0x200+from+apart,70);
+    // Both ends cross into another page inside an admission, one of them or
+    // both on the same element.
+    for (unsigned from : {0xfa0u,0xfc8u,0xffeu})
+        for (unsigned to : {0xf80u,0xfc0u,0xfecu,0xffdu}) string_move_case(string_src+from,string_dst+to,70);
+}
+
+// A second linear page over the source's own: stores through it reach loads
+// that linear addresses alone keep far apart.
+void string_move_alias(int apart) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, count=70, src=string_src+0x200, alias=0x15000;
+    string_entry(m,start);
+    m.put_dword(0xa000+4*(alias>>12),string_src|7);
+    std::vector<uint8_t> code={0xfc};
+    for (unsigned pass=0;pass<2;++pass) {
+        const auto setup=string_setup(src,alias+0x200+apart,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    fill_pattern(m,string_src,0x800);
+    std::vector<uint8_t> expected=m.ram;
+    model_movsd(expected,src,src+apart,count);
+    model_movsd(expected,src,src+apart,count);
+    do m.tick(); while (!m.cpu.stopped);
+    for (unsigned i=0;i<8;++i) m.tick();
+    check(m.string_clocks!=0 && m.cpu.pc==start+code.size()-1 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+          m.reg(6)==src+4*count && m.reg(7)==alias+0x200+apart+4*count && same_memory(m,expected),
+          "REP MOVSD through another mapping of its source copied the wrong bytes");
 }
 
 enum class StringMove { Empty, OverlapDword, OverlapByte, Long, Backward, OtherSegment, AfterSti };
@@ -2493,11 +2527,13 @@ void string_move_interrupt() {
 // The element that faults leaves no trace, even when only its second page is
 // absent: the frame names the prefix, the registers count completed
 // elements, and the copy finishes after the repair.
-void string_move_fault(bool store, bool split) {
+void string_move_fault(bool store, bool split, unsigned lead) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
-    constexpr unsigned start=0x2000, count=16;
-    const unsigned edge=split ? 0x3ff2 : 0x3ff0, done=split ? 3 : 4;
+    // lead more elements complete first, so that loads run ahead of the
+    // stores by the time one faults.
+    constexpr unsigned start=0x2000;
+    const unsigned count=16+lead, edge=(split ? 0x3ff2 : 0x3ff0)-4*lead, done=(split ? 3 : 4)+lead;
     string_entry(m,start);
     const unsigned src=store ? string_src : edge, dst=store ? edge : string_dst;
     auto code=string_setup(src,dst,count);
@@ -2506,7 +2542,7 @@ void string_move_fault(bool store, bool split) {
     code.insert(code.end(),{0xf3,0xa5,0xf4});
     put_code(m,start,code);
     fill_pattern(m,string_src,4*count);
-    fill_pattern(m,edge,16);
+    fill_pattern(m,edge,16+4*lead);
     fill_pattern(m,0x8000,0x40);
     const std::vector<uint8_t> initial=m.ram;
     std::vector<uint8_t> expected=m.ram;
@@ -2539,28 +2575,51 @@ void string_move_fault(bool store, bool split) {
 }
 
 // VGA memory is a device: every element is one ordered word store.
-void string_move_vga() {
+// Each store leaves in order whatever the device does, and a port write
+// after the copy finds them all taken. busy: clocks the device refuses
+// before it takes each store.
+void string_move_vga(unsigned vga, unsigned count, unsigned busy) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
-    constexpr unsigned start=0x3000, count=12, vga=0xa0040;
+    constexpr unsigned start=0x3000;
     string_entry(m,start);
-    auto code=string_setup(string_src,vga,count);
-    code.insert(code.begin(),0xfc);
-    const unsigned rep=start+code.size();
-    code.insert(code.end(),{0xf3,0xa5,0xf4});
+    std::vector<uint8_t> code={0xfc};
+    unsigned rep=0;
+    for (unsigned pass=0;pass<2;++pass) {
+        const auto setup=string_setup(string_src,vga,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        rep=start+code.size();
+        code.insert(code.end(),{0xf3,0xa5,0xe6,0x80});       // OUT 80h,AL
+    }
+    code.push_back(0xf4);
     put_code(m,start,code);
     fill_pattern(m,string_src,4*count);
     const std::vector<uint8_t> expected=m.view();
-    m.cpu.mmio_ready=1; m.cpu.mmio_rvalid=1;
-    m.until([&]{return bool(m.cpu.stopped);});
+    m.cpu.mmio_rvalid=1;
+    unsigned refused=0, measured=0, writes=0;
+    while (!m.cpu.stopped) {
+        m.cpu.mmio_ready=refused==busy;
+        const auto stores=m.vga.size();
+        const auto ports=m.io_writes;
+        const auto before=m.string_clocks;
+        m.tick();
+        refused=m.vga.size()!=stores ? 0u : std::min(refused+1,busy);
+        measured+=m.io_writes==1 && m.string_clocks!=before;
+        if (m.io_writes!=ports)
+            check(m.vga.size()==count*++writes,"a port write passed a REP MOVSD's store to VGA memory");
+    }
     for (unsigned i=0;i<8;++i) m.tick();
-    check(m.string_clocks!=0 && m.cpu.pc==rep+2 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+    check(m.string_clocks!=0 && writes==2 && m.cpu.pc==rep+4 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
           m.reg(6)==string_src+4*count && m.reg(7)==vga+4*count && same_memory(m,expected),
           "REP MOVSD to VGA memory lost a register or wrote guest RAM");
-    check(m.vga.size()==count,"REP MOVSD to VGA memory did not store once an element");
-    for (unsigned n=0;n<count;++n)
-        check(m.vga[n][0]==((vga>>2)+n) && m.vga[n][1]==m.dword(string_src+4*n) && m.vga[n][2]==0xf,
+    check(m.vga.size()==2*count,"REP MOVSD to VGA memory did not store once an element");
+    for (unsigned n=0;n<2*count;++n)
+        check(m.vga[n][0]==((vga>>2)+n%count) && m.vga[n][1]==m.dword(string_src+4*(n%count)) && m.vga[n][2]==0xf,
               "REP MOVSD to VGA memory stored the wrong word or order");
+    if (count==48 && busy==0) {
+        std::cout<<"REP MOVSD: "<<count<<" resident dwords to VGA memory in "<<measured<<" clocks\n";
+        check(measured==2*count+10,"resident REP MOVSD to VGA memory did not cost two clocks an element");
+    }
 }
 
 // The copy replaces the instructions after its own prefix. Whether the
@@ -4837,11 +4896,16 @@ int main() {
         paged_packet_patch_line_after_next();
         string_move_throughput();
         string_move_alignments();
+        for (int apart : {-8,0,4,8,12,16,24,32,100,120,124,128,136}) string_move_alias(apart);
         for (auto kind : {StringMove::Empty, StringMove::OverlapDword, StringMove::OverlapByte, StringMove::Long,
                           StringMove::Backward, StringMove::OtherSegment, StringMove::AfterSti}) string_move(kind);
         string_move_interrupt();
-        for (bool split : {false,true}) { string_move_fault(true,split); string_move_fault(false,split); }
-        string_move_vga();
+        for (bool split : {false,true}) for (unsigned lead : {0u,14u,15u,40u}) { string_move_fault(true,split,lead); string_move_fault(false,split,lead); }
+        for (unsigned busy : {0u,1u,2u,3u,5u,40u}) {
+            string_move_vga(0xa0040,48,busy);
+            string_move_vga(0xa0fd8,70,busy);
+            string_move_vga(0xa0fd4,7,busy);
+        }
         string_move_over_code(false); string_move_over_code(true);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
