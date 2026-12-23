@@ -84,3 +84,11 @@ repo = "https://github.com/fes-system/PSX_MiSTer"
 commit = "ded0b4205be1c3984c2b311eef453faa70bcf529"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.pacman"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Arcade-Pacman_MiSTer"
+commit = "14b4da538db324b42e616f0b8c5b8a7339c04262"
+boards = ["de25-nano"]
+release_scope = "held-back"
