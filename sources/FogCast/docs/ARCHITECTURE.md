@@ -2248,7 +2248,9 @@ tap support, then sends one generation-bound operation. The target waits at
 most 500 ms for a concurrent kit-local input operation to leave the lifecycle
 fence, then observes the active generation again; cancellation, a longer
 transition, a changed lease or generation, or a focus handoff during that wait
-rejects the tap without a press. An admitted bridge follows the target execution
+rejects the tap without a press: the bridge replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and the host returns
+HTTP 409 `INPUT_REFUSED`. An admitted bridge follows the target execution
 lease lifetime, so revocation cancels a pending tap even before ownership
 cleanup has drained the CONNECT request. Ordinary stream disconnects do not
 end that lease. The target
@@ -4821,7 +4823,9 @@ the event may have applied. The host closes its connection
 without replay, clears its held-input snapshot and attempts to stop the bridge;
 the error does not confirm remote release. This adds a bridge round trip to each
 event. A timed key tap separately probes its capability and waits for a
-completion receipt. Receipt capability is
+completion receipt; a pre-post refusal returns `InputFlagReceiptRefused` and
+HTTP 409 `INPUT_REFUSED` while leaving the stream open, whereas post-press or
+unconfirmed failures close the stream and return 503 `INPUT_UNCONFIRMED`. Receipt capability is
 probed before the first confirmed event on each connection; an older kit bridge
 still attaches but cannot accept confirmed remote input. Kit-local pads stay on the unix socket
 and do not silently fall back to the host.

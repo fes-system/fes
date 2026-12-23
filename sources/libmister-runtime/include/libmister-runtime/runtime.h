@@ -820,6 +820,13 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The picture shape the active core asks for, as upstream's VIDEO_ARX and
+ // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
+ virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary) {
+  (void)arx;
+  (void)ary;
+  return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
+ }
  // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
  // every later core. unsupported_interface: what is loaded now outputs 60 Hz
  // only; a later core that offers the rate still gets it.

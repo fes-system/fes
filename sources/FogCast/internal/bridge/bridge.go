@@ -75,6 +75,12 @@ type TimedTapChordSink interface {
 // all other Apply errors are treated as possibly partial device writes.
 var errRejectedInputFrame = errors.New("rejected input frame")
 
+// ErrTapRefused marks a timed tap or chord that a sink rejected before any
+// press reached the target device. The bridge replies with
+// InputFlagReceiptRefused and keeps serving the stream; any other Tap error
+// may have partially reached the sink and closes the stream.
+var ErrTapRefused = errors.New("timed tap refused before post")
+
 type Config struct {
 	Addr             string
 	Token            []byte
@@ -376,10 +382,16 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 				err = s.sink.(TimedTapChordSink).TapChord(ctx, f)
 			}
 			last = time.Now()
+			refused := err != nil && errors.Is(err, ErrTapRefused) && ctx.Err() == nil
 			reply := protocol.InputFrame{Header: protocol.InputHeader{Type: protocol.InputTypeReceipt, Session: s.cfg.Session}, Seq: f.Seq, ClientMonoNS: f.ClientMonoNS, ServerMonoNS: uint64(time.Now().UnixNano())}
-			if err != nil {
+			if refused {
+				reply.Header.Flags = protocol.InputFlagReceiptRefused
+				s.metrics.Rejected.Add(1)
+				s.cfg.Logger.Debug("remote tap refused before post", "session", s.cfg.Session, "seq", f.Seq, "reason", err.Error())
+			} else if err != nil {
 				reply.Header.Flags = protocol.InputFlagReceiptRejected
 				s.metrics.Rejected.Add(1)
+				s.cfg.Logger.Warn("remote tap failed; closing input stream", "session", s.cfg.Session, "seq", f.Seq, "err", err)
 			} else {
 				s.metrics.Applied.Add(1)
 			}
@@ -390,7 +402,7 @@ func (s *Server) handle(ctx context.Context, conn net.Conn) {
 			if n, writeErr := conn.Write(wire); writeErr != nil || n != len(wire) {
 				return
 			}
-			if err != nil {
+			if err != nil && !refused {
 				// A failed tap can have partially reached the sink. Close the
 				// stream so its remote source is released rather than replayed.
 				return
