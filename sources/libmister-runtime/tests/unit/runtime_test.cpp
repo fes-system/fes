@@ -3587,6 +3587,32 @@ int main(int argc, char** argv)
 #endif
 	{
 		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		mister::MediaUnitCapability unit;
+		unit.unit = 0;
+		unit.interface = {"fes.media.ata-disk", 1, 0};
+		unit.persistence_mode = "persistent";
+		unit.game_id = "dos";
+		unit.base_media_id = std::string(64, 'a');
+		f.hardware.supported.media_units = {unit};
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pc286";
+		req.game_id = "dos";
+		req.has_ata_disk = true;
+		req.ata_disk.path = "/tmp/dos.img";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_last_has_ata && f.hardware.hdmi_pr_shell_last_game_id == "dos");
+		assert(f.hardware.hdmi_pr_shell_last_ata.path == "/tmp/dos.img");
+		assert(f.runtime.status().core_data.mode == "persistent");
+	}
+	{
+		Fixture f;
 		const std::string menu_id(64, 'a');
 		assert(f.runtime.Start("/tmp/menu", menu_id).ok());
 		assert(f.runtime.status().menu_display.available);

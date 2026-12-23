@@ -641,14 +641,14 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 	return {};
 }
 
-Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
+Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata)
 {
 	const Error input_err = StopInput(deadline_ms);
 	const Error floppy_err = FlushPc386FloppySaves();
 	ForgetPc386Floppies();
 	ForgetPc386Cd();
 	ForgetMediaData();
-	ForgetAtaDisk();
+	if (!retain_ata) ForgetAtaDisk();
 	if (active_driver_ == pr_shell_driver_) {
 		active_driver_ = nullptr;
 		active_context_ = {};
@@ -661,6 +661,24 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 	has_active_input_recipe_ = false;
 	if (!input_err.ok()) return WithPhase(input_err, "input");
 	return floppy_err;
+}
+
+Error NativeHardware::RetirePersistentShellAtaDisk(std::uint64_t deadline_ms)
+{
+	// Freeze only fences writes; reads can still be outstanding until the
+	// machine is held. Do not stop their server or release unsaved changes.
+	if (ata_delta_file_ && !ata_flushed_)
+		return {ErrorCode::save_failed, "persistent shell ATA disk has not been saved", "media_data"};
+	if (ata_paged_server_) {
+		if (!hps_window_)
+			return {ErrorCode::io_failed, "persistent shell ATA window is unavailable", "quiesce"};
+		const Error drained = hps_window_->WaitForQuiesce(clock_, deadline_ms);
+		if (!drained.ok()) return drained;
+	}
+	const Error stopped = StopPagedAtaServer();
+	if (!stopped.ok()) return stopped;
+	ForgetAtaDisk();
+	return {};
 }
 
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
@@ -2274,12 +2292,27 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
 	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
 		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+}
+
+Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
+	const std::string& game_id, const AtaDiskImage& image, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (core_id != "fes.pc286")
+		return {ErrorCode::unsupported_interface, "PR persona does not support a PC286 hard disk", "admission"};
+	return PrepareAtaDiskBinding(core_id, game_id, image, generated::FesDe25AtaPagedMaxBytes, output);
+}
+
+Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
 		max_bytes, image.translation))
 		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
 	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
 	prepared->image = image;
-	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
+	prepared->identity = {core_id, game_id, image.base_media_id, 0};
 	if (!ValidMediaDataIdentity(prepared->identity))
 		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
 	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
@@ -2288,7 +2321,21 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 	if (error.ok()) error = prepared->file->Read(&delta);
 	if (error.ok()) error = prepared->file->CheckWritable();
 	if (!error.ok()) return error;
-	admitted->ata_disk_ = std::move(prepared);
+	*output = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::LoadPersistentShellAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
+{
+	if (!driver.AtaDiskPagedCapable())
+		return {ErrorCode::unsupported_interface, "PR persona lacks paged ATA", "admission"};
+	Error error = LoadAtaDisk(driver, disk);
+	if (!error.ok()) return error;
+	ata_delta_file_ = std::move(disk.file);
+	ata_identity_ = disk.identity;
+	ata_size_ = disk.image.size;
+	ata_ready_ = true;
+	ata_flushed_ = false;
 	return {};
 }
 

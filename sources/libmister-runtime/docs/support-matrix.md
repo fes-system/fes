@@ -2,6 +2,12 @@
 
 Hardware-supported package paths: 0.
 
+The DE25 PC286 HDMI+PR persona can bind a staged hard disk to a game in the
+Linux runtime and FesOS. Focused software tests cover the held-guest disk
+handoff, paged sector save and relaunch, request validation, and retention of
+the HPS window when a save fails. DE25 boot, persistence, and both operating
+systems require exact-head hardware tests; this is not hardware qualification.
+
 DE25 Dreamcast library launches have host checks for the CPU HDMI package,
 BIOS-only start, GDI tracks and malformed images. The staged firmware
 and disc remain private to the kit. The HPS boot profile has no CD-DA

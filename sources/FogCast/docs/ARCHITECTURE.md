@@ -6456,7 +6456,8 @@ and media-staged `sg1000` (`0xc003000c`, `fes.sg1000`, `fes.application` `1.0` `
 deferred `ExecutionRelease` until cartridge commit, while withholding
 `fes.video.session-display` until the
 persistent shell wires session menu state), and publishes Protocol 2
-`active_package` (`volatile` `core_data`) and `media_units`; `Runtime::HdmiPrShell`
+`active_package` and `media_units`. A bound PC286 disk reports persistent;
+an unbound persona reports volatile. `Runtime::HdmiPrShell`
 flushes any unsaved media/save state (`FlushSave()`) before switching away from
 or shutting down a running persona. On the Go side, `agent.Coordinator.HdmiPrShell`
 permits transitions while a shell persona is active, and `internal/misterruntime`
@@ -6478,6 +6479,16 @@ is rejected upfront as `invalid_request` without poisoning or disturbing the
 running persona; if a persona without `firmware_path` upload unexpectedly rejects a supplied
 `firmware_path` after probing live capabilities, the detached shell returns
 cleanly to idle without poisoning.
+
+For the PC286 persona, the same switch request accepts `game_id` and an
+`ata_disk` naming an already staged image, its size and its CHS geometry.
+The Linux agent resolves the staged image and per-game save root before sending
+the bound disk to the runtime; FesOS resolves the same request in its package
+store. Both start the paged ATA service and commit the disk while the 286 is
+held. Linux freezes and publishes the delta before replacement and retains the
+server until the guest is held; FesOS holds the guest and flushes before it
+releases the HPS window. A failed save prevents the switch. Kit tests are still
+needed to qualify boot and persistence on both environments.
 
 ### PC386 ATAPI CD-ROM media (unit 3)
 

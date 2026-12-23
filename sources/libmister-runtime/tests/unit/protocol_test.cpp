@@ -2132,6 +2132,15 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(parsed.hdmi_pr_shell.firmware_path == "/tmp/spec.rom");
 	assert(!parsed.hdmi_pr_shell.requires_hps_window);
 
+	const std::string ata_json = std::string(R"({"path":"/tmp/dos.img","size":1048576,"base_media_id":")") +
+		pkg_hex + R"(","data_root":"/tmp/saves","cylinders":2,"heads":16,"sectors_per_track":63})";
+	const std::string ata_request = std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","game_id":"dos","ata_disk":)") + ata_json + "}";
+	assert(Parse(ata_request, &parsed).ok());
+	assert(parsed.hdmi_pr_shell.has_ata_disk && parsed.hdmi_pr_shell.game_id == "dos");
+	assert(parsed.hdmi_pr_shell.ata_disk.path == "/tmp/dos.img" && parsed.hdmi_pr_shell.ata_disk.size == 1048576);
+	ExpectError(std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","ata_disk":)") + ata_json + "}", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","game_id":"dos"})", ErrorCode::invalid_request);
+
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})", &parsed).ok());
 	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::stop_to_idle);
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_shutdown"})", &parsed).ok());

@@ -7784,6 +7784,62 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	const MediaDataIdentity b_id{"fes.pc386", b1200.game_id, b1200.base_media_id, kPc386FloppyNamespaceUnit};
 	struct stat b_stat{};
 	assert(stat((media.path + "/" + MediaDataNamespace(b_id)).c_str(), &b_stat) != 0);
+
+	// PR shell activation reuses the paged server while the guest is held.
+	// Save a real sector and keep the server mapped until after Hold.
+	std::array<std::uint32_t, 4> words{};
+	assert(De25BuildWords(d.build.id, &words).ok());
+	assert(window.Open(words).ok());
+	bridge.endpoint.Reset();
+	driver.BeginSession();
+	CoreDescriptor pr_desc = d;
+	pr_desc.core.id = "fes.pc286";
+	CoreDriverContext pr_context;
+	pr_context.descriptor = &pr_desc;
+	pr_context.expected_core = "fes.pc286";
+	pr_context.generation = 100;
+	const auto pr_identified = driver.Identify(pr_context, base.clock.NowMs() + 10000);
+	if (!pr_identified.error.ok())
+		std::fprintf(stderr, "PR shell driver identify failed: %s (%s)\n", pr_identified.error.message.c_str(), pr_identified.error.phase.c_str());
+	assert(pr_identified.error.ok());
+	hardware.SetPrShellDriver(&driver);
+	CoreDescriptor attached_desc = pr_desc;
+	attached_desc.interfaces.erase(std::remove_if(attached_desc.interfaces.begin(), attached_desc.interfaces.end(),
+		[](const CoreInterface& i) { return i.id == FesComputerInterfaceVideoSessionDisplayID; }), attached_desc.interfaces.end());
+	assert(hardware.AttachPersistentShellDriver(&driver, attached_desc, 100, std::string(64, 'b')).ok());
+	std::unique_ptr<PreparedAtaDisk> shell_disk;
+	assert(hardware.PreparePersistentShellAtaDisk("fes.pc286", "dos", disk, &shell_disk).ok());
+	assert(hardware.LoadPersistentShellAtaDisk(driver, *shell_disk).ok());
+	assert(owner.mapped && driver.Start(pr_context, base.clock.NowMs() + 10000).error.ok());
+	assert(hardware.RetirePersistentShellAtaDisk(base.clock.NowMs() + 10000).code == ErrorCode::save_failed && owner.mapped);
+	std::fill(owner.ring.begin() + FesDe25AtaPagedDataOffset,
+		owner.ring.begin() + FesDe25AtaPagedDataOffset + 512, 0x37);
+	auto* req = reinterpret_cast<std::uint64_t*>(owner.ring.data() + FesDe25AtaPagedRequestOffset);
+	auto* rsp = reinterpret_cast<std::uint64_t*>(owner.ring.data() + FesDe25AtaPagedResponseOffset);
+	__atomic_store_n(req, (std::uint64_t(7) << 36) | (std::uint64_t(FesDe25AtaPagedOpWrite) << 32) | 1u, __ATOMIC_RELEASE);
+	bool acknowledged = false;
+	for (unsigned n = 0; n < 50000 && !acknowledged; ++n) {
+		acknowledged = std::uint32_t(__atomic_load_n(rsp, __ATOMIC_ACQUIRE)) == 1u;
+		if (!acknowledged) std::this_thread::sleep_for(std::chrono::microseconds(100));
+	}
+	assert(acknowledged);
+	assert(hardware.FlushSave().ok());
+	assert(hardware.DetachPersistentShellDriver(base.clock.NowMs() + 10000, true).ok() && owner.mapped);
+	std::uint16_t response = 0;
+	assert(gp.Exchange(FesComputerOpcodeExecution, FesComputerControlIndex, FesComputerExecutionHoldReset,
+		base.clock.NowMs() + 10000, &response).ok());
+	assert(hardware.RetirePersistentShellAtaDisk(base.clock.NowMs() + 10000).ok() && !owner.mapped);
+	assert(window.ReleaseAfterQuiesce(base.clock, base.clock.NowMs() + 10000).ok());
+	const MediaDataIdentity pr_id{"fes.pc286", "dos", disk.base_media_id, 0};
+	std::unique_ptr<AtaDeltaFile> pr_file;
+	assert(AtaDeltaFile::Open(media.path, pr_id, disk.size, &pr_file, FesDe25AtaPagedMaxBytes).ok());
+	AtaDiskDelta pr_delta;
+	assert(pr_file->Read(&pr_delta).ok() && pr_delta.chunks.size() == 1);
+	std::vector<unsigned char> chunk;
+	assert(pr_file->ReadChunk(pr_delta.chunks.front(), &chunk).ok());
+	assert(chunk.size() >= 8 * 512 && std::all_of(chunk.begin() + 7 * 512, chunk.begin() + 8 * 512,
+		[](unsigned char value) { return value == 0x37; }));
+	pr_file.reset();
 	const auto rm_dir = [](const std::string& path) {
 		if (DIR* dir = opendir(path.c_str())) {
 			while (const dirent* entry = readdir(dir))
@@ -7797,6 +7853,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	rm_dir(media.path + "/" + MediaDataNamespace(a720_id));
 	const MediaDataIdentity hd_id{"fes.pc386", "ultima-vi", disk.base_media_id, 0};
 	rm_dir(media.path + "/" + MediaDataNamespace(hd_id));
+	rm_dir(media.path + "/" + MediaDataNamespace(pr_id));
 	const std::string games = data.path + "/games/";
 	rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
 	(void)rmdir(games.c_str());

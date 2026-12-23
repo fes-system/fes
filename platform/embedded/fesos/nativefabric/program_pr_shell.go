@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/cpuhdmi"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -238,6 +239,7 @@ func (p *programService) hdmiPrShellStartLocked(
 	p.viewMu.Lock()
 	p.prShellActive = true
 	p.prShellRunning = false
+	p.prShellAtaState = programMediaUnitState{}
 	p.prShellDesc = corepackage.Descriptor{}
 	p.prShellCaps = 0
 	p.prShellGen++
@@ -286,6 +288,19 @@ func (p *programService) hdmiPrShellSwitchLocked(
 			return session.Status(), prShellSessionAPIError(err)
 		}
 	}
+	ata, err := p.preparePRShellAta(ctx, req)
+	if err != nil {
+		return session.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "admission"}
+	}
+	var media prshell.PersonaMedia
+	if ata != nil {
+		media = ata
+		defer func() {
+			if !ata.owned {
+				_ = ata.Stop(context.Background())
+			}
+		}()
+	}
 	p.viewMu.Lock()
 	prevRunning := p.prShellRunning
 	p.viewMu.Unlock()
@@ -295,7 +310,7 @@ func (p *programService) hdmiPrShellSwitchLocked(
 	}
 	p.resetSessionDisplayState()
 
-	st, err := session.SwitchPersonaWithFirmware(ctx, req.Persona, requiresWindow, firmware)
+	st, err := session.SwitchPersonaWithMedia(ctx, req.Persona, requiresWindow, firmware, media)
 	st.Supported = true
 	desc, hasDesc := session.ActiveDescriptor()
 	_, caps32, capsOK := session.ActiveCaps()
@@ -310,8 +325,17 @@ func (p *programService) hdmiPrShellSwitchLocked(
 		p.prShellRunning = true
 		p.prShellDesc = desc
 		p.prShellCaps = caps32
+		if err == nil {
+			p.prShellAtaState = programMediaUnitState{}
+			if ata != nil {
+				p.prShellAtaState = programMediaUnitState{mounted: true, persistent: true,
+					format: packagestore.AtaDiskFormat, gameID: req.GameID, bytes: int(ata.disk.Size),
+					sha256: ata.disk.SHA256, baseSHA256: ata.disk.SHA256, revision: protocol.MediaRecordAbsent}
+			}
+		}
 	} else {
 		p.prShellRunning = false
+		p.prShellAtaState = programMediaUnitState{}
 		p.prShellDesc = corepackage.Descriptor{}
 		p.prShellCaps = 0
 	}
@@ -363,6 +387,7 @@ func (p *programService) hdmiPrShellStopToIdleLocked(ctx context.Context, sessio
 		p.prShellCaps = caps32
 	} else {
 		p.prShellRunning = false
+		p.prShellAtaState = programMediaUnitState{}
 		p.prShellDesc = corepackage.Descriptor{}
 		p.prShellCaps = 0
 	}
@@ -405,6 +430,7 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	if err := session.Shutdown(ctx); err != nil {
 		p.viewMu.Lock()
 		p.prShellRunning = false
+		p.prShellAtaState = programMediaUnitState{}
 		p.prShellDesc = corepackage.Descriptor{}
 		p.prShellCaps = 0
 		p.prShellGen++
@@ -416,6 +442,7 @@ func (p *programService) hdmiPrShellShutdownLocked(ctx context.Context, s *Progr
 	p.viewMu.Lock()
 	p.prShellActive = false
 	p.prShellRunning = false
+	p.prShellAtaState = programMediaUnitState{}
 	p.prShellDesc = corepackage.Descriptor{}
 	p.prShellCaps = 0
 	p.prShellGen++
