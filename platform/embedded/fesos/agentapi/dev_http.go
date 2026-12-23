@@ -416,6 +416,10 @@ func (h *devHandler) handleDevelopmentMedia(w http.ResponseWriter, r *http.Reque
 				binding.GameID, binding.BaseMediaID = games[0], bases[0]
 			}
 		}
+		if extensions := r.Header.Values(protocol.MediaExtensionHeader); len(extensions) != 0 {
+			binding.Extension = extensions[0]
+			valid = valid && len(extensions) == 1 && binding.Extension != "" && binding.Valid()
+		}
 		limit = binding.StreamTransportLimit()
 	}
 	if !valid || !exactDevContentType(r, "application/octet-stream") || len(r.TransferEncoding) != 0 ||

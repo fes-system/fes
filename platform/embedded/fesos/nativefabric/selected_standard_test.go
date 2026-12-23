@@ -33,6 +33,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
@@ -1197,6 +1199,10 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 	rwFS.MapFS["FES/SAVES/"+badAtaKey] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
 	rwFS.MapFS["FES/SAVES/"+badAtaKey+"/COMMIT.JSN"] = &fstest.MapFile{Data: []byte(`{"sectors":2048,"cylinders":2,"heads":16,"sectors_per_track":63,"crc":0,"flags":0,"base_sha256":"deadbeef"}`)}
 
+	prefs := &ProgramPreferences{}
+	if err := svc.AttachPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
 	backend, err := NewProgramBackend(svc, []ProgramEntry{
 		{ID: "pcxt-a", Title: "PC/XT A", Request: reqA},
 		{ID: "pcxt-b", Title: "PC/XT B", Request: reqB},
@@ -1217,9 +1223,22 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 		return resp
 	}
 
+	// Both titles share a machine record. Tint belongs only to A.
+	backend.SetCoreOptionRecords([]corecatalog.CoreRecord{machineOptionRecord(t, "fes-pcxt", "fes.pcxt-dos", reqA.PackageID)})
+	targets := backend.CoreOptionTargets()
+	if len(targets) != 2 {
+		t.Fatalf("PC/XT targets: %v", targets)
+	}
+	var profiles coreoptions.Profiles
+	pinOption(t, &profiles, targets[0], coreoptions.Game, "mono_tint", "amber")
+	writeOptionProfiles(t, prefs, profiles)
+
 	// 1. Launch pcxt-a: mutate persistence word + dirty floppy, live-save floppy, then stop.
 	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-a"}`); resp.StatusCode != 200 {
 		t.Fatalf("pcxt-a launch failed: %d", resp.StatusCode)
+	}
+	if pcxtPort.dataWords[cg.FesComputerPcxtMonoTintIndex] != 2 {
+		t.Fatalf("title A lost its tint: %v", pcxtPort.dataWords)
 	}
 	pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] = 1
 	pcxtPort.mediaUnits[0].dirty = true
@@ -1246,6 +1265,9 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 		buf := new(bytes.Buffer)
 		_, _ = buf.ReadFrom(resp.Body)
 		t.Fatalf("pcxt-b launch failed: %d body=%s status=%+v", resp.StatusCode, buf.String(), svc.Status())
+	}
+	if pcxtPort.dataWords[cg.FesComputerPcxtMonoTintIndex] != 0 {
+		t.Fatalf("title A's override leaked into B: %v", pcxtPort.dataWords)
 	}
 	if pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] != 1 {
 		t.Fatalf("persistence words lost on stop/relaunch: got 0x%x want 1", pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex])

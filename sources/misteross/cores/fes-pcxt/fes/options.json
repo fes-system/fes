@@ -1,0 +1,31 @@
+{
+  "layout": "fes.pcxt.machine",
+  "options": [
+    {
+      "group": "Display",
+      "key": "video_card",
+      "word": 0,
+      "label": "Video card",
+      "help": "Use CGA for colour, MDA for monochrome text or Hercules for monochrome graphics.",
+      "default": "cga",
+      "choices": [
+        {"id": "cga", "label": "CGA", "value": 0},
+        {"id": "mda", "label": "MDA", "value": 1},
+        {"id": "hercules", "label": "Hercules", "value": 2}
+      ]
+    },
+    {
+      "group": "Display",
+      "key": "mono_tint",
+      "word": 1,
+      "label": "Monochrome tint",
+      "help": "Sets the phosphor colour for MDA and Hercules. CGA keeps its own colours.",
+      "default": "white",
+      "choices": [
+        {"id": "white", "label": "White", "value": 0},
+        {"id": "green", "label": "Green", "value": 1},
+        {"id": "amber", "label": "Amber", "value": 2}
+      ]
+    }
+  ]
+}

@@ -582,6 +582,20 @@ func TestDevHTTPDevelopmentMediaStreamRoute(t *testing.T) {
 		t.Fatalf("unexpected dev media capture: stream=%v len=%d", stub.lastLive.Stream, len(stub.lastPayload))
 	}
 
+	for _, values := range [][]string{{""}, {"FDS"}, {"fds", "nsf"}, {"../rom"}} {
+		invalid := req.Clone(req.Context())
+		invalid.Body = io.NopCloser(bytes.NewReader(payload))
+		invalid.Header[http.CanonicalHeaderKey(protocol.MediaExtensionHeader)] = values
+		resp, err := http.DefaultClient.Do(invalid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || stub.liveCalls != 1 {
+			t.Fatalf("invalid media extension %q reached the controller", values)
+		}
+	}
+
 	// Non-stream route rejects >16 KiB blobs cleanly with 400.
 	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/v1/development/media", bytes.NewReader(payload))
 	req.Header.Set("Authorization", "Bearer dev-secret")

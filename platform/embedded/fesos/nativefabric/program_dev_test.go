@@ -458,6 +458,9 @@ func setupDevPcxtPersistenceHarness(t *testing.T) (
 	if err := r.f.s.AttachNetwork(controller); err != nil {
 		t.Fatal(err)
 	}
+	if err := r.f.s.AttachPreferences(&ProgramPreferences{}); err != nil {
+		t.Fatal(err)
+	}
 	backend, err := NewProgramBackend(r.f.s, nil)
 	if err != nil {
 		t.Fatal(err)
