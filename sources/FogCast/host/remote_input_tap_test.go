@@ -358,6 +358,76 @@ func TestTapProbeUnsupportedNeverDispatches(t *testing.T) {
 	}
 }
 
+func TestTapRefusedKeepsStreamOpenAndRestoresSource(t *testing.T) {
+	left, right := net.Pipe()
+	t.Cleanup(func() { left.Close(); right.Close() })
+	r := &RemoteInput{conn: left, reader: bufio.NewReader(left), state: RemoteInputAttached, ready: true, session: 7, now: time.Now, dial: time.Second}
+	refuse := true
+	go func() {
+		for {
+			f, err := protocol.DecodeInputFrame(right, 1024)
+			if err != nil {
+				return
+			}
+			var flags uint16
+			switch {
+			case f.Header.Type == protocol.InputTypePing && f.Header.Flags == protocol.InputFlagTapProbe:
+				flags = protocol.InputFlagTapSupported
+			case f.Header.Type == protocol.InputTypeTap && refuse:
+				flags = protocol.InputFlagReceiptRefused
+				refuse = false
+			}
+			reply := protocol.InputFrame{Header: protocol.InputHeader{Type: protocol.InputTypeReceipt, Flags: flags, Session: f.Header.Session}, Seq: f.Seq, ClientMonoNS: f.ClientMonoNS, ServerMonoNS: 1}
+			wire, _ := protocol.EncodeInputFrame(reply)
+			if _, err := right.Write(wire); err != nil {
+				return
+			}
+		}
+	}()
+	before := r.Status()
+	if _, err := r.TapKey(context.Background(), before.SessionID, 7, tapA, tapAllowed); !errors.Is(err, ErrRemoteInputRefused) {
+		t.Fatalf("refused tap = %v, want ErrRemoteInputRefused", err)
+	}
+	after := r.Status()
+	if after.State != RemoteInputAttached || after.SessionID != before.SessionID || after.Source != "" || r.conn == nil {
+		t.Fatalf("state after refused tap = %+v (before %+v)", after, before)
+	}
+	if _, err := r.TapKey(context.Background(), before.SessionID, 7, tapA, tapAllowed); err != nil {
+		t.Fatalf("subsequent tap on same session failed: %v", err)
+	}
+}
+
+func TestTapRejectedReceiptStillClosesStream(t *testing.T) {
+	left, right := net.Pipe()
+	t.Cleanup(func() { left.Close(); right.Close() })
+	r := &RemoteInput{conn: left, reader: bufio.NewReader(left), state: RemoteInputAttached, ready: true, session: 7, now: time.Now, dial: time.Second}
+	go func() {
+		for {
+			f, err := protocol.DecodeInputFrame(right, 1024)
+			if err != nil {
+				return
+			}
+			flags := uint16(0)
+			if f.Header.Type == protocol.InputTypePing && f.Header.Flags == protocol.InputFlagTapProbe {
+				flags = protocol.InputFlagTapSupported
+			} else if f.Header.Type == protocol.InputTypeTap {
+				flags = protocol.InputFlagReceiptRejected
+			}
+			reply := protocol.InputFrame{Header: protocol.InputHeader{Type: protocol.InputTypeReceipt, Flags: flags, Session: f.Header.Session}, Seq: f.Seq, ClientMonoNS: f.ClientMonoNS, ServerMonoNS: 1}
+			wire, _ := protocol.EncodeInputFrame(reply)
+			if _, err := right.Write(wire); err != nil {
+				return
+			}
+		}
+	}()
+	if _, err := r.TapKey(context.Background(), r.Status().SessionID, 7, tapA, tapAllowed); !errors.Is(err, ErrRemoteInputUnconfirmed) {
+		t.Fatalf("rejected tap = %v, want ErrRemoteInputUnconfirmed", err)
+	}
+	if r.Status().State != RemoteInputFailed || r.conn != nil {
+		t.Fatalf("rejected tap left stream active: state=%v conn=%v", r.Status().State, r.conn)
+	}
+}
+
 func TestTapDefersWhileRemoteControlsHeld(t *testing.T) {
 	otherKey := tapA
 	otherKey.Code++
