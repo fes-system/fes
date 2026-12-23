@@ -16,12 +16,25 @@ class FlashTable(unittest.TestCase):
 
     def test_order_is_kept_and_only_changes_are_listed(self):
         manifest = self.make('0x400000-0x410000,0-0x80000')
-        self.assertEqual([row['block'] for row in manifest['blocks']], [1024, 1025, 0])
-        self.assertEqual(manifest['blocks'][2]['factory_sha256'], table.digest(b'a' * 4096))
+        self.assertEqual([[row['block'] for row in part['blocks']] for part in manifest['parts']], [[1024, 1025], [0]])
+        self.assertEqual(manifest['parts'][1]['blocks'][0]['factory_sha256'], table.digest(b'a' * 4096))
         text = table.header(manifest, bytes(self.target))
         self.assertLess(text.index('{ 0, '), text.index('{ 1024, '))
         first = table.digest(b'b' * 4096)
         self.assertIn(','.join('0x' + first[i:i + 2] for i in range(0, 64, 2)), text)
+
+    def test_header_last(self):
+        self.target[0x2000:0x3000] = b'd' * 4096
+        ranges = table.parse_order('0x400000-0x410000,0-0x80000')
+        manifest = table.make(bytes(self.factory), bytes(self.target), ranges, [0])
+        self.assertEqual([part['header_last'] for part in manifest['parts']], [False, True])
+        self.assertEqual([row['block'] for row in manifest['parts'][1]['blocks']], [2, 0])
+        text = table.header(manifest, bytes(self.target))
+        self.assertEqual(text.count(', true }'), 1)
+        self.assertLess(text.index('{ 0, '), text.index(', true }'))
+        self.assertLess(text.index(', true }'), text.index('{ 2, '))
+        with self.assertRaisesRegex(ValueError, 'names no range'):
+            table.make(bytes(self.factory), bytes(self.target), ranges, [4096])
 
     def test_refusals(self):
         for order, message in (('0-0x1000', 'outside the given ranges'),

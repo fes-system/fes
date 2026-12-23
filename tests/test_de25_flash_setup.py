@@ -1,0 +1,128 @@
+"""The flash setup in the factory image, and its start script. No hardware."""
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'image/de25-nano'))
+import flash_setup  # noqa: E402
+from scripts import de25_flash_table as table  # noqa: E402
+
+RELEASE = '6.12.11-fes-de25-owner'
+
+
+class Bundle(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        factory = bytes(table.SIZE)
+        target = b'x' * table.BLOCK + factory[table.BLOCK:]
+        self.manifest = table.make(factory, target, table.parse_order('0-0x1000'))
+        module = b''.join(hashlib.sha256(image[:table.BLOCK]).digest() for image in (factory, target))
+        for name, data in (('module', module), ('manifest', json.dumps(self.manifest).encode()), ('target', target)):
+            (self.root / name).write_bytes(data)
+        self.kernel = {'release': RELEASE, 'files': {'Image': {'sha256': 'a' * 64}}}
+        info = {'name': 'fes_flash_setup', 'depends': '', 'vermagic': RELEASE + ' SMP'}
+        patch = mock.patch.object(flash_setup.kernel_modules, 'module_info_bytes', return_value=info)
+        self.info = patch.start()
+        self.addCleanup(patch.stop)
+
+    def pack(self, name='bundle'):
+        return flash_setup.pack(*(self.root / n for n in ('module', 'manifest', 'target')), self.kernel, self.root / name)
+
+    def test_install_and_verify(self):
+        files = self.pack()
+        bundle, image, program = self.root / 'bundle', self.root / 'image', self.root / 'program'
+        program.write_bytes(b'program')
+        sha256 = hashlib.sha256(b'program').hexdigest()
+        self.assertEqual(files, flash_setup.load(bundle, self.kernel))
+        self.assertEqual(flash_setup.verify(image, False, bundle, None), [])
+        flash_setup.install(image, bundle, program)
+        self.assertEqual(len(flash_setup.verify(image, True, bundle, sha256)), 5)
+        with self.assertRaisesRegex(ValueError, 'unselected'):
+            flash_setup.verify(image, False, bundle, None)
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            flash_setup.verify(image, True, bundle, 'b' * 64)
+        (image / flash_setup.SHARE / 'manifest.json').write_text('{}')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            flash_setup.verify(image, True, bundle, sha256)
+
+    def test_refusals(self):
+        self.pack()
+        bundle = self.root / 'bundle'
+        with self.assertRaisesRegex(ValueError, 'selected kernel'):
+            flash_setup.load(bundle, {**self.kernel, 'files': {'Image': {'sha256': 'b' * 64}}})
+        (bundle / 'flash.bin.gz').write_bytes(gzip.compress(b'other'))
+        with self.assertRaisesRegex(ValueError, 'differs from its record'):
+            flash_setup.load(bundle, self.kernel)
+        (bundle / 'flash.bin.gz').unlink()
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            flash_setup.load(bundle, self.kernel)
+        (self.root / 'module').write_bytes(b'a table for other contents')
+        with self.assertRaisesRegex(ValueError, 'lacks block 0'):
+            self.pack('other-table')
+        self.info.return_value = {'name': 'fes_flash_setup', 'depends': '', 'vermagic': '6.1 SMP'}
+        with self.assertRaisesRegex(ValueError, 'not for the selected kernel'):
+            self.pack('other-kernel')
+
+
+class StartScript(unittest.TestCase):
+    """The script must end for every program that does not say "hold"."""
+
+    def start(self, program, module=True, seconds=1, wait=8):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            if module:
+                (root / 'fes_flash_setup.ko').write_bytes(b'not a module')
+            for name in ('insmod', 'rmmod'):  # the real ones need a board
+                (root / name).write_text('#!/bin/sh\nexit 0\n')
+                (root / name).chmod(0o755)
+            script = root / 'script'
+            text = flash_setup.INIT.read_text()
+            script.write_text(text.replace('/sbin/insmod', str(root / 'insmod')).replace('/sbin/rmmod', str(root / 'rmmod')))
+            if program is not None:
+                (root / 'setup-test-program').write_text('#!/bin/sh\nstatus=$4\n' + program)
+                (root / 'setup-test-program').chmod(0o755)
+            begin = time.monotonic()
+            result = subprocess.run(['sh', script, 'start'], timeout=wait, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={
+                **os.environ, 'FES_FLASH_SETUP_DATA': str(root), 'FES_FLASH_SETUP': str(root / 'setup-test-program'),
+                'FES_FLASH_SETUP_STATUS': str(root / 'status'), 'FES_FLASH_SETUP_LOG': str(root / 'log'),
+                'FES_FLASH_SETUP_SECONDS': str(seconds)})
+            self.assertEqual(result.returncode, 0, result.stdout)
+            return time.monotonic() - begin, result.stdout.decode()
+
+    def test_goes_on(self):
+        for name, program in (('no program', None), ('error', 'exit 1'), ('crash', 'kill -SEGV $$'),
+                              ('go', 'echo go >$status'), ('crash after hold', 'echo hold >$status; sleep 1; kill -9 $$')):
+            with self.subTest(name):
+                self.assertLess(self.start(program)[0], 5)
+        self.assertEqual(self.start('exit 1', module=False)[1], '')
+
+    def test_hang(self):
+        self.assertIn('no answer', self.start('exec sleep 5')[1])
+
+    def test_holds(self):
+        self.assertGreater(self.start('echo hold >$status; sleep 3; echo go >$status')[0], 2.5)
+
+    def test_no_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            (Path(temporary) / 'fes_flash_setup.ko').write_bytes(b'not a module')
+            result = subprocess.run(['sh', flash_setup.INIT, 'start'], timeout=8, capture_output=True, env={
+                **os.environ, 'FES_FLASH_SETUP_DATA': temporary, 'FES_FLASH_SETUP': '/nonexistent',
+                'FES_FLASH_SETUP_LOG': temporary + '/log'})
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b'no driver, going on', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

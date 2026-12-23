@@ -1,14 +1,18 @@
 // fes-flash-setup prepares a new DE25-Nano's boot flash for FES.
 //
-// It exits with 0 at once if the flash already holds the FES contents, so the
-// normal software can start. Otherwise it does not return: it shows the setup
-// page and the light, and waits for the user. It never restarts the board.
+// The start script runs it before the normal software, on every start. It
+// writes "go" to its status file as soon as the normal software may start,
+// which takes a few reads on every board that is not new. It writes "hold" for
+// a board with the factory flash or an unfinished change: then it shows the
+// setup page and the light, and stays. It never restarts the board.
 package main
 
 import (
+	"compress/gzip"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -19,42 +23,76 @@ import (
 	"github.com/fes-system/fes/platform/internal/flashsetup"
 )
 
+type options struct{ device, data, card, light, listen, name, status string }
+
 func main() {
-	device := flag.String("device", "/dev/fes-flash-setup", "flash driver")
-	data := flag.String("data", "/usr/share/fes-flash-setup", "directory with manifest.json and flash.bin")
-	card := flag.String("card", "/media/fat", "the card's FAT partition")
-	light := flag.String("light", "/sys/class/leds/hps_led0", "light to blink")
-	listen := flag.String("listen", ":80", "address of the setup page")
-	name := flag.String("name", "fes-setup.local", "name of the setup page")
+	var o options
+	flag.StringVar(&o.device, "device", "/dev/fes-flash-setup", "flash driver")
+	flag.StringVar(&o.data, "data", "/usr/share/fes-flash-setup", "directory with manifest.json and flash.bin.gz")
+	flag.StringVar(&o.card, "card", "/media/fat", "the card's FAT partition")
+	flag.StringVar(&o.light, "light", "/sys/class/leds/hps_led0", "light to blink")
+	flag.StringVar(&o.listen, "listen", ":80", "address of the setup page")
+	flag.StringVar(&o.name, "name", "fes-setup.local", "name of the setup page")
+	flag.StringVar(&o.status, "status", "/run/fes-flash-setup.status", "file that tells the start script to hold or go on")
 	flag.Parse()
-	if err := run(*device, *data, *card, *light, *listen, *name); err != nil {
+	if err := run(o); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(device, data, card, light, listen, name string) error {
-	manifest, err := os.Open(filepath.Join(data, "manifest.json"))
+// load reads the manifest and the new contents.
+func load(directory string) (*flashsetup.Setup, error) {
+	manifest, err := os.Open(filepath.Join(directory, "manifest.json"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer manifest.Close()
-	target, err := os.ReadFile(filepath.Join(data, "flash.bin"))
+	file, err := os.Open(filepath.Join(directory, "flash.bin.gz"))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	unpacked, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, err
+	}
+	target, err := io.ReadAll(io.LimitReader(unpacked, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	return flashsetup.New(manifest, target)
+}
+
+func run(o options) error {
+	setup, err := load(o.data)
 	if err != nil {
 		return err
 	}
-	setup, err := flashsetup.New(manifest, target)
-	if err != nil {
-		return err
-	}
-	flash, err := flashsetup.OpenDevice(device)
+	flash, err := flashsetup.OpenDevice(o.device)
 	if err != nil {
 		return err
 	}
 	defer flash.Close()
 	setup.Flash = flash
-	setup.Backup = flashsetup.Card{Path: filepath.Join(card, "fes", "factory-flash.bin")}
+	setup.Backup = flashsetup.Card{Path: filepath.Join(o.card, "fes", "factory-flash.bin")}
+	request := filepath.Join(o.card, "FLASH-SETUP.TXT")
 
-	page := flashsetup.NewPage(name)
+	pending := flashsetup.Pending(request)
+	begin := time.Now()
+	state, err := setup.Look()
+	log.Printf("quick look in %v: %s%s", time.Since(begin).Round(time.Millisecond), state, detail(err))
+	if err != nil {
+		return err
+	}
+	if state != flashsetup.Unsure && !pending {
+		return leave(o, setup, flash, state)
+	}
+
+	// Without this file the start would go on during the change.
+	if err := os.WriteFile(o.status, []byte("hold\n"), 0o644); err != nil {
+		return err
+	}
+	page := flashsetup.NewPage(o.name)
 	setup.Progress = func(step string, done, total int) {
 		view := page.Now()
 		view.Step, view.Percent = step, done*100/total
@@ -62,24 +100,26 @@ func run(device, data, card, light, listen, name string) error {
 	}
 	stop := make(chan struct{})
 	defer close(stop)
-	go flashsetup.Blink(light, page, stop)
+	go flashsetup.Blink(o.light, page, stop)
 
-	state, err := setup.Check()
+	state, err = setup.Check()
 	log.Printf("flash: %s%s", state, detail(err))
-	if state == flashsetup.Installed {
-		return nil
+	if state != flashsetup.Factory && state != flashsetup.Interrupted {
+		if pending {
+			report(request, state, err)
+		}
+		return leave(o, setup, flash, state)
 	}
-	go serve(listen, name, page)
-
-	request := filepath.Join(card, "FLASH-SETUP.TXT")
+	go serve(o.listen, o.name, page)
 	show(page, state, err)
-	approved := false
-	if canInstall(state) {
+
+	// The user allowed an unfinished change before, and finishing it is safer
+	// than leaving it.
+	approved := state == flashsetup.Interrupted
+	if !approved {
 		if approved, err = flashsetup.TakeRequest(request); err != nil {
 			log.Printf("%s: %v", request, err)
 		}
-	} else {
-		report(request, state, err)
 	}
 	for {
 		if approved {
@@ -88,12 +128,36 @@ func run(device, data, card, light, listen, name string) error {
 			<-page.Started()
 		}
 		approved = false
-		log.Print("the user allowed the change")
+		log.Print("starting the change")
+		if err := flashsetup.Begin(request); err != nil {
+			log.Printf("%s: %v", request, err)
+		}
 		state, err = setup.Install()
 		log.Printf("flash: %s%s", state, detail(err))
 		report(request, state, err)
 		show(page, state, err)
 	}
+}
+
+// leave lets the normal software start. If the flash starts the FPGA first,
+// that software can't work, so the page stays to say why.
+func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state flashsetup.State) error {
+	explain := state == flashsetup.Unknown && setup.FPGAFirst()
+	// The normal software uses the same processor for the FPGA.
+	if err := flash.Close(); err != nil {
+		log.Print(err)
+	}
+	if err := os.WriteFile(o.status, []byte("go\n"), 0o644); err != nil {
+		return err
+	}
+	if !explain {
+		return nil
+	}
+	log.Print("the flash starts the FPGA first and is not the factory's: only the page can help")
+	page := flashsetup.NewPage(o.name)
+	page.Show(flashsetup.View{State: flashsetup.Unknown})
+	serve(o.listen, o.name, page)
+	return nil
 }
 
 // report leaves the result on the card, for a user without a network.

@@ -152,10 +152,27 @@ func TakeRequest(path string) (bool, error) {
 	if !answer {
 		return false, nil
 	}
-	if err := WriteResult(path, "started, not finished"); err != nil {
-		return false, err
+	return true, WriteResult(path, started)
+}
+
+const started = "started, not finished"
+
+// Begin notes on the card that a change is starting.
+func Begin(path string) error { return WriteResult(path, started) }
+
+// Pending says whether the last change ended without an answer.
+func Pending(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
 	}
-	return true, nil
+	_, last, _ := strings.Cut(string(data), "Last result: ")
+	for _, open := range []string{started, string(Broken), string(NoReply)} {
+		if strings.HasPrefix(last, open) {
+			return true
+		}
+	}
+	return false
 }
 
 // WriteResult writes the file with the answer no and the last result.

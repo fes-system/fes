@@ -192,8 +192,7 @@ progress{width:100%;height:1.5rem}
 <p>This board still has its factory start-up memory (flash). FES needs to change it once.
 The old contents are saved on the card first.</p>
 {{else if eq .State "interrupted"}}
-<p>The change was cut off before it finished. Press the button to finish it.</p>
-<p class="warn">Leave the board switched on until this is done.</p>
+<p>The change was cut off before it finished. It goes on by itself.</p>
 {{else if eq .State "restored"}}
 <p>The change did not work. The old contents are back and checked, so the board is as it was.</p>
 {{else}}
@@ -202,7 +201,7 @@ The old contents are saved on the card first.</p>
 {{if .CanInstall}}
 <p>While it runs, the light on the board blinks fast. Do not switch the board off until this page says it is done: it might not start again.</p>
 <form method="post" action="/start"><input type="hidden" name="token" value="{{.Token}}">
-<button type="submit">{{if eq .State "factory"}}Set up this board{{else if eq .State "interrupted"}}Finish the setup{{else}}Try again{{end}}</button></form>
+<button type="submit">{{if eq .State "factory"}}Set up this board{{else}}Try again{{end}}</button></form>
 {{end}}
 {{else if eq .State "installed"}}
 <p><strong>Done and checked.</strong> Switch the board's power off, then on again. A restart without switching off is not enough.</p>

@@ -68,6 +68,17 @@ func TestTakeRequest(t *testing.T) {
 	}
 	take(true)
 	take(false) // one yes starts one change
+	if !Pending(path) {
+		t.Fatal("a started change is not pending")
+	}
+	for result, want := range map[string]bool{"broken (x)": true, "no-reply (x)": true, "installed": false, "restored (x)": false, "nothing done yet": false} {
+		if err := WriteResult(path, result); err != nil || Pending(path) != want {
+			t.Fatal(result, err)
+		}
+	}
+	if err := Begin(path); err != nil || !Pending(path) || Pending(path+"x") {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("INSTALL = yes please\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

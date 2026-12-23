@@ -2,9 +2,12 @@ package flashsetup
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -12,12 +15,16 @@ import (
 )
 
 // The test layout: a firmware copy of two blocks at 0, 512K, 1M and 1.5M, the
-// factory main image at 2M and the new one at 4M, written main image first.
+// factory main image at 2M and the new one at 4M. The main image is written
+// first, then copy 1 with its first block last, then the other copies.
 var (
 	copies  = []int{0, 128, 256, 384}
 	newMain = []int{1024, 1025, 1026, 1027}
 	oldMain = []int{512, 513, 514}
 )
+
+// Four for the main image, three for copy 1 and six for the others.
+const allWrites = 13
 
 func fill(image []byte, block int, seed byte) {
 	for i := range at(image, block) {
@@ -39,21 +46,22 @@ func fixture(t testing.TB) (factory, target []byte, manifest string) {
 	for _, b := range newMain {
 		fill(target, b, 4)
 	}
-	order := slices.Clone(newMain)
 	for _, c := range copies {
 		fill(target, c, 5)
 		fill(target, c+1, 6)
-		order = append(order, c, c+1)
 	}
-	type row struct {
-		Block         int    `json:"block"`
-		FactorySHA256 string `json:"factory_sha256"`
+	part := func(headerLast bool, blocks ...int) Part {
+		p := Part{HeaderLast: headerLast}
+		for _, b := range blocks {
+			p.Blocks = append(p.Blocks, ManifestBlock{b, digest(at(factory, b))})
+		}
+		return p
 	}
-	var rows []row
-	for _, b := range order {
-		rows = append(rows, row{b, digest(at(factory, b))})
-	}
-	raw, err := json.Marshal(map[string]any{"format": 1, "factory_sha256": digest(factory), "target_sha256": digest(target), "blocks": rows})
+	raw, err := json.Marshal(Manifest{1, digest(factory), digest(target), []Part{
+		part(false, newMain...),
+		part(true, 1, 0),
+		part(false, 128, 129, 256, 257, 384, 385),
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +96,7 @@ func (f *simFlash) ReadBlock(block int, to []byte) error {
 
 func (f *simFlash) WriteBlock(block int, data []byte) error {
 	// The same rule as the driver's table.
-	if !bytes.Equal(data, at(f.factory, block)) && !bytes.Equal(data, at(f.target, block)) || bytes.Equal(at(f.factory, block), at(f.target, block)) {
+	if !bytes.Equal(data, at(f.factory, block)) && !bytes.Equal(data, at(f.target, block)) && !(block == 0 && bytes.Equal(data, blank)) || bytes.Equal(at(f.factory, block), at(f.target, block)) {
 		f.badWrites = append(f.badWrites, block)
 		return syscall.EPERM
 	}
@@ -185,6 +193,17 @@ func starts(f *simFlash) bool {
 	return false
 }
 
+// half says whether copy 1 has a whole first block and other contents that do
+// not belong to it.
+func half(f *simFlash) bool {
+	for _, from := range [][]byte{f.factory, f.target} {
+		if bytes.Equal(at(f.image, 0), at(from, 0)) && !bytes.Equal(at(f.image, 1), at(from, 1)) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestInstall(t *testing.T) {
 	factory, target, manifest := fixture(t)
 	flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target}
@@ -209,8 +228,7 @@ func TestInstall(t *testing.T) {
 
 func TestPowerCutAtEveryStep(t *testing.T) {
 	factory, target, manifest := fixture(t)
-	total := len(newMain) + 2*len(copies)
-	for write := 1; write <= total; write++ {
+	for write := 1; write <= allWrites; write++ {
 		for phase := range 4 {
 			t.Run(fmt.Sprintf("write %d phase %d", write, phase), func(t *testing.T) {
 				t.Parallel()
@@ -219,17 +237,23 @@ func TestPowerCutAtEveryStep(t *testing.T) {
 					if !starts(flash) {
 						t.Error("no whole set on the flash")
 					}
+					if half(flash) {
+						t.Error("copy 1 looks usable but is not whole")
+					}
 				}
 				backup := &memBackup{}
 				if _, _, cut := install(newSetup(t, flash, backup, target, manifest)); !cut {
 					t.Fatal("no cut")
 				}
 				s := newSetup(t, flash, backup, target, manifest)
+				if look, err := s.Look(); err != nil || look != Unsure && !(write == allWrites && phase == 3 && look == Installed) {
+					t.Fatal("quick look:", look, err)
+				}
 				state, err := s.Check()
 				want := Interrupted
 				if write == 1 && phase < 2 {
 					want = Factory // the first block was empty before too
-				} else if write == total && phase == 3 {
+				} else if write == allWrites && phase == 3 {
 					want = Installed
 				}
 				if state != want || err != nil {
@@ -276,7 +300,7 @@ func TestFailedWriteRestores(t *testing.T) {
 func TestPowerCutDuringRestore(t *testing.T) {
 	factory, target, manifest := fixture(t)
 	failAt := copies[1]
-	for write := 10; write <= 16; write++ { // 7 to 9 are the failing tries
+	for write := 11; write <= 18; write++ { // 8 to 10 are the failing tries
 		flash := &simFlash{image: bytes.Clone(factory), factory: factory, target: target, cutAt: write, cutPhase: 2}
 		flash.fail = func(b, _ int, data []byte) error {
 			if b == failAt && bytes.Equal(data, at(target, b)) {
@@ -285,8 +309,8 @@ func TestPowerCutDuringRestore(t *testing.T) {
 			return nil
 		}
 		flash.everyWrite = func() {
-			if !starts(flash) {
-				t.Error("no whole set on the flash")
+			if !starts(flash) || half(flash) {
+				t.Error("no whole set on the flash, or a half copy 1")
 			}
 		}
 		backup := &memBackup{}
@@ -345,6 +369,98 @@ func TestNoReplyStopsAtOnce(t *testing.T) {
 	}
 	if state, err := newSetup(t, flash, &memBackup{}, target, manifest).Install(); state != NoReply || err == nil || flash.writes != 6 {
 		t.Fatal(state, err, flash.writes)
+	}
+}
+
+func TestLook(t *testing.T) {
+	factory, target, manifest := fixture(t)
+	// Older FES contents: the new firmware copies, their own main image at 2M.
+	older := bytes.Clone(target)
+	for _, b := range newMain {
+		copy(at(older, b), blank)
+	}
+	fill(older, oldMain[0], 70)
+	// The next FES contents differ from ours in every block.
+	next := bytes.Clone(target)
+	for _, b := range append(slices.Clone(newMain), copies...) {
+		fill(next, b, 100)
+		fill(next, b+1, 101)
+	}
+	for name, c := range map[string]struct {
+		image []byte
+		want  State
+	}{
+		"factory": {factory, Unsure}, "ours": {target, Installed}, "older": {older, Unknown}, "next": {next, Unknown},
+		"empty": {bytes.Repeat([]byte{0xff}, flashSize), Unknown},
+	} {
+		reads := 0
+		flash := &simFlash{image: c.image, factory: factory, target: target, readErr: func(int) error { reads++; return nil }}
+		if state, err := newSetup(t, flash, nil, target, manifest).Look(); state != c.want || err != nil || reads > 8 {
+			t.Fatal(name, state, err, reads)
+		}
+	}
+	flash := &simFlash{image: target, readErr: func(int) error { return syscall.ETIMEDOUT }}
+	if state, err := newSetup(t, flash, nil, target, manifest).Look(); state != NoReply || err == nil {
+		t.Fatal(state, err)
+	}
+}
+
+func TestFPGAFirst(t *testing.T) {
+	factory, target, manifest := fixture(t)
+	for _, c := range []struct {
+		address int
+		name    string
+		want    bool
+	}{{0, "IO\x00\x00", true}, {0, "HPIO", false}, {0x400000, "IO\x00\x00", true}, {0x400000, "HPIO", false}, {0x400001, "IO\x00\x00", false}, {1 << 30, "IO\x00\x00", false}} {
+		image := bytes.Clone(factory)
+		clear(image[0x1f08:0x1f10])
+		binary.LittleEndian.PutUint64(image[0x1f08:], uint64(c.address))
+		if c.address == 0 {
+			copy(image[0x20000c:], c.name)
+		} else if c.address < flashSize {
+			copy(image[c.address+12:], c.name)
+		}
+		flash := &simFlash{image: image}
+		if got := newSetup(t, flash, nil, target, manifest).FPGAFirst(); got != c.want {
+			t.Fatal(c, got)
+		}
+	}
+}
+
+// TestSavedContents uses real flash contents, which can't be in the repo.
+// The directory has manifest.json, target.bin and one NAME.STATE.ORDER.bin
+// for each board: j8g.unknown.hps.bin, factory.unsure.fpga.bin.
+func TestSavedContents(t *testing.T) {
+	directory := os.Getenv("FES_FLASH_CONTENTS")
+	if directory == "" {
+		t.Skip("FES_FLASH_CONTENTS is not set")
+	}
+	read := func(name string) []byte {
+		data, err := os.ReadFile(filepath.Join(directory, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	files, err := filepath.Glob(filepath.Join(directory, "*.*.*.bin"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("no contents", err)
+	}
+	target, manifest := read("target.bin"), string(read("manifest.json"))
+	for _, file := range files {
+		part := strings.Split(filepath.Base(file), ".")
+		flash := &simFlash{image: read(filepath.Base(file))}
+		s := newSetup(t, flash, &memBackup{}, target, manifest)
+		state, err := s.Look()
+		if string(state) != part[1] || err != nil || s.FPGAFirst() != (part[2] == "fpga") {
+			t.Error(file, state, err, s.FPGAFirst())
+		}
+		if state == Unknown {
+			if state, err := s.Install(); state != Unknown || err == nil || flash.writes != 0 {
+				t.Error(file, state, err, flash.writes)
+			}
+		}
+		t.Log(filepath.Base(file), state)
 	}
 }
 

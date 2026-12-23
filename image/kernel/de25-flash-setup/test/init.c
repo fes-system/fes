@@ -79,7 +79,7 @@ static void driver(void)
 	int f = open("/old.bin", O_RDONLY); read(f, old, 4096); close(f);
 	f = open("/new.bin", O_RDONLY); read(f, new, 4096); close(f);
 	check("the real driver refuses to load without the service layer", load("/real.ko", "") == -517 /* EPROBE_DEFER */);
-	check("driver loads", load("/setup.ko", "") == 0);
+	check("driver loads", load("/share/fes_flash_setup.ko", "") == 0);
 	int fd = open(DEV, O_RDWR);
 	check("opens", fd >= 0);
 	check("a second open is refused", open(DEV, O_RDONLY) < 0 && errno == EBUSY);
@@ -90,11 +90,17 @@ static void driver(void)
 	check("our data in another place is refused", wr(fd, out, new, 4096) == -EPERM && wr(fd, in + 4096, new, 4096) == -EPERM);
 	memset(buf, 0xff, 4096);
 	check("a plain erase is refused", wr(fd, in, buf, 4096) == -EPERM);
+	long head = strtol(arg("header="), 0, 0);
+	static char first[4096];
+	check("nothing was changed yet", get("changes") == 0);
+	check("the first block of a copy can be made blank", pread(fd, first, 4096, head) == 4096 && wr(fd, head, buf, 4096) == 0);
+	check("and comes back", wr(fd, head, first, 4096) == 0 && pread(fd, buf, 4096, head) == 4096 && !memcmp(buf, first, 4096));
+	int before = get("changes");
 	check("odd writes are refused", wr(fd, in, new, 512) == -EINVAL && wr(fd, in + 1, new, 4096) == -EINVAL && wr(fd, 1L << 24, new, 4096) == -EINVAL);
-	check("nothing was changed so far", get("changes") == 0);
-	check("writes our block", wr(fd, in, new, 4096) == 0 && get("changes") == 2);
+	check("nothing was changed so far", get("changes") == before);
+	check("writes our block", wr(fd, in, new, 4096) == 0 && get("changes") == before + 2);
 	check("and it is there", pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, new, 4096));
-	check("the same again does nothing", wr(fd, in, new, 4096) == 0 && get("changes") == 2);
+	check("the same again does nothing", wr(fd, in, new, 4096) == 0 && get("changes") == before + 2);
 	check("puts the factory block back", wr(fd, in, old, 4096) == 0 && pread(fd, buf, 4096, in) == 4096 && !memcmp(buf, old, 4096));
 	set_fault("6", "5", "1"); check("a wrong bit in the flash is found", wr(fd, in, new, 4096) == -EILSEQ);
 	set_fault("5", "4", "1"); check("an erase that does nothing is found", wr(fd, in, old, 4096) == -EILSEQ);
@@ -108,7 +114,7 @@ static void driver(void)
 	close(fd);
 	check("closing lets go of the flash", get("is_open") == 0);
 	check("unloads and frees the channel", unload() == 0 && get("held") == 0);
-	check("loads again", load("/setup.ko", "") == 0);
+	check("loads again", load("/share/fes_flash_setup.ko", "") == 0);
 	set_fault("2", "2", "1"); check("a refused chip select: no open, flash let go", open(DEV, O_RDWR) < 0 && get("is_open") == 0);
 	set_fault("0", "0", "1"); fd = open(DEV, O_RDWR);
 	set_fault("3", "4", "1"); check("no reply to an erase", wr(fd, in, new, 4096) == -ETIMEDOUT);
@@ -130,16 +136,30 @@ static void setup(void)
 		char *v = arg(args[i]);
 		if (*v) put(names[i], v);
 	}
-	if (load("/setup.ko", "") || mount("/dev/vda", "/card", "vfat", 0, "")) { printf("FAIL no driver or card (errno %d)\n", errno); fails++; return; }
+	if (mount("/dev/vda", "/card", "vfat", 0, "")) { printf("FAIL no card (errno %d)\n", errno); fails++; return; }
+	const char *broken = arg("broken="), *program = "/fes-flash-setup";
+	if (!strcmp(broken, "no-module")) { truncate("/share/fes_flash_setup.ko", 100); }
+	if (!strcmp(broken, "no-program")) program = "/nothing";
+	if (!strcmp(broken, "crash")) program = "/crash/fes-flash-setup";
+	if (!strcmp(broken, "hang")) program = "/hang/fes-flash-setup";
+	if (!strcmp(broken, "no-data")) unlink("/share/manifest.json");
+	if (!strcmp(broken, "no-reply")) { put("fcmd", "3"); put("fat", "2"); put("fault", "3"); }
+	setenv("PATH", "/usr/bin", 1); setenv("FES_FLASH_SETUP", program, 1); setenv("FES_FLASH_SETUP_DATA", "/share", 1);
 	pid_t pid = fork();
 	if (!pid) {
-		execl("/fes-flash-setup", "fes-flash-setup", "-data", "/share", "-card", "/card", "-light", "/light", NULL);
+		execl("/bin/sh", "sh", "/S39", "start", NULL);
 		_exit(99);
 	}
-	/* The installer exits only if there is nothing to do. Else wait for its result. */
-	for (i = 0; i < 1000; i++) {
+	/* The script ends when the normal software may start. Else wait for the
+	 * result of the change. */
+	int limit = atoi(arg("wait="));
+	for (i = 0; i < (limit ? limit : 300) * 10; i++) {
 		struct stat s;
-		if (waitpid(pid, &status, WNOHANG) == pid) { printf("EXIT %d\n", WEXITSTATUS(status)); break; }
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			printf("NORMAL START, driver %s, exit %d\n", stat("/sys/module/fes_flash_setup", &s) ? "gone" : "there", WEXITSTATUS(status));
+			pid = 0;
+			break;
+		}
 		if (!stat("/card/FLASH-SETUP.TXT", &s)) {
 			int fd = open("/card/FLASH-SETUP.TXT", O_RDONLY), n = read(fd, buf, sizeof(buf) - 1);
 			close(fd); buf[n > 0 ? n : 0] = 0;
@@ -150,9 +170,10 @@ static void setup(void)
 	}
 	sleep(2);
 	show("LIGHT", "/light/brightness");
+	show("LOG", "/run/fes-flash-setup.log");
 	printf("RULES BROKEN %d\n", get("bad"));
-	kill(pid, 9);
-	waitpid(pid, &status, 0);
+	kill(-1, 9);
+	while (wait(&status) > 0) ;
 	sync();
 	umount("/card");
 }

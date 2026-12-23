@@ -9,11 +9,13 @@ package flashsetup
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"syscall"
 )
 
@@ -37,16 +39,27 @@ type Backup interface {
 	Save(data []byte, sha string) error
 }
 
-// Manifest comes from scripts/de25_flash_table.py. Blocks holds every block
+// Manifest comes from scripts/de25_flash_table.py. The parts hold every block
 // that differs, in the order in which they are written.
 type Manifest struct {
 	Format        int    `json:"format"`
 	FactorySHA256 string `json:"factory_sha256"`
 	TargetSHA256  string `json:"target_sha256"`
-	Blocks        []struct {
-		Block         int    `json:"block"`
-		FactorySHA256 string `json:"factory_sha256"`
-	} `json:"blocks"`
+	Parts         []Part `json:"parts"`
+}
+
+// Part is a range that changes together. With HeaderLast, the last block in
+// the list is the first one of a firmware copy: it is made blank before the
+// others change and written after them.
+type Part struct {
+	HeaderLast bool            `json:"header_last"`
+	Blocks     []ManifestBlock `json:"blocks"`
+}
+
+// ManifestBlock names one block and what the factory put there.
+type ManifestBlock struct {
+	Block         int    `json:"block"`
+	FactorySHA256 string `json:"factory_sha256"`
 }
 
 // State is what the flash holds, or how a change ended.
@@ -59,8 +72,10 @@ const (
 	Installed State = "installed"
 	// Interrupted is a change that was cut off part way.
 	Interrupted State = "interrupted"
-	// Unknown is anything else. It is never written.
+	// Unknown is anything else, such as older FES contents. It is never written.
 	Unknown State = "unknown"
+	// Unsure is a quick look that needs the full check.
+	Unsure State = "unsure"
 	// Restored means the change failed and the old contents are back, verified.
 	Restored State = "restored"
 	// Broken means the flash holds neither set and the board must stay on.
@@ -77,6 +92,8 @@ type Setup struct {
 	Progress func(step string, done, total int)
 
 	manifest Manifest
+	blocks   []ManifestBlock // of all parts
+	headers  map[int]bool    // blocks that may be blank during the change
 	target   []byte
 	began    bool // this process has started writing
 }
@@ -89,11 +106,18 @@ func New(manifest io.Reader, target []byte) (*Setup, error) {
 	if err := decoder.Decode(&s.manifest); err != nil {
 		return nil, fmt.Errorf("flash manifest: %w", err)
 	}
-	if s.manifest.Format != 1 || len(s.manifest.Blocks) == 0 {
+	s.headers = map[int]bool{}
+	for _, part := range s.manifest.Parts {
+		s.blocks = append(s.blocks, part.Blocks...)
+		if part.HeaderLast && len(part.Blocks) > 0 {
+			s.headers[part.Blocks[len(part.Blocks)-1].Block] = true
+		}
+	}
+	if s.manifest.Format != 1 || len(s.blocks) == len(s.headers) {
 		return nil, errors.New("flash manifest: unknown format or no blocks")
 	}
 	seen := map[int]bool{}
-	for _, b := range s.manifest.Blocks {
+	for _, b := range s.blocks {
 		if b.Block < 0 || b.Block >= flashSize/blockSize || seen[b.Block] {
 			return nil, fmt.Errorf("flash manifest: bad block %d", b.Block)
 		}
@@ -110,6 +134,8 @@ func digest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
+var blank = bytes.Repeat([]byte{0xff}, blockSize)
+
 func at(image []byte, block int) []byte {
 	return image[block*blockSize : (block+1)*blockSize]
 }
@@ -118,21 +144,85 @@ func gone(err error) bool {
 	return errors.Is(err, syscall.ETIMEDOUT) || errors.Is(err, syscall.ESHUTDOWN)
 }
 
+func (s *Setup) read(block int) ([]byte, error) {
+	data := make([]byte, blockSize)
+	var err error
+	for try := 0; try < tries; try++ {
+		if err = s.Flash.ReadBlock(block, data); err == nil || gone(err) {
+			break
+		}
+	}
+	return data, err
+}
+
+// Look reads a few blocks, for every start of every board. The parts are
+// written in order and put back in reverse, so a change that was cut off is
+// always new blocks, at most one damaged one, then old ones. Anything else is
+// not ours to change: older FES contents, for example, already hold the new
+// firmware copies but not the new main image. The full check still decides
+// before any write.
+func (s *Setup) Look() (State, error) {
+	const samples = 8
+	next := byte('n')
+	for i := range samples {
+		b := s.blocks[i*(len(s.blocks)-1)/(samples-1)]
+		if s.headers[b.Block] {
+			continue // blank for part of the change
+		}
+		data, err := s.read(b.Block)
+		if err != nil {
+			return failed(err), err
+		}
+		is := byte('d') // damaged, or something else
+		if bytes.Equal(data, at(s.target, b.Block)) {
+			is = 'n'
+		} else if digest(data) == b.FactorySHA256 {
+			is = 'o'
+		}
+		if next == 'o' && is != 'o' {
+			return Unknown, nil
+		}
+		if is != 'n' {
+			next = 'o'
+		}
+	}
+	if next == 'n' {
+		return Installed, nil
+	}
+	return Unsure, nil
+}
+
+// FPGAFirst says whether the flash starts the FPGA before the processor. Then
+// Linux can't load cores. The first firmware copy may name the main image's
+// address; the main image names its first section.
+func (s *Setup) FPGAFirst() bool {
+	const pointer, usual, name = 0x1f08, 0x200000, 12
+	first, err := s.read(pointer / blockSize)
+	if err != nil {
+		return false
+	}
+	address := binary.LittleEndian.Uint64(first[pointer%blockSize:])
+	if address == 0 {
+		address = usual
+	}
+	if address%blockSize != 0 || address >= flashSize {
+		return false
+	}
+	main, err := s.read(int(address / blockSize))
+	return err == nil && string(main[name:name+4]) == "IO\x00\x00"
+}
+
 func (s *Setup) readAll(step string) ([]byte, error) {
 	image := make([]byte, flashSize)
 	for n := 0; n < flashSize/blockSize; n++ {
 		if n%64 == 0 {
 			s.Progress(step, n, flashSize/blockSize)
 		}
-		var err error
-		for try := 0; try < tries; try++ {
-			if err = s.Flash.ReadBlock(n, at(image, n)); err == nil || gone(err) {
-				break
-			}
-		}
+		data, err := s.read(n)
 		if err != nil {
 			return nil, fmt.Errorf("read flash block %d: %w", n, err)
 		}
+		copy(at(image, n), data)
 	}
 	return image, nil
 }
@@ -176,9 +266,10 @@ func (s *Setup) classify(image []byte) State {
 	}
 	overlay := bytes.Clone(image)
 	damaged := 0
-	for _, b := range s.manifest.Blocks {
+	for _, b := range s.blocks {
 		now := at(image, b.Block)
-		if !bytes.Equal(now, at(s.target, b.Block)) && digest(now) != b.FactorySHA256 {
+		if !bytes.Equal(now, at(s.target, b.Block)) && digest(now) != b.FactorySHA256 &&
+			!(s.headers[b.Block] && bytes.Equal(now, blank)) {
 			damaged++
 		}
 		copy(at(overlay, b.Block), at(s.target, b.Block))
@@ -218,13 +309,10 @@ func (s *Setup) Install() (State, error) {
 	}
 
 	s.began = true
-	for i, b := range s.manifest.Blocks {
-		s.Progress("Writing", i, len(s.manifest.Blocks))
-		if bytes.Equal(at(image, b.Block), at(s.target, b.Block)) {
-			continue
-		}
-		if err := s.write(b.Block, s.target); err != nil {
-			return s.restore(old, fmt.Errorf("write flash block %d: %w", b.Block, err))
+	done := 0
+	for _, part := range s.manifest.Parts {
+		if err := s.change(part, s.target, "Writing", &done); err != nil {
+			return s.restore(old, err)
 		}
 	}
 	after, err := s.readAll("Checking everything")
@@ -237,14 +325,45 @@ func (s *Setup) Install() (State, error) {
 	return Installed, nil
 }
 
-func (s *Setup) write(block int, from []byte) error {
+// change writes one part, unless the flash already holds it.
+func (s *Setup) change(part Part, to []byte, step string, done *int) error {
+	same := true
+	for _, b := range part.Blocks {
+		now, err := s.read(b.Block)
+		if gone(err) {
+			return err
+		}
+		same = same && err == nil && bytes.Equal(now, at(to, b.Block))
+	}
+	if same {
+		*done += len(part.Blocks)
+		return nil
+	}
+	if part.HeaderLast {
+		if err := s.write(part.Blocks[len(part.Blocks)-1].Block, blank); err != nil {
+			return err
+		}
+	}
+	for _, b := range part.Blocks {
+		s.Progress(step, *done, len(s.blocks))
+		if err := s.write(b.Block, at(to, b.Block)); err != nil {
+			return err
+		}
+		*done++
+	}
+	return nil
+}
+
+func (s *Setup) write(block int, data []byte) error {
 	var err error
 	for try := 0; try < tries; try++ {
-		if err = s.Flash.WriteBlock(block, at(from, block)); err == nil || gone(err) {
+		if err = s.Flash.WriteBlock(block, data); err == nil {
+			return nil
+		} else if gone(err) {
 			break
 		}
 	}
-	return err
+	return fmt.Errorf("write flash block %d: %w", block, err)
 }
 
 // restore puts the old contents back in reverse order, so the parts that were
@@ -256,14 +375,22 @@ func (s *Setup) restore(old []byte, cause error) (State, error) {
 	if old == nil {
 		return Broken, fmt.Errorf("%w; no copy of the old contents on the card", cause)
 	}
-	total := len(s.manifest.Blocks)
-	for i := total - 1; i >= 0; i-- {
-		s.Progress("Putting the old contents back", total-1-i, total)
-		if err := s.write(s.manifest.Blocks[i].Block, old); err != nil {
+	done := 0
+	for _, part := range slices.Backward(s.manifest.Parts) {
+		// In reverse, but the first block of a copy still comes last.
+		part.Blocks = slices.Clone(part.Blocks)
+		if part.HeaderLast {
+			slices.Reverse(part.Blocks[:len(part.Blocks)-1])
+		} else {
+			slices.Reverse(part.Blocks)
+		}
+		if err := s.change(part, old, "Putting the old contents back", &done); err != nil {
 			if gone(err) {
 				return NoReply, fmt.Errorf("%w; then %w", cause, err)
 			}
-			// Go on: the final check decides.
+			// Leave the parts before this one alone: they still belong to
+			// the new contents, which may be whole on another copy.
+			return Broken, fmt.Errorf("%w; then %w", cause, err)
 		}
 	}
 	after, err := s.readAll("Checking the old contents")

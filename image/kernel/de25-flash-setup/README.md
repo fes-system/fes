@@ -4,9 +4,8 @@ A new DE25-Nano starts from Terasic's factory flash, which loads the FPGA first.
 In that mode Linux can't load FPGA cores. FES needs the flash contents that start
 the processor first. This setup changes them once, from the SD card.
 
-**Not in any image yet.** The flash layout must be chosen first, and the start
-from the second firmware copy must be proven on a board. It has never written to
-real hardware.
+**No image has this yet.** The start from the second firmware copy must be proven on
+a board first. The setup has never written to real hardware.
 
 | Part | Where |
 | --- | --- |
@@ -14,18 +13,26 @@ real hardware.
 | Block table and manifest | `scripts/de25_flash_table.py` |
 | Check, backup, change, setup page, light | `platform/internal/flashsetup` |
 | Program | `platform/cmd/fes-flash-setup` |
+| Start script | `image/de25-nano/managed-init/S39fes-flash-setup` |
+| Input for the image builder | `image/de25-nano/flash_setup.py` |
 
 ## Rules
 
 - The driver writes a 4 KiB block only if the built-in table lists it and the data
   has the SHA-256 of the factory's or our contents for that block. It erases,
   writes, reads back and compares. It has no other erase, no reset and no restart.
+  The first block of a firmware copy may also be left blank.
+- The order is: new main image, copy 1, copies 2 to 4. Copy 1's first block is made
+  blank first and written last, so after a cut copy 1 is whole or plainly unusable.
 - The installer accepts only the known factory contents, read twice, or a change of
   its own that was cut off. At most one block may be damaged then.
 - It saves the factory contents to `fes/factory-flash.bin` on the card and reads
   them back before the first write.
 - A write that fails three times brings the old contents back. If the flash stops
   answering, nothing more is sent until the next power-on.
+- A change that was cut off goes on by itself at the next start. The user allowed it
+  before, and finishing is safer than leaving it. Factory contents always need a yes,
+  also if a change was cut off before it changed anything.
 - It never restarts the board. The user must switch the power off and on: a restart
   of Linux does not load the new flash contents.
 
@@ -39,8 +46,42 @@ Without a network, the user sets `INSTALL = yes` in `FLASH-SETUP.TXT` on the car
 The light: slow blinking, waiting for the user; fast, writing, do not switch off;
 steady, done; three short flashes, a problem.
 
-`fes-flash-setup` exits with 0 at once if the flash is already ours, so an init script
-can run it before the normal software. Otherwise it stays and waits.
+## At each start
+
+The start script runs before the normal software and waits for one word from the
+program. A few block reads decide:
+
+| Flash | What happens |
+| --- | --- |
+| Ours | Normal start |
+| Factory, or a change of ours that was cut off | Full check, then the setup page; the normal software waits |
+| Anything else, processor first | Normal start, and a line in `/run/fes-flash-setup.log` |
+| Anything else, FPGA first | Normal start, and the page says that these contents are not known |
+
+The full double read (over a minute) happens only for the second row and again before
+any write. "FPGA first" comes from the main image's first section, `IO` or `HPIO`.
+
+The normal software also starts if the driver does not load, the program is missing,
+fails, crashes, or says nothing for 20 seconds. The script then removes the driver.
+
+## When our flash contents change
+
+The setup knows two contents: Terasic's factory flash and the one target it was built
+with. It recognises no older or newer FES contents by name: they are "anything else",
+start normally and are never written. That holds for the contents of today's
+FES boards, and for every board that this setup has changed once a later image brings
+another target.
+
+So a new target in an image changes only what new boards get. Updating boards that
+already have FES contents is a separate, deliberate change: it needs a manifest from
+those exact contents, its own tests and its own yes from the user.
+
+## Into an image
+
+`flash_setup.py` checks that the driver is for the image's kernel and allows exactly
+the manifest's blocks, and makes a directory. `build.py managed-factory --flash-setup
+DIR` puts it into the image. Without that option an image has no part of the setup:
+the flash contents are not in this repository.
 
 ## Why the driver calls the firmware itself
 
@@ -55,7 +96,10 @@ Virtual machines have no such caches: only a board can test that part.
 ## Tests
 
 `go test ./internal/flashsetup` in `platform/` cuts the power at four points inside
-every write of a small layout. `test/run.py` builds the driver and runs it with the
-real program in virtual machines, with refusals, wrong read-back, lost replies and
-cuts of the machine's power. It needs a configured kernel tree, the factory and new
-contents as raw 16 MiB files, QEMU, `mkfs.vfat` and mtools.
+every write of a small layout. With `FES_FLASH_CONTENTS` it also reads saved contents
+of real boards. `test/run.py` builds the driver and runs it with the real program,
+start script and image shell in virtual machines, with refusals, wrong read-back, lost
+replies, broken parts and cuts of the machine's power. It needs a configured kernel
+tree, the image's `rootfs.tar`, the factory and new contents as raw 16 MiB files, QEMU,
+`mkfs.vfat` and mtools. `tests/test_de25_flash_setup.py` tests the start script and the
+image input.

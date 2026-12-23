@@ -2,12 +2,15 @@
 """Build the driver and its test, then run both in virtual machines. No hardware.
 
   run.py --kernel-tree DIR --kernel-build DIR --cross PREFIX --image Image
-         --factory factory.bin --target target.bin --order RANGES --work DIR
+         --rootfs rootfs.tar --factory factory.bin --target target.bin
+         --order RANGES --header-last ADDRESS --work DIR
 
 The simulated flash and card outlive a cut of the virtual machine's power, so
-each cut is followed by a second start that must finish the change.
+each cut is followed by a second start that must finish the change. The start
+script and its shell are the image's own.
 """
 import argparse
+import gzip
 import concurrent.futures
 import hashlib
 import json
@@ -16,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,7 +47,7 @@ def cpio(entries):
 
 def build(args):
     work, factory, target = args.work, args.factory.read_bytes(), args.target.read_bytes()
-    manifest = table.make(factory, target, table.parse_order(args.order))
+    manifest = table.make(factory, target, table.parse_order(args.order), args.header_last)
     real, test = work / 'real', work / 'test'
     for directory in (real, test):
         shutil.rmtree(directory, ignore_errors=True)
@@ -67,22 +71,39 @@ def build(args):
         subprocess.run(['go', 'build', '-buildvcs=false', '-o', str(program), './cmd/fes-flash-setup'], check=True, cwd=ROOT / 'platform',
                        env={**os.environ, 'GOOS': 'linux', 'GOARCH': 'arm64', 'CGO_ENABLED': '0'})
     # For the driver test: a block that is not empty before or after.
-    first = next(row['block'] for row in manifest['blocks']
-                 if all(image[row['block'] * table.BLOCK:(row['block'] + 1) * table.BLOCK].strip(b'\xff')
+    blocks = [row['block'] for part in manifest['parts'] for row in part['blocks']]
+    first = next(n for n in blocks[1:]
+                 if all(image[n * table.BLOCK:(n + 1) * table.BLOCK].strip(b'\xff')
                         for image in (factory, target)))
     outside = next(n for n in range(table.SIZE // table.BLOCK)
-                   if n not in {row['block'] for row in manifest['blocks']})
+                   if n not in blocks)
+    header = next(part['blocks'][-1]['block'] for part in manifest['parts'] if part['header_last'])
     files = [(name, 0o100755, path.read_bytes(), (0, 0)) for name, path in (
-        ('init', init), ('real.ko', real / 'fes_flash_setup.ko'), ('setup.ko', test / 'fes_flash_setup.ko'),
-        ('stub.ko', test / 'fes_flash_stub.ko'), ('fes-flash-setup', program))]
+        ('init', init), ('real.ko', real / 'fes_flash_setup.ko'), ('stub.ko', test / 'fes_flash_stub.ko'),
+        ('share/fes_flash_setup.ko', test / 'fes_flash_setup.ko'), ('program', program),
+        ('S39', ROOT / 'image/de25-nano/managed-init/S39fes-flash-setup'))]
     block = slice(first * table.BLOCK, (first + 1) * table.BLOCK)
     files += [('old.bin', 0o100644, factory[block], (0, 0)), ('new.bin', 0o100644, target[block], (0, 0)),
               ('share/manifest.json', 0o100644, json.dumps(manifest).encode(), (0, 0)),
-              ('share/flash.bin', 0o100644, target, (0, 0)), ('light/brightness', 0o100644, b'', (0, 0)),
+              ('share/flash.bin.gz', 0o100644, gzip.compress(target, 1), (0, 0)), ('light/brightness', 0o100644, b'', (0, 0)),
               ('light/trigger', 0o100644, b'', (0, 0))]
-    folders = [(name, 0o40755, b'', (0, 0)) for name in ('proc', 'sys', 'dev', 'card', 'share', 'light')]
+    files += [('fes-flash-setup', 0o100755, b'#!/bin/sh\nexec /program -light /light -card /card "$@"\n', (0, 0)),
+              ('crash/fes-flash-setup', 0o100755, b'#!/bin/sh\nkill -SEGV $$\n', (0, 0)),
+              ('hang/fes-flash-setup', 0o100755, b'#!/bin/sh\nwhile :; do sleep 1; done\n', (0, 0))]
+    folders = [(name, 0o40755, b'', (0, 0)) for name in (
+        'proc', 'sys', 'dev', 'card', 'run', 'share', 'light', 'crash', 'hang', 'usr', 'usr/bin', 'usr/lib')]
+    folders += [(name, 0o120777, to, (0, 0)) for name, to in (
+        ('bin', b'usr/bin'), ('sbin', b'usr/bin'), ('lib', b'usr/lib'), ('lib64', b'usr/lib'), ('usr/lib64', b'lib'))]
+    folders += [(f'usr/bin/{name}', 0o120777, b'busybox', (0, 0))
+                for name in ('sh', 'cat', 'echo', 'sleep', 'rm', 'tail', 'killall', 'insmod', 'rmmod')]
+    with tarfile.open(args.rootfs) as rootfs:
+        for item in rootfs:
+            name = Path(item.name).name
+            if item.name.removeprefix('./') == 'usr/bin/busybox' or re.fullmatch(r'(ld-linux-aarch64|libc|libm|libresolv)\.so\.\d', name):
+                data = rootfs.extractfile(item).read()
+                files.append((f'usr/{"bin" if name == "busybox" else "lib"}/{name}', 0o100755, data, (0, 0)))
     (work / 'initrd').write_bytes(cpio(folders + [('dev/console', 0o20600, b'', (5, 1))] + files))
-    return factory, target, manifest, first * table.BLOCK, outside * table.BLOCK
+    return factory, target, manifest, first * table.BLOCK, outside * table.BLOCK, header * table.BLOCK
 
 
 class Machine:
@@ -114,7 +135,7 @@ class Machine:
             '-drive', f'if=none,id=card,format=raw,file={self.card}', '-device', 'virtio-blk-device,drive=card',
             '-nographic', '-nic', 'none', '-no-reboot', '-kernel', str(self.args.image),
             '-initrd', str(self.args.work / 'initrd'), '-append', append],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=170).stdout.decode(errors='replace')
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600).stdout.decode(errors='replace')
         (self.args.work / f'{self.name}-{self.runs}.log').write_text(log)
         return log
 
@@ -136,12 +157,22 @@ def clean(log):
     return 'RULES BROKEN 0' in log and 'FAIL' not in log and ', 0 failed' in log
 
 
-def cases(args, factory, target, manifest, inside, outside):
-    total = 2 * len(manifest['blocks'])
+def going_on(log):
+    """The normal software started, and the driver was gone before it."""
+    return 'NORMAL START, driver gone' in log
+
+
+def cases(args, factory, target, manifest, inside, outside, header):
+    blocks = [row['block'] for part in manifest['parts'] for row in part['blocks']]
+    # Copy 1's first block is made blank once more, before the rest of its part.
+    total = 2 * len(blocks) + 1
+    blanked = 2 * len(manifest['parts'][0]['blocks']) + 1
+    written = blanked + 2 * len(manifest['parts'][1]['blocks'])
+    head = slice(header, header + table.BLOCK)
 
     def driver():
         machine = Machine(args, 'driver', factory)
-        log = machine.start(part='driver', block=hex(inside), outside=hex(outside))
+        log = machine.start(part='driver', block=hex(inside), outside=hex(outside), header=hex(header))
         end = re.search(r'TESTS END: (\d+) run, (\d+) failed', log)
         return machine, bool(end) and end[2] == '0' and int(end[1]) > 30
 
@@ -151,35 +182,77 @@ def cases(args, factory, target, manifest, inside, outside):
         good = clean(log) and 'RESULT installed' in log and machine.flash() == target and machine.backup() == factory
         machine.allow('no')
         again = machine.start()
-        return machine, good and 'LIGHT: 1' in log and 'EXIT 0' in again and machine.flash() == target
+        return machine, good and 'LIGHT: 1' in log and 'quick look' in again and going_on(again) and machine.flash() == target
 
     def cut(number, point):
         machine = Machine(args, f'cut-{number}-{point}', factory)
         log = machine.start(cut=number, cut_point=point)
         between = machine.flash()
         good = 'STUB: power cut' in log and 'TESTS END' not in log and machine.backup() == factory
-        machine.allow()
+        if blanked < number < written - 1:  # copy 1 must not look usable now
+            good = good and not between[head].strip(b'\xff')
+        # No new yes: the change goes on by itself. If nothing had changed yet,
+        # the flash is still the factory's, and that always needs a yes.
+        if between == factory:
+            machine.allow()
         log = machine.start()
         return machine, (good and between != target and clean(log) and 'RESULT installed' in log
                          and machine.flash() == target)
 
-    def refused(name, flash, answer, result):
+    def not_ours(name, flash, page, answer='yes'):
         machine = Machine(args, name, flash, answer)
         log = machine.start()
-        return machine, clean(log) and result in log and machine.flash() == flash
+        return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == flash
+                         and ('only the page can help' in log) == page)
+
+    def unknown(flash):
+        machine = Machine(args, 'unknown', flash)
+        log = machine.start()
+        return machine, (clean(log) and going_on(log) and 'flash: unknown' in log
+                         and 'only the page can help' in log and machine.flash() == flash)
+
+    def broken(name, **settings):
+        """Whatever fails, the normal software starts and the flash stays."""
+        machine = Machine(args, name, factory)
+        log = machine.start(**settings)
+        return machine, clean(log) and 'NORMAL START' in log and machine.flash() == factory
 
     def failing(name, result, flash, **settings):
         machine = Machine(args, name, factory)
         log = machine.start(**settings)
-        return machine, clean(log) and result in log and (flash is None or machine.flash() == flash)
+        return machine, (clean(log) and result in log and 'NORMAL START' not in log
+                         and (flash is None or machine.flash() == flash))
+
+    def waiting():
+        machine = Machine(args, 'waiting', factory, 'no')
+        log = machine.start(wait=20)
+        return machine, clean(log) and 'NORMAL START' not in log and 'flash: factory' in log and machine.flash() == factory
 
     foreign = bytearray(factory)
     foreign[outside + 5] ^= 1
+    # Older FES contents have the new firmware copies and a main image of
+    # their own at the usual place; the same with the factory's is FPGA first.
+    older = bytearray(factory)
+    first_part = {row['block'] for row in manifest['parts'][0]['blocks']}
+    for n in blocks:
+        if n not in first_part:
+            older[n * table.BLOCK:(n + 1) * table.BLOCK] = target[n * table.BLOCK:(n + 1) * table.BLOCK]
+    older[0x1f08:0x1f10] = bytes(8)
+    fpga_first = bytes(older)
+    older[0x20000c:0x200010] = b'HPIO'
     yield 'driver rules', driver
     yield 'whole change, then a normal start', full
-    for number in (1, 2, total // 5, total // 5 + 1, total // 3, total // 2, total - 1, total):
+    for number in sorted({1, 2, blanked // 2, blanked, blanked + 1, blanked + 2, (blanked + written) // 2,
+                          written - 1, written, written + 1, total - 1, total}):
         yield f'power cut in erase or write {number} of {total}', lambda number=number: cut(number, number // 2 % 2)
-    yield 'unknown flash', lambda: refused('unknown', bytes(foreign), 'yes', 'RESULT unknown')
+    yield 'factory, no yes: waits', waiting
+    yield 'one changed bit elsewhere: normal start, page', lambda: unknown(bytes(foreign))
+    yield 'older FES contents: normal start', lambda: not_ours('older', bytes(older), False)
+    yield 'other FPGA-first contents: normal start, page', lambda: not_ours('fpga-first', fpga_first, True)
+    for path in args.contents:
+        yield f'saved contents {path.name}: normal start', lambda path=path: not_ours('saved-' + path.stem, path.read_bytes(), False)
+    for name in ('no-module', 'no-program', 'crash', 'hang', 'no-data', 'no-reply'):
+        yield f'{name}: normal start', lambda name=name: broken(name, broken=name)
     yield 'one wrong bit once: written again', lambda: failing('retry', 'RESULT installed', target, fault=6, fcmd=5, fat=9)
     yield 'write keeps failing: old contents back', lambda: failing(
         'restore', 'RESULT restored', factory, fault=2, fcmd=5, fat=total // 4, ftimes=3)
@@ -188,10 +261,12 @@ def cases(args, factory, target, manifest, inside, outside):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for name in ('kernel-tree', 'kernel-build', 'image', 'factory', 'target', 'work'):
+    for name in ('kernel-tree', 'kernel-build', 'image', 'factory', 'target', 'work', 'rootfs'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--cross', required=True)
     parser.add_argument('--order', required=True)
+    parser.add_argument('--header-last', type=lambda text: int(text, 0), action='append', required=True)
+    parser.add_argument('--contents', type=Path, nargs='*', default=[], help='saved flash contents of FES boards, raw')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--only', default='', help='run the cases whose name matches this expression')
     parser.add_argument('--keep', action='store_true', help='keep the simulated flash and card of each case')

@@ -27,7 +27,7 @@ FOGCAST_ROLES = {
 }
 PLATFORM_ROLES = {'fes-boot': 'image', 'fes-kit-software': 'image',
                   'fes-bluetooth': 'image', 'fes-os-select': 'image',
-                  'fes-flash-setup': 'standalone'}
+                  'fes-flash-setup': 'image'}
 ROLES = {**FOGCAST_ROLES, **PLATFORM_ROLES}
 TARGETS = (
     ('linux-amd64', 'linux', 'amd64', '0', ''),

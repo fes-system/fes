@@ -1,0 +1,43 @@
+#!/bin/sh
+# A new DE25-Nano still has its factory flash, with which the normal software
+# can't work: hold the start and show the setup page. Every other board goes on
+# at once. Whatever goes wrong here, the normal software starts.
+data=${FES_FLASH_SETUP_DATA:-/usr/share/fes-flash-setup}
+program=${FES_FLASH_SETUP:-/usr/sbin/fes-flash-setup}
+status=${FES_FLASH_SETUP_STATUS:-/run/fes-flash-setup.status}
+log=${FES_FLASH_SETUP_LOG:-/run/fes-flash-setup.log}
+seconds=${FES_FLASH_SETUP_SECONDS:-20}
+
+case "${1:-start}" in
+  start)
+    [ -f "$data/fes_flash_setup.ko" ] || exit 0
+    if ! /sbin/insmod "$data/fes_flash_setup.ko" 2>>"$log"; then
+      echo 'fes-flash-setup: no driver, going on' >&2
+      exit 0
+    fi
+    rm -f "$status"
+    # The last line tells of any end of the program, a crash too.
+    ( "$program" -data "$data" -status "$status" >>"$log" 2>&1; echo ended >"$status" ) &
+    left=$((seconds * 10))
+    while :; do
+      case "$(cat "$status" 2>/dev/null)" in
+        go|ended) break ;;
+        hold) sleep 1; continue ;;
+      esac
+      left=$((left - 1))
+      if [ "$left" -le 0 ]; then
+        echo 'fes-flash-setup: no answer, going on' >&2
+        killall -9 "${program##*/}" 2>/dev/null
+        break
+      fi
+      sleep 0.1 2>/dev/null || { sleep 1; left=$((left - 9)); }
+    done
+    # Fails while the page of an unfinished check still uses it, or after a
+    # lost reply. Both are harmless.
+    /sbin/rmmod fes_flash_setup 2>>"$log"
+    tail -n 3 "$log" 2>/dev/null
+    exit 0
+    ;;
+  stop) ;;
+  *) echo "usage: $0 start|stop" >&2; exit 2 ;;
+esac

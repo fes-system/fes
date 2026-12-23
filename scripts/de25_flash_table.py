@@ -4,7 +4,9 @@
 Both inputs are raw 16 MiB images of the boot flash, as read through the SDM:
 the known factory contents, and the contents after setup. --order lists the
 address ranges in the order in which they are written, and must cover every
-block that differs. Outputs: fes_flash_table.h for the driver, manifest.json
+block that differs. A range named with --header-last (by its first address) is
+a firmware copy: its first block is made blank first and written last, so a cut
+in between leaves a copy that is plainly unusable. Outputs: fes_flash_table.h for the driver, manifest.json
 for the installer.
 """
 import argparse
@@ -32,16 +34,26 @@ def parse_order(text):
     return ranges
 
 
-def make(factory, target, ranges):
+def make(factory, target, ranges, headers=()):
     if len(factory) != SIZE or len(target) != SIZE:
         raise ValueError('both images must be exactly 16 MiB')
     changed = {n for n in range(SIZE // BLOCK)
                if factory[n * BLOCK:(n + 1) * BLOCK] != target[n * BLOCK:(n + 1) * BLOCK]}
     if not changed:
         raise ValueError('the images are equal')
-    order = []
+    parts = []
     for first, end in ranges:
-        order += [n for n in range(first // BLOCK, end // BLOCK) if n in changed]
+        blocks = [n for n in range(first // BLOCK, end // BLOCK) if n in changed]
+        header_last = first in headers
+        if header_last:
+            if first // BLOCK not in blocks:
+                raise ValueError(f'the first block at {first:#x} does not change')
+            blocks = blocks[1:] + blocks[:1]
+        if blocks:
+            parts.append((header_last, blocks))
+    order = [n for _, blocks in parts for n in blocks]
+    if set(headers) - {first for first, _ in ranges}:
+        raise ValueError('--header-last names no range')
     if len(order) != len(set(order)):
         raise ValueError('a block is in two ranges')
     if set(order) != changed:
@@ -51,8 +63,9 @@ def make(factory, target, ranges):
         'format': 1,
         'factory_sha256': digest(factory),
         'target_sha256': digest(target),
-        'blocks': [{'block': n, 'factory_sha256': digest(factory[n * BLOCK:(n + 1) * BLOCK])}
-                   for n in order],
+        'parts': [{'header_last': header_last, 'blocks': [
+            {'block': n, 'factory_sha256': digest(factory[n * BLOCK:(n + 1) * BLOCK])}
+            for n in blocks]} for header_last, blocks in parts],
     }
 
 
@@ -63,10 +76,13 @@ def header(manifest, target):
              f'/* factory {manifest["factory_sha256"]} */',
              f'/* target  {manifest["target_sha256"]} */',
              'static const struct fes_flash_block fes_flash_table[] = {']
-    for row in sorted(manifest['blocks'], key=lambda item: item['block']):
+    rows = [(row, part['header_last'] and row is part['blocks'][-1])
+            for part in manifest['parts'] for row in part['blocks']]
+    for row, header_block in sorted(rows, key=lambda item: item[0]['block']):
         n = row['block']
         lines.append(f'\t{{ {n}, {c_bytes(row["factory_sha256"])},\n\t  '
-                     f'{c_bytes(digest(target[n * BLOCK:(n + 1) * BLOCK]))} }},')
+                     f'{c_bytes(digest(target[n * BLOCK:(n + 1) * BLOCK]))}, '
+                     f'{"true" if header_block else "false"} }},')
     return '\n'.join(lines + ['};', ''])
 
 
@@ -75,11 +91,12 @@ def main():
     parser.add_argument('--factory', type=Path, required=True)
     parser.add_argument('--target', type=Path, required=True)
     parser.add_argument('--order', required=True)
+    parser.add_argument('--header-last', type=lambda text: int(text, 0), action='append', default=[])
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     target = args.target.read_bytes()
     try:
-        manifest = make(args.factory.read_bytes(), target, parse_order(args.order))
+        manifest = make(args.factory.read_bytes(), target, parse_order(args.order), args.header_last)
     except ValueError as error:
         parser.exit(1, f'de25-flash-table: {error}\n')
     args.output.mkdir(parents=True, exist_ok=True)
