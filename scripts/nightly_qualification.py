@@ -202,6 +202,10 @@ class AwaitingEvidence(ValueError):
     pass
 
 
+class NeedsImage(Exception):
+    """The kit image cannot test this package; the cell is skipped, never qualified."""
+
+
 class IncompatibleSelection(ValueError):
     pass
 
@@ -270,6 +274,8 @@ def gate(store, executable, request, *, deadline=None, **locations):
             raise AwaitingEvidence("no farm verdict yet for " + binding) from None
         if result.returncode == 4:
             raise AwaitingEvidence("awaiting release-matched kit evidence for " + binding)
+        if result.returncode == 5:
+            raise NeedsImage(result.stdout.decode(errors="replace").strip() or "needs image")
         result.check_returncode()
         receipt = json.loads(result.stdout)
     else:
@@ -836,6 +842,14 @@ def batch(store, sha, config, simulations=None, requested=()):
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             failed = True
 
+        def skip(name, key, error):
+            # Not a failure and not qualified: the cell keeps its previous
+            # object and is tried again the next night.
+            cell = state["cells"][name]
+            cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error), needs_image=True,
+                                   **({"inputs": key} if key else {}))
+            print(f"{name}: skipped, {error}", flush=True)
+
         def qualified(name, key, base, identity):
             state["cells"][name] = dict(key=key, object=identity, main=sha,
                                         previous_main=state["cells"][name].get("main"), **base)
@@ -846,6 +860,8 @@ def batch(store, sha, config, simulations=None, requested=()):
                 name, key, base = testing.pop(future)
                 try:
                     qualified(name, key, base, future.result())
+                except NeedsImage as error:
+                    skip(name, key, error)
                 except CELL_ERRORS as error:
                     fail(name, key, error)
                 write(state_path, encoded(state))

@@ -522,6 +522,50 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(len(self.driver_calls), 10)
 
+    def test_de10_menu_needs_an_image_that_holds_it_and_claims_no_kit(self):
+        self.configure(core="fes.menu", kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self._patch(worker, "baseline_menu_package", return_value=("1" * 64, "f" * 64))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIsInstance(error, worker.NeedsImage)
+        self.assertIn("needs image: the DE10 kits' baseline image 11111111 boots MENU ffffffffffff", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_de10_menu_runs_when_the_baseline_image_holds_it(self):
+        self.configure(core="fes.menu", kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self._patch(worker, "baseline_menu_package", return_value=("1" * 64, self.request["package_id"]))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "B")
+        self.assertEqual(self.driver_calls, ["B"])
+
+    def test_baseline_menu_is_read_from_the_baseline_rootfs(self):
+        image = "2" * 64
+        self.queue.mkdir(parents=True)
+        rootfs = self.home / "baselines" / ("image-" + image[:8]) / "rootfs.img"
+        (self.queue / "current.json").write_text(json.dumps(dict(image_good=image, image_rootfs=str(rootfs))))
+        selection = f'core_id = "fes.menu"\npackage_id = "{"3" * 64}"\n'.encode()
+        reads = []
+
+        def debugfs(argv, **kwargs):
+            reads.append(argv)
+            return selection
+        worker.subprocess.check_output.side_effect = debugfs
+        self.assertEqual(worker.baseline_menu_package(), (image, "3" * 64))
+        self.assertEqual(reads, [["/sbin/debugfs", "-R", "cat " + worker.DE10_MENU_SELECTION, str(rootfs)]])
+        for name, value, message in (("image_rootfs", str(self.home / "image-99999999/rootfs.img"), "not the baseline"),
+                                     (None, None, "no readable MENU")):
+            with self.subTest(message=message):
+                if name:
+                    (self.queue / "current.json").write_text(json.dumps({"image_good": image, name: value}))
+                else:
+                    (self.queue / "current.json").write_text(json.dumps(dict(image_good=image, image_rootfs=str(rootfs))))
+                    selection = b""
+                with self.assertRaisesRegex(ValueError, message):
+                    worker.baseline_menu_package()
+
     def test_real_driver_failure_is_not_retried(self):
         for verdict, returncode in (("FAIL", 0), ("PASS", 1)):
             with self.subTest(verdict=verdict, returncode=returncode):

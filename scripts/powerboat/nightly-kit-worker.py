@@ -78,6 +78,30 @@ def check_nightly_runs(simulation, head):
         raise ValueError("main nightly has not reached hardware qualification")
 
 
+# DE10 MENU is an image service package: kit software boots the one the OS
+# image selects (docs/core-packages.md), and no kit test may change the image.
+DE10_MENU_SELECTION = "/usr/share/mister-runtime/selections/fes-menu.package.toml"
+NEEDS_IMAGE_EXIT = 5
+
+
+class NeedsImage(Exception):
+    """The cell runs only on a kit image that already holds its package."""
+
+
+def baseline_menu_package():
+    """The MENU package the DE10 kits' baseline image boots, read from its rootfs on this host."""
+    current = json.loads((QUEUE / "current.json").read_bytes())
+    image, rootfs = current["image_good"], Path(current["image_rootfs"])
+    if rootfs.parent.name != "image-" + image[:8]:
+        raise ValueError("baseline rootfs is not the baseline image")
+    text = subprocess.check_output(["/sbin/debugfs", "-R", "cat " + DE10_MENU_SELECTION, str(rootfs)],
+                                   stderr=subprocess.DEVNULL, timeout=60)
+    selection = tomllib.loads(text.decode())
+    if selection.get("core_id") != "fes.menu" or not re.fullmatch("[a-f0-9]{64}", selection.get("package_id", "")):
+        raise ValueError("baseline image has no readable MENU selection")
+    return image, selection["package_id"]
+
+
 def canonical(value):
     return (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode()
 
@@ -382,6 +406,12 @@ def accept(binding):
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):
             raise ValueError("staged archive differs from prepared input")
+        if board == "de10-nano" and core == "fes.menu":
+            image, installed = baseline_menu_package()
+            if installed != req["package_id"]:
+                raise NeedsImage(f"needs image: the DE10 kits' baseline image {image[:8]} boots MENU "
+                                 f"{installed[:12]}, not {req['package_id'][:12]}; DE10 MENU qualifies only "
+                                 "on a kit image that holds it")
         run = Path(tempfile.mkdtemp(dir=folder))
         line = f"DONE {archive} {req['archive_sha256']}\n"
         (build / "build.result").write_text(line)
@@ -534,4 +564,8 @@ if __name__ == "__main__":
         subprocess.run(["gh", "api", "--silent", "repos/fes-system/fes/actions/workflows/nightly.yml"], check=True)
         print("Powerboat can read the runner store, access nightly CI and invoke both HILQ drivers")
     else:
-        sys.stdout.buffer.write(accept(sys.argv[1]))
+        try:
+            sys.stdout.buffer.write(accept(sys.argv[1]))
+        except NeedsImage as error:
+            print(error)
+            sys.exit(NEEDS_IMAGE_EXIT)
