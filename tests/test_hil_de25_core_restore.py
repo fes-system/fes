@@ -106,6 +106,17 @@ class De25CoreRestoreTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertEqual(result.stdout, "")
 
+    def test_nightly_smoke_tools_come_from_this_scripts_checkout(self) -> None:
+        source = DRIVER.read_text()
+        selection = next(line for line in source.splitlines() if line.startswith("SMOKE_TOOLS="))
+        for tool in ("BOOT_SCREEN", "CONFORMANCE"):
+            self.assertIn(f'C_{tool}_TOOL="$SMOKE_TOOLS/de25_{tool.lower()}.py"', source)
+        script = f'set -euo pipefail\nPOLICY_DIR=/policy/powerboat FES_SOURCE=/head\n{selection}\necho "$SMOKE_TOOLS"'
+        for core, tools in (("", "/head/scripts"), ("fes.c64", "/policy/powerboat/..")):
+            result = subprocess.run(["bash", "-c", script], env=dict(os.environ, FES_NIGHTLY_CORE=core),
+                                    check=True, capture_output=True, text=True)
+            self.assertEqual(result.stdout.strip(), tools)
+
     def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
         source = DRIVER.read_text()
         selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))

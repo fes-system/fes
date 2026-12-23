@@ -96,4 +96,22 @@ Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t blo
 	return {};
 }
 
+void MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+{
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot == slot_ && offset < image_.size())
+		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
+			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+}
+
+Error MisterDiskImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)
+{
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot != slot_ || read_only_ || offset >= image_.size()) return {};
+	std::copy_n(data.begin(), std::min<std::uint64_t>(data.size(), image_.size() - offset),
+		image_.begin() + std::ptrdiff_t(offset));
+	++writes_;
+	return {};
+}
+
 } } // namespace mister::native

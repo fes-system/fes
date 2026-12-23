@@ -1,6 +1,7 @@
 """fes.mister-shell's port reader and board spec, on a small upstream-shaped tree."""
 from pathlib import Path
 import importlib.util
+import re
 import sys
 import tempfile
 import types
@@ -944,8 +945,13 @@ class SdramReadTest(unittest.TestCase):
 
     def test_malformed_tables_are_refused(self):
         for text, message in (
-                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "may have chips"),
-                (SDRAM_TABLE + "extra = 1\n", "may have chips"),
+                ("version = 1\ncas_latency = 2\nread_clock = 3\n", "may have capture_clock, chips"),
+                (SDRAM_TABLE + "extra = 1\n", "may have capture_clock, chips"),
+                (SDRAM_TABLE + "capture_clock = 0\n", "capture_clock is a core PLL output index other than"),
+                (SDRAM_TABLE + "capture_clock = -1\n", "capture_clock is a core PLL output index other than"),
+                (SDRAM_TABLE + "capture_clock = 1.5\n", "capture_clock is a whole"),
+                (SDRAM_TABLE + "capture_clock = 1\nforwarded_clock = 2\n",
+                 "capture_clock or forwarded_clock, not both"),
                 (SDRAM_TABLE + "chips = 3\n", "chips is 1 or 2"),
                 (SDRAM_TABLE + "chips = true\n", "chips is a whole"),
                 (SDRAM_TABLE.replace("version = 1", "version = 2"), "version 1"),
@@ -1600,6 +1606,240 @@ foreach c $::CALLS {puts $c}
         reverse = row.replace("pll_inst|iopll_0_outclk0 ; " + core_clk, core_clk + " ; pll_inst|iopll_0_outclk0")
         with self.assertRaises(Exception):
             mf.review(report([reverse]), sdc_text, bases, mf.PORT_POLICY)
+
+
+CAPTURE = HERE / "sim/sdram_capture"
+
+
+def capture_port(directory, edits=(), table=None):
+    """A copy of the shell's capture fixture, with (file, before, after) edits and another table."""
+    import shutil
+    root = Path(directory) / "port"
+    shutil.copytree(CAPTURE, root)
+    for name, before, after in edits:
+        path = root / name
+        text = path.read_text()
+        assert before in text, (name, before)
+        path.write_text(text.replace(before, after))
+    if table is not None:
+        (root / build.PORT_SDRAM).write_text(table)
+    return root
+
+
+def capture_pll(mhz, phase_ps, **changes):
+    outputs = [build.port.PllOutput(0, mhz, 0, 50), build.port.PllOutput(1, mhz, phase_ps, 50)]
+    return build.port.CorePll(50.0, tuple(outputs), (), changes.get("retuned", False), None, False)
+
+
+def capture_table(read, latency=3, **more):
+    return {"version": 1, "cas_latency": latency, "read_clock": read, "controller_clock": 0, "capture_clock": 1,
+            **more}
+
+
+class SdramCaptureTest(unittest.TestCase):
+    """A read through the shell's capture (sys/fes_sdram_capture.v): a table's capture_clock."""
+
+    def test_edges_follow_the_table_and_the_plls_phase(self):
+        # The three arrangements whose timing was fitted in the RAM tester
+        # (docs/de25-sdram.md): the sample point after the launching DRAM_CLK
+        # edge, its setup multicycle, and the hand-off.
+        for mhz, phase, read, sample, setup, handoff, cycles, falling in (
+                (126.0, 6349, 5, 10317, 2, 9524, 2, False),
+                (112.0, 6429, 5, 10893, 2, 11428, 2, False),
+                (100.0, 6667, 5, 11667, 2, 13333, 2, False),
+                # The same samples handed on half a clock earlier, on the falling edge.
+                (126.0, 6349, 4.5, 10317, 2, 5556, 1, True),
+                (100.0, 6667, 4.5, 11667, 2, 8333, 1, True),
+                # A capture clock before DRAM_CLK's edge in the controller's clock.
+                (100.0, 2000, 4, 7000, 1, 8000, 1, False)):
+            with self.subTest(mhz=mhz, phase=phase, read=read):
+                timing = build.sdram_capture_timing(capture_pll(mhz, phase), capture_table(read), "t")
+                self.assertEqual((round(timing.sample_ps), timing.setup, round(timing.handoff_ps),
+                                  timing.handoff_setup, timing.falling), (sample, setup, handoff, cycles, falling))
+                # The capture edge is a whole number of its clocks after the first one past the launch.
+                first = (timing.phase_ps - timing.period_ps / 2) % timing.period_ps
+                self.assertAlmostEqual((timing.sample_ps - first) / timing.period_ps, timing.setup - 1, places=6)
+                self.assertGreaterEqual(timing.handoff_ps, timing.period_ps / 2)
+                self.assertLess(timing.handoff_ps, timing.period_ps * 3 / 2)
+
+    def test_refuses_a_capture_the_pll_cannot_clock(self):
+        def problems(pll, table, profiles=()):
+            return build.sdram_controller_problems(pll, table, profiles, "t")
+        pll = capture_pll(126.0, 6349)
+        self.assertEqual(problems(pll, capture_table(5)), [])
+        self.assertIn("hands the word on before CAS latency 3 returns it", problems(pll, capture_table(3))[0])
+        self.assertIn("no output 2", problems(pll, capture_table(5, capture_clock=2))[0])
+        self.assertIn("not retuned", problems(capture_pll(126.0, 6349, retuned=True), capture_table(5))[0])
+        self.assertIn("not retuned", problems(pll, capture_table(5), [{"k": 1, "targets_hz": [126e6, 126e6]}])[0])
+        other = build.port.CorePll(50.0, (build.port.PllOutput(0, 126.0, 0, 50),
+                                          build.port.PllOutput(1, 63.0, 6349, 50)), (), False, None, False)
+        self.assertIn("outclk_1 is not outclk_0's rate", problems(other, capture_table(5))[0])
+        # An edge on top of the one it is timed against: DRAM_CLK's (half a
+        # clock) and the hand-off register's (0, or half a clock when falling).
+        period = 1e6 / 126.0
+        self.assertIn("of DRAM_CLK's rising edge", problems(capture_pll(126.0, period / 2 + 50), capture_table(5))[0])
+        self.assertIn("the hand-off register's rising edge", problems(capture_pll(126.0, 100), capture_table(5))[0])
+        self.assertIn("the hand-off register's falling edge",
+                      problems(capture_pll(126.0, period / 2 - 100), capture_table(4.5))[0])
+        # The chips' own limit still applies.
+        self.assertIn("CAS latency 3 allows", problems(capture_pll(170.0, 4000), capture_table(5))[0])
+
+    def test_the_capture_fixture_is_a_port_the_shell_builds(self):
+        self.assertEqual(build.check_port(CAPTURE), [])
+        self.assertEqual(build.check_reviewed(CAPTURE, "mister.sdram-capture"), [])
+        spec = build.port_spec(CAPTURE, "mister.sdram-capture")
+        self.assertEqual(spec.clocks[0].mode, "single")
+        sources = shell_sources()
+        files, _ = build.component_files(spec, sources)
+        # SDRAM_CLK leaves through the pin's own DDIO cell, and the capture is staged.
+        self.assertEqual(files["port/sys/altddio_out.v"], sources[build.SHELL + "sys/altddio_out_cell.v"])
+        self.assertIn(b"tennm_ph2_ddio_out", files["port/sys/altddio_out.v"])
+        self.assertEqual(files["port/sys/fes_sdram_capture.v"], sources[build.SHELL + "sys/fes_sdram_capture.v"])
+        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
+        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_sdram_capture.v VERILOG"), 1)
+        read = spec.sdc_bytes(sources)[len(sources[build.SDC]):].decode()
+        read = read[:read.index("# mister.sdram-capture's reviewed constraints")]
+        for line in ("set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs",
+                     "set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data",
+                     "set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data",
+                     'set sdram_capture_clock [get_clocks -nowarn "${base}|emu|pll|*_outclk1"]',
+                     "set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_capture_clock",
+                     "set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_capture_clock",
+                     "set_multicycle_path -setup -end 2 -from $sdram_capture -rise_to $sdram_controller",
+                     "set_multicycle_path -hold -end 0 -from $sdram_capture -rise_to $sdram_controller",
+                     "sample 10.317 ns after that DRAM_CLK edge", "9.524 ns after the capture edge"):
+            self.assertIn(line, read)
+        # Nothing on the read is cut or bounded by hand.
+        for banned in ("set_false_path", "set_max_delay", "set_min_delay", "set_clock_groups", "$sdram_data -rise_to "
+                       "$sdram_controller"):
+            self.assertNotIn(banned, read)
+        # The outputs' setup alone moves, to the fitted grade's figure; their hold is the shell's.
+        self.assertEqual(read.count("set_output_delay"), 1)
+        self.assertIn(b"set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs", sources[build.SDC])
+        self.assertIn(b"set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs", sources[build.SDC])
+        self.assertNotIn("DRAM_DQ", spec.PORT_SDC.decode())
+
+    def test_a_port_without_a_capture_keeps_the_fabric_clock_cell(self):
+        spec = build.port_spec(HERE / "sim/sdram_probe", "mister.sdram-probe")
+        sources = shell_sources()
+        files, _ = build.component_files(spec, sources)
+        self.assertEqual(files["port/sys/altddio_out.v"], sources[build.SHELL + "sys/altddio_out.v"])
+        self.assertNotIn("port/sys/fes_sdram_capture.v", files)
+        self.assertNotIn(b"fes_sdram_dq_capture", spec.sdc_bytes(sources))
+        self.assertNotIn(b"set_output_delay", spec.sdc_bytes(sources)[len(sources[build.SDC]):])
+
+    def test_a_falling_hand_off_keeps_the_default_analysis(self):
+        table = capture_table(4.5)
+        text = build.sdram_read_sdc("mister.core", table, capture_pll(100.0, 5500)).decode()
+        self.assertIn('fes_sdram_dq_fall\\[*\\]"]', text)
+        self.assertIn("the controller's falling edge 4.5 clocks after", text)
+        self.assertIn("the default analysis from the capture clock to the controller's", text)
+        self.assertEqual(text.count("set_multicycle_path"), 2)
+        self.assertNotIn("$sdram_capture -", text)
+
+    def test_the_core_and_the_table_must_agree_on_the_capture(self):
+        instance = "fes_sdram_capture capture\n\t("
+        for edits, table, message in (
+                # The table names a capture the core does not have, and the other way round.
+                ((("rtl/scan.sv", "fes_sdram_capture capture", "own_capture capture"),), None,
+                 "reads through one fes_sdram_capture; found none"),
+                ((), "version = 1\ncas_latency = 3\nread_clock = 5\ncontroller_clock = 0\n",
+                 "names no capture_clock"),
+                # The hand-off edge: the instance's FALLING against read_clock.
+                ((("rtl/scan.sv", instance, "fes_sdram_capture #(.FALLING(1)) capture\n\t("),), None,
+                 "FALLING is 1, but fes/sdram.toml's read_clock 5 is a rising-edge hand-off"),
+                ((), (CAPTURE / build.PORT_SDRAM).read_text().replace("read_clock = 5", "read_clock = 5.5"),
+                 "FALLING is 0, but fes/sdram.toml's read_clock 5.5 is a falling-edge hand-off"),
+                # A form the shell does not read.
+                ((("rtl/scan.sv", instance, "fes_sdram_capture #(.FALLING(EDGE)) capture\n\t("),), None,
+                 "FALLING written as 0 or 1"),
+                ((("rtl/scan.sv", "\t\t.capture_clock(clk_capture),\n", ""),), None, "its four ports"),
+                # The capture clock's phase is one IOPLL's.
+                ((("rtl/pll/pll_0002.v", "126.000000 MHz", "126.123456 MHz"),), None, "built as one IOPLL")):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
+                root = capture_port(directory, edits, table)
+                with self.assertRaisesRegex(build.PortSpecError, message):
+                    build.port_spec(root, "mister.core")
+                if "one IOPLL" not in message:
+                    self.assertTrue(any(re.search(message, problem)
+                                        for problem in build.check_reviewed(root, "mister.core")))
+        with tempfile.TemporaryDirectory() as directory:
+            second = "wire [15:0] again;\nfes_sdram_capture again_capture (.capture_clock(clk_capture), " \
+                     ".clock(clk), .SDRAM_DQ(SDRAM_DQ), .data(again));\n\tfunction automatic [31:0] advance"
+            root = capture_port(directory, (("rtl/scan.sv", "\tfunction automatic [31:0] advance", second),))
+            with self.assertRaisesRegex(build.PortSpecError, "found .*capture; .*again_capture"):
+                build.port_spec(root, "mister.core")
+
+    def test_capture_constraints_run_against_the_shells_sdram_block(self):
+        import shutil
+        import subprocess
+        if shutil.which("tclsh") is None:
+            self.skipTest("tclsh not installed")
+        sdc = build.sdram_read_sdc("mister.fast", capture_table(5), capture_pll(126.0, 6349)).decode()
+        harness = r"""
+set base {top}
+set sdram_reference {ref}
+set sdram_data {dq}
+set sdram_outputs {outs}
+set ::calls {}
+set ::size(ref) 1
+set ::size(ctl) 1
+set ::size(cap_clock) 1
+set ::size(cap) 16
+set ::size(word) 16
+set ::loads(dq) {top|emu|sdram|capture|fes_sdram_dq_capture[0] top|emu|sdram|capture|fes_sdram_dq_capture[15]}
+set ::loads(cap) {top|emu|sdram|capture|rise.fes_sdram_dq_rise[3]}
+proc get_collection_size {c} {return $::size($c)}
+proc get_clocks {args} {
+    set name [lindex $args end]
+    if {$name eq "DRAM_CLK"} {return dram}
+    if {$name eq "top|emu|pll|*_outclk1"} {return cap_clock}
+    if {$name eq "outclk0"} {return ctl}
+    error "unexpected clock $name"
+}
+proc get_clock_info {args} {return outclk0}
+proc get_registers {args} {
+    set name [lindex $args end]
+    if {$name eq {top|emu|*fes_sdram_dq_capture[*]}} {return cap}
+    if {$name eq {top|emu|*fes_sdram_dq_rise[*]}} {return word}
+    error "unexpected registers $name"
+}
+proc get_fanouts {c} {return $::loads($c)}
+proc foreach_in_collection {var col body} {upvar 1 $var item; foreach item $col {uplevel 1 $body}}
+proc get_node_info {args} {return [lindex $args end]}
+proc set_input_delay {args} {lappend ::calls [concat set_input_delay $args]}
+proc set_output_delay {args} {lappend ::calls [concat set_output_delay $args]}
+proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $args]}
+"""
+        def run(prefix):
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "read.tcl"
+                path.write_text(harness + prefix + sdc + "foreach call $::calls {puts $call}\n")
+                return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        ran = run("")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.splitlines(), [
+            "set_output_delay -clock DRAM_CLK -max 1.500 outs",
+            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -min 2.500 dq",
+            "set_multicycle_path -setup -end 2 -from dq -rise_to cap_clock",
+            "set_multicycle_path -hold -end 0 -from dq -rise_to cap_clock",
+            "set_multicycle_path -setup -end 2 -from cap -rise_to ctl",
+            "set_multicycle_path -hold -end 0 -from cap -rise_to ctl"])
+        for prefix, message in (
+                ("set ::size(ref) 0\n", "declares an SDRAM read but forwards no SDRAM clock"),
+                ("set ::size(ctl) 0\n", "SDRAM controller clock not found"),
+                ("set ::size(cap_clock) 2\n", "SDRAM capture clock not found"),
+                ("set ::size(cap) 15\n", "SDRAM capture registers changed"),
+                ("set ::size(word) 0\n", "SDRAM capture registers changed"),
+                ("lappend ::loads(dq) {top|emu|sdram|dq_reg[0]}\n",
+                 "reads DRAM_DQ outside the shell's capture: top|emu|sdram|dq_reg\\[0\\]"),
+                ("lappend ::loads(cap) {top|emu|sdram|early[0]}\n",
+                 "reads the SDRAM capture registers outside the shell's hand-off: top|emu|sdram|early\\[0\\]")):
+            with self.subTest(message=message):
+                refused = run(prefix)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertRegex(refused.stderr, message)
 
 
 if __name__ == "__main__":

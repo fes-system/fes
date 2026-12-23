@@ -303,6 +303,7 @@
             "sources/FogCast/protocol",
             "sources/FogCast/protocol/internal/generated",
             "sources/FogCast/remoteinput",
+            "sources/FogCast/targethttp",
             "sources/misteross/expansion"
           ],
           "targets": [

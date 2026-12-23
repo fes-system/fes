@@ -52,4 +52,24 @@ private:
 	std::size_t writes_ = 0;
 };
 
+// A disk the user launched, on the slot the core's configuration string gives
+// its type. A write stays in the image, never in the user's file, and one past
+// the image's end or to a read-only disk is dropped, as Main_MiSTer drops it.
+class MisterDiskImage final : public MisterSdBackend {
+public:
+	MisterDiskImage(unsigned slot, std::vector<std::uint8_t> image, bool read_only)
+		: slot_(slot), image_(std::move(image)), read_only_(read_only) {}
+	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
+	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
+	unsigned slot() const { return slot_; }
+	bool read_only() const { return read_only_; }
+	const std::vector<std::uint8_t>& image() const { return image_; }
+	std::size_t writes() const { return writes_; }
+private:
+	unsigned slot_;
+	std::vector<std::uint8_t> image_;
+	bool read_only_;
+	std::size_t writes_ = 0;
+};
+
 } } // namespace mister::native
