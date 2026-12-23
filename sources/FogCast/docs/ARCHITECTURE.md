@@ -5866,7 +5866,17 @@ transition lock:
   and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
   `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
   meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
-  offset. Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only

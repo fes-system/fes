@@ -81,6 +81,10 @@ function clearMjpegRetry(tile) {
     clearTimeout(tile.mjpegRetryTimer);
     tile.mjpegRetryTimer = null;
   }
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+    tile.mjpegProbeAbort = null;
+  }
 }
 
 function scheduleMjpegRetry(tile) {
@@ -101,16 +105,31 @@ function scheduleMjpegRetry(tile) {
 }
 
 async function probeMjpegUnsupported(tile) {
-  if (tile.disposed || modeSelect.value !== "mjpeg") return;
+  if (tile.disposed || globalPaused || tile.paused || modeSelect.value !== "mjpeg") return;
+  const gen = tile.streamGen;
   const src = srcSelect.value;
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+  }
   const abort = new AbortController();
+  tile.mjpegProbeAbort = abort;
+  const isStale = () => (
+    tile.disposed ||
+    gen !== tile.streamGen ||
+    globalPaused ||
+    tile.paused ||
+    modeSelect.value !== "mjpeg" ||
+    abort.signal.aborted
+  );
   try {
     const resp = await fetch("/api/v1/session/frame" + query({ target: tile.name, source: src, format: "raw" }), {
       cache: "no-store",
       signal: abort.signal,
     });
+    if (isStale()) return;
     if (resp.ok) {
       abort.abort();
+      if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
       scheduleMjpegRetry(tile);
       return;
     }
@@ -119,7 +138,7 @@ async function probeMjpegUnsupported(tile) {
       const payload = await resp.json();
       errCode = payload && payload.error && payload.error.code ? String(payload.error.code) : "";
     } catch (_) {}
-    if (tile.disposed) return;
+    if (isStale()) return;
     if (errCode === "UNSUPPORTED_OPERATION" || resp.status === 422 || resp.status === 501) {
       tile.videoUnsupported = true;
       tile.unsupportedCore = tile.lastCoreKey;
@@ -133,8 +152,14 @@ async function probeMjpegUnsupported(tile) {
       tile.videoState = "unsupported";
       return;
     }
-  } catch (_) {}
-  scheduleMjpegRetry(tile);
+  } catch (_) {
+    if (isStale()) return;
+  } finally {
+    if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
+  }
+  if (!isStale()) {
+    scheduleMjpegRetry(tile);
+  }
 }
 
 function updateTileLinks(tile) {
@@ -151,6 +176,7 @@ function updateTileVideo(tile, forceRetry) {
   const fps = fpsSelect.value;
   const active = !globalPaused && !tile.paused;
 
+  tile.streamGen += 1;
   clearMjpegRetry(tile);
   updateTileLinks(tile);
   tile.pauseBtn.textContent = tile.paused ? "Resume" : "Pause";
@@ -200,7 +226,6 @@ function updateTileVideo(tile, forceRetry) {
     tile.overlay.hidden = false;
     const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
     if (forceRetry) {
-      tile.streamGen += 1;
       params.r = String(tile.streamGen);
     }
     tile.img.src = "/api/v1/session/stream" + query(params);
@@ -428,6 +453,7 @@ function buildTile(name) {
     lastCoreKey: "",
     streamGen: 0,
     mjpegRetryTimer: null,
+    mjpegProbeAbort: null,
     mjpegRetryDelayMs: 1500,
     mjpegRes: "",
     videoState: "connecting",
@@ -579,11 +605,13 @@ function pollStatuses() {
         const nextCoreKey = st + "|" + coreName;
         const coreChanged = tile.lastCoreKey !== "" && tile.lastCoreKey !== nextCoreKey;
         tile.lastCoreKey = nextCoreKey;
-        if (tile.videoUnsupported && coreChanged && !globalPaused && !tile.paused) {
+        if (tile.videoUnsupported && coreChanged) {
           tile.videoUnsupported = false;
           tile.unsupportedCore = "";
           tile.mjpegRetryDelayMs = 1500;
-          updateTileVideo(tile, true);
+          if (!globalPaused && !tile.paused) {
+            updateTileVideo(tile, true);
+          }
         } else if (!tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
           tile.wasOffline = false;
           tile.streamFailed = false;
