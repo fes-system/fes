@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -174,7 +175,7 @@ func TestC64RoomShowsSavedSocketsAndDiskThenLaunches(t *testing.T) {
 	}
 	assertRowContrast(t, frame)
 	queries := svc.recorded()
-	if len(queries) != 1 || queries[0].Platform != "fpga" || queries[0].Sort != "title" {
+	if len(queries) != 1 || !slices.Equal(queries[0].Platforms, []string{"fpga"}) || queries[0].Sort != "title" {
 		t.Fatalf("queries %+v", queries)
 	}
 	r.Activate("start")
@@ -327,7 +328,7 @@ func TestC64RoomFiltersLargeLibraryAndFetchesSelectedGameBeyondLimit(t *testing.
 		t.Fatal("another family's entries appeared in the C64 selection")
 	}
 	queries := svc.recorded()
-	if len(queries) != 1 || queries[0].Platform != "fpga" || len(queries[0].CoreIDs) != 24 {
+	if len(queries) != 1 || !slices.Equal(queries[0].Platforms, []string{"fpga"}) || len(queries[0].CoreIDs) != 24 {
 		t.Fatalf("shared workbench query did not filter registered core rows: %+v", queries)
 	}
 	foundC64 := false

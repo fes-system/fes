@@ -95,7 +95,12 @@ func (a *App) settingsFolderSystemsLocked() []settingsFolderSystem {
 		if label == "" {
 			label = core.Label
 		}
-		add(core.System, label)
+		for i, system := range systems.Played(protocol.System(strings.TrimSpace(core.System)), core.MediaProfile.Extensions) {
+			if i > 0 {
+				label = "" // the system's own name
+			}
+			add(string(system), label)
+		}
 	}
 	for _, lib := range a.settingsDraftLibraries {
 		add(lib.System, "")

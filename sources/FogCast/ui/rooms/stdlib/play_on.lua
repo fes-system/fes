@@ -4,7 +4,7 @@
 -- play_on.load(game_key, fn(rows, err)) reads library.releases and pairs
 -- each release with a core from room.core_presentations(): a core-package
 -- release names its core_id; any other release pairs with every installed
--- core whose catalog `system` is the release's system. Rows are
+-- core that plays the release's system (`systems`). Rows are
 -- {game, core_id, system, label, model, origin, port, ready, word}, FES
 -- native cores before ports, then by label. A release is Ready when the
 -- library can launch it, or when it is a kit cartridge (kit_cartridge) paired
@@ -17,14 +17,17 @@
 
 local M = {}
 
-local function cores_by_id()
+-- cores_for indexes the installed cores by id, and by each system among
+-- releases that they play.
+local function cores_for(releases)
   local by_id, by_system = {}, {}
+  for _, game in ipairs(releases) do by_system[game.system or ""] = {} end
   for _, c in ipairs(room.core_presentations()) do
     by_id[c.id] = c
-    if c.system and c.system ~= "" then
-      local list = by_system[c.system] or {}
-      list[#list + 1] = c
-      by_system[c.system] = list
+    local played = c.systems
+    for i = 1, #played do
+      local list = by_system[played[i]]
+      if list then list[#list + 1] = c end
     end
   end
   return by_id, by_system
@@ -56,14 +59,15 @@ end
 
 -- M.rows builds the pairs without reading the library; load uses it.
 function M.rows(releases)
-  local by_id, by_system = cores_by_id()
+  releases = releases or {}
+  local by_id, by_system = cores_for(releases)
   local rows = {}
-  for _, game in ipairs(releases or {}) do
+  for _, game in ipairs(releases) do
     if game.core_id and game.core_id ~= "" then
       local core = by_id[game.core_id]
       rows[#rows + 1] = row_for(game, core, core and core.system or game.system or "")
     else
-      local matched = by_system[game.system or ""] or {}
+      local matched = by_system[game.system or ""]
       if #matched == 0 then
         rows[#rows + 1] = row_for(game, nil, game.system or "")
       end

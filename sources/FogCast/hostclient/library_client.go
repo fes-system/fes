@@ -34,8 +34,10 @@ func encodeGameListQuery(query GameListQuery) url.Values {
 	}
 	values.Set("availability", availability)
 	values.Set("limit", strconv.Itoa(limit))
-	if platform := strings.TrimSpace(query.Platform); platform != "" {
-		values.Set("platform", platform)
+	for _, platform := range query.Platforms {
+		if platform = strings.TrimSpace(platform); platform != "" {
+			values.Add("platform", platform)
+		}
 	}
 	for _, coreID := range query.CoreIDs {
 		if coreID = strings.TrimSpace(coreID); coreID != "" {

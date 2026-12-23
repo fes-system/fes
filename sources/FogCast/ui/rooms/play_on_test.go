@@ -39,6 +39,16 @@ func playOnPresentations() []corecatalog.CoreV2 {
 	return out
 }
 
+// gameBoyPresentations is one Game Boy core that takes Game Boy Color files.
+func gameBoyPresentations() []corecatalog.CoreV2 {
+	return []corecatalog.CoreV2{{
+		CoreID: "mister.gameboy", FamilyID: "mister-gameboy", Label: "Game Boy", System: "gb",
+		CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort,
+		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gbc", ".gb"}, RequiresMedia: true},
+		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Game Boy", Media: "Cartridge"},
+	}}
+}
+
 func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 	svc := &releaseFakeServices{
 		windowedFakeServices: windowedFakeServices{fakeServices: fakeServices{games: []hostclient.Game{
@@ -98,6 +108,41 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 		t.Fatalf("window queries = %+v", svc.winQueries)
 	}
 	r.Step(time.Now())
+}
+
+// A core whose catalog entry takes a second system's file types plays that
+// system's releases as well.
+func TestPlayOnPairsASecondSystemsReleases(t *testing.T) {
+	svc := &releaseFakeServices{releases: map[string][]hostclient.Game{"links": {
+		{ID: "gb-links", Title: "Links", System: "gb", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "gbc-links", Title: "Links DX", System: "gbc", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "gba-links", Title: "Links Advance", System: "gba", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+	}}}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			play_on.load("links", function(rows, err)
+				assert(not err, err)
+				local seen = {}
+				for i, row in ipairs(rows) do seen[i] = row.game.id .. ">" .. row.core_id .. ":" .. row.system end
+				table.sort(seen)
+				store.set("done", { rows = table.concat(seen, ",") })
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	r := newRoom(t, memPack(t, "test.play-on-two", script, nil), Options{Services: svc, Width: 640, Height: 480, CorePresentations: gameBoyPresentations})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil || r.Err() != nil })
+	if r.Err() != nil {
+		t.Fatal(r.Err())
+	}
+	want := "gb-links>mister.gameboy:gb,gba-links>:gba,gbc-links>mister.gameboy:gbc"
+	if got := r.store.values["done"].(map[string]any)["rows"]; got != want {
+		t.Fatalf("rows = %v\nwant   %v", got, want)
+	}
 }
 
 func TestLibraryReleasesWithoutGroupingReportsError(t *testing.T) {
