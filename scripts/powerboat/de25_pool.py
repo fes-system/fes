@@ -35,6 +35,11 @@ waiters are pruned automatically with zero daemon processes.
 A FREE kit is also asked for its developer mode before it is claimed: a kit
 whose person holds it, or who left developer mode, takes no new job. The kit's
 screen shows ``--owner`` while the job runs.
+
+Every job's conditions (kit CPU, network and open streams) are recorded by
+``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
+``/home/deano/fes-hil/conditions``) and as ``conditions.json`` in the job's run
+directory. A recorder that fails never fails the job.
 """
 
 from __future__ import annotations
@@ -51,6 +56,7 @@ from pathlib import Path
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -69,6 +75,9 @@ DEFAULT_KSSH = Path("/home/deano/lander-hilq/kits/kssh")
 DEV_MODE_FILE = "/media/fat/fogcast/dev-mode.json"
 DEV_USER_FILE = "/run/fogcast/dev-user"
 KIT_ANSWER_SECONDS = 5
+DEFAULT_CONDITIONS_DIR = Path("/home/deano/fes-hil/conditions")
+CONDITIONS_KEPT_PER_KIT = 60
+CONDITIONS_STOP_SECONDS = 15
 DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
@@ -558,6 +567,51 @@ def _show_user(board: dict, owner: str | None) -> None:
     else:
         _on_kit(board, f"mkdir -p {DEV_USER_FILE.rpartition('/')[0]} && "
                        f"printf '%s\\n' {shlex.quote(owner)} > {DEV_USER_FILE}")
+
+
+def _start_conditions(board: dict) -> tuple[subprocess.Popen, Path] | None:
+    """Record what else uses the kit while the job runs; None when that is not possible."""
+    recorder = Path(__file__).resolve().parent / "hil_conditions.py"
+    if not recorder.is_file() or not Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH).is_file():
+        return None
+    name = short_name(board["serial"])
+    kit_dir = Path(os.environ.get("DE25_CONDITIONS_DIR") or DEFAULT_CONDITIONS_DIR) / name
+    try:
+        kit_dir.mkdir(parents=True, exist_ok=True)
+        for old in sorted(path for path in kit_dir.iterdir() if path.is_dir())[:-(CONDITIONS_KEPT_PER_KIT - 1)]:
+            shutil.rmtree(old, ignore_errors=True)
+        out = kit_dir / f"{datetime.datetime.now(datetime.timezone.utc):%Y%m%dT%H%M%S.%fZ}"
+        # It ends with this process even if this process is killed. Popen gives
+        # it none of the claim's lock descriptors, so it can never hold the kit.
+        process = subprocess.Popen(
+            [sys.executable, str(recorder), "--kit", name, "--out", str(out), "--while-pid", str(os.getpid())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            close_fds=True, start_new_session=True)
+    except OSError as exc:
+        print(f"de25_pool: conditions are not recorded: {exc}", file=sys.stderr, flush=True)
+        return None
+    return process, out
+
+
+def _stop_conditions(recording: tuple[subprocess.Popen, Path] | None, command: list[str]) -> None:
+    """End the recording before the kit is released, and leave its summary with the job."""
+    if recording is None:
+        return
+    process, out = recording
+    process.terminate()
+    try:
+        process.wait(timeout=CONDITIONS_STOP_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    try:
+        result = json.loads((out / "conditions.json").read_text())
+        print(f"de25_pool: conditions: {result['summary']} ({out})", file=sys.stderr, flush=True)
+        run_dir, _ = _resolve_job_run_dirs(command)
+        if run_dir is not None and run_dir.is_dir():
+            shutil.copyfile(out / "conditions.json", run_dir / "conditions.json")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"de25_pool: conditions were not recorded: {exc}", file=sys.stderr, flush=True)
 
 
 def available_boards() -> tuple[str, ...]:
@@ -1647,20 +1701,25 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
         }), flush=True)
         result = None
         _show_user(board, owner or "a test job")
+        recording = None
         try:
+            recording = _start_conditions(board)
             try:
                 result = subprocess.run(command, env=env).returncode
             except OSError as exc:
                 print(f"de25_pool: could not start command: {exc}", file=sys.stderr)
                 result = 127
         finally:
-            _show_user(board, None)
-            end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-            _append_status(
-                board["status"],
-                _release_text(board, name, result, end, command,
-                              claim_token=claim_token, pre_existing=pre_existing),
-            )
+            try:
+                _stop_conditions(recording, command)
+            finally:
+                _show_user(board, None)
+                end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+                _append_status(
+                    board["status"],
+                    _release_text(board, name, result, end, command,
+                                  claim_token=claim_token, pre_existing=pre_existing),
+                )
         return result
     finally:
         for fd in reversed(fds):
