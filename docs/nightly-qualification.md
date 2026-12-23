@@ -361,6 +361,12 @@ A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
+Builds run one after another. Each finished package goes to its board's kit
+line while the next one builds: one DE10 test at a time, two for DE25. The
+batch starts no build after 20 hours and stops waiting for kits after 22, so
+releases are published before the job's 24-hour limit. Unfinished cells carry
+on the next night from their built package.
+
 A cell waits up to 8 hours for a kit. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
 change that (`0` disables waiting). After that it fails with
 `designated kits unavailable`. A cell also fails when its kit run does not
