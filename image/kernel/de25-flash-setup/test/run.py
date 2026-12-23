@@ -32,8 +32,6 @@ from scripts import de25_flash_table as table, de25_owner_image  # noqa: E402
 RAM = 1 << 30
 LINUX_RAM = 896 << 20
 FLASH_AT = LINUX_RAM + (64 << 20)
-FLAGS = '-Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers -Wno-parentheses'
-SPDX = 'obj-m := {}\nccflags-y := ' + FLAGS + '\n'
 
 
 def cpio(entries):
@@ -56,11 +54,12 @@ def build(args):
         directory.mkdir(parents=True)
         shutil.copy(HERE.parent / 'fes_flash_setup.c', directory)
         (directory / 'fes_flash_table.h').write_text(table.header(manifest, target))
-    shutil.copy(HERE.parent / 'Kbuild', real)
+        shutil.copy(HERE.parent / 'Kbuild', directory)
     for name in ('fes_flash_stub.c', 'stub_map.h'):
         shutil.copy(HERE / name, test)
-    (test / 'Kbuild').write_text(SPDX.format('fes_flash_stub.o fes_flash_setup.o')
-                                 + f'CFLAGS_fes_flash_setup.o := -include {test}/stub_map.h\n')
+    with open(test / 'Kbuild', 'a') as file:
+        file.write('obj-m += fes_flash_stub.o\nCFLAGS_fes_flash_stub.o := -Wno-parentheses\n'
+                   f'CFLAGS_fes_flash_setup.o := -include {test}/stub_map.h\n')
     make = ['make', '-s', '-C', str(args.kernel_tree), f'O={args.kernel_build}', 'ARCH=arm64',
             f'CROSS_COMPILE={args.cross}', 'LOCALVERSION=', 'W=1']
     init = work / 'init'
@@ -89,7 +88,18 @@ def build(args):
               ('share/manifest.json', 0o100644, json.dumps(manifest).encode(), (0, 0)),
               ('share/flash.bin.gz', 0o100644, gzip.compress(target, 1), (0, 0)), ('light/brightness', 0o100644, b'', (0, 0)),
               ('light/trigger', 0o100644, b'', (0, 0))]
-    notes = flash_setup.notes({'kernel_notes_sha256': de25_owner_image.kernel_notes(args.image.parent)})
+    kernel = {'release': de25_owner_image.kernel.RELEASE,
+              'kernel_notes_sha256': de25_owner_image.kernel_notes(args.image.parent)}
+    # The packer takes this driver for the image's kernel only.
+    driver = (real / 'fes_flash_setup.ko').read_bytes()
+    flash_setup.verify_module(driver, manifest, target, kernel)
+    try:
+        flash_setup.verify_module(driver, manifest, target, {**kernel, 'kernel_notes_sha256': '0' * 64})
+    except ValueError:
+        pass
+    else:
+        raise SystemExit('a driver for another kernel was accepted')
+    notes = flash_setup.notes(kernel)
     files.append(('share/' + flash_setup.NOTES, 0o100644, notes, (0, 0)))
     files += [('fes-flash-setup', 0o100755, b'#!/bin/sh\nexec /program -light /light -card /card "$@"\n', (0, 0)),
               ('crash/fes-flash-setup', 0o100755, b'#!/bin/sh\nkill -SEGV $$\n', (0, 0)),
