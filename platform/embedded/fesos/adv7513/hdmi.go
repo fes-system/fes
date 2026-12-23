@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/edid"
 )
 
 const (
@@ -162,13 +164,13 @@ func (d *Device) BringUpMenu720p60(ctx context.Context, cfg BringUpConfig) (Disp
 		VIC:          Vic720p60,
 	}
 
-	var parsedEDID *EDID
+	var parsedEDID *edid.EDID
 	if !cfg.SkipEDID {
 		if err := ctx.Err(); err != nil {
 			return DisplaySummary{}, err
 		}
 		edidCtx, edidCancel := edidProbeContext(ctx, cfg.EDIDTimeout)
-		edid, _, edidErr := d.ReadEDID(edidCtx)
+		display, _, edidErr := d.ReadEDID(edidCtx)
 		edidCancel()
 		if edidErr != nil {
 			if err := ctx.Err(); err != nil {
@@ -176,14 +178,14 @@ func (d *Device) BringUpMenu720p60(ctx context.Context, cfg BringUpConfig) (Disp
 			}
 			summary.EDIDError = edidErr.Error()
 		} else {
-			parsedEDID = edid
+			parsedEDID = display
 			summary.EDIDValid = true
-			summary.MonitorName = edid.MonitorName
-			summary.Manufacturer = edid.Manufacturer
-			summary.IsHDMI = edid.IsHDMI
-			summary.Supports720p60 = edid.SupportsVIC(Vic720p60)
-			summary.SupportsAudio48k = edid.SupportsAudio48kLPCM()
-			if dt, ok := edid.PreferredTiming(); ok {
+			summary.MonitorName = display.MonitorName
+			summary.Manufacturer = display.Manufacturer
+			summary.IsHDMI = display.IsHDMI
+			summary.Supports720p60 = display.Supports720p(60)
+			summary.SupportsAudio48k = display.SupportsAudio48kLPCM()
+			if dt, ok := display.PreferredTiming(); ok {
 				if hz := (dt.RefreshMHz() + 500) / 1000; hz > 0 {
 					summary.PreferredMode = fmt.Sprintf("%dx%d@%dHz", dt.HActive, dt.VActive, hz)
 				}

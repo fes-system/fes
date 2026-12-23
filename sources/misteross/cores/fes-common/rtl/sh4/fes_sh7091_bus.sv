@@ -57,6 +57,12 @@ module fes_sh7091_bus #(
     assign cpu_rvalid = state == REPLY && mem_rvalid && !dma_owner;
     assign dma_rvalid = state == REPLY && mem_rvalid && dma_owner;
 
+    // Only POST reads line. Sample on every idle edge so the grant
+    // decision stays out of the enable path, then hold through the last beat.
+    always_ff @(posedge clk)
+        if (POST_TA_SQ && state == IDLE)
+            line <= cpu_addr[28:5];
+
     wire push = posting && cpu_valid && cpu_ready;
     always_ff @(posedge clk)
         if (push)
@@ -78,7 +84,6 @@ module fes_sh7091_bus #(
             IDLE: if (cpu_valid || select_dma) begin
                 dma_owner <= select_dma;
                 if (!select_dma && ta_sq) begin
-                    line <= cpu_addr[28:5];
                     written <= 0;
                     sent <= 0;
                     state <= POST;

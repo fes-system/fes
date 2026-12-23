@@ -268,8 +268,10 @@ class DreamcastStubSerialTests(unittest.TestCase):
                                        "aica_wet_dsp", "aica_wave_service", "mmu_cam_m20k", "icache_validity_tdp",
                                        "holly_stream_reciprocal", "holly_gouraud_reciprocal")}
         self.assertEqual(set(stage), set(flags))
-        review = dict(gdrom=True, live_video=True, wip=True, native_aica=True, aica_sdram=True, aica_audio=True,
-                      wet=True, city_renderer=True)
+        # Compare on the real City profile. Only the full serial selection has
+        # the reviewed QSF. Neither selection is an ordinary release package.
+        wet.update(mmu_off=True, lean_telemetry=True, jtag_loader=False, cpu_hdmi=True)
+        flags["mmu_cam_m20k"] = stage["mmu_cam_m20k"] = False
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=managed.ROOT, text=True).strip()
         signoff, city = managed.signoff, managed.holly_city
         with tempfile.TemporaryDirectory() as temp:
@@ -284,9 +286,23 @@ class DreamcastStubSerialTests(unittest.TestCase):
                                         icache_validity_build_id=identity, holly_gouraud_build_id=identity,
                                         **stage, **wet, **options)[-1]
                 managed.verify_wet_wip_inputs(local.parent, fields)
-                managed.verify_holly_reciprocal_inputs(local.parent, fields)
                 managed.verify_mmu_cam_inputs(local.parent, fields)
-                signoff.verify_project_sources(local.parent, source_inputs=fields["source_inputs"], **review)
+                self.assertTrue(signoff.record_hps_only_loader(fields))
+                self.assertTrue(signoff.record_wet_profile(fields, diagnostic_only=True))
+                self.assertIs(city.soul_combat_sources(fields["source_inputs"]), city.BURST_CPU_HDMI_SOURCES)
+                signoff.verify_audio_sources(local.parent, fields["source_inputs"], wet_parameters=fields["parameters"])
+                with self.assertRaisesRegex(ValueError, "CPU HDMI requires the private MMU-off measurement"):
+                    signoff.record_audio(fields)
+                if name == "sealed":
+                    managed.verify_holly_reciprocal_inputs(local.parent, fields)
+                    managed.verify_icache_validity_inputs(local.parent, fields)
+                else:
+                    # Check all compiled City sources before proving the extra
+                    # macro cannot inherit the measured settings.
+                    receipt = json.loads((local.parent.parent / "inputs.json").read_text())["dreamcast"]
+                    city.verify_stage(local.parent, fields, receipt, hps_only_loader=True)
+                    with self.assertRaisesRegex(ValueError, "unexpected staged burst QSF"):
+                        managed.verify_holly_reciprocal_inputs(local.parent, fields)
                 projects[name] = local.parent, fields
             (sealed, sealed_fields), (stub, fields) = projects["sealed"], projects["stub"]
             sealed_qsf, qsf = ((project / "golden_top.qsf").read_text().splitlines() for project in (sealed, stub))
@@ -295,15 +311,33 @@ class DreamcastStubSerialTests(unittest.TestCase):
             local_qsf = "dreamcast/" + build.PROJECT + ".qsf"
             self.assertEqual((stub / local_qsf).read_text().count(MACRO), 1)
             self.assertNotIn("FES_DC_STUB_SERIAL", (sealed / local_qsf).read_text())
-            # Every compiled source is the same; the sealed wrapper and DMAC keep their pinned bytes.
-            for path in sorted((sealed / "dreamcast").glob("*.sv")):
-                self.assertEqual(path.read_bytes(), (stub / "dreamcast" / path.name).read_bytes(), path.name)
+            # Compare the complete inventory in both directions, including extra files.
+            def compiled(project):
+                return {p.name: sha256(p.read_bytes()).hexdigest() for p in (project / "dreamcast").glob("*.sv")}
+
+            self.assertEqual(compiled(sealed), compiled(stub))
             for project in (sealed, stub):
-                digest = lambda name: sha256((project / "dreamcast" / name).read_bytes()).hexdigest()
-                self.assertEqual(digest(build.SYSTEM + ".sv"),
-                                 city.board_source_hashes(fields["source_inputs"])[city.SYSTEM_RTL])
-                self.assertEqual(digest("fes_sh7091_dmac.sv"),
-                                 signoff.wet_pvr_reset.ROAD_TRACE_SOURCES["fes_sh7091_dmac.sv"])
+                signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
+                                               city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
+                signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
+                                               "304262238d086ed91e8f58a982302b335beebd8071d865e31594ab9cb59c5e84")
+                wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
+                original = wrapper.read_bytes()
+                waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
+                         b"\n                     .T_RC_PS(67500), .T_RRD_PS(15000)")
+                self.assertEqual(original.count(waits), 1)
+                # The only wrapper delta from the original CPU HDMI board
+                # is the explicit override of the new shared PHY defaults.
+                self.assertEqual(sha256(original.replace(waits, b"")).hexdigest(),
+                                 "9fed47cb55a767bff788b1db0f42fe91d830516202d5fdf2dd3ef3c2d346f5c8")
+                with self.assertRaisesRegex(ValueError, "wave SDRAM timing changed"):
+                    wrapper.write_bytes(original.replace(b".T_RP_PS(22500)", b".T_RP_PS(18000)"))
+                    managed.verify_wet_wip_inputs(project, sealed_fields if project == sealed else fields)
+                wrapper.write_bytes(original)
+                signoff.verify_reviewed_source(project, "golden_top.v",
+                                               "df8cbfe940e79ea9376ea33c29b7a5dd3ab8ae7f7101b6443aafb518900efba2")
+                signoff.verify_reviewed_source(project, "dreamcast/av_pll.ip",
+                                               signoff.AICA_AUDIO_WRAPPERS["dreamcast/av_pll.ip"])
             receipt = json.loads((stub.parent / "inputs.json").read_text())["dreamcast"]
             sealed_receipt = json.loads((sealed.parent / "inputs.json").read_text())["dreamcast"]
             for data, stock in ((receipt, sealed_receipt), (receipt["board_inputs"], sealed_receipt["board_inputs"])):

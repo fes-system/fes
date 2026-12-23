@@ -141,7 +141,8 @@ type SessionResult struct {
 	RuntimeInput            *protocol.RuntimeInputIdentity
 	InputAgentInstance      string
 	CoreKeyboard            bool
-	// CoreKeyboardHID is set for fes.computer packages with fes.keyboard.hid 1.0.
+	// CoreKeyboardHID is set for fes.computer packages and MiSTer ports with
+	// fes.keyboard.hid 1.0.
 	CoreKeyboardHID bool
 	CoreMouse       bool
 	// HPSFramebuffer is set when the session JSON includes hps_framebuffer.
@@ -312,6 +313,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 	}
 	if wire.CorePackage != nil {
 		computer := protocol.ComputerABI(wire.CorePackage.ABI.ID, int64(wire.CorePackage.ABI.Major), int64(wire.CorePackage.ABI.Minor))
+		keyboardHID := protocol.KeyboardHIDABI(wire.CorePackage.ABI.ID, int64(wire.CorePackage.ABI.Major), int64(wire.CorePackage.ABI.Minor))
 		for _, contract := range wire.CorePackage.ActiveInterfaces {
 			if contract.IsKeyboard() {
 				result.CoreKeyboard = true
@@ -319,7 +321,7 @@ func DecodeSession(status int, body []byte) (SessionResult, error) {
 			if computer && contract.ID == "fes.mouse.relative" && contract.Major == 1 && contract.Minor == 0 {
 				result.CoreMouse = true
 			}
-			if computer && contract.IsKeyboardHID() {
+			if keyboardHID && contract.IsKeyboardHID() {
 				result.CoreKeyboardHID = true
 			}
 		}

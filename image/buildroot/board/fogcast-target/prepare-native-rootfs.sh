@@ -135,12 +135,14 @@ fi
   "$target/etc/init.d"/S15fes-ethaddr \
   "$target/etc/init.d"/S20mister-network \
   "$target/etc/init.d"/S21fes-time \
+  "$target/etc/init.d"/S22fes-provision \
   "$target/etc/init.d"/S30dbus \
   "$target/etc/init.d"/S30mister-dropbear \
   "$target/etc/init.d"/S35fes-bluetooth \
   "$target/etc/init.d"/S40bluetooth \
   "$target/etc/init.d"/S41fes-bluetooth \
   "$target/etc/init.d"/S49fogcast-target-smoke \
+  "$target/etc/init.d"/S50dropbear \
   "$target/usr/sbin/fes-block-admit" \
   "$target/usr/sbin/fes-usb-quirk" \
   "$target/usr/sbin/fes-reboot-backstop"

@@ -52,16 +52,24 @@ MEDIA_CLASSES = frozenset({
 })
 
 
-def parent_partitions(media):
-    if type(media) is not bool:
-        raise ValueError('parent media selection must be a boolean')
-    return ['software', 'media'] if media else ['software']
+PARTITIONS = ('software', 'video', 'media')
+
+
+def parent_partitions(modes):
+    """The CI jobs for these test modes: the extended suites run beside the rest."""
+    if any(type(modes[mode]) is not bool for mode in ('video', 'media')):
+        raise ValueError('parent video and media selections must be booleans')
+    return ['software', *(mode for mode in ('video', 'media') if modes[mode])]
+
+
+def class_partition(key):
+    return 'media' if key in MEDIA_CLASSES else 'video' if key in VIDEO_CLASSES else 'software'
 
 
 def filter_suite(suite, video=True, media=True, modules=None, partition='all',
                  video_producer=True):
     """Return (filtered suite, selected ids, omitted ids) before any setUpClass."""
-    if partition not in ('all', 'software', 'media'):
+    if partition not in ('all', *PARTITIONS):
         raise ValueError('unknown parent partition')
     omitted_keys = set()
     if not video:
@@ -81,8 +89,7 @@ def filter_suite(suite, video=True, media=True, modules=None, partition='all',
             else:
                 key = (entry.__class__.__module__.rsplit('.', 1)[-1],
                        entry.__class__.__name__)
-                in_partition = (partition == 'all' or
-                                (partition == 'media') == (key in MEDIA_CLASSES))
+                in_partition = partition in ('all', class_partition(key))
                 if not in_partition or key in omitted_keys or (modules is not None and key[0] in assigned
                                             and key[0] not in modules):
                     omitted_ids.append(entry.id())
@@ -104,8 +111,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--video', choices=('true', 'false'), default='true')
     parser.add_argument('--media', choices=('true', 'false'), default='true')
-    parser.add_argument('--partition', choices=('all', 'software', 'media'), default='all',
-                        help='split the same selected suite; real media runs separately in CI')
+    parser.add_argument('--partition', choices=('all', *PARTITIONS), default='all',
+                        help='split the same selected suite; the video and media suites run separately in CI')
     parser.add_argument('--plan-only', action='store_true')
     changed_paths.add_arguments(parser, help='changed repository paths; omitted means all groups')
     parser.add_argument('--full', action='store_true', help='run all groups and extended modes')
@@ -118,6 +125,8 @@ def main(argv=None):
     media = args.full or args.media == 'true'
     if args.partition == 'media' and not media:
         parser.error('the media partition requires --media true or --full')
+    if args.partition == 'video' and not video:
+        parser.error('the video partition requires --video true or --full')
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
     suite = unittest.defaultTestLoader.discover(str(root / 'tests'))
@@ -141,7 +150,7 @@ def main(argv=None):
         report['status'] = 'planned'
         print(json.dumps(report, indent=2))
         return 0
-    if media and args.partition != 'software' and not docker_available():
+    if media and args.partition in ('all', 'media') and not docker_available():
         report['status'] = 'error'
         report['error'] = 'media tests require a working docker; refusing to skip silently'
         print(json.dumps(report, indent=2))

@@ -194,10 +194,9 @@ func TestNewHomeHeaderRoutesReachSettings(t *testing.T) {
 func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
 	dir := t.TempDir()
 	host := newRoomHost(t)
-	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("example.home")
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)

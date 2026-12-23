@@ -112,55 +112,10 @@ func detailHint(count int) string {
 	return "A launch  B back  GUIDE settings"
 }
 
-func (a *App) detailEnterFromBrowseLocked() bool {
-	if len(a.games) == 0 || a.grid.Count < 1 {
-		return false
-	}
-	if a.grid.Mode != LayoutShelf {
-		return false
-	}
-	_, end := a.grid.VisibleRange()
-	return end >= a.grid.Count
-}
-
-func (a *App) openDetailLocked() {
-	if a.detailOpen || len(a.games) == 0 {
-		return
-	}
-	if a.grid.Focus < 0 || a.grid.Focus >= len(a.games) {
-		return
-	}
-	a.libraryDetail = hostclient.Game{}
-	a.detailOpen = true
-	a.carouselIndex = skipFailedCarousel(a.focusDetailLocked().ScreenshotIDs, a.shotFailedLocked, a.carouselIndex)
-}
-
-// openLibraryDetailLocked opens Details for the title a launch refused.
-// The focused Library row keeps the grid path. Any other title, including a
-// Home recent and an empty grid, is the Details subject itself.
-func (a *App) openLibraryDetailLocked(game hostclient.Game) {
-	if a.room != nil {
-		return
-	}
-	focused := ""
-	if a.grid.Focus >= 0 && a.grid.Focus < len(a.games) {
-		focused = a.games[a.grid.Focus].ID
-	}
-	if id := strings.TrimSpace(game.ID); id == "" || id == focused {
-		a.libraryDetail = hostclient.Game{}
-		a.openDetailLocked()
-		return
-	}
-	a.libraryDetail = game
-	a.detailOpen = true
-	a.carouselIndex = skipFailedCarousel(a.focusDetailLocked().ScreenshotIDs, a.shotFailedLocked, a.carouselIndex)
-}
-
 func (a *App) closeDetailLocked() {
 	a.detailRemoveID = ""
 	a.detailRemoveError = ""
 	a.detailRemoveGeneration++
-	a.libraryDetail = hostclient.Game{}
 	if !a.detailOpen {
 		return
 	}
@@ -190,7 +145,7 @@ func (a *App) screenshotContextLocked() context.Context {
 	if a.shotCtx != nil && a.shotCtx.Err() == nil {
 		return a.shotCtx
 	}
-	parent := a.jobCtx
+	parent := a.workCtx
 	if parent == nil {
 		parent = a.ctx
 	}
@@ -201,97 +156,6 @@ func (a *App) screenshotContextLocked() context.Context {
 	a.shotCancel = cancel
 	a.shotCtx = ctx
 	return ctx
-}
-
-// confirmOpenDetailLocked runs Confirm for the title Details is showing.
-func (a *App) confirmOpenDetailLocked() {
-	if a.room == nil && strings.TrimSpace(a.libraryDetail.ID) != "" {
-		a.startLaunchGameLocked(a.libraryDetail)
-		return
-	}
-	a.startLaunchLocked()
-}
-
-func (a *App) handleDetailLocked(cmd Command) bool {
-	if !a.detailOpen {
-		return false
-	}
-	if a.handleDetailRemoveConfirmLocked(cmd) {
-		return true
-	}
-	switch cmd {
-	case CmdUp, CmdBack:
-		a.closeDetailLocked()
-		return true
-	case CmdDown:
-		return true
-	case CmdLeft:
-		a.stepCarouselLocked(-1)
-		return true
-	case CmdRight:
-		a.stepCarouselLocked(1)
-		return true
-	case CmdSelect:
-		a.confirmOpenDetailLocked()
-		return true
-	case CmdTab:
-		if len(a.focusDetailLocked().ScreenshotIDs) > 1 {
-			a.stepCarouselLocked(1)
-		} else {
-			a.confirmOpenDetailLocked()
-		}
-		return true
-	case CmdTabPrev:
-		if len(a.focusDetailLocked().ScreenshotIDs) > 1 {
-			a.stepCarouselLocked(-1)
-		} else {
-			a.closeDetailLocked()
-		}
-		return true
-	case CmdStop:
-		a.startStopLocked()
-		return true
-	case CmdFilterPrev:
-		a.closeDetailLocked()
-		a.cyclePlatformLocked(-1)
-		return true
-	case CmdFilterNext:
-		a.closeDetailLocked()
-		a.cyclePlatformLocked(1)
-		return true
-	case CmdSortCycle:
-		if a.startDetailRemovalLocked() {
-			return true
-		}
-		a.closeDetailLocked()
-		a.cycleSortLocked()
-		return true
-	case CmdSearch:
-		a.closeDetailLocked()
-		a.openSearchLocked()
-		return true
-	case CmdViewPrev:
-		a.closeDetailLocked()
-		a.cycleViewLocked(-1)
-		return true
-	case CmdViewNext:
-		a.closeDetailLocked()
-		a.cycleViewLocked(1)
-		return true
-	case CmdViewPicker:
-		a.closeDetailLocked()
-		a.openViewPickerLocked()
-		return true
-	case CmdFavorite:
-		a.toggleFavoriteLocked()
-		return true
-	case CmdFilters:
-		a.closeDetailLocked()
-		a.openFiltersLocked()
-		return true
-	default:
-		return false
-	}
 }
 
 func (a *App) stepCarouselLocked(delta int) {
@@ -341,17 +205,10 @@ func (a *App) applyScreenshotResultLocked(result workResult) {
 }
 
 // detailSubjectIDLocked is the title whose presentation and screenshots
-// Details is showing: a chosen room edition, an off-grid Library subject,
-// or the focused row.
+// Details is showing: the chosen room edition.
 func (a *App) detailSubjectIDLocked() string {
-	if a.room != nil && strings.TrimSpace(a.roomDetail.ID) != "" {
-		return a.roomDetail.ID
-	}
-	if a.room == nil && strings.TrimSpace(a.libraryDetail.ID) != "" {
-		return a.libraryDetail.ID
-	}
-	if a.grid.Focus >= 0 && a.grid.Focus < len(a.games) {
-		return a.games[a.grid.Focus].ID
+	if a.room != nil {
+		return strings.TrimSpace(a.roomDetail.ID)
 	}
 	return ""
 }
@@ -403,7 +260,7 @@ func (a *App) queueFocusedScreenshotsLocked(queue []pendingWork) []pendingWork {
 		a.screenshotContextLocked()
 		a.inflight[key] = workScreenshot
 		queue = append(queue, pendingWork{
-			item: workItem{kind: workScreenshot, gameID: gameID, handle: handle, gen: a.loadGen, shotGen: a.shotGen},
+			item: workItem{kind: workScreenshot, gameID: gameID, handle: handle, gen: a.workGen, shotGen: a.shotGen},
 			key:  key,
 		})
 		break
@@ -486,7 +343,7 @@ func carouselCaption(index, count int) string {
 	return fmt.Sprintf("%d / %d", clampCarouselIndex(index, count)+1, count)
 }
 
-func detailPaneHeight(g Grid) int {
+func detailPaneHeight(g Screen) int {
 	h := g.contentHeight() - g.HeaderHeight - 16
 	if h > detailPaneMaxH {
 		h = detailPaneMaxH

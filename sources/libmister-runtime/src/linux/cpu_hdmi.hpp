@@ -41,6 +41,7 @@ public:
 	// The width the core wants its picture shown at, on 720 lines. A core that
 	// does not say keeps 4:3.
 	virtual unsigned PictureWidth() { return 960u; }
+	virtual std::uint32_t RefreshHz() const { return 60u; }
 };
 
 std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);

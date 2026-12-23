@@ -114,9 +114,13 @@ def _authenticate_tools(root, *, cache_root=None):
     return {name: AuthenticatedTool(path, identities[name]) for name, path in paths.items()}
 
 
+_HOST_LICENSE = Path('.altera.quartus') / 'quartus2_lic.dat'
+_LICENSE_FILE_ENV = 'FES_DE25_QUARTUS_LICENSE_FILE'
+
+
 def _license_bytes(path):
-    # A local file is selected explicitly; ambient license/server settings never
-    # enter the controlled compiler environment. Refuse devices and linked files.
+    # Snapshot a selected local file. Ambient license servers never enter the
+    # controlled compiler environment. Refuse devices and linked files.
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1024 * 1024:
@@ -130,12 +134,57 @@ def _license_bytes(path):
         return data
 
 
+def _existing_license_file(path):
+    try:
+        return Path(path).is_file()
+    except OSError:
+        return False
+
+
+def _ambient_local_license_files():
+    # FlexLM accepts colon-separated files and port@host servers. Keep only
+    # readable local files; servers stay excluded from the controlled env.
+    value = os.environ.get('LM_LICENSE_FILE', '')
+    for entry in value.split(os.pathsep):
+        entry = entry.strip()
+        if entry and '@' not in entry:
+            yield Path(entry)
+
+
+def selected_license_file(license_file=None):
+    """Choose the local Quartus license a DE25 compile should snapshot.
+
+    An explicit ``--license-file`` wins. Otherwise use
+    ``FES_DE25_QUARTUS_LICENSE_FILE``, a local file named by ``LM_LICENSE_FILE``,
+    or the host default ``~/.altera.quartus/quartus2_lic.dat``. Discovery reads
+    the caller's real home before the private build HOME replaces it. Missing
+    host files leave the previous online-lookup path unchanged.
+    """
+    if license_file is not None:
+        return Path(license_file)
+    configured = os.environ.get(_LICENSE_FILE_ENV)
+    if configured:
+        path = Path(configured)
+        if not path.is_absolute():
+            raise BuildError(_LICENSE_FILE_ENV + ' must be absolute')
+        return path
+    for candidate in _ambient_local_license_files():
+        if _existing_license_file(candidate):
+            return candidate
+    try:
+        host = Path.home() / _HOST_LICENSE
+    except (RuntimeError, OSError):
+        return None
+    return host if _existing_license_file(host) else None
+
+
 def execution_environment(home, tools, *, license_file=None):
     env = base_execution_environment(home, tools)
-    if license_file is not None:
+    selected = selected_license_file(license_file)
+    if selected is not None:
         # Snapshot the selected bytes once. Later source-file edits cannot change
         # the license the compile uses.
-        data = _license_bytes(license_file)
+        data = _license_bytes(selected)
         target = Path(home) / 'quartus-license.dat'
         with target.open('xb') as stream:
             stream.write(data)
@@ -249,7 +298,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
         raise BuildError('DE25 MENU requires actual controlled Quartus execution inputs')
     root = Path(root).resolve()
     if captured is None:
-        captured = scanout(root).capture(revision, minimal_scanout=True)
+        captured = scanout(root).capture(revision, minimal_scanout=True, edid=True)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
     roots, closure = captured_source_closure(root, SOURCE_ROOTS, captured, RECIPE, REVIEW_INPUTS)
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
@@ -266,7 +315,7 @@ def create_build_record(root, repository, revision, identities, execution, captu
             'hdmi_output_reset_review_policy': async_inputs.output_reset.POLICY,
             'reset_release_timing': TIMED_RESET_RELEASE,
             'fabric_initiator_policy': MANAGED_FABRIC,
-            'minimal_scanout': True,
+            'minimal_scanout': True, 'edid': True,
             'minimal_scanout_cdc_review_policy': min_scanout_findings.POLICY,
             'menu_scanout_reset': async_inputs.output_reset.SPLIT_RELEASE,
             'pixel_clock_hz': 74250000, 'system_clock_hz': 100000000,
@@ -516,7 +565,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         raise BuildError('package build output must remain inside its declared source module')
     repository, revision = _require_clean_source(root, pinned_inputs=(RECIPE, ABI))
     builder = scanout(root)
-    captured = builder.capture(revision, minimal_scanout=True)
+    captured = builder.capture(revision, minimal_scanout=True, edid=True)
     paths, identities = authenticate_tools(builder, quartus_root)
     with tempfile.TemporaryDirectory(prefix='fes-de25-menu-home-') as home:
         env = execution_environment(Path(home), paths, license_file=license_file)
@@ -535,7 +584,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
         print('DE25 MENU build: ' + str(output), flush=True)
         with controlled_environment(env):
             selected, combined, hps, display = builder.prepare(vendor_archive, output / 'signoff', revision,
-                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True)
+                hps_first=True, linux_dma=True, package_build_id=selected_id, minimal_scanout=True, edid=True)
             board = selected / 'combined/hps/project/fes_mailbox/fes_de25_scanout_board.v'
             board.write_text(async_inputs.output_reset.separate_scanout_reset(board.read_text()))
             receipt_path = selected / 'combined/hps/inputs.json'
@@ -557,7 +606,7 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                 authenticate_tools(builder, quartus_root) != (paths, identities) or
                 execution_inputs(paths, env) != execution or
                 create_build_record(root, repository, revision, identities, execution,
-                                    builder.capture(revision, minimal_scanout=True)) != record):
+                                    builder.capture(revision, minimal_scanout=True, edid=True)) != record):
             raise BuildError('DE25 MENU source/tool/execution inputs changed during build')
         # The generic exporter requires the payload under its declared module.
         payload = output / 'core.rbf'
@@ -578,7 +627,8 @@ def main(argv=None):
     parser.add_argument('--root', type=Path, default=ROOT)
     parser.add_argument('--quartus-root', default=os.environ.get('QUARTUS_ROOTDIR', ''))
     parser.add_argument('--license-file', type=Path,
-                        help='explicit local Quartus license; private copy and hash are bound to execution')
+                        help='explicit local Quartus license; otherwise discover the host file. '
+                             'The private copy and hash are bound to execution')
     parser.add_argument('--vendor-archive', type=Path, default=os.environ.get('FES_DE25_VENDOR_ARCHIVE') or None)
     parser.add_argument('--cache-root', type=Path, help='shared producer API; Quartus uses the selected installed tools')
     parser.add_argument('--identity-version', type=int, choices=(2,), default=2)

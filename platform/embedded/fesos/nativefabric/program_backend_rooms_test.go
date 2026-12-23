@@ -361,7 +361,7 @@ func TestTenfootRoomsAppEndToEndWithProgramBackend(t *testing.T) {
 	}
 	defer presenter.Close()
 
-	app := tenfoot.NewApp(client, 1280, 720, 400)
+	app := tenfoot.NewApp(client, 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	prefs := &ProgramPreferences{}
 	if err := app.SetPreferenceStore(prefs); err != nil {
@@ -377,7 +377,6 @@ func TestTenfootRoomsAppEndToEndWithProgramBackend(t *testing.T) {
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.EnableNativeLocalCores()
 	app.SetAllCores(true)
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(prefs.NativeHomeRoom())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

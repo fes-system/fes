@@ -16,10 +16,8 @@ func (a *App) resolveKitHostSessionTitleLocked() {
 	if !a.kitHost || a.client == nil || a.session.State != "active" || a.session.GameID == "" || (a.launch.GameID == a.session.GameID && strings.TrimSpace(a.sessionTitle) != "") || a.sessionTitlePending || a.resolvedSessionGameID == a.session.GameID || time.Now().Before(a.sessionTitleNext) {
 		return
 	}
-	for _, game := range a.games {
-		if game.ID == a.session.GameID {
-			return
-		}
+	if _, ok := a.knownGameLocked(a.session.GameID); ok {
+		return
 	}
 	prior := a.session
 	a.sessionTitleRequest++

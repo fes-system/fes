@@ -1,6 +1,6 @@
 VERILATOR ?= verilator
 PYTHON ?= python3
-VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)")
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)") ../../../../sim/dreamcast.vlt
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/sh4
 BUILD := $(abspath $(BUILD_DIR))
@@ -28,22 +28,31 @@ RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes
 PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
+# fes_holly_opaque consumes the additional City sampler ports. The stock
+# sampler remains a standalone stream test. Keep simulation assets next
+# to the executable so $readmemh uses the exact generated lookup tables.
+BIOS_CITY := ../../../../sim/dreamcast-replay.vlt $(filter-out ../holly/fes_holly_texture.sv,$(HOLLY_RTL)) \
+	-DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1 \
+	../holly/sim/fp32_atoms.sv "$(abspath ../holly/sim/fp32_atoms.cpp)"
+
 .PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(BUILD)/bios"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall $(USER_BREAK_DEFINE) $(if $(filter 1,$(BIOS_STUB_SERIAL)),-DFES_DC_STUB_SERIAL) --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY) -I$(RUNTIME_SRC)" \
-		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
+		-CFLAGS "-std=c++20 -ffp-contract=off -DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY) -I$(RUNTIME_SRC)" \
+		--Mdir "$(BUILD)/bios" $(RTL) $(BIOS_CITY) -F "$(BUILD)/bios/city.f" "$(abspath bios_probe.cpp)"
 
 bios-lpddr4-model:
 	mkdir -p "$(BUILD)/bios-lpddr4"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
+	PYTHONPATH=../../../.. $(PYTHON) -B ../holly/sim/stage_city.py "$(BUILD)/bios-lpddr4"
 	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
 		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller) $(if $(filter 1,$(BIOS_NATIVE_AICA)),--native-aica) $(if $(filter 1,$(BIOS_AICA_SDRAM)),--aica-sdram)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall $(USER_BREAK_DEFINE) $(if $(filter 1,$(BIOS_STUB_SERIAL)),-DFES_DC_STUB_SERIAL) --top-module $(LPDDR4_TOP) \
-		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -DFES_BIOS_NATIVE_AICA=$(BIOS_NATIVE_AICA) -DFES_BIOS_AICA_SDRAM=$(BIOS_AICA_SDRAM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
-		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
+		-CFLAGS "-std=c++20 -ffp-contract=off -DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -DFES_BIOS_NATIVE_AICA=$(BIOS_NATIVE_AICA) -DFES_BIOS_AICA_SDRAM=$(BIOS_AICA_SDRAM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
+		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(BIOS_CITY) -F "$(BUILD)/bios-lpddr4/city.f" \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
 		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \
 		$(if $(filter 1,$(BIOS_NATIVE_AICA)),fes_aica_boot.sv fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_mixer.sv fes_aica_cdda.sv) \

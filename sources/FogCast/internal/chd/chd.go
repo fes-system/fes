@@ -35,13 +35,15 @@ const (
 	TrackAudio
 )
 
-// Track describes one track from CHT2/CHTR metadata, with frame positions
-// mapped into both CHD logical space (4-frame padded) and linear disc space.
+// Track describes a CHT2/CHTR CD or CHGD GD-ROM track. On a GD-ROM, Frames
+// includes Pad: the next track starts Frames LBAs later, but only Frames-Pad
+// sectors belong to this track. CHD alignment is separate from both.
 type Track struct {
 	Number       int
 	Type         TrackType
 	SubType      string
 	Frames       int64
+	Pad          int64
 	Pregap       int64
 	Postgap      int64
 	PregapInFile bool
@@ -54,7 +56,7 @@ type cacheEntry struct {
 	data []byte
 }
 
-// CD provides random-access sector reading over a standalone CHD v5 CD image.
+// CD provides random-access sector reading over a standalone CD or GD-ROM CHD.
 type CD struct {
 	r            io.ReaderAt
 	fileSize     int64
@@ -74,6 +76,16 @@ type CD struct {
 // map, and returns a reader ready to serve sectors. maxFrames limits the
 // total logical CD frames when greater than zero.
 func OpenCD(r io.ReaderAt, fileSize int64, maxFrames int64) (*CD, error) {
+	return openDisc(r, fileSize, maxFrames, false)
+}
+
+// OpenGD opens a standalone v5 GD-ROM CHD with CHGD metadata. The caller
+// validates the Dreamcast density areas. maxFrames includes CHD alignment.
+func OpenGD(r io.ReaderAt, fileSize, maxFrames int64) (*CD, error) {
+	return openDisc(r, fileSize, maxFrames, true)
+}
+
+func openDisc(r io.ReaderAt, fileSize, maxFrames int64, gd bool) (*CD, error) {
 	if r == nil {
 		return nil, errors.New("chd: nil reader")
 	}
@@ -114,19 +126,19 @@ func OpenCD(r io.ReaderAt, fileSize int64, maxFrames int64) (*CD, error) {
 		hunkBytes == 0 || hunkBytes%FrameBytes != 0 || hunkBytes > MaxHunkBytes {
 		return nil, errors.New("chd: invalid CD disc geometry")
 	}
+	if mapOffset < HeaderV5Bytes {
+		return nil, errors.New("chd: missing or invalid hunk map offset")
+	}
 	totalFrames := logicalBytes / FrameBytes
 	if maxFrames > 0 && totalFrames > uint64(maxFrames) {
 		return nil, fmt.Errorf("chd: disc length %d frames exceeds limit %d", totalFrames, maxFrames)
 	}
 
-	tracks, err := readCDMetadata(r, fileSize, metaOffset)
+	tracks, err := readCDMetadata(r, fileSize, metaOffset, int64(totalFrames), gd)
 	if err != nil {
 		return nil, err
 	}
-	if last := tracks[len(tracks)-1]; uint64(last.CHDStart+last.PaddedFrames) > totalFrames {
-		return nil, errors.New("chd: track metadata extends past logical disc size")
-	}
-	totalHunks := int((logicalBytes + uint64(hunkBytes) - 1) / uint64(hunkBytes))
+	totalHunks := int((logicalBytes-1)/uint64(hunkBytes) + 1)
 	var entries []mapEntry
 	if compressed {
 		entries, err = parseCompressedMap(r, mapOffset, fileSize, totalHunks, hunkBytes)
@@ -179,13 +191,16 @@ func parseTrackType(s string) (TrackType, error) {
 	}
 }
 
-func parseTrackMeta(payload []byte, isV2 bool) (Track, error) {
+func parseTrackMeta(payload []byte, tag string) (Track, error) {
 	text := strings.TrimSpace(string(bytes.TrimRight(payload, "\x00")))
 	fields := make(map[string]string)
 	for _, tok := range strings.Fields(text) {
 		k, v, ok := strings.Cut(tok, ":")
 		if !ok {
 			return Track{}, fmt.Errorf("chd: malformed track metadata token %q", tok)
+		}
+		if _, exists := fields[k]; exists {
+			return Track{}, fmt.Errorf("chd: duplicate track metadata field %q", k)
 		}
 		fields[k] = v
 	}
@@ -202,13 +217,23 @@ func parseTrackMeta(payload []byte, isV2 bool) (Track, error) {
 		return Track{}, fmt.Errorf("chd: invalid frame count %q", fields["FRAMES"])
 	}
 	t := Track{
-		Number:       num,
-		Type:         tt,
-		SubType:      fields["SUBTYPE"],
-		Frames:       frames,
-		PaddedFrames: (frames + TrackPadding - 1) &^ (TrackPadding - 1),
+		Number:  num,
+		Type:    tt,
+		SubType: fields["SUBTYPE"],
+		Frames:  frames,
 	}
-	if isV2 {
+	switch tag {
+	case "CHGD":
+		if (tt != TrackMode1Raw && tt != TrackAudio) || t.SubType != "NONE" ||
+			fields["PREGAP"] != "0" || fields["POSTGAP"] != "0" || fields["PGSUB"] != "NONE" {
+			return Track{}, fmt.Errorf("chd: unsupported GD-ROM track %d format or gap", num)
+		}
+		pad, err := strconv.ParseInt(fields["PAD"], 10, 64)
+		if err != nil || pad < 0 || pad >= frames {
+			return Track{}, fmt.Errorf("chd: invalid GD-ROM padding %q", fields["PAD"])
+		}
+		t.Pad = pad
+	case "CHT2":
 		if raw := fields["PREGAP"]; raw != "" {
 			pg, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil || pg < 0 || pg > frames {
@@ -228,12 +253,12 @@ func parseTrackMeta(payload []byte, isV2 bool) (Track, error) {
 	return t, nil
 }
 
-func readCDMetadata(r io.ReaderAt, fileSize int64, metaOffset uint64) ([]Track, error) {
+func readCDMetadata(r io.ReaderAt, fileSize int64, metaOffset uint64, totalFrames int64, gd bool) ([]Track, error) {
 	if metaOffset == 0 {
 		return nil, errors.New("chd: missing CD track metadata")
 	}
 	visited := make(map[uint64]bool)
-	var v2Tracks, v1Tracks []Track
+	var tracks, v1Tracks []Track
 	off := metaOffset
 	for off != 0 {
 		if len(visited) >= metaMaxCount || visited[off] {
@@ -253,24 +278,31 @@ func readCDMetadata(r io.ReaderAt, fileSize int64, metaOffset uint64) ([]Track, 
 		if length > 4096 || off+16 > uint64(fileSize) || length > uint64(fileSize)-(off+16) {
 			return nil, errors.New("chd: invalid or truncated metadata entry")
 		}
-		if tag == "CHT2" || tag == "CHTR" {
+		// The older CHGT tag has different audio byte order. Never mix
+		// GD-ROM and ordinary CD tables or guess a layout from the filename.
+		switch tag {
+		case "CHGT", "CHCD":
+			return nil, fmt.Errorf("chd: legacy %s track metadata is unsupported", tag)
+		case "CHT2", "CHTR", "CHGD":
+			if (tag == "CHGD") != gd {
+				return nil, fmt.Errorf("chd: unexpected %s track metadata for this disc type", tag)
+			}
 			body := make([]byte, length)
 			if _, err := r.ReadAt(body, int64(off+16)); err != nil {
 				return nil, fmt.Errorf("chd: read metadata body: %w", err)
 			}
-			track, err := parseTrackMeta(body, tag == "CHT2")
+			track, err := parseTrackMeta(body, tag)
 			if err != nil {
 				return nil, err
 			}
-			if tag == "CHT2" {
-				v2Tracks = append(v2Tracks, track)
-			} else {
+			if tag == "CHTR" {
 				v1Tracks = append(v1Tracks, track)
+			} else {
+				tracks = append(tracks, track)
 			}
 		}
 		off = next
 	}
-	tracks := v2Tracks
 	if len(tracks) == 0 {
 		tracks = v1Tracks
 	}
@@ -282,8 +314,18 @@ func readCDMetadata(r io.ReaderAt, fileSize int64, metaOffset uint64) ([]Track, 
 		if tracks[i].Number != i+1 {
 			return nil, fmt.Errorf("chd: track numbers out of sequence at %d", tracks[i].Number)
 		}
-		tracks[i].CHDStart = chdPos
-		chdPos += tracks[i].PaddedFrames
+		// Bound the untrusted count before rounding. totalFrames is the
+		// header's byte length divided by FrameBytes, so alignment fits.
+		t := &tracks[i]
+		if t.Frames > totalFrames-chdPos {
+			return nil, errors.New("chd: track metadata extends past logical disc size")
+		}
+		t.CHDStart = chdPos
+		t.PaddedFrames = (t.Frames + TrackPadding - 1) &^ (TrackPadding - 1)
+		chdPos += t.PaddedFrames
+	}
+	if chdPos > totalFrames || (gd && chdPos != totalFrames) {
+		return nil, errors.New("chd: track alignment does not match logical disc size")
 	}
 	return tracks, nil
 }
@@ -361,7 +403,7 @@ func (cd *CD) ReadSector(dst []byte, trackIdx int, trackFrame, discLBA int64) er
 		return errors.New("chd: destination buffer smaller than 2352 bytes")
 	}
 	t := cd.tracks[trackIdx]
-	if trackFrame < 0 || trackFrame >= t.Frames {
+	if trackFrame < 0 || trackFrame >= t.Frames-t.Pad {
 		return fmt.Errorf("chd: track %d frame %d out of range", t.Number, trackFrame)
 	}
 	chdFrame := t.CHDStart + trackFrame

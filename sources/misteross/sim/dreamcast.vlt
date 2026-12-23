@@ -1,0 +1,27 @@
+`verilator_config
+// Dreamcast simulation uses the exact module bytes under the board source
+// guards. Standalone benches elaborate a subset of that hardware.
+// The SH-4 BRAM harness has no texture or binner consumer.
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_bram_system.sv" -match "*'pvr_hint_taken'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_bram_system.sv" -match "*'pvr_bin_pending'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_bram_system.sv" -match "*'pvr_bin_done'"
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_bram_system.sv" -match "*'pvr_bin_unretired'"
+// Fixed-width DSP outputs retain only the selected precision after shifting.
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'partial_high'[35:34]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'align_scaled'[62,6:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_sh4_fp_arithmetic.sv" -match "*'norm_high'[35:20]"
+lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_a'[46:30,15:0]"
+lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_b'[46:30,15:0]"
+lint_off -rule UNUSEDSIGNAL -file "*narrow_vote_pipe.sv" -match "*'product_q'[38:23,8:0]"
+// Modifier clipping is disabled in the standalone region walk.
+lint_off -rule UNUSEDSIGNAL -file "*fes_holly_region.sv" -match "*'clip_field'"
+// The two hint counters are simulation-only observations.
+lint_off -rule BLKSEQ -file "*fes_holly_texture_cache.sv" -lines 163-164
+// Preserve the hierarchy in the measured renderer.
+lint_off -rule GENUNNAMED -file "*fes_holly_opaque.sv" -lines 585
+lint_off -rule GENUNNAMED -file "*fes_holly_shadow_bits.sv" -lines 52-53
+lint_off -rule VARHIDDEN -file "*fes_holly_triangle.sv" -match "*'negative'"
+// VRAM hints are aligned to a 32-byte line and MVC logging is opt-in.
+lint_off -rule UNUSEDSIGNAL -file "*fes_dreamcast_vram_axi.sv" -match "*'hint_address'[4:0]"
+lint_off -rule UNUSEDSIGNAL -file "*fes_dreamcast_gdrom.sv" -match "*'mvc_bus'"
+lint_off -rule DECLFILENAME -file "*fes_dreamcast_gdrom.sv" -match "*MODULE name: 'mvc2'"

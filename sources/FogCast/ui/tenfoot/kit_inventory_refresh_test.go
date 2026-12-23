@@ -93,7 +93,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		_, zx := app.localInstalled["fes.zx81"]
 		_, spectrum := app.localInstalled["fes.spectrum"]
 		app.mu.Unlock()
-		return !s.Loading && kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
+		return kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
 	})
 	app.mu.Lock()
 	roomUnchanged := app.room == originalRoom
@@ -133,7 +133,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		app.mu.Lock()
 		empty := app.localInstallKnown && len(app.localInstalled) == 0
 		app.mu.Unlock()
-		return !s.Loading && kitHomeSystemsSettled(s) && empty && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailUnavailable
+		return kitHomeSystemsSettled(s) && empty && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailUnavailable
 	})
 	beforeInventory, beforeLibrary = inventoryCalls.Load(), libraryCalls.Load()
 	for i := 0; i < 3; i++ {
@@ -169,7 +169,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		_, zx := app.localInstalled["fes.zx81"]
 		_, spectrum := app.localInstalled["fes.spectrum"]
 		app.mu.Unlock()
-		return !s.Loading && kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
+		return kitHomeSystemsSettled(s) && zx && spectrum && s.Room.Destination.Label == "ZX Spectrum" && s.Room.Destination.Availability == rooms.AvailReady
 	})
 	if got := inventoryCalls.Load(); got != beforeInventory+2 {
 		t.Fatalf("health recovery should refresh launcher and Home once: %d -> %d", beforeInventory, got)
@@ -222,7 +222,7 @@ func TestKitInventoryIgnoresSupersededRead(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": true, "target": map[string]bool{"reachable": ready.Load(), "ready": ready.Load()}})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.kitHost = true
 	cores := &delayedInventoryCores{started: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
 	app.SetKitLocal(cores, &fakePadFeed{})

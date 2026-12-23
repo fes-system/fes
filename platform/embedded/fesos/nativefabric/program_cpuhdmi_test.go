@@ -95,6 +95,7 @@ func (b *testCpuHdmiBackend) SetScanoutCrop(crop960 bool) error {
 	b.mu.Unlock()
 	return nil
 }
+func (b *testCpuHdmiBackend) RefreshHz() uint32 { return 60 }
 func (b *testCpuHdmiBackend) SetPresenterSuppressed(suppressed bool) error {
 	b.mu.Lock()
 	b.suppressed = append(b.suppressed, suppressed)

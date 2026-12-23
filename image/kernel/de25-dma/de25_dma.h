@@ -77,6 +77,33 @@ struct fes_de25_dma_retirement {
  __u32 accepted_sequence, displayed_sequence, current_sequence, slot_state;
 };
 
+/* The output refresh rate of the 1280x720 raster, additive to ABI 3. */
+#define FES_DE25_DMA_MODE_VERSION 1U
+struct fes_de25_dma_mode {
+	__u64 generation;
+	__u32 version;
+	__u32 refresh_hz;   /* in: 50, 60, or 0 to read only; out: requested */
+	__u32 active_hz;    /* out: what the raster is running now */
+	__u32 reserved;
+};
+
+/* The display's EDID as the FPGA last read it, additive to ABI 3. data is
+ * zero unless result is COMPLETE, and is not checked: checksums, extension
+ * count and contents are the reader's to judge.
+ */
+#define FES_DE25_DMA_EDID_VERSION 1U
+#define FES_DE25_DMA_EDID_READING 0U
+#define FES_DE25_DMA_EDID_COMPLETE 1U
+#define FES_DE25_DMA_EDID_NONE 2U
+#define FES_DE25_DMA_EDID_NO_ACKNOWLEDGE 3U
+#define FES_DE25_DMA_EDID_BYTES 256U
+struct fes_de25_dma_edid {
+	__u64 generation;
+	__u32 version;
+	__u32 result;       /* in: 0; out: FES_DE25_DMA_EDID_* */
+	__u8 data[FES_DE25_DMA_EDID_BYTES];
+};
+
 #define FES_DE25_DMA_REVOKED 1U
 #define FES_DE25_DMA_EXPOSED 2U
 #define FES_DE25_DMA_UNCERTAIN 4U
@@ -102,6 +129,20 @@ struct fes_de25_dma_retirement {
  * REAP, CLEAR or lease change. The owned grant FD binds the hidden epoch;
  * VALID is historical retirement evidence, not a global programming fence. */
 #define FES_DE25_DMA_RETIREMENT _IOWR(0xD5, 0x06, struct fes_de25_dma_retirement)
+
+/* Grant-only: input current generation, version 1, refresh_hz, reserved zero.
+ * The raster takes a new rate at its next frame boundary, whether or not it is
+ * fetching; the DMA grant, slots and sequences are untouched. EOPNOTSUPP means
+ * this bitstream only outputs 60 Hz, and nothing was written. A new
+ * configuration of the FPGA always starts at 60 Hz.
+ */
+#define FES_DE25_DMA_MODE _IOWR(0xD5, 0x07, struct fes_de25_dma_mode)
+
+/* Grant-only: input current generation, version 1, result zero. EOPNOTSUPP
+ * means this bitstream does not read the EDID, and nothing was written. The
+ * DMA grant, slots and output rate are untouched.
+ */
+#define FES_DE25_DMA_EDID _IOWR(0xD5, 0x08, struct fes_de25_dma_edid)
 
 /* Permanent owner control: no argument. ALLOC returns a CLOEXEC grant fd.
  * REAP revokes the active grant using kernel hardware proof, then releases the

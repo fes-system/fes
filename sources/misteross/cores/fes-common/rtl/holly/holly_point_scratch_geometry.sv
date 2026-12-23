@@ -49,7 +49,8 @@ module holly_point_scratch_geometry (
 
     assign begin_ready = state==IDLE && !reset && !cancel;
     assign word_ready = state==COLLECT && !reset && !cancel;
-    assign report_valid = state==REPORT && !reset && !cancel;
+    wire reject_final;
+    assign report_valid = (state==REPORT || reject_final) && !reset && !cancel;
     assign report_eligible = report_valid && report_ok;
     assign source_valid = state==OUT_EMIT && !reset && !cancel;
     assign source = peek;
@@ -83,10 +84,16 @@ module holly_point_scratch_geometry (
     wire earlier = same_sign ? ((lower_mag ^ lhs[31]) && !equal_mag) : lhs[31];
     // This first increment certifies the raw 0/1 atlas quads only. The
     // more general VQ and other arithmetic domains use the scalar path.
-    wire bad_vq_word=exact_vq && ((field_idx<=1 && !certified_xy(word_data,field_idx[0])) ||
-        (field_idx>=3 && word_data!=32'd0 && word_data!=32'h3f800000));
-    wire bad_word = !scalar_ok(word_data) || bad_vq_word ||
-                    (field_idx==2 && (word_data[31] || word_data[30:0]==0));
+    // The compare register is idle during capture. Check the preceding
+    // word on the next transfer, preserving its field across input gaps.
+    logic [2:0] check_field;
+    wire bad_vq_word=exact_vq && ((check_field<=1 && !certified_xy(left_operand,check_field[0])) ||
+        (check_field>=3 && left_operand!=32'd0 && left_operand!=32'h3f800000));
+    wire bad_word = !scalar_ok(left_operand) || bad_vq_word ||
+                    (check_field==2 && (left_operand[31] || left_operand[30:0]==0));
+    // The fifteenth check overlaps the first scratch read. A rejected
+    // triangle reports on this same cycle even when the sink stalls.
+    assign reject_final = state==Q0 && (rejected || bad_word);
     wire [1:0] first_member = unique_idx[axis]==0 ? 2'd1 : 2'd0;
     wire [1:0] second_member = unique_idx[axis]==2 ? 2'd1 : 2'd2;
     wire out_axis = source_idx[1];
@@ -131,16 +138,23 @@ module holly_point_scratch_geometry (
             end
             COLLECT: if(taking) begin
                 capture_idx<=capture_idx+1'b1;
-                rejected<=rejected || bad_word;
+                left_operand<=word_data;
+                check_field<=field_idx;
+                if(capture_idx!=0 && bad_word) rejected<=1;
                 if(field_idx==4) begin
                     field_idx<=0;
                     vertex_idx<=vertex_idx+1'b1;
-                    if(vertex_idx==2) state<=rejected || bad_word ? REPORT : Q0;
+                    if(vertex_idx==2) state<=Q0;
                 end else field_idx<=field_idx+1'b1;
             end
             // Check the two later Q values against the first, using their
             // committed scratch copies. No raw-data or Q word mux is kept.
-            Q0: state<=Q1;
+            Q0: if(reject_final) begin
+                if(report_ready) begin
+                    source_idx<=0;
+                    state<=IDLE;
+                end else state<=REPORT;
+            end else state<=Q1;
             Q1: begin left_operand<=peek; state<=Q2; end
             Q2: state<=equal ? Q3 : REPORT;
             Q3: state<=equal ? GET_A : REPORT;

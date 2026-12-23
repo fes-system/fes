@@ -23,7 +23,7 @@ func legacyBlobSession(coreID string) hostclient.SessionResult {
 
 func familyRecordsApp(t *testing.T) *App {
 	t.Helper()
-	app := newTestApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720)
 	var records []corecatalog.CoreRecord
 	for _, core := range coreinfotest.Cores() {
 		records = append(records, corecatalog.CoreRecord{SourceID: corecatalog.OfficialSourceID, Core: core})
@@ -72,7 +72,7 @@ func TestLiveLegacyZX81BlobSessionOpensHardwareRoom(t *testing.T) {
 // declared ZX81 tape unit picks the hardware room; a generic blob cassette
 // does not, whatever the core id.
 func TestLiveSetupRoomWithoutCatalogNeedsTheZX81TapeUnit(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := NewApp(nil, 1280, 720)
 	t.Cleanup(app.Stop)
 	if app.coreInfo != nil {
 		t.Fatal("NewApp kept a catalog store")

@@ -24,7 +24,9 @@ module fes_holly_region_line (
     wire index_t read_index = index_t'(read_address[21:4]);
     wire index_t fill_index = index_t'(fill_line);
     wire index_t snoop_index = index_t'(snoop_line);
-    wire same_physical_write = snoop && snoop_line == read_address[21:4];
+    // A hit requires both the registered index and tag to match the read.
+    // Compare the snoop with that resident line in parallel with read decode.
+    wire same_physical_write = snoop && snoop_line == {entry_q[255+TAG_BITS:256], index_q};
     wire same_slot = snoop_index == fill_index;
     wire same_bank = snoop_index[0] == fill_index[0];
     // In a one-port metadata bank, prefer a snoop over caching an

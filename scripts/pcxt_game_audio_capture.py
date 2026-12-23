@@ -12,17 +12,18 @@ import wave
 class AudioError(RuntimeError): pass
 MAX_PROGRESS_STALL_NS = 8_000_000_000
 KIT_CAPTURE = {
-    'A': {'card': 'S3', 'raw': 'usb-GENKI_ShadowCast_3_KT044001-video-index0',
-          'loop': 'fes-shadowcast-hil', 'service': 'fes-shadowcast-fanout.service',
-          'usb': ('32ed', '3701', 'KT044001')},
+    # Kit A's MS2109 is on clawz. Powerboat's fes-shadowcast-hil pulls the
+    # LAN video stream; there is no local USB capture or ALSA card for Kit A.
+    'A': {'loop': 'fes-shadowcast-hil', 'service': 'fes-shadowcast-fanout.service',
+          'bridge': 'clawz', 'stream': 'http://192.168.10.172:8092/stream'},
     'B': {'card': 'D4KPRO', 'raw': 'usb-ASUS_4KPRO_802B003090700329-video-index0',
           'loop': 'fes-4kpro-hil', 'service': 'fes-4kpro-fanout.service',
           'usb': ('0b05', '1ab9', '802B003090700329')},
-    # Kit D25's MacroSilicon MS2109 reports no USB serial, so it is bound by
-    # the Powerboat USB port it is plugged into as well as its vendor/product.
-    'D25': {'card': 'MS2109', 'raw': 'usb-MACROSILICON_2109-video-index0',
+    # Powerboat kept the DE25 loopback and service names when Kit D25 moved
+    # from an MS2109 to the ShadowCast 3.
+    'D25': {'card': 'S3', 'raw': 'usb-GENKI_ShadowCast_3_KT044001-video-index0',
             'loop': 'fes-ms2109-hil', 'service': 'fes-ms2109-fanout.service',
-            'usb': ('534d', '2109', None), 'port': '3-6'},
+            'usb': ('32ed', '3701', 'KT044001')},
 }
 # The DE25 kits share one manually switched HDMI capture.
 KIT_CAPTURE['CBL'] = KIT_CAPTURE['D25']
@@ -34,26 +35,29 @@ def kit_capture(kit):
     except (KeyError, TypeError):
         raise AudioError('unsupported kit capture mapping') from None
 
+def local_kit_capture(kit):
+    """Return a mapping that can bind local Powerboat USB video and ALSA audio."""
+    expected = kit_capture(kit)
+    if all(key in expected for key in ('card', 'raw', 'usb')):
+        return expected
+    bridge = expected.get('bridge')
+    if bridge:
+        raise AudioError('Kit '+str(kit)+' has no local Powerboat audio capture; HDMI is bridged from '+bridge)
+    raise AudioError('Kit '+str(kit)+' has no local Powerboat audio capture')
+
 def capture_identity(kit, *, sysroot=Path('/sys'), procroot=Path('/proc'), devroot=Path('/dev'), runner=subprocess.run):
     """Bind ALSA and fanout video to one expected physical USB capture card."""
-    expected = kit_capture(kit)
+    expected = local_kit_capture(kit)
     raw = devroot/'v4l/by-id'/expected['raw']
     loop = devroot/'v4l/by-id'/expected['loop']
-    port = expected.get('port')
     def usb(node):
         node=node.resolve(strict=True)
         for parent in (node,*node.parents):
-            if not ((parent/'idVendor').is_file() and (parent/'idProduct').is_file()):
-                continue
-            if port is not None:
-                if parent.name != port: raise AudioError('USB capture is not on its expected port')
-                serial=None
-            elif (parent/'serial').is_file():
-                serial=(parent/'serial').read_text().strip()
-            else:
+            if not all((parent/name).is_file() for name in ('idVendor','idProduct','serial')):
                 continue
             return {'path':str(parent),'vendor':(parent/'idVendor').read_text().strip().lower(),
-                    'product':(parent/'idProduct').read_text().strip().lower(),'serial':serial}
+                    'product':(parent/'idProduct').read_text().strip().lower(),
+                    'serial':(parent/'serial').read_text().strip()}
         raise AudioError('USB capture identity unavailable')
     try:
         card=(procroot/'asound'/expected['card']).resolve(strict=True).name
@@ -85,7 +89,7 @@ def capture_identity(kit, *, sysroot=Path('/sys'), procroot=Path('/proc'), devro
 
 class AudioRecorder:
     def __init__(self, evidence, kit):
-        expected = kit_capture(kit)
+        expected = local_kit_capture(kit)
         self.evidence = Path(evidence)
         self.device = 'hw:CARD='+expected['card']+',DEV=0'
         self.kit = kit

@@ -1054,6 +1054,41 @@ Mode 1 data tracks, 2048-byte Mode 1 tracks (CHD), and stereo CD audio tracks.
 Full-size discs use the kit's FESDATA3 storage and can take longer to launch
 than cartridges.
 
+## Dreamcast GDI
+
+On DE25-Nano, install one sealed `fes.dreamcast` CPU HDMI package with
+`core-install` as above. Configure the host with your own 2 MiB boot ROM.
+The 128 KiB flash dump is optional. Leave its key out for erased flash.
+
+```toml
+[[libraries]]
+id = "dc-discs"
+system = "dc"
+root = "/path/to/Dreamcast"
+
+[firmware]
+dreamcast_bios = "/path/to/dc_boot.bin"
+dreamcast_flash = "/path/to/dc_flash.bin"
+```
+
+Restart the host after editing its configuration, scan the library, then
+choose a GDI or a standalone v5 GD-ROM CHD in **Dreamcast** and press
+**Play**. Keep each GDI beside its track files. For CHD, the host reads
+the compressed disc directly. No external extractor or expanded host copy
+is needed. The supported layout uses CHGD metadata, raw Mode 1 data and
+audio, with the first high-density track at LBA 45000. A BIOS-only entry under **FPGA cores** can be created with
+`fogcast --api http://127.0.0.1:8787 --json core-entry 'Dreamcast BIOS' PACKAGE_ID`.
+Use **Stop** before switching games. The first launch transfers a private
+copy of the firmware and disc to the kit's FESDATA3 disk cache. Subsequent
+launches reuse matching contents. The combined image must fit in 2 GiB.
+
+This is a work in progress. Start with one pad on port 1 and use the D-pad,
+A, B and Start. The session is volatile. Changes to flash or game progress
+are lost on Stop. Ordinary CD CHDs, parent-dependent CHDs and CDI images
+can appear in the catalog but cannot launch. Direct SD card launches in
+FesOS still require GDI. The HPS boot profile advances the CD audio position without playing
+CD audio tracks. Game compatibility and rendering speed vary.
+
 ## PlayStation BIN/CUE and CHD
 
 On DE25-Nano, install one `mister.psx` package built for the

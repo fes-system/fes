@@ -47,7 +47,7 @@ Accepted sequence acknowledges the command. Current sequence/slot describe the
 frame selected for scanout. Under standalone DE25 MENU (`COMPLETE_FRAME_ACK=0`),
 displayed sequence/slot acknowledge early back-slot handoff once `FETCH ->
 DISPLAY` latches active scan cleanly (`presentable` and error/underflow free),
-allowing 60.0 Hz tear-free double-buffered flips on the two-slot grant while
+allowing full-rate (60 or 50 Hz) tear-free double-buffered flips on the two-slot grant while
 still fencing every active pixel against underflow or memory error (`COMPLETE_FRAME_ACK=1`
 retains end-of-frame acknowledgement where selected).
 There is one pending submission. The previous slot becomes reusable only when
@@ -55,6 +55,20 @@ accepted, current and displayed identities agree with that pending submission
 and Pending is clear. Reading accepted identity alone never releases a slot.
 The single writable 8 MiB client mapping does not enforce per-slot write leases;
 clients must draw only into the reported back slot and stop writing at publish.
+
+MODE720P60 (`16`) and MODE720P50 (`32`) pick the output rate. Both rasters are
+1280×720 at 74.25 MHz with 750 lines; 50 Hz (VIC 19) only widens the horizontal
+front porch from 110 to 440 pixels, 1650 to 1980 per line. The request is taken
+at the next frame boundary whether or not a frame is being fetched, and changes
+no grant, slot, sequence or error. It survives STOP and CLEAR; a new
+configuration of the FPGA starts at 60 Hz.
+
+Reading `0c` returns the output mode: bit 31 set where the scanout has these
+commands, bit 0 the requested and bit 1 the running rate (set for 50 Hz). An
+older 1.3 scanout reads zero there and latches a command fault on both
+commands, so an owner must see bit 31 before writing one. The version stays 1.3
+because owners check it exactly and nothing else changed. Bit 30 is set by a
+guard that has the display EDID registers below.
 
 STOP (`2`) stops new fetches, holds presented requests stable through acceptance
 and drains all accepted responses. It clears uncompleted pending state but
@@ -90,13 +104,13 @@ Readiness never proves STOP/drain or retires outstanding memory traffic.
 ## Register layout
 
 Generated C/Verilog constants are authoritative. Offsets are bytes, registers
-are 32 bits, staged writes honor byte enables, unused reads return zero and
+are 32 bits, staged writes honor byte enables, unused reads return zero (including `0c` on a scanout without output modes) and
 read-only writes have no effect.
 
 | Offset | Register |
 | --- | --- |
 | `00`, `04` | Identity `0x44325343`, version `0x00010003` |
-| `08`, `0c` | Live status, command |
+| `08`, `0c` | Live status, command (reads the output mode) |
 | `10`, `14`, `18` | Staged DMA base low/high, allocation span |
 | `1c`, `20`, `24`, `28` | Staged generation low/high, sequence, slot |
 | `2c` | Snapshot serial |
@@ -177,12 +191,24 @@ peripheral reset, so its release does not wait for pixel PLL lock.
 | `88`, `8c` | Live status, sticky faults |
 | `90` | Nonzero 32-bit software epoch, write once until peripheral reset |
 | `94` | Timeout bound in system cycles (100,000) |
+| `98` | EDID status; a write selects the byte offset that `9c` reads |
+| `9c` | Four EDID bytes at the selected offset, first byte lowest |
+
+The EDID registers exist only where command readback bit 30 is set; any other
+guard takes the access as a fault. The FPGA reads the display's first 256 EDID
+bytes over the HDMI transmitter's I2C bus after configuration and after each
+hotplug. Status bits 7:0 are the result: `0` reading, `1` complete, `2` the
+display gave no EDID, `3` the transmitter did not acknowledge. Bit 31 is set
+only with a complete result. Bits 15:8 count readings, so equal status before
+and after copying means the bytes belong together. Nothing is checked here:
+the reader verifies the header, checksums and extension count.
 
 Status bits are Poisoned `1`, Pending downstream transaction `2`, Accepted
 by downstream `4`, EpochSet `8`. Fault bits are Timeout `1`, downstream
 Response error `2`, UnexpectedResponse `4`, invalid Access `8`. Reads/writes
 must be aligned full words; other accesses poison without forwarding. Only the
-epoch is writable locally, exactly once with a nonzero value; local fault/status
+EDID offset and the epoch are writable locally, the epoch exactly once with a
+nonzero value; local fault/status
 has no clear command. Epoch is an exclusive kernel owner's identity marker,
 not proof of endpoint reset, DMA drain, domain lifetime or allocation ownership.
 A new owner must refuse a nonzero preexisting epoch; reuse/wrap is forbidden.

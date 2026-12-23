@@ -901,7 +901,7 @@ func TestProgramMultiInputPlatformTenfootBluetoothSettings(t *testing.T) {
 	}
 	srv := httptest.NewServer(http.NotFoundHandler())
 	defer srv.Close()
-	app := tenfoot.NewApp(tenfoot.NewClient(srv.URL, srv.Client()), 1280, 720, 4)
+	app := tenfoot.NewApp(tenfoot.NewClient(srv.URL, srv.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	if err := app.SetBluetooth(p); err != nil {
 		t.Fatal(err)
@@ -1393,7 +1393,7 @@ func TestProgramMultiInputPlatformControllersUIFamilyGlyphsAndPerPadProfiles(t *
 		}
 	})
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -1749,7 +1749,7 @@ func TestProgramMultiInputPlatformRefreshesPadIdentityOnBluetoothGeneration(t *t
 		t.Fatalf("WritePreferences: %v", err)
 	}
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -1813,7 +1813,7 @@ func TestProgramMultiInputPlatformQueuedPadEdgesAndGenericHIDLearn(t *testing.T)
 		}
 	})
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -1993,7 +1993,7 @@ func TestProgramMultiInputPlatformProfilesApplyToKeyboardEmulatedCore(t *testing
 		t.Fatalf("WritePreferences: %v", err)
 	}
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -2084,7 +2084,7 @@ func TestProgramMultiInputPlatformGenericHIDHighButtonsAndExtraAxes(t *testing.T
 		}
 	})
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -2315,7 +2315,7 @@ func TestProgramMultiInputMenuServiceFastDefersPairingToggle(t *testing.T) {
 
 func TestProgramMultiInputPlayerPortSwapRoutesCorePortsAndGuardsRunning(t *testing.T) {
 	f, b, c := backendFixture(t)
-	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second}), 1280, 720, 40)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second}), 1280, 720)
 	bus := newMultiTestBus()
 	hub, err := usbhub.NewHub(bus, usbhub.Config{Now: func() time.Time { return time.Unix(500, 0) }})
 	if err != nil {
@@ -2453,7 +2453,7 @@ func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
 		}
 	})
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -2614,7 +2614,7 @@ func TestProgramMultiInputSelectStartSettingsChord(t *testing.T) {
 func TestProgramMultiInputLocalConsoleRouting(t *testing.T) {
 	_, b, _ := backendFixture(t)
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	gotCh := make(chan byte, 16)
 	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
 		var buf [16]byte

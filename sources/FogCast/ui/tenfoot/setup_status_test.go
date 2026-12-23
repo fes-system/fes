@@ -73,7 +73,7 @@ func TestSetupGrowsTheDataPartitionWithoutAsking(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.mu.Lock()
@@ -186,7 +186,7 @@ func TestSetupCoresReportsAFailedSourceCheck(t *testing.T) {
 // them finish.
 func TestSetupUpdateStepFollowsRunningDownloads(t *testing.T) {
 	svc := &fakeUpdatesCatalogSvc{snap: rooms.CatalogSnapshot{Jobs: []rooms.CatalogJobItem{{ID: "j", Kind: "core", TargetID: "fes.zx81", Phase: "downloading"}}}}
-	app := newTestApp(nil, 1280, 720, 0)
+	app := newTestApp(nil, 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetCatalogService(svc)
@@ -234,7 +234,7 @@ func TestSetupSystemsStepInstallsFromTheCatalog(t *testing.T) {
 				Firmware: []rooms.CatalogFirmwareItem{{ID: "fes-open-zx81", Name: "FES Open ROM", Licence: "GPL-2.0-or-later"}}},
 		},
 	}}
-	app := newTestApp(nil, 1280, 720, 0)
+	app := newTestApp(nil, 1280, 720)
 	app.SetTheme(theme.Retro())
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())

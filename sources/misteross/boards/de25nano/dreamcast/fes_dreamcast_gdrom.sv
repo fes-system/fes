@@ -2,7 +2,7 @@
 // and stages one DMA word at a time. All ports are on the Holly bus clock.
 // FES_DC_LEAN_TELEMETRY removes the passive PRF1/TAT1/VBT1 history/C2D1 capture
 // and the AICA reset trace. The transport, menu controller, 239-line control
-// and three live counters remain; selector 0x99 then reads LTM1.
+// and three live counters remain. Only the measurement keeps RCL1 history.
 module fes_dreamcast_gdrom (
 `ifdef FES_DC_GAPC_DIAGNOSTIC
     input logic [31:0] diag_trace_value,
@@ -424,6 +424,38 @@ module fes_dreamcast_gdrom (
             if (scanout_latch) scan_seq <= scan_seq + 32'd1;
         end
 
+`ifndef FES_DC_PLAYABLE
+    // Passive Holly event history. TA already stages one clock, so delay
+    // the other pulse sources to match it. Stored tick is the commit edge,
+    // one clock after ALL events in the same row. No backpressure or clear
+    // command. Only the producer pointer resets, making old rows invisible.
+    logic record_live;
+    logic [5:0] render_events;
+    wire [11:0] render_flags = {render_events[5], trace_ta[7], trace_ta[12:8], render_events[4:0]};
+    logic [15:0] record_head;
+    (* ramstyle = "M20K, no_rw_check" *) logic [39:0] render_log [0:511];
+    logic [39:0] selected_record;
+    always_ff @(posedge clk) begin
+        record_live <= running && !reset;
+        render_events <= {trace_fb_register[32:25] == {1'b1, 7'h51},
+                          trace_video_events[2], trace_render[1], trace_render[5],
+                          trace_render[0], trace_fb_register[32:25] == {1'b1, 7'h05}};
+        if (reset || !running)
+            record_head <= '0;
+        else if (record_live && |render_flags)
+            record_head <= record_head + 16'd1;
+    end
+    // Read a committed slot with bits 16:8 of TraceIndex. The host samples
+    // head before and after the batch and rejects overwritten slots, even
+    // if the two reads straddle the ring wrap.
+    always_ff @(posedge clk) begin
+        if (record_live && |render_flags)
+            render_log[record_head[8:0]] <= {render_flags, ticks[27:0]};
+        if (select_trace)
+            selected_record <= render_log[host_writedata[16:8]];
+    end
+`endif
+
     // The machine keeps its trace ports. Without a load here, synthesis
     // removes their producers.
     wire unused_lean_telemetry = &{1'b0, cpu_clk, trace_retired_pc, trace_fault_pc, trace_fault,
@@ -575,6 +607,12 @@ module fes_dreamcast_gdrom (
             8'h90: selected_trace = ticks;
             8'h91: selected_trace = frame_seq;
             8'h92: selected_trace = scan_seq;
+`ifndef FES_DC_PLAYABLE
+            8'h93: selected_trace = 32'h52434c31; // RCL1
+            8'h94: selected_trace = {16'b0, record_head};
+            8'h95: selected_trace = selected_record[31:0];
+            8'h96: selected_trace = {24'b0, selected_record[39:32]};
+`endif
 
             8'h99: selected_trace = 32'h4c544d31; // LTM1
             8'ha0: selected_trace = 32'h56425431; // VBT1 control and live status

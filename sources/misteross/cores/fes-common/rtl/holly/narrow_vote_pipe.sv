@@ -57,8 +57,12 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire [1:0] issue_uv_adjust = (direct_five || width_six || finer) ?
                                  {1'b0,third_bit} : uv_adjust[1:0];
     wire [1:0] active_uv_adjust=front_x ? issue_uv_adjust : hold_uv_adjust;
-    wire signed [28:0] n0=(29'($signed(front_coeff[35:24]))<<<10)-29'(gu);
-    wire signed [28:0] n1=(29'($signed(front_coeff[23:12]))<<<10)-29'(gv);
+    logic signed [26:0] prod_u,prod_v;
+    logic [23:0] coeff_d;
+    logic [28:0] q_d;
+    logic denom_ok;
+    wire signed [28:0] n0=(29'($signed(coeff_d[23:12]))<<<10)-29'(prod_u);
+    wire signed [28:0] n1=(29'($signed(coeff_d[11:0]))<<<10)-29'(prod_v);
     // Both vote orders store 22-bit unsigned magnitudes. Normalize
     // both out of the full representable magnitude range and still
     // reject the asymmetric two's-complement endpoint -2^22.
@@ -78,7 +82,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire [2:0] q_shift=3'(active_uv_adjust)+3'(!front_half);
     wire signed [32:0] axis_q=$signed({mate,11'b0})>>>q_shift;
     wire mate_q_valid=!(|axis_q[32:29]) && axis_q!=0;
-    wire axis_ok=fits(n0) && fits(n1) && (!front_en || mate_q_valid);
+    wire axis_ok=fits(n0) && fits(n1) && denom_ok;
     logic both_possible;
     logic token_possible_1,token_possible_2;
     logic [3:0][21:0] mags;
@@ -90,28 +94,56 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     logic wide_mode, wide_cap_eight, wide_cap_five, wide_cap_six, wide_1, wide_2;
     logic [1:0] wide_origin_bias;
     wire [3:0] cap = wide_cap_five ? 4'd5 : wide_cap_six ? 4'd6 : wide_cap_eight ? 4'd8 : 4'd7;
-    wire [28:0] store_q=axis_q[28:0];
+    wire [28:0] store_q=q_d;
     wire [21:0] store_mag0=mag(n0);
     wire [21:0] store_mag1=mag(n1);
     // Legacy slots are X upper, Y upper, X lower, Y lower. The wide
     // mode uses X low, X high, Y low, Y high, still on four slots.
-    wire axis = wide_mode ? step[1] : step[0];
-    wire [21:0] mag_a = axis ? mags[2] : mags[0];
-    wire [21:0] mag_b = axis ? mags[3] : mags[1];
-    wire [28:0] q_axis = resident_q[axis];
-    wire [21:0] either_mag = mag_a | mag_b;
-    logic [4:0] mag_msb, q_msb;
+    logic issue_possible;
+    logic x_issue;
+    logic y_issue;
+    logic axis_valid;
+    logic [1:0] axis_step;
+    logic [3:0] next_base;
+    logic next_wide_mode;
+    logic next_wide_cap_eight;
+    logic next_wide_cap_five;
+    logic next_wide_cap_six;
+    logic [1:0] next_wide_origin_bias;
+    wire axis = wide_mode ? axis_step[1] : axis_step[0];
+    wire [21:0] raw_mag_a = axis ? mags[2] : mags[0];
+    wire [21:0] raw_mag_b = axis ? mags[3] : mags[1];
+    wire [28:0] raw_q_axis = resident_q[axis];
+    wire [21:0] raw_either_mag = raw_mag_a | raw_mag_b;
+    logic [4:0] raw_mag_msb, raw_q_msb;
     always_comb begin
-        mag_msb=0; q_msb=0;
-        for(int i=1;i<22;i++) if(either_mag[i]) mag_msb=5'(i);
-        for(int i=1;i<29;i++) if(q_axis[i]) q_msb=5'(i);
+        raw_mag_msb=0; raw_q_msb=0;
+        for(int i=1;i<22;i++) if(raw_either_mag[i]) raw_mag_msb=5'(i);
+        for(int i=1;i<29;i++) if(raw_q_axis[i]) raw_q_msb=5'(i);
     end
-    wire signed [5:0] seed=$signed({1'b0,mag_msb})-$signed({1'b0,q_msb})+6'sd7-$signed({4'd0,wide_origin_bias});
-    wire signed [5:0] probe_t=seed+$signed({5'b00000,step[0]});
-    wire active_wide_probe=(|either_mag) && (probe_t>=0) && (probe_t<$signed({2'b00,cap}));
-    wire [3:0] legacy_threshold=step[1] ? base-1'b1 : base;
-    wire [3:0] threshold=wide_mode ? (active_wide_probe ? probe_t[3:0]+4'(wide_origin_bias) : 4'd0) : legacy_threshold;
-    wire threshold_valid=wide_mode ? active_wide_probe : threshold<=8;
+    wire current_possible=axis_step==0 ? possible : both_possible;
+    wire output_possible=current_possible && (!wide_mode ||
+        (resident_q[0]!=0 && (axis_step==0 || resident_q[1]!=0)));
+    logic [21:0] mag_a;
+    logic [21:0] mag_b;
+    logic [28:0] q_axis;
+    logic [4:0] mag_msb;
+    logic [4:0] q_msb;
+    logic [1:0] msb_step;
+    logic [3:0] msb_cap;
+    logic msb_wide_mode;
+    logic [1:0] msb_wide_origin_bias;
+    logic [3:0] msb_base;
+    logic msb_valid;
+    logic msb_possible;
+    logic msb_output;
+    wire [21:0] either_mag=mag_a|mag_b;
+    wire signed [5:0] seed=$signed({1'b0,mag_msb})-$signed({1'b0,q_msb})+6'sd7-$signed({4'd0,msb_wide_origin_bias});
+    wire signed [5:0] probe_t=seed+$signed({5'b00000,msb_step[0]});
+    wire active_wide_probe=(|either_mag) && (probe_t>=0) && (probe_t<$signed({2'b00,msb_cap}));
+    wire [3:0] legacy_threshold=msb_step[1] ? msb_base-1'b1 : msb_base;
+    wire [3:0] threshold=msb_wide_mode ? (active_wide_probe ? probe_t[3:0]+4'(msb_wide_origin_bias) : 4'd0) : legacy_threshold;
+    wire threshold_valid=msb_wide_mode ? active_wide_probe : threshold<=8;
     function automatic logic [3:0] clip_level(input logic signed [5:0] level,
                                                input logic [3:0] width_cap);
         if(level<=0) return 4'd0;
@@ -124,38 +156,54 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     logic [3:0] axis_low, axis_high;
     wire [3:0] pair_low=axis_low>x_low ? axis_low : x_low;
     wire [3:0] pair_high=axis_high>x_high ? axis_high : x_high;
-    wire [29:0] ax=30'(mag_a)<<(4'd8-threshold);
-    wire [29:0] bx=30'(mag_b)<<(4'd8-threshold);
-    wire [29:0] hi=ax>=bx?ax:bx;
-    wire [29:0] lo=ax>=bx?bx:ax;
     wire [4:0] scaled_mag_msb=mag_msb + (5'd8-{1'b0,threshold});
     wire [4:0] legacy_top=((|either_mag) && scaled_mag_msb>q_msb) ? scaled_mag_msb : q_msb;
-    wire [4:0] wide_top=q_msb+5'(!step[0]);
-    wire [4:0] top=wide_mode ? wide_top : legacy_top;
+    wire [4:0] wide_top=q_msb+5'(!msb_step[0]);
+    wire [4:0] top=msb_wide_mode ? wide_top : legacy_top;
     // Legacy out-of-range slots have no vote. Both modes use the same
     // normalization as the normalized max for every actual vote.
     wire [4:0] shift=(threshold_valid && top>5'd13) ? top-5'd13 : 5'd0;
-    logic [1:0] cheap, cheap_1, cheap_2, vote;
-    wire current_possible=step==0 ? possible : both_possible;
-    wire output_possible=current_possible && (!wide_mode ||
-        (resident_q[0]!=0 && (step==0 || resident_q[1]!=0)));
-    wire slot_possible=current_possible && q_axis!=0 && threshold_valid;
+    logic [1:0] vote;
+    wire slot_possible=msb_possible && q_axis!=0 && threshold_valid;
 
-    wire [35:0] times3=36'(q_axis)+(36'(q_axis)<<1);
-    wire [35:0] times27=times3+(times3<<3);
-    wire [35:0] times91=(36'(q_axis)<<6)+times27;
+    logic [21:0] leg_a;
+    logic [21:0] leg_b;
+    logic [21:0] leg_q;
+    logic [3:0] leg_threshold;
+    logic [4:0] leg_shift;
+    logic scale_valid;
+    logic scale_possible;
+    logic scale_vote;
+    logic scale_wide;
+    logic [1:0] scale_tag;
+    logic [3:0] scale_base;
+    logic [3:0] scale_lo;
+    logic [3:0] scale_hi;
+    logic [3:0] scale_seed_low;
+    logic [3:0] scale_seed_high;
+    // Express the upper bound as two unsorted linear forms. With
+    // Q divisible by 128 the RHS coefficient fits 16 bits for t<=8.
+    // The lower bound 64*hi >= 91*Q already implies square raise,
+    // even after truncation to 14 bits (one leading bit at bit 13).
+    wire [15:0] coefficient = 16'd181 << leg_threshold;
+    (* multstyle="dsp" *) wire [37:0] limit_product = leg_q*coefficient;
+    logic [37:0] limit_1;
+    logic [23:0] ab_1, ba_1;
+    logic drop_2;
+    wire drop_1 = (|limit_1[37:31]) ||
+                  ({ab_1,7'b0}<limit_1[30:0] && {ba_1,7'b0}<limit_1[30:0]);
 
-    wire signed [36:0] quick_delta=$signed(37'(hi)<<6)-$signed({1'b0,times91});
-    wire signed [38:0] low_delta=(39'(quick_delta)<<<1)+$signed(39'(lo)<<6)+$signed(39'(q_axis));
-    wire quick_raise= !quick_delta[36];
-    wire quick_drop=low_delta<0;
-    always_comb begin
-        cheap=2;
-        if(slot_possible) begin
-            if(quick_raise) cheap=1;
-            else if(quick_drop) cheap=0;
-        end
-    end
+    // Three independently rounded slices, with a shared one-hot scale
+    // for the two legs. The largest slice is max(29,28)-13+8=24.
+    wire [4:0] slice = leg_shift + {1'b0,leg_threshold};
+    wire [24:0] leg_scale = 25'h1000000 >> slice;
+    wire [16:0] q_scale = 17'h10000 >> leg_shift;
+    (* multstyle="dsp" *) wire [46:0] product_a = leg_a * leg_scale;
+    (* multstyle="dsp" *) wire [46:0] product_b = leg_b * leg_scale;
+    (* multstyle="dsp" *) wire [38:0] product_q = leg_q * q_scale;
+    wire [13:0] scaled_a = product_a[29:16];
+    wire [13:0] scaled_b = product_b[29:16];
+    wire [13:0] scaled_q_axis = product_q[22:9];
     logic valid_vote_1,valid_vote_2;
     logic inexact_1,inexact_2;
     logic [13:0] norm_a,norm_b,norm_q;
@@ -172,9 +220,10 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire raising=!residual[29] && ((|residual[28:16]) || residual[15:0]>=err_q);
     wire falling=residual[29] && (!( &residual[28:16]) || low_plus_err<17'h10000);
     always_comb begin
-        vote=cheap_2;
-        if(valid_vote_2 && cheap_2==2) begin
-            if(raising) vote=1;
+        vote=2;
+        if(valid_vote_2) begin
+            if(drop_2) vote=0;
+            else if(raising) vote=1;
             else if(falling) vote=0;
         end
     end
@@ -186,56 +235,102 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     end
     always_ff @(posedge clk) begin
         if(reset) begin
-            busy<=0; step<=0; valid_1<=0; valid_2<=0; out_valid<=0;
+            busy<=0; step<=0; x_issue<=0; y_issue<=0; axis_valid<=0; msb_valid<=0; scale_valid<=0; valid_1<=0; valid_2<=0; out_valid<=0;
             wide_exact<=0; wide_retry<=0;
         end else if(advance) begin
+            x_issue <= in_valid && in_ready;
+            y_issue <= busy && step==0;
+            prod_u <= gu;
+            prod_v <= gv;
+            coeff_d <= front_coeff[35:12];
+            q_d <= axis_q[28:0];
+            denom_ok <= !front_en || mate_q_valid;
+            if(x_issue) begin
+                resident_q[0]<=store_q;
+                mags[0]<=store_mag0;mags[1]<=store_mag1;
+                possible<=issue_possible && axis_ok;
+            end
+            if(y_issue) begin
+                resident_q[1]<=store_q;
+                mags[2]<=store_mag0;mags[3]<=store_mag1;
+                both_possible<=possible && axis_ok;
+            end
             if(in_valid && in_ready) begin
                 busy<=1;
                 step<=0;
-                base<=affine;
-                wide_mode<=wide_cap_valid;
-                wide_cap_eight<=wide_cap==8;
-                wide_cap_five<=wide_cap==5;
-                wide_cap_six<=wide_cap==6;
+                next_base<=affine;
+                next_wide_mode<=wide_cap_valid;
+                next_wide_cap_eight<=wide_cap==8;
+                next_wide_cap_five<=wide_cap==5;
+                next_wide_cap_six<=wide_cap==6;
                 // Relative to 256 texels, 32 and 64 texels subtract three
                 // and two binary orders. A common shift of the coordinates
                 // restores that many orders at the threshold instead of
                 // widening the stored numerators.
-                wide_origin_bias<=direct_five ? ~uv_adjust[1:0] :
+                next_wide_origin_bias<=direct_five ? ~uv_adjust[1:0] :
                                   width_six ? (third_bit ? 2'd0 : 2'd2-uv_adjust[1:0]) :
                                   finer ? 2'd0-uv_adjust[1:0] : 2'd0;
-                possible<=((PREPARED_Q || wide_enable) ? q[19] : q!=0) && !(|scaled_q[36:19]) &&
+                issue_possible<=((PREPARED_Q || wide_enable) ? q[19] : q!=0) && !(|scaled_q[36:19]) &&
                           (!half_texture || issue_uv_adjust!=0 || !scaled_q[18]) &&
                           (!issue_q[19] || (wide_cap==7 && half_texture && mate_enable && issue_uv_adjust[1])) &&
                           (wide_cap_valid ? affine<=wide_cap : affine<=7) &&
                           (!finer || (wide_enable && wide_cap==7 && half_texture && mate_enable && uv_adjust[1])) &&
-                          (!width_six || (!half_texture && mate_enable)) && axis_ok;
+                          (!width_six || (!half_texture && mate_enable));
                 hold_u<=u10;hold_v<=v10;hold_coeff<=coeff[35:0];
                 hold_scaled<=issue_q;hold_half<=half_texture;
                 hold_en<=mate_enable;hold_side<=mate_parity[1];
                 hold_uv_adjust<=issue_uv_adjust;
-                resident_q[0]<=store_q;
-                mags[0]<=store_mag0;mags[1]<=store_mag1;
             end else if(busy) begin
-                if(step==0) begin
-                    resident_q[1]<=store_q;
-                    mags[2]<=store_mag0;mags[3]<=store_mag1;
-                    both_possible<=possible&&axis_ok;
-                end
                 step<=step+1'b1;
                 if(step==3) busy<=0;
             end
-            valid_1<=busy; valid_2<=valid_1;
-            token_possible_1<=output_possible;token_possible_2<=token_possible_1;
-            wide_1<=wide_mode; wide_2<=wide_1;
-            seed_low_1<=(|either_mag) ? clip_level(seed,cap) : 4'd0;
-            seed_high_1<=(|either_mag) ? clip_level(seed+6'sd2,cap) : 4'd0;
+            axis_valid <= busy;
+            axis_step <= step;
+            base <= next_base;
+            wide_mode <= next_wide_mode;
+            wide_cap_eight <= next_wide_cap_eight;
+            wide_cap_five <= next_wide_cap_five;
+            wide_cap_six <= next_wide_cap_six;
+            wide_origin_bias <= next_wide_origin_bias;
+            mag_a <= raw_mag_a;
+            mag_b <= raw_mag_b;
+            q_axis <= raw_q_axis;
+            mag_msb <= raw_mag_msb;
+            q_msb <= raw_q_msb;
+            msb_step <= axis_step;
+            msb_cap <= cap;
+            msb_wide_mode <= wide_mode;
+            msb_wide_origin_bias <= wide_origin_bias;
+            msb_base <= base;
+            msb_valid <= axis_valid;
+            msb_possible <= current_possible;
+            msb_output <= output_possible;
+            leg_a <= mag_a;
+            leg_b <= mag_b;
+            leg_q <= q_axis[28:7];
+            leg_threshold <= threshold;
+            leg_shift <= shift;
+            scale_valid <= msb_valid;
+            scale_possible <= msb_output;
+            scale_vote <= slot_possible;
+            scale_wide <= msb_wide_mode;
+            scale_tag <= msb_step;
+            scale_base <= msb_base;
+            scale_lo <= clip_level(probe_t,msb_cap);
+            scale_hi <= clip_level(probe_t+6'sd1,msb_cap);
+            scale_seed_low <= (|either_mag) ? clip_level(seed,msb_cap) : 4'd0;
+            scale_seed_high <= (|either_mag) ? clip_level(seed+6'sd2,msb_cap) : 4'd0;
+            valid_1<=scale_valid; valid_2<=valid_1;
+            token_possible_1<=scale_possible;token_possible_2<=token_possible_1;
+            wide_1<=scale_wide; wide_2<=wide_1;
+            seed_low_1<=scale_seed_low;
+            seed_high_1<=scale_seed_high;
             seed_low_2<=seed_low_1; seed_high_2<=seed_high_1;
-            bound_lo_1<=clip_level(probe_t,cap);
-            bound_hi_1<=clip_level(probe_t+6'sd1,cap);
+            bound_lo_1<=scale_lo;
+            bound_hi_1<=scale_hi;
             bound_lo_2<=bound_lo_1; bound_hi_2<=bound_hi_1;
-            tag_1<=step; tag_2<=tag_1;
-            base_1<=base; base_2<=base_1;
+            tag_1<=scale_tag; tag_2<=tag_1;
+            base_1<=scale_base; base_2<=base_1;
             out_valid<=valid_2 && tag_2==3;
             if(valid_2 && wide_2) case(tag_2)
                 0,2: begin prev_low<=axis_low; prev_high<=axis_high; end
@@ -261,10 +356,13 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
             endcase
         end
         if(advance) begin
-            norm_a<=14'(ax>>shift); norm_b<=14'(bx>>shift); norm_q<=14'(q_axis>>shift);
-            cheap_1<=cheap;cheap_2<=cheap_1;
-            valid_vote_1<=slot_possible;valid_vote_2<=valid_vote_1;
-            inexact_1<=shift!=0;inexact_2<=inexact_1;
+            norm_a<=scaled_a; norm_b<=scaled_b; norm_q<=scaled_q_axis;
+            limit_1<=limit_product;
+            ab_1<={1'b0,leg_a,1'b0}+24'(leg_b);
+            ba_1<={1'b0,leg_b,1'b0}+24'(leg_a);
+            drop_2<=drop_1;
+            valid_vote_1<=scale_vote;valid_vote_2<=valid_vote_1;
+            inexact_1<=leg_shift!=0;inexact_2<=inexact_1;
             aa<=norm_a*norm_a;bb<=norm_b*norm_b;qq<=norm_q*norm_q;
             uncertain_hr_2<=((31'(norm_a)+31'(norm_b))<<1)+31'd2;
             uncertain_q_2<=(31'(norm_q)<<2)+31'd2;
@@ -282,31 +380,56 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     end
     // Ownership is checked against the unscaled mate by the sampler.
     // Independently check the two stored denominators after UV scaling.
-    logic [1:0][28:0] q_token, stored_token;
+    logic [1:0][28:0] q_token, stored_token, stored_q;
+    logic [1:0] stored_uv;
+    logic [1:0][39:0] input_q;
     // The bounds and squared products above fit without truncation.
     always_ff @(posedge clk) if (!reset && valid_2 && valid_vote_2) begin
         assert(uncertain_hr_2[30:16]==0 && uncertain_q_2[30:16]==0);
         assert(norm2[30:29]==0 && twice_q[30:29]==0);
     end
+    wire [28:0] check_q={leg_q,7'b0};
+    wire [29:0] ax=30'(leg_a)<<(4'd8-leg_threshold);
+    wire [29:0] bx=30'(leg_b)<<(4'd8-leg_threshold);
+    wire [29:0] hi=ax>=bx?ax:bx;
+    wire [29:0] lo=ax>=bx?bx:ax;
+    logic ref_raise_1,ref_raise_2,ref_drop_1,ref_drop_2;
+    always_ff @(posedge clk) if (!reset && advance) begin
+        ref_raise_1<=38'(hi)*64 >= 38'(check_q)*91;
+        ref_drop_1<=39'(hi)*128+39'(lo)*64 < 39'(check_q)*181;
+        ref_raise_2<=ref_raise_1;
+        ref_drop_2<=ref_drop_1;
+        if(valid_2 && valid_vote_2) begin
+            assert(ref_drop_2==drop_2);
+            assert(!ref_raise_2 || vote==1);
+        end
+    end
+    always_ff @(posedge clk) if(!reset && advance && msb_valid && slot_possible) assert(q_axis[6:0]==0);
     // Independent original normalization check while a vote is live.
-    always_ff @(posedge clk) if(!reset && advance && busy && slot_possible) begin
+    always_ff @(posedge clk) if(!reset && advance && scale_valid && scale_vote) begin
         logic [29:0] old_max;
         logic [4:0] old_shift;
-        assert(threshold<=8);
-        old_max=hi>={1'b0,q_axis} ? hi : {1'b0,q_axis};
+        assert(leg_threshold<=8);
+        assert(scaled_a==14'(ax>>leg_shift) && scaled_b==14'(bx>>leg_shift));
+        assert(scaled_q_axis==14'(check_q>>leg_shift));
+        assert(slice<=24 && leg_shift<=16);
+        old_max=hi>={1'b0,check_q} ? hi : {1'b0,check_q};
         old_shift=0;
         for(int i=14;i<30;i++) if(old_max[i]) old_shift=5'(i-13);
-        assert(shift==old_shift) else $fatal(1,"wide shift diverged from square domain");
+        assert(leg_shift==old_shift) else $fatal(1,"wide leg_shift diverged from square domain");
     end
     always_ff @(posedge clk) if(!reset) begin
         if(in_valid && in_ready) begin
-            q_token<={mate_q[1][28:0],mate_q[0][28:0]};
-            for (int d=0;d<2;d++)
-                stored_token[d]<=29'($signed(mate_q[d])>>>issue_uv_adjust);
+            input_q<=mate_q; q_token<={mate_q[1][28:0],mate_q[0][28:0]};
         end
-        for (int d=0;d<2;d++) if (busy && (d==0 || step!=0)) begin
+        if (advance && x_issue) begin
+            stored_uv<=hold_uv_adjust; stored_q<=q_token;
+            for (int d=0;d<2;d++)
+                stored_token[d]<=29'($signed(input_q[d])>>>hold_uv_adjust);
+        end
+        for (int d=0;d<2;d++) if (axis_valid && (d==0 || axis_step!=0)) begin
             assert(resident_q[d]==stored_token[d]);
-            assert((resident_q[d]<<hold_uv_adjust)==q_token[d]);
+            assert((resident_q[d]<<stored_uv)==stored_q[d]);
         end
         if(advance && ((in_valid && in_ready) || (busy && step==0))) begin
             assert((axis_q<<<active_uv_adjust)==(33'(mate)<<<(front_half ? 11 : 10)));

@@ -80,7 +80,7 @@ module fes_de25_mister_shell #(
     output wire [27:0] video,
     output wire [23:0] video_rgb,
     output wire video_de, video_hs, video_vs,
-    output reg signed [15:0] audio_left = 16'sd0, audio_right = 16'sd0,
+    output wire signed [15:0] audio_left, audio_right,
     output wire exec_reset,
     output wire ui_active, display_faulted, display_quiesced,
     output wire dram_clk, dram_cke,
@@ -286,15 +286,21 @@ module fes_de25_mister_shell #(
     endfunction
     wire signed [16:0] left_mixed = blend(left_s, right_s, mix_q);
     wire signed [16:0] right_mixed = blend(right_s, left_s, mix_q);
+    reg signed [15:0] left_blend = 16'sd0, right_blend = 16'sd0;
     always @(posedge machine_clk) begin
         audio_toggle_sync <= {audio_toggle_sync[0], audio_toggle};
         if (audio_toggle_sync[1] != audio_seen) begin
             {left_q, right_q, signed_q, mix_q} <= {core_left, core_right, core_signed, core_mix};
             audio_seen <= audio_toggle_sync[1];
         end
-        audio_left <= exec_reset_source ? 16'sd0 : left_mixed[15:0];
-        audio_right <= exec_reset_source ? 16'sd0 : right_mixed[15:0];
+        left_blend <= left_mixed[15:0];
+        right_blend <= right_mixed[15:0];
     end
+    wire signed [15:0] left_low, right_low;
+    fes_mister_audio_lowpass left_lp (.clk(machine_clk), .din(left_blend), .dout(left_low));
+    fes_mister_audio_lowpass right_lp (.clk(machine_clk), .din(right_blend), .dout(right_low));
+    fes_mister_dc_blocker left_dc (.clk(machine_clk), .hold(exec_reset_source), .din(left_low), .dout(audio_left));
+    fes_mister_dc_blocker right_dc (.clk(machine_clk), .hold(exec_reset_source), .din(right_low), .dout(audio_right));
 
     // ---------------------------------------------------------------- video / capture
     (* preserve, dont_merge *) reg display_clock_fault = 1'b0;

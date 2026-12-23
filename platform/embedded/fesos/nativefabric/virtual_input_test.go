@@ -101,7 +101,7 @@ func TestVirtualMultiSourceGamepadsAndMouseAndReset(t *testing.T) {
 		}
 	})
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)
 	}
@@ -393,7 +393,7 @@ func TestVirtualMultiSourceNilBaseHeadlessFallback(t *testing.T) {
 	defer virt.Close()
 
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b, Timeout: 5 * time.Second})
-	app := tenfoot.NewApp(client, 1280, 720, 40)
+	app := tenfoot.NewApp(client, 1280, 720)
 	cfg := multiTestConfig()
 	cfg.App = app
 	p, err := NewProgramMultiInputPlatform(&programInputBase{}, b, virt, cfg)

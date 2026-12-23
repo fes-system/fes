@@ -463,6 +463,8 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 				FesComputerInterfacePcxtMachineMajor, FesComputerInterfacePcxtMachineMinor},
 			{FesComputerCapabilityKeyboardEvents, FesComputerInterfaceKeyboardEventsID,
 				FesComputerInterfaceKeyboardEventsMajor, FesComputerInterfaceKeyboardEventsMinor},
+			{FesComputerCapabilityMediaAtapiCd, FesComputerInterfaceMediaAtapiCdID,
+				FesComputerInterfaceMediaAtapiCdMajor, FesComputerInterfaceMediaAtapiCdMinor},
 		};
 		AppendInterfacesFromCaps(caps, kComputerTable,
 			sizeof(kComputerTable) / sizeof(kComputerTable[0]), &desc.interfaces);
@@ -678,7 +680,9 @@ Error De25HdmiPrShellSession::Start(const De25HdmiPrShellBundle& bundle,
 Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_core_id,
 	bool requires_hps_window, std::uint64_t deadline, std::uint16_t* observed_caps,
 	CoreDescriptor* active_descriptor, std::uint32_t* observed_caps_32,
-	const std::string& firmware_path)
+	const std::string& firmware_path,
+	const std::function<Error(FesGpCoreDriver&, const CoreDescriptor&, std::uint64_t)>& prepare_media,
+	const std::function<Error()>& retire_media)
 {
 	if (observed_caps) *observed_caps = 0;
 	if (observed_caps_32) *observed_caps_32 = 0;
@@ -690,7 +694,9 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	const auto* target = bundle_->FindPersona(persona_id_or_core_id);
 	if (!target)
 		return SessionFailure(ErrorCode::invalid_request, "unknown PR persona: " + persona_id_or_core_id, "admission");
-	const bool needs_window = requires_hps_window || !target->capture.empty();
+	const bool needs_window = requires_hps_window || !target->capture.empty() || bool(prepare_media);
+	if (prepare_media && !gp_driver_)
+		return SessionFailure(ErrorCode::unsupported_interface, "PR persona media needs a GP driver", "admission");
 	if (target->hardware_id == kIdlePersonaId && needs_window)
 		return SessionFailure(ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission");
 	if (target->hardware_id == kIdlePersonaId && !firmware_path.empty())
@@ -727,6 +733,15 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			poisoned_ = true;
 			return frozen.error;
 		}
+	}
+	if (retire_media) {
+		error = retire_media();
+		if (!error.ok()) {
+			poisoned_ = true;
+			return error;
+		}
+	}
+	if (hps_window_ && hps_window_->IsOpen()) {
 		error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
 		if (!error.ok()) {
 			poisoned_ = true;
@@ -863,7 +878,12 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 			if (error.ok() && upload_fw) {
 				error = gp_driver_->UploadFirmware(*upload_fw, clock_, deadline);
 			}
+			if (error.ok() && prepare_media) {
+				error = prepare_media(*gp_driver_, discovered, deadline);
+			}
 			if (error.ok()) {
+				// Release can have reached hardware even when its reply is lost.
+				core_running_ = true;
 				error = gp_driver_->Start(drv_ctx, deadline).error;
 			}
 			if (!error.ok()) {
@@ -962,9 +982,9 @@ Error De25HdmiPrShellSession::SwitchPersona(const std::string& persona_id_or_cor
 	return {};
 }
 
-Error De25HdmiPrShellSession::StopToIdle(std::uint64_t deadline)
+Error De25HdmiPrShellSession::StopToIdle(std::uint64_t deadline, const std::function<Error()>& retire_media)
 {
-	return SwitchPersona("idle", false, deadline, nullptr);
+	return SwitchPersona("idle", false, deadline, nullptr, nullptr, nullptr, "", {}, retire_media);
 }
 
 Error De25HdmiPrShellSession::PollScanout(std::uint64_t deadline, MenuDisplayInfo* info)
@@ -991,7 +1011,7 @@ Error De25HdmiPrShellSession::PlayMenuAudio(const std::int16_t* pcm48k_stereo, s
 	return gp_->PlayMenuAudio(pcm48k_stereo, frames);
 }
 
-Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
+Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline, const std::function<Error()>& retire_media)
 {
 	if (!active_ && !poisoned_ && !scanout_bound_) return {};
 	has_active_descriptor_ = false;
@@ -1013,6 +1033,15 @@ Error De25HdmiPrShellSession::Shutdown(std::uint64_t deadline)
 			poisoned_ = true;
 			return frozen.error;
 		}
+	}
+	if (retire_media) {
+		const Error error = retire_media();
+		if (!error.ok()) {
+			poisoned_ = true;
+			return error;
+		}
+	}
+	if (hps_window_ && hps_window_->IsOpen()) {
 		Error error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
 		if (!error.ok()) {
 			poisoned_ = true;

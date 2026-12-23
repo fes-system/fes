@@ -111,13 +111,12 @@ func TestKitHostStartupWaitsForMenuBeforeOpeningHome(t *testing.T) {
 		}
 		return kitHostResponse(r, http.StatusOK, `{"state":"`+state+`"}`), nil
 	})}
-	app := newTestApp(NewClient("http://kit-host.invalid", client), 1280, 720, 50)
+	app := newTestApp(NewClient("http://kit-host.invalid", client), 1280, 720)
 	app.roomBudget = rooms.DefaultBudget()
 	defer app.Stop()
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, "main-menu", spinningRoomScript)}), "")
-	app.SetHomeRooms(true)
 	app.SetHomeRoom("main-menu")
 	app.showHomeLocked()
 	for _, state = range []string{"", "launching", "active", "stopping"} {
@@ -168,7 +167,7 @@ func TestKitHostMenuBecomesReadyWhenHostSessionIsIdleWithoutTargetID(t *testing.
 	readyFile := filepath.Join(t.TempDir(), "launcher-ready.json")
 	t.Setenv("FES_SOFTWARE_READY_FILE", readyFile)
 	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "test-bundle")
-	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
+	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	logs := make(chan string, 16)
 	app.kitMenuReadyLogf = func(format string, args ...any) { logs <- fmt.Sprintf(format, args...) }
@@ -256,7 +255,7 @@ func TestKitHostNeverReportsMenuReadyWhenSessionEndpointStaysUnavailable(t *test
 	readyFile := filepath.Join(t.TempDir(), "launcher-ready.json")
 	t.Setenv("FES_SOFTWARE_READY_FILE", readyFile)
 	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "test-bundle")
-	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
+	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	logs := make(chan string, 16)
 	app.kitMenuReadyLogf = func(format string, args ...any) { logs <- fmt.Sprintf(format, args...) }
@@ -341,7 +340,7 @@ func TestKitHostStartupAndActiveSessionDoNotPresentOverGame(t *testing.T) {
 	}
 	defer dev.Close()
 	dev.SetChangeDriven(true)
-	app := newTestApp(nil, 1280, 720, 50)
+	app := newTestApp(nil, 1280, 720)
 	defer app.Stop()
 	app.SetMenuDisplay(dev)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
@@ -401,7 +400,7 @@ func TestKitHostWaitsForDisplayHandoffBeforeLaunching(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	app.menuDisplay = &gfx.MenuDisplay{}
@@ -440,7 +439,7 @@ func TestKitHostLostLaunchReplyWaitsForHostStatus(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	app.menuDisplay = &gfx.MenuDisplay{}
@@ -496,7 +495,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -539,7 +538,7 @@ func TestKitHostReattachedTitleLookupDoesNotBlockOrOverwriteReplacement(t *testi
 		}
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -584,7 +583,7 @@ func TestKitHostReattachedTitleRetriesAfterHostFailure(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "game", Title: "Cartridge"})
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	session := hostclient.SessionResult{ID: "session", State: "active", GameID: "game"}
@@ -624,7 +623,7 @@ func TestKitHostReattachedSessionWithoutGameIDDoesNotInventTitle(t *testing.T) {
 		http.Error(w, "unexpected", http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -779,7 +778,7 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			if err := room.Load(); err != nil {
 				t.Fatal(err)
 			}
-			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			defer app.Stop()
 			app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "mister.nes", System: "nes", Origin: corecatalog.OriginMiSTerPort}}})
 			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms", PackageID: packageID, Cartridge: true}, {CoreID: "mister.nes", PackageID: nesPackage, Cartridge: true}, {CoreID: "fes.zx81", PackageID: zxPackage}}}, &fakePadFeed{})
@@ -802,7 +801,7 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 // Only a core that boots one cartridge image plays scanned folder games: a
 // tape machine of the same system is not offered.
 func TestCartridgeCoreSkipsCoresWithoutACartridge(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 50)
+	app := newTestApp(nil, 1280, 720)
 	defer app.Stop()
 	app.SetCoreRecords([]corecatalog.CoreRecord{
 		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.zx81", System: "zx81", Origin: corecatalog.OriginFESNative}},
@@ -823,7 +822,7 @@ func TestCartridgeCoreSkipsCoresWithoutACartridge(t *testing.T) {
 // The system view's Start names its model: that core's package plays a
 // cartridge only when it boots one and its catalog system is the game's.
 func TestCartridgePackageNamesTheChosenCore(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 50)
+	app := newTestApp(nil, 1280, 720)
 	defer app.Stop()
 	app.SetCoreRecords([]corecatalog.CoreRecord{
 		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.nes", System: "nes", Origin: corecatalog.OriginFESNative}},

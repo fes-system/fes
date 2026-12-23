@@ -667,15 +667,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
-// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+// Contiguous 48 kHz stereo s16le blocks of one source, copied from the
+// non-blocking audio tap. The capture follows the previous one without a gap
+// when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "silence"
+	std::string source;          // "pcm1", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
-	std::uint32_t sequence = 0;
-	std::uint64_t monotonic_ns = 0;
+	std::uint32_t first_sequence = 0; // first tap block in pcm
+	std::uint32_t sequence = 0;       // last tap block in pcm
+	std::uint64_t monotonic_ns = 0;   // when the first block was captured
 	std::string pcm;             // frames * channels * 2 bytes, little-endian
 };
 
@@ -700,6 +703,8 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    // A staged library image already contains firmware and the complete TOC.
+    std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
@@ -712,6 +717,9 @@ struct HdmiPrShellRequest {
 	std::string persona;
 	std::string firmware_path;
 	bool requires_hps_window = false;
+	std::string game_id;
+	bool has_ata_disk = false;
+	AtaDiskImage ata_disk;
 };
 
 struct HdmiPrShellStatus {
@@ -734,6 +742,13 @@ struct HdmiPrShellStatus {
 	// Internal runtime metadata (omitted from wire serialization).
 	bool has_active_descriptor = false;
 	CoreDescriptor active_descriptor;
+};
+
+// The first two EDID blocks, unchecked; the bytes are zero unless complete.
+struct DisplayEdid {
+ enum class Result { reading, complete, none, no_acknowledge };
+ Result result = Result::reading;
+ std::array<std::uint8_t, 256> bytes{};
 };
 
 class Hardware {
@@ -811,6 +826,20 @@ public:
   (void)arx;
   (void)ary;
   return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
+ }
+ // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
+ // every later core. unsupported_interface: what is loaded now outputs 60 Hz
+ // only; a later core that offers the rate still gets it.
+ virtual Error SetDisplayRefresh(std::uint32_t hz) {
+  if (hz == 60u) return {};
+  return {ErrorCode::unsupported_interface, "HDMI output is fixed at 60 Hz", "menu"};
+ }
+ // The refresh rate the 720p raster was last given.
+ virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
+ // The display's EDID as the loaded design last read it. unsupported_interface:
+ // what is loaded now does not read it, which says nothing about the display.
+ virtual Error ReadDisplayEdid(DisplayEdid*) {
+  return {ErrorCode::unsupported_interface, "the display's EDID is not readable now", "menu"};
  }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
@@ -1036,13 +1065,16 @@ public:
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "")
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const AtaDiskImage* ata_disk = nullptr)
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
 		(void)generation;
 		(void)firmware_path;
+		(void)game_id;
+		(void)ata_disk;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}
@@ -1146,6 +1178,8 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
  Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
+ Error SetDisplayRefresh(std::uint32_t hz);
+ Error ReadDisplayEdid(DisplayEdid* result);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live
@@ -1217,7 +1251,7 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
-	// fes.computer: complete HID snapshot. The driver clears all nine rows if
+	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.
 	Error SetKeyboardHid(const std::string& instance, const std::string& package_id, std::uint64_t generation,

@@ -147,8 +147,7 @@ image or boot file.
    about two presses a second:
    - Home shelf Left/Right
    - Up to the routes and back
-   - Library grid browse
-   - Library Details open/close
+   - Game info open/close
    - Settings open/close
    - the ZX81 Workshop shelf
 

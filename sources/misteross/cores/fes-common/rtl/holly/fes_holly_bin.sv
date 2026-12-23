@@ -17,6 +17,7 @@ module fes_holly_bin (
     input logic [5:0] user_xmin, user_xmax,
     input logic [3:0] user_ymin, user_ymax,
     output logic [2:0] read_vertex, read_field,
+    input logic write_fence,
     output logic strip_ready, idle, fault, progress,
     output logic [23:0] itp, next_opb,
     output logic valid, write,
@@ -29,10 +30,10 @@ module fes_holly_bin (
 `ifdef FES_DC_LEAN_TELEMETRY
     output logic [2:0] profile_bin,
 `endif
-    output logic parameter_write_port, parameter_tail
+    output logic parameter_write_port, parameter_tail, opb_append
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
-        SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP} state_t;
+        SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP, END_LIMIT, LINK_LIMIT} state_t;
     state_t state;
     logic [23:0] heads [5], base_cursor, strip_start, slot;
     logic [5:0] tx, ty, xmax, ymax;
@@ -48,7 +49,13 @@ module fes_holly_bin (
     logic [23:0] tile_head, new_block, new_cursor;
     logic intersects;
     logic [2:0] below_x, above_x, below_y, above_y, finite_triangle;
-    logic [23:0] limit_isp, limit_ol, origin;
+    logic [23:0] limit_isp, limit_ol, origin, first_isp;
+    // Holly §3.7.3.4.3 reserves the aligned OL limit for a shared
+    // terminator. Only use it above the ascending initial blocks and
+    // outside the ISP allocation. Descending lists retain their guard.
+    wire limit_reserved = !sizes[20] && limit_ol[4:0] == 0 &&
+                          limit_ol >= base_cursor &&
+                          (limit_ol < first_isp || limit_ol > limit_isp);
     assign size_code = 2'(sizes >> (4 * (state == INIT_LIST ? init_list : list)));
     // A list's allocation size is fixed throughout a tile initialization or
     // strip walk. Capture it before either starts driving the scene port.
@@ -73,7 +80,7 @@ module fes_holly_bin (
     // FINISH retires the real ISP record and any actual OPB operations.
     // Even a strip with no binned tile reaches FINISH.
     assign modifier_record_valid = !reset && !init && !continuation &&
-                                   state == FINISH && list == 3'd1 && strip_size == 4'd3;
+                                   strip_ready && list == 3'd1 && strip_size == 4'd3;
     assign modifier_record_address = strip_start[22:0];
     wire same_page = address[22:20] == opb_page;
     wire overlapping_block = sizes[20] ? next_opb > heads[0] : new_block < base_cursor;
@@ -84,7 +91,7 @@ module fes_holly_bin (
             opb_page <= ol_base[22:20];
             trusted <= !opb_external_write_pages[ol_base[22:20]] &&
                        ol_base[1:0] == 0 && opb_init[1:0] == 0;
-        end else if (foreign_write ||
+        end else if (foreign_write || state == END_LIMIT ||
                      (valid && write && (parameter_write ? same_page : !same_page)) ||
                      (state == LINK && (overlapping_block || new_block[23:20] != {1'b0,opb_page})))
             trusted <= 0;
@@ -139,7 +146,7 @@ module fes_holly_bin (
     wire include_tile = !user_clip_mode[1] || inside_clip != user_clip_mode[0];
     assign intersects = (&finite_triangle) && include_tile &&
                         !((&below_x) || (&above_x) || (&below_y) || (&above_y));
-    assign idle = state == IDLE;
+    assign idle = state == IDLE && !write_fence;
 `ifdef FES_DC_LEAN_TELEMETRY
     // Count the scene handshake the state machine uses. A forwarded marker
     // in WALK has valid low and belongs to local binner work.
@@ -152,12 +159,15 @@ module fes_holly_bin (
         else profile_bin = write ? 3'd3 : 3'd2;
     end
 `endif
-    assign strip_ready = state == FINISH;
+    // Accepted writes can run ahead of their responses. Keep the strip,
+    // modifier record and next packet private until all writes retire.
+    assign strip_ready = state == FINISH && !write_fence;
     assign fault = state == FAILED;
     // ISP bit 24 adds a packed offset color after the base color.
     wire modifier = list inside {3'd1, 3'd3};
     wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
     wire last_vertex_word = read_field == vertex_skip + 3'd2;
+    assign opb_append = state == APPEND;
     assign parameter_tail = (state == VERTICES && last_vertex_word &&
                              4'(writing_vertex) + 4'd1 == strip_size) ||
                             itp[23:2] == limit_isp[23:2];
@@ -195,6 +205,8 @@ module fes_holly_bin (
                 wdata = {8'he0,new_block};
                 valid = !new_block[23] && (sizes[20] ? new_block >= limit_ol : new_cursor-1 <= limit_ol);
             end
+            END_LIMIT: address = limit_ol[22:0];
+            LINK_LIMIT: wdata = {8'he0,limit_ol};
             APPEND: wdata = {modifier ? 7'b1000000 : {1'b0,mask_bits}, shadow, vertex_skip,
                              21'((strip_start - origin) >> 2)};
             TERMINATE: ;
@@ -211,6 +223,7 @@ module fes_holly_bin (
         end else if (init || continuation) begin
             if (init) begin
                 itp <= {1'b0,isp_base};
+                first_isp <= {1'b0,isp_base};
                 next_opb <= {1'b0,opb_init};
                 origin <= {1'b0,isp_base[22:20],20'd0};
             end
@@ -316,6 +329,9 @@ module fes_holly_bin (
                         state <= LINK;
                     else state <= APPEND;
                 end else if (rdata[31:29] == 7) begin
+                    // The shared terminator is never an append slot.
+                    if (limit_reserved && rdata[22:2] == limit_ol[22:2])
+                        state <= ADVANCE;
                     slot <= {1'b0,rdata[22:2],2'b00};
                     slot_index <= 0;
                 end else begin
@@ -323,7 +339,11 @@ module fes_holly_bin (
                     slot_index <= slot_index + 1'b1;
                 end
             end
-            LINK: if (!valid) state <= FAILED;
+            // Publish the end marker before linking to it. Drop only
+            // this tile's excess pointer, not the rest of the strip.
+            END_LIMIT: if (ready) state <= LINK_LIMIT;
+            LINK_LIMIT: if (ready) state <= ADVANCE;
+            LINK: if (!valid) state <= limit_reserved ? END_LIMIT : FAILED;
             else if (ready) begin
                 next_opb <= new_cursor;
                 progress <= 1;
@@ -347,7 +367,7 @@ module fes_holly_bin (
                     if (ty == strip_ymax || ty == ymax) state <= FINISH;
                 end else tx <= tx + 1'b1;
             end
-            FINISH: state <= IDLE;
+            FINISH: if (!write_fence) state <= IDLE;
             default: ;
         endcase
     end

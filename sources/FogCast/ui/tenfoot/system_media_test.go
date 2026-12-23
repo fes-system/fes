@@ -66,7 +66,7 @@ func TestSystemMediaImportSavesNextStartWithCapturedSelection(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 			a.ctx = context.Background()
 			a.coreLibrary = coreLibraryState{Open: true, Online: true, HardwareMode: "system-media", HardwareGameID: "my-machine", HardwarePackageID: pkg, ExpectedMediaID: prior, PickID: "media:" + tc.role,
 				Setup: &hostclient.CoreSetup{Capabilities: protocol.CoreMediaCapabilities{Media: []protocol.CoreMediaCapability{{Role: tc.role, Format: tc.format, MinBytes: tc.size, MaxBytes: tc.size, Extensions: []string{tc.ext}}}}}}
@@ -106,7 +106,7 @@ func TestSystemMediaRefusesStaleEntryBeforeOfferingImports(t *testing.T) {
 		json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "my-machine", CoreID: "fes.c64", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: "disk", MediaID: strings.Repeat("c", 64)}}})
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.mu.Lock()
 	a.openSystemMediaLocked(rooms.Action{GameID: "my-machine", CoreID: "fes.c64", PackageID: pkg, ExpectedMediaID: prior})
@@ -120,7 +120,7 @@ func TestSystemMediaRefusesStaleEntryBeforeOfferingImports(t *testing.T) {
 }
 
 func TestSetupMediaRowsIncludeDeclaredCassetteAndDisk(t *testing.T) {
-	a := newTestApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720)
 	a.coreLibrary = coreLibraryState{Open: true, InstalledSetup: true, Ref: &hostclient.CoreReference{}, Setup: &hostclient.CoreSetup{Capabilities: protocol.CoreMediaCapabilities{Media: []protocol.CoreMediaCapability{
 		{Role: "cassette", Extensions: []string{".tap", ".z80"}},
 		{Role: "disk", Extensions: []string{".dsk"}},
@@ -187,7 +187,7 @@ func TestSystemMediaClearAndImportUseDestinationUnit(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		a.ctx = context.Background()
 		a.mu.Lock()
 		a.openSystemMediaLocked(rooms.Action{GameID: "spec-disk", CoreID: "fes.spectrum-plus3", PackageID: pkg, ExpectedMediaID: diskID})
@@ -283,7 +283,7 @@ func TestSystemMediaClearAndImportUseDestinationUnit(t *testing.T) {
 		if err := os.WriteFile(p2, make([]byte, 16), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+		a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 		a.ctx = context.Background()
 		a.mu.Lock()
 		a.openSystemMediaLocked(rooms.Action{GameID: "spec-combo", CoreID: "fes.spectrum-plus3", PackageID: pkg, ExpectedMediaID: tapeID})

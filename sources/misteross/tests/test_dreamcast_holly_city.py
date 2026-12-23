@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from boards.de25nano.dreamcast import build, holly_city, holly_gouraud, holly_reciprocal
+from boards.de25nano.dreamcast import build, cpu_capture, holly_city, holly_gouraud, holly_reciprocal
 
 
 class HollyCityTest(unittest.TestCase):
@@ -14,14 +14,15 @@ class HollyCityTest(unittest.TestCase):
         rtl = build.RTL / "holly"
         stock = (rtl / build.HOLLY_SAMPLER_RTL).read_bytes()
         prior = holly_gouraud.derive(holly_reciprocal.derive(stock))
-        self.assertEqual(sha256(holly_city.derive_sampler(prior)).hexdigest(), holly_city.SAMPLER_SHA256)
+        delta = (holly_city.HERE / holly_city.SAMPLER_PATCH).read_bytes()
+        self.assertEqual(sha256(delta).hexdigest(), holly_city.BURST_SAMPLER_PATCH_SHA256)
+        self.assertEqual(sha256(holly_city.derive_sampler(prior)).hexdigest(), holly_city.BURST_SAMPLER_SHA256)
         with TemporaryDirectory() as work:
             directory = Path(work)
             holly_city.stage_assets(directory, rtl)
             files = {str(p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()}
             self.assertEqual(files, {*holly_city.RTL, *holly_city.IP_INPUTS, holly_city.VIEWPORT})
-            bad = (holly_city.HERE / holly_city.SAMPLER_PATCH).read_bytes() + b"\n"
-            (directory / holly_city.SAMPLER_PATCH).write_bytes(bad)
+            (directory / holly_city.SAMPLER_PATCH).write_bytes(delta + b"\n")
             with patch.object(holly_city, "HERE", directory):
                 with self.assertRaisesRegex(ValueError, "City sampler patch"):
                     holly_city.derive_sampler(prior)
@@ -47,7 +48,7 @@ class HollyCityTest(unittest.TestCase):
             top = "fes_holly_texture_stream_tb"
             sources = [sampler, rtl / "fes_holly_texture_cache.sv", rtl / "fes_holly_gouraud_shared.sv",
                        rtl / "fes_holly_quad_lod.sv", rtl / "fes_holly_plod_qfifo.sv",
-                       rtl / "narrow_vote_pipe.sv", rtl / (top + ".sv")]
+                       rtl / holly_city.BURST_FOOTPRINTS, rtl / "narrow_vote_pipe.sv", rtl / (top + ".sv")]
             result = subprocess.run(
                 ["verilator", "-j", "2", "--binary", "--assert", "--timing", "--timescale", "1ns/1ps",
                  "+define+FES_TEST_CITY_SAMPLER", "--top-module", top, *sources],
@@ -84,20 +85,86 @@ class HollyCityTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn("ISP abort drains scene, texture and framebuffer requests", result.stdout)
 
+    @staticmethod
+    def burst_sources():
+        roots = set(holly_city.BURST_CPU_HDMI_SOURCES).union(holly_city.ROOTS)
+        return {name: sha256((build.MISTEROSS / name).read_bytes()).hexdigest() for name in roots}
+
+    def test_burst_record_requires_the_complete_source_set_and_ta_reset(self):
+        sources = self.burst_sources()
+        self.assertIs(holly_city.soul_combat_sources(sources), holly_city.BURST_CPU_HDMI_SOURCES)
+        record = holly_city.record_fields(sources, preserve_ta_reset=True)
+        self.assertEqual(record[holly_city.BURST_KEY], holly_city.BURST_POLICY)
+        self.assertEqual(record["holly_city_sampler_sha256"], holly_city.BURST_SAMPLER_SHA256)
+        with self.assertRaisesRegex(ValueError, "TA reset"):
+            holly_city.record_fields(sources)
+        for path in holly_city.BURST_CPU_HDMI_SOURCES:
+            with self.subTest(omitted=path):
+                incomplete = sources.copy()
+                del incomplete[path]
+                with self.assertRaisesRegex(ValueError, "burst renderer source set|City Escape source record"):
+                    holly_city.record_fields(incomplete, preserve_ta_reset=True)
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        for variant in holly_city.BURST_SOURCE_VARIANTS:
+            selected = sources | variant
+            self.assertIs(holly_city.soul_combat_sources(selected), variant)
+            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True), record)
+            board = holly_city.board_source_hashes(selected, hps_only_loader=True)
+            fitted = holly_city.fitted_source_hashes(selected)
+            for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
+                         "fes_holly_frame.sv", "fes_holly_opaque.sv"):
+                path = holly_city.HOLLY + name
+                self.assertEqual(board[name], variant[path])
+                self.assertEqual(fitted["dreamcast/" + name], variant[path])
+                for other in holly_city.BURST_SOURCE_VARIANTS:
+                    mixed = selected | {path: other[path]}
+                    if not any(all(mixed[k] == v for k, v in candidate.items())
+                               for candidate in holly_city.BURST_SOURCE_VARIANTS):
+                        self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                            holly_city.record_fields(mixed, preserve_ta_reset=True)
+        tampered = sources | {ta: "0" * 64}
+        self.assertIsNone(holly_city.soul_combat_sources(tampered))
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.record_fields(tampered, preserve_ta_reset=True)
+
+    def test_burst_clamp_sources_must_match_as_a_set(self):
+        sources = self.burst_sources()
+        prior = holly_city.BURST_PRIOR_CPU_HDMI_SOURCES
+        names = ("fes_holly_frame.sv", "fes_holly_opaque.sv", "fes_holly_region.sv")
+        previous = sources | prior
+        self.assertIs(holly_city.soul_combat_sources(previous), prior)
+        self.assertEqual(holly_city.record_fields(previous, preserve_ta_reset=True),
+                         holly_city.record_fields(sources, preserve_ta_reset=True))
+        for selection in (sources, previous):
+            board = holly_city.board_source_hashes(selection, hps_only_loader=True)
+            fitted = holly_city.fitted_source_hashes(selection)
+            for name in names:
+                path = holly_city.HOLLY + name
+                self.assertEqual(board[name], selection[path])
+                self.assertEqual(fitted["dreamcast/" + name], selection[path])
+                other = previous if selection is sources else sources
+                mixed = selection | {path: other[path]}
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
+
     def test_wet_row_beat_wrapper(self):
         with TemporaryDirectory() as work:
             directory = Path(work)
             build.prepare_system(directory, build.GDROM_RTC, board_loader=True, board_gdrom=True,
                                  menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
-                                 aica_audio=True, aica_wet_dsp=True, aica_wave_service=True)
-            wrapper = (directory / holly_city.SYSTEM_RTL).read_bytes()
-            roots = set(holly_city.MAIN_CPU_HDMI_SOURCES).union(holly_city.COMPILED_SOURCES.values())
-            sources = {name: sha256((build.MISTEROSS / name).read_bytes()).hexdigest() for name in roots}
-            self.assertEqual(holly_city.soul_combat_sources(sources), holly_city.MAIN_CPU_HDMI_SOURCES)
-            expected = holly_city.board_source_hashes(sources)[holly_city.SYSTEM_RTL]
-            self.assertEqual(sha256(wrapper).hexdigest(), expected)
-            for port in (b"framebuffer_read", b"framebuffer_read_beat", b"framebuffer_row_beat"):
-                self.assertEqual(wrapper.count(b"." + port + b"(" + port + b")"), 2)
+                                 aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
+                                 jtag_loader=False, marvel_trace=True, write_gather=True)
+            original = (directory / holly_city.SYSTEM_RTL).read_text()
+            expected = holly_city.board_source_hashes(self.burst_sources(), hps_only_loader=True)
+            self.assertIn(".trace_gather_b()", original)
+            self.assertEqual(sha256(original.encode()).hexdigest(), expected[holly_city.SYSTEM_RTL])
+            wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
+            self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
+            self.assertEqual(sha256(wrapper.encode()).hexdigest(),
+                             "55b259cc4c45f9c152974ceff009afa45907920147174065bd12419b19f3d572")
+            for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
+                self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 
     def test_city_selectors_survive_managed_qsf_merge(self):
         macros = [holly_city.DEPTH_MACRO, holly_city.GATHER_MACRO]

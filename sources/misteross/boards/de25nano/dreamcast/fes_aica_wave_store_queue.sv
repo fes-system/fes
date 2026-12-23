@@ -11,7 +11,7 @@ module fes_aica_wave_store_queue (
     output logic [31:0] rdata,
     input logic look_hit,look_wait,
     input logic [31:0] look_data,
-    output logic look_allowed,
+    output logic look_allowed,look_fill,
     output logic bridge_valid,bridge_write,bridge_no_fill,
     output logic [20:2] bridge_word,
     output logic [3:0] bridge_mask,
@@ -77,6 +77,9 @@ module fes_aica_wave_store_queue (
     assign look_allowed=valid && !write && !line_conflict && owner!=DIRECT &&
                         bridge_idle && !reset && !soft_reset;
     wire accept_look=look_allowed&&look_hit;
+    // A hit rules out a direct read. Only a queued drain can claim the
+    // idle bridge on this cycle. Leave the hit itself free to complete.
+    assign look_fill = accept_look && !(owner==NONE && occupancy!=0);
     // The full line stays poisoned for speculation. Only a direct consumer
     // whose architecturally requested bytes are all disjoint may bypass.
     // Disjoint bytes may come from the physical word while older posted
