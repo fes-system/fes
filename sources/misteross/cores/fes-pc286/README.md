@@ -180,8 +180,10 @@ PC286_AT_INBOX="$INBOX" obj/Vpc286_system_tb "$DISK" "$RUN" 550000000
 Set `INBOX` to the absolute path of an existing empty file before launch.
 To send Enter append `28` and a newline, for Down append `51` and a
 newline. Append `stop` on its own line to finish early. The program
-sends make and break events through the GP mailbox. Disk writes stay
-in simulated DDR. Do not set `PC286_AT_SAVE` for this test.
+sends make and break events through the GP mailbox, spaced 18 ms apart
+in simulated time. OS/2 temporarily disables the keyboard when handling
+scan codes and dropped input at 2 ms spacing. Disk writes stay in
+simulated DDR. Do not set `PC286_AT_SAVE` for this test.
 
 The last argument limits CPU ticks. The bench writes PPM snapshots of
 the RTL VGA capture buffer every ten million ticks and at exit. Check

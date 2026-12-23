@@ -222,7 +222,9 @@ class System {
     void send_key() {
         if (keys.Valid() && cycles >= next_key) {
             if (exchange(KEY_EVENT, keys.Code(), keys.Press()) & 0x8000) keys.Accepted();
-            next_key = cycles + 200000;
+            // OS/2 disables the keyboard while handling a scan code. Space
+            // private guest events by 18 ms at 100 MHz to allow re-enable.
+            next_key = cycles + (guest ? 1'800'000 : 200'000);
         }
     }
 
