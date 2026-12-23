@@ -301,6 +301,7 @@ func (r *RemoteInput) tapKey(ctx context.Context, sessionID string, generation u
 	if err := ctx.Err(); err != nil {
 		return time.Since(started), err
 	}
+	prevSource := r.source
 	r.source = "desktop"
 	frame := r.frameForEventLocked(event, time.Now())
 	frame.Header.Type = protocol.InputTypeTap
@@ -315,7 +316,12 @@ func (r *RemoteInput) tapKey(ctx context.Context, sessionID string, generation u
 	}
 	// Wait for target sink completion, not just the TCP write. On a lost or
 	// canceled receipt the tap may have applied: disconnect, never replay.
+	// Pre-post refusals are safe to report while leaving the stream open.
 	if err := r.waitReceiptLocked(ctx, frame.Seq, frame.ClientMonoNS, 0, 3*time.Second); err != nil {
+		if errors.Is(err, ErrRemoteInputRefused) {
+			r.source = prevSource
+			return time.Since(started), ErrRemoteInputRefused
+		}
 		return failTap(ErrRemoteInputUnconfirmed)
 	}
 	return time.Since(started), nil

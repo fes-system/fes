@@ -3,10 +3,12 @@ package input
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/internal/bridge"
 	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 	"github.com/fes-system/fes/sources/software/internal/zx81keys"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -15,6 +17,13 @@ import (
 
 var errTapUnavailable = errors.New("target keyboard tap is unavailable")
 var errLocalV2Uncertain = errors.New("delegated keyboard neutral is unconfirmed")
+
+func tapRefused(reason string, cause error) error {
+	if cause != nil {
+		return fmt.Errorf("%s: %w: %w: %w", reason, bridge.ErrTapRefused, errTapUnavailable, cause)
+	}
+	return fmt.Errorf("%s: %w: %w", reason, bridge.ErrTapRefused, errTapUnavailable)
+}
 
 // KeyboardHIDBinding is the active fes.computer generation that negotiated
 // fes.keyboard.hid 1.0. Every set_keyboard_hid post carries this identity.
@@ -426,7 +435,7 @@ func (s *keyboardHIDSink) tap(ctx context.Context, f protocol.InputFrame, afterP
 		(f.Header.Type == protocol.InputTypeTap && f.Reserved != 0) ||
 		(f.Header.Type == protocol.InputTypeTapChord && (f.Reserved == 0 || f.Reserved > 255 || usage >= 0xe0)) ||
 		(f.Header.Type != protocol.InputTypeTap && f.Header.Type != protocol.InputTypeTapChord) {
-		return errTapUnavailable
+		return tapRefused("hid tap invalid frame", nil)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -434,19 +443,26 @@ func (s *keyboardHIDSink) tap(ctx context.Context, f protocol.InputFrame, afterP
 	pressCtx, cancelPress := context.WithTimeout(ctx, 500*time.Millisecond)
 	if err := s.lockTap(pressCtx); err != nil {
 		cancelPress()
-		return err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return tapRefused("hid tap lock timed out", err)
 	}
 	if s.localV2Uncertain != nil || s.focused || s.focusFence.Load() || s.blocked[sourceRemote][usage] || s.binding == nil || s.binding.Generation != f.ServerMonoNS || s.poster == nil || s.heldUsageLocked(usage) || s.tapInFlight[usage] != 0 {
+		reason := "hid tap unavailable"
+		if s.focused || s.focusFence.Load() {
+			reason = "hid display focused"
+		}
 		s.mu.Unlock()
 		cancelPress()
-		return errTapUnavailable
+		return tapRefused(reason, nil)
 	}
 	for bit := uint(0); bit < 8; bit++ {
 		modifier := uint8(0xe0 + bit)
 		if f.Reserved&(1<<bit) != 0 && (s.pressed[sourceRemote][modifier] || s.blocked[sourceRemote][modifier] || s.tapInFlight[modifier] != 0) {
 			s.mu.Unlock()
 			cancelPress()
-			return errTapUnavailable
+			return tapRefused("hid chord modifier unavailable", nil)
 		}
 	}
 	binding := *s.binding
