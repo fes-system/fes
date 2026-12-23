@@ -294,6 +294,9 @@ class NightlyTest(unittest.TestCase):
         runner.side_effect = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 4)
         with self.assertRaises(nightly.AwaitingEvidence):
             nightly.gate(self.store, "/worker", request)
+        runner.side_effect = subprocess.TimeoutExpired("/worker", nightly.GATE_SECONDS)
+        with self.assertRaises(nightly.AwaitingEvidence):
+            nightly.gate(self.store, "/worker", request)
         self.answer(nightly.digest(nightly.encoded(request)))
         runner.reset_mock()
         self.assertEqual(nightly.gate(self.store, "/worker", request)["verdict"], "PASS")
