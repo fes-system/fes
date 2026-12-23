@@ -352,7 +352,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("3 kit runs did not start", str(error))
         self.assertEqual(self.driver_calls, ["CBL"] * 3)
 
-    def test_de25_cell_runs_through_the_real_pool_and_watcher(self):
+    def run_real_pool(self, core_script):
+        """Run a DE25 cell through the real pool and watcher around a stand-in kit runner."""
         self.configure(board="de25-nano", kits=("CBL",), core="fes.pc386")
         root = Path(self.temporary.name) / "pool"
         for name in ("status", "locks", "baselines", "queue", "watch"):
@@ -362,14 +363,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         lw_start = root / "lw-start"
         lw_start.write_text(f'#!/bin/bash\nshift 3\n"$@"\necho OK > {root}/watch/result.txt\necho {root}/watch\n')
         core = root / "core.sh"
-        core.write_text('''#!/bin/bash
-set -e
-[ "$DE25_POOL_HELD $DE25_SERIAL $C_KIT" = "1 TRWU8CBL $1" ]
-mkdir -p "$5/out"
-printf '{"verdict":"PASS","kit":"%s","head":"%s","package_id":"%s"}' "$1" "$3" "$TEST_PACKAGE" > "$5/out/result.json"
-echo PASS > "$5/verdict"
-echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
-''')
+        core.write_text(core_script)
         for script in (lw_start, core):
             script.chmod(0o755)
 
@@ -384,12 +378,29 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
             return self.subprocess_run(argv, **kwargs)
         with patch.object(worker.subprocess, "run", side_effect=run):
             raw, error, _, stderr = self.invoke()
+        self.assertEqual(list((root / "queue").glob("*.json")), [])
+        return raw, error, stderr, ledger
+
+    def test_de25_cell_runs_through_the_real_pool_and_watcher(self):
+        raw, error, stderr, ledger = self.run_real_pool('''#!/bin/bash
+set -e
+[ "$DE25_POOL_HELD $DE25_SERIAL $C_KIT" = "1 TRWU8CBL $1" ]
+mkdir -p "$5/out"
+printf '{"verdict":"PASS","kit":"%s","head":"%s","package_id":"%s"}' "$1" "$3" "$TEST_PACKAGE" > "$5/out/result.json"
+echo PASS > "$5/verdict"
+echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
+''')
         self.assertIsNone(error, stderr)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
         self.assertIn("requested_by=nightly-fes.pc386", ledger.read_text())
         # The pool must accept the run's evidence and leave the kit released.
         self.assertTrue(ledger.read_text().rstrip().endswith("FREE (baseline verified) — restored"), ledger.read_text())
-        self.assertEqual(list((root / "queue").glob("*.json")), [])
+
+    def test_de25_run_that_never_started_releases_the_kit(self):
+        _, error, _, ledger = self.run_real_pool('#!/bin/bash\necho NOTSTARTED > "$5/verdict"\nexit 3\n')
+        self.assertIn("3 kit runs did not start", str(error))
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
+        self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
 
     def test_result_is_kept_when_the_farm_hangs_up(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.pc386")
