@@ -150,6 +150,12 @@ SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
 # hold tOH >= 2.5 ns at either latency.
 SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 6.0, "tac_ns": 5.5}}
 SDRAM_TOH_NS = 2.5
+# The same table's setup time of the fitted -6 grade's inputs (commands,
+# address, masks and write data): 1.5 ns. The shell's own SDC keeps the worst
+# of the three grades, 2.0 ns, for every other port; a capture port, which is
+# past what that figure leaves at the pins, is timed against the chips on the
+# board (docs/de25-sdram.md). Hold is 1.0 ns in every grade.
+SDRAM_CAPTURE_SETUP_NS = 1.5
 # What a reviewed port SDC may not name: the shell times the SDRAM pins.
 PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
 # The shell's read capture (sys/fes_sdram_capture.v), which a port whose
@@ -1373,6 +1379,9 @@ def sdram_capture_sdc(core_id, table, pll):
 # {how}.
 # Only the capture registers read DRAM_DQ, and only the hand-off register
 # reads them. No path here is cut or given a delay of its own.
+# The outputs' setup is the fitted -6 grade's {SDRAM_CAPTURE_SETUP_NS:.1f} ns (same table) in place of
+# the shell's worst-of-grades figure above, for a port read this way only;
+# their hold stays as the shell set it.
 if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
 set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]
 if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
@@ -1393,6 +1402,7 @@ foreach_in_collection load [get_fanouts $sdram_capture] {{
         error "{core_id} reads the SDRAM capture registers outside the shell's hand-off: [get_node_info -name $load]"
     }}
 }}
+set_output_delay -clock DRAM_CLK -max {SDRAM_CAPTURE_SETUP_NS:.3f} $sdram_outputs
 set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
 set_multicycle_path -setup -end {timing.setup} -from $sdram_data -rise_to $sdram_capture_clock

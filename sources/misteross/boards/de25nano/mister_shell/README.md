@@ -169,8 +169,13 @@ records why ports are forks behind one versioned shell. The contract is
   to that capture edge (hold multicycle 0), and, when the hand-off is a
   clock or more, a setup multicycle of 2 from the capture registers to the
   hand-off register with its hold multicycle stated as 0, the default, so
-  that the hold check keeps the next capture's word behind it. It writes no false path and no delay of its own, and the
-  generated comment states the sample point and the hand-off in nanoseconds.
+  that the hold check keeps the next capture's word behind it. It writes no
+  false path and no delay of its own, and the generated comment states the
+  sample point and the hand-off in nanoseconds. For such a port it also
+  times the SDRAM outputs' setup against the fitted -6 grade's 1.5 ns in
+  place of the shell's worst-of-grades 2.0 ns, which half a clock at
+  126 MHz does not leave at the pins; their hold, and every other port's
+  outputs, stay as the shell's SDC has them.
   It refuses a `capture_clock` on a retuned PLL or one the plan does not
   build as a single IOPLL, an output that is not the controller's rate at
   half duty, a capture edge within 2% of a clock of an edge it is timed

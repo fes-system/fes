@@ -1604,7 +1604,8 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_sdram_capture.v VERILOG"), 1)
         read = spec.sdc_bytes(sources)[len(sources[build.SDC]):].decode()
         read = read[:read.index("# mister.sdram-capture's reviewed constraints")]
-        for line in ("set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data",
+        for line in ("set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs",
+                     "set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data",
                      "set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data",
                      'set sdram_capture_clock [get_clocks -nowarn "${base}|emu|pll|*_outclk1"]',
                      "set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_capture_clock",
@@ -1617,6 +1618,10 @@ class SdramCaptureTest(unittest.TestCase):
         for banned in ("set_false_path", "set_max_delay", "set_min_delay", "set_clock_groups", "$sdram_data -rise_to "
                        "$sdram_controller"):
             self.assertNotIn(banned, read)
+        # The outputs' setup alone moves, to the fitted grade's figure; their hold is the shell's.
+        self.assertEqual(read.count("set_output_delay"), 1)
+        self.assertIn(b"set_output_delay -clock DRAM_CLK -max 2.000 $sdram_outputs", sources[build.SDC])
+        self.assertIn(b"set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs", sources[build.SDC])
         self.assertNotIn("DRAM_DQ", spec.PORT_SDC.decode())
 
     def test_a_port_without_a_capture_keeps_the_fabric_clock_cell(self):
@@ -1626,6 +1631,7 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertEqual(files["port/sys/altddio_out.v"], sources[build.SHELL + "sys/altddio_out.v"])
         self.assertNotIn("port/sys/fes_sdram_capture.v", files)
         self.assertNotIn(b"fes_sdram_dq_capture", spec.sdc_bytes(sources))
+        self.assertNotIn(b"set_output_delay", spec.sdc_bytes(sources)[len(sources[build.SDC]):])
 
     def test_a_falling_hand_off_keeps_the_default_analysis(self):
         table = capture_table(4.5)
@@ -1679,6 +1685,7 @@ class SdramCaptureTest(unittest.TestCase):
 set base {top}
 set sdram_reference {ref}
 set sdram_data {dq}
+set sdram_outputs {outs}
 set ::calls {}
 set ::size(ref) 1
 set ::size(ctl) 1
@@ -1706,6 +1713,7 @@ proc get_fanouts {c} {return $::loads($c)}
 proc foreach_in_collection {var col body} {upvar 1 $var item; foreach item $col {uplevel 1 $body}}
 proc get_node_info {args} {return [lindex $args end]}
 proc set_input_delay {args} {lappend ::calls [concat set_input_delay $args]}
+proc set_output_delay {args} {lappend ::calls [concat set_output_delay $args]}
 proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $args]}
 """
         def run(prefix):
@@ -1716,6 +1724,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.splitlines(), [
+            "set_output_delay -clock DRAM_CLK -max 1.500 outs",
             "set_input_delay -clock DRAM_CLK -max 5.500 dq",
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to cap_clock",
