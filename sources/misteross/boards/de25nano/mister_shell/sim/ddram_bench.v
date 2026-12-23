@@ -55,7 +55,7 @@ module ddram_bench (
         .ddram_addr(ddram_addr), .ddram_dout(ddram_dout), .ddram_dout_ready(ddram_dout_ready),
         .ddram_rd(ddram_rd), .ddram_din(ddram_din), .ddram_be(ddram_be), .ddram_we(ddram_we),
         .machine_clk(machine_clk), .flush(flush), .flushing(flushing),
-        .cmd_valid(cmd_valid), .cmd_write(cmd_write), .cmd_addr(cmd_addr), .cmd_burst(cmd_burst), .cmd_pop(cmd_pop),
+        .cmd_valid(cmd_valid), .cmd_write(cmd_write), .cmd_addr(cmd_addr), .cmd_burst(cmd_burst), .cmd_line(), .cmd_pop(cmd_pop),
         .wdata_valid(wdata_valid), .wdata(wdata), .wdata_be(wdata_be), .wdata_pop(wdata_pop),
         .rdata_push(rdata_push), .rdata_mask(rdata_mask), .rdata(rdata)
     );

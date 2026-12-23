@@ -431,7 +431,7 @@ module fes_de25_mister_shell #(
     wire cap_line_we, cap_frame_done;
     wire [9:0] cap_line_y, cap_frame_width, cap_frame_height;
     wire [6:0] cap_line_beat, cap_frame_beats;
-    wire [127:0] cap_line_data;
+    wire [127:0] cap_line_data, stats_line_data;
     reg [63:0] machine_clocks = 64'd0;
     always @(posedge machine_clk) machine_clocks <= machine_clocks + 64'd1;
 
@@ -461,7 +461,7 @@ module fes_de25_mister_shell #(
     ) raw_capture (
         .clk(machine_clk), .reset(p0_reset),
         .line_we(cap_line_we), .line_y(cap_line_y), .line_beat(cap_line_beat),
-        .line_data(cap_line_data), .frame_done(cap_frame_done),
+        .line_data(stats_line_data), .frame_done(cap_frame_done),
         .frame_width(cap_frame_width), .frame_height(cap_frame_height),
         .frame_beats(cap_frame_beats), .frame_meta(2'd0),
         .active_meta(), .pal_beat(), .pal_data(128'd0),
@@ -481,13 +481,21 @@ module fes_de25_mister_shell #(
     wire [127:0] ddram_wdata, ddram_rdata;
     wire [15:0] ddram_wdata_be;
     wire [1:0] ddram_rdata_mask;
+    wire ddram_cmd_line;
+    // KIT TEST ONLY: the frame's DDRAM counts in its first 56 pixels.
+    fes_mister_ddram_stats ddram_stats (
+        .clk(machine_clk), .flush(ddram_flush || ddram_flushing), .cmd_valid(ddram_cmd_valid), .cmd_write(ddram_cmd_write), .cmd_line(ddram_cmd_line),
+        .cmd_addr(ddram_cmd_addr), .cmd_burst(ddram_cmd_burst), .cmd_pop(ddram_cmd_pop),
+        .rdata_push(ddram_rdata_push), .rdata_mask(ddram_rdata_mask), .frame_done(cap_frame_done),
+        .line_y(cap_line_y), .line_beat(cap_line_beat), .line_in(cap_line_data), .line_out(stats_line_data)
+    );
     fes_mister_ddram ddram (
         .ddram_clk(ddram_clk), .ddram_busy(ddram_busy), .ddram_burstcnt(ddram_burstcnt),
         .ddram_addr(ddram_addr), .ddram_dout(ddram_dout), .ddram_dout_ready(ddram_dout_ready),
         .ddram_rd(ddram_rd), .ddram_din(ddram_din), .ddram_be(ddram_be), .ddram_we(ddram_we),
         .machine_clk(machine_clk), .flush(ddram_flush), .flushing(ddram_flushing),
         .cmd_valid(ddram_cmd_valid), .cmd_write(ddram_cmd_write), .cmd_addr(ddram_cmd_addr),
-        .cmd_burst(ddram_cmd_burst), .cmd_pop(ddram_cmd_pop),
+        .cmd_line(ddram_cmd_line), .cmd_burst(ddram_cmd_burst), .cmd_pop(ddram_cmd_pop),
         .wdata_valid(ddram_wdata_valid), .wdata(ddram_wdata), .wdata_be(ddram_wdata_be),
         .wdata_pop(ddram_wdata_pop),
         .rdata_push(ddram_rdata_push), .rdata_mask(ddram_rdata_mask), .rdata(ddram_rdata)

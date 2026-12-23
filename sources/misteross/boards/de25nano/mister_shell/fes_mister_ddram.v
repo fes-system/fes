@@ -59,6 +59,7 @@ module fes_mister_ddram #(
     output wire         cmd_write,
     output wire [28:0]  cmd_addr,
     output wire [7:0]   cmd_burst,
+    output wire         cmd_line,
     input  wire         cmd_pop,
     output wire         wdata_valid,
     output wire [127:0] wdata,
@@ -99,15 +100,15 @@ module fes_mister_ddram #(
     wire [CMD_AW:0] cmd_level;
     wire [WDATA_AW:0] wdata_level;
     reg cmd_push = 1'b0, wdata_push = 1'b0;
-    reg [37:0] cmd_in = 38'd0;
+    reg [38:0] cmd_in = 39'd0;
     reg [143:0] wdata_in = 144'd0;
-    wire [37:0] cmd_out;
+    wire [38:0] cmd_out;
     wire [143:0] wdata_out;
-    fes_mister_afifo #(.W(38), .AW(CMD_AW)) cmd_fifo (
+    fes_mister_afifo #(.W(39), .AW(CMD_AW)) cmd_fifo (
         .wclk(ddram_clk), .wrst(core_reset), .we(cmd_push), .wdata(cmd_in), .wfull(cmd_full), .wlevel(cmd_level),
         .rclk(machine_clk), .rrst(flushing), .re(cmd_pop), .rdata(cmd_out), .rvalid(cmd_valid)
     );
-    assign {cmd_write, cmd_addr, cmd_burst} = cmd_out;
+    assign {cmd_line, cmd_write, cmd_addr, cmd_burst} = cmd_out;
 
     fes_mister_afifo #(.W(144), .AW(WDATA_AW)) wdata_fifo (
         .wclk(ddram_clk), .wrst(core_reset), .we(wdata_push), .wdata(wdata_in), .wfull(wdata_full), .wlevel(wdata_level),
@@ -199,7 +200,7 @@ module fes_mister_ddram #(
             if (take_write) begin
                 if (first_beat) begin
                     cmd_push <= 1'b1;
-                    cmd_in <= {1'b1, ddram_addr, ddram_burstcnt};
+                    cmd_in <= {2'b01, ddram_addr, ddram_burstcnt};
                 end
                 if (beat_high) begin
                     wdata_push <= 1'b1;
@@ -218,7 +219,7 @@ module fes_mister_ddram #(
                 write_left <= first_beat ? ddram_burstcnt - 8'd1 : write_left - 8'd1;
             end else if (take_read && !take_kept) begin
                 cmd_push <= 1'b1;
-                cmd_in <= take_line ? {1'b0, ddram_addr[28:2], 2'b00, 8'd4} : {1'b0, ddram_addr, ddram_burstcnt};
+                cmd_in <= take_line ? {2'b10, ddram_addr[28:2], 2'b00, 8'd4} : {2'b00, ddram_addr, ddram_burstcnt};
             end
 
             if (rdata_valid) begin
