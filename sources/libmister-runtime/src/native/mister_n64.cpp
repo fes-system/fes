@@ -1,11 +1,16 @@
 // Copyright 2026 FogCast contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "native/mister_n64.hpp"
+#include "native/hardware.hpp"
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace mister { namespace native {
 namespace {
@@ -284,6 +289,40 @@ std::vector<std::uint8_t> MisterN64BlankSave(const MisterN64Game& game)
 		for (std::size_t at = 0; at < 3 * kPage; at += 4) std::reverse(data + at, data + at + 4);
 	}
 	return image;
+}
+
+Error MisterN64ReadBound(const std::string& path, std::uint32_t size, Clock& clock, std::uint64_t deadline,
+	std::vector<std::uint8_t>* stream)
+{
+	auto refused = [](const char* message) {
+		return Error{ErrorCode::invalid_request, std::string("N64 launch: ") + message, "request"};
+	};
+	if (path.empty() || path[0] != '/' || size == 0 || size > kMisterN64MaximumBytes)
+		return refused("invalid bound cartridge stream");
+	const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	if (fd < 0) return refused("bound cartridge stream cannot be opened");
+	struct stat file{};
+	if (fstat(fd, &file) != 0 || !S_ISREG(file.st_mode) || file.st_size != size) {
+		close(fd);
+		return refused("bound cartridge stream size does not match request");
+	}
+	stream->assign(size, 0);
+	constexpr std::size_t kBlock = 128u << 10;
+	for (std::size_t offset = 0; offset < size;) {
+		if (clock.NowMs() >= deadline) {
+			close(fd);
+			return {ErrorCode::io_failed, "N64 launch: bound cartridge stream read timed out", "request"};
+		}
+		const auto read_count = pread(fd, stream->data() + offset, std::min<std::size_t>(kBlock, size - offset), offset);
+		if (read_count < 0 && errno == EINTR) continue;
+		if (read_count <= 0) {
+			close(fd);
+			return refused("bound cartridge stream read failed");
+		}
+		offset += read_count;
+	}
+	close(fd);
+	return {};
 }
 
 } } // namespace mister::native

@@ -1837,25 +1837,42 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	}
 	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
 		active_package_->info().descriptor.core.id == kMisterN64CoreId;
-	ComputerMediaSnapshot snapshot;
-	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		n64 ? kMisterN64MaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
-	if (snapshot.size() != size)
-		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	std::vector<std::uint8_t> bytes(size);
-	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
+	std::vector<std::uint8_t> bytes;
+	Error error;
+	// The game's digest is its own file's, without the user's boot ROMs.
+	const auto game_is_the_librarys = [&]() -> Error {
+		MisterBootLoad boot;
+		const Error planned = MisterBootPlan(bytes, &boot);
+		if (!planned.ok()) return planned;
+		Sha256 digest;
+		digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		return {};
+	};
+	if (n64) {
+		// An N64 cartridge can pass the 32 MiB the stream snapshot holds, so
+		// the staged file is read whole and always checked against its digest.
+		error = MisterN64ReadBound(path, size, clock_, deadline, &bytes);
+		if (error.ok()) error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	} else {
+		ComputerMediaSnapshot snapshot;
+		error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
+			generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		if (snapshot.size() != size)
+			return {ErrorCode::invalid_request, "media size does not match request", "request"};
+		bytes.resize(size);
+		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+	}
 	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
 		return active_driver_->LoadMedia(bytes, deadline);
-	// The game's digest is its own file's, without the user's boot ROMs.
-	MisterBootLoad boot;
-	error = MisterBootPlan(bytes, &boot);
-	if (!error.ok()) return error;
-	Sha256 digest;
-	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
-	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
-		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	if (!n64) {
+		error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	}
 	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
 	std::unique_ptr<MediaDataFile> file;
 	MediaDiskRecord record;

@@ -1069,6 +1069,29 @@ void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
 
 // A bound container is read whole from the staged file, past the stream
 // snapshot's 32 MiB, and must still be the library media it names.
+void TestABoundN64StreamPastTheSnapshotIsReadWhole()
+{
+	// The stream snapshot stops at 32 MiB; a 64 MiB cartridge with its boot
+	// ROMs is the largest bound stream.
+	assert(kMisterN64MaximumBytes > (32u << 20));
+	char name[] = "/tmp/n64-bound-XXXXXX";
+	const int fd = mkstemp(name);
+	assert(fd >= 0);
+	std::vector<std::uint8_t> bytes((33u << 20) + 2004);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 29 + (i >> 11));
+	assert(write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+	close(fd);
+	FixedClock clock;
+	std::vector<std::uint8_t> stream;
+	assert(MisterN64ReadBound(name, bytes.size(), clock, 2, &stream).ok());
+	assert(stream == bytes);
+	assert(!MisterN64ReadBound(name, bytes.size() - 1, clock, 2, &stream).ok());
+	assert(!MisterN64ReadBound(name, bytes.size(), clock, 1, &stream).ok());
+	assert(!MisterN64ReadBound(name, kMisterN64MaximumBytes + 1, clock, 2, &stream).ok());
+	assert(!MisterN64ReadBound("relative", bytes.size(), clock, 2, &stream).ok());
+	unlink(name);
+}
+
 void TestABoundNeoGeoContainerIsReadWholeAndChecked()
 {
 	char name[] = "/tmp/neogeo-bound-XXXXXX";
@@ -1604,6 +1627,7 @@ int main()
 	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();
+	TestABoundN64StreamPastTheSnapshotIsReadWhole();
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();
