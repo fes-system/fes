@@ -19,7 +19,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from scripts import format6_slots
+from scripts import core_package as format6_slots
 from scripts.rfc3986_validator import validate_rfc3986
 
 

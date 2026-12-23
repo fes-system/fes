@@ -211,9 +211,9 @@ def parse_metadata(raw, *, core_id=None):
         raise PortError("licence is a table of default and overrides")
     if "media" in data or "firmware" in data:
         try:
-            from . import format6_slots
+            from . import core_package as format6_slots
         except ImportError:
-            import format6_slots
+            import core_package as format6_slots
         if "media" in data:
             format6_slots.validate_media(data["media"], PortError)
         if "firmware" in data:
