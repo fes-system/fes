@@ -39,11 +39,13 @@ def notes(kernel):
     return f"{kernel['kernel_notes_sha256']}  /sys/kernel/notes\n".encode()
 
 
-def verify_module(module, manifest, target, release):
-    """The driver must be for this kernel and allow exactly the manifest's blocks."""
+def verify_module(module, manifest, target, kernel):
+    """The driver must be built against this very kernel and allow exactly the manifest's blocks."""
     info = kernel_modules.module_info_bytes(module)
-    if info['name'] != 'fes_flash_setup' or info['depends'] or info['vermagic'].split(' ', 1)[0] != release:
+    if info['name'] != 'fes_flash_setup' or info['depends'] or info['vermagic'].split(' ', 1)[0] != kernel['release']:
         raise ValueError('flash setup driver is not for the selected kernel')
+    if info.get('fes_kernel_notes') != kernel['kernel_notes_sha256']:
+        raise ValueError('flash setup driver was built against a kernel with another build ID')
     for part in manifest['parts']:
         for row in part['blocks']:
             block = target[row['block'] * table.BLOCK:(row['block'] + 1) * table.BLOCK]
@@ -67,7 +69,7 @@ def load(directory, kernel):
     target = gzip.decompress((directory / CONTENTS).read_bytes())
     if manifest.get('format') != 1 or len(target) != table.SIZE or digest(target) != manifest['target_sha256']:
         raise ValueError('flash setup contents differ from the manifest')
-    verify_module((directory / MODULE).read_bytes(), manifest, target, kernel['release'])
+    verify_module((directory / MODULE).read_bytes(), manifest, target, kernel)
     return files
 
 

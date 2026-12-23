@@ -9,11 +9,11 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'image/de25-nano'))
 import flash_setup  # noqa: E402
+from test_kernel_modules import elf  # noqa: E402
 from scripts import de25_flash_table as table  # noqa: E402
 
 RELEASE = '6.12.11-fes-de25-owner'
@@ -28,14 +28,13 @@ class Bundle(unittest.TestCase):
         factory = bytes(table.SIZE)
         target = b'x' * table.BLOCK + factory[table.BLOCK:]
         self.manifest = table.make(factory, target, table.parse_order('0-0x1000'))
-        module = b''.join(hashlib.sha256(image[:table.BLOCK]).digest() for image in (factory, target))
-        for name, data in (('module', module), ('manifest', json.dumps(self.manifest).encode()), ('target', target)):
+        self.blocks = b''.join(hashlib.sha256(image[:table.BLOCK]).digest() for image in (factory, target))
+        for name, data in (('module', self.module()), ('manifest', json.dumps(self.manifest).encode()), ('target', target)):
             (self.root / name).write_bytes(data)
         self.kernel = {'release': RELEASE, 'kernel_notes_sha256': 'c' * 64, 'files': {'Image': {'sha256': 'a' * 64}}}
-        info = {'name': 'fes_flash_setup', 'depends': '', 'vermagic': RELEASE + ' SMP'}
-        patch = mock.patch.object(flash_setup.kernel_modules, 'module_info_bytes', return_value=info)
-        self.info = patch.start()
-        self.addCleanup(patch.stop)
+
+    def module(self, release=RELEASE, built_for='fes_kernel_notes=' + 'c' * 64 + '\0'):
+        return elf('fes_flash_setup', kernel=release, extra=built_for) + self.blocks
 
     def pack(self, name='bundle'):
         return flash_setup.pack(*(self.root / n for n in ('module', 'manifest', 'target')), self.kernel, self.root / name)
@@ -70,12 +69,16 @@ class Bundle(unittest.TestCase):
         (bundle / 'flash.bin.gz').unlink()
         with self.assertRaisesRegex(ValueError, 'incomplete'):
             flash_setup.load(bundle, self.kernel)
-        (self.root / 'module').write_bytes(b'a table for other contents')
-        with self.assertRaisesRegex(ValueError, 'lacks block 0'):
-            self.pack('other-table')
-        self.info.return_value = {'name': 'fes_flash_setup', 'depends': '', 'vermagic': '6.1 SMP'}
-        with self.assertRaisesRegex(ValueError, 'not for the selected kernel'):
-            self.pack('other-kernel')
+        # The same version name doesn't make it the same kernel.
+        other = 'fes_kernel_notes=' + 'd' * 64 + '\0'
+        for name, module, message in (
+                ('other-table', self.module()[:-64], 'lacks block 0'),
+                ('other-release', self.module('6.1'), 'not for the selected kernel'),
+                ('other-kernel', self.module(built_for=other), 'built against a kernel with another build ID'),
+                ('no-kernel', self.module(built_for=''), 'built against a kernel with another build ID')):
+            (self.root / 'module').write_bytes(module)
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                self.pack(name)
 
 
 class StartScript(unittest.TestCase):

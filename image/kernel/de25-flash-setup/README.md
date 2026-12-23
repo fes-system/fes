@@ -88,9 +88,13 @@ DIR` puts it into the image. Without that option an image has no part of the set
 the flash contents are not in this repository.
 
 All FES kernels have the same version name, so Linux would load this driver into any
-of them. The directory therefore records the build ID (`/sys/kernel/notes`) of the
-kernel that the driver was checked against. The start script compares it with the
-running kernel before it loads the driver. If they differ, or one can't be read, it
+of them. `Kbuild` therefore puts the build ID of the kernel it builds against (the hash
+of `/sys/kernel/notes`) into the driver. That needs the full build tree of the image's
+kernel, with its `vmlinux`: `make modules_prepare` alone isn't enough. `scripts/de25_kernel_platform.py`
+leaves that tree in its docker volume `fes-de25-owner-kernel-...`. `flash_setup.py`
+refuses a driver with another build ID than the image's kernel, or with none, and
+records the ID. The start script compares it with the running kernel before it loads
+the driver. If they differ, or one can't be read, it
 logs the reason and starts normally; a new board then gets no setup page.
 
 ## Why the driver calls the firmware itself
@@ -109,7 +113,7 @@ Virtual machines have no such caches: only a board can test that part.
 every write of a small layout. With `FES_FLASH_CONTENTS` it also reads saved contents
 of real boards. `test/run.py` builds the driver and runs it with the real program,
 start script and image shell in virtual machines, with refusals, wrong read-back, lost
-replies, broken parts and cuts of the machine's power. It needs a configured kernel
+replies, broken parts and cuts of the machine's power. It needs the kernel's full build
 tree, the image's `rootfs.tar`, the factory and new contents as raw 16 MiB files, QEMU,
 `mkfs.vfat` and mtools. `tests/test_de25_flash_setup.py` tests the start script and the
 image input.
