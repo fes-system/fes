@@ -296,8 +296,11 @@ module fes_de25_mister_shell #(
         left_blend <= left_mixed[15:0];
         right_blend <= right_mixed[15:0];
     end
-    fes_mister_dc_blocker left_dc (.clk(machine_clk), .hold(exec_reset_source), .din(left_blend), .dout(audio_left));
-    fes_mister_dc_blocker right_dc (.clk(machine_clk), .hold(exec_reset_source), .din(right_blend), .dout(audio_right));
+    wire signed [15:0] left_low, right_low;
+    fes_mister_audio_lowpass left_lp (.clk(machine_clk), .din(left_blend), .dout(left_low));
+    fes_mister_audio_lowpass right_lp (.clk(machine_clk), .din(right_blend), .dout(right_low));
+    fes_mister_dc_blocker left_dc (.clk(machine_clk), .hold(exec_reset_source), .din(left_low), .dout(audio_left));
+    fes_mister_dc_blocker right_dc (.clk(machine_clk), .hold(exec_reset_source), .din(right_low), .dout(audio_right));
 
     // ---------------------------------------------------------------- video / capture
     (* preserve, dont_merge *) reg display_clock_fault = 1'b0;
