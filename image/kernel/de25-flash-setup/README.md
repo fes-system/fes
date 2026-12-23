@@ -54,12 +54,16 @@ program. A few block reads decide:
 | Flash | What happens |
 | --- | --- |
 | Ours | Normal start |
+| Ours, but the FPGA still started first | Normal start, and the page says to switch the power off and on |
 | Factory, or a change of ours that was cut off | Full check, then the setup page; the normal software waits |
 | Anything else, processor first | Normal start, and a line in `/run/fes-flash-setup.log` |
 | Anything else, FPGA first | Normal start, and the page says that these contents are not known |
 
-The full double read (over a minute) happens only for the second row and again before
-any write. "FPGA first" comes from the main image's first section, `IO` or `HPIO`.
+The full double read (over a minute) happens only for the factory row and again before
+any write. "FPGA first" comes from the main image's first section, `IO` or `HPIO`. The
+second row comes from the device tree: U-Boot's start script switches off the FPGA
+manager if the FPGA started first (`image/de25-nano/start-script-test/README.md`). So
+the same card works before and after the change.
 
 The normal software also starts if the driver does not load, the program is missing,
 fails, crashes, or says nothing for 20 seconds. The script then removes the driver.
