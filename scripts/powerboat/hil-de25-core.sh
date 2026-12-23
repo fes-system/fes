@@ -79,7 +79,7 @@ export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
 ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
-D25_SW_IMAGE=/data/fes-de25-main-integration-20261105/partial-start-investigation-20261108/first-fault-integration-53009e4ab/hdmi-hotplug-9c/release-13/kernel-93131814a2a2-v2/base
+D25_SW_IMAGE=/home/deano/hil-assets/de25-kit-software-base/managed-factory-a0ee3ad9
 mkdir -p "$D/logs" "$D/out"
 if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}" = 1 ]; then
   echo NOTSTARTED > "$D/verdict"
