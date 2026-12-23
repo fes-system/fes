@@ -6,6 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func winRect(w *desktopWindow) wbRect {
@@ -62,6 +65,7 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 	switch w.Kind {
 	case winShell:
 		defs = [][2]string{
+			{"sh-input", "Type..."},
 			{"sh-ls", "ls"},
 			{"sh-df", "df"},
 			{"sh-status", "status"},
@@ -300,15 +304,119 @@ func desktopAboutOKRect(w *desktopWindow) wbRect {
 	return wbRect{X: w.X + w.W/2 - 44, Y: w.Y + w.H - 42, W: 88, H: 26}
 }
 
-func desktopPromptRects(sw, sh int) (box, okBtn, cancelBtn wbRect) {
-	pw, ph := 440, 128
+func desktopPromptRects(sw, sh int, confirmOnly bool) (box, okBtn, cancelBtn wbRect) {
+	pw, ph := 500, 258
+	if confirmOnly {
+		pw, ph = 440, 128
+	}
 	if pw > sw-24 {
 		pw = sw - 24
 	}
-	box = wbRect{X: (sw - pw) / 2, Y: (sh - ph) / 2, W: pw, H: ph}
-	okBtn = wbRect{X: box.X + box.W - 180, Y: box.Y + box.H - 36, W: 76, H: 24}
-	cancelBtn = wbRect{X: box.X + box.W - 94, Y: box.Y + box.H - 36, W: 76, H: 24}
+	if !confirmOnly {
+		maxH := maxInt(160, sh-wbMenuBarH-16)
+		if ph > maxH {
+			ph = maxH
+		}
+	}
+	by := (sh - ph) / 2
+	if by < wbMenuBarH+8 {
+		by = wbMenuBarH + 8
+	}
+	box = wbRect{X: (sw - pw) / 2, Y: by, W: pw, H: ph}
+	okBtn = wbRect{X: box.X + box.W - 180, Y: box.Y + box.H - 34, W: 76, H: 24}
+	cancelBtn = wbRect{X: box.X + box.W - 94, Y: box.Y + box.H - 34, W: 76, H: 24}
 	return box, okBtn, cancelBtn
+}
+
+func desktopPromptOSKKeys(box wbRect, rows [][]shared.OSKKey) []DesktopOSKKeyRect {
+	if len(rows) == 0 {
+		return nil
+	}
+	gridX := box.X + 14
+	gridY := box.Y + 66
+	gridW := box.W - 28
+	gridMaxH := (box.Y + box.H - 54) - gridY
+	gap := 4
+	rowCount := len(rows)
+	keyH := clampInt((gridMaxH-(rowCount-1)*gap)/maxInt(1, rowCount), 16, 28)
+
+	maxSpan := 10
+	for _, row := range rows {
+		total := 0
+		for _, k := range row {
+			sp := k.Span
+			if sp < 1 {
+				sp = 1
+			}
+			total += sp
+		}
+		if total > maxSpan {
+			maxSpan = total
+		}
+	}
+	unitW := (gridW - (maxSpan-1)*gap) / maxInt(1, maxSpan)
+	if unitW < 12 {
+		unitW = 12
+	}
+
+	var out []DesktopOSKKeyRect
+	for r, row := range rows {
+		rowW := 0
+		for i, k := range row {
+			sp := k.Span
+			if sp < 1 {
+				sp = 1
+			}
+			if i > 0 {
+				rowW += gap
+			}
+			rowW += sp*unitW + (sp-1)*gap
+		}
+		kx := gridX + (gridW-rowW)/2
+		ky := gridY + r*(keyH+gap)
+		for _, k := range row {
+			sp := k.Span
+			if sp < 1 {
+				sp = 1
+			}
+			kw := sp*unitW + (sp-1)*gap
+			out = append(out, DesktopOSKKeyRect{
+				Key:  k,
+				Rect: wbRect{X: kx, Y: ky, W: kw, H: keyH},
+			})
+			kx += kw + gap
+		}
+	}
+	return out
+}
+
+func (a *App) applyDesktopPromptOSKKeyLocked(key shared.OSKKey, now time.Time) {
+	p := a.console.desktop.prompt
+	if p == nil || p.ConfirmOnly {
+		return
+	}
+	p.Cursor = clampInt(p.Cursor, 0, len(p.Value))
+	switch key.Kind {
+	case shared.OSKInsert:
+		p.Value = p.Value[:p.Cursor] + key.Text + p.Value[p.Cursor:]
+		p.Cursor += len(key.Text)
+	case shared.OSKBackspace:
+		if p.Cursor > 0 {
+			_, size := utf8.DecodeLastRuneInString(p.Value[:p.Cursor])
+			if size <= 0 || size > p.Cursor {
+				size = 1
+			}
+			p.Value = p.Value[:p.Cursor-size] + p.Value[p.Cursor:]
+			p.Cursor -= size
+		}
+	case shared.OSKClear:
+		p.Value = ""
+		p.Cursor = 0
+	case shared.OSKPage:
+		p.OSK.CyclePage(1)
+	case shared.OSKDone:
+		a.runPromptConfirmLocked(now)
+	}
 }
 
 func desktopIconRect(ic desktopIcon) wbRect {
@@ -447,6 +555,41 @@ func (a *App) handleDesktopCommandLocked(cmd Command, now time.Time) {
 		d.lastPadCmd = "Y"
 	}
 
+	if d.prompt != nil {
+		if d.prompt.ConfirmOnly {
+			switch cmd {
+			case CmdSelect:
+				a.runPromptConfirmLocked(now)
+			case CmdBack:
+				d.prompt = nil
+			}
+			return
+		}
+		switch cmd {
+		case CmdUp:
+			d.prompt.OSK.Move(0, -1)
+		case CmdDown:
+			d.prompt.OSK.Move(0, 1)
+		case CmdLeft:
+			d.prompt.OSK.Move(-1, 0)
+		case CmdRight:
+			d.prompt.OSK.Move(1, 0)
+		case CmdSelect:
+			a.applyDesktopPromptOSKKeyLocked(d.prompt.OSK.Focused(), now)
+		case CmdBack:
+			d.prompt = nil
+		case CmdFilterPrev:
+			d.prompt.OSK.CyclePage(-1)
+		case CmdFilterNext:
+			d.prompt.OSK.CyclePage(1)
+		case CmdSortCycle:
+			a.applyDesktopPromptOSKKeyLocked(shared.OSKKey{Kind: shared.OSKBackspace}, now)
+		case CmdDetails, CmdSearch, CmdFilters:
+			a.runPromptConfirmLocked(now)
+		}
+		return
+	}
+
 	switch cmd {
 	case CmdUp, CmdDown, CmdLeft, CmdRight:
 		step := 18
@@ -534,11 +677,24 @@ func (a *App) desktopLeftDownLocked(x, y int, now time.Time) {
 
 	// 1. Inline prompt modal captures clicks first.
 	if d.prompt != nil {
-		_, okBtn, cancelBtn := desktopPromptRects(d.screenW, d.screenH)
+		box, okBtn, cancelBtn := desktopPromptRects(d.screenW, d.screenH, d.prompt.ConfirmOnly)
 		if okBtn.contains(x, y) {
 			a.runPromptConfirmLocked(now)
-		} else if cancelBtn.contains(x, y) {
+			return
+		}
+		if cancelBtn.contains(x, y) {
 			d.prompt = nil
+			return
+		}
+		if !d.prompt.ConfirmOnly {
+			oskSnap := (&shared.TextField{Buffer: d.prompt.Value, OSK: d.prompt.OSK}).Snapshot()
+			for _, kr := range desktopPromptOSKKeys(box, oskSnap.Rows) {
+				if kr.Rect.contains(x, y) {
+					d.prompt.OSK.SelectID(kr.Key.ID)
+					a.applyDesktopPromptOSKKeyLocked(kr.Key, now)
+					return
+				}
+			}
 		}
 		return
 	}
@@ -750,6 +906,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 
 func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Time) {
 	switch btnID {
+	case "sh-input":
+		a.console.desktop.prompt = &desktopPrompt{Kind: "shell-cmd", Title: "Shell command:", WinID: w.ID}
 	case "sh-ls":
 		a.sendShellCommandLocked("ls -l\r")
 	case "sh-df":

@@ -683,7 +683,7 @@ func drawHardwareWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws De
 		return
 	}
 	if ws.Tab == "usb" {
-		testerH := 62
+		testerH := 76
 		if outBody.H > testerH+30 {
 			drawBevelRect(dev, outBody.X, outBody.Y, outBody.W, testerH, wbPanelBG, false)
 			lastPad := d.LastPadCmd
@@ -702,6 +702,8 @@ func drawHardwareWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws De
 					dev.DebugText(outBody.X+8, outBody.Y+26+i*15, truncText(pl, maxInt(8, (outBody.W-16)/8)), 1)
 				}
 			}
+			legend := "Pad: D-Pad Move/OSK · A Click/Key · B Back · LB/RB Win/123 · X Zoom/Bksp · Y Menu/OK"
+			dev.DebugText(outBody.X+8, outBody.Y+testerH-16, truncText(legend, maxInt(8, (outBody.W-16)/8)), 1)
 			outBody.Y += testerH + 2
 			outBody.H = maxInt(20, outBody.H-testerH-2)
 		}
@@ -710,23 +712,40 @@ func drawHardwareWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws De
 }
 
 func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {
-	box, okBtn, cancelBtn := desktopPromptRects(sw, sh)
+	box, okBtn, cancelBtn := desktopPromptRects(sw, sh, p.ConfirmOnly)
 	dev.FillRect(gfx.Rect{X: float32(box.X + 5), Y: float32(box.Y + 5), W: float32(box.W), H: float32(box.H)}, gfx.RGBA(0, 0, 0, 100))
 	drawOutlinedBevel(dev, box.X, box.Y, box.W, box.H, wbPanelBG, true)
 	dev.FillRect(gfx.Rect{X: float32(box.X + 3), Y: float32(box.Y + 3), W: float32(box.W - 6), H: 20}, wbTitleActive)
 	dev.DebugText(box.X+10, box.Y+9, truncText(p.Title, (box.W-20)/8), 1)
 
 	if p.ConfirmOnly {
-		dev.DebugText(box.X+14, box.Y+48, truncText("Press Enter / Confirm to continue, or Esc / Cancel.", (box.W-28)/8), 1)
+		dev.DebugText(box.X+14, box.Y+48, truncText("Press Enter / A / Confirm, or Esc / B / Cancel.", (box.W-28)/8), 1)
 		drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbWarn, true)
 		dev.DebugText(okBtn.X+10, okBtn.Y+8, "Confirm", 1)
 	} else {
-		inX, inY, inW, inH := box.X+14, box.Y+42, box.W-28, 28
+		inX, inY, inW, inH := box.X+14, box.Y+32, box.W-28, 26
 		drawBevelRect(dev, inX, inY, inW, inH, wbPaper, false)
-		dev.DebugText(inX+6, inY+10, truncText(p.Value, (inW-12)/8), 1)
+		dev.DebugText(inX+6, inY+9, truncText(p.Value, (inW-12)/8), 1)
 		cx := inX + 6 + p.Cursor*8
 		if cx < inX+inW-4 {
-			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(inY + 7), W: 2, H: 14}, wbTitleActive)
+			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(inY + 6), W: 2, H: 14}, wbTitleActive)
+		}
+		for _, kr := range desktopPromptOSKKeys(box, p.OSKRows) {
+			bg := wbPanelBG
+			if kr.Key.Focus {
+				bg = wbTitleActive
+			} else if kr.Key.ID == "done" {
+				bg = wbOK
+			}
+			drawOutlinedBevel(dev, kr.Rect.X, kr.Rect.Y, kr.Rect.W, kr.Rect.H, bg, !kr.Key.Focus)
+			lbl := truncText(kr.Key.Label, maxInt(1, (kr.Rect.W-4)/8))
+			tx := kr.Rect.X + maxInt(2, (kr.Rect.W-len(lbl)*8)/2)
+			ty := kr.Rect.Y + maxInt(2, (kr.Rect.H-8)/2)
+			dev.DebugText(tx, ty, lbl, 1)
+		}
+		hintY := okBtn.Y - 14
+		if hintY > box.Y+66 {
+			dev.DebugText(box.X+14, hintY, truncText("D-Pad Key · A Type · X Bksp · LB/RB 123 · Y OK · B Cancel", (box.W-28)/8), 1)
 		}
 		drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbPanelBG, true)
 		dev.DebugText(okBtn.X+30, okBtn.Y+8, "OK", 1)

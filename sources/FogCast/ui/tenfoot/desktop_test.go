@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 type fakeDesktopFS struct {
@@ -1151,4 +1152,194 @@ func TestWorkbenchGamepadResizeTaskbarAndHardware(t *testing.T) {
 	if app.ConsoleOpen() {
 		t.Fatal("expected gamepad A on Exit button to close Workbench")
 	}
+}
+
+func TestWorkbenchPromptOSKAndShellCommandPrompt(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	var sshRunning atomic.Bool
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "ssh status":
+			return fmt.Sprintf("Configured: true\nRunning: %t\nUsername: fes\nPort: 22\n", sshRunning.Load()), 0
+		case "net status":
+			return "Address: 192.168.10.50\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	shellCmds := make(chan string, 16)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		_, _ = io.WriteString(rw, "WB_SHELL_READY\r\n")
+		br := bufio.NewReader(rw)
+		for {
+			line, err := br.ReadString('\r')
+			if err != nil {
+				return 0
+			}
+			line = strings.TrimSpace(line)
+			if line != "" {
+				shellCmds <- line
+			}
+			_, _ = io.WriteString(rw, "> \r\n")
+		}
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.mu.Unlock()
+	defer app.Stop()
+
+	waitFor(t, app, "shell open", func(s Snapshot) bool {
+		return s.Console.Desktop.Active && len(s.Console.Desktop.Windows) == 1
+	})
+
+	// 1. Shell "Type..." opens shell-cmd prompt with 4-row OSK.
+	app.mu.Lock()
+	shellWin := app.console.desktop.windows[0]
+	app.runWindowButtonLocked(shellWin, "sh-input", now)
+	app.mu.Unlock()
+
+	p := app.Snapshot().Console.Desktop.Prompt
+	if p == nil || p.Kind != "shell-cmd" || len(p.OSKRows) != 4 || p.OSKPage != shared.OSKPageLetters {
+		t.Fatalf("expected 4-row letters OSK for shell-cmd prompt, got %+v", p)
+	}
+
+	// Gamepad D-Pad + A types "l" (row 1, col 8 on qwerty layout) and "s" (row 1, col 1).
+	app.HandleCommand(CmdDown, now) // row 1 ('a')
+	app.HandleCommand(CmdRight, now)
+	app.HandleCommand(CmdSelect, now) // 's'
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "s" {
+		t.Fatalf("expected OSK to type 's', got %q", got)
+	}
+
+	// RB cycles to symbols page; A types '2' (row 1, col 1 on symbols page).
+	app.HandleCommand(CmdFilterNext, now)
+	p = app.Snapshot().Console.Desktop.Prompt
+	if p.OSKPage != shared.OSKPageSymbols {
+		t.Fatalf("expected symbols page %d, got %d", shared.OSKPageSymbols, p.OSKPage)
+	}
+	// X backspaces 's'.
+	app.HandleCommand(CmdSortCycle, now)
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "" {
+		t.Fatalf("expected backspace to clear 's', got %q", got)
+	}
+
+	// LB returns to letters page; mouse-click 'l' and 's'.
+	app.HandleCommand(CmdFilterPrev, now)
+	if got := app.Snapshot().Console.Desktop.Prompt.OSKPage; got != shared.OSKPageLetters {
+		t.Fatalf("expected letters page %d, got %d", shared.OSKPageLetters, got)
+	}
+	clickKey := func(id string) {
+		t.Helper()
+		snap := app.Snapshot().Console.Desktop
+		box, _, _ := desktopPromptRects(snap.ScreenW, snap.ScreenH, false)
+		for _, kr := range desktopPromptOSKKeys(box, snap.Prompt.OSKRows) {
+			if kr.Key.ID == id {
+				app.mu.Lock()
+				app.desktopLeftDownLocked(kr.Rect.X+kr.Rect.W/2, kr.Rect.Y+kr.Rect.H/2, now)
+				app.mu.Unlock()
+				return
+			}
+		}
+		t.Fatalf("OSK key %q not found", id)
+	}
+	clickKey("char-l")
+	clickKey("char-s")
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "ls" {
+		t.Fatalf("expected mouse click OSK value 'ls', got %q", got)
+	}
+
+	// Render desktop with OSK prompt + Hardware USB legend open on Software gfx device.
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	presenter, err := NewPresenter(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer presenter.Close()
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	app.loadHardwareTabLocked(hw.ID, "usb")
+	app.mu.Unlock()
+	if err := presenter.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw Workbench with OSK prompt failed: %v", err)
+	}
+
+	// Y submits "ls\r" to local shell.
+	app.HandleCommand(CmdDetails, now)
+	if app.Snapshot().Console.Desktop.Prompt != nil {
+		t.Fatal("expected prompt to close after CmdDetails submit")
+	}
+	select {
+	case cmd := <-shellCmds:
+		if cmd != "ls" {
+			t.Fatalf("expected shell command 'ls', got %q", cmd)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OSK-submitted shell command")
+	}
+
+	// 2. ConfirmOnly prompt responds to gamepad B (cancel) and A (confirm).
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "confirm", Title: "Reboot now?", ExecCmd: "reboot", ConfirmOnly: true,
+	}
+	app.mu.Unlock()
+	app.HandleCommand(CmdBack, now)
+	if app.Snapshot().Console.Desktop.Prompt != nil {
+		t.Fatal("expected CmdBack to cancel ConfirmOnly prompt")
+	}
+	dfs.mu.Lock()
+	for _, c := range dfs.execs {
+		if c == "reboot" {
+			dfs.mu.Unlock()
+			t.Fatal("reboot must not execute when cancelled with gamepad B")
+		}
+	}
+	dfs.mu.Unlock()
+
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "confirm", Title: "Reboot now?", ExecCmd: "reboot", ConfirmOnly: true,
+	}
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "reboot executed via gamepad A", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "reboot" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 3. Prefs -> SSH shows Developer Mode note when Configured: true, Running: false.
+	app.mu.Lock()
+	prefs := app.openDesktopWindowLocked(winPrefs, "")
+	app.loadPrefsTabLocked(prefs.ID, "ssh")
+	app.mu.Unlock()
+	waitFor(t, app, "prefs ssh dev mode note", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winPrefs && w.Tab == "ssh" {
+				for _, line := range w.Output {
+					if strings.Contains(line, "Developer Mode") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
 }
