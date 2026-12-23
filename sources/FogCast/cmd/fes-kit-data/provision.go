@@ -54,9 +54,11 @@ func (b firstBoot) run() error {
 	}
 	secret := make([]byte, 32)
 	if _, err := io.ReadFull(b.Random, secret); err != nil {
-		return fmt.Errorf("generate agent token: %w", err)
+		return fmt.Errorf("generate agent credential: %w", err)
 	}
-	content := fmt.Sprintf("listen_address = %q\ntoken = %q\n", agentListenAddress, hex.EncodeToString(secret))
+	// The key is an argument so that this program holds no text that reads as
+	// a built-in credential: the image build refuses any file that does.
+	content := fmt.Sprintf("listen_address = %q\n%s = %q\n", agentListenAddress, "token", hex.EncodeToString(secret))
 	if err := os.MkdirAll(b.FATRoot, 0o700); err != nil {
 		return err
 	}

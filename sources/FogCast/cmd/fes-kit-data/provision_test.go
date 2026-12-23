@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -160,5 +161,27 @@ func TestIsMountPoint(t *testing.T) {
 	}
 	if mounted, err := isMountPoint(t.TempDir()); err != nil || mounted {
 		t.Fatalf("plain directory: %v %v", mounted, err)
+	}
+}
+
+// The image build refuses any file with text that reads as a built-in
+// credential, so the template for agent.toml must not look like one.
+func TestProgramPassesTheImageSecretScan(t *testing.T) {
+	scanner, err := filepath.Abs("../../../../image/scripts/scan-target-image-secrets.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"arm", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			root := t.TempDir()
+			build := exec.Command("go", "build", "-o", filepath.Join(root, "fes-kit-data"), ".")
+			build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("build: %v\n%s", err, out)
+			}
+			if out, err := exec.Command("sh", scanner, root).CombinedOutput(); err != nil {
+				t.Fatalf("scan: %v\n%s", err, out)
+			}
+		})
 	}
 }
