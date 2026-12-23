@@ -498,8 +498,11 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 

@@ -15,8 +15,8 @@ namespace mister { namespace native {
 // the game's .mra and its MAME zips (FogCast catalog/mra.go) and assembles the
 // core's downloads: "FESMRA1\0", then little-endian u32s for the download
 // count, the sizes of the button names and defaults, the NVRAM index and size,
-// and the picture's turn; {u32 index, u32 size} per download; the names; the defaults; and
-// the downloads in Main_MiSTer's order, ROMs then DIP switches (index 254).
+// and the picture's turn; {u32 index, u32 size} per download; the names; the
+// defaults; and the downloads in Main_MiSTer's order, ROMs then DIP switches (index 254).
 // The NVRAM words say where the core keeps high scores and settings; the
 // runtime does not save them yet.
 // The turn is zero, or one more than a fes.mister-shell ASPECT rotation (0 to

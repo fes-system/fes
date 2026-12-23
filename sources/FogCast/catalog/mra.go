@@ -111,8 +111,9 @@ func openMRA(root *os.Root, mraPath string) (*xml.Decoder, error) {
 // MiSTer shell runtime (libmister-runtime mister_arcade.hpp). The header is
 // the 8-byte magic, then little-endian u32s: the download count, the sizes of
 // the button names and defaults, the NVRAM index and size, and the picture's
-// turn (arcadeTurns), zero for none given. After it come {u32 index, u32 size} per download, the names, the defaults, and the
-// downloads in the order Main_MiSTer sends them, the DIP switches last.
+// turn (arcadeTurns), zero for none given. After it come {u32 index, u32 size}
+// per download, the names, the defaults, and the downloads in the order
+// Main_MiSTer sends them, the DIP switches last.
 //
 // The turn is the MRA's rotation tag, which Main_MiSTer ignores. It is sent
 // only when turn is set, for a core that declares fes.arcade.rotation.
