@@ -962,7 +962,8 @@ leaving the static `pr_base_b2` shell unchanged:
   `pc386_presenter` and emits 3-slot raw frames via `pc386_vga_scanout` and
   `fes_de25_hps_window` (`fes.capture.pc386-native`).
 - `pc286` (`0xc003000b`, `fes.pc286`, `capture: "de25-native"`): built-in
-  96 KiB M20K VGA+AT BIOS ROM, 256 MiB HPS DDR SMMU window
+  96 KiB M20K VGA+AT BIOS ROM with protected-mode return, the scheduled
+  protected 286 and empty drive A on both Linux and FES OS, 256 MiB HPS DDR SMMU window
   (`fes.memory.hps-ddr` / `fes.fabric.de25-hps-window`), `fes.computer` `1.1`
   (`fes.media.ata-disk` / `fes.fabric.de25-ata-paged` and `fes.keyboard.events`),
   and `pc386_vga` `NATIVE_CAPTURE=1` raw capture (`pc386_presenter` dropped).

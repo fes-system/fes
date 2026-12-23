@@ -187,6 +187,8 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     out = out[:start] + _SYSTEM_PLANE_REPLACEMENT + out[end:]
 
     replacements = (
+        (b"    parameter bit PROTECTED_ENTRY = 0\n",
+         b"    parameter bit PROTECTED_ENTRY = 1\n", 1),
         (b"    input wire clk, pixel_clk, pixel_locked,\n",
          b"    input wire clk, slot_reset, pixel_clk, pixel_locked,\n", 1),
         (b"    fes_computer_mailbox_core #(\n",
@@ -282,6 +284,8 @@ def build_pc286_firmware(fw_dir: Path) -> Path:
             "--defsym", "PC286_ATA_WRITE=1",
             "--defsym", "PC286_SCREEN=1",
             "--defsym", "PC286_FES_BIOS=1",
+            "--defsym", "PC286_AT_SYSTEM=1",
+            "--defsym", "PC286_PROTECTED_RETURN=1",
             "-o", str(bios_o),
             f"{_PC286_DIR}/sim/bootstrap.S",
         ],
@@ -378,7 +382,7 @@ def stage_sources(project: Path, output: Path) -> str:
     rom_hex = build_pc286_firmware(output / "firmware-pc286")
     shutil.copyfile(rom_hex, work / "pc286-rom.hex")
 
-    pc286_pipeline.build(yosys.path, misteross_root, work, diag.STEP_SOURCES)
+    pc286_pipeline.build(yosys.path, misteross_root, work, diag.STEP_SOURCES, protected=True)
     # Place step.json and pc286-rom.hex in work and reference both from work or misteross_root.
     derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
     storage_derived, _ = derive.retarget_storage((misteross_root / _COMMON_DIR / "rtl/fes_computer_storage.v").read_bytes())
@@ -418,7 +422,7 @@ def stage_sources(project: Path, output: Path) -> str:
         "cores/fes-menu/rtl/fes_menu_reader.v",
     }
     machine_srcs: list[str] = []
-    for path in diag.MACHINE:
+    for path in diag.DE10_MACHINE:
         if path in drop:
             continue
         if path in derived_map:
