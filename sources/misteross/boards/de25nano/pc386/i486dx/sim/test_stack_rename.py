@@ -30,6 +30,7 @@ def build(depth, tool, output, bench, jobs):
     if depth:
         top = "fes_i486dx_x87"
         sources[-1] = HERE.parent / f"{top}.sv"
+        sources = [HERE.parent / "fes_i486dx_x87_trans.sv" if p.name == "fes_x87_trans.sv" else p for p in sources]
         parameters = [f"-GQUEUE_DEPTH={depth}"]
     command = [str(tool.path), "--cc", "--exe", "--build", "-j", str(jobs), "-O3",
                "-Wall", "-Wno-UNUSEDSIGNAL", "--top-module", top, "--prefix", "Vfes_i386_x87",

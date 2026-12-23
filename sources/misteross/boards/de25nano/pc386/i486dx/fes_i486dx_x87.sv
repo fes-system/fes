@@ -239,6 +239,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     typedef logic [P_BITS-1:0] ptag_t;
     ptag_t reg_name [0:7];
     logic [1:0] cls_bits [0:N_PHYS-1];
+    logic [N_PHYS-1:0] narrow24_bits;
     always_comb begin
         tw_o = 16'd0;
         for (int n = 0; n < 8; n++) tw_o[2*n +: 2] = empty[n] ? 2'b11 : cls_bits[reg_name[n]];
@@ -284,12 +285,14 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             rb_val <= rf_b[rb_ptag];
         end
         ra_live <= ra_idx;
-        if (reset)
+        if (reset) begin
             for (int n = 0; n < N_PHYS; n++) cls_bits[n] <= 2'b01;
-        else if (rf_wr_en) begin
+            narrow24_bits <= '1;
+        end else if (rf_wr_en) begin
             rf_a[rf_wr_tag] <= rf_wr_val;
             rf_b[rf_wr_tag] <= rf_wr_val;
             cls_bits[rf_wr_tag] <= tag_of(class_of(rf_wr_val, 1'b0));
+            narrow24_bits[rf_wr_tag] <= (rf_wr_val[39:0] == 40'd0);
         end
     end
     always_comb for (int n = 0; n < 8; n++) rf_q[n] = rf_a[reg_name[n]];
@@ -1477,6 +1480,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         logic        is_scalar;
         logic        is_pass;
         logic        is_cmp;
+        logic        narrow24;
+        logic        mul_needs_iter;
         logic [1:0]  pass_kind; // 0=copy(FLD ST/FST ST), 1=FCHS, 2=FABS
         logic [2:0]  op;        // XOP_ADD / XOP_SUB / XOP_MUL
         logic        is_mem;
@@ -1611,7 +1616,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             if (p4.was_tiny && p4_rp[65]) p4_res_fl[4] = 1'b1;
             p4_res_val = {p4.raw.sign, (p4_mag == 64'd0 || !p4_mag[63]) ? 15'd0 : 15'd1, p4_mag};
             p4_res_c1  = p4_rp[64];
-        end else if (p4_e2 > 18'sd32766) begin
+        end else if ((p4.raw.exponent > 18'sd32766) || (p4.raw.exponent == 18'sd32766 && p4_rp[66])) begin
             logic ovf_inf;
             ovf_inf      = (p4.raw.rc == 2'd0) || (p4.raw.rc == 2'd1 && p4.raw.sign) || (p4.raw.rc == 2'd2 && !p4.raw.sign);
             p4_res_fl[3] = 1'b1;
@@ -1698,7 +1703,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         p1_distance  = (p1_ua.is_zero || p1_ub.is_zero) ? 18'd0
                      : 18'(p1_a_larger ? p1_ua.exponent - p1_ub.exponent : p1_ub.exponent - p1_ua.exponent);
         p1_subtract  = p1_ua.sign != p1_b_sign;
-        p1_narrow24  = (p1_ua.significand[39:0] == 40'd0) && (p1_ub.significand[39:0] == 40'd0);
+        p1_narrow24  = p1.narrow24;
 
         p2_d             = '0;
         p2_d.is_scalar   = p1.is_scalar;
@@ -1757,7 +1762,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             end
         end
 
-        p1_needs_mul_iter = (mul_state != M_IDLE) || (p1_valid && p1_is_mul && !p2_d.special && !p1_narrow24);
+        p1_needs_mul_iter = (mul_state != M_IDLE) || (p1_valid && p1.mul_needs_iter);
         mul_stall         = p1_needs_mul_iter && (mul_state != M_LAST);
         if (mul_state == M_LAST) begin
             p2_d.special     = 1'b0;
@@ -1771,13 +1776,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         end
 
         if (mul_state == M_IDLE) begin
-            if (p1_narrow24) begin
-                dsp_a = p1_ua.significand[63:40];
-                dsp_b = p1_ub.significand[63:40];
-            end else begin
-                dsp_a = {2'd0, p1_ua.significand[21:0]};
-                dsp_b = {2'd0, p1_ub.significand[21:0]};
-            end
+            dsp_a = p1_ua.significand[63:40];
+            dsp_b = p1_ub.significand[63:40];
         end else begin
             dsp_a = {2'd0, mul_limb_a};
             dsp_b = {2'd0, mul_limb_b};
@@ -1881,7 +1881,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign sc_fast_accept = sc_norm_valid && !sc_norm_slow && sc_fast_ready;
     // x is ST(0) and y ST(1): a two-operand form has them in `pb`
     // and `pa`, a one-operand form has x in `pa`.
-    fes_x87_trans trans (
+    fes_i486dx_x87_trans trans (
         .clk, .reset(reset || f1), .cancel(bk_cancel),
         .start(tr_start), .instruction(t_ins), .rc(rc),
         .xs(t_two ? pb[79] : pa[79]), .xe((t_two ? ob_e : oa_e) - 18'sd16383),
@@ -1959,6 +1959,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        h_has_free_tag;
     logic        h_p4_match_a, h_p4_match_b, h_cls_ok_a, h_cls_ok_b;
     logic        h_raw_a, h_raw_b, h_fwd_a, h_fwd_b;
+    logic        p4_fwd_n24, h_n24_a, h_n24_b, h_z_a, h_z_b, sc_n24, sc_spec;
     logic        pipe_do_arith, pipe_do_unary, pipe_do_cmp, pipe_raw_stall, pipe_drain_stall;
     logic [31:0] i32_mag;
     logic [5:0]  i32_lz;
@@ -2143,6 +2144,16 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign pipe_rf_rd_en  = pipe_do_arith || pipe_do_unary || pipe_do_cmp;
     assign pipe_rf_ra_tag = h_is_arith ? h_ta : (h_is_fld_st ? h_ti : h_t0);
     assign pipe_rf_rb_tag = h_is_cmp ? h_cmp_tb : h_tb;
+    assign p4_fwd_n24 = p4_rp[66] || (p4_rp[39:0] == 40'd0);
+    assign h_n24_a    = h_fwd_a ? p4_fwd_n24 : narrow24_bits[h_ta];
+    assign h_n24_b    = h_is_mem ? 1'b1 : (h_fwd_b ? p4_fwd_n24 : narrow24_bits[h_tb]);
+    assign h_z_a      = h_fwd_a ? 1'b0 : (cls_bits[h_ta] == 2'b01);
+    assign h_z_b      = h_is_mem ? (head_mem[30:0] == 31'd0) : (h_fwd_b ? 1'b0 : (cls_bits[h_tb] == 2'b01));
+    assign sc_n24     = (sc_norm.ua.significand[39:0] == 40'd0) && (sc_norm.ub.significand[39:0] == 40'd0);
+    assign sc_spec    = sc_norm.ua.is_unsupported || sc_norm.ub.is_unsupported
+                     || sc_norm.ua.is_nan || sc_norm.ub.is_nan
+                     || sc_norm.ua.is_inf || sc_norm.ub.is_inf
+                     || sc_norm.ua.is_zero || sc_norm.ub.is_zero;
 
     assign q_swap = q_work && (q_pipe_open || q_can_bypass) && head_op[10:3] == 8'h39
                  && !empty[top] && !empty[q_swap_slot];
@@ -3965,10 +3976,10 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                                 mul_sign   <= p2_d.sign;
                                 mul_de     <= p2_d.flags[1];
                                 mul_exp    <= p2_d.exponent;
-                                dsp_p_reg  <= dsp_p_comb; // limb 0: (0,0)
+                                dsp_p_reg  <= 48'd0;
                                 mul_sh_reg <= 3'd0;
                                 mul_acc    <= 128'd0;
-                                mul_idx    <= 4'd1;
+                                mul_idx    <= 4'd0;
                                 mul_state  <= M_RUN;
                                 p2_valid   <= 1'b0;
                             end
@@ -4012,6 +4023,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             p1.rc       <= rc;
                             p1.fwd_a_wb <= h_fwd_a;
                             p1.fwd_b_wb <= h_fwd_b;
+                            p1.narrow24       <= h_n24_a && h_n24_b;
+                            p1.mul_needs_iter <= (h_arith_op == XOP_MUL) && !h_z_a && !h_z_b && !(h_n24_a && h_n24_b);
                             p1.wr_en    <= !(h_is_pop && head_op[2:0] == 3'd0);
                             p1.tag      <= h_free_tag;
                             p1.c1_seq   <= last_c1_seq + 8'd1;
@@ -4042,6 +4055,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                             p1.op        <= 3'(sc_norm.op);
                             p1.pc        <= sc_norm.pc;
                             p1.rc        <= sc_norm.rc;
+                            p1.narrow24       <= sc_n24;
+                            p1.mul_needs_iter <= (3'(sc_norm.op) == XOP_MUL) && !sc_spec && !sc_n24;
                         end else begin
                             p1_valid <= 1'b0;
                         end
@@ -4050,4 +4065,19 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             end
         end
     end
+
+    // synthesis translate_off
+    always_ff @(posedge clk) begin
+        if (!(reset || f1) && p1_valid) begin
+            if (p1_is_mul && !p2_d.special) begin
+                if (p1.narrow24 !== ((p1_ua.significand[39:0] == 40'd0) && (p1_ub.significand[39:0] == 40'd0)))
+                    $fatal(1, "fes_i486dx_x87: p1.narrow24 mismatch");
+                if (p1.mul_needs_iter !== !p1.narrow24)
+                    $fatal(1, "fes_i486dx_x87: p1.mul_needs_iter mismatch on mul");
+            end else if (p1.mul_needs_iter) begin
+                $fatal(1, "fes_i486dx_x87: p1.mul_needs_iter asserted on non-mul/special");
+            end
+        end
+    end
+    // synthesis translate_on
 endmodule
