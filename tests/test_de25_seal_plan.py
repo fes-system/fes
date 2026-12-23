@@ -390,7 +390,7 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
     def test_runner_checks_and_smokes_every_package(self):
         runner = (self.dir / 'hil-de25-core.sh').read_text()
         self.assertIn('mapfile -t PACKAGE_LINES < "$B/core-build.result"', runner)
-        self.assertIn('C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py"', runner)
+        self.assertIn('C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py"', runner)
 
     def test_hilq_selection_has_no_producer_names(self):
         routing = (self.dir / 'de25_hilq.py').read_text()
