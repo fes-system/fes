@@ -851,12 +851,14 @@ public:
   unavailable,
   busy,
   ok,
+  overflowed,
  };
  // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
  // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
  // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
  // were currently queued), `busy` when the shell mutex is temporarily contended
- // (callers preserve attachment and buffered samples and retry), or
+ // (callers preserve attachment and buffered samples and retry), `overflowed`
+ // when samples were lost after the returned frames because the FIFO filled, or
  // `unavailable` when no capture FIFO is available.
  virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
   std::size_t* frames_read, bool clear_first = false) {

@@ -40,6 +40,7 @@ constexpr std::uint32_t FesMisterShellAudioCapPopOffset = 0x3cu;
 constexpr std::uint32_t FesMisterShellAudioCapMagic = 0x4143u;
 constexpr std::uint32_t FesMisterShellAudioCapClear = 0x1u;
 constexpr std::uint32_t FesMisterShellAudioCapLevelMask = 0xfffu;
+constexpr std::uint32_t FesMisterShellAudioCapOverflow = 0x4000u;
 constexpr std::uint32_t FesMisterShellControlRun = 0x1u;
 constexpr std::uint32_t FesMisterShellStatusGpoBusy = 0x1u;
 constexpr std::uint32_t FesMisterShellStatusVideoReady = 0x2u;

@@ -10,6 +10,7 @@ offsets are relative to `FesMisterShellPeripheralOffset`.
 | `FesMisterShellAudioCapPopOffset` | `0x3c` | read one stereo frame, signed 16-bit left in `[31:16]` and right in `[15:0]`; 0 when empty |
 | `FesMisterShellAudioCapMagic` | `0x4143` | the CSR's upper half on a shell that has the FIFO |
 | `FesMisterShellAudioCapLevelMask` | `0x0fff` | the frames waiting, up to 2048 |
+| `FesMisterShellAudioCapOverflow` | `0x4000` | frames were dropped since the FIFO was last cleared |
 
 The shell adds a frame every 1/48,000 second while the core runs. When the FIFO
 is full it drops the new frame and sets overflow. A reader checks that VERSION's

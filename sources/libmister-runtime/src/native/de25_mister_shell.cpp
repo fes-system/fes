@@ -354,6 +354,10 @@ Hardware::AudioCaptureFifoRead De25MisterShellSpi::ReadAudioCaptureFifo(
 		stereo_out[got * 2 + 1] = static_cast<std::int16_t>(word & 0xffffu);
 	}
 	*frames_read = got;
+	// The FIFO drops new samples once full, so the loss follows what it held.
+	if (got == level && (csr & FesMisterShellAudioCapOverflow) &&
+		mmio_.Write32(FesMisterShellAudioCapCsrOffset, FesMisterShellAudioCapClear).ok())
+		return Hardware::AudioCaptureFifoRead::overflowed;
 	return Hardware::AudioCaptureFifoRead::ok;
 }
 
@@ -1038,7 +1042,8 @@ void De25MisterShellCoreDriver::BeginSession()
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = audio_running_ = wide_ = file_sent_ = false;
+	SetAudioRunning(false);
+	shell_seen_ = identified_ = wide_ = file_sent_ = false;
 	status_.fill(0);
 	chosen_.fill(0);
 	config_.clear();
@@ -1158,6 +1163,7 @@ Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
 CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	SetAudioRunning(false);
 	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
 	keyboard_.Reset();
@@ -1187,7 +1193,7 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	audio_running_ = false;
+	SetAudioRunning(false);
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
 }
@@ -1685,10 +1691,16 @@ CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std:
 	if (!identified_) return {Unidentified(), false, {}};
 	Error error = shell_.SetRun(true, deadline);
 	if (error.ok()) error = Status(false, deadline);
-	if (error.ok()) audio_running_ = true;
+	if (error.ok()) SetAudioRunning(true);
 	CoreDriverResult result{error, true, {}};
 	result.execution_may_have_run = true;
 	return result;
+}
+
+void De25MisterShellCoreDriver::SetAudioRunning(bool running)
+{
+	std::lock_guard<std::mutex> lock(audio_mutex_);
+	audio_running_ = running;
 }
 
 Hardware::AudioCaptureFifoRead De25MisterShellCoreDriver::ReadAudioCaptureFifo(
@@ -1697,9 +1709,9 @@ Hardware::AudioCaptureFifoRead De25MisterShellCoreDriver::ReadAudioCaptureFifo(
 	if (frames_read) *frames_read = 0;
 	if (!stereo_out || max_frames == 0 || !frames_read)
 		return Hardware::AudioCaptureFifoRead::unavailable;
-	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	std::unique_lock<std::mutex> lock(audio_mutex_, std::try_to_lock);
 	if (!lock.owns_lock()) return Hardware::AudioCaptureFifoRead::busy;
-	if (!identified_ || !shell_seen_ || !audio_running_)
+	if (!audio_running_)
 		return Hardware::AudioCaptureFifoRead::unavailable;
 	return shell_.ReadAudioCaptureFifo(stereo_out, max_frames, frames_read, clear_first);
 }

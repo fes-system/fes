@@ -32,6 +32,7 @@ const (
 	FesMisterShellAudioCapMagic       uint32 = 0x4143
 	FesMisterShellAudioCapClear       uint32 = 0x1
 	FesMisterShellAudioCapLevelMask   uint32 = 0xfff
+	FesMisterShellAudioCapOverflow    uint32 = 0x4000
 	FesMisterShellControlRun          uint32 = 0x1
 	FesMisterShellStatusGpoBusy       uint32 = 0x1
 	FesMisterShellStatusVideoReady    uint32 = 0x2

@@ -7,9 +7,12 @@
 #include "native/sha256.hpp"
 
 #include <assert.h>
+#include <functional>
 #include <stdio.h>
 #include <stdlib.h>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +48,7 @@ public:
 		case FesMisterShellControlOffset: *value = run; break;
 		case FesMisterShellGpoOffset: *value = gpo; break;
 		case FesMisterShellGpiOffset:
+			if (during_read) std::exchange(during_read, nullptr)();
 			// The first reads after a write still show the last word.
 			if (stale) { --stale; *value = gpi_before; } else *value = gpi;
 			break;
@@ -63,7 +67,8 @@ public:
 		case FesMisterShellAspectOffset: *value = aspect; break;
 		case FesMisterShellAudioCapCsrOffset: {
 			const std::uint32_t level = std::uint32_t(audio_fifo.size());
-			*value = audio_cap_magic << 16 | (audio_fifo.empty() ? (1u << 12) : 0u) | (level & FesMisterShellAudioCapLevelMask);
+			*value = audio_cap_magic << 16 | (audio_fifo.empty() ? (1u << 12) : 0u) |
+				(audio_overflow ? FesMisterShellAudioCapOverflow : 0u) | (level & FesMisterShellAudioCapLevelMask);
 			break;
 		}
 		case FesMisterShellAudioCapPopOffset:
@@ -88,7 +93,7 @@ public:
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
 		if (offset == FesMisterShellAudioCapCsrOffset) {
-			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); ++audio_clears; }
+			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
 			return {};
 		}
 		if (Burst() && offset == FesMisterShellFileDataOffset) {
@@ -230,6 +235,8 @@ public:
 	std::uint32_t audio_cap_magic = FesMisterShellAudioCapMagic;
 	std::vector<std::uint32_t> audio_fifo;
 	unsigned audio_clears = 0;
+	bool audio_overflow = false;
+	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
 	// Each file I/O command as the core received it, command word first.
@@ -1756,6 +1763,24 @@ void TestStereoAudioCaptureFifoFromShellOneTen()
 		fake.audio_fifo = {0x11112222u};
 		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::ok);
 		assert(got == 0 && fake.audio_clears == 1);
+		// A filled FIFO gives the frames it kept, then restarts.
+		fake.audio_fifo = {0x00010002u, 0x00030004u, 0x00050006u};
+		fake.audio_overflow = true;
+		assert(driver.ReadAudioCaptureFifo(buf, 2, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2 && fake.audio_clears == 1);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::overflowed);
+		assert(got == 1 && buf[0] == 5 && buf[1] == 6 && fake.audio_clears == 2);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 0);
+		// A command to the core, however long, does not keep the reader out.
+		bool read_during = false;
+		fake.during_read = [&] {
+			std::thread([&] {
+				fake.audio_fifo = {0x00070008u};
+				read_during = driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 1;
+			}).join();
+		};
+		assert(driver.SetButtons(ctx, 1, 1000).error.ok());
+		assert(read_during);
 		// Magic mismatch fails cleanly.
 		fake.audio_cap_magic = 0xdead;
 		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
