@@ -1,6 +1,6 @@
 // Tile-local state for ordinary intensity modifier volumes. The region walk
 // supplies the matching geometry/depth and global group boundaries.
-module fes_holly_shadow_bits (
+module fes_holly_shadow_bits #(parameter bit QUAD_CLEAR = 0) (
     input  logic clk, reset,
     input  logic in_valid,
     output logic in_ready,
@@ -17,7 +17,6 @@ module fes_holly_shadow_bits (
     // Bits [2:0] are the current receiver, temporary parity/coverage and
     // committed area. Initialization rides the host tile clear, not a reset
     // pin on the array. Only APPLY produces a handshake result.
-    (* ramstyle = "M20K, no_rw_check" *) logic [2:0] states [1024];
     logic [2:0] ram_q, bypass_q, pending_op;
     logic [9:0] pending_address;
     logic pending, use_bypass, pending_hit;
@@ -47,15 +46,26 @@ module fes_holly_shadow_bits (
         endcase
     end
 
+    // INITIALIZE broadcasts only for aligned four-pixel tile clears.
+    localparam int LG = QUAD_CLEAR ? 2 : 0;
+    logic [2:0] read_q [1<<LG];
+    if (QUAD_CLEAR) assign ram_q = read_q[pending_address[1:0]];
+    else assign ram_q = read_q[0];
+    for (genvar n=0; n<(1<<LG); n++) begin : banks
+        (* ramstyle = "M20K, no_rw_check" *) logic [2:0] states [1024>>LG];
+        always_ff @(posedge clk) begin
+            if (store && (!QUAD_CLEAR || pending_op == INITIALIZE || pending_address[1:0] == 2'(n)))
+                states[pending_address[9:LG]] <= next_state;
+            if (take) read_q[n] <= states[in_address[9:LG]];
+        end
+    end
     always_ff @(posedge clk) begin
-        if (store) states[pending_address] <= next_state;
-        if (take) ram_q <= states[in_address];
         if (take) begin
             pending_address <= in_address;
             pending_op <= in_op;
             pending_hit <= in_hit;
-            use_bypass <= store && in_address == pending_address;
-            if (store && in_address == pending_address) bypass_q <= next_state;
+            use_bypass <= store && (in_address == pending_address || (QUAD_CLEAR && pending_op == INITIALIZE && in_address[9:2] == pending_address[9:2]));
+            if (store && (in_address == pending_address || (QUAD_CLEAR && pending_op == INITIALIZE && in_address[9:2] == pending_address[9:2]))) bypass_q <= next_state;
         end
         if (reset) pending <= 0;
         else if (advance) pending <= take;

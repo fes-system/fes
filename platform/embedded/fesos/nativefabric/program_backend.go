@@ -16,9 +16,17 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
+	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
+
+// ProgramDevModeState matches sources/FogCast/internal/kitdev.State JSON.
+type ProgramDevModeState struct {
+	Enabled bool   `json:"enabled"`
+	Hold    bool   `json:"hold"`
+	User    string `json:"user,omitempty"`
+}
 
 // MaxProgramEntries bounds the combined core + shared user library catalog
 // loaded into native Tenfoot RAM at startup.
@@ -76,6 +84,78 @@ type ProgramBackend struct {
 	artwork         map[string]ProgramArtworkAsset
 	pendingMu       sync.Mutex
 	pendingLaunch   *pendingMenuLaunch
+	devModeMu       sync.RWMutex
+	getDevMode      func(context.Context) (ProgramDevModeState, error)
+	setDevMode      func(context.Context, bool, bool) (ProgramDevModeState, error)
+}
+
+// SetDevModeHandlers wires GET/PUT /api/v1/kit/dev-mode for Tenfoot Settings.
+func (b *ProgramBackend) SetDevModeHandlers(
+	getFn func(context.Context) (ProgramDevModeState, error),
+	setFn func(context.Context, bool, bool) (ProgramDevModeState, error),
+) {
+	if b == nil {
+		return
+	}
+	b.devModeMu.Lock()
+	b.getDevMode = getFn
+	b.setDevMode = setFn
+	b.devModeMu.Unlock()
+}
+
+func (b *ProgramBackend) handleDevMode(r *http.Request) (*http.Response, error) {
+	b.devModeMu.RLock()
+	getFn, setFn := b.getDevMode, b.setDevMode
+	b.devModeMu.RUnlock()
+	switch r.Method {
+	case http.MethodGet:
+		if getFn == nil {
+			return programError(r, http.StatusNotFound, "UNSUPPORTED", "developer mode unavailable")
+		}
+		if r.URL.RawQuery != "" {
+			return programError(r, http.StatusBadRequest, "BAD_REQUEST", "developer mode status takes no query or body")
+		}
+		if r.Body != nil {
+			extra, err := io.ReadAll(io.LimitReader(r.Body, 1))
+			if err != nil || len(extra) != 0 {
+				return programError(r, http.StatusBadRequest, "BAD_REQUEST", "developer mode status takes no query or body")
+			}
+		}
+		st, err := getFn(r.Context())
+		if err != nil {
+			return programError(r, http.StatusInternalServerError, "DEV_MODE_UNREADABLE", "the saved developer mode could not be read")
+		}
+		return programResponse(r, http.StatusOK, st)
+	case http.MethodPut:
+		if setFn == nil {
+			return programError(r, http.StatusNotFound, "UNSUPPORTED", "developer mode unavailable")
+		}
+		if r.URL.RawQuery != "" {
+			return programError(r, http.StatusBadRequest, "BAD_REQUEST", "developer mode takes no query")
+		}
+		var body []byte
+		if r.Body != nil {
+			var err error
+			body, err = io.ReadAll(io.LimitReader(r.Body, storagepolicy.MaxDevModeBytes+1))
+			if err != nil || len(body) > storagepolicy.MaxDevModeBytes {
+				return programError(r, http.StatusBadRequest, "BAD_REQUEST", "invalid developer mode payload")
+			}
+		}
+		s, err := storagepolicy.ParseDevMode(body)
+		if err != nil {
+			return programError(r, http.StatusBadRequest, "BAD_REQUEST", "invalid developer mode payload")
+		}
+		st, err := setFn(r.Context(), s.Enabled, s.Hold)
+		if errors.Is(err, storagepolicy.ErrDevModeOff) {
+			return programError(r, http.StatusConflict, "DEV_MODE_OFF", err.Error())
+		}
+		if err != nil {
+			return programError(r, http.StatusInternalServerError, "DEV_MODE_SAVE_FAILED", "developer mode could not be saved")
+		}
+		return programResponse(r, http.StatusOK, st)
+	default:
+		return programError(r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+	}
 }
 
 func (b *ProgramBackend) hasPendingLaunch() bool {
@@ -388,6 +468,8 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 			return b.handleLibrarySettings(r)
 		case "/api/v1/kit/local-cores":
 			return b.handleKitLocalCores(r)
+		case "/api/v1/kit/dev-mode":
+			return b.handleDevMode(r)
 		}
 		if strings.HasPrefix(path, "/api/v1/presentation/games/") {
 			return b.handlePresentationGame(r)
@@ -398,6 +480,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(path, "/api/v1/games/") {
 			return b.handleGameByID(r)
 		}
+	}
+	if r.Method == http.MethodPut && path == "/api/v1/kit/dev-mode" {
+		return b.handleDevMode(r)
 	}
 	if (r.Method == http.MethodPatch || r.Method == http.MethodPut) && path == "/api/v1/library/settings" {
 		return b.handleLibrarySettings(r)

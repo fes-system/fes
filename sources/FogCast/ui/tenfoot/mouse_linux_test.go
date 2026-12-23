@@ -3,14 +3,15 @@
 package tenfoot
 
 import (
+	"os"
+	"testing"
+	"time"
+
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"github.com/fes-system/fes/sources/software/remoteinput"
 	"github.com/fes-system/fes/sources/software/ui/controller"
 	"golang.org/x/sys/unix"
-	"os"
-	"testing"
-	"time"
 )
 
 func TestFramebufferMouseSYNAtomicCapture(t *testing.T) {
@@ -22,7 +23,7 @@ func TestFramebufferMouseSYNAtomicCapture(t *testing.T) {
 	defer w.Close()
 	fd := int(r.Fd())
 	unix.SetNonblock(fd, true)
-	a := newTestApp(NewClient("http://not-used", nil), 1280, 720, 10)
+	a := newTestApp(NewClient("http://not-used", nil), 1280, 720)
 	feed := &localPadRecorder{}
 	a.localFeed = feed
 	a.session = hostclient.SessionResult{State: "active", CoreMouse: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}

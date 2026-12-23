@@ -17,7 +17,7 @@ enum class Operation {
 	native_capture,
 	cpu_hdmi,
 	hdmi_pr_shell,
- configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,
+ configure_menu,menu_frame_grant,menu_frame_begin,menu_frame_commit,menu_audio,session_display,display_refresh,display_edid,
 	status,
 	inspect_core,
 	load_core,
@@ -103,6 +103,7 @@ struct Request {
  MenuDraw menu_draw;
  std::vector<std::int16_t> menu_audio_pcm;
  bool visible=false,launcher_focus=false;
+ std::uint32_t refresh_hz=0;
 	std::uint8_t media_unit = 0;
 	MediaDataBinding media_binding;
 	// inspect_media_data and discard_media_data name a saved record directly.
@@ -155,6 +156,7 @@ struct AudioCaptureReply {
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;
 	std::uint32_t byte_count = 0;
+	std::uint32_t first_sequence = 0;
 	std::uint32_t sequence = 0;
 	std::uint64_t monotonic_ns = 0;
 };
@@ -168,7 +170,8 @@ std::string EncodeResponse(std::int64_t protocol, bool ok, const Status& status,
 	const CpuHdmiStatus* cpu_hdmi = nullptr, const HdmiPrShellStatus* hdmi_pr_shell = nullptr,
 	const FrameCaptureReply* frame_capture = nullptr,
 	const AudioCaptureReply* audio_capture = nullptr,
-	const std::vector<CoreOption>* core_options = nullptr);
+	const std::vector<CoreOption>* core_options = nullptr,
+	const DisplayEdid* display_edid = nullptr);
 
 } // namespace daemon
 } // namespace mister

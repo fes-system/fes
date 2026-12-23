@@ -226,6 +226,26 @@ void TestRetirementWaitsForBothHeldAndDrained()
  assert(!window.IsOpen());
 }
 
+void TestWaitForDrainKeepsPagedMediaGrant()
+{
+ Owner owner;
+ TestClock clock;
+ mister::native::De25HpsWindow window(owner);
+ assert(window.Open(kBuild).ok());
+ int range = -1;
+ assert(window.Grant(0, 4096, &range).ok());
+ const auto ready = owner.grant.status;
+ owner.sampled_status = {FesDe25HpsWindowStatusGranted,
+  FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusHeld, ready};
+ owner.calls.clear();
+ assert(window.WaitForQuiesce(clock, 10).ok());
+ assert((owner.calls == Calls{"info 20", "info 20", "info 20"}));
+ assert(window.IsOpen() && window.Release().code == mister::ErrorCode::busy);
+ assert(window.Revoke(range).ok());
+ window.Close(range);
+ assert(window.ReleaseAfterQuiesce(clock, 20).ok());
+}
+
 void TestMissingDrainLeavesGrantExposed()
 {
  Owner owner;
@@ -642,6 +662,7 @@ int main()
  TestOpenNeedsABuildAndAnOwner();
  TestFaultIsFatalAndNamed();
  TestRetirementWaitsForBothHeldAndDrained();
+ TestWaitForDrainKeepsPagedMediaGrant();
  TestMissingDrainLeavesGrantExposed();
  TestRetirementRefusesAnotherGeneration();
  TestReleaseWithoutHoldRefusesALiveGrant();

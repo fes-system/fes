@@ -1,12 +1,76 @@
-# DE25-Nano Dreamcast LPDDR4 diagnostic
+# DE25-Nano Dreamcast
+
+## CPU HDMI core
+
+The Linux launcher uses an independently sealed format-2 `fes.dreamcast`
+package. The CPU presents the guest image through the shared HDMI plane,
+delivers input to Maple and services GD-ROM reads. The BIOS, settings
+flash and disc are separate inputs. No firmware or game data is part of
+the FPGA project.
+
+To stage the hardware for inspection from the FES root, run
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast project-playable
+```
+
+Set `VENDOR_ARCHIVE` to the pinned DE25 resource ZIP if it lives elsewhere.
+The default output is
+`out/de25-dreamcast/project-playable/managed/combined/hps`.
+Inspect `inputs.json` there and the files under `project/dreamcast`.
+Staging is offline. The project identity is for inspection only.
+
+For a Linux and FesOS library build, run the following from a clean,
+committed checkout with a fresh `BUILD_DIR`. Set `QUARTUS_LICENSE_FILE`
+for a file-based license.
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast synth-playable
+```
+
+The target enters the Quartus Pro queue for seed 4. It records
+`dreamcast_playable=de25-cpu-hdmi-gdi-v1` before generating the embedded
+build ID. The profile fixes CPU HDMI, HPS-only boot, read-only GDI,
+the City renderer with TA reset, the direct-address SH-4, full serial
+and user break logic. The producer verifies both FIFO selections, the
+generated assignments and clocks. `FES_DC_PLAYABLE` removes the RCL1
+event recorder. Its four selectors read zero. The live counters remain.
+The `project-cpu-hdmi` and `synth-cpu-hdmi` measurement targets retain
+the recorder and cannot supply a playable package.
+
+The synthesis record is in `out/de25-dreamcast/synth-playable/build-inputs.json`
+by default. Complete the fit and multicorner timing on that project.
+The independent package reader must check the ordinary playable profile,
+the placement and all timing findings, HPS compatibility, assembly and
+the exact payload against the original sources before sealing. Verify
+the archive with that source checkout before installation. The generic
+`build --package` path rejects both CPU HDMI profiles.
+
+The reference is the sealed build `8239895393dc966533bab8a687a335e6`
+from source `6c19e6baec9fd4bfa6a99c86755cd51fe7342e7c`. Keep that
+archive intact when testing compatibility. A new build has its own
+identity and needs fresh evidence. Main has a newer shared SDRAM
+controller and device defaults. Only this profile explicitly preserves
+the reference wave RAM timings in picoseconds. At 50 MHz, tRCD and
+tRP each take two clocks (22,500 ps), tRAS takes three (45,000 ps),
+tRC takes four (67,500 ps) and tRRD takes one (15,000 ps). The deadline
+and pin-level simulations use these values too.
+
+The core runs without address translation. Enabling MMUCR.AT stops the
+guest. The HPS boot interface also claims writes at the drive's offsets
+`0x34` and `0x38`. These writes cannot reach CD-DA data and control on
+this build, even if the drive status advertises CD-DA. Leave CD audio
+streaming disabled. AICA remains active.
+
+## Bank B memory
 
 The combined SH-4 and Holly RTL uses the first 8 MiB of FPGA-side LPDDR4
 bank B for texture reads, framebuffer writes, SH-4 PIO, and PVR DMA. Direct
 TA texture uploads join the same port and use the aperture selected by
 LMMODE. The 64-bit aperture interleaves four-byte words from the two Dreamcast
 banks. The 32-bit aperture places those banks end to end. Both views share
-the same LPDDR4 bytes. Both apertures use an 8 KiB direct-mapped M20K cache
-with 256 physical 32-byte lines. A byte write from the loader or PVR invalidates
+the same LPDDR4 bytes. Both apertures share a 64 KiB four-way M20K cache
+with 512 sets of 32-byte lines. A byte write from the loader or PVR invalidates
 the affected line. A framebuffer burst invalidates each line as AXI accepts
 its data beat. The upper half of each aperture reads as all ones
 and discards writes.
@@ -89,26 +153,22 @@ framebuffer output.
 
 ## Compact City Escape project
 
-Stage the compact renderer with `managed.py project --wet-wip-profile de25-wet-wip-v1 --holly-city`
-and the usual output directory and pinned vendor archive. The project selects the checked-in
-Holly sources, the exact City delta on the Gouraud sampler, the viewport ROM and two native
-floating-point IP inputs. Use the same options with `synth` from a clean commit to verify those
-inputs through Quartus IP generation and synthesis. Use `build` for a whole-console fit and
-package review. Export requires the fitted source inventory, generated DSP IP, original
-200/100 MHz constraints, and the wet profile's native reset, audio and HPS I/O checks.
-Add `--city-preserve-ta-reset` to stage the separate experiment on TA reset bit 0. Its two
-Quartus settings are tied to the build record. A fitted run is needed to verify their effect.
+Use `project-playable` above to select the City renderer. It stages the
+Holly sources, the four-entry footprint queue, the exact City delta on the
+Gouraud sampler, the viewport ROM and two native floating-point IP inputs.
+The producer checks the TA reset policy and the fixed burst settings.
+Keep the original 200 MHz SH-4 and 100 MHz Holly constraints and the native
+reset, audio and HPS I/O checks for each new placement.
 
 The City sampler keeps raw four-tap reuse for direct and VQ textures.
 Indexed and YUV422 requests use the full conversion path because a cached
 halfword alone lacks the palette lane or the neighbouring chroma sample.
 The combined profile needs a fresh fit and hardware qualification.
 
-This integration experiment also selects `FES_DC_WRAM_WRITE_GATHER` only
-with `--holly-city`. An uninterrupted dirty capacity eviction writes all
-eight words in a single 32-byte beat. A competing DMA, loader, audio or
-framebuffer request waits for the accepted prefix to reach the AXI write
-response. A failed victim write holds the CPU and DMA until reset. Run
+The City profile selects `FES_DC_WRAM_WRITE_GATHER`. An uninterrupted dirty capacity eviction writes all
+eight words in a single 32-byte beat. A competing system request or loader access waits for the accepted
+prefix to reach the AXI write response. PVR and wave requests can proceed
+while gathering because their physical ranges are disjoint. A failed victim write holds the CPU and DMA until reset. Run
 `make test-wram-writeback test-wram-stream test-wram-clear test-frameburst`
 to check ordering and error handling. The new profile requires separate
 fit, timing and hardware evidence.
@@ -850,6 +910,34 @@ rates. On an LTM1 bitstream `--frame-profile`, `--ta-bank-trace` and
 `--boot-trace` prints one `BOOT_AICA_TRACE` line when `0x38` has no `0xa1ca`
 identifier.
 
+### Render completion history
+
+The private Soul timing build also returns `RCL1` at selector `0x93`.
+The observer collects simultaneous events on a single 100 MHz clock. It
+cannot pause rendering or acknowledge an interrupt. Selector `0x94` gives
+the 16-bit count of committed records. For record n, OR `(n & 511) << 8`
+into selectors `0x95` (low 32 bits) and `0x96` (high eight bits). Read
+only committed slots. Check the producer count again after draining and
+discard ranges of 512 or more slots from the starting cursor. Stopping
+resets the counters and invalidates history.
+
+Bits 27 through 0 give the low 28 bits of the commit tick. Subtract one
+modulo 2^28 to recover the event edge. TA traces already have one register
+stage. The observer delays the other pulses by one clock to match them.
+Anchor the event ticks to live clock samples more often than every
+2.68 seconds. Bits 39 through 28 contain the following flags.
+
+| Flag bit | Event |
+| --- | --- |
+| 0 | STARTRENDER write at the frame controller |
+| 1 | frame_begin |
+| 2 | frame_end |
+| 3 | holly_frame_done |
+| 4 | VBlank IN |
+| 5–9 | completed_lists in the original bit order |
+| 10 | TA-targeted channel 2 DMA completion |
+| 11 | TA_LIST_INIT write |
+
 ### Cube frame profiling
 
 On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
@@ -1127,10 +1215,12 @@ Native package admission also checks the board review, HPS I/O and seal inputs.
 `make test-frame-export` exercises the Dreamcast Bank B video reader and
 the prototype fixed-slot HPS DDR writer. It models Avalon
 wait and response cycles, concurrent guest reads, a 4 MiB VRAM bank crossing,
-slot reuse and three formats. RGB565 uses `FV56`, BGRX8888 uses `FVC1`, and
+slot reuse and four input formats. RGB555 expands to RGB565 by repeating
+the high green bit in the low green position. Both use `FV56`.
+BGRX8888 uses `FVC1`, and
 packed BGR888 uses `FV24`. The latter keeps the three native bytes per
 pixel and lets the runtime expand them before scaling. The first prototype
-copies 640-pixel rows of progressive 480-line frames or native 238-, 239-,
+copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. Short fields are padded to 240 rows. The PVR's
 latched field address and source stride determine which lines are copied.
 
@@ -1149,12 +1239,9 @@ Frame and stripe delivery use the presented slot. Beam delivery waits for a
 complete update of the active slot. The prototype exporter publishes complete
 input frames. It does not emit a stripe progress watermark.
 
-This experiment is exercised through its simulation target. The playable
-Dreamcast recipe still uses native guest scanout. Board integration needs
-a Win Avalon port with write responses, the managed window-control
-interface and a field-admission pulse tied to the PVR's current field
-address. The shared output scanout and GD-ROM memory route remain in the
-intended board topology.
+Use `make test-frame-export` to exercise the shared reader and writer,
+including hold and resume with outstanding reads. The CPU HDMI profile
+connects the Avalon window, response and grant controls in the board shell.
 
 The seed-4 CPU HDMI producer accepts `--cpu-hdmi` for project and
 synthesis measurements and selects MMU-off automatically. This profile

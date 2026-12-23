@@ -17,7 +17,23 @@ import (
 
 func (s *Session) cmdFSCheck(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	ops := s.cfg.Tools.FSCheck
-	if ops == nil || (ops.CheckFAT == nil && ops.CheckExt4 == nil) {
+	if ops == nil {
+		fmt.Fprintln(stderr, "fsck: filesystem checker unavailable")
+		return 1
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "status":
+			return s.cmdFSCheckStatus(ctx, ops, args[1:], stdout, stderr)
+		case "log":
+			return s.cmdFSCheckLog(ctx, ops, args[1:], stdout, stderr)
+		case "schedule":
+			return s.cmdFSCheckSchedule(ctx, ops, args[1:], stdout, stderr)
+		case "cancel":
+			return s.cmdFSCheckCancel(ctx, ops, args[1:], stdout, stderr)
+		}
+	}
+	if ops.CheckFAT == nil && ops.CheckExt4 == nil {
 		fmt.Fprintln(stderr, "fsck: filesystem checker unavailable")
 		return 1
 	}
@@ -30,13 +46,13 @@ func (s *Session) cmdFSCheck(ctx context.Context, args []string, stdout, stderr 
 			fix = true
 		case "fat", "ext4", "all":
 			if targetSet {
-				fmt.Fprintln(stderr, "usage: fsck [-y|--fix] [fat|ext4|all]")
+				fmt.Fprintln(stderr, "usage: fsck [-y|--fix] [fat|ext4|all] | status | log | schedule [fat|all] [--return fesos|linux] [--reboot] | cancel")
 				return 1
 			}
 			target = a
 			targetSet = true
 		default:
-			fmt.Fprintln(stderr, "usage: fsck [-y|--fix] [fat|ext4|all]")
+			fmt.Fprintln(stderr, "usage: fsck [-y|--fix] [fat|ext4|all] | status | log | schedule [fat|all] [--return fesos|linux] [--reboot] | cancel")
 			return 1
 		}
 	}
@@ -113,6 +129,139 @@ func (s *Session) cmdFSCheck(ctx context.Context, args []string, stdout, stderr 
 		return 0
 	}
 	return 1
+}
+
+func (s *Session) cmdFSCheckStatus(ctx context.Context, ops *FSCheckOps, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: fsck status")
+		return 1
+	}
+	if ops.ScheduleStatus == nil {
+		fmt.Fprintln(stderr, "fsck status: offline boot repair status unavailable")
+		return 1
+	}
+	st, err := ops.ScheduleStatus(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "fsck status: %v\n", err)
+		return 1
+	}
+	switch {
+	case st.Pending && st.PendingError != "":
+		fmt.Fprintf(stdout, "pending: invalid (%s)\n", st.PendingError)
+	case st.Pending:
+		fmt.Fprintf(stdout, "pending: yes (target=%s return=%s)\n", st.PendingTarget, st.PendingReturn)
+	default:
+		fmt.Fprintln(stdout, "pending: none")
+	}
+	if !st.HasLastLog {
+		fmt.Fprintln(stdout, "last_log: none")
+		return 0
+	}
+	fmt.Fprintln(stdout, "last_log: /FES/FSCK.LOG")
+	for _, line := range strings.Split(strings.TrimSpace(st.LastLog), "\n") {
+		if line != "" {
+			fmt.Fprintf(stdout, "  %s\n", line)
+		}
+	}
+	return 0
+}
+
+func (s *Session) cmdFSCheckLog(ctx context.Context, ops *FSCheckOps, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: fsck log")
+		return 1
+	}
+	if ops.ScheduleStatus == nil {
+		fmt.Fprintln(stderr, "fsck log: offline boot repair log unavailable")
+		return 1
+	}
+	st, err := ops.ScheduleStatus(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "fsck log: %v\n", err)
+		return 1
+	}
+	if !st.HasLastLog {
+		fmt.Fprintln(stdout, "no offline repair log found at /FES/FSCK.LOG")
+		return 0
+	}
+	out := st.LastLog
+	if !strings.HasSuffix(out, "\n") {
+		out += "\n"
+	}
+	_, _ = io.WriteString(stdout, out)
+	return 0
+}
+
+func (s *Session) cmdFSCheckSchedule(ctx context.Context, ops *FSCheckOps, args []string, stdout, stderr io.Writer) int {
+	if ops.Schedule == nil {
+		fmt.Fprintln(stderr, "fsck schedule: offline boot repair unavailable")
+		return 1
+	}
+	target := "fat"
+	targetSet := false
+	returnOS := "fesos"
+	rebootNow := false
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "fat", "all":
+			if targetSet {
+				fmt.Fprintln(stderr, "usage: fsck schedule [fat|all] [--return fesos|linux] [--reboot]")
+				return 1
+			}
+			target = args[i]
+			targetSet = true
+		case "--return":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "usage: fsck schedule [fat|all] [--return fesos|linux] [--reboot]")
+				return 1
+			}
+			i++
+			if args[i] != "fesos" && args[i] != "linux" {
+				fmt.Fprintf(stderr, "fsck schedule: invalid --return %q (expected fesos or linux)\n", args[i])
+				return 1
+			}
+			returnOS = args[i]
+		case "--reboot":
+			rebootNow = true
+		default:
+			fmt.Fprintln(stderr, "usage: fsck schedule [fat|all] [--return fesos|linux] [--reboot]")
+			return 1
+		}
+	}
+	st, err := ops.Schedule(ctx, target, returnOS, rebootNow)
+	if err != nil {
+		fmt.Fprintf(stderr, "fsck schedule: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "scheduled offline repair: target=%s return=%s\n", st.PendingTarget, st.PendingReturn)
+	if rebootNow {
+		fmt.Fprintln(stdout, "rebooting into offline repair...")
+	} else {
+		fmt.Fprintln(stdout, "run 'reboot' to execute repair on next boot (or 'fsck cancel' to clear)")
+	}
+	return 0
+}
+
+func (s *Session) cmdFSCheckCancel(ctx context.Context, ops *FSCheckOps, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, "usage: fsck cancel")
+		return 1
+	}
+	if ops.CancelSchedule == nil {
+		fmt.Fprintln(stderr, "fsck cancel: offline boot repair unavailable")
+		return 1
+	}
+	cleared, err := ops.CancelSchedule(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "fsck cancel: %v\n", err)
+		return 1
+	}
+	if cleared {
+		fmt.Fprintln(stdout, "cancelled pending offline repair (/FES/FSCK.REQ removed)")
+	} else {
+		fmt.Fprintln(stdout, "no pending offline repair request")
+	}
+	return 0
 }
 
 func (s *Session) cmdSync(ctx context.Context, stdout, stderr io.Writer) int {

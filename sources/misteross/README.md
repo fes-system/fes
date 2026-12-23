@@ -205,11 +205,16 @@ Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
-for an existing local Quartus license. They copy it into the private build
-home, use that same snapshot for both fits and bind its hash and size to the
-recorded execution inputs. Temporary home paths are normalized; license
-contents are not published. Ambient license/server variables remain excluded.
-The option changes no timing, independent rebuild or package admission gate.
+for an existing local Quartus license. When that option is omitted they
+discover `FES_DE25_QUARTUS_LICENSE_FILE`, a local file named by
+`LM_LICENSE_FILE`, or the host default `~/.altera.quartus/quartus2_lic.dat`.
+They copy the selected file into the private build home, use that same
+snapshot for both fits and bind its hash and size to the recorded execution
+inputs. Temporary home paths are normalized; license contents are not
+published. Ambient license servers remain excluded. Discovery happens before
+the private build `HOME` hides `~/.altera.quartus`. A host with no local
+license file keeps the previous online-lookup path. The option changes no
+timing, independent rebuild or package admission gate.
 The existing DE10-Nano producers, package admission and Quartus 17.0.2
 oracles retain their current target. The standalone clock/LED diagnostic does
 not implement the managed Linux/core lifecycle; see the FES
@@ -228,9 +233,11 @@ change a runtime file it compiles (the set is declared in
 `scripts/test_policy.py`). The full run, which adds the AArch64 client in the
 DE25 SDK container, produces the committed receipt
 `tests/fixtures/de25-combined-proof.json`. `boards/de25nano/link-proof/build_test.py`
-checks that receipt against the ZX81 bench inputs on every FPGA-lane run, and
-against the runtime files only in the nightly and manual full runs
-(`FES_DE25_COMBINED_RECEIPT=strict`, the default outside pull requests).
+checks that receipt against the ZX81 bench inputs on every FPGA-lane run.
+`make check-fes-de25-combined-receipt` checks it against the runtime files too;
+the nightly and manual full runs run it as part of the `de25-combined`
+simulation family, so a stale receipt holds back only the DE25 ZX81-family
+cells until someone refreshes it.
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

@@ -323,6 +323,7 @@ verify_root() {
 /etc/init.d/S15fes-ethaddr
 /etc/init.d/S20mister-network
 /etc/init.d/S21fes-time
+/etc/init.d/S22fes-provision
 /usr/sbin/ntpd
 /etc/init.d/S40fes-kit-software
 /etc/init.d/S49fogcast-target-smoke
@@ -442,6 +443,7 @@ EOF
     overlay=$repo/buildroot/board/fogcast-target/native-rootfs-overlay
     cmp "$root/etc/init.d/S35fes-bluetooth" "$overlay/etc/init.d/S35fes-bluetooth" || exit 1
     cmp "$root/etc/init.d/S41fes-bluetooth" "$overlay/etc/init.d/S41fes-bluetooth" || exit 1
+    cmp "$root/etc/init.d/S50dropbear" "$overlay/etc/init.d/S50dropbear" || exit 1
     cmp "$root/etc/bluetooth/main.conf" "$overlay/etc/bluetooth/main.conf" || exit 1
     [ -x "$root/usr/sbin/fes-bluetooth" ] && \
       [ -x "$root/usr/libexec/bluetooth/bluetoothd" ] && \

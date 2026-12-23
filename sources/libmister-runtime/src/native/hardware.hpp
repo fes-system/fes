@@ -132,7 +132,11 @@ public:
 	Error AttachPersistentShellDriver(CoreDriver* driver,
 		const CoreDescriptor& descriptor, std::uint64_t generation,
 		const std::string& package_id = {});
-	Error DetachPersistentShellDriver(std::uint64_t deadline_ms);
+	Error DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata = false);
+	Error RetirePersistentShellAtaDisk(std::uint64_t deadline_ms);
+	Error PreparePersistentShellAtaDisk(const std::string& core_id, const std::string& game_id,
+		const AtaDiskImage&, std::unique_ptr<PreparedAtaDisk>*);
+	Error LoadPersistentShellAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error Shutdown();
 	HardwareResult QuiesceIdleForPersistentShell();
 	void SetFaultSink(HardwareFaultSink*) override;
@@ -153,6 +157,7 @@ public:
  Error PollMenuScanout(MenuDisplayInfo*) override;
  Error SetCpuHdmiPresenterSuppressed(bool) override;
  Error SetCpuHdmiScanoutCrop(bool) override;
+ Error CpuHdmiPictureShape(std::uint16_t*,std::uint16_t*) override;
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
@@ -341,6 +346,8 @@ private:
     bool media_data_flushed_ = false;
     bool media_image_uncertain_ = false;
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
+	Error PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+		const AtaDiskImage&, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
 	Error StopPagedAtaServer();

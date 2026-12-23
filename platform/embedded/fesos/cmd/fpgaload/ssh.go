@@ -408,8 +408,50 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	var rebootFn func() error
+	if deps.serialPlatform != nil {
+		rebootFn = func() error {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				fmt.Println("FES_NATIVE_SHELL_REBOOT")
+				deps.serialPlatform.RequestReboot()
+			}()
+			return nil
+		}
+	} else {
+		rebootFn = func() error {
+			if deps.lease != nil {
+				if qErr := deps.lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+					fmt.Printf("FES_NATIVE_RESCUE_REBOOT_WARN quiesce=%v\n", qErr)
+				}
+			}
+			fmt.Println("FES_NATIVE_RESCUE_REBOOT")
+			return de25nano.Reset()
+		}
+	}
+
 	var fsCheckOps *shell.FSCheckOps
 	if rootVol != nil {
+		loadFSCheckScheduleStatus := func() (shell.FSCheckScheduleStatus, error) {
+			var st shell.FSCheckScheduleStatus
+			req, present, reqErr := bootconfig.LoadFSCheckRequest(rootVol)
+			if present {
+				st.Pending = true
+				if reqErr != nil {
+					st.PendingError = reqErr.Error()
+				} else {
+					st.PendingTarget = req.Target
+					st.PendingReturn = req.Return
+				}
+			}
+			logText, hasLog, logErr := bootconfig.LoadFSCheckLog(rootVol)
+			if logErr != nil {
+				return st, logErr
+			}
+			st.HasLastLog = hasLog
+			st.LastLog = logText
+			return st, nil
+		}
 		fsCheckOps = &shell.FSCheckOps{
 			CheckFAT: func(cCtx context.Context, fix bool) (shell.FATCheckReport, error) {
 				var rep fat.CheckReport
@@ -465,6 +507,70 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				return runWithShellStorage(cCtx, deps.service, deps.lease, func(context.Context) error {
 					return programWritableVol.Flush()
 				})
+			},
+			ScheduleStatus: func(cCtx context.Context) (shell.FSCheckScheduleStatus, error) {
+				var st shell.FSCheckScheduleStatus
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(context.Context) error {
+					var loadErr error
+					st, loadErr = loadFSCheckScheduleStatus()
+					return loadErr
+				})
+				return st, err
+			},
+			Schedule: func(cCtx context.Context, target, returnOS string, rebootNow bool) (shell.FSCheckScheduleStatus, error) {
+				if programWritableVol == nil {
+					return shell.FSCheckScheduleStatus{}, errors.New("read-only storage")
+				}
+				var st shell.FSCheckScheduleStatus
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					req := bootconfig.FSCheckRequest{Target: target, Return: returnOS}
+					if err := bootconfig.SaveFSCheckRequest(rCtx, programWritableVol, req); err != nil {
+						return err
+					}
+					cfg, _, _ := bootconfig.Load(programWritableVol)
+					effectiveNext := cfg.Default
+					if cfg.Next != "" {
+						effectiveNext = cfg.Next
+					}
+					if effectiveNext != bootconfig.OSFesOS {
+						if _, err := bootconfig.SelectOS(rCtx, programWritableVol, bootconfig.OSFesOS, false); err != nil {
+							return err
+						}
+					}
+					if err := programWritableVol.Flush(); err != nil {
+						return err
+					}
+					var loadErr error
+					st, loadErr = loadFSCheckScheduleStatus()
+					return loadErr
+				})
+				if err != nil {
+					return st, err
+				}
+				if rebootNow {
+					if err := rebootFn(); err != nil {
+						return st, err
+					}
+				}
+				return st, nil
+			},
+			CancelSchedule: func(cCtx context.Context) (bool, error) {
+				if programWritableVol == nil {
+					return false, errors.New("read-only storage")
+				}
+				var cleared bool
+				err := runWithShellStorage(cCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					var clrErr error
+					cleared, clrErr = bootconfig.ClearFSCheckRequest(rCtx, programWritableVol)
+					if clrErr != nil {
+						return clrErr
+					}
+					if !cleared {
+						return nil
+					}
+					return programWritableVol.Flush()
+				})
+				return cleared, err
 			},
 		}
 		if programStorageCtrl != nil {
@@ -904,28 +1010,6 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
-	var rebootFn func() error
-	if deps.serialPlatform != nil {
-		rebootFn = func() error {
-			go func() {
-				time.Sleep(250 * time.Millisecond)
-				fmt.Println("FES_NATIVE_SHELL_REBOOT")
-				deps.serialPlatform.RequestReboot()
-			}()
-			return nil
-		}
-	} else {
-		rebootFn = func() error {
-			if deps.lease != nil {
-				if qErr := deps.lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
-					fmt.Printf("FES_NATIVE_RESCUE_REBOOT_WARN quiesce=%v\n", qErr)
-				}
-			}
-			fmt.Println("FES_NATIVE_RESCUE_REBOOT")
-			return de25nano.Reset()
-		}
-	}
-
 	var captureScreen func(context.Context) (*image.RGBA, string, error)
 	if deps.runtime != nil {
 		captureScreen = deps.runtime.captureFrame
@@ -1237,6 +1321,87 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 	_ = shell.NewSession(cfg).RunInteractive(context.Background(), rw, true)
 	serial.WriteDirect([]byte("\r\nFES_NATIVE_RESCUE_SHELL_EXIT\r\n"))
 	return true
+}
+
+type programSSHManager struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	deps    programShellDeps
+	prov    *sshd.Provisioning
+	stop    func()
+	running bool
+}
+
+func newProgramSSHManager(ctx context.Context, prov *sshd.Provisioning, deps programShellDeps) *programSSHManager {
+	return &programSSHManager{
+		ctx:  ctx,
+		deps: deps,
+		prov: prov,
+	}
+}
+
+func (m *programSSHManager) Sync(enabled bool) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !enabled {
+		if m.running {
+			if m.stop != nil {
+				m.stop()
+				m.stop = nil
+			}
+			m.running = false
+			fmt.Println("FES_NATIVE_SSH_STOPPED reason=dev-mode-off")
+			return nil
+		}
+		if m.prov != nil {
+			fmt.Println("FES_NATIVE_SSH_DISABLED reason=dev-mode-off")
+		}
+		return nil
+	}
+	if m.running {
+		return nil
+	}
+	if m.prov == nil && programVolume != nil {
+		var reloaded *sshd.Provisioning
+		_ = runWithShellStorage(m.ctx, m.deps.service, m.deps.lease, func(context.Context) error {
+			p, err := loadProgramSSHProvisioning(programVolume)
+			if err != nil {
+				fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err)
+				return nil
+			}
+			reloaded = p
+			return nil
+		})
+		m.prov = reloaded
+	}
+	if m.prov == nil {
+		return nil
+	}
+	stopFn, err := startProgramSSH(m.ctx, m.prov, m.deps)
+	if err != nil {
+		return err
+	}
+	if running, _ := m.deps.runtime.sshStatus(); running {
+		m.stop = stopFn
+		m.running = true
+	}
+	return nil
+}
+
+func (m *programSSHManager) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stop != nil {
+		m.stop()
+		m.stop = nil
+	}
+	m.running = false
 }
 
 func startProgramSSH(

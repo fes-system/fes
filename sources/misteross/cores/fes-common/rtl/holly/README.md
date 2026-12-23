@@ -69,9 +69,10 @@ owner updates, including ties, stalls, guard-band coordinates and cancellation.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between
-tiles and when leaving the visibility pass. An opaque sprite with ALWAYS
-depth also clears the bounds before it draws. Both visibility lanes store
-the sprite depth, which can lower the bound even on a partially covered row.
+tiles and when leaving the visibility pass. An opaque textured strip or
+sprite with ALWAYS depth also clears the bounds before it draws. Both
+visibility lanes store the new depth, which can lower the bound even on
+a partially covered row.
 Opaque resolve reads the tags in tile-row order. The Dreamcast frame reads
 four adjacent tags from separate owner RAM banks and still emits at most one
 span per clock. If a group closes more than one span, the walker resumes at
@@ -110,7 +111,14 @@ the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP ins
 32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
 a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
-TA_NEXT_OPB. A 2,048-entry on-chip table records the end position for a
+TA_NEXT_OPB. If an ascending allocation would exceed a 32-byte-aligned
+TA_OL_LIMIT above the initial blocks and outside the ISP allocation, the
+TA places an end marker at the limit and links the full tile to it. Later
+strips skip that saturated tile and continue binning other tiles. This
+models the object-list memory behavior in Dreamcast System Architecture
+§3.7.3.4.3. It does not generate an overflow interrupt.
+
+A 2,048-entry on-chip table records the end position for a
 tile and list only after VRAM acknowledges the marker write. On a tag hit the
 TA rechecks ownership of the 1 MiB page on the next clock. If the page is
 still trusted, the TA uses that marker locally and appends or links a new
@@ -124,6 +132,9 @@ STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
 An explicit end-of-strip after one or two vertices produces no triangle.
 The TA clears those vertices and retains the polygon header for the next strip.
+An unsupported plain packed polygon can be discarded when every vertex
+is finite and above and left of the viewport. The TA checks each vertex
+through end-of-strip and faults if the strip leaves that quadrant.
 The TA's User Tile Clip control packet sets an inclusive rectangle in tile
 coordinates. A polygon header selects clipping off, keep inside, or keep
 outside. Clipping filters the object pointer lists. As with other offscreen
@@ -148,13 +159,21 @@ initialization. `test-ta_float` checks both UV widths, base and offset colors,
 face reuse, input stalls, backpressure on strip output, and a reset or new
 list during the second part.
 Flat untextured sprite headers supply packed ARGB and a 64-byte
-vertex parameter per quad. UV_16 has no effect on these sprites.
+vertex parameter per quad. UV_16 and Offset do not add fields to untextured
+sprites. Packed untextured Gouraud strips also keep their single color
+word when Offset is set. Flat sprites using ONE/ZERO replace the destination
+on either list. For a translucent flat sprite the TA supplies full source alpha
+to the source-alpha blend, even when the header alpha is zero.
 SRCALPHA/INVSRCALPHA blends the flat color on the translucent list.
 On the opaque list that mode requires full face alpha. The TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
 without emitting a strip. Textured sprites can also use direct, VQ,
 indexed or YUV422 images in the supported opaque and translucent modes.
+For a packed textured sprite with Offset, the TA repeats header word 5
+after the base color on all four vertices. Translucent bilinear sprites
+without mipmaps can request SupSample. The sampler still computes one
+filtered sample per pixel, so edge quality can differ from hardware.
 The translucent path supports source alpha, additive blending,
 ZERO/INVSRCCOLOR and ZERO/SRCCOLOR. The last mode multiplies each
 destination channel by the corresponding shaded source channel.
@@ -207,8 +226,8 @@ toward texture RGB by the filtered texture alpha. The latter uses the
 vertex alpha for blending, or one when UseAlpha is clear. The sampler
 uses the same multiplier for modulation and the signed interpolation
 delta, then adds any offset color. IgnoreTexA substitutes one for texture
-alpha. Punch-through also accepts MODULATE with table fog and tests the
-texture alpha before applying fog.
+alpha. Punch-through accepts MODULATE with table fog or disabled fog and
+tests texture alpha before applying fog.
 The sampler also accepts uncompressed twiddled PAL4 and PAL8 images,
 including mipmaps, and non-mipmapped twiddled or linear YUV422. Indexed
 levels use the direct layout in texels, packed four or two per halfword.
@@ -359,16 +378,26 @@ rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering. The translucent
 pass supports source-alpha/inverse-source-alpha and saturating
 source-alpha/one blending.
+In type-one mode the walker normally uses five words per region. A first
+header with PreSort and NoWriteout set and LastRegion and KeepZ clear
+selects a six-word stride for the whole array, as seen in Bust-A-Move 4.
+Type-one sorting still follows ISP_FEED_CFG. Type two uses each tile's
+PreSort bit.
 Six-word regions visit the punch-through list after opaque resolve and before
 translucency. Packed, directly textured punch-through polygons use the same
-sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
+sampler. Indexed DECAL with source-alpha blending and fog disabled also
+uses palette alpha, including when the polygon requests ALWAYS and
+disables depth writes. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
 lists until modifier-volume shadow rendering is implemented. STARTRENDER
-captures whether FOG_CLAMP_MIN is zero and FOG_CLAMP_MAX is all ones.
-The region walker accepts ColorClamp in that case and faults on a
-restricted range before shading. Background fog and other blend modes
+captures the RGB bounds in FOG_CLAMP_MIN and FOG_CLAMP_MAX for the whole frame. When
+TSP ColorClamp is set, the raster limits each shaded channel before fog
+and blending. The enable travels with the retiring polygon when two
+textures overlap in the sampler. An inverted channel range or an alpha
+range other than 0 through 255 faults on a polygon requesting ColorClamp.
+Background fog and other blend modes
 remain outside this subset.
 The framebuffer writer snapshots the window, stride, format, selected base
 and scaler mode at STARTRENDER. Type B 2:1 interlace stores one field per

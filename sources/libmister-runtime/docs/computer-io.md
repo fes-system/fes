@@ -262,7 +262,8 @@ software bundle.
 `rows` is exactly nine integers 0..65535. Row 0 bits 0..3 (HID error usages)
 and row 8 bits 8..15 must be zero. The active generation must be a
 `fes.computer` package declaring required `fes.keyboard.hid` 1.0 or
-`fes.keyboard.events` 1.0; otherwise the result is `unsupported_interface`
+`fes.keyboard.events` 1.0, or a `fes.mister-shell` package declaring required
+`fes.keyboard.hid` 1.0; otherwise the result is `unsupported_interface`
 (phase `compatibility`). The request is a
 complete snapshot. KeyboardHid (opcode 3) replaces a single row, so the driver
 sends ordinary-key releases, modifier releases, modifier presses, then ordinary

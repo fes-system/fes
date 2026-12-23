@@ -272,3 +272,96 @@ func TestAudioStreamAllowedWithoutKitLease(t *testing.T) {
 		t.Fatalf("expected 200 stream without kit lease, got status=%d err=%v", resp.StatusCode, readErr)
 	}
 }
+
+// batchingAudioController answers as the runtime tap does: every 256-frame
+// block published since after_seq, four per request, with one real gap.
+type batchingAudioController struct {
+	*fakeController
+	t *testing.T
+}
+
+const (
+	batchBlocks    = 4
+	batchGapAfter  = 20 // the block after this one is lost
+	batchLastBlock = 40
+)
+
+func (f *batchingAudioController) CaptureAudio(ctx context.Context, after uint32) (protocol.CapturedAudio, *protocol.APIError) {
+	if after%batchBlocks != 0 {
+		f.t.Errorf("after_seq %d is not the last block of a batch", after)
+	}
+	if after >= batchLastBlock {
+		<-ctx.Done()
+		return protocol.CapturedAudio{}, &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "canceled"}
+	}
+	first := after + 1
+	if after == batchGapAfter {
+		first++
+	}
+	last := after + batchBlocks
+	var pcm []byte
+	for sample := (first - 1) * 256; sample < last*256; sample++ {
+		pcm = binary.LittleEndian.AppendUint16(pcm, uint16(sample))
+		pcm = binary.LittleEndian.AppendUint16(pcm, uint16(sample))
+	}
+	return protocol.CapturedAudio{
+		Meta: protocol.AudioChunkMetadata{
+			Source: "pcm1", SampleRate: protocol.AudioSampleRate, Channels: protocol.AudioChannels,
+			SampleFormat: protocol.AudioSampleFormat, Frames: uint32(len(pcm) / 4), ByteCount: uint32(len(pcm)),
+			FirstSequence: first, Sequence: last, MonotonicNS: uint64(first) * 1000,
+		},
+		Data: pcm,
+	}, nil
+}
+
+func TestAudioStreamDeliversBatchesAndMarksGaps(t *testing.T) {
+	ctrl := &batchingAudioController{
+		fakeController: &fakeController{status: protocol.Status{State: protocol.StateIdle}}, t: t,
+	}
+	srv := httptest.NewServer(httpapi.New(ctrl, "test-token", "test", nil))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/audio/stream?format=fesa", nil)
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	var prev protocol.RawAudioStreamHeader
+	var gaps []uint32
+	next := uint32(0)
+	for prev.Sequence < batchLastBlock {
+		var raw [protocol.RawAudioStreamHeaderBytes]byte
+		if _, err := io.ReadFull(resp.Body, raw[:]); err != nil {
+			t.Fatal(err)
+		}
+		hdr, err := protocol.DecodeRawAudioStreamHeader(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hdr.MonoNS != uint64(hdr.FirstSequence)*1000 {
+			t.Fatalf("mono_ns %d is not the first block's", hdr.MonoNS)
+		}
+		if prev.Sequence != 0 && !hdr.Follows(prev) {
+			gaps = append(gaps, prev.Sequence)
+			next = (hdr.FirstSequence - 1) * 256
+		}
+		pcm := make([]byte, hdr.PayloadBytes)
+		if _, err := io.ReadFull(resp.Body, pcm); err != nil {
+			t.Fatal(err)
+		}
+		for ; len(pcm) > 0; pcm = pcm[4:] {
+			if got := binary.LittleEndian.Uint16(pcm); got != uint16(next) {
+				t.Fatalf("sample %d reads %d", next, got)
+			}
+			next++
+		}
+		prev = hdr
+	}
+	if len(gaps) != 1 || gaps[0] != batchGapAfter || next != batchLastBlock*256 {
+		t.Fatalf("gaps after %v, %d samples", gaps, next)
+	}
+}

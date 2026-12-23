@@ -250,6 +250,11 @@ Error ParseSingleExpansionPathsAndTuple(const json::Value& root, const std::stri
 
 } // namespace
 
+Error ParseAtaDisk(const json::Value& root, const json::Value& disk, Request* parsed)
+{
+	return ParseLibraryAtaDisk(root, disk, parsed);
+}
+
 Error ParsePartsCoreRequest(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	Error error;

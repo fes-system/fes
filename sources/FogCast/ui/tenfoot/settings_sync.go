@@ -201,7 +201,6 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 			a.settingsAppliedSeq = seq
 			a.hostSettings = *refreshed
 			a.settingsWriteGen++
-			a.reloadLocked()
 			if !current {
 				a.settingsLoading = false
 				a.refreshSettingsDraftsFromAppliedLocked(prev, seq)
@@ -254,9 +253,6 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 		if patch.AttractIdleSeconds != nil {
 			a.applyAttractIdleFromSettingsLocked(settings.AttractIdleSeconds)
 		}
-		if patch.PreferredRegions != nil {
-			a.reloadLocked()
-		}
 		if patch.Targets != nil {
 			if current {
 				a.settingsTargetsDirty = false
@@ -266,7 +262,6 @@ func (a *App) commitLibrarySettings(ctx context.Context, gen, seq int, patch hos
 			if current {
 				a.settingsLibrariesDirty = false
 			}
-			a.reloadLocked()
 		}
 		a.settingsWriteGen++
 		a.status = a.settingsSavedStatusLocked(patch)

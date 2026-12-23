@@ -39,16 +39,20 @@ def conf_str(text):
 
 
 def media_extensions(entries):
-    """Extensions of the first always-visible file-load entry (F or FS), lower case with dots."""
+    """Extensions a launch can load: the first always-visible file-load entry's (F or FS) and every
+    such drive's (S). Lower case with dots, each once."""
+    found, files = [], False
     for entry in entries[1:]:
         if re.match(r"^[Hh]", entry):
             continue
         body = _PREFIX.sub("", entry)
-        match = re.match(r"^F(S)?[0-9]?,([A-Za-z0-9 ]+)(?:,|$)", body)
-        if match and len(match.group(2)) % 3 == 0:
-            ext = match.group(2)
-            return ["." + ext[i:i + 3].strip().lower() for i in range(0, len(ext), 3) if ext[i:i + 3].strip()]
-    return []
+        match = re.match(r"^(FS?|SC?)[0-9]?,([A-Za-z0-9 ]+)(?:,|$)", body)
+        if not match or len(match.group(2)) % 3 or (files and body[0] == "F"):
+            continue
+        files = files or body[0] == "F"
+        ext = match.group(2)
+        found += ["." + ext[i:i + 3].strip().lower() for i in range(0, len(ext), 3) if ext[i:i + 3].strip()]
+    return list(dict.fromkeys(found))
 
 
 def project_name(tree, project=None):
@@ -85,6 +89,7 @@ upstream_repo = {toml_string(upstream_repo)}
 mirror_branch = "master"
 credits = []               # upstream authors, one short line each
 interfaces = [{{ id = "{mister_port.SHELL_INTERFACE}", major = 1, minor = 0 }}]
+# A core used with a keyboard also lists {{ id = "fes.keyboard.hid", major = 1, minor = 0 }}.
 
 [media_profile]
 extensions = [{exts}]

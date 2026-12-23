@@ -59,7 +59,7 @@ ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
 ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
 ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
 ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
-ICACHE_VALIDITY_RTL_SHA256 = "9f07fd7fd2f0901a14a5a2e2b7290b84321b39fddac0897291efbf1e57d1a06b"
+ICACHE_VALIDITY_RTL_SHA256 = "fc1f54b916a3f12ee086ef049ba74e5390e6e04cbcf10621cef011390ea3a483"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -154,9 +154,18 @@ def wire(name, spec):
     return "    wire " + (spec[1] + " " if spec[1] else "") + name + ";\n"
 
 
-def instance(module, name, connections, parameters=""):
+def instance(module, name, connections, parameters="", *, before=None):
+    """Emit named connections, grouping related burst sidebands with their channel."""
+    groups = dict(before or {})
+    if module in (AXI, SYSTEM):
+        if connections.pop("axi_arlen") != "axi_arlen":
+            raise ValueError("unexpected AXI read length connection")
+        groups["axi_araddr"] = ".axi_arlen, "
+    if not groups.keys() <= connections.keys():
+        raise ValueError("missing port for burst sideband")
     return f"    {module}{parameters} {name} (\n" + ",\n".join(
-        f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
+        f"        {groups.get(port, '')}.{port}({signal})"
+        for port, signal in connections.items()) + "\n    );\n"
 
 
 def rtl_source(name):
@@ -167,7 +176,7 @@ def rtl_source(name):
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
                    menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-                   jtag_loader=True, marvel_trace=False):
+                   jtag_loader=True, marvel_trace=False, write_gather=False):
     if gapc_diagnostic and not (board_loader and board_gdrom):
         raise ValueError("GAPC requires the board GD-ROM mailbox")
     if not jtag_loader and not hps_boot:
@@ -188,7 +197,20 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
     adapter = ports(HERE / (AXI + ".sv"))
     isp_pack_ports = ("pvr_mem_pack_data", "pvr_mem_pack_mask")
-    exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
+    scene_ports = ("pvr_bin_select", "pvr_texture_select", "pvr_bin_pending", "pvr_bin_done",
+                   "pvr_bin_unretired", "pvr_hint_valid", "pvr_hint_taken", "pvr_hint_address")
+    for port in scene_ports:
+        direction, width = core.pop(port)
+        expected = "[28:0]" if port == "pvr_hint_address" else ""
+        peer = "input" if direction == "output" else "output"
+        if width != expected or adapter[port.removeprefix("pvr_")] != (peer, width):
+            raise ValueError("inconsistent scene port: " + port)
+    exposed_axi = {}
+    for name in adapter:
+        if name == "axi_araddr":
+            exposed_axi["axi_arlen"] = adapter["axi_arlen"]
+        if name.startswith("axi_"):
+            exposed_axi[name] = adapter[name]
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
     host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
     # Without the JTAG master the loader bus stays inside this wrapper.
@@ -226,7 +248,13 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
+    text += """    wire pvr_bin_select, pvr_texture_select, pvr_bin_pending, pvr_bin_done, pvr_bin_unretired;
+    wire pvr_hint_valid, pvr_hint_taken;
+    wire [28:0] pvr_hint_address;
+"""
     for name in isp_pack_ports:
+        if core[name][1] != adapter[name][1]:
+            raise ValueError("inconsistent ISP payload: " + name)
         text += wire(name, core[name])
     text += """
     wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
@@ -650,7 +678,19 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         .trace_index(diag_trace_index),.trace_value(diag_trace_value)
     );
 """
-    text += instance(CORE, "machine", machine_ports, f" #({parameters})")
+    text += instance(CORE, "machine", machine_ports, f" #({parameters})", before={
+        "pvr_mem_pack_data": (
+            ".pvr_bin_select, .pvr_texture_select, .pvr_bin_pending, .pvr_bin_done, .pvr_bin_unretired,\n"
+            "        .pvr_hint_valid, .pvr_hint_taken, .pvr_hint_address,\n        ")})
+    scene = (
+        ".bin_select(pvr_bin_select), .bin_pending(pvr_bin_pending),\n"
+        "        .bin_done(pvr_bin_done), .bin_unretired(pvr_bin_unretired),\n"
+        "        .texture_select(pvr_texture_select), .hint_valid(pvr_hint_valid),\n"
+        "        .hint_address(pvr_hint_address), .hint_taken(pvr_hint_taken), .hint_ar(),\n        ")
+    if marvel_trace and not gapc_diagnostic:
+        scene += (".sys_cpu_owner(1'b0), .trace_wram_phase(), .trace_wram_write(),\n"
+                  "        .trace_wram_events(), ")
+        scene += ".trace_gather_b(),\n        " if write_gather else "\n        "
     text += instance(AXI, "vram", {
         **({"mvc_bus": "mvc_bus", "trace_vram_read": "trace_vram_read"} if marvel_trace else {}),
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
@@ -673,7 +713,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata", "read_line": "texture_line",
         "region_snoop": "pvr_region_snoop", "region_snoop_line": "pvr_region_snoop_line",
         **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
-    })
+    }, before={"sys_valid": scene})
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
     return exposed_core, {**extras, **host_ports, **media}
 
@@ -883,7 +923,7 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             **{name: name for name in ("video_read", "video_address", "video_beats_after_first", "video_ready", "video_fault", "video_pixels")},
             **{port: "video_axi_" + signal for signal, port in read_signals.items()},
             "memory_last": "axi_rlast", "memory_response": "axi_rresp", "memory_data": "axi_rdata",
-        })
+        }, before={"guest_address": ".guest_length(axi_arlen), "})
         text += instance(SCANOUT, "scanout", {
             "scanout_latch": "scanout_latch", "memory_clk": "clk", "memory_reset": "video_memory_reset",
             "scanout_239_enable": "scanout_239_enable",
@@ -971,7 +1011,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
                                   aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                   gapc_diagnostic=gapc_diagnostic,
-                                  **({"marvel_trace": True} if lean_telemetry else {}),
+                                  **({"marvel_trace": True, "write_gather": city_renderer} if lean_telemetry else {}),
                                   **({} if jtag_loader else {"jtag_loader": False}))
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (

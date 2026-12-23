@@ -65,8 +65,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		SafeAreaPct:         a.safeAreaPct,
 		Surround:            eff.Surround,
 		DisplayModesEnabled: a.displayModesEnabled,
-		DisplayResolution:   eff.DisplayResolution,
-		DisplayRefresh:      eff.DisplayRefresh,
+		DisplayRefresh:      a.outputDisplayRefreshLocked(eff.DisplayRefresh),
 		CpuHdmiCRT:          eff.CpuHdmiCRT,
 		CpuHdmiScale:        eff.CpuHdmiScale,
 		CpuHdmiMode:         eff.CpuHdmiMode,
@@ -176,10 +175,6 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		return a.settingsFirmwareSummaryLocked()
 	case settingsSectionDisplay:
 		resText := a.settingsResolutionLocked()
-		if a.displayModesEnabled {
-			eff := a.currentScopeEffectiveSettingsLocked()
-			resText = a.settingsResolutionValueLocked(eff.DisplayResolution)
-		}
 		return fmt.Sprintf("%s  ·  %s safe area", resText, settingsSafeAreaValue(a.safeAreaPct))
 	case settingsSectionEffects:
 		eff := a.currentScopeEffectiveSettingsLocked()
@@ -274,17 +269,13 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		pcMidi = "On"
 	}
 	surrCustom, surrFrom := a.fieldOverrideMetaLocked("surround")
-	var rows []SettingsRow
+	rows := []SettingsRow{
+		{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked(), Description: settingsRowDescription("resolution")},
+	}
 	if a.displayModesEnabled {
-		resCustom, resFrom := a.fieldOverrideMetaLocked("resolution")
 		hzCustom, hzFrom := a.fieldOverrideMetaLocked("refresh-rate")
 		rows = append(rows,
-			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionValueLocked(eff.DisplayResolution), Description: settingsRowDescription("resolution"), Overridable: true, IsCustom: resCustom, InheritedFrom: resFrom},
-			SettingsRow{ID: "refresh-rate", Label: "Refresh rate", Value: displayRefreshLabel(eff.DisplayRefresh), Description: settingsRowDescription("refresh-rate"), Overridable: true, IsCustom: hzCustom, InheritedFrom: hzFrom},
-		)
-	} else {
-		rows = append(rows,
-			SettingsRow{ID: "resolution", Label: "Resolution", Value: a.settingsResolutionLocked(), Description: "Fixed menu output resolution (mode switching is gated behind FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES)."},
+			SettingsRow{ID: "refresh-rate", Label: "Refresh rate", Value: a.settingsDisplayRefreshValueLocked(eff.DisplayRefresh), Description: settingsRowDescription("refresh-rate"), Overridable: true, IsCustom: hzCustom, InheritedFrom: hzFrom},
 		)
 	}
 	rows = append(rows,
@@ -313,18 +304,10 @@ func (a *App) settingsEffectsRowsLocked() []SettingsRow {
 	}
 }
 
-func (a *App) settingsResolutionValueLocked(res string) string {
-	norm := normalizeDisplayResolution(res)
-	if norm == "auto" {
-		return a.settingsResolutionLocked()
-	}
-	return displayResolutionLabel(norm)
-}
-
 // settingsResolutionLocked is the menu's output size. The kit's menu display
 // is fixed at 1280×720, so there is nothing to choose yet.
 func (a *App) settingsResolutionLocked() string {
-	return fmt.Sprintf("%d×%d", a.grid.Width, a.grid.Height)
+	return fmt.Sprintf("%d×%d", a.screen.Width, a.screen.Height)
 }
 
 func settingsSafeAreaValue(pct float64) string {
@@ -404,6 +387,16 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 			}
 		}
 		rows = append(rows, SettingsRow{ID: "kit-name", Label: "Kit name", Value: value})
+		if a.dev.supported {
+			value := "Off"
+			if a.dev.state.Enabled {
+				value = "On  ·  tests may use this kit"
+				if a.dev.state.Hold {
+					value = "On  ·  held for you"
+				}
+			}
+			rows = append(rows, SettingsRow{ID: devModeRow, Label: "Developer mode", Value: value})
+		}
 	}
 	if a.kitID != "" {
 		rows = append(rows, SettingsRow{ID: "kit-id", Label: "Kit ID", Value: a.kitID})
@@ -727,6 +720,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
+	case devModeRow:
+		return settingsActionHint(kind, "switch", "Left/Right", leave)
 	case netModeRow:
 		return settingsActionHint(kind, "switch", "Left/Right", leave)
 	case netAddressRow, netGatewayRow, netDNSRow:
@@ -736,16 +731,11 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 	case netKeepRow:
 		return settingsActionHint(kind, "keep", "", leave)
 	case "resolution":
-		if !a.displayModesEnabled {
-			return backWord(kind) + " " + leave
-		}
-		isCustom, _ := a.fieldOverrideMetaLocked(id)
-		extra := "Left/Right"
-		if isCustom {
-			extra = "Left/Right · " + westWord(kind) + " reset"
-		}
-		return settingsActionHint(kind, "change", extra, leave)
+		return backWord(kind) + " " + leave
 	case "refresh-rate", "reduced-motion", "menu-sounds", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
+		if id == "refresh-rate" && a.settingsScopeKind == SettingsScopeDefault && a.displayRefreshRevertActiveLocked() {
+			return settingsActionHint(kind, "keep rate", backWord(kind)+" revert", leave)
+		}
 		isCustom, _ := a.fieldOverrideMetaLocked(id)
 		extra := "Left/Right"
 		if isCustom {

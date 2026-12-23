@@ -19,8 +19,8 @@ class AudioCaptureTests(unittest.TestCase):
             i = argv.index('-f'); j = argv.index('-i', i)
             return real_popen(argv[:i] + ['-re','-f','lavfi','-i',
                 'anullsrc=channel_layout=stereo:sample_rate=48000'] + argv[j+2:], **kwargs)
-        for kit, video, device in (('A', 'fes-shadowcast-hil', 'hw:CARD=S3,DEV=0'),
-                                   ('B', 'fes-4kpro-hil', 'hw:CARD=D4KPRO,DEV=0')):
+        for kit, video, device in (('B', 'fes-4kpro-hil', 'hw:CARD=D4KPRO,DEV=0'),
+                                   ('D25', 'fes-ms2109-hil', 'hw:CARD=S3,DEV=0')):
             with self.subTest(kit=kit), tempfile.TemporaryDirectory() as tmp:
                 mapping = {'kit':kit,'hil_video':'/dev/v4l/by-id/'+video}
                 with mock.patch.object(audio, 'capture_identity', return_value=mapping), \
@@ -38,7 +38,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_failed_start_with_uncertain_cleanup_is_marked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             with mock.patch.object(audio, 'capture_identity', side_effect=audio.AudioError('mapping failed')), \
                  mock.patch.object(recorder, '_abort_start', side_effect=RuntimeError('stuck')):
                 with self.assertRaises(audio.AudioError) as caught:
@@ -47,7 +47,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_stuck_audio_reader_marks_cleanup_and_preserves_shared_streams(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.wait.return_value = 0
             recorder.reader = mock.Mock(); recorder.reader.is_alive.return_value = True
@@ -65,13 +65,32 @@ class AudioCaptureTests(unittest.TestCase):
             # The DE25 kits share one switched HDMI capture.
             self.assertEqual(audio.kit_capture('CBL'), audio.kit_capture('D25'))
 
-    def test_kit_d25_binds_the_serial_less_ms2109_by_port(self):
+    def test_kit_a_refuses_local_powerboat_audio_capture(self):
+        mapping = audio.kit_capture('A')
+        self.assertEqual(mapping['loop'], 'fes-shadowcast-hil')
+        self.assertEqual(mapping['service'], 'fes-shadowcast-fanout.service')
+        self.assertEqual(mapping['bridge'], 'clawz')
+        self.assertEqual(mapping['stream'], 'http://192.168.10.172:8092/stream')
+        self.assertNotIn('card', mapping)
+        self.assertNotIn('raw', mapping)
+        self.assertNotIn('usb', mapping)
+        self.assertNotEqual(mapping, audio.kit_capture('D25'))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(audio.AudioError, 'no local Powerboat audio capture'):
+                audio.AudioRecorder(Path(tmp), 'A')
+        with self.assertRaisesRegex(audio.AudioError, 'bridged from clawz'):
+            audio.capture_identity('A')
+        with self.assertRaisesRegex(audio.AudioError, 'bridged from clawz'):
+            audio.local_kit_capture('A')
+
+    def test_kit_d25_binds_the_shadowcast_behind_the_ms2109_loopback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             sysroot, procroot, devroot = root/'sys', root/'proc', root/'dev'
-            usb = sysroot/'devices/usb3/3-6'; video_if = usb/'3-6:1.0'; audio_if = usb/'3-6:1.2'
+            usb = sysroot/'devices/usb2/2-1'; video_if = usb/'2-1:1.0'; audio_if = usb/'2-1:1.2'
             video_if.mkdir(parents=True); audio_if.mkdir()
-            (usb/'idVendor').write_text('534d\n'); (usb/'idProduct').write_text('2109\n')
+            for name, value in (('idVendor', '32ed'), ('idProduct', '3701'), ('serial', 'KT044001')):
+                (usb/name).write_text(value+'\n')
             sound = sysroot/'class/sound/card0'; sound.mkdir(parents=True)
             (sound/'device').symlink_to(audio_if)
             video = sysroot/'class/video4linux/video0'; video.mkdir(parents=True)
@@ -79,11 +98,11 @@ class AudioCaptureTests(unittest.TestCase):
             loop = sysroot/'class/video4linux/video24'; loop.mkdir(parents=True)
             (loop/'name').write_text('fes-ms2109-hil\n')
             (procroot/'asound/card0').mkdir(parents=True)
-            (procroot/'asound/MS2109').symlink_to('card0')
+            (procroot/'asound/S3').symlink_to('card0')
             (procroot/'7').mkdir()
             by_id = devroot/'v4l/by-id'; by_id.mkdir(parents=True)
             (devroot/'video0').touch(); (devroot/'video24').touch()
-            raw = by_id/'usb-MACROSILICON_2109-video-index0'; hil = by_id/'fes-ms2109-hil'
+            raw = by_id/'usb-GENKI_ShadowCast_3_KT044001-video-index0'; hil = by_id/'fes-ms2109-hil'
             raw.symlink_to('../../video0'); hil.symlink_to('../../video24')
             (procroot/'7/cmdline').write_bytes(b'ffmpeg\0-i\0'+str(raw).encode()+b'\0'+str(hil).encode()+b'\0')
             runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0, stdout='7\n'))
@@ -91,19 +110,13 @@ class AudioCaptureTests(unittest.TestCase):
             mapping = audio.capture_identity('D25', **kw)
             self.assertEqual(mapping['alsa_card'], 'card0')
             self.assertEqual((mapping['usb']['vendor'], mapping['usb']['product'], mapping['usb']['serial']),
-                             ('534d', '2109', None))
+                             ('32ed', '3701', 'KT044001'))
             self.assertEqual(runner.call_args.args[0][2], 'fes-ms2109-fanout.service')
             with tempfile.TemporaryDirectory() as ev:
-                self.assertEqual(audio.AudioRecorder(Path(ev), 'D25').device, 'hw:CARD=MS2109,DEV=0')
+                self.assertEqual(audio.AudioRecorder(Path(ev), 'D25').device, 'hw:CARD=S3,DEV=0')
 
-            # The same model on another port is not Kit D25's capture.
-            other = sysroot/'devices/usb3/3-5'; other_if = other/'3-5:1.2'; other_if.mkdir(parents=True)
-            (other/'idVendor').write_text('534d\n'); (other/'idProduct').write_text('2109\n')
-            (sound/'device').unlink(); (sound/'device').symlink_to(other_if)
-            with self.assertRaisesRegex(audio.AudioError, 'expected port'):
-                audio.capture_identity('D25', **kw)
-            (sound/'device').unlink(); (sound/'device').symlink_to(audio_if)
-            (usb/'idProduct').write_text('2110\n')
+            # Another card of the same model is not Kit D25's capture.
+            (usb/'serial').write_text('KT044002\n')
             with self.assertRaisesRegex(audio.AudioError, 'physical capture identities differ'):
                 audio.capture_identity('D25', **kw)
 
@@ -169,7 +182,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_progress_writer_failure_is_latched_and_blocks_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.stdout = iter(['out_time_us=10\n'])
             recorder.progress = mock.Mock(); recorder.progress.write.side_effect = OSError('disk full')
@@ -181,7 +194,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_early_progress_eof_blocks_input_while_recorder_is_running(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.reader_ended.set()
             with self.assertRaisesRegex(audio.AudioError, 'progress reader'):
@@ -189,7 +202,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_truncated_pcm_is_rejected_even_if_header_claims_a_second(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             with wave.open(str(recorder.path), 'wb') as wav:
                 wav.setnchannels(2); wav.setsampwidth(2); wav.setframerate(48000)
                 wav.writeframes(bytes(48000*4))
@@ -208,7 +221,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_audio_progress_stalled_after_start_blocks_input(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.last_advance_ns = time.monotonic_ns()-audio.MAX_PROGRESS_STALL_NS-1
             with self.assertRaisesRegex(audio.AudioError, 'progress stalled'):
@@ -216,7 +229,7 @@ class AudioCaptureTests(unittest.TestCase):
 
     def test_audio_progress_must_cover_each_observation_window(self):
         with tempfile.TemporaryDirectory() as tmp:
-            recorder = audio.AudioRecorder(Path(tmp), 'A')
+            recorder = audio.AudioRecorder(Path(tmp), 'B')
             recorder.proc = mock.Mock(); recorder.proc.poll.return_value = None
             recorder.proc.wait.return_value = 0
             recorder.reader = mock.Mock(); recorder.reader.is_alive.return_value = False

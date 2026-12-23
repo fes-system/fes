@@ -85,7 +85,7 @@ func TestSettingsNetworkSetsAndKeepsAStaticAddress(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetKitDisplay("fes-kit-test")
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -130,7 +130,10 @@ func TestSettingsNetworkSetsAndKeepsAStaticAddress(t *testing.T) {
 	// Back to automatic.
 	pressNetworkRow(t, app, netModeRow, CmdSelect, now)
 	pressNetworkRow(t, app, netApplyRow, CmdSelect, now)
-	waitSnapshot(t, app, func(Snapshot) bool { _, ok := networkRows(app)[netApplyRow]; return !ok && networkRows(app)[netModeRow] == "Automatic (DHCP)" })
+	waitSnapshot(t, app, func(Snapshot) bool {
+		_, ok := networkRows(app)[netApplyRow]
+		return !ok && networkRows(app)[netModeRow] == "Automatic (DHCP)"
+	})
 	if port.dhcps != 1 || manager.State().Mode != kitnetwork.ModeDHCP {
 		t.Fatalf("dhcp = %d, state %+v", port.dhcps, manager.State())
 	}
@@ -141,7 +144,7 @@ func TestSettingsNetworkSetsAndKeepsAStaticAddress(t *testing.T) {
 func TestSettingsNetworkHidesTheFormOnAnOlderKitHost(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetKitDisplay("fes-kit-test")
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)

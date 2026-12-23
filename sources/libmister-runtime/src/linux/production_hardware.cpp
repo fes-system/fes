@@ -263,6 +263,17 @@ public:
  Error PollMenuScanout(MenuDisplayInfo* info) override {return hardware_->PollMenuScanout(info);}
  Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
  Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
+ Error CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary) override {return hardware_->CpuHdmiPictureShape(arx,ary);}
+ Error SetDisplayRefresh(std::uint32_t hz) override {
+  if (!de25_menu_) return Hardware::SetDisplayRefresh(hz);
+  return de25_menu_->SetRefresh(hz, clock_.NowMs() + timeouts_.core_io_ms);
+ }
+ Error ReadDisplayEdid(DisplayEdid* result) override {
+  return de25_menu_ ? de25_menu_->ReadEdid(result) : Hardware::ReadDisplayEdid(result);
+ }
+ std::uint32_t DisplayRefreshHz() const override {
+  return de25_menu_ ? de25_menu_->RefreshHz() : Hardware::DisplayRefreshHz();
+ }
  Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) override {
   std::unique_lock<std::mutex> lock(shell_mutex_, std::try_to_lock);
   if (!lock.owns_lock()) return {};
@@ -542,7 +553,8 @@ public:
 	}
 	HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "") override
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const AtaDiskImage* ata_disk = nullptr) override
 	{
 		std::lock_guard<std::mutex> lock(shell_mutex_);
 		if (!de25_fpga_ || !de25_shell_session_) {
@@ -559,7 +571,7 @@ public:
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "unknown PR persona: " + persona_or_core_id, "admission"}, false, ""};
 		}
-		const bool needs_window = requires_hps_window || !candidate->capture.empty();
+		const bool needs_window = requires_hps_window || !candidate->capture.empty() || ata_disk;
 		if (candidate->id == "idle" && needs_window) {
 			PopulateShellStatusLocked(output);
 			return {{ErrorCode::invalid_request, "idle persona cannot claim an HPS DDR window", "admission"}, false, ""};
@@ -578,8 +590,17 @@ public:
 			PopulateShellStatusLocked(output);
 			return {fw_precheck, false, ""};
 		}
+		std::unique_ptr<native::PreparedAtaDisk> prepared_disk;
+		if (ata_disk) {
+			const Error disk_precheck = hardware_->PreparePersistentShellAtaDisk(
+				candidate->core_id, game_id, *ata_disk, &prepared_disk);
+			if (!disk_precheck.ok()) {
+				PopulateShellStatusLocked(output);
+				return {disk_precheck, false, ""};
+			}
+		}
 		const bool had_driver = shell_has_active_descriptor_;
-		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms, true);
 		shell_has_active_descriptor_ = false;
 		shell_active_descriptor_ = {};
 		if (!detached.ok()) {
@@ -593,9 +614,23 @@ public:
 		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
 		std::uint16_t caps = 0;
 		CoreDescriptor active_desc;
+		bool attached_held = false;
+		std::function<Error(native::FesGpCoreDriver&, const CoreDescriptor&, std::uint64_t)> prepare_media;
+		if (prepared_disk) {
+			prepare_media = [&](native::FesGpCoreDriver& driver, const CoreDescriptor& desc, std::uint64_t) {
+				Error prepared = hardware_->AttachPersistentShellDriver(
+					&driver, desc, generation, de25_shell_bundle_->package_id);
+				if (prepared.ok()) {
+					attached_held = true;
+					prepared = hardware_->LoadPersistentShellAtaDisk(driver, *prepared_disk);
+				}
+				return prepared;
+			};
+		}
 		const Error error = de25_shell_session_->SwitchPersona(
 			persona_or_core_id, requires_hps_window, clock_.NowMs() + budget,
-			&caps, &active_desc, nullptr, firmware_path);
+			&caps, &active_desc, nullptr, firmware_path, prepare_media,
+			[&] { return hardware_->RetirePersistentShellAtaDisk(clock_.NowMs() + timeouts_.core_io_ms); });
 		const auto st = de25_shell_session_->Status();
 		if (!error.ok()) {
 			if (!st.poisoned && had_driver) {
@@ -605,7 +640,7 @@ public:
 			PopulateShellStatusLocked(output);
 			return {error, st.poisoned, ""};
 		}
-		if (st.core_running && de25_pr_bridge_driver_) {
+		if (st.core_running && de25_pr_bridge_driver_ && !attached_held) {
 			const Error attached = hardware_->AttachPersistentShellDriver(
 				de25_pr_bridge_driver_.get(), active_desc, generation,
 				de25_shell_bundle_->package_id);
@@ -613,6 +648,8 @@ public:
 				CleanupDetachedShellToIdleLocked(output);
 				return {attached, true, ""};
 			}
+		}
+		if (st.core_running && de25_pr_bridge_driver_) {
 			shell_active_descriptor_ = active_desc;
 			shell_has_active_descriptor_ = true;
 		}
@@ -636,11 +673,12 @@ public:
 			return {{ErrorCode::invalid_request, "persistent HDMI+PR shell is not active", "admission"}, false, ""};
 		}
 		const bool had_driver = shell_has_active_descriptor_;
-		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		const Error detached = hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms, true);
 		shell_has_active_descriptor_ = false;
 		shell_active_descriptor_ = {};
 		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
-		const Error error = de25_shell_session_->StopToIdle(clock_.NowMs() + budget);
+		const Error error = de25_shell_session_->StopToIdle(clock_.NowMs() + budget,
+			[&] { return hardware_->RetirePersistentShellAtaDisk(clock_.NowMs() + timeouts_.core_io_ms); });
 		const auto st = de25_shell_session_->Status();
 		if (!error.ok()) {
 			PopulateShellStatusLocked(output);
@@ -668,11 +706,12 @@ public:
 			if (output) *output = {};
 			return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell requires DE25", "platform"}, false, ""};
 		}
-		(void)hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms);
+		(void)hardware_->DetachPersistentShellDriver(clock_.NowMs() + timeouts_.core_io_ms, true);
 		shell_has_active_descriptor_ = false;
 		shell_active_descriptor_ = {};
 		const std::uint64_t budget = timeout_ms ? timeout_ms : timeouts_.program_ms;
-		const Error error = de25_shell_session_->Shutdown(clock_.NowMs() + budget);
+		const Error error = de25_shell_session_->Shutdown(clock_.NowMs() + budget,
+			[&] { return hardware_->RetirePersistentShellAtaDisk(clock_.NowMs() + timeouts_.core_io_ms); });
 		const auto st = de25_shell_session_->Status();
 		if (error.ok()) {
 			de25_shell_bundle_.reset();
@@ -687,7 +726,8 @@ public:
 private:
 	bool CleanupDetachedShellToIdleLocked(HdmiPrShellStatus* output)
 	{
-		const Error stopped = de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms);
+		const Error stopped = de25_shell_session_->StopToIdle(clock_.NowMs() + timeouts_.program_ms,
+			[&] { return hardware_->RetirePersistentShellAtaDisk(clock_.NowMs() + timeouts_.core_io_ms); });
 		const auto st = de25_shell_session_->Status();
 		if (stopped.ok() && !st.poisoned) {
 			if (const auto* idle = de25_shell_bundle_->FindPersona("idle")) {

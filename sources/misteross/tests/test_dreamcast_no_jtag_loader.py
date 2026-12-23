@@ -36,9 +36,17 @@ WET = ["--wet-wip-profile", managed.WET_WIP_PROFILE]
 FLAG = "--no-jtag-loader"
 WET_SYSTEM = dict(board_loader=True, board_gdrom=True, menu_controller=True, hps_boot=True, native_aica=True,
                   aica_sdram=True, aica_audio=True, aica_wet_dsp=True, aica_wave_service=True)
+# Staging only. The ordinary wet wrappers have AXI read lengths but no City write gather.
+# Key each pair (board top, guest system) by the presence of the JTAG master.
+WET_WRAPPERS = {
+    True: ("ae4bb5c92650031ce4a41073258b641d652c1defb555897d2f15b4743b5bbccc",
+           "17d42399ebc9902d084757850cd24f55c0148deb0ae3d4c13f31dd5b49d1eab4"),
+    False: ("6cadd8ff5e6d4b858a2e904631b2606f93f4484200dd895fd949471410890e6e",
+            "9b10794e87ad22fb4521841c94e6ecec4f2a199901778acae6b133c3d68b2e50"),
+}
 
 
-def records():
+def records(*, city_renderer=True):
     scanout = Mock()
     abi = managed.menu.ABI
     scanout.capture.return_value = {"sources/misteross/" + abi: (managed.ROOT / abi).read_bytes()}
@@ -51,7 +59,7 @@ def records():
         return managed.build_record(scanout, "https://github.com/fes-system/fes.git", "1" * 40, tools,
                                     {"toolchain": "quartus"}, 4, **(flags | overrides))
     wet = {"wet_wip_profile": managed.WET_WIP_PROFILE, "pfg_native_identity": version + "2" * 64,
-           "city_renderer": True, "city_preserve_ta_reset": True}
+           "city_renderer": city_renderer, "city_preserve_ta_reset": city_renderer}
     return record, wet, flags
 
 
@@ -94,18 +102,16 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 _, extras = build.prepare_system(directory, build.GDROM_RTC, **WET_SYSTEM, **options)
                 self.assertEqual(any(name.startswith("host_") for name in extras), directory is stock)
             name = build.SYSTEM + ".sv"
-            sources = json.loads(records()[0](**records()[1]))["source_inputs"]
-            self.assertIs(city.soul_combat_sources(sources), city.MAIN_CPU_HDMI_SOURCES)
-            self.assertEqual(sha256((stock / name).read_bytes()).hexdigest(),
-                             city.board_source_hashes(sources)[name])
-            self.assertEqual(sha256((direct / name).read_bytes()).hexdigest(),
-                             city.board_source_hashes(sources, hps_only_loader=True)[name])
+            self.assertEqual(sha256((stock / name).read_bytes()).hexdigest(), WET_WRAPPERS[True][1])
+            self.assertEqual(sha256((direct / name).read_bytes()).hexdigest(), WET_WRAPPERS[False][1])
             traced = Path(temp, "traced")
             traced.mkdir()
             build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
-            self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(), city.SOUL_REGION_SERVICE_SYSTEM_SHA256)
+            self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(),
+                             "8ded8db0e2196aeb17dc28420cb585154d9826734e019cc7ecbddcfa5ffd8a80")
+            self.assertNotIn(b".trace_gather_b(", (traced / name).read_bytes())
             self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
-                             city.MAIN_CPU_HDMI_SOURCES[city.BOARD + "build.py"])
+                             city.BURST_CPU_HDMI_SOURCES[city.BOARD + "build.py"])
             self.assertNotIn(b"polygon_read", (direct / name).read_bytes())
             self.assertIn(b"polygon_read", (traced / name).read_bytes())
             text = (direct / name).read_text()
@@ -207,9 +213,9 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 else:
                     self.assertEqual(signoff.combined_area_record(fields), lean)
                 if lean and not jtag:
+                    self.assertIs(city.soul_combat_sources(fields["source_inputs"]), city.BURST_CPU_HDMI_SOURCES)
                     expected = city.board_source_hashes(fields["source_inputs"], hps_only_loader=True)
-                    self.assertEqual(expected[city.SYSTEM_RTL],
-                                     "9ff948b945553e27a65eecebe70f77487e2f4c94839557cd345681fe084e8d22")
+                    self.assertEqual(expected[city.SYSTEM_RTL], city.BURST_SYSTEM_SHA256)
                     modified = dict(fields["parameters"], **{build.LEAN_TELEMETRY_KEY: "unknown"})
                     with self.assertRaisesRegex(ValueError, "no fitted"):
                         signoff.combined_area_record(dict(fields, parameters=modified))
@@ -278,16 +284,19 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
 
     @unittest.skipUnless(ARCHIVE.is_file(), "needs the locked DE25 vendor archive")
     def test_staged_project_has_no_jtag_loader_inputs(self):
-        record, wet, flags = records()
+        # Compare the loader on an otherwise identical wet project. Burst City
+        # requires the HPS-only loader and has no JTAG counterpart.
+        record, wet, flags = records(city_renderer=False)
         stage = {key: True for key in ("gdrom", "live_video", "wip", "native_aica", "aica_sdram", "aica_audio",
                                        "aica_wet_dsp", "aica_wave_service", "mmu_cam_m20k", "icache_validity_tdp",
                                        "holly_stream_reciprocal", "holly_gouraud_reciprocal")}
         self.assertEqual(set(stage), set(flags))
-        wet_stage = {key: wet[key] for key in ("wet_wip_profile", "city_renderer", "city_preserve_ta_reset")}
         scanout = managed.menu.scanout(managed.ROOT)
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=managed.ROOT, text=True).strip()
         review = dict(gdrom=True, live_video=True, wip=True, native_aica=True, aica_sdram=True, aica_audio=True,
-                      wet=True, city_renderer=True)
+                      wet=True)
+        wrappers = (build.PROJECT + ".sv", city.SYSTEM_RTL)
+        reviewed = signoff.reviewed_sources(**review)
         with tempfile.TemporaryDirectory() as temp:
             projects = {}
             for name, options in (("sealed", {}), ("variant", {"jtag_loader": False})):
@@ -296,11 +305,22 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                 # A wet fit stages its identity as managed.build does.
                 local = managed.prepare(scanout, Path(temp, name), ARCHIVE, revision, 4,
                                         icache_validity_build_id=identity, holly_gouraud_build_id=identity,
-                                        **stage, **wet_stage, **options)[-1]
+                                        wet_wip_profile=wet["wet_wip_profile"], **stage, **options)[-1]
                 projects[name] = local.parent, fields
                 managed.verify_wet_wip_inputs(local.parent, fields)
                 managed.verify_holly_reciprocal_inputs(local.parent, fields)
-                signoff.verify_project_sources(local.parent, source_inputs=fields["source_inputs"], **review, **options)
+                managed.verify_mmu_cam_inputs(local.parent, fields)
+                jtag = options.get("jtag_loader", True)
+                for file, digest in zip(wrappers, WET_WRAPPERS[jtag], strict=True):
+                    signoff.verify_reviewed_source(local.parent, "dreamcast/" + file, digest)
+                for file in ("golden_top.v", "dreamcast/av_pll.ip"):
+                    signoff.verify_reviewed_source(local.parent, file, reviewed[file])
+                signoff.verify_reviewed_source(local.parent, "dreamcast/fes_holly_texture_cache.sv",
+                                               city.BURST_RTL[city.HOLLY + "fes_holly_texture_cache.sv"])
+                signoff.verify_audio_sources(local.parent, fields["source_inputs"], wet_parameters=fields["parameters"])
+                # The older package review cannot authorize either new board top.
+                with self.assertRaisesRegex(ValueError, "reviewed compiled source changed: dreamcast/de25nano_dreamcast"):
+                    signoff.verify_project_sources(local.parent, source_inputs=fields["source_inputs"], **review, **options)
             (sealed, sealed_fields), (variant, fields) = projects["sealed"], projects["variant"]
             qsf, sealed_qsf = ((project / "golden_top.qsf").read_text().splitlines() for project in (variant, sealed))
             jtag_sdc = "set_global_assignment -name SDC_FILE jtag.sdc"
@@ -317,8 +337,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             top = (local / (build.PROJECT + ".sv")).read_text()
             self.assertNotIn("host_", top)
             self.assertNotIn(".loader_", top)
-            self.assertEqual(sha256(top.encode()).hexdigest(),
-                             signoff.HPS_ONLY_LOADER_WRAPPERS["dreamcast/" + build.PROJECT + ".sv"])
+            self.assertIn(".guest_length(axi_arlen)", top)
             # The managed shell around the sidecar does not change.
             self.assertEqual((variant / "golden_top.v").read_bytes(), (sealed / "golden_top.v").read_bytes())
             receipt = json.loads((variant.parent / "inputs.json").read_text())["dreamcast"]
@@ -337,9 +356,10 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
                     managed.verify_loader_host(
                         project, other, json.loads((project.parent / "inputs.json").read_text())["dreamcast"],
                         (project / "golden_top.qsf").read_text())
-            for project, options in ((variant, {}), (sealed, {"jtag_loader": False})):
-                with self.assertRaisesRegex(ValueError, "reviewed compiled source changed"):
-                    signoff.verify_project_sources(project, source_inputs=fields["source_inputs"], **review, **options)
+            for project, other_host in ((variant, True), (sealed, False)):
+                for file, digest in zip(wrappers, WET_WRAPPERS[other_host], strict=True):
+                    with self.assertRaisesRegex(ValueError, "reviewed compiled source changed"):
+                        signoff.verify_reviewed_source(project, "dreamcast/" + file, digest)
             # A JTAG constraint or master added back to the variant is refused.
             path = variant / "golden_top.qsf"
             staged = path.read_text()
@@ -350,6 +370,20 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             (local / "loader-jtag.tcl").write_text("add_instance loader_jtag altera_jtag_avalon_master 19.1\n")
             with self.assertRaisesRegex(ValueError, "selected loader host"):
                 managed.verify_loader_host(variant, fields, receipt, staged)
+
+    @unittest.skipUnless(ARCHIVE.is_file(), "needs the locked DE25 vendor archive")
+    def test_burst_city_cannot_stage_the_previous_full_mmu_loader_pair(self):
+        record, wet, flags = records()
+        scanout = managed.menu.scanout(managed.ROOT)
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=managed.ROOT, text=True).strip()
+        for jtag in (True, False):
+            with self.subTest(jtag=jtag), tempfile.TemporaryDirectory() as temp:
+                identity = managed.build_identity(record(**wet, jtag_loader=jtag))
+                with self.assertRaisesRegex(ValueError, "burst City renderer requires the CPU HDMI MMU-off profile"):
+                    managed.prepare(scanout, Path(temp, "project"), ARCHIVE, revision, 4,
+                                    icache_validity_build_id=identity, holly_gouraud_build_id=identity,
+                                    wet_wip_profile=wet["wet_wip_profile"], city_renderer=True,
+                                    city_preserve_ta_reset=True, jtag_loader=jtag, **flags)
 
 
 if __name__ == "__main__":

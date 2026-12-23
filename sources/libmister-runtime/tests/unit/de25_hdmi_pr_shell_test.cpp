@@ -1057,7 +1057,15 @@ struct StubWindowOps final : De25WindowOperations {
 		*w = next++;
 		return {};
 	}
-	Error Info(int, De25WindowGrant* out) override { *out = grant; return {}; }
+	Error Info(int, De25WindowGrant* out) override {
+		*out = grant;
+		// In hardware, Held reflects PR freeze, not the execution HoldReset.
+		if (endpoint.registers[FesDe25PrControlStatusOffset] & FesDe25PrControlStatusFrozen)
+			out->status |= FesDe25HpsWindowStatusHeld;
+		else
+			out->status &= ~FesDe25HpsWindowStatusHeld;
+		return {};
+	}
 	Error DuplicateForCapture(int, int* fd) override { *fd = 99; return {}; }
 	Error Grant(int, std::uint64_t offset, std::uint64_t bytes, int* r) override
 	{
@@ -1224,12 +1232,27 @@ void SessionLifecycleTests()
 	assert(!window.IsOpen() && !session.Status().window_open && win_ops.releases == 1);
 	assert(scanout.revokes == 0 && !phys_gp.running);
 
-	// 6. Shutdown (freezes slot, revokes persistent HDMI scanout, releases FPGA configuration).
-	assert(session.Shutdown(clk.NowMs() + 500).ok());
+	// 6. Shutdown with a live window also freezes before retiring media.
+	ops.expected_persona = b.specs[2].bytes;
+	ops.loaded_hw_persona = b.specs[2].hardware_id;
+	phys_gp.capabilities = 0x0013u;
+	phys_gp.ack = false;
+	assert(session.SwitchPersona("fes.pc386", true, clk.NowMs() + 500, &caps).ok());
+	bool retired_during_shutdown = false;
+	assert(session.Shutdown(clk.NowMs() + 500, [&] {
+		assert(!phys_gp.running && window.IsOpen());
+		assert(fpga.TwoTierStatus().slot_frozen);
+		assert(window.WaitForQuiesce(clk, clk.NowMs() + 500).ok());
+		retired_during_shutdown = true;
+		return Error{};
+	}).ok());
+	assert(retired_during_shutdown);
 	assert(!session.Status().active && scanout.revokes == 1 && !fpga.TwoTierStatus().persistent_shell_active);
 
 	// 7. Partial Start failure after Bind still revokes scanout on Shutdown.
 	{
+		ops.expected_persona = b.specs[0].bytes;
+		ops.loaded_hw_persona = b.specs[0].hardware_id;
 		StubScanout partial_scanout;
 		partial_scanout.fail_configure = true;
 		De25HdmiPrShellSession failed_session(clk, fpga, partial_scanout, &window, &gp);
@@ -1258,7 +1281,8 @@ void PersonaDriverTests()
 			FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMemoryHpsDdr |
 			FesComputerCapabilityVideoSessionDisplay | FesComputerCapabilityMediaAtaDisk |
 			FesComputerCapabilityPersistenceWords | FesComputerCapabilityRtcWallClock |
-			FesComputerCapabilityPc386Machine | FesComputerCapabilityMediaPcFloppy;
+			FesComputerCapabilityPc386Machine | FesComputerCapabilityMediaPcFloppy |
+			FesComputerCapabilityMediaAtapiCd;
 		std::uint32_t build_lo = 0xc0030003u;
 		bool running = false;
 		bool wall_clock_set = false;
@@ -1519,6 +1543,7 @@ void PersonaDriverTests()
 	assert(!phys_gp.menu_control_seen);
 	assert(phys_gp.running && phys_gp.wall_clock_set && phys_gp.wall_clock_year >= kWallClockSyncedFloorYear);
 	assert(drv.Pc386MachineCapable() && drv.AtaDiskCapable() && drv.PcFloppyCapable() && drv.WallClockCapable());
+	assert(De25Declares(active_desc, FesComputerInterfaceMediaAtapiCdID));
 	assert(DeclaresDe25AtaPaged(active_desc) && DeclaresDe25HpsWindow(active_desc));
 	assert(!De25Declares(active_desc, FesComputerInterfaceVideoSessionDisplayID));
 	assert(drv.AtaDiskMaxBytes() == FesDe25AtaPagedMaxBytes);
@@ -1871,7 +1896,16 @@ void PersonaDriverTests()
 	phys_gp.build_lo = 0xc003000bu;
 	phys_gp.ack = false;
 	phys_gp.firmware_bytes = 0;
-	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	bool media_prepared_held = false;
+	auto prepare_media = [&](FesGpCoreDriver& held_driver, const CoreDescriptor& desc, std::uint64_t) {
+		assert(&held_driver == &drv && desc.core.id == "fes.pc286");
+		assert(!phys_gp.running && window.IsOpen());
+		assert(held_driver.AtaDiskPagedCapable());
+		media_prepared_held = true;
+		return Error{};
+	};
+	assert(session.SwitchPersona("pc286", true, clk.NowMs() + 500, &caps, &active_desc, &caps32, "", prepare_media).ok());
+	assert(media_prepared_held);
 	assert(active_desc.core.id == "fes.pc286" && active_desc.core.system == "pc286");
 	assert(active_desc.abi.id == FesComputerABIID && active_desc.abi.minor == 1);
 	assert(caps == 0x3009u && caps32 == 0x01013009u);
@@ -1893,7 +1927,16 @@ void PersonaDriverTests()
 		FesApplicationCapabilityGamepadPorts;
 	phys_gp.build_lo = 0xc003000cu;
 	phys_gp.ack = false;
-	assert(session.SwitchPersona("sg1000", false, clk.NowMs() + 500, &caps, &active_desc, &caps32).ok());
+	bool media_retired_held = false;
+	auto retire_media = [&] {
+		assert(!phys_gp.running && window.IsOpen());
+		assert(fpga.TwoTierStatus().slot_frozen);
+		assert(window.WaitForQuiesce(clk, clk.NowMs() + 500).ok());
+		media_retired_held = true;
+		return Error{};
+	};
+	assert(session.SwitchPersona("sg1000", false, clk.NowMs() + 500, &caps, &active_desc, &caps32, "", {}, retire_media).ok());
+	assert(media_retired_held);
 	assert(active_desc.core.id == "fes.sg1000" && active_desc.core.system == "sg1000");
 	assert(active_desc.abi.id == FesApplicationABIID && caps == 0x0036u);
 	assert(De25Declares(active_desc, FesApplicationInterfaceMediaBlobID));
@@ -2110,7 +2153,26 @@ void PersonaDriverTests()
 		assert(!csession.Status().window_open && !cwin.IsOpen());
 		assert(!De25Declares(desc, FesComputerInterfaceVideoSessionDisplayID));
 
-		assert(csession.Shutdown(clk.NowMs() + 500).ok());
+		// A failed media retirement after Hold must keep the window mapped and
+		// prevent the partial reconfiguration from discarding the old persona.
+		cops.expected_persona = cb.specs[1].bytes;
+		cops.loaded_hw_persona = cb.specs[1].hardware_id;
+		cphys_gp.abi_tag = FesComputerAbiTag;
+		cphys_gp.abi_minor = 0;
+		cphys_gp.caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityMemoryHpsDdr;
+		cphys_gp.build_lo = cb.specs[1].hardware_id;
+		cphys_gp.ack = false;
+		assert(csession.SwitchPersona("zx81", false, clk.NowMs() + 500, &ccaps, &desc, &ccaps32).ok());
+		const auto swaps_before_failed_save = csession.Status().hot_swap_count;
+		const Error save_failed = csession.StopToIdle(clk.NowMs() + 500, [&] {
+			assert(!cphys_gp.running && cwin.IsOpen());
+			assert(cfpga.TwoTierStatus().slot_frozen);
+			assert(cwin.WaitForQuiesce(clk, clk.NowMs() + 500).ok());
+			return Error{ErrorCode::save_failed, "injected save failure", "media_data"};
+		});
+		assert(save_failed.code == ErrorCode::save_failed && csession.Status().poisoned);
+		assert(cwin.IsOpen() && csession.Status().hot_swap_count == swaps_before_failed_save);
+		assert(csession.Shutdown(clk.NowMs() + 500, [] { return Error{}; }).ok());
 	}
 
 	close(lease);

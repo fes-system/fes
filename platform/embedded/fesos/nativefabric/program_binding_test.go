@@ -29,8 +29,16 @@ func bindingFixture(t *testing.T) (HPSBootObservation, coldConfigurationMap) {
 
 func buildProgramDecoder(t *testing.T) string {
 	t.Helper()
+	return buildProgramDecoderWithPR(t, false)
+}
+
+func buildProgramDecoderWithPR(t *testing.T, pr bool) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "program-decoder")
 	argv := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=undefined", "-fno-sanitize-recover=all", "-I../../firmware"}
+	if pr {
+		argv = append(argv, "-DFES_NANO_PR_SHELL=1")
+	}
 	for _, name := range []string{"nano_program.c", "nano_configuration.c", "nano_bridges.c", "tests/nano_program_test.c"} {
 		argv = append(argv, filepath.Join("../../firmware", name))
 	}

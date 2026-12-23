@@ -297,6 +297,23 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if (staged.Descriptor.ROM != nil && staged.ROMLink == nil) || (staged.Descriptor.Format == 4 && staged.ROMLinks == nil) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "ROM-bearing package requires selected ROM input", Phase: "admission"}
 	}
+	// A Dreamcast launch installs firmware before releasing the CPU.
+	gd := machine != nil && machine.DreamcastImage != ""
+	var gdPath string
+	if gd {
+		if !machine.Valid() || !protocol.DeclaresDreamcast(staged.Descriptor) || staged.InitialMedia != nil || staged.ROMLink != nil || libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil {
+			return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "Dreamcast image needs a matching DE25 library package", Phase: "admission"}
+		}
+		if _, ok := r.control.(dreamcastControl); !ok {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+		gdPath, apiErr = r.resolveDreamcastImage(machine.DreamcastImage)
+		if apiErr != nil {
+			return CoreActivation{}, false, apiErr
+		}
+	} else if libraryID != "" && staged.Descriptor.Core.ID == protocol.DreamcastCore {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "Dreamcast needs a BIOS and optional disc", Phase: "admission"}
+	}
 	// A fixed-configuration AT binds the game to its disk delta alone.
 	// Only a machine with a settings record uses it for core data too.
 	pc386 := protocol.DeclaresPc386Machine(staged.Descriptor)
@@ -304,7 +321,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	perGame := pc386 || pcxt
 	diskOnly := machine != nil && machine.Disk != nil && protocol.DeclaresAtaDisk(staged.Descriptor) &&
 		!perGame && len(machine.Floppies) == 0 && machine.CD == nil && staged.InitialMedia == nil
-	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly) ||
+	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly && !gd) ||
 		(staged.ROMLink != nil && (!pcxt || staged.FirmwarePath == ""))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
@@ -339,7 +356,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if midiErr != nil {
 		return CoreActivation{}, false, midiErr
 	}
-	if machine != nil {
+	if machine != nil && !gd {
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
 		if !loads || (perGame && !inspects) {
@@ -405,6 +422,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			return CoreActivation{}, false, unavailableError()
 		}
 		before = &status
+	}
+	if gd && (before == nil || before.State != "idle") {
+		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBusy, Message: "stop the current core before launching Dreamcast", Phase: "admission"}
 	}
 	if staged.StaticComposition != nil && (before == nil || before.State != "idle") {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeBusy, Message: "stop the running core before selecting a static expansion", Phase: "admission"}
@@ -522,6 +542,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	} else if composed {
 		response, callErr = r.control.(protocol2CompositionControl).LoadComposedCore(operationOwner, staged.Directory, staged.PackageID, staged.ExpansionDirectory, staged.PayloadPath, *staged.Composition)
 		r.noteDispatch("load_composed_core", callErr == nil)
+	} else if gd {
+		response, callErr = r.control.(dreamcastControl).LoadDreamcastCore(operationOwner, staged.Directory, staged.PackageID, gdPath)
+		r.noteDispatch("load_dreamcast_core", callErr == nil)
 	} else if machine != nil {
 		response, callErr = r.control.(protocol2MachineLibraryControl).LoadLibraryMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, disk, nil, floppies, cd, midi)
 		r.noteDispatch("load_library_core", callErr == nil)

@@ -20,7 +20,9 @@ module fes_holly_visibility_tb;
     initial forever #1ns clk = !clk;
     logic unused_pair;
     logic [31:0] unused_pair_depth;
+    logic signed [46:0] unused_mip_difference;
     fes_holly_triangle dut (
+        .mip_mul(1'b0), .mip_y(1'b0), .mip_left('0), .mip_right('0), .mip_difference(unused_mip_difference),
         .cull_mode(2'b0), .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),
         .clk, .reset, .visibility_rows, .discard_rows, .tri_valid,
         .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(1'b0),

@@ -49,6 +49,7 @@ const (
 	winPackages
 	winLogs
 	winImage
+	winHardware
 	winAbout
 )
 
@@ -162,33 +163,43 @@ type desktopWindow struct {
 	LogCmd   string
 	FindMode bool
 
-	// Image viewer fields.
-	Image     *image.RGBA
-	ImgW      int
-	ImgH      int
-	ImgNative bool
+	// Image viewer & Hardware fields.
+	Image       *image.RGBA
+	ImgW        int
+	ImgH        int
+	ImgNative   bool
+	TestPattern bool
 }
 
 type desktopState struct {
-	initialized bool
-	screenW     int
-	screenH     int
-	nextWinID   int
-	cursorX     int
-	cursorY     int
-	cursorVis   bool
-	leftDown    bool
-	dragWinID   int
-	dragOffX    int
-	dragOffY    int
-	openMenu    string
-	selectedIco string
-	icons       []desktopIcon
-	windows     []*desktopWindow // back-to-front; last element is active
-	prompt      *desktopPrompt
-	toast       string
-	toastUntil  time.Time
-	writable    bool
+	initialized  bool
+	screenW      int
+	screenH      int
+	nextWinID    int
+	cursorX      int
+	cursorY      int
+	cursorVis    bool
+	leftDown     bool
+	dragWinID    int
+	dragOffX     int
+	dragOffY     int
+	resizeWinID  int
+	resizeOrigW  int
+	resizeOrigH  int
+	resizeStartX int
+	resizeStartY int
+	openMenu     string
+	selectedIco  string
+	icons        []desktopIcon
+	windows      []*desktopWindow // back-to-front; last element is active
+	prompt       *desktopPrompt
+	toast        string
+	toastUntil   time.Time
+	writable     bool
+
+	lastPadCmd string
+	lastPadDir Command
+	lastPadAt  time.Time
 
 	lastClickAt     time.Time
 	lastClickX      int
@@ -272,11 +283,20 @@ type DesktopWindowSnapshot struct {
 	Filter   string
 	FindMode bool
 
-	// Image viewer.
-	Image     *image.RGBA
-	ImgW      int
-	ImgH      int
-	ImgNative bool
+	// Image viewer & Hardware.
+	Image       *image.RGBA
+	ImgW        int
+	ImgH        int
+	ImgNative   bool
+	TestPattern bool
+}
+
+// DesktopTaskbarItem is one open-window switcher pill in the top menu bar.
+type DesktopTaskbarItem struct {
+	WinID  int
+	Label  string
+	Rect   wbRect
+	Active bool
 }
 
 // DesktopSnapshot is the complete renderer-facing Workbench OS state.
@@ -288,8 +308,12 @@ type DesktopSnapshot struct {
 	CursorX      int
 	CursorY      int
 	CursorVis    bool
+	LeftDown     bool
+	LastPadCmd   string
+	Pads         []string
 	Icons        []DesktopIconSnapshot
 	Menus        []DesktopMenuSnapshot
+	Taskbar      []DesktopTaskbarItem
 	ExitRect     wbRect
 	Windows      []DesktopWindowSnapshot
 	Prompt       *DesktopPromptSnapshot

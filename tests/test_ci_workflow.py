@@ -85,6 +85,7 @@ class ParentWorkflowTests(unittest.TestCase):
             '      - name: Simulate selected core scenarios\n', 1)[0]
         condition = ' '.join(step.split('if: >-', 1)[1].split('run:', 1)[0].split())
         self.assertEqual(condition, "matrix.target == 'sim-fes-pcxt-dos' || matrix.target == 'sim-fes-pc286-native' "
+                                   "|| matrix.target == 'sim-fes-pc286-fes-vga' "
                                     "|| matrix.target == 'sim-fes-pc386-fesenv' "
                                     "|| matrix.target == 'sim-fes-pc386-mem' "
                                     "|| matrix.target == 'sim-fes-pc386-a20' || matrix.target == 'sim-fes-pc386-c2xx' "
@@ -113,7 +114,7 @@ class ParentWorkflowTests(unittest.TestCase):
         parent = workflow.split('  parent-tests:\n', 1)[1].split('  consistency:\n', 1)[0]
         step = parent.split('      - name: Install embedded model test dependencies\n', 1)[1].split(
             '      - name: Run selected parent partition\n', 1)[0]
-        self.assertIn("if: matrix.partition == 'software'", step)
+        self.assertIn("if: matrix.partition != 'media'", step)
         self.assertIn('timeout --signal=TERM --kill-after=30s 600s', step)
         self.assertIn('install --no-install-recommends -y mtools', step)
         self.assertNotIn('install --no-install-recommends -y mtools verilator', parent)
@@ -320,7 +321,8 @@ class ParentWorkflowTests(unittest.TestCase):
             ('sources/FogCast/ui/rooms/examples/fes-cores/main.lua', False),
             ('sources/FogCast/internal/hostapi/ui_app.js', False),
             ('platform/internal/applianceboot/boot.go', True),
-            ('<new-branch>', True)) for part in parent_partitions(media)]
+            ('<new-branch>', True)) for part in parent_partitions(plan([path])['test_modes'])]
+        self.assertEqual({part for _, _, part in cases}, {'software', 'video', 'media'})
         for path, media, partition in cases:
             with self.subTest(path=path, partition=partition), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -354,7 +356,7 @@ class ParentWorkflowTests(unittest.TestCase):
     def test_parent_capture_tests_have_ffmpeg(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
         parent = workflow.split('  parent-tests:\n', 1)[1].split('  consistency:\n', 1)[0]
-        self.assertIn("if: matrix.partition == 'software'", parent)
+        self.assertIn("if: matrix.partition != 'media'", parent)
         self.assertIn('install --no-install-recommends -y ffmpeg', parent)
         self.assertIn('sudo timeout --signal=TERM --kill-after=30s 600s bash -e -c', parent)
         self.assertLess(parent.index('install --no-install-recommends -y ffmpeg'),

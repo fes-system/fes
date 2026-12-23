@@ -48,6 +48,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 | `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
 | `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
 | `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
+| `sources/misteross/cores/fes-c64/rtl/c64_cia.COPYING` (and the CIA file beside it) | VICE 3.10-derived CIA timer and interrupt RTL | GPL-2.0-or-later | VICE 3.10.0 (`VICE-Team/svn-mirror`) | C64 |
 | `sources/misteross/cores/fes-atari-st/data`, `sources/misteross/cores/fes-atari-st/rtl/st_ym_mix_rom.sv` | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
 
 ## Firmware and media in Git
@@ -91,9 +92,12 @@ package that is compliant.
    the LGPLv3 and MIT texts, links to all four full licence files and a
    downloadable source archive at the build's exact commit. The full GPLv3
    text is available through its pinned link to fit the runtime's 16 KiB
-   notice limit. The remaining `.fcore` producers containing GPL or
-   LGPL RTL still need their licence texts and exact-commit corresponding-
-   source notices. That includes Atari ST, whose FX68K is GPL-3.0. The TV80, T80pa and verilog-6502 permission
+   notice limit. DE25 Atari ST (`fes.atari-st`) and DE25 C64 (`fes.c64`)
+   manifests also carry their `[source]` licence notices, pinned GPL licence
+   and provenance links, exact-commit source archive URLs, and (for C64) the
+   verbatim `verilog-6502` permission notice. The remaining DE25 and DE10
+   `.fcore` producers containing GPL or LGPL RTL still need their licence texts
+   and exact-commit corresponding-source notices. The TV80 and T80pa permission
    notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
    `SOURCE.md` into every package from the rows above, as
    `image/scripts/ramtest-notices.py` does for RAM Tester.
