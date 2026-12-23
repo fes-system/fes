@@ -26,15 +26,24 @@ func (rows KeyboardHIDRows) Valid() bool {
 	return rows[0]&0x000f == 0 && rows[8]&0xff00 == 0
 }
 
-func computerResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {
+func generationResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {
 	return response.OK && response.Error == nil && response.State == "running_development" &&
 		response.Execution == "development" && response.ActivePackage != nil &&
-		response.ActivePackage.PackageID == packageID && response.Generation != nil && *response.Generation == generation &&
+		response.ActivePackage.PackageID == packageID && response.Generation != nil && *response.Generation == generation
+}
+
+func computerResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {
+	return generationResponseMatches(response, packageID, generation) &&
 		protocol.ComputerABI(response.ActivePackage.Descriptor.ABI.ID, response.ActivePackage.Descriptor.ABI.Major, response.ActivePackage.Descriptor.ABI.Minor)
 }
 
+func keyboardResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {
+	return generationResponseMatches(response, packageID, generation) &&
+		protocol.KeyboardHIDABI(response.ActivePackage.Descriptor.ABI.ID, response.ActivePackage.Descriptor.ABI.Major, response.ActivePackage.Descriptor.ABI.Minor)
+}
+
 // SetKeyboardHID sends one complete nine-row key state bound to the exact
-// active fes.computer package generation. The runtime clears all rows when its
+// active computer or MiSTer port generation. The runtime clears all rows when its
 // prior state is unknown, then applies releases before makes; a mixed row can
 // therefore be written twice.
 func (client *Client) SetKeyboardHID(ctx context.Context, instance, packageID string, generation uint64, rows KeyboardHIDRows) (Protocol2Response, error) {
@@ -56,7 +65,7 @@ func (client *Client) SetKeyboardHID(ctx context.Context, instance, packageID st
 	if err != nil {
 		return Protocol2Response{}, err
 	}
-	if response.InspectedPackage != nil || response.CoreData != nil || (response.OK && (!computerResponseMatches(response, packageID, generation) || response.RuntimeInstance == nil || *response.RuntimeInstance != instance)) {
+	if response.InspectedPackage != nil || response.CoreData != nil || (response.OK && (!keyboardResponseMatches(response, packageID, generation) || response.RuntimeInstance == nil || *response.RuntimeInstance != instance)) {
 		return Protocol2Response{}, errInvalidRuntimeResponse
 	}
 	return response, nil

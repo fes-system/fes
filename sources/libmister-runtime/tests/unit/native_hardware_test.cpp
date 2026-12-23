@@ -716,6 +716,8 @@ public:
 	{ media = bytes; ++media_calls; return control_error; }
 	void NameMedia(const std::string& name) override { extension = name; }
 	bool KeepsSave(const std::vector<std::uint8_t>&) override { return keeps_save; }
+	mister::Error AdmitMedia(const std::vector<std::uint8_t>&, const std::vector<std::uint8_t>*, std::uint64_t) override
+	{ return admit; }
 	mister::Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t) override
 	{ media = bytes; backup = *save; ++cartridge_calls; return control_error; }
 	mister::Error ReadBackup(std::vector<std::uint8_t>* save, std::uint64_t) override
@@ -746,6 +748,7 @@ public:
 	std::vector<std::uint8_t> media;
 	std::vector<std::uint8_t> backup;
 	bool keeps_save = false;
+	mister::Error admit;
 	std::string extension;
 	unsigned keyboard_calls = 0, media_calls = 0, cartridge_calls = 0, live_media_calls = 0, clear_calls = 0;
 	mister::Error control_error;
@@ -7942,6 +7945,18 @@ static void TestDe25MisterShellPortOffersItsFileStream()
     // Stop leaves no record for a game that never saved.
     assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="absent");
     assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    // A launch that is refused leaves the running game its save.
+    shell.backup.assign(1536,0x5a);
+    assert(launch(other).code==mister::ErrorCode::invalid_request);
+    shell.admit={mister::ErrorCode::unsupported_interface,"refused","request"};
+    assert(launch(binding).code==mister::ErrorCode::unsupported_interface);
+    shell.admit={};
+    shell.backup.assign(1536,0x5b);
+    // The same game again gets what it had saved by then.
+    assert(launch(binding).ok()&&shell.backup==std::vector<std::uint8_t>(1536,0x5b));
+    shell.admit={mister::ErrorCode::unsupported_interface,"refused","request"};
+    assert(!launch(binding).ok());
+    shell.admit={};
     shell.backup.assign(1536,0x5a);
     assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="present");
     assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
@@ -7997,6 +8012,17 @@ static void TestMisterShellContractTakesTheFilePair()
  auto legacy_cap=shell;legacy_cap.interfaces.push_back({"fes.capture.de25-native",1,0,false});
  for(const auto& bad:{old_win,req_cap,no_win,legacy_cap})
   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ // A core that reads the PS/2 keyboard declares fes.keyboard.hid 1.0, required.
+ for(auto keyed:{shell,files,cap,cap_files}) {
+  keyed.interfaces.push_back({"fes.keyboard.hid",1,0,true});
+  assert(CheckDe25MisterShellContract(keyed).ok());
+  auto optional_keys=keyed;optional_keys.interfaces.back().required=false;
+  auto newer=keyed;newer.interfaces.back().minor=1;
+  auto events=keyed;events.interfaces.back().id="fes.keyboard.events";
+  auto twice=keyed;twice.interfaces.push_back(twice.interfaces.back());
+  for(const auto& bad:{optional_keys,newer,events,twice})
+   assert(CheckDe25MisterShellContract(bad).code==mister::ErrorCode::unsupported_interface);
+ }
 }
 
 static void TestZx81CaptureDestinationDiagnostics()

@@ -140,13 +140,14 @@ public:
 			dout = 0;
 		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
-			if (++count == 0) { command = word; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
+			if (++count == 0) { command = word & 0xff; ack_slot = word >> 8; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
+			if (command == 0x05) { if (count == 0) keys.push_back({}); else keys.back().push_back(std::uint8_t(word)); }
 			if (command == 0x22 || command == 0x24) times.push_back(word);
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
@@ -180,7 +181,7 @@ public:
 			return count == 2 ? std::uint16_t(sector < 0 ? 0 : sector) : 0;
 		}
 		const std::size_t at = std::size_t(sector) * 512 + std::size_t(count - 1) * (wide ? 2 : 1);
-		if ((command == 0x17 || command == 0x18) && sector >= 0 && at < ram.size()) {
+		if ((command == 0x17 || command == 0x18) && ack_slot == drive && sector >= 0 && at < ram.size()) {
 			if (command == 0x17) {
 				ram[at] = std::uint8_t(word);
 				if (wide) ram[at + 1] = std::uint8_t(word >> 8);
@@ -198,14 +199,18 @@ public:
 	// UIO_GET_SDSTAT's first reply: valid, 512-byte blocks, slot 0, one block.
 	std::uint16_t SdStatus() const
 	{
-		return std::uint16_t(0x8000 | 2 << 6 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
+		return std::uint16_t(0x8000 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
 	}
 	bool sd_core = false, saves = true, save_level = false, mounted_in_download = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
+	// The slot the core's requests are for, and the one the host acknowledged.
+	int drive = 0, ack_slot = 0;
 	std::vector<std::uint16_t> times;
+	// Each UIO_KEYBOARD command's bytes.
+	std::vector<std::vector<std::uint8_t>> keys;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
@@ -338,6 +343,86 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
 	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
+}
+
+KeyboardHidRows Keys(std::initializer_list<unsigned> usages)
+{
+	KeyboardHidRows rows{};
+	for (const unsigned usage : usages) {
+		if (usage >= 0xe0) rows[8] |= std::uint16_t(1u << (usage - 0xe0));
+		else rows[usage / 16] |= std::uint16_t(1u << usage % 16);
+	}
+	return rows;
+}
+
+// Set 2 bytes as Main_MiSTer's send_keycode sends them.
+void TestAKeyIsItsPs2Bytes()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	assert(MisterPs2Bytes(0x04, true) == Bytes({0x1c}) && MisterPs2Bytes(0x04, false) == Bytes({0xf0, 0x1c}));
+	assert(MisterPs2Bytes(0x1d, true) == Bytes({0x1a}) && MisterPs2Bytes(0x27, true) == Bytes({0x45}));
+	assert(MisterPs2Bytes(0x40, true) == Bytes({0x83}) && MisterPs2Bytes(0x45, true) == Bytes({0x07}));
+	assert(MisterPs2Bytes(0x52, true) == Bytes({0xe0, 0x75}) && MisterPs2Bytes(0x52, false) == Bytes({0xe0, 0xf0, 0x75}));
+	assert(MisterPs2Bytes(0x58, true) == Bytes({0xe0, 0x5a}) && MisterPs2Bytes(0x62, true) == Bytes({0x70}));
+	assert(MisterPs2Bytes(0x64, true) == Bytes({0x61}) && MisterPs2Bytes(0x65, true) == Bytes({0xe0, 0x2f}));
+	assert(MisterPs2Bytes(0xe1, true) == Bytes({0x12}) && MisterPs2Bytes(0xe4, false) == Bytes({0xe0, 0xf0, 0x14}));
+	assert(MisterPs2Bytes(0xe7, true) == Bytes({0xe0, 0x27}));
+	assert(MisterPs2Bytes(0x46, true) == Bytes({0xe0, 0x12, 0xe0, 0x7c}));
+	assert(MisterPs2Bytes(0x46, false) == Bytes({0xe0, 0xf0, 0x7c, 0xe0, 0xf0, 0x12}));
+	assert(MisterPs2Bytes(0x48, true) == Bytes({0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77}));
+	assert(MisterPs2Bytes(0x48, false).empty());
+	for (const unsigned none : {0x00u, 0x03u, 0x66u, 0xdfu, 0xe8u, 0xffu}) assert(MisterPs2Bytes(std::uint8_t(none), true).empty());
+}
+
+void TestKeysReachTheCoreAsPs2Events()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	bool pending = true;
+	assert(!driver.SetKeyboardHid(Keys({0x04}), 100).ok());
+	assert(driver.ServiceKeyboard(100, &pending).ok() && !pending && fake.keys.empty());
+	assert(driver.Identify(context, 100).error.ok());
+	const auto set = [&](const KeyboardHidRows& rows) {
+		assert(driver.SetKeyboardHid(rows, clock.now + 100).ok());
+		assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok());
+	};
+	// Shift goes down before the letter and comes up after it.
+	set(Keys({0xe1, 0x04}));
+	assert(!pending && fake.keys == std::vector<Bytes>({{0x12}, {0x1c}}));
+	set(Keys({0xe1, 0x04}));
+	assert(fake.keys.size() == 2);
+	set({});
+	assert(!pending && fake.keys.size() == 4 && fake.keys[2] == Bytes({0xf0, 0x1c}) && fake.keys[3] == Bytes({0xf0, 0x12}));
+	// A key with no PS/2 code is taken and sends nothing.
+	set(Keys({0x67}));
+	assert(!pending && fake.keys.size() == 4);
+
+	// Twelve arrow and editing keys let go at once are 36 bytes: more than
+	// the FIFO holds, so the last wait until it has drained.
+	const KeyboardHidRows many = Keys({0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x54, 0x58});
+	clock.now += 100;
+	set(many);
+	assert(!pending && fake.keys.size() == 16);
+	clock.now += 100;
+	set({});
+	assert(pending && fake.keys.size() == 26);
+	assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok() && pending && fake.keys.size() == 26);
+	clock.now += 12;
+	assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok() && !pending && fake.keys.size() == 28);
+
+	// The next core starts with no key down.
+	set(Keys({0x05}));
+	fake.keys.clear();
+	assert(driver.Identify(context, clock.now + 100).error.ok());
+	set({});
+	assert(fake.keys.empty());
+	assert(!fake.dropped);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()
@@ -1239,7 +1324,8 @@ void TestTheCoresPictureShapeIsRead()
 // Every reading of the clock is a millisecond later, so waits end.
 class SteppingClock final : public Clock {
 public:
-	std::uint64_t NowMs() const override { return ++now; }
+	// A millisecond passes every calls_per_ms reads of the clock.
+	std::uint64_t NowMs() const override { return now += ++calls % calls_per_ms == 0; }
 	bool WallTime(std::time_t* seconds, std::tm* local) const override
 	{
 		if (!wall) return false;
@@ -1249,7 +1335,8 @@ public:
 		local->tm_hour = 23; local->tm_min = 45; local->tm_sec = 6;
 		return true;
 	}
-	mutable std::atomic<std::uint64_t> now{1};
+	mutable std::atomic<std::uint64_t> now{1}, calls{0};
+	std::uint64_t calls_per_ms = 1;
 	std::time_t wall = 0;
 };
 
@@ -1330,6 +1417,133 @@ void TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack()
 		assert(driver.ReadBackup(&saved, ~0ull).code == mister::ErrorCode::save_failed);
 		assert(driver.Quiesce(context, ~0ull).error.ok());
 	}
+}
+
+void TestADriveTakesTheTypesItsEntryLists()
+{
+	// CoCo 2, Spectrum and Apple II shapes: a file entry, then drives.
+	const char* coco = "COCO2;;F1,CCCROM,Load;S0,DSK,Drive 0;S1,DSKJVC,Drive 1;";
+	MisterMountEntry entry;
+	assert(MisterMountFor(coco, 0, "dsk", &entry) && entry.slot == 0);
+	assert(MisterMountFor(coco, 0, "JVC", &entry) && entry.slot == 1 && entry.extensions.size() == 2);
+	assert(!MisterMountFor(coco, 0, "ccc", &entry) && !MisterMountFor(coco, 0, "", &entry));
+	assert(MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 1u << 1, "st", &entry) && entry.slot == 2);
+	assert(!MisterMountFor("X;;-;h1P1SC2,ST ,Floppy;S,VHD;", 0, "st", &entry));
+	assert(MisterMountFor("X;;S,VHD;", 0, "vhd", &entry) && entry.slot == 0);
+	// A tape goes to the file entry that loads it, though a drive takes one too.
+	const char* svi = "SVI328;;-;F1,BINROM,Cartridge;H1F2,CAS,Tape;S2,CAS,Tape save;-;H2S0,DSK,Disk A;F0,ROM;";
+	MisterFileEntry file;
+	assert(MisterFirstFileEntry(svi, 0, &file, "cas") && file.slot == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "ROM") && file.slot == 1 && file.extensions.size() == 2);
+	assert(MisterFirstFileEntry(svi, 0, &file, "dsk") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 1u << 1, &file, "cas") && file.slot == 1);
+	assert(MisterFirstFileEntry(svi, 0, &file) && file.slot == 1);
+	// The options field is not a drive, nor is a slot the mount command cannot name.
+	assert(!MisterMountFor("NES;SS3E000000:200000;FS,NES;", 0, "nes", &entry));
+	assert(!MisterMountFor("X;;S7,DSK;", 0, "dsk", &entry));
+}
+
+void TestALaunchedDiskIsMountedOnItsDrive()
+{
+	for (const bool wide : {false, true}) {
+		FakeShell fake;
+		fake.wide = wide;
+		fake.config = "Acorn;;F1,ROM;S0,VHD;S2,SSDDSD,Drive 0;";
+		fake.sd_core = true;
+		fake.drive = 2;
+		// The worker has a second for four requests; each word reads the clock.
+		SteppingClock clock;
+		clock.calls_per_ms = 100;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		std::vector<std::uint8_t> disk(4096), saved;
+		for (std::size_t i = 0; i < disk.size(); ++i) disk[i] = std::uint8_t(i * 7 + i / 512);
+		const auto load = [&](const std::vector<std::uint8_t>& file, std::vector<std::uint8_t>* save) {
+			fake.ram.assign(disk.size(), 0);
+			fake.files.clear();
+			assert(save ? driver.LoadCartridge(file, save, ~0ull).ok() : driver.LoadMedia(file, ~0ull).ok());
+			assert(fake.files.empty() && fake.mount_size == disk.size());
+		};
+		const auto read = [&](const std::vector<std::uint8_t>& expected) {
+			for (int i = 0; i < 2000 && fake.reading >= 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			assert(fake.ram == expected);
+		};
+		// With nowhere to keep its writes the disk is read-only.
+		driver.NameMedia("dsd");
+		load(disk, nullptr);
+		assert(fake.mounted == (0x80 | 1u << 2));
+		read(disk);
+		assert(!driver.ReadBackup(&saved, ~0ull).ok());
+
+		// A library game keeps them as its save, which starts empty.
+		assert(driver.KeepsSave(disk));
+		std::vector<std::uint8_t> save;
+		load(disk, &save);
+		assert(fake.mounted == 1u << 2);
+		read(disk);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved.empty());
+		auto played = disk;
+		for (std::size_t i = 512; i < 1024; ++i) played[i] ^= 0xff;
+		fake.ram = played;
+		fake.writing = 0;
+		for (int i = 0; i < 2000 && fake.writing >= 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+
+		// The next launch mounts that save in place of the user's file, and
+		// one that is not the disk's size is refused.
+		save = played;
+		load(disk, &save);
+		read(played);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+		save.resize(512);
+		assert(driver.LoadCartridge(disk, &save, ~0ull).code == mister::ErrorCode::invalid_request);
+		// The disk that was in the drive is still there, with its save.
+		read(played);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+
+		// Boot ROMs still go first; the disk is what follows them.
+		std::vector<std::uint8_t> stream{'F', 'E', 'S', 'B', 'O', 'O', 'T', '1', 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0xaa, 0xbb};
+		stream.insert(stream.end(), disk.begin(), disk.end());
+		fake.ram.assign(disk.size(), 0);
+		assert(driver.LoadMedia(stream, ~0ull).ok());
+		assert(fake.files.size() == 4 && fake.mount_size == disk.size());
+		read(disk);
+		// Larger than a save may be: no writes kept.
+		assert(!driver.KeepsSave(std::vector<std::uint8_t>((1u << 20) + 512)));
+		// A file entry's own type is still sent.
+		fake.files.clear();
+		driver.NameMedia("rom");
+		assert(driver.LoadMedia(disk, ~0ull).ok() && !fake.files.empty());
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+	}
+	// A type Main_MiSTer converts is refused, not mounted as it is.
+	FakeShell fake;
+	fake.config = "C64;;S0,D64G64,Drive 8;";
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	driver.NameMedia("d64");
+	assert(driver.LoadMedia({1}, 100).code == mister::ErrorCode::unsupported_interface && fake.mounted == 0);
+}
+
+void TestADiskImageStaysItsSize()
+{
+	MisterDiskImage disk(1, std::vector<std::uint8_t>(700, 5), false);
+	std::vector<std::uint8_t> block(512, 0);
+	disk.ReadSd(1, 1, 512, &block);
+	assert(block[187] == 5 && block[188] == 0);
+	assert(disk.WriteSd(1, 1, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.WriteSd(1, 9, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.WriteSd(0, 0, 512, std::vector<std::uint8_t>(512, 9)).ok());
+	assert(disk.image().size() == 700 && disk.image()[511] == 5 && disk.image()[699] == 9 && disk.writes() == 1);
+	MisterDiskImage locked(0, {1, 2}, true);
+	assert(locked.WriteSd(0, 0, 512, block).ok() && locked.image()[0] == 1 && locked.writes() == 0);
 }
 
 void TestOnlyAFileWithBatteryRamKeepsASave()
@@ -1547,10 +1761,15 @@ int main()
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
 	TestOnlyAFileWithBatteryRamKeepsASave();
+	TestADriveTakesTheTypesItsEntryLists();
+	TestALaunchedDiskIsMountedOnItsDrive();
+	TestADiskImageStaysItsSize();
 	TestANewGameGetsABlankSaveOfItsHardware();
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
+	TestAKeyIsItsPs2Bytes();
+	TestKeysReachTheCoreAsPs2Events();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();

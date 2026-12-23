@@ -11,7 +11,9 @@ does. The bench is sim/shell_tb.cpp.
 
 --file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.6)
 and HPS link in front of the shell's hps_io, sending files word by word and
-by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random.
+by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random,
+the keyboard commands against ps2_key and the PS/2 lines, and mounts and
+sectors on an SD slot.
 
 --ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
 fes_mister_window) between a randomised core and a model of the HPS window,

@@ -122,7 +122,23 @@ A port requires `fes.gamepad` 1.0: the pad reaches the core's joystick 0 (user
 I/O 0x02), its directions on upstream's bits 0-3 and each button on the J1 bit
 that the core's `jn` line names for it, as Main_MiSTer maps a pad (the J1
 names when there is no `jn` line).
-A file goes to the core's first file entry as Main_MiSTer sends it. For a core
+A port that declares `fes.keyboard.hid` 1.0 (required) also takes a keyboard:
+`MisterKeyboard` turns each key's press and release into the PS/2 set 2 bytes
+Main_MiSTer sends (user I/O 0x05), modifiers first on a press and last on a
+release. `hps_io` gives the core one `ps2_key` change a command. A core that
+reads the serial PS/2 lines gets the bytes through a FIFO of 31 that loses
+everything when overrun, so the driver allows each byte 2 ms and the runtime's
+keyboard thread sends what is left over. Keys without a PS/2 code are ignored.
+Cores that talk back to the keyboard (`PS2WE`: ao486, PCXT) are not covered.
+The file goes to the first file entry that lists its extension, or the core's
+first. A file whose type only a drive takes (the first visible `S` entry that
+lists its extension) is mounted on that entry's SD slot instead of sent, and a worker
+serves the core's sector requests (`MisterDiskImage`). The user's file never
+changes: a library game's disk of up to 1 MiB keeps its writes as the game's
+save, which the next launch mounts in its place; any other disk is read-only.
+Types Main_MiSTer converts first (D64, G64, D71, G71, T64, SCL, FDI, UDI, CUE,
+CHD) are refused, and disks cannot be changed while the core runs.
+A file goes to a file entry of the core as Main_MiSTer sends it (below). For a core
 whose configuration string names SNES, `MisterSnesImage` first does what Main's
 `support/snes/snes.cpp` does for a ROM file: a 512-byte block naming the map,
 chip, ROM and RAM sizes and region, then the ROM without a copier header,
@@ -158,7 +174,7 @@ to decode raw `FV56` RGB565 frames (`fes_mister_capture` ->
 whose
 `fes/port.toml` names file types also declares `fes.media.blob` and
 `fes.media.blob-stream`, both required. The driver then takes a file as
-Main_MiSTer sends one picked from the core's first file entry: it reads the
+Main_MiSTer sends one picked from that file entry: it reads the
 core's OSD mask (user I/O 0x2E), finds that entry in the configuration string
 (its slot digit, else its place among its page's visible entries), and sends
 the index, the entry's first extension, and the bytes over file I/O 0x55, 0x56,

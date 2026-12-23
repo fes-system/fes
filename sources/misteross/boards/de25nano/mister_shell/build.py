@@ -440,6 +440,7 @@ def _inspect(tree, *, reconfig_profiles=None):
         if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
             problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
     except port.PortError as error:
         problems.append(str(error))
@@ -1541,6 +1542,37 @@ CAPTURE_INTERFACES = (("fes.fabric.de25-hps-window", 1, 0, True),
 # A port that names file types (fes/port.toml media_profile.extensions) also
 # requires these: the runtime sends a file to the core as Main_MiSTer does.
 FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
+# A port that lists this in fes/port.toml interfaces takes a keyboard: the
+# runtime sends hps_io the keys as Main_MiSTer does. Any other core has none,
+# so a console core's keys stay pad buttons.
+KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
+# hps_io's keyboard outputs, connected to something.
+KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
+
+
+def _keyboard_declared(metadata):
+    """Whether the port metadata lists fes.keyboard.hid; any version but 1.0 is refused."""
+    for item in (metadata or {}).get("interfaces") or ():
+        if item["id"] == KEYBOARD_INTERFACE[0]:
+            if (item["major"], item["minor"]) != KEYBOARD_INTERFACE[1:]:
+                raise PortSpecError("fes.mister-shell offers fes.keyboard.hid 1.0 only")
+            return True
+    return False
+
+
+def _keyboard_problems(tree, top):
+    """What stops a port that declares the keyboard from having one."""
+    source = Path(tree) / "fes/port.toml"
+    if not source.is_file():
+        return []
+    try:
+        if not _keyboard_declared(tomllib.loads(source.read_text())):
+            return []
+    except (PortSpecError, tomllib.TOMLDecodeError) as error:
+        return [f"fes/port.toml: {error}"]
+    if KEYBOARD_PORT.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+        return []
+    return [f"fes/port.toml lists fes.keyboard.hid, but {top.name} connects neither ps2_key nor ps2_kbd_clk_out of hps_io"]
 
 
 def port_interfaces(metadata=None):
@@ -1548,7 +1580,8 @@ def port_interfaces(metadata=None):
     files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
-            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
+            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
+            *((KEYBOARD_INTERFACE,) if _keyboard_declared(metadata) else ()))
 
 
 def _machine(spec=None, port_source=None, root=None):
