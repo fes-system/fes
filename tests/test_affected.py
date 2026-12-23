@@ -792,6 +792,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pcp5/rtl/pcp5_fp.sv': {'pcp5'},
             'boards/de25nano/pcp5/fit_shell.py': {'pcp5'},
             'cores/fes-pc386/firmware/rombios/rombios.c': {'pc386', 'pcp5'},
+            'cores/fes-pc386/firmware/fes_at/vga.asm': {'pc286', 'pc386', 'pcp5'},
+            'cores/fes-pc386/firmware/vgabios/vgabios.c': {'pc386', 'pcp5'},
             'scripts/sim_fes_pc386.py': {'pc386', 'pcp5'},
             'scripts/build_pc386_firmware.py': {'pc286', 'pc386', 'pcp5'},
             'scripts/build_pc386_freedos_image.py': {'pc286', 'pc386', 'pcp5'},
