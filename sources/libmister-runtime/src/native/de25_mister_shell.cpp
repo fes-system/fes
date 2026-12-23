@@ -880,7 +880,9 @@ bool RetunesMemory(const std::string& core, const std::string& label)
 {
 	return (CaseEqual(core, "NES") && CaseEqual(label, "System Type")) ||
 		(CaseEqual(core, "SNES") && CaseEqual(label, "Video Region")) ||
-		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode"));
+		(CaseEqual(core, "NEOGEO") && CaseEqual(label, "Video Mode")) ||
+		(CaseEqual(core, "MegaDrive") &&
+			(CaseEqual(label, "Region") || CaseEqual(label, "Auto Region") || CaseEqual(label, "Priority")));
 }
 
 void SetField(std::array<std::uint16_t, 8>* status, const MisterOption& option, unsigned value)
