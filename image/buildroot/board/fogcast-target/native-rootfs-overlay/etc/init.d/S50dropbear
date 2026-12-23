@@ -1,0 +1,49 @@
+#!/bin/sh
+# SSH, only on a kit in developer mode (Settings > About > Developer mode):
+# every image has the same root password. Replaces Buildroot's own script.
+# The kit host runs `restart` when the choice changes; that ends the server
+# but leaves open sessions alone.
+#
+# The paths are overridable for host tests only.
+set -u
+
+choice=${FES_DEV_MODE_FILE:-/media/fat/fogcast/dev-mode.json}
+pid=${FES_DROPBEAR_PID:-/run/dropbear.pid}
+dropbear=${FES_DROPBEAR:-/usr/sbin/dropbear}
+
+# The whole file must be the choice as the kit host writes it. Anything else,
+# such as a truncated file, is off.
+developer_mode() {
+  [ -f "$choice" ] && tr -d ' \t\r\n' <"$choice" |
+    grep -Eqx '\{("hold":(true|false),)?"enabled":true(,"hold":(true|false))?\}'
+}
+
+running() {
+  [ -s "$pid" ] && kill -0 "$(cat "$pid")" 2>/dev/null
+}
+
+start() {
+  if ! developer_mode; then
+    printf '%s\n' 'dropbear: off outside developer mode'
+    return 0
+  fi
+  running && return 0
+  rm -f "$pid"
+  # -R writes this card's host keys on first use.
+  "$dropbear" -R -P "$pid"
+}
+
+stop() {
+  if running; then kill "$(cat "$pid")"; fi
+  rm -f "$pid"
+}
+
+case "${1:-start}" in
+  start) start ;;
+  stop) stop ;;
+  restart|reload) stop; start ;;
+  *)
+    printf 'usage: %s start|stop|restart\n' "$0" >&2
+    exit 2
+    ;;
+esac

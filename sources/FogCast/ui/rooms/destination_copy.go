@@ -101,6 +101,11 @@ func (d *Destination) FillCopy() {
 		case "games_folders":
 			d.Status = "Open games folders."
 			d.Action = d.Status
+		case "kit_hold":
+			if d.Status == "" {
+				d.Status = "Keep test jobs off this kit, or let them on."
+			}
+			d.Action = d.Status
 		case "local_shell":
 			if d.Status == "" {
 				d.Status = "Open the local command shell."

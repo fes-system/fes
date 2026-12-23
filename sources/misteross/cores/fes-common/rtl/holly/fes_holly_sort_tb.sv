@@ -60,6 +60,7 @@ module fes_holly_sort_tb;
     wire unused_caption_vq_clamp_u, unused_caption_word_valid, unused_caption_constant, unused_caption_hazard;
     wire [31:0] unused_caption_word_data;
     wire [2:0] unused_caption_size_u, unused_caption_size_v;
+    wire unused_color_clamp;
     fes_holly_region #(.TAG_LANES(4)) dut(
         .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
         .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
@@ -70,7 +71,7 @@ module fes_holly_sort_tb;
         .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
         .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
         .stride_32(5'd0),
-        .full_color_range(1'b1), .regular_bilinear(unused_regular_bilinear),
+        .clamp_supported(1'b1), .color_clamp(unused_color_clamp), .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
         .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
         .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
@@ -157,8 +158,12 @@ module fes_holly_sort_tb;
         @(negedge clk); reset = 0;
         run(1,0,1,1);
         run(1,1,0,0);
+        // A regular type-one header must never read the following word
+        // as a punch-through pointer, even with its PreSort bit set.
+        ram[5] = 32'h100;
         run(0,1,0,1);
         run(0,0,1,0);
+        ram[5] = 32'h80000000;
         $display("Translucent tile sort, equal-depth order, batch continuation and presort PASS");
         // Exercise empty tiles, row boundaries, 1,024 one-pixel runs, holes,
         // and two different owners that hash to the same bucket.

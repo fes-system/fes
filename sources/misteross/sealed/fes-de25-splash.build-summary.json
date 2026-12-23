@@ -1,22 +1,20 @@
 {
   "board": "de25_nano",
   "device": "A5EB013BB23BE4SCS",
-  "fes_revision": "1c46f6e9c8e65b2f304f12f60e737ae1b15911f7",
+  "fes_revision": "2b5371d237dfc8ba8fc324813a42d16ffafa4b6d",
   "format2_package": false,
   "hardware_evidence": {
-    "de25_dualboot_head": "2462c61bf8ab725c00673ec892f8a0bf6801275a",
-    "de25_dualboot_pr": 545,
-    "de25_linux_head": "1c46f6e9c8e65b2f304f12f60e737ae1b15911f7",
-    "de25_linux_pr": 536,
+    "issue": 878,
     "kit": "de25-j8g",
-    "serial": "TRWU8J8G"
+    "serial": "TRWU8J8G",
+    "verified_build_head": "2b5371d237dfc8ba8fc324813a42d16ffafa4b6d"
   },
   "hps_initialization": "HPS FIRST",
   "inputs": {
     "sources/misteross/boards/de25nano/build.py": "f75967c3f48c7ab65150b1d639e866fe3a2ae535b0c05034c1de680f1a13355a",
     "sources/misteross/boards/de25nano/display/build.py": "b8f4dda8c0e9eb76ee554940256eba90db1c140e44bff1a8b4ba5f0deeff39e4",
     "sources/misteross/boards/de25nano/display/vendor.lock.toml": "49cdc74e6e7b051c4cad17faf2ce91902dbc74e54a29b0ad4ff7846298ff95f3",
-    "sources/misteross/boards/de25nano/hps/build.py": "c7776f7cba9207f9af89ee5490076970be3c026587db61ba3dcfcb3e67f1d7e2",
+    "sources/misteross/boards/de25nano/hps/build.py": "b56534499fcae745808faaa8ae997d2e08696f86aa49efb7e3db8e3a189f53d8",
     "sources/misteross/boards/de25nano/hps/fes_de25_ddr_probe.v": "4afe3497bca4bb991e855d1c40bd7e8e1d97ea9b943d40083f44eddede7c2d52",
     "sources/misteross/boards/de25nano/hps/fes_de25_ddr_probe_hw.tcl": "a370ef58e230603c738c3c30be69527d4c78b509509415154c239aa33b547bd7",
     "sources/misteross/boards/de25nano/hps/fes_de25_mailbox.v": "c7cb18157ad5476b0c2824e56a88855dd29f81f6470f8820405434acd301945e",
@@ -31,49 +29,50 @@
     "sources/misteross/boards/de25nano/hps/vendor.lock.toml": "cd72e8f75190725071d14830348b574542894aa97027650a546badac55c2c2fb",
     "sources/misteross/boards/de25nano/quartus.lock": "8acef5ec6f0b0fcd7f41966a759e7532cb20857256e7f52be45e14f407b4466d",
     "sources/misteross/boards/de25nano/scanout/hdmi_inputs.py": "e14cc505c5550b8412fcd55f52d094fa525cf2ceb3af00690a74dcc1060664e8",
-    "sources/misteross/boards/de25nano/scanout/linux_dma.py": "eab3078266d13a680eb6b55d5c510419aa9d9e24f758a262d92b6a7b7687cad2",
-    "sources/misteross/boards/de25nano/splash/build.py": "3a5408c42e4cede3d337d940410b2d09caed6ac8da694c6824ca07cf612ff046",
+    "sources/misteross/boards/de25nano/scanout/linux_dma.py": "69025177d0b881782e1779b6a2c51c37a5b8ccb7d4ac7f077f94e3a65c5fc5fb",
+    "sources/misteross/boards/de25nano/splash/build.py": "ed900dd24569885c16d98826afb64c6a0213451271880f308dee308d9fef3b7c",
     "sources/misteross/boards/de25nano/splash/clocks.sdc": "ecab834504c572fb7672c73938e69a750d25a195b9302cb2d4232f5228f58abe",
+    "sources/misteross/boards/de25nano/splash/fes_de25_f2sdram_idle.v": "e57d265b01516dc531db170fec6e31204f0914602a09248d5dfdf890ff916f7b",
+    "sources/misteross/boards/de25nano/splash/fes_de25_f2sdram_idle_hw.tcl": "2629068f99ae1eacb59bd537b3bb885c6f080a4defa69e37d217a636d7a0da68",
     "sources/misteross/boards/de25nano/splash/fes_de25_splash_board.v": "935720926c23ec09551f68077888c71b3f3a2136a92fa4cdd14e8fe963dbcf90",
     "sources/misteross/cores/fes-splash/rtl/fes_splash_core.v": "9740e47e25ffa8a9bd124339bcefd18a48c62ac5500f8d862e5abe435e50a7a6",
     "sources/misteross/scripts/qsys_java.py": "cb7f3fa4d8daaa01ae050bbd9508570bf73ff92f163ea46ab0535fe6e7ef655a",
     "sources/misteross/scripts/quartus_tools.py": "80828e76bd80aaf06ee8644028e0b907b0f9cc2455eeacca8416789efc64e2ae"
   },
-  "merged_pr": 536,
   "phase_artifacts": {
     "linux-boot.core.rbf": {
       "role": "Linux-fabric-configuration-candidate",
-      "sha256": "99542a5dbd64cbe288b98253c260a4d7f0843471410e2a2cd6899b8aaa52e8c8",
-      "size": 1044480
+      "sha256": "4e3da9d89f11a0f472d7616ee50884223a0b6ec897aaaead7c9feeeef04e4f52",
+      "size": 1073152
     },
     "linux-boot.hps.jic": {
       "role": "HPS-first-QSPI-candidate-not-programmed",
-      "sha256": "05cec96cbbb38a9fc17d961afc49a20732716be59c0fb37967fd708228431ee8",
+      "sha256": "4833cd0423925d7bd38315ce873122ba102dcf8f6a8590e07a1f18f976fbeb09",
       "size": 16777449
     },
     "linux-complete.sof": {
       "role": "volatile-JTAG-recovery-candidate",
-      "sha256": "73922a163471a049a4184ad753e9fdaca952da227baa5236d2c2754fcda037eb",
-      "size": 944339
+      "sha256": "95dd104e2a9eab5c993b6c9f5e70de7526ca837c6222f743f1a189549ddbaeb9",
+      "size": 990192
     }
   },
   "policy": "de25-hps-first-pure-fpga-splash-v1",
   "quartus_version": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
   "rbf": {
     "path": "fes-de25-splash.core.rbf",
-    "sha256": "99542a5dbd64cbe288b98253c260a4d7f0843471410e2a2cd6899b8aaa52e8c8",
-    "size": 1044480
+    "sha256": "4e3da9d89f11a0f472d7616ee50884223a0b6ec897aaaead7c9feeeef04e4f52",
+    "size": 1073152
   },
   "timing": {
-    "hdmi_tx_clk_setup_slack_ns": 0.995,
+    "hdmi_tx_clk_setup_slack_ns": 0.993,
     "hold_tns_ns": 0.0,
     "minimum_pulse_width_tns_ns": 0.0,
-    "pll_outclk0_setup_slack_ns": 5.803,
+    "pll_outclk0_setup_slack_ns": 5.519,
     "recovery_tns_ns": 0.0,
     "removal_tns_ns": 0.0,
     "setup_tns_ns": 0.0,
     "status": "pass",
-    "video_clock_setup_slack_ns": 8.547
+    "video_clock_setup_slack_ns": 8.75
   },
   "vendor_archive_sha256": "f79f0eff3b0f9d042fdb61ddcf43efec77b0ebc13248eea100b94e47a1189b66"
 }

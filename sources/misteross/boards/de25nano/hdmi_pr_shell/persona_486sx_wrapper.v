@@ -21,7 +21,8 @@ module hdmi_pr_realcore_slot_486sx (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0]  PERSONA_ID = 32'hc0030003;
     localparam [127:0] PC386_BUILD_ID = 128'h000000000000000000000000c0030003;
@@ -39,7 +40,7 @@ module hdmi_pr_realcore_slot_486sx (
     wire [31:0]  sys_gpi;
     wire         exec_reset, ddr_hold;
     wire [27:0]  sys_video;
-    wire signed [15:0] sys_sample;
+    wire signed [15:0] sys_sample_left, sys_sample_right;
     wire [383:0] sys_status;
     wire         debug_valid_unused;
     wire [7:0]   debug_byte_unused;
@@ -83,7 +84,9 @@ module hdmi_pr_realcore_slot_486sx (
         .p1_reset(p1_reset),
         .p2_reset(p2_reset),
         .video(sys_video),
-        .sample(sys_sample),
+        .sample(),
+        .sample_left(sys_sample_left),
+        .sample_right(sys_sample_right),
         .status(sys_status),
         .debug_valid(debug_valid_unused),
         .debug_byte(debug_byte_unused),
@@ -211,7 +214,8 @@ module hdmi_pr_realcore_slot_486sx (
             pr_rsp_valid <= 1'b0;
             pr_rsp_data  <= 32'd0;
             gpi          <= 32'd0;
-            audio_sample <= 16'd0;
+            audio_left   <= 16'd0;
+            audio_right  <= 16'd0;
         end else begin
             if (grant_q && exec_reset && ddr_hold) begin
                 restart_held <= 5'b00000;
@@ -230,7 +234,8 @@ module hdmi_pr_realcore_slot_486sx (
                 endcase
             end
             gpi          <= sys_gpi;
-            audio_sample <= sys_sample;
+            audio_left   <= sys_sample_left;
+            audio_right  <= sys_sample_right;
         end
     end
 endmodule

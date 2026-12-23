@@ -1523,7 +1523,7 @@ def record_wet_profile(record, *, diagnostic_only=False):
     if playable:
         require(not diagnostic_only and p.get(WET_WIP_KEY) == WET_WIP_PROFILE and
                 p.get('identity_policy') == DESIGN_V2 and record.get('format') == 2 and
-                holly_city.soul_combat_sources(record['source_inputs']) is holly_city.BURST_CPU_HDMI_SOURCES,
+                holly_city.soul_combat_sources(record['source_inputs']) in holly_city.BURST_SOURCE_VARIANTS,
                 'playable Dreamcast requires the fixed burst renderer and ordinary review')
         # A marker added to an existing measurement is not a new design.
         encode_build_record(record)
