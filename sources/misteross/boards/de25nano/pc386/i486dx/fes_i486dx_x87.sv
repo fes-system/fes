@@ -2188,7 +2188,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 q_captured <= 0;
                 q_clear_c1 <= 0;
             end
-            if ((q_active && seq == A_CAP && ((cur_op_raw[10:8] == 3'b000 && !empty[top]) || (cur_op_raw[10:8] == 3'b100 && !empty[top + cur_i]))) || q_early_pop)
+            if ((q_active && seq == A_CAP && cur != X87_CMP && ((cur_op_raw[10:8] == 3'b000 && !empty[top]) || (cur_op_raw[10:8] == 3'b100 && !empty[top + cur_i]))) || q_early_pop)
                 q_captured <= 1;
             if (q_can_bypass && (q_push || q_swap)) q_clear_c1 <= 1;
             if (q_active && seq == S_APPLY) begin

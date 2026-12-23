@@ -585,6 +585,15 @@ void overlap_directed() {
         // NaN fallback -> scalar
         b.issue(fcom_m32(0x7fc00000u));
         b.issue(fnstsw);
+        // D8 FCOMP m32(NaN) followed immediately by FLD/FILD must not let the load bypass and steal the pop.
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.issue(fcomp_m32(0x7fc00000u));
+        b.issue(fld(0x41000000u)); // 8.0 (must survive on top)
+        b.issue(fild_m32(42u));    // 42.0 (must be ST(0), 8.0 at ST(1), 5.0 popped)
+        b.issue(fnstsw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw);
         // Overlap FMUL -> FCOM -> FNSTSW
         b.issue({0x00d, 1, 0x40000000u}); // 4.0
         b.issue({0x0d2}); // FCOM ST(2) (3.0): >
