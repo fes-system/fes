@@ -44,7 +44,7 @@ func TestZX81SetupRoomPicksAVariantThenItsPackages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.mu.Lock()
 	a.openInstalledCoreSetupLocked("")
@@ -138,7 +138,7 @@ func TestInstalledSystemSetupStartsWithNeutralStatus(t *testing.T) {
 		http.Error(w, "unexpected", http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 
 	a.mu.Lock()
@@ -151,7 +151,7 @@ func TestInstalledSystemSetupStartsWithNeutralStatus(t *testing.T) {
 }
 
 func TestZX81SetupFamilyWithoutCatalogEntriesListsNoModelsByID(t *testing.T) {
-	a := NewApp(NewClient("http://host.invalid", http.DefaultClient), 1280, 720, 10)
+	a := NewApp(NewClient("http://host.invalid", http.DefaultClient), 1280, 720)
 	t.Cleanup(a.Stop)
 	a.mu.Lock()
 	defer a.mu.Unlock()

@@ -49,7 +49,7 @@ release_scope = "held-back"
 core_id = "mister.nes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NES_MiSTer"
-commit = "630fa7338d58b26510178757e5f5163edbd71572"
+commit = "e34ac1ed51ca46349f3d9054c6407cdfbc9ed543"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -57,7 +57,7 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "c86caf8edad2fc4febf7d3463c350704ee9069bc"
+commit = "c9271f9d9e66a6b5a64df14a09b7f12796054079"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -65,7 +65,7 @@ release_scope = "v2"
 core_id = "mister.gba"
 origin = "mister-port"
 repo = "https://github.com/fes-system/GBA_MiSTer"
-commit = "ba08e8e8fd76da6862a8ad53b4565513b9cf253d"
+commit = "78211490f261d68992c25aad6931d76f29fa5085"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -73,7 +73,7 @@ release_scope = "v2"
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
-commit = "18f2d7b2347599991e48f7932d33cf8915e641f9"
+commit = "be3b47e8b0c00517220a6770b8478c7524e9045f"
 boards = ["de25-nano"]
 release_scope = "v2"
 

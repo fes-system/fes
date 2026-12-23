@@ -1,6 +1,7 @@
 package tenfoot
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -74,6 +75,7 @@ func (a *App) applySessionLocked(result hostclient.SessionResult) {
 		a.closeTapePickerLocked()
 	}
 	a.syncGPUParkLocked()
+	a.syncDisplayRefreshLocked()
 	a.syncCpuHdmiLocked()
 	a.resolveKitHostSessionTitleLocked()
 }
@@ -85,10 +87,7 @@ func (a *App) syncGPUParkLocked() {
 	want := a.session.State == "active" && !a.roomDuringPlay || a.stopPhase == "stopping" || a.retryStopLock
 	if want == a.gpuParked {
 		if want {
-			a.closeCollectionOverlaysLocked()
-			a.searchOpen = false
 			a.closeSettingsLocked()
-			a.closeFiltersLocked()
 			a.closeDetailLocked()
 		}
 		a.syncPreviewLocked()
@@ -101,25 +100,9 @@ func (a *App) syncGPUParkLocked() {
 		return
 	}
 	a.hideAttractLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	a.closeSettingsLocked()
-	a.closeFiltersLocked()
 	a.closeDetailLocked()
-	a.loadGen++
-	// A held retry has loading false so Select can launch the cached title.
-	// Parking still cancels the in-flight generation; continue that retry
-	// instead of treating it as a finished load. The new load reads the
-	// current filter, so a superseded generation stays cancelled.
-	resumeHeld := a.libraryRetrying && !a.loading
-	restart := a.loading || a.libraryRetrying
-	ctx := a.replaceLoadContextLocked()
-	if restart {
-		a.libraryRetrying = true
-		go a.loadLibraryResume(ctx, a.loadGen, resumeHeld)
-	} else {
-		a.libraryRetrying = false
-	}
+	a.replaceWorkContextLocked()
 	a.covers = map[string]*coverSlot{}
 	a.shots = map[string]*shotSlot{}
 	a.shotIDs = map[string][]string{}
@@ -129,13 +112,9 @@ func (a *App) syncGPUParkLocked() {
 func (a *App) sessionSnapshotLocked() SessionSnapshot {
 	title := strings.TrimSpace(a.sessionTitle)
 	if a.session.GameID != "" {
-		found := false
-		for _, game := range a.games {
-			if game.ID == a.session.GameID {
-				title = game.Title
-				found = true
-				break
-			}
+		game, found := a.knownGameLocked(a.session.GameID)
+		if found {
+			title = game.Title
 		}
 		if !found && (a.launch.GameID != a.session.GameID || title == "") {
 			if a.resolvedSessionGameID == a.session.GameID && a.resolvedSessionTitle != "" {
@@ -267,4 +246,28 @@ func (a *App) nowPlayingStatusLocked() string {
 		}
 	}
 	return ""
+}
+
+// replaceWorkContextLocked drops queued cover, presentation and screenshot
+// work and cancels its requests. Results still in flight carry the old
+// generation and are discarded.
+func (a *App) replaceWorkContextLocked() {
+	a.workGen++
+	if a.workCancel != nil {
+		a.workCancel()
+	}
+	a.cancelScreenshotContextLocked()
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	a.workCtx, a.workCancel = context.WithCancel(parent)
+	a.inflight = map[string]workKind{}
+	for drained := false; !drained; {
+		select {
+		case <-a.jobs:
+		default:
+			drained = true
+		}
+	}
 }

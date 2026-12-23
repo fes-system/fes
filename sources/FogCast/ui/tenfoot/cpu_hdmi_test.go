@@ -37,7 +37,7 @@ func cpuHdmiKitSession() hostclient.SessionResult {
 func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	prefsPath := filepath.Join(t.TempDir(), "tenfoot.json")
 	app.SetPrefsPath(prefsPath)
 

@@ -308,6 +308,14 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	if path := raw.NeoGeoBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware neogeo_bios must be a clean absolute path")
 	}
+	if raw.DreamcastBIOS == "" && raw.DreamcastFlash != "" {
+		return FirmwareConfig{}, fmt.Errorf("firmware dreamcast_flash requires dreamcast_bios")
+	}
+	for _, path := range []string{raw.DreamcastBIOS, raw.DreamcastFlash} {
+		if path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
+			return FirmwareConfig{}, fmt.Errorf("Dreamcast firmware must use clean absolute paths")
+		}
+	}
 	if path := raw.PsxBIOS; path != "" && (!filepath.IsAbs(path) || filepath.Clean(path) != path) {
 		return FirmwareConfig{}, fmt.Errorf("firmware psx_bios must be a clean absolute path")
 	}
@@ -325,7 +333,7 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 		mister[id] = path
 	}
 	return FirmwareConfig{BundledDir: raw.BundledDir, CatalogDir: raw.CatalogDir, PceCDSystemCard: raw.PceCDSystemCard,
-		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS, Mister: mister}, nil
+		MegaCDBIOS: raw.MegaCDBIOS, NeoGeoBIOS: raw.NeoGeoBIOS, PsxBIOS: raw.PsxBIOS, DreamcastBIOS: raw.DreamcastBIOS, DreamcastFlash: raw.DreamcastFlash, Mister: mister}, nil
 }
 
 func normalizeMidi(raw *fileMidi) (MidiConfig, error) {

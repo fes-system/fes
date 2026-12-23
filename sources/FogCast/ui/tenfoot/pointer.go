@@ -7,14 +7,10 @@ type PointerKind int
 
 const (
 	PointerNone PointerKind = iota
-	PointerCatalog
 	PointerDetail
 	PointerCarousel
 	PointerOSK
 	PointerSettings
-	PointerFilters
-	PointerViewPicker
-	PointerCollectionMenu
 	PointerAttract
 	PointerBackdrop
 	PointerRoom
@@ -26,7 +22,6 @@ const (
 	PointerCoreLibrary
 	PointerTapePicker
 	PointerHardwareRoom
-	PointerBrowseActions
 	PointerDetailRemove
 	PointerDetailRemoveCancel
 )
@@ -40,8 +35,6 @@ type PointerHit struct {
 
 func (k PointerKind) String() string {
 	switch k {
-	case PointerCatalog:
-		return "catalog"
 	case PointerDetail:
 		return "detail"
 	case PointerDetailRemove:
@@ -54,12 +47,6 @@ func (k PointerKind) String() string {
 		return "osk"
 	case PointerSettings:
 		return "settings"
-	case PointerFilters:
-		return "filters"
-	case PointerViewPicker:
-		return "view-picker"
-	case PointerCollectionMenu:
-		return "collection-menu"
 	case PointerAttract:
 		return "attract"
 	case PointerBackdrop:
@@ -82,8 +69,6 @@ func (k PointerKind) String() string {
 		return "tape-picker"
 	case PointerHardwareRoom:
 		return "hardware-room"
-	case PointerBrowseActions:
-		return "browse-actions"
 	default:
 		return "none"
 	}
@@ -101,7 +86,7 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		return PointerHit{}
 	}
 	if snap.FirmwareCard.Open {
-		if firmwareCardRect(snap.Grid, snap.FirmwareCard).contains(x, y) {
+		if firmwareCardRect(snap).contains(x, y) {
 			return PointerHit{}
 		}
 		return PointerHit{Kind: PointerBackdrop}
@@ -150,31 +135,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 		}
 		return PointerHit{}
 	}
-	if panel, ok := collectionMenuPanel(snap); ok {
-		if snap.CollectionMenu.Confirm {
-			if panel.contains(x, y) {
-				return PointerHit{Kind: PointerCollectionMenu, Index: 0}
-			}
-			return PointerHit{Kind: PointerBackdrop}
-		}
-		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.CollectionMenu.Rows) {
-			return PointerHit{Kind: PointerCollectionMenu, Index: idx}
-		}
-		if panel.contains(x, y) {
-			return PointerHit{}
-		}
-		return PointerHit{Kind: PointerBackdrop}
-	}
-	if panel, ok := viewPickerPanel(snap); ok {
-		rows := viewPickerRows(snap)
-		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(rows) {
-			return PointerHit{Kind: PointerViewPicker, Index: idx}
-		}
-		if panel.contains(x, y) {
-			return PointerHit{}
-		}
-		return PointerHit{Kind: PointerBackdrop}
-	}
 	if lay, ok := settingsControlPanelLayout(snap); ok {
 		if snap.Settings.Section == settingsSectionList {
 			for _, tile := range lay.Tiles {
@@ -191,15 +151,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerSettings, Index: idx}
 		}
 		if lay.Frame.contains(x, y) {
-			return PointerHit{}
-		}
-		return PointerHit{Kind: PointerBackdrop}
-	}
-	if panel, ok := filtersPanel(snap); ok {
-		if idx, hit := panel.rowAt(x, y); hit && idx >= 0 && idx < len(snap.Filters.Rows) {
-			return PointerHit{Kind: PointerFilters, Index: idx}
-		}
-		if panel.contains(x, y) {
 			return PointerHit{}
 		}
 		return PointerHit{Kind: PointerBackdrop}
@@ -262,33 +213,6 @@ func HitTest(snap Snapshot, x, y int) PointerHit {
 			return PointerHit{Kind: PointerRoom, KeyID: hit.ID}
 		}
 		return PointerHit{}
-	}
-	if snap.Detail.Open {
-		if hit, ok := detailRemoveHit(snap, x, y); ok {
-			return hit
-		}
-		if snap.Detail.RemoveConfirm {
-			return PointerHit{}
-		}
-		if geom, ok := detailGeomOf(snap); ok {
-			if geom.Carousel.contains(x, y) {
-				return PointerHit{Kind: PointerCarousel}
-			}
-			if geom.Pane.contains(x, y) {
-				return PointerHit{Kind: PointerDetail}
-			}
-		}
-	}
-	primary, secondary := libraryActionRects(snap)
-	if primary.contains(x, y) {
-		return PointerHit{Kind: PointerBrowseActions, Index: 0}
-	}
-	if secondary.contains(x, y) {
-		return PointerHit{Kind: PointerBrowseActions, Index: 1}
-	}
-	grid := snap.Grid
-	if i, ok := grid.HitIndex(x, y); ok && i < len(snap.Games) {
-		return PointerHit{Kind: PointerCatalog, Index: i}
 	}
 	return PointerHit{}
 }
@@ -393,58 +317,36 @@ func (a *App) hitTestLocked(x, y int) PointerHit {
 
 func (a *App) pointerSnapshotLocked() Snapshot {
 	snap := Snapshot{
-		Games:           a.games,
-		Grid:            a.grid,
-		ViewPicker:      a.viewPickerOpen,
-		ViewPickerIndex: a.viewPickerIndex,
-		Views:           a.viewChoicesLocked(),
-		PickerRows:      a.pickerRowsLocked(),
-		CollectionMenu:  a.collectionMenuSnapshotLocked(),
-		Controllers:     ControllersSnapshot{Open: a.controllers.open},
-		GPUParked:       a.gpuParked,
-		Session:         a.sessionSnapshotLocked(),
-		Launch:          a.launch,
-		Attract:         AttractSnapshot{Active: a.attractActive},
-		Settings:        a.settingsSnapshotLocked(),
-		Filters:         a.filtersSnapshotLocked(),
-		OSK:             a.oskSnapshotLocked(),
-		Detail:          a.detailSnapshotLocked(),
-		DetailPlay:      a.detailPlayLocked(),
-		Affinity:        a.affinity.current.Kind,
-		FocusDetail:     a.focusDetailLocked(),
-		Room:            a.roomSnapshotLocked(false),
-		Storage:         a.driveSettingsSnapshotLocked(),
-		CoreLibrary:     a.coreLibrarySnapshotLocked(),
-		FirmwarePicker:  a.firmwarePickerSnapshotLocked(),
-		TapePicker:      a.tapePickerSnapshotLocked(),
-		FirmwareCard:    a.firmwareCardSnapshotLocked(),
+		Screen:         a.screen,
+		Controllers:    ControllersSnapshot{Open: a.controllers.open},
+		GPUParked:      a.gpuParked,
+		Session:        a.sessionSnapshotLocked(),
+		Launch:         a.launch,
+		Attract:        AttractSnapshot{Active: a.attractActive},
+		Settings:       a.settingsSnapshotLocked(),
+		OSK:            a.oskSnapshotLocked(),
+		Detail:         a.detailSnapshotLocked(),
+		DetailPlay:     a.detailPlayLocked(),
+		Affinity:       a.affinity.current.Kind,
+		FocusDetail:    a.focusDetailLocked(),
+		Room:           a.roomSnapshotLocked(false),
+		Storage:        a.driveSettingsSnapshotLocked(),
+		CoreLibrary:    a.coreLibrarySnapshotLocked(),
+		FirmwarePicker: a.firmwarePickerSnapshotLocked(),
+		TapePicker:     a.tapePickerSnapshotLocked(),
+		FirmwareCard:   a.firmwareCardSnapshotLocked(),
 	}
-	destination := snap.DetailPlay
-	if snap.Room.Open {
-		destination = snap.Room.Destination
-	}
-	snap.BrowseActions = a.browseActionsSnapshotLocked(destination)
 	return snap
-
 }
 
 func (a *App) applyPointerFocusLocked(hit PointerHit) {
 	switch hit.Kind {
-	case PointerCatalog:
-		a.leaveBrowseActionsLocked()
-		a.focusIndexLocked(hit.Index)
-	case PointerBrowseActions:
-		a.enterBrowseActionsLocked(hit.Index)
 	case PointerOSK:
 		if hit.KeyID == "" {
 			return
 		}
 		if a.settingsOSKOpenLocked() {
 			a.settingsOSKField.OSK.SelectID(hit.KeyID)
-		} else if a.nameEntryOpenLocked() {
-			a.nameField.OSK.SelectID(hit.KeyID)
-		} else if a.searchOpen {
-			a.searchField.OSK.SelectID(hit.KeyID)
 		}
 	case PointerSettings:
 		if hit.Index >= 0 {
@@ -453,18 +355,6 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 				a.settingsConfirm = ""
 			}
 			a.settingsIndex = hit.Index
-		}
-	case PointerFilters:
-		if hit.Index >= 0 {
-			a.filterIndex = hit.Index
-		}
-	case PointerViewPicker:
-		if hit.Index >= 0 {
-			a.viewPickerIndex = hit.Index
-		}
-	case PointerCollectionMenu:
-		if a.collectionManageOpen && !a.collectionConfirmOpen && hit.Index >= 0 {
-			a.collectionManageIndex = hit.Index
 		}
 	case PointerStorage:
 		if !a.driveSettings.Busy {
@@ -487,7 +377,6 @@ func (a *App) applyPointerFocusLocked(hit PointerHit) {
 			a.roomChoiceIndex = hit.Index
 		}
 	case PointerRoom:
-		a.leaveBrowseActionsLocked()
 		if a.room != nil && hit.KeyID != "" && a.room.Err() == nil {
 			a.room.Hover(hit.KeyID)
 			a.applyRoomActionsLocked()
@@ -507,37 +396,18 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 	case PointerDetailRemoveCancel:
 		a.handleDetailRemoveConfirmLocked(CmdBack)
 		return
-	case PointerCatalog, PointerDetail:
+	case PointerDetail:
 		if a.room != nil && a.detailOpen {
 			a.applyRoomDestinationConfirmLocked()
-			return
 		}
-		if a.detailOpen && hit.Kind == PointerDetail {
-			a.confirmOpenDetailLocked()
-			return
-		}
-		if a.detailOpen && hit.Kind == PointerCatalog {
-			a.closeDetailLocked()
-		}
-		a.startLaunchLocked()
 	case PointerCarousel:
 		a.stepCarouselLocked(1)
 	case PointerOSK:
 		if a.settingsOSKOpenLocked() {
 			a.handleSettingsOSKLocked(CmdSelect)
-		} else if a.nameEntryOpenLocked() {
-			a.handleNameEntryLocked(CmdSelect)
-		} else if a.searchOpen {
-			a.handleSearchLocked(CmdSelect, now)
 		}
 	case PointerSettings:
 		a.handleSettingsLocked(CmdSelect)
-	case PointerFilters:
-		a.handleFiltersLocked(CmdSelect)
-	case PointerViewPicker:
-		a.handleViewPickerLocked(CmdSelect)
-	case PointerCollectionMenu:
-		a.handleViewPickerLocked(CmdSelect)
 	case PointerStorage:
 		a.handleDriveSettingsLocked(CmdSelect)
 	case PointerCoreLibrary:
@@ -564,8 +434,6 @@ func (a *App) activatePointerHitLocked(hit PointerHit, now time.Time) {
 				a.applyRoomDestinationConfirmLocked()
 			}
 		}
-	case PointerBrowseActions:
-		a.handleBrowseActionsLocked(CmdSelect)
 	case PointerRoomDestination:
 		a.openRoomDetailsLocked()
 	case PointerBackdrop:
@@ -583,20 +451,12 @@ func (a *App) pointerBackdropLocked(now time.Time) {
 		a.handleDriveSettingsLocked(CmdBack)
 	case a.coreLibrary.Open:
 		a.handleCoreLibraryLocked(CmdBack)
-	case a.nameEntryOpenLocked():
-		a.handleNameEntryLocked(CmdBack)
-	case a.searchOpen:
-		a.handleSearchLocked(CmdBack, now)
-	case a.collectionConfirmOpen, a.collectionManageOpen, a.viewPickerOpen:
-		a.handleViewPickerLocked(CmdBack)
 	case a.firmwarePickerOpen:
 		a.handleFirmwarePickerLocked(CmdBack)
 	case a.tapePickerOpen:
 		a.handleTapePickerLocked(CmdBack)
 	case a.settingsOpen:
 		a.handleSettingsLocked(CmdBack)
-	case a.filtersOpen:
-		a.handleFiltersLocked(CmdBack)
 	case a.launchOverlayActiveLocked():
 		a.handleLaunchOverlayLocked(CmdBack)
 	case a.roomChoiceOpen, a.detailOpen && a.room != nil:

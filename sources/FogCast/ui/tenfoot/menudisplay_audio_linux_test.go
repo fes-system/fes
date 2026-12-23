@@ -80,7 +80,7 @@ func TestMenuDisplayAudioPlayerAppIntegration(t *testing.T) {
 	})
 	defer p.Close()
 
-	app := NewApp(NewClient("http://127.0.0.1:0", nil), 1280, 720, 10)
+	app := NewApp(NewClient("http://127.0.0.1:0", nil), 1280, 720)
 	app.SetMenuAudio(p)
 	app.SetMenuSounds(true)
 	app.HandleCommand(CmdRight, time.Now())

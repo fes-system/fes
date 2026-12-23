@@ -15,7 +15,9 @@ module fes_holly_depth_tb;
     wire unused = &{1'b0, triangle_area, fragment_weights, mip_setup_valid, mip_area, mip_dx, mip_dy};
     logic unused_pair;
     logic [31:0] unused_pair_depth;
+    logic signed [46:0] unused_mip_difference;
     fes_holly_triangle dut (
+        .mip_mul(1'b0), .mip_y(1'b0), .mip_left('0), .mip_right('0), .mip_difference(unused_mip_difference),
         .cull_mode(2'b0), .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),.visibility_rows(1'b1), .discard_rows(1'b0),
         .skip_depth(1'b0), .wide_coordinates(1'b0), .span_first('0), .span_last_x('0), .*);
 

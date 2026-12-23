@@ -1,10 +1,13 @@
 package tenfoot
 
 import (
-	"github.com/fes-system/fes/sources/software/hostclient"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func TestAffinityTrackerLastUsedAndHotplug(t *testing.T) {
@@ -83,10 +86,17 @@ func TestAffinityTrackerSeedDoesNotClaim(t *testing.T) {
 	}
 }
 
+// roomHint is the header hint over a room whose destination plays.
+func roomHint(app *App) string {
+	snap := app.Snapshot()
+	snap.Room = RoomSnapshot{Open: true, Destination: rooms.Destination{Kind: rooms.KindGame, Action: "Play"}}
+	return snap.HeaderHint()
+}
+
 func TestAffinityLastUsedSwitchesHints(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(8)
-	if got := app.Snapshot().HeaderHint(); !strings.Contains(got, "LB/RB") {
+	app := pointerApp()
+	if got := roomHint(app); !strings.HasPrefix(got, "A play") {
 		t.Fatalf("default hint = %q", got)
 	}
 	if app.Snapshot().AffinityBadge() != "KB" {
@@ -98,25 +108,20 @@ func TestAffinityLastUsedSwitchesHints(t *testing.T) {
 	if snap.Affinity != InputKeyboard || snap.AffinityID != 1 {
 		t.Fatalf("keyboard affinity = %s/%d", snap.Affinity, snap.AffinityID)
 	}
-	if !strings.Contains(snap.HeaderHint(), "Enter play") || !strings.Contains(snap.HeaderHint(), "i details") || strings.Contains(snap.HeaderHint(), "LB/RB") {
-		t.Fatalf("keyboard hint = %q", snap.HeaderHint())
+	if got := roomHint(app); !strings.HasPrefix(got, "Enter play") || !strings.Contains(got, "Esc back") {
+		t.Fatalf("keyboard hint = %q", got)
 	}
 	if snap.AffinityBadge() != "KB" {
 		t.Fatalf("keyboard badge = %q", snap.AffinityBadge())
 	}
 
-	now := time.Now()
-	x, y := cellCenter(t, app, 2)
-	app.PointerMoveFrom(7, x, y, now)
+	app.PointerMoveFrom(7, 400, 300, time.Now())
 	snap = app.Snapshot()
 	if snap.Affinity != InputMouse || snap.AffinityID != 7 {
 		t.Fatalf("mouse affinity = %s/%d", snap.Affinity, snap.AffinityID)
 	}
-	if snap.Grid.Focus != 2 {
-		t.Fatalf("mouse focus = %d", snap.Grid.Focus)
-	}
-	if snap.HeaderHint() != "move focus  click play  click details" {
-		t.Fatalf("mouse hint = %q", snap.HeaderHint())
+	if got := roomHint(app); !strings.HasPrefix(got, "click play") {
+		t.Fatalf("mouse hint = %q", got)
 	}
 	if snap.AffinityBadge() != "MOUSE" {
 		t.Fatalf("mouse badge = %q", snap.AffinityBadge())
@@ -127,37 +132,26 @@ func TestAffinityLastUsedSwitchesHints(t *testing.T) {
 	if snap.Affinity != InputGamepad {
 		t.Fatalf("gamepad affinity = %s", snap.Affinity)
 	}
-	if !strings.Contains(snap.HeaderHint(), "LB/RB") {
-		t.Fatalf("gamepad hint = %q", snap.HeaderHint())
+	if got := roomHint(app); !strings.Contains(got, "play") || strings.Contains(got, "Enter") {
+		t.Fatalf("gamepad hint = %q", got)
 	}
 	if snap.AffinityBadge() != "PAD 1" {
 		t.Fatalf("gamepad badge = %q", snap.AffinityBadge())
 	}
 }
 
-func TestAffinityHotplugClaimsWithoutMovingFocus(t *testing.T) {
+func TestAffinityHotplugClaimsAndUnplugRestores(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(8)
-	now := time.Now()
+	app := pointerApp()
 	app.NoteInput(InputKeyboard, 1)
-	if app.Press(CmdRight, now) != CmdRight {
-		t.Fatal("keyboard right")
-	}
-	focus := app.Snapshot().Grid.Focus
-	if focus != 1 {
-		t.Fatalf("focus = %d", focus)
-	}
 
 	app.AttachInput(InputMouse, 4)
 	snap := app.Snapshot()
 	if snap.Affinity != InputMouse || snap.AffinityID != 4 {
 		t.Fatalf("plug mouse = %s/%d", snap.Affinity, snap.AffinityID)
 	}
-	if snap.Grid.Focus != focus {
-		t.Fatalf("plug moved focus %d -> %d", focus, snap.Grid.Focus)
-	}
-	if snap.HeaderHint() != "move focus  click play  click details" {
-		t.Fatalf("plug hint = %q", snap.HeaderHint())
+	if got := roomHint(app); !strings.HasPrefix(got, "click play") {
+		t.Fatalf("plug hint = %q", got)
 	}
 
 	app.DetachInput(InputMouse, 4)
@@ -165,17 +159,14 @@ func TestAffinityHotplugClaimsWithoutMovingFocus(t *testing.T) {
 	if snap.Affinity != InputKeyboard || snap.AffinityID != 1 {
 		t.Fatalf("unplug = %s/%d", snap.Affinity, snap.AffinityID)
 	}
-	if snap.Grid.Focus != focus {
-		t.Fatalf("unplug moved focus %d -> %d", focus, snap.Grid.Focus)
-	}
-	if !strings.Contains(snap.HeaderHint(), "Enter play") || !strings.Contains(snap.HeaderHint(), "i details") {
-		t.Fatalf("restored hint = %q", snap.HeaderHint())
+	if got := roomHint(app); !strings.HasPrefix(got, "Enter play") {
+		t.Fatalf("restored hint = %q", got)
 	}
 }
 
 func TestAffinityUnplugReturnsRemainingDevice(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(4)
+	app := pointerApp()
 	app.SeedInput(InputKeyboard, 1)
 	app.SeedInput(InputGamepad, 9)
 	app.FinishInputSeed()
@@ -198,24 +189,9 @@ func TestAffinityUnplugReturnsRemainingDevice(t *testing.T) {
 
 func TestAffinityOverlayHintsFollowDevice(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(6)
-	app.detailOpen = true
-	app.NoteInput(InputKeyboard, 1)
-	// Library Details says play, as Home does, and only for a playable title.
-	if got := app.Snapshot().Detail.Hint; !strings.Contains(got, "Enter play") {
-		t.Fatalf("detail keyboard = %q", got)
-	}
-	app.NoteInput(InputMouse, 2)
-	if got := app.Snapshot().Detail.Hint; !strings.HasPrefix(got, "click play  click empty back") {
-		t.Fatalf("detail mouse = %q", got)
-	}
-	app.NoteInput(InputGamepad, 3)
-	if got := app.Snapshot().Detail.Hint; !strings.Contains(got, "A play") {
-		t.Fatalf("detail gamepad = %q", got)
-	}
-
-	app.detailOpen = false
-	app.searchOpen = true
+	app := pointerApp()
+	app.settingsOpen = true
+	app.openKitNameOSKLocked()
 	app.NoteInput(InputKeyboard, 1)
 	if got := app.Snapshot().OSK.Hint; !strings.Contains(got, "Enter done") {
 		t.Fatalf("osk keyboard = %q", got)
@@ -228,7 +204,7 @@ func TestAffinityOverlayHintsFollowDevice(t *testing.T) {
 
 func TestAffinityPlaySessionMouseDoesNotSteal(t *testing.T) {
 	t.Parallel()
-	app := pointerCatalog(6)
+	app := pointerApp()
 	now := time.Now()
 	app.NoteInput(InputKeyboard, 1)
 	app.session = hostclient.SessionResult{
@@ -236,20 +212,16 @@ func TestAffinityPlaySessionMouseDoesNotSteal(t *testing.T) {
 		CoreKeyboard: true,
 		Input:        &hostclient.SessionInput{State: "attached", Ready: true},
 	}
-	x, y := cellCenter(t, app, 2)
-	app.PointerMoveFrom(7, x, y, now)
+	app.PointerMoveFrom(7, 400, 300, now)
 	if got := app.Affinity(); got.Kind != InputKeyboard || got.ID != 1 {
 		t.Fatalf("play-session mouse stole %#v", got)
-	}
-	if got := app.Snapshot().Grid.Focus; got != 0 {
-		t.Fatalf("play-session mouse stole focus %d", got)
 	}
 }
 
 func TestHeaderHintKeepsGamepadCopyWithoutAffinity(t *testing.T) {
 	t.Parallel()
 	snap := Snapshot{}
-	if got := snap.HeaderHint(); got != browseHint(InputNone) {
+	if got := snap.HeaderHint(); got != "B home" {
 		t.Fatalf("hint = %q", got)
 	}
 	if snap.AffinityBadge() != "KB" {

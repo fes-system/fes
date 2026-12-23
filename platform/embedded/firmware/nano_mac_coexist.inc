@@ -122,7 +122,7 @@ static int standard_gp_endpoint_ok(void)
 }
 static int standard_mac_gp(void)
 {
-    if(!mac_window_owner(WINDOW_RUNNING))return 0;
+    if(configuration_program.dreamcast || !mac_window_owner(WINDOW_RUNNING))return 0;
     if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE)!=FES_NANO_SCANOUT_ID ||
        FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+4)!=FES_NANO_SCANOUT_VERSION)return 0;
     uint32_t build[4];
@@ -193,7 +193,27 @@ static int standard_mac_enroll(void)
 }
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
 static int mac_window_stable(struct mac_transaction *);
-static int standard_window_hw_identity(void)
+#include "generated/fes_de25_hps_window.h"
+/* The CPU HDMI writer has its own guard and GD-ROM mailbox. Its FPGA
+ * image does not implement the computer or MiSTer GP register bank. */
+static int dreamcast_window_held(unsigned phase)
+{
+    const uint32_t window=UINT32_C(0x20000000)+FES_DE25_HPS_WINDOW_PERIPHERAL_OFFSET;
+    const uint32_t drive=window+FES_DE25_HPS_WINDOW_CONTROL_SPAN;
+    if((phase!=WINDOW_OPEN && phase!=WINDOW_CLOSE) ||
+       FES_PROBE_READ32(window+FES_DE25_HPS_WINDOW_ID_OFFSET)!=FES_DE25_HPS_WINDOW_IDENTITY ||
+       FES_PROBE_READ32(window+FES_DE25_HPS_WINDOW_VERSION_OFFSET)!=FES_DE25_HPS_WINDOW_VERSION ||
+       FES_PROBE_READ32(window+FES_DE25_HPS_WINDOW_STATUS_OFFSET)!=
+           (FES_DE25_HPS_WINDOW_STATUS_HELD|FES_DE25_HPS_WINDOW_STATUS_DRAINED) ||
+       FES_PROBE_READ32(window+FES_DE25_HPS_WINDOW_FAULT_OFFSET) ||
+       FES_PROBE_READ32(drive)!=0x44434731U ||
+       (FES_PROBE_READ32(drive+4U)&15U)!=8U) /* native AICA, no run, request or DMA */
+        return 0;
+    /* DCB1 retains CLAIM across STOP. A failed launch can close before CLAIM. */
+    uint32_t boot=FES_PROBE_READ32(drive+0x10U);
+    return boot==0x44434231U || (phase==WINDOW_CLOSE && boot==0xc4434231U);
+}
+static int standard_window_hw_identity(unsigned phase)
 {
     if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE)!=FES_NANO_SCANOUT_ID ||
        FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+4U)!=FES_NANO_SCANOUT_VERSION)
@@ -201,11 +221,11 @@ static int standard_window_hw_identity(void)
     for(unsigned i=0;i<4U;i++)
         if(FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+FES_NANO_SCANOUT_BUILD0+4U*i)!=identity_probe.build[i])
             return 0;
-    return standard_gp_endpoint_ok();
+    return configuration_program.dreamcast ? dreamcast_window_held(phase) : standard_gp_endpoint_ok();
 }
 static int standard_mac_window_frame(struct mac_transaction *t,uint32_t *sequence)
 {
-    if(!mac_window_stable(t) || !standard_window_hw_identity())return 0;
+    if(!mac_window_stable(t) || !standard_window_hw_identity(t->phase))return 0;
     if(t->phase==WINDOW_OPEN) {
         uint32_t status=FES_PROBE_READ32(FES_NANO_SPECTRUM48_SCANOUT_BASE+0x08U);
         if((status&~0x40U)!=0x08U)return 0;

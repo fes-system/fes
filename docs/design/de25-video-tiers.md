@@ -20,7 +20,7 @@ Standard DE25 scanout instantiated `fes_de25_scanout` on `pixel_clk` (74.25 MHz)
 
 1. **`clk_sys` (100 MHz `periph_clk`) owns the CSR slave (`avs`), frame state machine, and 128-bit F2SDRAM burst reader (`avm`)**, connecting directly to `pb_cpu_0` (via `fes_de25_scanout_guard`) and `subsys_hps.f2sdram_adapter_axi4_sub` (`integrate_min.tcl`).
 2. **Inferred dual-clock M20K FIFO (`fifo_mem`, 512 × 128 bits)** absorbs returning DDR beats on `clk_sys` (`wr_bin_sys` / `wr_gray_sys`) and feeds a 2-stage FWFT pixel unpacker on `pixel_clk` (`rd_bin_pix` / `rd_gray_pix`).
-3. **`pixel_clk` (74.25 MHz) owns only the CEA-861 720p60 timing generator, `crop_960` pillarbox gating, beacon toggles (`hdmi_vsync_toggle`, `hdmi_line16_toggle`), and small Gray-pointer / toggle-handshake CDC registers** constrained in [`clocks_min.sdc`](../../sources/misteross/boards/de25nano/scanout/clocks_min.sdc).
+3. **`pixel_clk` (74.25 MHz) owns only the CEA-861 720p60 / 720p50 timing generator (rate picked by the scanout's output-mode command, taken at a frame boundary), `crop_960` pillarbox gating, beacon toggles (`hdmi_vsync_toggle`, `hdmi_line16_toggle`), and small Gray-pointer / toggle-handshake CDC registers** constrained in [`clocks_min.sdc`](../../sources/misteross/boards/de25nano/scanout/clocks_min.sdc).
 
 Separately, [`fes_de25_pr_core_bridge_hw.tcl`](../../sources/misteross/boards/de25nano/hdmi_pr_shell/fes_de25_pr_core_bridge_hw.tcl) capped the PR core window AXI/Avalon write master `maximumPendingWriteTransactions` from `255` down to `16` so Qsys stops sizing `subsys_hps_f2sdram_adapter_axi4_sub_agent|write_rsp_fifo` at 255 deep (`991.4` ALMs / `2,110` FFs in `pr_base_b2.fit.rpt`).
 

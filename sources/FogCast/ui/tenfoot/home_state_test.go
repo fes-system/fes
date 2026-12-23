@@ -33,10 +33,9 @@ func unwritableHomeFile(t *testing.T) (homeFile, stateDir string) {
 func startHomeState(t *testing.T, cores []localcores.Core) *App {
 	t.Helper()
 	host := newRoomHost(t)
-	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720)
 	app.SetAllCores(true)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: cores}, &fakePadFeed{})
 	app.Start(t.Context())

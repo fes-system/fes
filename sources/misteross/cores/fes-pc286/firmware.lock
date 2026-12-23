@@ -1,4 +1,4 @@
 # SHA-256 of the FES AT/286 BIOS, 286 VGA option ROM and the interleaved FPGA ROM.
-bios = "45a54f9f00e5ea44872ff6a6d9aea5ad33ae4e6f7a75d532f405ea56c95420f6"
+bios = "9ba0bc2931fd65bcf50bc1465524d114ecc316c39982251e411958c59fe41964"
 vgabios = "ea1fffcfa6110523f7b8c7e584c019c58353b824b0c50725bcfdf0e851c204fb"
-rom_hex = "cd7976dec9c9beb8fe59fe95b6899b1ec9f3f9a5803faaa7e58569658262c868"
+rom_hex = "3fd3918683efab9f7d81276e803b0f89aa85de2f5fe790321ce835d4807140a3"

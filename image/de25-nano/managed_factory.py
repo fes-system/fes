@@ -145,12 +145,14 @@ def verify_rootfs(directory, env):
         raise ValueError('factory inputs differ from selected artifacts')
     if inputs.get('kernel_image_sha256') != image.digest(directory / 'kernel/Image'):
         raise ValueError('factory inputs differ from selected kernel')
+    kernel = base.owner.selected_kernel(directory / 'kernel')
     image.run(['e2fsck', '-fn', directory / 'rootfs.ext4'], stdout=subprocess.DEVNULL)
     contract = base.load(ROOT / 'image/scripts/kit-software.py', 'de25_factory_contract')
     with tempfile.TemporaryDirectory(prefix='fes-de25-factory-') as temporary:
         target = Path(temporary)
         image.run(['tar', '-xf', directory / 'rootfs.tar', '-C', target, '--no-same-owner',
                    '--exclude=./dev/*', '--exclude=dev/*'])
+        base.verify_kernel_receipt(target, kernel)
         if (target / 'etc/fes-board').read_bytes() != b'de25-nano\n':
             raise ValueError('factory board identity differs')
         marker = json.loads((target / 'usr/share/fes/managed-factory.json').read_text())
@@ -195,8 +197,9 @@ def verify_rootfs(directory, env):
             raise ValueError('factory dual-boot startup differs')
         for name in ('etc/fes-board', 'etc/fes/software-base.json', 'etc/fstab', 'etc/inittab',
                      'etc/mdev.conf', 'etc/init.d/S15fpga', 'etc/init.d/S20mister-network',
-                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
-                     'etc/init.d/S40fes-kit-software', 'usr/share/fes/managed-factory.json',
+                     'etc/init.d/S22fes-provision', 'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
+                     'etc/init.d/S40fes-kit-software', 'etc/init.d/S50dropbear',
+                     'usr/share/fes/managed-factory.json',
                      'usr/share/fes/kernel-modules.json', 'usr/share/mister-runtime/idle.rbf'):
             checked.add(target / name)
         checked.update(p for p in software.rglob('*') if p.is_file() and not p.is_symlink())

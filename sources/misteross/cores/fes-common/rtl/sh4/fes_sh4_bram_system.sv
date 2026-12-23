@@ -54,8 +54,13 @@ module fes_sh4_bram_system #(
     output logic [28:0] pvr_mem_address,
     output logic [3:0]  pvr_mem_mask,
     output logic [31:0] pvr_mem_wdata,
-    output logic [127:0] pvr_mem_pack_data,
-    output logic [3:0] pvr_mem_pack_mask,
+    output logic [511:0] pvr_mem_pack_data,
+    output logic [15:0] pvr_mem_pack_mask,
+    output logic        pvr_hint_valid,
+    output logic [28:0] pvr_hint_address,
+    input  logic        pvr_hint_taken,
+    output logic        pvr_bin_select, pvr_texture_select,
+    input  logic        pvr_bin_pending, pvr_bin_done, pvr_bin_unretired,
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     input  logic [255:0] texture_line,
@@ -565,10 +570,15 @@ module fes_sh4_bram_system #(
         logic [23:0] frame_rgb;
         logic [4:0] completed_lists;
         logic [19:0] submitted_primitives;
-        logic scene_valid, scene_write, select_scene;
+        logic scene_valid, scene_write, scene_granted;
+        // The adapter captures the write only after AW and the final W.
+        // Release the grant, but not the strip or list, at that point.
+        wire select_scene = scene_granted && !pvr_bin_done;
+        assign pvr_bin_select = select_scene && scene_valid;
+        assign pvr_texture_select = select_texture;
         logic [22:0] scene_address;
         logic [31:0] scene_wdata;
-        logic [3:0] scene_pack_mask;
+        logic [15:0] scene_pack_mask;
         logic [23:0] next_opb, itp;
         logic [3:0] render_context;
         // SQ and sort both submit TA packets. Only channel 2 supplies a
@@ -624,10 +634,10 @@ module fes_sh4_bram_system #(
         // holds its payload through the ready edge. A waiting CPU request
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
-        wire grant_port = !port_granted && !writer_valid && pvr_port_valid;
+        wire grant_port = !pvr_bin_pending && !port_granted && !writer_valid && pvr_port_valid;
         wire direct_request = c2_pvr_valid && direct_selected;
-        wire grant_scene = !port_granted && !writer_valid && !pvr_port_valid &&
-                           !direct_request && !texture_valid && scene_valid;
+        wire grant_scene = !pvr_bin_done && !port_granted && !texture_valid && scene_valid &&
+                           (pvr_bin_pending || (!writer_valid && !pvr_port_valid && !direct_request));
         wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
                           (select_writer && writer_valid) || (select_texture && texture_valid) ||
                           (select_scene && scene_valid);
@@ -644,15 +654,18 @@ module fes_sh4_bram_system #(
         end
         always_ff @(posedge clk) begin
             if (reset)
-                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
+                {select_port,select_direct,select_writer,select_texture,scene_granted} <= 0;
             else if (!port_granted) begin
-                if (writer_valid) select_writer <= 1;
+                if (pvr_bin_pending) begin
+                    scene_granted <= grant_scene;
+                    select_texture <= texture_valid;
+                end else if (writer_valid) select_writer <= 1;
                 else if (grant_port) select_port <= 1;
                 else if (direct_request) select_direct <= 1;
                 else if (texture_valid) select_texture <= 1;
-                else if (grant_scene) select_scene <= 1;
+                else if (grant_scene) scene_granted <= 1;
             end else if (!port_valid || port_done)
-                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
+                {select_port,select_direct,select_writer,select_texture,scene_granted} <= 0;
         end
         assign pvr_mem_write = (select_scene && scene_write) || select_writer || select_direct ||
                                (select_port && pvr_port_write);
@@ -669,10 +682,16 @@ module fes_sh4_bram_system #(
                               {2'b0, {2{select_writer}} & writer_trim};
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
                                ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
-        assign pvr_mem_pack_mask = scene_pack_mask & {4{select_scene && scene_write}};
+        assign pvr_mem_pack_mask = scene_pack_mask & {16{select_scene && scene_write}};
         assign framebuffer_write = select_writer && writer_valid;
         assign writer_ready = select_writer && port_done;
         assign texture_ready = select_texture && port_done;
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            pvr_bin_pending |-> !select_direct && !select_writer && !select_port);
+        assert property (@(posedge clk) disable iff (reset)
+            pvr_bin_done |-> scene_valid && scene_write && !select_scene && pvr_bin_pending);
+`endif
         assign direct_ready = select_direct && port_done;
         assign pvr_port_ready = select_port && port_done;
 
@@ -691,6 +710,9 @@ module fes_sh4_bram_system #(
         wire [2:0] writer_span = select_writer ?
             {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
         logic [2:0] texture_write_span;
+        wire [1:0] scene_first = |scene_pack_mask[3:0] ? 0 :
+                                 |scene_pack_mask[7:4] ? 1 :
+                                 |scene_pack_mask[11:8] ? 2 : scene_address[5:4];
         logic opb_row_crosses_page;
         always_ff @(posedge clk) begin
             texture_write <= 0;
@@ -701,8 +723,9 @@ module fes_sh4_bram_system #(
                 // with the grant so the memory port can issue on the next edge.
                 snoop_armed <= 1;
                 texture_write <= 1;
-                texture_write_word <= {2'b10, scene_address[22:2]};
-                texture_write_span <= 0;
+                // Invalidate every physical line between first and last.
+                texture_write_word <= {2'b10,scene_address[22:6],scene_first,scene_address[3:2]};
+                texture_write_span <= {1'b0,scene_address[5:4]} - {1'b0,scene_first};
                 opb_row_crosses_page <= 0;
             end else if (!port_valid || port_done)
                 snoop_armed <= 0;
@@ -743,7 +766,10 @@ module fes_sh4_bram_system #(
             $rose(pvr_mem_valid && snooped_write) |-> texture_write);
         assert property (@(posedge clk) disable iff (reset)
             texture_write && port_valid |-> (pvr_mem_valid && snooped_write &&
-                texture_write_word == pvr_mem_address[24:2] && texture_write_span == writer_span));
+                (select_scene ?
+                 (texture_write_word == {pvr_mem_address[24:6],scene_first,pvr_mem_address[3:2]} &&
+                  {1'b0,scene_first} + texture_write_span == {1'b0,pvr_mem_address[5:4]}) :
+                 (texture_write_word == pvr_mem_address[24:2] && texture_write_span == writer_span))));
 `endif
         // An internal C2 upload has already snooped its addressed line
         // before issue, including VRAM mirrors. Retain the conservative
@@ -814,7 +840,7 @@ module fes_sh4_bram_system #(
                           .PROJECTED_VQ64_MIP(1'b1), .COMBINE_ISP_WRITES(COMBINE_ISP_WRITES)) frame (
             .perspective_dividing(dividing),
             .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
-            .row_pending(writer_valid),
+            .row_pending(writer_valid), .bin_unretired(pvr_bin_unretired),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
@@ -829,12 +855,14 @@ module fes_sh4_bram_system #(
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
             .scene_pack_data(pvr_mem_pack_data), .scene_pack_mask,
-            .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
+            .scene_ready(pvr_bin_done || (select_scene && port_done)), .scene_rdata(pvr_mem_rdata),
             .region_line_available(pvr_region_line_available), .region_snoop(pvr_region_snoop),
             .region_snoop_line(pvr_region_snoop_line),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault), .trace_bin,
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
+            .dual_enable(1'b1), .second_ready(pvr_hint_taken),
+            .second_valid(pvr_hint_valid), .second_address(pvr_hint_address),
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
             .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
             .frame_y(holly_frame_y), .frame_color(holly_frame_color), .frame_rgb
@@ -874,6 +902,7 @@ module fes_sh4_bram_system #(
                {pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last,
                 pvr_port_address, pvr_port_mask, pvr_port_wdata};
         assign pvr_port_ready = pvr_mem_ready;
+        assign {pvr_bin_select, pvr_texture_select, pvr_hint_valid, pvr_hint_address} = '0;
         assign {pvr_mem_pack_data, pvr_mem_pack_mask} = '0;
         assign {holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault, holly_frame_x,
                 holly_primitive_count, holly_frame_y, holly_frame_color} = '0;
@@ -1037,6 +1066,16 @@ module fes_sh4_bram_system #(
         // Decode the store queue at capture rather than feeding the SEND
         // strobe and the physical address back through PVR arbitration.
         logic sq_request, line_inflight, sq_fence_waited;
+        // Only aligned physical Area 3 SQ stores join the WRAM gather.
+        // Keep all eight bus acknowledgements and TA posting intact.
+        wire gather_sq =
+`ifdef FES_DC_WRAM_WRITE_GATHER
+`ifdef FES_DC_WRAM_SQ_GATHER
+            (cpu_mem_sq && cpu_mem_addr[28:26] == 3'b011 &&
+             cpu_mem_wstrb == 4'hf && cpu_mem_addr[1:0] == 0) ||
+`endif
+`endif
+            1'b0;
         wire bridge_watchdog = INTERNAL_HOLLY && abort_sq;
         // A fenced PVR request has not issued, even if the staged packet
         // has just drained. Do not let an aborted owner leave a ghost write.
@@ -1074,7 +1113,7 @@ module fes_sh4_bram_system #(
                     // not acknowledge a replacement external transaction.
                     CAPTURE: if (cpu_mem_valid && !line_inflight && !bridge_watchdog) begin
                         addr <= cpu_mem_addr;
-                        ext_mem_read_line <= cpu_mem_read_line;
+                        ext_mem_read_line <= cpu_mem_read_line || gather_sq;
                         sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};
                         mem_sq <= cpu_mem_sq;
                         wdata <= cpu_mem_wdata;

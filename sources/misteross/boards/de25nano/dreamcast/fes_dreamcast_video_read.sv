@@ -3,6 +3,7 @@
 module fes_dreamcast_video_read (
     input  logic clk, reset,
     input  logic [24:0] guest_address,
+    input  logic [7:0] guest_length,
     input  logic guest_valid, guest_response_ready,
     output logic guest_ready, guest_response_valid,
     input  logic video_read,
@@ -19,6 +20,12 @@ module fes_dreamcast_video_read (
 );
     typedef enum logic [1:0] {SELECT, ADDRESS, RESPONSE} state_t;
     state_t state;
+    // Up to two ordered guest reads can share the fixed read ID.
+    // Once offered to memory the younger address remains stable even
+    // when the first reply arrives or scanout starts requesting service.
+    logic offering, accepted;
+    wire ahead = state == RESPONSE && !video_owner && offering;
+    wire retired = memory_response_valid && memory_response_ready && memory_last;
     logic video_owner, video_bank, draining;
     logic [2:0] video_length, response_left;
     logic [24:0] address;
@@ -32,7 +39,7 @@ module fes_dreamcast_video_read (
 
     assign memory_address = address;
     assign memory_length = {5'b0, video_length};
-    assign memory_valid = !reset && state == ADDRESS;
+    assign memory_valid = !reset && (state == ADDRESS || ahead);
     assign memory_response_ready = !reset && state == RESPONSE && (video_owner || guest_response_ready);
     assign guest_ready = memory_valid && memory_ready && !video_owner;
     assign guest_response_valid = !reset && state == RESPONSE && !video_owner && memory_response_valid;
@@ -49,6 +56,8 @@ module fes_dreamcast_video_read (
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= SELECT;
+            offering <= 0;
+            accepted <= 0;
             video_owner <= 0;
             video_bank <= 0;
             video_length <= 0;
@@ -65,14 +74,31 @@ module fes_dreamcast_video_read (
                 SELECT: if (video_read || guest_valid) begin
                     video_owner <= select_video;
                     video_bank <= video_address[22];
-                    video_length <= select_video ? video_burst : 3'b0;
+                    video_length <= select_video ? video_burst : guest_length[2:0];
                     response_left <= select_video ? video_burst : 3'b0;
                     draining <= 0;
                     address <= select_video ? {2'b0, video_address[21:4], 5'b0} : guest_address;
                     state <= ADDRESS;
                 end
                 ADDRESS: if (memory_ready) state <= RESPONSE;
-                RESPONSE: if (memory_response_valid && memory_response_ready) begin
+                RESPONSE: if (!video_owner) begin
+                    if (retired) begin
+                        if (accepted || (offering && memory_ready))
+                            state <= RESPONSE;
+                        else if (offering)
+                            state <= ADDRESS;
+                        else state <= SELECT;
+                        offering <= 0;
+                        accepted <= 0;
+                    end else if (offering && memory_ready) begin
+                        offering <= 0;
+                        accepted <= 1;
+                    end else if (!offering && !accepted && guest_valid && !video_read) begin
+                        address <= guest_address;
+                        video_length <= guest_length[2:0];
+                        offering <= 1;
+                    end
+                end else if (memory_response_valid && memory_response_ready) begin
                     if (memory_last) state <= SELECT;
                     else if (response_left != 0) response_left <= response_left - 1'b1;
                     else draining <= 1;
@@ -81,4 +107,8 @@ module fes_dreamcast_video_read (
             endcase
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        guest_valid |-> guest_length <= {5'b0,~guest_address[7:5]});
+`endif
 endmodule

@@ -4,10 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image/color"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
+
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
@@ -60,9 +61,7 @@ func TestScreenshotHandlesClampSkipAndDedupe(t *testing.T) {
 func TestCloseDetailDropsScreenshotInflight(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := newTestApp(nil, 800, 600, 10)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(nil, 800, 600)
 	app.details["snes-mario"] = shared.FocusDetail{ScreenshotIDs: []string{handle}}
 	app.detailOpen = true
 	shotCtx, shotCancel := context.WithCancel(context.Background())
@@ -89,17 +88,13 @@ func TestCloseDetailDropsScreenshotInflight(t *testing.T) {
 	}
 }
 
-func TestCloseDetailCancelsScreenshotHTTPAndUnblocksCoverWork(t *testing.T) {
+func TestCloseDetailCancelsScreenshotHTTP(t *testing.T) {
 	marioShots := make([]string, screenshotHandleLimit)
 	for i := range marioShots {
 		marioShots[i] = strings.Repeat(fmt.Sprintf("%02x", i+1), 32)
 	}
 	sonicCover := strings.Repeat("aa", 32)
 	pngBytes := mustPNG(t, 8, 12, color.RGBA{R: 20, G: 80, B: 200, A: 255})
-	coverImg, err := shared.DecodeCover(pngBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var shotStarts atomic.Int64
 	var coverGets atomic.Int64
 	blocked := make(chan struct{})
@@ -157,19 +152,14 @@ func TestCloseDetailCancelsScreenshotHTTPAndUnblocksCoverWork(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Games) == 2 && len(snap.FocusDetail.ScreenshotIDs) == len(marioShots)
-	})
-	app.mu.Lock()
-	app.covers["snes-sonic"] = &coverSlot{phase: coverReady, handle: sonicCover, image: coverImg}
-	app.openDetailLocked()
-	app.mu.Unlock()
+	app := startDetailRoom(t, server, 800, 600)
+	app.HandleCommand(CmdDetails, time.Now())
 	if !app.Snapshot().Detail.Open {
 		t.Fatal("detail should open")
 	}
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return len(snap.FocusDetail.ScreenshotIDs) == len(marioShots)
+	})
 	deadline := time.Now().Add(testwait.Timeout)
 	for {
 		app.Tick(time.Now())
@@ -210,15 +200,6 @@ shotsStarted:
 	if shotStarts.Load() > beforeClose {
 		t.Fatalf("queued stale screenshot GETs ran after close: before=%d after=%d", beforeClose, shotStarts.Load())
 	}
-	app.mu.Lock()
-	app.covers["snes-sonic"] = &coverSlot{phase: coverArtwork, handle: sonicCover}
-	app.mu.Unlock()
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Covers["snes-sonic"] != nil
-	})
-	if coverGets.Load() < 1 {
-		t.Fatal("cover work should run after screenshot cancel")
-	}
 }
 
 func TestWorkerRejectsStaleScreenshotJobBeforeIO(t *testing.T) {
@@ -236,14 +217,11 @@ func TestWorkerRejectsStaleScreenshotJobBeforeIO(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Games) == 1
-	})
 	app.mu.Lock()
-	gen := app.loadGen
+	gen := app.workGen
 	app.shotGen++
 	stale := app.shotGen - 1
 	app.mu.Unlock()
@@ -265,18 +243,17 @@ func TestWorkerRejectsStaleScreenshotJobBeforeIO(t *testing.T) {
 func TestPresentationResultClearsEmptyShotIDs(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := newTestApp(nil, 800, 600, 10)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(nil, 800, 600)
+	mario := availableGame("snes-mario", "Mario", "snes")
 	app.applyResult(workResult{
 		kind:          workPresentation,
 		gameID:        "snes-mario",
 		state:         "offline",
 		screenshotIDs: []string{handle},
-		gen:           app.loadGen,
+		gen:           app.workGen,
 	})
 	app.mu.Lock()
-	if got := app.focusDetailLocked().ScreenshotIDs; len(got) != 1 || got[0] != handle {
+	if got := app.detailForGameLocked(mario).ScreenshotIDs; len(got) != 1 || got[0] != handle {
 		app.mu.Unlock()
 		t.Fatalf("incomplete shots = %#v", got)
 	}
@@ -288,14 +265,14 @@ func TestPresentationResultClearsEmptyShotIDs(t *testing.T) {
 		attribution:   "Data from IGDB.com",
 		summary:       "Jump on turtles.",
 		screenshotIDs: nil,
-		gen:           app.loadGen,
+		gen:           app.workGen,
 	})
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if ids, ok := app.shotIDs["snes-mario"]; ok {
 		t.Fatalf("shotIDs still set: %#v", ids)
 	}
-	detail := app.focusDetailLocked()
+	detail := app.detailForGameLocked(mario)
 	if len(detail.ScreenshotIDs) != 0 {
 		t.Fatalf("stale overlay = %#v", detail.ScreenshotIDs)
 	}
@@ -307,15 +284,13 @@ func TestPresentationResultClearsEmptyShotIDs(t *testing.T) {
 func TestScreenshotDeadlineIsTerminalButCancelIsNot(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := newTestApp(nil, 800, 600, 10)
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.grid.SetCount(1)
+	app := newTestApp(nil, 800, 600)
 	app.details["snes-mario"] = shared.FocusDetail{ScreenshotIDs: []string{handle}}
 	app.detailOpen = true
 	app.applyResult(workResult{
 		kind:   workScreenshot,
 		handle: handle,
-		gen:    app.loadGen,
+		gen:    app.workGen,
 		err:    fmt.Errorf("artwork: %w", context.Canceled),
 	})
 	app.mu.Lock()
@@ -327,7 +302,7 @@ func TestScreenshotDeadlineIsTerminalButCancelIsNot(t *testing.T) {
 	app.applyResult(workResult{
 		kind:   workScreenshot,
 		handle: handle,
-		gen:    app.loadGen,
+		gen:    app.workGen,
 		err:    fmt.Errorf("artwork: %w", context.DeadlineExceeded),
 	})
 	app.mu.Lock()
@@ -504,20 +479,17 @@ func TestAppFocusDetailDecodesStudioPlayersAndScreenshots(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
+	app := startDetailRoom(t, server, 800, 600)
+	app.HandleCommand(CmdDetails, time.Now())
+	if !app.Snapshot().Detail.Open {
+		t.Fatal("Details should open detail")
+	}
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		d := snap.FocusDetail
 		return d.Studio == "Nintendo" && d.Players == "1-2" && d.Summary == "Jump on turtles." &&
 			len(d.ScreenshotIDs) == 3 && d.ScreenshotIDs[0] == shotOK
 	})
-	now := time.Now()
-	app.HandleCommand(CmdDetails, now)
 	snap := app.Snapshot()
-	if !snap.Detail.Open {
-		t.Fatal("Details should open detail")
-	}
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Screenshots[shotOK] != nil
 	})
@@ -551,112 +523,6 @@ func TestAppFocusDetailDecodesStudioPlayersAndScreenshots(t *testing.T) {
 	}
 }
 
-func TestAppDetailFocusEnterLeaveDoesNotStealBindings(t *testing.T) {
-	var launches atomic.Int64
-	var stops atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/api/v1/games":
-			_ = json.NewEncoder(w).Encode(map[string]any{"games": []hostclient.Game{
-				availableGame("snes-mario", "Mario", "snes"),
-				availableGame("megadrive-sonic", "Sonic", "megadrive"),
-			}})
-		case r.URL.Path == "/api/v1/session/launch" && r.Method == http.MethodPost:
-			launches.Add(1)
-			_, _ = io.WriteString(w, `{"state":"active","game_id":"snes-mario","execution":"fpga_native"}`)
-		case r.URL.Path == "/api/v1/session/stop" && r.Method == http.MethodPost:
-			stops.Add(1)
-			_, _ = io.WriteString(w, `{"state":"idle"}`)
-		case r.URL.Path == "/api/v1/session":
-			http.NotFound(w, r)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Games) == 2
-	})
-	now := time.Now()
-	if app.Snapshot().Detail.Open {
-		t.Fatal("detail should start closed")
-	}
-	app.HandleCommand(CmdDetails, now)
-	if !app.Snapshot().Detail.Open {
-		t.Fatal("Details should open detail")
-	}
-	app.HandleCommand(CmdUp, now)
-	if app.Snapshot().Detail.Open {
-		t.Fatal("up should leave detail")
-	}
-	app.HandleCommand(CmdDetails, now)
-	app.HandleCommand(CmdBack, now)
-	if app.Snapshot().Detail.Open {
-		t.Fatal("east/back should leave detail")
-	}
-
-	app.HandleCommand(CmdDetails, now)
-	app.HandleCommand(CmdLayoutCycle, now)
-	snap := app.Snapshot()
-	if !snap.Detail.Open {
-		t.Fatal("select/layout must still cycle while detail is open")
-	}
-	if snap.Grid.Mode != LayoutShelf {
-		t.Fatalf("layout = %s", snap.Grid.Mode)
-	}
-	app.HandleCommand(CmdLayoutCycle, now)
-	app.HandleCommand(CmdLayoutCycle, now)
-	if app.Snapshot().Grid.Mode != LayoutGrid {
-		t.Fatalf("layout after cycle = %s", app.Snapshot().Grid.Mode)
-	}
-
-	app.HandleCommand(CmdSettings, now)
-	if !app.Snapshot().Settings.Open {
-		t.Fatal("guide/settings should open from detail")
-	}
-	if app.Snapshot().Detail.Open {
-		t.Fatal("settings should close detail")
-	}
-	app.HandleCommand(CmdBack, now)
-
-	app.HandleCommand(CmdDetails, now)
-	app.HandleCommand(CmdSearch, now)
-	if !app.Snapshot().SearchOpen {
-		t.Fatal("north/search OSK should open from detail")
-	}
-	if app.Snapshot().Detail.Open {
-		t.Fatal("search should close detail")
-	}
-	app.HandleCommand(CmdBack, now)
-
-	app.HandleCommand(CmdDetails, now)
-	app.HandleCommand(CmdSelect, now)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return launches.Load() >= 1 && (snap.Session.State == "active" || snap.Launch.Phase == "ok" || snap.Launch.HTTPStatus != 0)
-	})
-	if launches.Load() < 1 {
-		t.Fatal("south/A should still launch from detail")
-	}
-
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Session.State == "active" || snap.GPUParked
-	})
-	app.HandleCommand(CmdDown, time.Now())
-	if app.Snapshot().Detail.Open {
-		t.Fatal("session must not enter detail")
-	}
-	app.HandleCommand(CmdBack, time.Now())
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return stops.Load() >= 1
-	})
-	if stops.Load() < 1 {
-		t.Fatal("east/B should still stop the session")
-	}
-}
-
 func TestAppOfflinePresentationOmitsIncompleteDetail(t *testing.T) {
 	var mu sync.Mutex
 	ready := false
@@ -687,11 +553,10 @@ func TestAppOfflinePresentationOmitsIncompleteDetail(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
+	app := startDetailRoom(t, server, 800, 600)
+	app.HandleCommand(CmdDetails, time.Now())
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && snap.FocusDetail.Summary == "" && snap.FocusDetail.Studio == "" && snap.FocusDetail.Players == "" &&
+		return snap.FocusDetail.Summary == "" && snap.FocusDetail.Studio == "" && snap.FocusDetail.Players == "" &&
 			len(snap.FocusDetail.ScreenshotIDs) == 1
 	})
 	mu.Lock()
@@ -701,28 +566,6 @@ func TestAppOfflinePresentationOmitsIncompleteDetail(t *testing.T) {
 		return snap.FocusDetail.Summary == "Jump on turtles." && snap.FocusDetail.Studio == "Nintendo" && snap.FocusDetail.Players == "1" &&
 			len(snap.FocusDetail.ScreenshotIDs) == 0
 	})
-}
-
-func TestAppShelfLastPageDownFocusesActions(t *testing.T) {
-	t.Parallel()
-	app := catalogApp(3)
-	app.SetLayout(LayoutShelf)
-	grid := app.Snapshot().Grid
-	_, end := grid.VisibleRange()
-	if end < 3 {
-		t.Fatalf("expected partial last page visible, got end=%d cols=%d", end, grid.Columns)
-	}
-	if app.Snapshot().Grid.Focus != 0 {
-		t.Fatalf("focus = %d", app.Snapshot().Grid.Focus)
-	}
-	app.HandleCommand(CmdDown, time.Now())
-	snap := app.Snapshot()
-	if !snap.BrowseActions.Focused || snap.Detail.Open {
-		t.Fatalf("shelf last-page down should focus actions, focus=%d", snap.Grid.Focus)
-	}
-	if snap.Grid.Focus != 0 {
-		t.Fatalf("focus moved to %d, want stay on last page start", snap.Grid.Focus)
-	}
 }
 
 func TestAppDetailOpensBeforeScreenshotsArrive(t *testing.T) {
@@ -748,12 +591,7 @@ func TestAppDetailOpensBeforeScreenshotsArrive(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
-	app.Start(t.Context())
-	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return !snap.Loading && len(snap.Games) == 1
-	})
+	app := startDetailRoom(t, server, 800, 600)
 	app.HandleCommand(CmdDetails, time.Now())
 	snap := app.Snapshot()
 	if !snap.Detail.Open {
@@ -762,4 +600,28 @@ func TestAppDetailOpensBeforeScreenshotsArrive(t *testing.T) {
 	if snap.Screenshots[strings.Repeat("cd", 32)] != nil {
 		t.Fatal("missing screenshot should not appear as a decoded still")
 	}
+}
+
+// detailRoomScript publishes one ready game, the subject of Details.
+const detailRoomScript = `
+function load()
+  destination.set({ kind = "game", label = "Mario", game_id = "snes-mario", system = "snes", matches = {
+    { id = "snes-mario", title = "Mario", system = "snes", launchable = true, state = "available" },
+  }})
+end
+function draw() gfx.rect(0, 0, 10, 10, "#fff") end
+`
+
+// startDetailRoom starts an app on server's host with a room that publishes
+// snes-mario, so Y opens its Details.
+func startDetailRoom(t *testing.T, server *httptest.Server, w, h int) *App {
+	t.Helper()
+	app := newTestApp(NewClient(server.URL, server.Client()), w, h)
+	app.SetPrefsPath(t.TempDir() + "/tenfoot.json")
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, "mario", detailRoomScript)}), "")
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+	openTestRoom(t, app, "mario")
+	waitSnapshot(t, app, func(snap Snapshot) bool { return snap.Room.Open && snap.Room.Destination.Set() })
+	return app
 }

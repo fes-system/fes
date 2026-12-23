@@ -17,7 +17,7 @@ module fes_sh4_icache_tb(input logic clk, output logic done);
         .array_write(1'b0), .array_address(11'b0), .array_wdata(32'b0),
         .array_ready(unused_array_ready), .array_complete(unused_array_complete), .array_rdata(unused_array_rdata),
         .invalidate_all(1'b0),
-        .clk, .reset, .flush, .invalidate, .invalidate_index(8'hf0),
+        .clk, .reset, .flush, .refill_flush(flush), .invalidate, .invalidate_index(8'hf0),
         .lookup, .lookup_pc, .cacheable, .instruction_valid, .instruction, .a_register, .a_from_gbr, .consume,
         .read_valid, .read_line, .read_addr, .read_ready, .response_valid, .response_last, .response_data
     );

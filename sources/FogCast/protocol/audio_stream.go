@@ -62,11 +62,15 @@ type AudioChunkMetadata struct {
 	SampleFormat string `json:"sample_format"`
 	Frames       uint32 `json:"frames"`
 	ByteCount    uint32 `json:"byte_count"`
-	Sequence     uint32 `json:"sequence"`
-	MonotonicNS  uint64 `json:"monotonic_ns"`
-	CoreID       string `json:"core_id,omitempty"`
-	PackageID    string `json:"package_id,omitempty"`
-	Generation   uint64 `json:"core_generation,omitempty"`
+	// FirstSequence and Sequence are the first and last tap blocks in the
+	// chunk. FirstSequence is 0 when the source does not report it.
+	FirstSequence uint32 `json:"first_sequence,omitempty"`
+	Sequence      uint32 `json:"sequence"`
+	// MonotonicNS is when the first block was captured.
+	MonotonicNS uint64 `json:"monotonic_ns"`
+	CoreID      string `json:"core_id,omitempty"`
+	PackageID   string `json:"package_id,omitempty"`
+	Generation  uint64 `json:"core_generation,omitempty"`
 }
 
 // CapturedAudio holds one PCM chunk along with its metadata.
@@ -104,12 +108,27 @@ func SetAudioStreamHeaders(h http.Header, meta AudioChunkMetadata) {
 // RawAudioStreamHeader describes the 32-byte little-endian FESA header
 // preceding each PCM payload on framed audio streams.
 type RawAudioStreamHeader struct {
-	SampleRate   uint32
-	Channels     uint8
-	Format       uint8
-	Sequence     uint32
-	MonoNS       uint64
-	PayloadBytes uint32
+	SampleRate    uint32
+	Channels      uint8
+	Format        uint8
+	Sequence      uint32 // last tap block in the payload
+	MonoNS        uint64 // when the first block was captured
+	PayloadBytes  uint32
+	FirstSequence uint32 // first tap block in the payload; 0 if not reported
+}
+
+// Follows reports whether h's payload continues prev's without lost samples.
+// A sender that does not report FirstSequence puts one block in each payload.
+func (h RawAudioStreamHeader) Follows(prev RawAudioStreamHeader) bool {
+	first := h.FirstSequence
+	if first == 0 {
+		first = h.Sequence
+	}
+	want := prev.Sequence + 1
+	if want == 0 { // sequence numbers skip 0
+		want = 1
+	}
+	return first == want
 }
 
 // EncodeRawAudioStreamHeader encodes h into a 32-byte little-endian FESA header.
@@ -130,7 +149,7 @@ func EncodeRawAudioStreamHeader(h RawAudioStreamHeader) ([RawAudioStreamHeaderBy
 	binary.LittleEndian.PutUint32(out[12:16], h.Sequence)
 	binary.LittleEndian.PutUint64(out[16:24], h.MonoNS)
 	binary.LittleEndian.PutUint32(out[24:28], h.PayloadBytes)
-	// out[28:32] reserved2 = 0
+	binary.LittleEndian.PutUint32(out[28:32], h.FirstSequence)
 	return out, nil
 }
 
@@ -152,6 +171,7 @@ func DecodeRawAudioStreamHeader(buf [RawAudioStreamHeaderBytes]byte) (RawAudioSt
 	h.Sequence = binary.LittleEndian.Uint32(buf[12:16])
 	h.MonoNS = binary.LittleEndian.Uint64(buf[16:24])
 	h.PayloadBytes = binary.LittleEndian.Uint32(buf[24:28])
+	h.FirstSequence = binary.LittleEndian.Uint32(buf[28:32])
 	if h.SampleRate == 0 || h.Channels == 0 || h.PayloadBytes == 0 || h.PayloadBytes > MaxAudioChunkBytes {
 		return h, errors.New("invalid raw audio stream geometry")
 	}

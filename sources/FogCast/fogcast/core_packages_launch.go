@@ -48,9 +48,13 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var hardDisk *hardDiskSource
 	var floppies []*floppySource
 	var cd *cdSource
+	var gd *catalog.PceCDImage
 	var imageSHA string
 	defer func() {
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
+		if gd != nil {
+			resultErr = errors.Join(resultErr, gd.Close())
+		}
 		for _, f := range floppies {
 			resultErr = errors.Join(resultErr, f.Close())
 		}
@@ -88,6 +92,17 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 		if protocol.RequiresCoreMedia(inspection.Descriptor) && !(inspection.Descriptor.ROM != nil && inspection.Descriptor.ROM.Role == "cartridge") && !entry.HasMedia() && snap.directCD == nil {
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "application requires selected library media before launch"}
+		}
+		if entry.CoreID == protocol.DreamcastCore {
+			if !protocol.DeclaresDreamcast(inspection.Descriptor) || entry.HasMedia() {
+				return coreLoadSource{}, directCDPackageError("select the DE25 CPU HDMI Dreamcast package")
+			}
+			gd, err = s.readDreamcast(ctx, entry.GameID, snap.directCD != nil)
+			if err != nil {
+				return coreLoadSource{}, err
+			}
+			return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, dreamcast: gd, activationBudget: max(5*time.Minute, CdImportBudget(gd.Size)),
+				machine: &protocol.LibraryMachineBinding{GameID: entry.GameID, DreamcastImage: gd.Digest}}, nil
 		}
 		if inspection.Descriptor.Format == 5 && entry.FirmwareRequired {
 			return coreLoadSource{}, protocol.FirmwareAdmissionError("static packages contain sealed firmware; a later firmware upload is unsupported")
@@ -466,10 +481,11 @@ type coreLoadSource struct {
 	size              int64
 	body              io.Reader
 	entry             *catalog.CoreEntry
+	dreamcast         *catalog.PceCDImage
 	// typedMedia says a streamed file loads only as the type its extension
 	// names, so the kit must read that extension.
 	typedMedia bool
-	// machine binds an AT or XT launch to its game and media.
+	// machine binds staged launch media to its library game.
 	// hardDisk uploads that disk when the kit does not hold it yet.
 	machine *protocol.LibraryMachineBinding
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than

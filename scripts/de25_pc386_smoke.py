@@ -1019,10 +1019,12 @@ class Smoke:
         boot_iso = cd_dir / "boot-fd144.iso"
         boot_iso.write_bytes(make_eltorito_iso(boot_src.read_bytes(), media_type=2))
 
-        marker1 = numeric_marker()
-        marker2 = numeric_marker()
-        while marker2 == marker1:
-            marker2 = numeric_marker()
+        markers = []
+        while len(markers) < 3:
+            marker = numeric_marker()
+            if marker not in markers:
+                markers.append(marker)
+        marker1, marker2, copied_marker = markers
 
         disc1_iso = cd_dir / "disc1-data.iso"
         disc1_iso.write_bytes(make_data_iso({21: (marker1 + "\r\n$").encode("ascii")}))
@@ -1032,10 +1034,12 @@ class Smoke:
         probe_floppy.write_bytes(bytes(1440 * 1024))
         subprocess.run(["mformat", "-i", str(probe_floppy), "-f", "1440", "-v", "ATAPI", "::"],
                        check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
-        staged = stage_dir / "ATAPITST.COM"
-        staged.write_bytes(ATAPI_SMOKE_COM)
-        subprocess.run(["mcopy", "-m", "-i", str(probe_floppy), str(staged), "::ATAPITST.COM"],
-                       check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
+        for dest_name, content in (("ATAPITST.COM", ATAPI_SMOKE_COM),
+                                   ("COPIED.TXT", (copied_marker + "\r\n").encode("ascii"))):
+            staged = stage_dir / dest_name
+            staged.write_bytes(content)
+            subprocess.run(["mcopy", "-m", "-i", str(probe_floppy), str(staged), "::" + dest_name],
+                           check=True, env=mtools_env, capture_output=True, text=True, timeout=20)
         probe_installed = self.cli("core-media-install", str(probe_floppy))
         probe_id = probe_installed.get("media_id", "")
         require(re.fullmatch(r"[0-9a-f]{64}", probe_id) is not None,
@@ -1045,7 +1049,7 @@ class Smoke:
             "boot_iso": install_cd(boot_iso),
             "disc1_iso": {**install_cd(disc1_iso), "marker": marker1},
             "disc2_cue": {**install_cd(disc2_cue), "marker": marker2},
-            "probe_floppy": {"path": str(probe_floppy), "media_id": probe_id},
+            "probe_floppy": {"path": str(probe_floppy), "media_id": probe_id, "marker": copied_marker},
         }
         self.record("cd_fixtures", fixtures)
         return fixtures
@@ -1069,8 +1073,13 @@ class Smoke:
 
     def cd_live_smoke(self, game, fixtures, native=False):
         self.cli("insert-floppy", "A", game, fixtures["probe_floppy"]["media_id"])
+        self.dos_command("cls")
         self.dos_command("copy /y a:\\atapitst.com c:\\atapitst.com")
-        self.wait_ocr("cd_probe_copied", r"=>>|copied")
+        # FreeCOM prints "source =>> destination" before it copies any data, and
+        # deletes the destination if the copy fails. So test for the file, and
+        # print a marker that is only in COPIED.TXT, never in a typed command.
+        self.dos_command("if exist c:\\atapitst.com type a:\\copied.txt")
+        self.wait_marker("cd_probe_copied", fixtures["probe_floppy"]["marker"])
         self.cli("eject-floppy", "A")
 
         self.cli("insert-cd", game, fixtures["disc1_iso"]["media_id"])

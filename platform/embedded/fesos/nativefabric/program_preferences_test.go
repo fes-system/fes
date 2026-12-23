@@ -38,7 +38,7 @@ func preferenceMenuFixture(t *testing.T, persistent bool) (*programMenuFixture, 
 	t.Helper()
 	var prefs *ProgramPreferences
 	f := newProgramMenuFixtureContext(t, context.Background(), "", func(f *programMenuFixture) {
-		f.r.f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{"home":"library","attract_enabled":false}`)}
+		f.r.f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{"attract_enabled":false}`)}
 		var err error
 		prefs, err = LoadProgramPreferences(context.Background(), f.r.f.store, persistent)
 		if err != nil {
@@ -53,11 +53,11 @@ func preferenceMenuFixture(t *testing.T, persistent bool) (*programMenuFixture, 
 
 func TestProgramPreferencesCheckpointLaunchReturnAndShutdown(t *testing.T) {
 	f, prefs := preferenceMenuFixture(t, true)
-	app := tenfoot.NewApp(nil, 640, 480, 100)
+	app := tenfoot.NewApp(nil, 640, 480)
 	if err := app.SetPreferenceStore(prefs); err != nil {
 		t.Fatal(err)
 	}
-	app.HandleCommand(tenfoot.CmdLayoutCycle, time.Time{})
+	app.HandleCommand(tenfoot.CmdSafeAreaIn, time.Time{})
 	if !prefs.PreferenceSaveState().Pending || f.r.f.files.preferenceWrites != 0 {
 		t.Fatal("menu setting touched contained SD")
 	}
@@ -70,7 +70,7 @@ func TestProgramPreferencesCheckpointLaunchReturnAndShutdown(t *testing.T) {
 		t.Fatal("launch missed active SD checkpoint")
 	}
 	first := bytes.Clone(f.r.f.files.files[packagestore.PreferencesPath].Data)
-	app.HandleCommand(tenfoot.CmdLayoutCycle, time.Time{})
+	app.HandleCommand(tenfoot.CmdSafeAreaIn, time.Time{})
 	if !prefs.PreferenceSaveState().Pending || f.r.f.files.preferenceWrites != 1 {
 		t.Fatal("running change accessed SD")
 	}
@@ -80,7 +80,7 @@ func TestProgramPreferencesCheckpointLaunchReturnAndShutdown(t *testing.T) {
 	if prefs.PreferenceSaveState().Pending || f.r.f.files.preferenceWrites != 2 || bytes.Equal(first, f.r.f.files.files[packagestore.PreferencesPath].Data) {
 		t.Fatal("return missed latest settings")
 	}
-	app.HandleCommand(tenfoot.CmdLayoutCycle, time.Time{})
+	app.HandleCommand(tenfoot.CmdSafeAreaIn, time.Time{})
 	configurations := f.r.f.cpu.configurations
 	if err = f.s.ParkMenu(context.Background()); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestProgramPreferencesCheckpointLaunchReturnAndShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored := tenfoot.NewApp(nil, 640, 480, 100)
+	restored := tenfoot.NewApp(nil, 640, 480)
 	if err = restored.SetPreferenceStore(reloaded); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestProgramPreferencesFailuresDoNotReplayOrProgramAfterUnknownWrite(t *test
 		t.Run(fault.Error(), func(t *testing.T) {
 			f, prefs := preferenceMenuFixture(t, true)
 			f.r.f.files.preferenceWrite = func() error { return fault }
-			if err := prefs.WritePreferences([]byte(`{"layout":"shelf"}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
+			if err := prefs.WritePreferences([]byte(`{"safe_area_pct":0.06}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
 				t.Fatal(err)
 			}
 			request, _, _ := addROMProgram(t, f.r, 0, 8192)
@@ -147,7 +147,7 @@ func TestProgramPreferencesFailuresDoNotReplayOrProgramAfterUnknownWrite(t *test
 
 func TestProgramPreferencesConcurrentUpdateRemainsPending(t *testing.T) {
 	f, prefs := preferenceMenuFixture(t, true)
-	old, newer := []byte(`{"layout":"shelf"}`), []byte(`{"layout":"list"}`)
+	old, newer := []byte(`{"safe_area_pct":0.06}`), []byte(`{"layout":"list"}`)
 	if err := prefs.WritePreferences(old); !errors.Is(err, tenfoot.ErrPreferencesPending) {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestProgramPreferencesShutdownWriteFailure(t *testing.T) {
 		t.Run(fault.Error(), func(t *testing.T) {
 			f, prefs := preferenceMenuFixture(t, true)
 			f.r.f.files.preferenceWrite = func() error { return fault }
-			if err := prefs.WritePreferences([]byte(`{"layout":"shelf"}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
+			if err := prefs.WritePreferences([]byte(`{"safe_area_pct":0.06}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
 				t.Fatal(err)
 			}
 			err := f.s.ParkMenu(context.Background())
@@ -252,7 +252,7 @@ func TestProgramPreferencesAllowCreateMissingFile(t *testing.T) {
 func TestProgramPreferencesCheckpointPendingInSharedMode(t *testing.T) {
 	ctx := context.Background()
 	f, _, _ := newSharedMenuFixture(t)
-	f.r.f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{"home":"library","attract_enabled":false}`)}
+	f.r.f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{"attract_enabled":false}`)}
 	prefs, err := LoadProgramPreferences(ctx, f.r.f.store, true)
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +269,7 @@ func TestProgramPreferencesCheckpointPendingInSharedMode(t *testing.T) {
 		t.Fatalf("writes when idle = %d, want 0", f.r.f.files.preferenceWrites)
 	}
 
-	if err := prefs.WritePreferences([]byte(`{"layout":"shelf"}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
+	if err := prefs.WritePreferences([]byte(`{"safe_area_pct":0.06}`)); !errors.Is(err, tenfoot.ErrPreferencesPending) {
 		t.Fatalf("WritePreferences: %v", err)
 	}
 	if err := f.s.CheckpointPendingPreferences(ctx); err != nil {
@@ -278,7 +278,7 @@ func TestProgramPreferencesCheckpointPendingInSharedMode(t *testing.T) {
 	if prefs.PreferenceSaveState().Pending || prefs.PreferenceSaveState().Failed || f.r.f.files.preferenceWrites != 1 {
 		t.Fatalf("after checkpoint state=%+v writes=%d", prefs.PreferenceSaveState(), f.r.f.files.preferenceWrites)
 	}
-	if got := string(f.r.f.files.files[packagestore.PreferencesPath].Data); got != `{"layout":"shelf"}` {
+	if got := string(f.r.f.files.files[packagestore.PreferencesPath].Data); got != `{"safe_area_pct":0.06}` {
 		t.Fatalf("flushed preferences = %q", got)
 	}
 }

@@ -18,10 +18,9 @@ func TestKitNameDefaultsRenamesAndSurvivesFactoryReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := newRoomHost(t)
-	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720)
 	app.SetPrefsPath(path)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-	app.SetHomeRooms(true)
 	app.SetHomeRoom(defaultHomeID)
 	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 	app.SetFirstRun(true)

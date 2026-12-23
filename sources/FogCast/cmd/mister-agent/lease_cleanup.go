@@ -26,7 +26,16 @@ func kitLeaseCleanup(ctx context.Context, probe func(context.Context) bool, obse
 	}
 	status, stopErr := stop(ctx)
 	if stopErr != nil || status.State != protocol.StateIdle {
-		cleanupErr = errors.Join(cleanupErr, errors.New("kit runtime did not become idle"))
+		return errors.Join(cleanupErr, errors.New("kit runtime did not become idle"))
+	}
+	if cleanupErr != nil && peripherals != nil {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(cleanupErr, err)
+		}
+		cleanupErr = peripherals(ctx)
+		if err := ctx.Err(); err != nil {
+			return errors.Join(cleanupErr, err)
+		}
 	}
 	return cleanupErr
 }

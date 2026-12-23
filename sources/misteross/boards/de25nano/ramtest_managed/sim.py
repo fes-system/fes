@@ -70,6 +70,10 @@ def run():
         ('video-sweep', 'fes_de25_ramtest_video', ['-GSWEEP_CELLS=90', '-GSWEEP_ROW_CELLS=30', '-GSWEEP_CLOCK_MIN=2',
                                                    '-CFLAGS', '-O2 -DSWEEP_CELLS=90'],
          ['fes_de25_ramtest_video.v', 'ram_font.v'], 'status_video_tb.cpp'),
+        # A fixed-capture model's screen: no eye, its one sample.
+        ('video-fixed', 'fes_de25_ramtest_video', ['-GSWEEP_CELLS=75', '-GSWEEP_ROW_CELLS=25', '-GSWEEP_CLOCK_MIN=3',
+                                                   '-GFIXED=1', '-CFLAGS', '-O2 -DSWEEP_CELLS=75'],
+         ['fes_de25_ramtest_video.v', 'ram_font.v'], 'status_video_tb.cpp'),
         # The sweep's capture clock: live whole-VCO steps of the machine PLL's counter (capture_step.v).
         ('capture-step', 'fes_de25_capture_step', ['-GRETRY_CYCLES=20'], [], 'capture_step_tb.cpp'),
         # The bench's SDRAM answers on the falling machine clock: the

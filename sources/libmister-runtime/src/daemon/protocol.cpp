@@ -31,6 +31,22 @@ using detail::StringMember;
 Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
 {
 	Error error;
+	if (Find(root, "image_path")) {
+		const char* const keys[] = {"protocol", "operation", "package_path", "package_id", "image_path"};
+		const std::string *path = nullptr, *id = nullptr, *image = nullptr;
+		if (!HasOnly(root, keys, 5, &error) ||
+			!StringMember(root, "package_path", &path, &error) ||
+			!StringMember(root, "package_id", &id, &error) ||
+			!StringMember(root, "image_path", &image, &error))
+			return error;
+		if (!Path(*path) || !PackageID(*id) || !Path(*image))
+			return Invalid("invalid staged Dreamcast launch request");
+		parsed->operation = Operation::load_dreamcast_core;
+		parsed->package_path = *path;
+		parsed->package_id = *id;
+		parsed->dreamcast = {"", "", "", *image};
+		return {};
+	}
 	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
 		"bios_path", "gdi_path", "flash_path"};
 	if (!HasOnly(root, fields, 7, &error)) return error;
@@ -68,6 +84,26 @@ Error ParseConfigureMenu(const json::Value& root, Request* parsed)
 	return {};
 }
 
+Error ParseDisplayRefresh(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "refresh_hz"};
+	if (!HasOnly(root, fields, 3, &error)) return error;
+	std::uint64_t hz = 0;
+	if (!Generation(Find(root, "refresh_hz"), &hz) || (hz != 50 && hz != 60))
+		return Invalid("display_refresh refresh_hz must be 50 or 60");
+	parsed->refresh_hz = static_cast<std::uint32_t>(hz);
+	parsed->operation = Operation::display_refresh;
+	return {};
+}
+Error ParseDisplayEdid(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation"};
+	if (!HasOnly(root, fields, 2, &error)) return error;
+	parsed->operation = Operation::display_edid;
+	return {};
+}
 Error ParseSessionDisplay(const json::Value& root, Request* parsed)
 {
 	Error error;
@@ -735,10 +771,10 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 		if (req.bundle_path.empty() && req.package_id.empty())
 			return Invalid("hdmi_pr_shell_start requires bundle_path or package_id");
 	} else if (action == HdmiPrShellAction::switch_persona) {
-		const char* const fields[] = {"protocol", "operation", "persona", "firmware_path", "requires_hps_window"};
+		const char* const fields[] = {"protocol", "operation", "persona", "firmware_path", "requires_hps_window", "game_id", "ata_disk"};
 		const std::string* persona = nullptr;
 		const std::string* firmware = nullptr;
-		if (!HasOnly(root, fields, 5, &error) || !StringMember(root, "persona", &persona, &error))
+		if (!HasOnly(root, fields, 7, &error) || !StringMember(root, "persona", &persona, &error))
 			return error;
 		if (persona->empty() || persona->size() > 128)
 			return Invalid("hdmi_pr_shell_switch requires a non-empty persona");
@@ -756,6 +792,19 @@ Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Reques
 			if (window->type != json::Type::boolean)
 				return Invalid("hdmi_pr_shell requires_hps_window must be boolean");
 			req.requires_hps_window = window->boolean_value;
+		}
+		const auto* disk = Find(root, "ata_disk");
+		const auto* game = Find(root, "game_id");
+		if ((disk != nullptr) != (game != nullptr))
+			return Invalid("hdmi_pr_shell_switch requires both game_id and ata_disk");
+		if (disk) {
+			if (game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
+				return Invalid("invalid hard-disk game identity");
+			error = detail::ParseAtaDisk(root, *disk, parsed);
+			if (!error.ok()) return error;
+			req.game_id = game->string_value;
+			req.has_ata_disk = true;
+			req.ata_disk = parsed->ata_disk;
 		}
 		req.persona = *persona;
 	} else {
@@ -835,6 +884,10 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 		return ParseMenuFrameRequest(root, operation, parsed);
 	if (operation == "menu_frame_commit")
 		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "display_refresh")
+		return ParseDisplayRefresh(root, parsed);
+	if (operation == "display_edid")
+		return ParseDisplayEdid(root, parsed);
 	if (operation == "menu_audio")
 		return ParseMenuAudio(root, parsed);
 	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")

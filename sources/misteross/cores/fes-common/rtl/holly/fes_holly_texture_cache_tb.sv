@@ -16,7 +16,12 @@ module fes_holly_texture_cache_tb;
         clk = 0;
         forever #5ns clk = !clk;
     end
-    fes_holly_texture_cache dut (.*);
+    logic second_valid, probe_enable = 0, probe_grant, probe_hit;
+    logic [28:0] second_address;
+    logic [3:0][3:0] stream_offsets = 16'h7654;
+    logic [3:0][7:0] stream_chroma;
+    fes_holly_texture_cache dut (
+        .dual_enable(1'b1), .second_ready(1'b1), .*);
 
     task automatic fetch(input logic [22:2] word_addr, input logic [15:0] color,
                          input bit expect_miss, input bit snoop_on_fill = 0);
@@ -275,7 +280,7 @@ module fes_holly_texture_cache_tb;
         // A word write during LOOKUP forces the active line to retry.
         // The refill replaces that line without losing the other hits.
         fetch('h840, 'h8888, 1);
-        fetch('h1080, 'h9999, 1);
+        fetch('h10c0, 'h9999, 1);
         fetch(8, 'h7777, 1);
         fetch(0, 'h4444, 1);
         request_address = 0;
@@ -329,11 +334,42 @@ module fes_holly_texture_cache_tb;
         write_span = 0;
         retry_zero(16'hefed);
         // The wrapped row clears line one's group but spares the higher
-        // hash bits of physical lines 0x108 and 0x210.
+        // indices of physical lines 0x108 and 0x218.
         fetch(8, 'haaaa, 1);
         fetch('h840, 'h8888, 0);
-        fetch('h1080, 'h9999, 0);
-        $display("Texture cache group refill, concurrent snoop and global flush PASS");
+        fetch('h10c0, 'h9999, 0);
+        // In the 512-entry cache line 0x210 folds onto line zero. While
+        // the conflicting fill waits, probe a hit, then a different miss.
+        request_address = 22'('h1080 << 1);
+        request_valid = 1;
+        @(negedge clk);
+        request_valid = 0;
+        @(negedge clk);
+        assert (read_valid && read_address == 29'h04004200 && !response_valid);
+        probe_enable = 1;
+        request_valid = 1;
+        request_address = 22'('h840 << 1);
+        #1;
+        assert (probe_grant && !request_ready);
+        @(negedge clk);
+        assert (probe_hit && !second_valid && !response_valid);
+        assert (response_data == 16'h888c && stream_chroma == 32'h8d8c8f8e);
+        request_address = 22'('h2000 << 1);
+        @(negedge clk);
+        assert (!probe_hit && second_valid && second_address == 29'h04008000);
+        assert (read_valid && read_address == 29'h04004200 && !response_valid);
+        request_valid = 0;
+        probe_enable = 0;
+        read_data[15:0] = 16'hbaba;
+        read_ready = 1;
+        @(negedge clk);
+        read_ready = 0;
+        @(negedge clk);
+        assert (response_valid && response_data == 16'hbaba);
+        @(negedge clk);
+        fetch('h1080, 'hbaba, 0);
+        fetch(0, 'hefed, 1);
+        $display("Texture cache group refill, probes, concurrent snoop and global flush PASS");
         $finish;
     end
 endmodule

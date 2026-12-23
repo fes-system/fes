@@ -2056,6 +2056,19 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	mister::MenuDisplayInfo info;
 	assert(f.runtime.PresentMenuFrame(opened.generation, *frame, &info).ok());
 	assert(f.hardware.menu_present_calls == 1);
+	// The HDMI rate reaches the hardware mid-session and disturbs nothing.
+	assert(f.runtime.SetDisplayRefresh(50).ok());
+	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
+	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	mister::DisplayEdid edid;
+	f.hardware.display_edid.result = mister::DisplayEdid::Result::none;
+	assert(f.runtime.ReadDisplayEdid(&edid).ok() && edid.result == mister::DisplayEdid::Result::none);
+	f.hardware.display_edid_result = {ErrorCode::unsupported_interface, "not now", "menu"};
+	assert(f.runtime.ReadDisplayEdid(&edid).code == ErrorCode::unsupported_interface);
+	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
+	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
+	assert(f.runtime.status().state == State::running_development);
+	assert(f.runtime.status().menu_display.generation == opened.generation);
 	assert(f.runtime.SetSessionDisplay(id, generation,false,false).ok());
 	const auto closed = f.runtime.status();
 	assert(closed.state == State::running_development && closed.generation == generation);
@@ -3572,6 +3585,32 @@ int main(int argc, char** argv)
 	TestCpuHdmiRuntimeLifecycle();
 	TestHdmiPrShellCpuHdmiLifecycle();
 #endif
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		mister::MediaUnitCapability unit;
+		unit.unit = 0;
+		unit.interface = {"fes.media.ata-disk", 1, 0};
+		unit.persistence_mode = "persistent";
+		unit.game_id = "dos";
+		unit.base_media_id = std::string(64, 'a');
+		f.hardware.supported.media_units = {unit};
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pc286";
+		req.game_id = "dos";
+		req.has_ata_disk = true;
+		req.ata_disk.path = "/tmp/dos.img";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_last_has_ata && f.hardware.hdmi_pr_shell_last_game_id == "dos");
+		assert(f.hardware.hdmi_pr_shell_last_ata.path == "/tmp/dos.img");
+		assert(f.runtime.status().core_data.mode == "persistent");
+	}
 	{
 		Fixture f;
 		const std::string menu_id(64, 'a');
