@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.7 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.13 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -28,7 +28,8 @@
 //                      filled; refused unless FILE_READY and the bank has room
 //   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
 //                      the shell strobes them into hps_io (fes_mister_file_burst)
-//                      while the host holds the file target selected (1.6)
+//                      while the host holds the file target selected (1.6),
+//                      or the user target (1.13)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.

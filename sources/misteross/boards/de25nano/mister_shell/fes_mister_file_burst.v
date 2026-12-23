@@ -13,8 +13,10 @@
 // alone crosses a two-stage synchronizer; the count is held until the core
 // side flips the bank's done toggle back. The bank's words sit in a
 // dual-clock RAM written well before the commit crosses. The core side
-// drains banks in commit order, and only while the host has the file target
-// selected with its own strobe low.
+// drains banks in commit order, and only while the host has the file target,
+// or from 1.13 the user target, selected with its own strobe low. Sector data
+// (UIO_SECTOR_RD, 0x17) has no wait of its own: the host bursts it only to a core
+// that stores a word on every strobe.
 module fes_mister_file_burst #(
     parameter BANK_BITS = 10                // 1024 words a bank
 ) (
@@ -28,7 +30,7 @@ module fes_mister_file_burst #(
     output reg                  fault = 1'b0,   // a write this clock was refused
     // Core side.
     input  wire                 core_clk,
-    input  wire                 file_selected,  // the host's file select, its strobe low
+    input  wire                 data_selected,  // the host's file or user select, its strobe low
     input  wire                 io_ack,
     output wire                 active,         // drives io_din and io_clk
     output reg                  file_clk = 1'b0,
@@ -107,7 +109,7 @@ module fes_mister_file_burst #(
         pair <= pairs[{drain, pair_index}];
         case (state)
             IDLE:
-                if (committed && file_selected && !io_ack) begin
+                if (committed && data_selected && !io_ack) begin
                     // The count was held from before the commit toggle flipped.
                     drain_count <= drain ? held_b : held_a;
                     next_word <= {(BANK_BITS + 1){1'b0}};

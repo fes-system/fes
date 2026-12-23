@@ -31,7 +31,11 @@ description: >-
   drained. 1.7 adds the board's second SDRAM chip for a port whose reviewed
   SDRAM table asks for both: the core's SDRAM_nCS picks the chip, as on
   MiSTer's 128 MB module (DRAM_CS_n[1] its inverse), and STATUS
-  SDRAM_TWO_CHIPS says the image was built so. CLK_AUDIO, SD-SPI, UART's other pins,
+  SDRAM_TWO_CHIPS says the image was built so. 1.8 to 1.12 are
+  reserved: the picture shape (PR 821), its rotation (850), audio capture
+  (891), the SDRAM read phase and the FPGA memory's status (907). 1.13 lets the 1.6 burst carry sector
+  data too: the shell strobes a committed bank while the host holds the user
+  target selected after a 0x17 command word. CLK_AUDIO, SD-SPI, UART's other pins,
   the user port, the ADC and the framebuffer are not offered yet; a minor adds
   each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -39,14 +43,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 7
+minor: 13
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010007
+    value: 0x0001000d
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan

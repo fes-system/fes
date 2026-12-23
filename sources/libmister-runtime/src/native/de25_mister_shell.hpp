@@ -46,6 +46,7 @@ public:
 	Error SynchronizeCore(std::uint64_t absolute_deadline_ms) override;
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& request,
 		std::vector<std::uint16_t>* response, std::uint64_t absolute_deadline_ms) override;
+	Error WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t absolute_deadline_ms) override;
 	// The image is a fes.mister-shell of the runtime's major, offering at
 	// least the minor its package declares.
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
@@ -66,6 +67,8 @@ public:
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Transfer(std::uint8_t target, const std::vector<std::uint16_t>& request,
+		std::vector<std::uint16_t>* response, bool burst, std::uint64_t deadline);
 	Error Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;

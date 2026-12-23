@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "65875361112a5b9ed6d3460d28a9a427121467f4",
-    "note": "Reviewed fes.mister-shell 1.7 ABI contract (both board SDRAM chips for a port whose reviewed SDRAM table asks for them; STATUS SDRAM_TWO_CHIPS) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "993a19491eb7f2115a712b516726e3bebd733791890777173c9719ac1e85731b"
+    "runtime_base_commit": "12f0622788554edb98258bfb7a27e8525e127f55",
+    "note": "Reviewed fes.mister-shell 1.13 ABI contract (the file burst also carries sector data to the user target; 1.8 to 1.12 are reserved by open PRs) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "d678ff13f79b66e729debc222a768ec04c58cd632b104d85b1be5e315df9849e"
   },
   "abi_major": 1,
-  "abi_minor": 7,
+  "abi_minor": 13,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65543,
+    "FesMisterShellVersion": 65549,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -30,5 +30,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "pending: 1.13 sector burst on mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

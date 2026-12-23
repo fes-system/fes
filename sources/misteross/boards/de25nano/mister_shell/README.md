@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.6)
+# DE25 MiSTer shell (`fes.mister-shell` 1.13)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -50,6 +50,13 @@ records why ports are forks behind one versioned shell. The contract is
   zero or past the words written) changes nothing and sets FAULT bit 4. A
   word costs about seven core clocks, so the host's MMIO writes set the
   pace. `sim.py --file` is its bench.
+  From 1.13 the shell also drains a bank while the user target is selected,
+  so the words behind a `0x17` (`UIO_SECTOR_RD`) can go the same way. A PSX
+  disc needs it: double speed is 0.35 MB/s of raw sectors, and the core stops
+  the machine whenever a sector is late. An SD slot has no
+  wait of its own, so the runtime bursts them only for a slot whose core stores a
+  word on every strobe. The NES writes a save to SDRAM as it arrives, so its
+  saves stay on GP.
 - **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
   native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
   2-bank M20K line buffer) and streams lines in `machine_clk` into
@@ -276,7 +283,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.7 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.13 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
