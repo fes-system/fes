@@ -610,6 +610,26 @@ void sound() {
         equal(std::string("sound: ") + names[r] + ": the sectors exact, in order, the first two together", whole, 1);
         equal(std::string("sound: ") + names[r] + ": silence between", silent, 1);
     }
+    // Play started before the first sector is in, as Flashback starts its
+    // sound: each sector then ends as the one before it runs out, and the
+    // sound goes from one to the next with nothing between.
+    names[0] = "stereo, 37.8 kHz";
+    for (unsigned r = 0; r < NREGIONS; ++r) if (r != 1) {
+        Part part;
+        part.write(TACS, 1 << CHANNEL);
+        part.write(APCR, 0x0142);
+        const unsigned at = region_start(r) + 150;
+        part.start(0xe1000000 | bcd(at / 4500) << 16 | bcd(at / 75 % 60) << 8 | bcd(at % 75));
+        part.packet(200);
+        part.packet(4 * FRAME);
+        for (unsigned n = 0; n < (4 * REGIONS[r].period + 3) * FRAME; ++n) part.clock();
+        std::vector<unsigned> frames;
+        for (unsigned k = 0; k < 4; ++k) frames.push_back(audio_frame(r, k));
+        bool silent;
+        const std::vector<long> gaps = find(part.sound, 0, frames, silent);
+        equal(std::string("sound: ") + names[r] + ", waited for: no gap between sectors",
+              std::count(gaps.begin(), gaps.end(), 0) == 3 && gaps.size() == 3, 1);
+    }
 }
 
 // Sound the host puts in the ADPCM buffers, as ciapdriv plays a sound map:

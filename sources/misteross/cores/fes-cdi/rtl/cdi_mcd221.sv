@@ -440,11 +440,13 @@ module cdi_mcd221 #(
             got[1] <= 16'sd0;
         end else unique case (astate)
             A_WAIT: if (tick) begin
-                if (!bman[{2'b00, pbuf}]) begin
+                // The second giving first: it is the last sample's, whatever
+                // the next buffer's rate, and whether or not it is in yet.
+                if (half) half <= 1'b0;
+                else if (!bman[{2'b00, pbuf}]) begin
                     got[0] <= 16'sd0;
                     got[1] <= 16'sd0;
-                end else if (half) half <= 1'b0;   // the second giving, whatever the next buffer's rate
-                else begin
+                end else begin
                     half <= slow;
                     abyte <= param_at;
                     astate <= A_PREAD;
