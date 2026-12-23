@@ -206,6 +206,23 @@ class ScanoutBuildTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 B.timed_reset_release(dict(inputs, scanout=changed))
 
+    def test_a_standard_boards_diagnostic_build_meets_the_reset_timing_profile_of_its_package(self):
+        _, directory, _ = self.reset_timing_fixture()
+        inputs = json.loads((directory / "inputs.json").read_text())
+        board = {"scope": "standard-core-board-integration", "expansion_socket": False,
+                 "runtime_admission": "not-qualified"}
+        for scheme in ("canonical-standard-computer-v2", "standard-board-integration-source-profile"):
+            scanout = dict(inputs["scanout"], build_identity_scheme=scheme)
+            with self.subTest(scheme=scheme):
+                self.assertTrue(B.timed_reset_release(dict(inputs, scanout=scanout, standard_zx81=board)))
+            for changed in ({"reset_timing": None}, {"reset_timing": "other"}, {"managed_fabric": None},
+                            {"hps_initialization": "AFTER INIT_DONE"}):
+                with self.subTest(scheme=scheme, changed=changed), self.assertRaises(ValueError):
+                    B.timed_reset_release(dict(inputs, scanout=dict(scanout, **changed), standard_zx81=board))
+            for changed in ({"expansion_socket": True}, {"runtime_admission": "qualified"}, {"scope": "other"}):
+                with self.subTest(scheme=scheme, changed=changed), self.assertRaises(ValueError):
+                    B.timed_reset_release(dict(inputs, scanout=scanout, standard_zx81=dict(board, **changed)))
+
     @unittest.skipUnless(shutil.which("tclsh"), "Tcl interpreter is unavailable")
     def test_actual_sdc_guard_times_only_selected_receivers_and_preserves_other_cuts(self):
         raw = gzip.decompress((B.HERE.parents[2] /
