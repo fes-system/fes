@@ -687,7 +687,7 @@ module pcp5_uv #(
     logic [7:0] x_gives_u, x_gives_v;
     wire [31:0] agu_gpr[8];
     for (genvar r=0; r<8; r++) begin : agu_read
-        assign agu_gpr[r] = r == 4 ? d_esp : x_gives_v[r] ? rv.value : x_gives_u[r] ? ru.value : gpr[r];
+        assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
     end
     // Three addends compress to two before the carry chain, so a value
     // derived from an address adds its own term beside that chain, not after.
@@ -705,7 +705,13 @@ module pcp5_uv #(
         return compress(d.base_used ? agu_gpr[d.base] : 0,
                         d.index_used ? agu_gpr[d.index] << d.scale : 0, d.displacement);
     endfunction
-    agu_terms_t u_terms, v_terms, early_terms, u_past_v;
+    // A base or index of the address the packet sends: the value execute is
+    // writing to that register on this clock, if it is, or the one read.
+    function automatic logic [31:0] newest(input logic [2:0] id, input logic [31:0] value);
+        return x_gives_v[id] ? rv.value : x_gives_u[id] ? ru.value : value;
+    endfunction
+    agu_terms_t u_terms, v_terms, sent_terms, early_terms, u_past_v;
+    logic [31:0] sent_base, sent_index;
     logic [31:0] u_from_v;
     function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
         return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
@@ -784,6 +790,7 @@ module pcp5_uv #(
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
+    logic [7:0] x_pending;
     logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next, stack_base;
     logic [31:0] stack_delta, u_branch_target, v_branch_target;
     logic [7:0] reads, in_flight;
@@ -919,6 +926,13 @@ module pcp5_uv #(
         v_terms = agu(v);
         u_addr = u_terms.sum + u_terms.carry;
         v_addr = v_terms.sum + v_terms.carry;
+        // The packet's address. Only this one takes values from execute:
+        // u_addr and v_addr choose pairs, which the next pc follows from.
+        sent_base = newest(u.memory ? u.base : v.base, u.memory ? agu_gpr[u.base] : agu_gpr[v.base]);
+        sent_index = newest(u.memory ? u.index : v.index, u.memory ? agu_gpr[u.index] : agu_gpr[v.index]);
+        sent_terms = compress((u.memory ? u.base_used : v.base_used) ? sent_base : 0,
+                              (u.memory ? u.index_used : v.index_used) ? sent_index << (u.memory ? u.scale : v.scale) : 0,
+                              u.memory ? u.displacement : v.displacement);
         // u_addr - vpc from U's address terms, in a carry chain beside
         // u_addr's own rather than after it: -vpc is ~vpc + 1, and a
         // compressed carry has no bit 0, which takes the one.
@@ -962,7 +976,12 @@ module pcp5_uv #(
         // and banks (PENTOPT 10.2, 10.3).
         store_pair = u.memory && v.memory && u.store && v.store && !u.stack_access && !v.stack_access &&
                      u.op == MOV && v.op == MOV && !v.byte_size && !v.word_size;
-        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm &&
+        // Execute's writes, whether or not they land on this clock. U's
+        // address must be read, not taken from execute, to be compared
+        // with V's address or code.
+        x_pending = x_valid && !x_wrong ? x_writes : 8'd0;
+        pair_eligible = pair_enable && v.supported &&
+                 !(u.memory && (u.store || v.memory) && |(x_pending & address_reads(u))) && !u.rmw && !v.rmw && !u.pushm && !v.pushm &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
@@ -978,11 +997,12 @@ module pcp5_uv #(
         ds = u.stack_access ? u : v;
         step_in_v = pair_eligible && esp_step(v);
         // An address may not use a register a packet in flight has yet to
-        // write, unless execute gives its value on this clock. Stack adjustments are already in the ESP shadow, which a
-        // write of ESP as a register replaces only when it commits, so a
-        // stack packet waits for that as an address does. A PUSH m also
-        // takes its store address from ESP.
-        in_flight = x_valid && !x_wrong ? x_writes & ~(x_gives_u | x_gives_v) : 8'd0;
+        // write, unless execute gives its value on this clock. LEAVE takes
+        // ESP from EBP as read. Stack adjustments are already in the ESP
+        // shadow, which a write of ESP as a register replaces only when it
+        // commits, so a stack packet waits for that as an address does. A
+        // PUSH m also takes its store address from ESP.
+        in_flight = u.op == LEAVE_FRAME ? x_pending : x_pending & ~(x_gives_u | x_gives_v);
         control_ahead = x_valid && !x_wrong && x_control;
         for (int i = 0; i < TRANSIT; i++) if (t_valid[i]) begin
             in_flight |= t[i].writes;
@@ -995,10 +1015,10 @@ module pcp5_uv #(
         // nothing issues behind one.
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard && !control_ahead && accept[0];
-        // The second load's address must be final.
+        // The second load's address must be final, and read.
         one_line = u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
                    in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
-        settled = !(|(in_flight & address_reads(v)));
+        settled = !(|((in_flight | x_pending) & address_reads(v)));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
         store_dual = pair_eligible && store_pair && settled && v_addr[1:0] == 0 &&
@@ -1207,7 +1227,7 @@ module pcp5_uv #(
         head.v.shift_count = 5'd0;
         head.second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
         head.pc = pc;
-        head.addr = u.memory ? u_addr : v_addr;
+        head.addr = sent_terms.sum + sent_terms.carry;
         head.esp = stack_next;
         head_last = head.addr[3:0] + ((dm.byte_size || dm.byte_src) ? 4'd0 : (dm.word_size || dm.word_src) ? 4'd1 : 4'd3);
         head.dwords = (4'b0001 << head.addr[3:2]) | (4'b0001 << head_last[3:2]) |
@@ -1229,8 +1249,7 @@ module pcp5_uv #(
         // free, and one that cannot be sent in its turn is not sent at all.
         head_send = enter && head.early && !from_stage && (send_free || plain_store(dm)) && !mispredict && !refetch;
         early_announce = head_send || (from_stage && send_free);
-        early_terms = u.memory ? u_terms : v_terms;
-        early_terms = compress(early_terms.sum, early_terms.carry, announce_base);
+        early_terms = compress(sent_terms.sum, sent_terms.carry, announce_base);
         if (from_stage) early_terms = '{sum: waiting.addr, carry: announce_base};
         early_addr = early_terms.sum + early_terms.carry;
         early_be = enables(from_stage ? tm : dm);
@@ -1534,7 +1553,10 @@ module pcp5_uv #(
         // reply never comes with the answer a store has yet to read.
         assert (!mem_commit || (mem_write && !committed && !redirect_valid));
         assert (!(x_valid && !x_wrong && x_early && x_probed) || early_now);
-        assert (from_stage || early_addr == announce_base + (u.memory ? u_addr : v_addr));
+        assert (from_stage || early_addr == announce_base + head.addr);
+        // With nothing taken from execute the address sent is the one read.
+        assert (|(x_pending & address_reads(u.memory ? u : v)) || !(u.memory || v.memory) ||
+                head.addr == (u.memory ? u_addr : v_addr));
         // pc holds at a return or indirect transfer until it commits, so the
         // head decode shows is that packet's own and the pipes never refuse it.
         assert (!(x_valid && x_control && !x_wrong) || pc == x_pc);

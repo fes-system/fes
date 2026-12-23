@@ -247,10 +247,11 @@ static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
     return value;
 }
 
-// With stack set, only PUSH, POP and ADD or SUB of an immediate write ESP.
+// With stack set, only PUSH, POP, LEAVE and ADD or SUB of an immediate write ESP.
 // They mix with moves and arithmetic that may read it, with loads from a few
 // lines of data that the memory answers singly or in pairs at random, with
-// loads through ESP, and with loads through a pointer just loaded or computed.
+// loads through ESP, with loads through a pointer just loaded or computed, alone
+// or behind another load, and with LEAVE.
 static uint8_t data_byte(uint32_t at) { return uint8_t(at*37+11); }
 static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     std::mt19937 rng(0x50435035);
@@ -268,8 +269,8 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
         unsigned dst=rng()%8, src=rng()%8, op=rng()%8;
         uint32_t immediate=rng();
         if (stack && dst==4) dst=5;
-        unsigned kind=rng()%(stack ? 15 : 5);
-        if ((kind==7 || kind==13) && pushed.empty()) kind=6;
+        unsigned kind=rng()%(stack ? 17 : 5);
+        if ((kind==7 || kind==13 || kind==16) && pushed.empty()) kind=6;
         switch (kind) {
         case 8: case 9: case 10: {
             uint32_t at=0x30000+rng()%29, value=0;
@@ -299,6 +300,47 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
                 if (down) { const auto at=0x20000-4*(pushed.size()+1); pushed.push_back(below.count(at) ? below[at] : 0); }
                 else pushed.pop_back();
             ++steps;
+            break;
+        }
+        case 15: { // MOV ECX,data; fillers; MOV ECX,[table]; fillers; MOV EAX,[data] and MOV EDX,[ECX], either first
+            const auto done=[&]{ s.next=stream.size(); accepted.push_back(s); };
+            const auto load=[&](uint32_t at) {
+                uint32_t value=0;
+                for (unsigned b=0;b<4;++b) value|=uint32_t(data_byte(at+b))<<(8*b);
+                return value;
+            };
+            const auto fill=[&](unsigned count) {
+                for (unsigned i=0;i<count;++i) { // MOV DI, which issues alone
+                    stream.insert(stream.end(),{0x66,0xbf,uint8_t(i),0});
+                    s.g[7]=(s.g[7]&0xffff0000u)|i; done();
+                }
+            };
+            // The old pointer would pair with the other load, in its line.
+            const unsigned n=op, near=immediate%4, old=(near+1+(immediate>>2)%3)%4;
+            stream.push_back(0xb9); s.g[1]=0x30000+4*old; append32(stream,s.g[1]); done();
+            fill(5);
+            stream.push_back(0x8b); stream.push_back(0x0d); append32(stream,0x30100+4*n); s.g[1]=0x30000+3*n; done();
+            fill(src);
+            for (unsigned i=0;i<2;++i) {
+                if (i==((immediate>>4)&1)) {
+                    stream.push_back(0x8b); stream.push_back(0x05); append32(stream,0x30000+4*near); s.g[0]=load(0x30000+4*near);
+                } else {
+                    stream.push_back(0x8b); stream.push_back(0x11); s.g[2]=load(s.g[1]);
+                }
+                if (i==0) done();
+            }
+            break;
+        }
+        case 16: { // LEA EBP,[ESP+n]; fillers; LEAVE
+            const unsigned n=op%std::min<size_t>(8,pushed.size());
+            stream.push_back(0x8d); stream.push_back(0x6c); stream.push_back(0x24); stream.push_back(4*n);
+            s.g[5]=s.g[4]+4*n; s.next=stream.size(); accepted.push_back(s);
+            for (unsigned i=0;i<src%4;++i) {
+                stream.push_back(0xbf); append32(stream,i); s.g[7]=i; s.next=stream.size(); accepted.push_back(s);
+            }
+            stream.push_back(0xc9);
+            s.g[5]=pushed[pushed.size()-1-n]; s.g[4]+=4*(n+1);
+            pushed.resize(pushed.size()-1-n);
             break;
         }
         case 13: { // MOV r,[ESP+n]
