@@ -140,6 +140,12 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if name == "monitor.css" && !strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") {
 			t.Fatalf("monitor.css must explicitly hide [hidden] canvas/img elements")
 		}
+		if (name == "fesf_stream.js" || name == "fesa_audio.js") && !strings.Contains(aRec.Body.String(), "UNSUPPORTED_OPERATION") {
+			t.Fatalf("%s must stop retrying on UNSUPPORTED_OPERATION", name)
+		}
+		if name == "monitor.js" && (!strings.Contains(aRec.Body.String(), "videoUnsupported") || !strings.Contains(aRec.Body.String(), "probeMjpegUnsupported")) {
+			t.Fatalf("monitor.js must handle unsupported capture without retry flashing")
+		}
 	}
 
 	trav := httptest.NewRequest(http.MethodGet, "/monitor/assets/..%2Fmonitor.go", nil)

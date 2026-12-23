@@ -84,7 +84,7 @@ function clearMjpegRetry(tile) {
 }
 
 function scheduleMjpegRetry(tile) {
-  if (tile.disposed || globalPaused || tile.paused || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
+  if (tile.disposed || globalPaused || tile.paused || tile.videoUnsupported || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
     return;
   }
   tile.streamFailed = true;
@@ -94,10 +94,47 @@ function scheduleMjpegRetry(tile) {
   tile.overlay.hidden = false;
   tile.mjpegRetryTimer = setTimeout(() => {
     tile.mjpegRetryTimer = null;
-    if (!tile.disposed && !globalPaused && !tile.paused && modeSelect.value === "mjpeg") {
+    if (!tile.disposed && !globalPaused && !tile.paused && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
       updateTileVideo(tile, true);
     }
   }, delay);
+}
+
+async function probeMjpegUnsupported(tile) {
+  if (tile.disposed || modeSelect.value !== "mjpeg") return;
+  const src = srcSelect.value;
+  const abort = new AbortController();
+  try {
+    const resp = await fetch("/api/v1/session/frame" + query({ target: tile.name, source: src, format: "raw" }), {
+      cache: "no-store",
+      signal: abort.signal,
+    });
+    if (resp.ok) {
+      abort.abort();
+      scheduleMjpegRetry(tile);
+      return;
+    }
+    let errCode = "";
+    try {
+      const payload = await resp.json();
+      errCode = payload && payload.error && payload.error.code ? String(payload.error.code) : "";
+    } catch (_) {}
+    if (tile.disposed) return;
+    if (errCode === "UNSUPPORTED_OPERATION" || resp.status === 422 || resp.status === 501) {
+      tile.videoUnsupported = true;
+      tile.unsupportedCore = tile.lastCoreKey;
+      tile.streamFailed = false;
+      clearMjpegRetry(tile);
+      tile.img.removeAttribute("src");
+      tile.img.hidden = true;
+      tile.canvas.hidden = true;
+      tile.overlay.textContent = "Capture unsupported on this kit";
+      tile.overlay.hidden = false;
+      tile.videoState = "unsupported";
+      return;
+    }
+  } catch (_) {}
+  scheduleMjpegRetry(tile);
 }
 
 function updateTileLinks(tile) {
@@ -119,6 +156,10 @@ function updateTileVideo(tile, forceRetry) {
   tile.pauseBtn.textContent = tile.paused ? "Resume" : "Pause";
   applyAspectAndFilter(tile);
 
+  if (forceRetry) {
+    tile.videoUnsupported = false;
+    tile.unsupportedCore = "";
+  }
   if (!active) {
     tile.streamFailed = false;
     tile.fesf.stop();
@@ -128,6 +169,16 @@ function updateTileVideo(tile, forceRetry) {
     tile.overlay.textContent = "Paused";
     tile.overlay.hidden = false;
     tile.videoState = "paused";
+    return;
+  }
+  if (tile.videoUnsupported) {
+    tile.fesf.stop();
+    tile.img.removeAttribute("src");
+    tile.canvas.hidden = true;
+    tile.img.hidden = true;
+    tile.overlay.textContent = "Capture unsupported on this kit";
+    tile.overlay.hidden = false;
+    tile.videoState = "unsupported";
     return;
   }
 
@@ -196,7 +247,9 @@ function renderTileTelemetry(tile) {
   const vs = tile.videoStats || {};
   const as = tile.audioStats;
 
-  if (modeSelect.value === "raw") {
+  if (tile.videoState === "unsupported") {
+    parts.push("capture unsupported");
+  } else if (modeSelect.value === "raw") {
     if (vs.width > 0 && vs.height > 0) {
       parts.push(vs.width + "x" + vs.height);
     }
@@ -370,6 +423,9 @@ function buildTile(name) {
     paused: false,
     wasOffline: false,
     streamFailed: false,
+    videoUnsupported: false,
+    unsupportedCore: "",
+    lastCoreKey: "",
     streamGen: 0,
     mjpegRetryTimer: null,
     mjpegRetryDelayMs: 1500,
@@ -428,6 +484,13 @@ function buildTile(name) {
         tile.streamFailed = true;
         tile.overlay.textContent = reason ? "Reconnecting (" + reason + ")" : "Reconnecting...";
         tile.overlay.hidden = false;
+      } else if (state === "unsupported") {
+        tile.videoUnsupported = true;
+        tile.unsupportedCore = tile.lastCoreKey;
+        tile.streamFailed = false;
+        tile.canvas.hidden = true;
+        tile.overlay.textContent = reason || "Capture unsupported on this kit";
+        tile.overlay.hidden = false;
       }
     },
   });
@@ -442,6 +505,11 @@ function buildTile(name) {
       if (state === "reconnecting" && tile.audio.mode !== "off") {
         tile.audioBadge.textContent = "WAIT";
         tile.audioBadge.className = "badge mono";
+      } else if (state === "unsupported") {
+        if (listeningTile === tile) listeningTile = null;
+        updateTileAudioButtons(tile);
+        tile.audioBadge.textContent = "N/A";
+        tile.audioBadge.className = "badge silent";
       }
     },
   });
@@ -462,7 +530,9 @@ function buildTile(name) {
   });
   img.addEventListener("error", () => {
     if (tile.disposed) return;
-    scheduleMjpegRetry(tile);
+    if (!tile.videoUnsupported) {
+      probeMjpegUnsupported(tile);
+    }
   });
 
   screen.addEventListener("click", () => setFocus(tile));
@@ -504,8 +574,17 @@ function pollStatuses() {
         const metaParts = [];
         if (data && data.core) metaParts.push(typeof data.core === "object" ? (data.core.id || "") : String(data.core));
         if (data && data.game_id) metaParts.push(String(data.game_id));
-        tile.core.textContent = metaParts.filter(Boolean).join(" · ");
-        if ((tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
+        const coreName = metaParts.filter(Boolean).join(" · ");
+        tile.core.textContent = coreName;
+        const nextCoreKey = st + "|" + coreName;
+        const coreChanged = tile.lastCoreKey !== "" && tile.lastCoreKey !== nextCoreKey;
+        tile.lastCoreKey = nextCoreKey;
+        if (tile.videoUnsupported && coreChanged && !globalPaused && !tile.paused) {
+          tile.videoUnsupported = false;
+          tile.unsupportedCore = "";
+          tile.mjpegRetryDelayMs = 1500;
+          updateTileVideo(tile, true);
+        } else if (!tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
           tile.wasOffline = false;
           tile.streamFailed = false;
           tile.mjpegRetryDelayMs = 1500;
@@ -571,8 +650,8 @@ function loadTargets() {
     });
 }
 
-modeSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
-srcSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
+modeSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, true)));
+srcSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, true)));
 fpsSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
 aspectSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
 filterSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
