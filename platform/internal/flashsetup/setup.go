@@ -90,6 +90,8 @@ type Setup struct {
 	Flash    Flash
 	Backup   Backup
 	Progress func(step string, done, total int)
+	// Safe is asked right before the first write. An error stops the change there.
+	Safe func() error
 
 	manifest Manifest
 	blocks   []ManifestBlock // of all parts
@@ -100,7 +102,7 @@ type Setup struct {
 
 // New checks that the manifest and the new contents belong together.
 func New(manifest io.Reader, target []byte) (*Setup, error) {
-	s := &Setup{target: target, Progress: func(string, int, int) {}}
+	s := &Setup{target: target, Progress: func(string, int, int) {}, Safe: func() error { return nil }}
 	decoder := json.NewDecoder(io.LimitReader(manifest, 4<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&s.manifest); err != nil {
@@ -308,6 +310,9 @@ func (s *Setup) Install() (State, error) {
 		return state, errors.New("the flash holds something this setup does not know")
 	}
 
+	if err := s.Safe(); err != nil {
+		return state, fmt.Errorf("nothing was written: %w", err)
+	}
 	s.began = true
 	done := 0
 	for _, part := range s.manifest.Parts {

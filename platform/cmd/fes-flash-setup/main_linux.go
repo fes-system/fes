@@ -74,6 +74,9 @@ func run(o options) error {
 	}
 	defer flash.Close()
 	setup.Flash = flash
+	setup.Safe = func() error {
+		return flashsetup.NoWatchdog("/sys/class/watchdog", "", o.status+".debug")
+	}
 	setup.Backup = flashsetup.Card{Path: filepath.Join(o.card, "fes", "factory-flash.bin")}
 	request := filepath.Join(o.card, "FLASH-SETUP.TXT")
 

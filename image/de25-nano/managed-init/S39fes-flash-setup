@@ -6,11 +6,19 @@ data=${FES_FLASH_SETUP_DATA:-/usr/share/fes-flash-setup}
 program=${FES_FLASH_SETUP:-/usr/sbin/fes-flash-setup}
 status=${FES_FLASH_SETUP_STATUS:-/run/fes-flash-setup.status}
 log=${FES_FLASH_SETUP_LOG:-/run/fes-flash-setup.log}
+ticket=${FES_FLASH_SETUP_TICKET:-/media/fat/fogcast/releases/boot.json}
 seconds=${FES_FLASH_SETUP_SECONDS:-20}
 
 case "${1:-start}" in
   start)
     [ -f "$data/fes_flash_setup.ko" ] || exit 0
+    # The first start of an updated image is a trial: a watchdog resets the board
+    # after 180 seconds unless the image is confirmed, also during a flash write.
+    # Only a ticket of this very start that says it is no trial allows the setup.
+    if ! grep -qs "\"boot_id\":\"$(cat /proc/sys/kernel/random/boot_id)\".*\"trial\":false" "$ticket"; then
+      echo 'fes-flash-setup: this start is a trial, or its record is missing: going on' | tee -a "$log" >&2
+      exit 0
+    fi
     # All FES kernels have the same version name, so Linux would load a driver
     # built for another one, for example after a kernel was copied by hand.
     if ! sha256sum -c "$data/kernel-notes.sha256" >/dev/null 2>&1; then

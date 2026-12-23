@@ -17,6 +17,9 @@ from test_kernel_modules import elf  # noqa: E402
 from scripts import de25_flash_table as table  # noqa: E402
 
 RELEASE = '6.12.11-fes-de25-owner'
+BOOT_ID_FILE = Path('/proc/sys/kernel/random/boot_id')
+BOOT_ID = BOOT_ID_FILE.read_text().strip() if BOOT_ID_FILE.exists() else ''
+NO_TRIAL = f'{{"boot_id":"{BOOT_ID}","image_sha256":"{"a" * 64}","trial":false}}\n'
 SAME_KERNEL = hashlib.sha256(b'build ID').hexdigest() + '  {notes}\n'
 
 
@@ -84,7 +87,8 @@ class Bundle(unittest.TestCase):
 class StartScript(unittest.TestCase):
     """The script must end for every program that does not say "hold"."""
 
-    def start(self, program=None, module=True, seconds=1, wait=8, insmod='exit 0', record=SAME_KERNEL):
+    def start(self, program=None, module=True, seconds=1, wait=8, insmod='exit 0', record=SAME_KERNEL,
+              ticket=NO_TRIAL):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             if module:
@@ -93,6 +97,8 @@ class StartScript(unittest.TestCase):
             notes.write_bytes(b'build ID')
             if record is not None:
                 (root / flash_setup.NOTES).write_text(record.format(notes=notes))
+            if ticket is not None:
+                (root / 'boot.json').write_text(ticket)
             for name, body in (('insmod', insmod), ('rmmod', 'exit 0')):  # the real ones need a board
                 (root / name).write_text('#!/bin/sh\n' + body + '\n')
                 (root / name).chmod(0o755)
@@ -107,7 +113,7 @@ class StartScript(unittest.TestCase):
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={
                 **os.environ, 'FES_FLASH_SETUP_DATA': str(root), 'FES_FLASH_SETUP': str(root / 'setup-test-program'),
                 'FES_FLASH_SETUP_STATUS': str(root / 'status'), 'FES_FLASH_SETUP_LOG': str(root / 'log'),
-                'FES_FLASH_SETUP_SECONDS': str(seconds)})
+                'FES_FLASH_SETUP_TICKET': str(root / 'boot.json'), 'FES_FLASH_SETUP_SECONDS': str(seconds)})
             self.assertEqual(result.returncode, 0, result.stdout)
             return time.monotonic() - begin, result.stdout.decode()
 
@@ -132,6 +138,15 @@ class StartScript(unittest.TestCase):
                 seconds, output = self.start('echo hold >$status; sleep 9', record=record)
                 self.assertLess(seconds, 3)
                 self.assertIn('running kernel is not the one of this image, going on', output)
+
+    def test_trial(self):
+        for name, ticket in (('trial', NO_TRIAL.replace('false', 'true')), ('of another start', NO_TRIAL.replace(BOOT_ID, '0' * 36)),
+                             ('cut off', NO_TRIAL[:60]), ('empty', ''), ('missing', None)):
+            with self.subTest(name):
+                seconds, output = self.start('echo hold >$status; sleep 9', ticket=ticket, insmod='echo loaded; exit 0')
+                self.assertLess(seconds, 3)
+                self.assertIn('this start is a trial, or its record is missing: going on', output)
+                self.assertNotIn('loaded', output)
 
     def test_no_driver(self):
         self.assertIn('no driver, going on', self.start(insmod='exit 1')[1])

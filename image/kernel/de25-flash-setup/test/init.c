@@ -148,6 +148,19 @@ static void setup(void)
 	if (!strcmp(broken, "no-record")) unlink("/share/kernel-notes.sha256");
 	if (!strcmp(broken, "no-data")) unlink("/share/manifest.json");
 	if (!strcmp(broken, "no-reply")) { put("fcmd", "3"); put("fat", "2"); put("fault", "3"); }
+	/* The bootstrap's record of this start. */
+	const char *ticket = arg("ticket=");
+	if (strcmp(ticket, "missing")) {
+		char id[40] = {0};
+		int fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY); read(fd, id, 36); close(fd);
+		if (!strcmp(ticket, "stale")) id[0] = id[0] == '0' ? '1' : '0';
+		FILE *f = fopen("/run/boot.json", "w");
+		fprintf(f, "{\"boot_id\":\"%s\",\"image_sha256\":\"%064d\",\"trial\":%s}\n", id, 0, strcmp(ticket, "trial") ? "false" : "true");
+		fclose(f);
+	}
+	/* A program that holds a watchdog, as the bootstrap's guard does. */
+	if (*arg("guard=")) { int fd = open("/dev/watchdog0", O_WRONLY); check("a watchdog starts", fd >= 0 && write(fd, "", 1) == 1); }
+	setenv("FES_FLASH_SETUP_TICKET", "/run/boot.json", 1);
 	setenv("PATH", "/usr/bin", 1); setenv("FES_FLASH_SETUP", program, 1); setenv("FES_FLASH_SETUP_DATA", "/share", 1);
 	pid_t pid = fork();
 	if (!pid) {

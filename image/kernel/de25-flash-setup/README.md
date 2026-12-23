@@ -33,6 +33,9 @@ a board first. The setup has never written to real hardware.
 - A change that was cut off goes on by itself at the next start. The user allowed it
   before, and finishing is safer than leaving it. Factory contents always need a yes,
   also if a change was cut off before it changed anything.
+- Nothing is written while a hardware watchdog runs, or if that can't be told: right
+  before the first write the program reads the watchdogs' registers through the
+  kernel's debug files.
 - It never restarts the board. The user must switch the power off and on: a restart
   of Linux does not load the new flash contents.
 
@@ -63,6 +66,23 @@ any write. "FPGA first" comes from the main image's first section, `IO` or `HPIO
 
 The normal software also starts if the driver does not load, the program is missing,
 fails, crashes, or says nothing for 20 seconds. The script then removes the driver.
+
+## Never during a trial start
+
+The first start of an image that came as an update, and of a rollback, is a trial: the
+bootstrap starts a watchdog that resets the board after 180 seconds unless the image is
+confirmed. The setup would hold back the software that confirms it, and the reset could
+come during a write. So the start script goes on without the setup unless
+`fogcast/releases/boot.json` has the ID of this very start and says that it is no trial.
+A card that starts its own factory image is never a trial.
+
+A board with the factory flash can't confirm an update, because that needs a loaded
+core. It falls back to its earlier image, so such a board gets the setup from a new card,
+not from an update.
+
+Nothing else starts a watchdog before the setup is done: U-Boot leaves all five off
+(`WDT: Not starting` in its output), and the agent's own, for a reboot that hangs, comes
+later. One that is left on anyway is fed by the kernel, but the setup still refuses.
 
 ## When our flash contents change
 
@@ -109,7 +129,8 @@ Virtual machines have no such caches: only a board can test that part.
 every write of a small layout. With `FES_FLASH_CONTENTS` it also reads saved contents
 of real boards. `test/run.py` builds the driver and runs it with the real program,
 start script and image shell in virtual machines, with refusals, wrong read-back, lost
-replies, broken parts and cuts of the machine's power. It needs the kernel's full build
+replies, broken parts, trial starts, a running watchdog (the kernel's driver for the
+board's kind, on plain memory) and cuts of the machine's power. It needs the kernel's full build
 tree, the image's `rootfs.tar`, the factory and new contents as raw 16 MiB files, QEMU,
 `mkfs.vfat` and mtools. `tests/test_de25_flash_setup.py` tests the start script and the
 image input.
