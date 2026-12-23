@@ -13,7 +13,7 @@ fi
 : "${LW_REPO:?LW_REPO required}" "${LW_PR:?LW_PR required}" "${LW_HEAD:?LW_HEAD required}"
 [ "$LW_REPO" = fes-system/fes ] && [ "$LW_PR" = "$PR" ] && [ "$LW_HEAD" = "$HEAD" ] || { echo "watcher identity mismatch" >&2; exit 2; }
 mkdir -p "$RUN"
-printf '%s\n' "$KIT" > "$RUN/kit"
+printf '%s\n' "$KIT" > "$RUN/claimed-kit"
 # One exact-head run smokes every sealed package under a single claim; each
 # package after the first may add one 1800 s smoke plus install and stop.
 PACKAGES=$(grep -c '^DONE ' "$BUILD/core-build.result" 2>/dev/null || true)

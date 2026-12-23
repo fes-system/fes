@@ -467,10 +467,10 @@ def accept(binding):
                 result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT)
             if not (evidence / "verdict").exists():
                 # 3 and 124 are the pool's "none free" and "timed out in the queue".
-                if result.returncode in (3, 124) and not (evidence / "kit").exists():
+                if result.returncode in (3, 124) and not (evidence / "claimed-kit").exists():
                     raise ValueError("designated kits unavailable")
                 raise ValueError(f"DE25 pool job ended with {result.returncode} and no verdict, see {evidence}")
-            return finish((evidence / "kit").read_text().strip(), evidence, result.returncode)
+            return finish((evidence / "claimed-kit").read_text().strip(), evidence, result.returncode)
 
         not_started = 0
         attempts = {}
