@@ -163,8 +163,8 @@ records why ports are forks behind one versioned shell. The contract is
   constraints: the chips' tAC and tOH on `DRAM_DQ` with the setup multicycle
   to that capture edge (hold multicycle 0), and, when the hand-off is a
   clock or more, a setup multicycle of 2 from the capture registers to the
-  hand-off register, whose default hold check keeps the next capture's word
-  behind it. It writes no false path and no delay of its own, and the
+  hand-off register with its hold multicycle stated as 0, the default, so
+  that the hold check keeps the next capture's word behind it. It writes no false path and no delay of its own, and the
   generated comment states the sample point and the hand-off in nanoseconds.
   It refuses a `capture_clock` on a retuned PLL or one the plan does not
   build as a single IOPLL, an output that is not the controller's rate at

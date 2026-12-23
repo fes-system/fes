@@ -1610,6 +1610,7 @@ class SdramCaptureTest(unittest.TestCase):
                      "set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -setup -end 2 -from $sdram_capture -rise_to $sdram_controller",
+                     "set_multicycle_path -hold -end 0 -from $sdram_capture -rise_to $sdram_controller",
                      "sample 10.317 ns after that DRAM_CLK edge", "9.524 ns after the capture edge"):
             self.assertIn(line, read)
         # Nothing on the read is cut or bounded by hand.
@@ -1719,7 +1720,8 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to cap_clock",
             "set_multicycle_path -hold -end 0 -from dq -rise_to cap_clock",
-            "set_multicycle_path -setup -end 2 -from cap -rise_to ctl"])
+            "set_multicycle_path -setup -end 2 -from cap -rise_to ctl",
+            "set_multicycle_path -hold -end 0 -from cap -rise_to ctl"])
         for prefix, message in (
                 ("set ::size(ref) 0\n", "declares an SDRAM read but forwards no SDRAM clock"),
                 ("set ::size(ctl) 0\n", "SDRAM controller clock not found"),

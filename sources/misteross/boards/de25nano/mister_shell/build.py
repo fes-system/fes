@@ -1354,8 +1354,10 @@ def sdram_capture_sdc(core_id, table, pll):
         handoff = ""
     else:
         how = ("""the controller's second such edge after the capture edge, a setup multicycle
-# of 2 whose default hold check keeps the next capture's word behind that edge""")
-        handoff = f"set_multicycle_path -setup -end 2 -from $sdram_capture {to} $sdram_controller\n"
+# of 2 whose hold check stays where it is by default (hold multicycle 0, stated so
+# that the exception is whole) and keeps the next capture's word behind that edge""")
+        handoff = (f"set_multicycle_path -setup -end 2 -from $sdram_capture {to} $sdram_controller\n"
+                   f"set_multicycle_path -hold -end 0 -from $sdram_capture {to} $sdram_controller\n")
     return f"""
 # {core_id}'s SDRAM read (its {PORT_SDRAM}) through the shell's capture
 # (sys/fes_sdram_capture.v): CAS latency {latency} on a {timing.period_ps / 1000:.3f} ns clock. The chips
