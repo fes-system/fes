@@ -1,6 +1,7 @@
 PYTHON ?= python3
 CROSS_COMPILE ?= sh4-linux-gnu-
 QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
+QUARTUS_LICENSE_FILE ?=
 VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
 MANAGED_PACKAGE ?= 0
 MANAGED_SEED ?= 1
@@ -11,7 +12,9 @@ MANAGED_LIVE_VIDEO ?= 0
 MANAGED_WIP ?= 0
 HPS_CXX ?= aarch64-linux-g++
 VERILATOR ?= verilator
-VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
+VERILATOR_5054 = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
+VERILATOR_WAIVERS = $(VERILATOR_5054) ../../../sim/dreamcast.vlt
+WAVE_FIXTURE = $(if $(VERILATOR_5054),sim/wave-fixture.vlt)
 BUILD_DIR ?= ../../../../../out/de25-dreamcast
 BUILD := $(abspath $(BUILD_DIR))
 JOBS := ../../../scripts/quartus_jobs.py
@@ -30,6 +33,27 @@ fit:
 		$(PYTHON) build.py build --output "$(BUILD)/fit" \
 		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
 
+# Seed and module options come from managed.py's checked wet profile.
+# Keep these flags together for offline staging and the licensed producer.
+CPU_HDMI_ARGS := --wet-wip-profile de25-wet-wip-v1 --mmu-off --holly-city \
+	--city-preserve-ta-reset --lean-telemetry --no-jtag-loader --cpu-hdmi
+
+.PHONY: project-cpu-hdmi synth-cpu-hdmi project-playable synth-playable
+project-playable synth-playable: CPU_HDMI_ARGS += --playable
+project-cpu-hdmi project-playable:
+	$(PYTHON) managed.py project $(CPU_HDMI_ARGS) --output "$(BUILD)/$@" \
+		--vendor-archive "$(VENDOR_ARCHIVE)"
+
+synth-cpu-hdmi synth-playable:
+	mkdir -p "$(BUILD)"
+	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+		--label de25-dreamcast-cpu-hdmi --cap-minutes 35 -- \
+		$(PYTHON) managed.py synth $(CPU_HDMI_ARGS) \
+		--output "$(BUILD)/$@" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" \
+		$(if $(QUARTUS_LICENSE_FILE),--license-file "$(QUARTUS_LICENSE_FILE)")
+
 fit-managed:
 	mkdir -p "$(BUILD)"
 	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
@@ -43,13 +67,13 @@ fit-managed:
 
 test-frameburst:
 	mkdir -p "$(BUILD)/frameburst"
-	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_frameburst_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_frameburst_tb \
 		--Mdir "$(BUILD)/frameburst" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv $(SH4)/../holly/fes_holly_region_line.sv fes_dreamcast_frameburst_tb.sv
 	"$(BUILD)/frameburst/Vfes_dreamcast_frameburst_tb"
 
 test-live-video:
 	mkdir -p "$(BUILD)/live-video"
-	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
 		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
 	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
 
@@ -64,26 +88,32 @@ test-frame-export:
 
 test-wram-clear:
 	mkdir -p "$(BUILD)/wram-clear"
-	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_wram_clear_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_wram_clear_tb \
 		--Mdir "$(BUILD)/wram-clear" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_loader.sv fes_dreamcast_wram_clear_tb.sv
 	"$(BUILD)/wram-clear/Vfes_dreamcast_wram_clear_tb"
 
 test-gdrom-mailbox:
 	mkdir -p "$(BUILD)/gdrom-mailbox"
-	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
-	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall -DFES_DE25_GDROM_SNAPSHOT_M20K --top-module fes_dreamcast_gdrom \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --assert --cc --exe --build -j 2 -Wall -DFES_DE25_GDROM_SNAPSHOT_M20K --top-module fes_dreamcast_gdrom \
 		--Mdir "$(BUILD)/gdrom-mailbox-m20k" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_profile_m20k.sv sim/altsyncram.sv \
 		fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox-m20k/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-m20k/diagnostic.gdi"
-	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall -DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --assert --cc --exe --build -j 2 -Wall -DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K \
 		--top-module fes_dreamcast_gdrom --Mdir "$(BUILD)/gdrom-mailbox-lean" \
 		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox-lean/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-lean/diagnostic.gdi"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --assert --cc --exe --build -j 2 -Wall \
+		-DFES_DC_LEAN_TELEMETRY -DFES_DE25_GDROM_SNAPSHOT_M20K -DFES_DC_PLAYABLE \
+		--top-module fes_dreamcast_gdrom --Mdir "$(BUILD)/gdrom-mailbox-playable" \
+		-CFLAGS "-UNDEBUG -DFES_DC_LEAN_TELEMETRY -DFES_DC_PLAYABLE -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox-playable/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-playable/playable.gdi"
 
 
 test-aica-boot-io:
@@ -147,7 +177,7 @@ SDRAM_SIM := $(SH4)/../../sim/sdram
 WAVE_SDRAM_SRC = "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
 	"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
 	fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
-WAVE_SDRAM_FLAGS = $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall \
+WAVE_SDRAM_FLAGS = $(VERILATOR_WAIVERS) $(WAVE_FIXTURE) --binary --timing --timescale 1ps/1ps --assert -Wall \
 	-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL \
 	--top-module fes_dreamcast_wave_sdram_tb
 test-aica-sdram:
@@ -160,7 +190,7 @@ test-aica-sdram:
 test-aica-wave-lookahead:
 	mkdir -p "$(BUILD)/aica-wave-lookahead"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall -j 2 \
-		-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-UNUSEDSIGNAL --timescale 1ns/1ps --top-module aica_wave_lookahead_tb \
+		-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-UNUSEDSIGNAL --timescale 1ns/1ps $(WAVE_FIXTURE) --top-module aica_wave_lookahead_tb \
 		--Mdir "$(BUILD)/aica-wave-lookahead" sim/aica_wave_lookahead_tb.sv \
 		fes_aica_wave_lookahead.sv fes_wave_dc_fifo.sv
 	"$(BUILD)/aica-wave-lookahead/Vaica_wave_lookahead_tb"
@@ -290,7 +320,7 @@ test-wram-writeback:
 		dir="$(BUILD)/writeback-$$mode"; mkdir -p "$$dir"; macro=; \
 		if [ "$$mode" = gather ]; then macro=-DFES_DC_WRAM_WRITE_GATHER; fi; \
 		$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 4 \
-			-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL -Wno-BLKSEQ -DFES_DC_GAPC_DIAGNOSTIC $$macro --top-module wram_writeback_tb \
+			-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL -Wno-BLKSEQ -DFES_DC_GAPC_DIAGNOSTIC -DFES_DC_LEAN_TELEMETRY $$macro --top-module wram_writeback_tb \
 			--Mdir "$$dir" sim/wram_writeback_tb.sv $(SH4)/fes_sh7091_bus.sv \
 			fes_dreamcast_vram_axi.sv fes_dreamcast_flash.sv fes_dreamcast_loader.sv; \
 		"$$dir/Vwram_writeback_tb"; \
@@ -315,7 +345,7 @@ test-wram-stream:
 .PHONY: test-hps-boot test-framebuffer-tool
 test-hps-boot:
 	mkdir -p "$(BUILD)/hps-boot"
-	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_hps_boot_tb \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_hps_boot_tb \
 		--Mdir "$(BUILD)/hps-boot" fes_dreamcast_loader.sv fes_dreamcast_hps_boot.sv fes_dreamcast_hps_boot_tb.sv
 	"$(BUILD)/hps-boot/Vfes_dreamcast_hps_boot_tb"
 

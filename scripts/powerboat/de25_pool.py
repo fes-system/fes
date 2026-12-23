@@ -31,6 +31,10 @@ Callers passing ``--wait`` join a file-backed FIFO ticket queue under
 ``DE25_QUEUE_DIR`` (default ``/home/deano/fes-hil/locks/de25-queue``). Each waiter
 holds an exclusive ``flock`` on its own ticket file, so crashed or ``SIGKILL``ed
 waiters are pruned automatically with zero daemon processes.
+
+A FREE kit is also asked for its developer mode before it is claimed: a kit
+whose person holds it, or who left developer mode, takes no new job. The kit's
+screen shows ``--owner`` while the job runs.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import signal
 import stat
 import subprocess
@@ -59,6 +64,11 @@ from typing import Iterable
 DEFAULT_KIT_STATUS_DIR = Path("/home/deano/kit-status")
 DEFAULT_LOCKS_DIR = Path("/home/deano/fes-hil/locks")
 DEFAULT_BASELINES_DIR = Path("/home/deano/fes-hil/baselines")
+DEFAULT_KSSH = Path("/home/deano/lander-hilq/kits/kssh")
+# Both paths belong to sources/FogCast/internal/kitdev.
+DEV_MODE_FILE = "/media/fat/fogcast/dev-mode.json"
+DEV_USER_FILE = "/run/fogcast/dev-user"
+KIT_ANSWER_SECONDS = 5
 DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
@@ -494,6 +504,60 @@ def _heading_free(board: dict, heading: str) -> bool:
     if state and state.group(1) in ("HELD", "HOLD"):
         return False
     return any(m in heading for m in board.get("free_markers", (board["free_marker"],)))
+
+
+_KEEP_OUT_SEEN: dict[str, str] = {}
+
+
+def _on_kit(board: dict, command: str) -> str | None:
+    """Run one short command on the kit; None when the kit does not answer."""
+    kssh = Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH)
+    if not kssh.is_file():
+        return None
+    try:
+        result = subprocess.run([str(kssh), short_name(board["serial"]), command], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=KIT_ANSWER_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.decode(errors="replace") if result.returncode == 0 else None
+
+
+def _keep_out(board: dict) -> str:
+    """Why the kit's own developer mode keeps new jobs off it, or "" to go on.
+
+    The person at the kit sets this on its screen (docs/kit-sharing.md). A kit
+    without the file predates developer mode and stays in the pool. A kit that
+    does not answer is left to the job's own identity check.
+    """
+    answer = _on_kit(board, f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi")
+    if not answer or not answer.strip():
+        return ""
+    try:
+        mode = json.loads(answer)
+    except ValueError:
+        mode = None
+    if not isinstance(mode, dict):
+        return "its developer mode file is unreadable"
+    if mode.get("enabled") is not True:
+        return "developer mode is off"
+    return "held by the person at the kit" if mode.get("hold") is True else ""
+
+
+def _note_keep_out(board: dict, reason: str) -> None:
+    """Say once per change why a free kit is passed over."""
+    if _KEEP_OUT_SEEN.get(board["serial"], "") != reason:
+        _KEEP_OUT_SEEN[board["serial"]] = reason
+        if reason:
+            print(f"de25_pool: {short_name(board['serial'])} is not taking jobs: {reason}", file=sys.stderr, flush=True)
+
+
+def _show_user(board: dict, owner: str | None) -> None:
+    """Name the job on the kit's Home screen, or clear the name."""
+    if owner is None:
+        _on_kit(board, f"rm -f {DEV_USER_FILE}")
+    else:
+        _on_kit(board, f"mkdir -p {DEV_USER_FILE.rpartition('/')[0]} && "
+                       f"printf '%s\\n' {shlex.quote(owner)} > {DEV_USER_FILE}")
 
 
 def available_boards() -> tuple[str, ...]:
@@ -1421,6 +1485,10 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
                 fds.append(fd)
             if not _heading_free(board, _last_heading(board["status"])):
                 continue
+            keep_out = _keep_out(board)
+            _note_keep_out(board, keep_out)
+            if keep_out:
+                continue
             claimed = True
             return name, board, fds
         except BlockingIOError:
@@ -1578,6 +1646,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
             "command": command,
         }), flush=True)
         result = None
+        _show_user(board, owner or "a test job")
         try:
             try:
                 result = subprocess.run(command, env=env).returncode
@@ -1585,6 +1654,7 @@ def _execute_claimed(claim: tuple[str, dict, list[int]], needs_video: bool | Non
                 print(f"de25_pool: could not start command: {exc}", file=sys.stderr)
                 result = 127
         finally:
+            _show_user(board, None)
             end = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
             _append_status(
                 board["status"],

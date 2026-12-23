@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,11 +10,12 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 	"os"
+	"path/filepath"
 )
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare|expand-status|expand")
+		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare|expand-status|expand|identity|provision")
 		os.Exit(2)
 	}
 	var err error
@@ -35,6 +37,20 @@ func main() {
 		} else {
 			err = json.NewEncoder(os.Stdout).Encode(res)
 		}
+	case "provision":
+		err = firstBoot{
+			FATRoot:    appliancedata.DefaultFATRoot,
+			FATMounted: func() (bool, error) { return isMountPoint(filepath.Dir(appliancedata.DefaultFATRoot)) },
+			Random:     rand.Reader,
+			InspectP3: func() (appliancedata.DataPartitionStatus, error) {
+				return appliancedata.InspectDataPartition(appliancedata.ExpandConfig{})
+			},
+			CreateP3: func() error {
+				_, err := appliancedata.ExpandDataPartition(appliancedata.ExpandConfig{})
+				return err
+			},
+			Log: os.Stderr,
+		}.run()
 	case "identity":
 		var identity applianceupdate.BootIdentity
 		identity, err = applianceupdate.ReadBootIdentity(appliance.DefaultRoot+"/boot.json", "/proc/sys/kernel/random/boot_id")

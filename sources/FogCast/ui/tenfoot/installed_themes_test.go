@@ -22,7 +22,7 @@ func TestSetInstalledThemesRestoresAndCyclesWithoutThemesDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListInstalledFS: %v", err)
 	}
-	app := NewApp(NewClient("http://127.0.0.1:0", nil), 1280, 720, 100)
+	app := NewApp(NewClient("http://127.0.0.1:0", nil), 1280, 720)
 	app.SetInstalledThemes(items)
 	if err := app.SetPreferenceStore(&memPrefStore{data: []byte(`{"theme":"amber"}`)}); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)

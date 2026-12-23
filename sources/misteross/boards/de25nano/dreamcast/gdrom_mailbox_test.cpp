@@ -852,6 +852,52 @@ public:
 #else
     // The lean image keeps the 239-line control, its live status and three
     // free-running counters. Every removed report reads as absent.
+    void check_render_history() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+#ifdef FES_DC_PLAYABLE
+        dut_.running = 1;
+        dut_.trace_render = 1;
+        tick();
+        dut_.trace_render = 0;
+        tick();
+        for (unsigned slot : {0u, 1u, 511u})
+            for (unsigned i = 0x93; i <= 0x96; ++i)
+                assert(word((slot << 8) | i) == 0);
+#else
+        assert(word(0x93) == 0x52434c31);
+        dut_.running = 0;
+        tick();
+        dut_.running = 1;
+        std::array<uint64_t, 512> history{};
+        unsigned head = 0, prior = 0;
+        for (unsigned i = 0; i < 72000; ++i) {
+            unsigned mask = (i * 937u) & 4095u;
+            if (mask & 2048) mask &= ~1u; // Only one register write per edge.
+            if (i % 31 == 0) mask = 0;
+            dut_.trace_fb_register = uint64_t((mask & 1) ? 0x85 : (mask & 2048) ? 0xd1 : 0x05) << 25;
+            dut_.trace_render = ((mask & 2) >> 1) | ((mask & 4) << 3) | ((mask & 8) >> 2);
+            dut_.trace_video_events = (mask & 16) >> 2;
+            dut_.trace_ta = ((prior & 0x3e0) << 3) | ((prior & 1024) >> 3);
+            tick();
+            if (mask) history[head++ % 512] = (uint64_t(mask) << 28) | (i + 1);
+            prior = mask;
+        }
+        dut_.trace_fb_register = dut_.trace_render = dut_.trace_video_events = 0;
+        dut_.trace_ta = ((prior & 0x3e0) << 3) | ((prior & 1024) >> 3);
+        tick();
+        dut_.trace_ta = 0;
+        assert(head > 65536 && word(0x94) == (head & 0xffff));
+        for (unsigned i = 0; i < 512; ++i) {
+            const uint64_t low = word(0x95 | (i << 8));
+            const uint64_t high = word(0x96 | (i << 8));
+            assert(((high << 32) | low) == history[i]);
+        }
+        dut_.running = 0;
+        tick();
+        assert(word(0x94) == 0);
+#endif
+    }
+
     void check_lean_telemetry() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         assert(word(0x99) == 0x4c544d31 && word(0xa0) == 0x56425431);
@@ -863,7 +909,7 @@ public:
         g2(0x00702c00, true, 0x300);
         assert(read(0x34) == 0 && read(0x38) == 0);
         for (unsigned index = 0; index < 256; ++index) {
-            const bool kept = (index >= 0x90 && index <= 0x92) || index == 0x99 || index == 0xa0 ||
+            const bool kept = (index >= 0x90 && index <= 0x96) || index == 0x99 || index == 0xa0 ||
                               index == 0xa1 || index == 0xa6 || (index >= 0xac && index <= 0xaf);
             assert(kept || word(index) == 0);
         }
@@ -1098,6 +1144,7 @@ int main(int argc, char** argv) {
     {
         Test lean;
         lean.check_lean_telemetry();
+        lean.check_render_history();
     }
 #else
     test.check_aica_trace();

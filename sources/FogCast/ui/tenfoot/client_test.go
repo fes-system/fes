@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/ui/shared"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 func TestClientSessionPreservesKitFields(t *testing.T) {

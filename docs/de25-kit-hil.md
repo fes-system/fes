@@ -57,14 +57,16 @@ Any DE25 kit can also open a network audio stream without HDMI capture hardware:
 `GET /v1/audio/stream?format=pcm|wav|raw|fesa` on `mister-agent` (Bearer
 auth, no kit lease, max 4 concurrent streams) and the host proxy
 `GET /api/v1/session/audio/stream?target=<name>&format=...`. Default `pcm`
-is 48 kHz stereo `s16le`. `fesa` carries the same `sequence` /
+is 48 kHz stereo `s16le`. `fesa` marks lost samples (`first_sequence` is not
+the previous `sequence + 1`) and carries the same `sequence` /
 `mono_ns` (capture-time `CLOCK_MONOTONIC` nanoseconds) fields as `FESF` so a
 capture tool can align audio with `/v1/display/stream`. When the pc386 `PCM1` ring is mapped the tap
 forwards those samples (mono upmixed to stereo) after publication fences
 and a payload CRC check; otherwise, including idle MENU, the stream emits
 timed silence rather than closing. Stopping or replacing a core unmaps
-the tap before the HPS window is revoked. Slow clients drop oldest tap
-chunks and never stall playback.
+the tap before the HPS window is revoked. Clients more than 1 s behind drop
+the oldest tap blocks and never stall playback. The conformance and FesOS
+recorders use `wav`, and fail a recording that is shorter than the time it took.
 Non-video jobs (`--needs-video no`) also prefer a free kit without capture so
 the capture kit stays free for video. `DE25_HDMI_SWITCH=J8G` pins capture to J8G.
 `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in the `DE25_HDMI_SWITCH`
@@ -75,7 +77,7 @@ advising a switch flip. Override capture capability at runtime with
 `DE25_NO_CAPTURE_KITS` (overrides the default incapable set, e.g. `""` once CBL
 is fixed) or `DE25_CAPTURE_KITS` (allowlist, highest precedence).
 The capture node is `/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw
-MS2109 device.
+capture device.
 
 Bare-metal FesOS (`platform/embedded/`) needs exact-head HIL on a DE25 kit.
 A flaky result is investigated and rerun, not waived. SD boot trials need no
@@ -300,7 +302,7 @@ changed-frame `core_video` check.
 The approved HDMI node is `/dev/v4l/by-id/fes-ms2109-hil`. Save before, active,
 input-response and restored frames. Review the frames to verify the screen
 belongs to the claimed board and shows the expected UI or core. Do not open the
-raw MS2109 device or `/dev/video0`/`/dev/video1`.
+raw capture device or `/dev/video0`/`/dev/video1`.
 
 For the volatile development `fogcast core-load` smoke of `fes.menu`, the
 active MENU plane is expected to be in its validated safe-black initial state:

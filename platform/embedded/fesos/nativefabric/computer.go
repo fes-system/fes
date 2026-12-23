@@ -350,6 +350,7 @@ type ComputerSession struct {
 	mu      sync.Mutex
 	control *computer.Computer
 	mister  *mistershell.Driver
+	dreamcast *dreamcastSession
 	port    *computerIO
 	v       *HPSContextVerifier
 	source  HPSBootObservation
@@ -455,6 +456,12 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
 	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell}}
+	if binding.program != nil && binding.program.dreamcast {
+		if s.dreamcast, err = identifyDreamcast(s.port, m.BuildID); err != nil {
+			_, cleanup := s.Close(ctx)
+			return nil, errors.Join(err, cleanup)
+		}
+	}
 	if standardScanout {
 		dataOpened, dataErr := b.OpenBridges(BridgeOpenRequest{Before: want, Mask: scanoutDataBridgeResetBit})
 		if dataErr != nil {
@@ -471,6 +478,9 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		}
 		want = wantData
 		s.port.want = want
+	}
+	if s.dreamcast != nil {
+		return s, nil
 	}
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
 	s.port.sessionDisplayBatch, _ = cpu.(sessionDisplayBatchPlatform)
@@ -517,6 +527,10 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 		return out, errors.New("native fabric: computer session already closed")
 	}
 	s.closed = true
+	if s.dreamcast != nil {
+		err = s.dreamcast.stop(ctx)
+		out.HoldAcknowledged = err == nil
+	}
 	if !s.port.beginClose() {
 		return out, errors.New("native C64: refusing Hold or bridge closure with an outstanding MAC grant")
 	}

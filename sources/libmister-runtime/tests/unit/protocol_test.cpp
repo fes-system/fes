@@ -98,11 +98,12 @@ void TestCaptureAudioProtocol()
 	reply.channels = 2;
 	reply.frames = 960;
 	reply.byte_count = 3840;
+	reply.first_sequence = 8;
 	reply.sequence = 9;
 	reply.monotonic_ns = 123456789ull;
 	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
-	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
+	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"first_sequence":8,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
 }
 
 void TestNativeCaptureProtocol()
@@ -979,6 +980,11 @@ void TestDreamcastWipProtocol()
 		{"/bios boot.bin", "/media/\"disc\".gdi", ""});
 	Request request;
 	assert(Parse(launch, &request).ok());
+	const auto staged = R"({"protocol":2,"operation":"load_dreamcast_core","package_path":"/pkg","package_id":")" +
+		id + R"(","image_path":"/games/disc.img")";
+	Request image;
+	assert(Parse(staged + "}", &image).ok() && image.dreamcast.image_path == "/games/disc.img");
+	assert(!Parse(staged + R"(,"bios_path":"/extra"})", &image).ok());
 	assert(request.operation == Operation::load_dreamcast_core && request.package_id == id);
 	assert(request.dreamcast.bios_path == "/bios boot.bin");
 	assert(request.dreamcast.gdi_path == "/media/\"disc\".gdi" && request.dreamcast.flash_path.empty());
@@ -2245,6 +2251,18 @@ int main(int argc, char** argv)
 		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":""})", &req).ok());
 		const std::string too_big((8196u / 3u) * 4u, 'A');
 		assert(!Parse(std::string(R"({"protocol":2,"operation":"menu_audio","pcm_b64":")") + too_big + R"("})", &req).ok());
+	}
+	// display_refresh takes exactly the two rates the 720p raster has.
+	{
+		Request req;
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50})", &req).ok());
+		assert(req.operation == Operation::display_refresh && req.refresh_hz == 50u);
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":60})", &req).ok());
+		assert(req.refresh_hz == 60u);
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":70})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":"50"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50,"x":1})", &req).ok());
 	}
 	std::cout << "protocol_test: all groups passed\n";
 }

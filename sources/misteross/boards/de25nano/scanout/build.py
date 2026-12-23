@@ -77,7 +77,10 @@ def replace_once(source, before, after):
 def timed_reset_release(inputs):
     scanout = inputs["scanout"]
     canonical = scanout["build_identity_scheme"] == "canonical-functional-record-v2"
-    mode = (scanout["build_identity_scheme"] == "canonical-standard-computer-v2" and
+    # A diagnostic build's identity is a source profile. It carries the same
+    # reset timing and must meet the same profile; no package accepts it.
+    mode = (scanout["build_identity_scheme"] in ("canonical-standard-computer-v2",
+                                                 "standard-board-integration-source-profile") and
             inputs.get("standard_zx81", {}).get("expansion_socket") is False)
     standard = (mode and
                 inputs.get("standard_zx81", {}).get("scope") == "standard-core-board-integration" and
@@ -458,7 +461,7 @@ def endpoint_build_identity(project, endpoint, hps, expected):
 def _verify_minimal_clocks_sdc(project):
     raw = (project / "fes_mailbox/clocks.sdc").read_text()
     for required in ("wr_gray", "rd_gray", "frame_end_toggle_pix", "drain_req_toggle_sys",
-                     "drain_ack_toggle_pix", "frame_arm_toggle_sys"):
+                     "drain_ack_toggle_pix", "frame_arm_toggle_sys", "mode_50_sys", "mode_50_pix"):
         if required not in raw:
             raise ValueError("minimal scanout clocks.sdc missing CDC target: " + required)
     if "clock_fault_meta" in raw:

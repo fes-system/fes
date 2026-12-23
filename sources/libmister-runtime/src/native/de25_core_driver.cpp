@@ -259,6 +259,11 @@ De25DreamcastMedia::~De25DreamcastMedia() = default;
 Error De25DreamcastMedia::Prepare(const DreamcastLaunchFiles& files, Clock& clock, std::uint64_t deadline)
 {
     firmware.assign(kBiosSize + kFlashSize, 0xff);
+    if (!files.image_path.empty()) {
+        if (!drive->mount_image(files.image_path, firmware))
+            return {ErrorCode::invalid_request, "invalid staged Dreamcast firmware or disc", "admission"};
+        return {};
+    }
     const auto copy = [&](const std::string& path, unsigned size, unsigned offset) {
         ComputerMediaSnapshot snapshot;
         Error e = snapshot.Prepare(path, size, size, clock, deadline);
@@ -536,7 +541,9 @@ void De25DreamcastCoreDriver::RunService(CoreDriverContext context)
                     if (capture_ && !capture_->rows && capture_->words) FinishFrame({});
                     next_check = now + kHealthInterval;
                 }
-                if (!media_->drive->poll(io, cycle))
+                // The HPS loader owns the audio FIFO write offsets (0x34/0x38).
+                // Advance the drive clock without writing samples into the loader.
+                if (!media_->drive->poll(io, cycle, nullptr, false))
                     throw std::runtime_error(media_->drive->failure());
                 running = io.read(DreamcastGdromHost::Status) & 1;
                 if (capture_) {

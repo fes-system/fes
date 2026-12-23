@@ -100,7 +100,8 @@ They require the exact image board file, select AArch64 helpers, pin idle to
 that image's selected MENU and use the built-in owner instead of `fes-window`.
 The normal package-selection and interface/ELF-closure checks still run.
 DE25 SSH keys live on the bootstrap's checked persistent FAT mount. Shared DHCP
-retains its client for lease renewal and uses the configured hostname.
+retains its client for lease renewal and uses a hostname made from the board and
+its Ethernet address.
 
 The existing DE25 builder can assemble an explicitly selected factory candidate:
 

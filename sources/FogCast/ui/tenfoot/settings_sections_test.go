@@ -32,7 +32,7 @@ func pairedKitSettingsApp(t *testing.T) *App {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetSafeAreaPct(DefaultSafeAreaPct)
@@ -89,7 +89,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 }
 
 func TestSettingsHostLauncherListsItsKitsAndNoWiredRow(t *testing.T) {
-	app := catalogSettingsApp(t, 4)
+	app := catalogSettingsApp(t)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -230,7 +230,7 @@ func TestSettingsFirmwareListsEachFamilyAndOpensItsCard(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(bundled)
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()
@@ -287,10 +287,9 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			// Pair the fixture before Start publishes the client to pollSession.
 			// Settings asks this paired host for no library settings.
 			client.paired = true
-			app := newTestApp(client, size.w, size.h, 50)
+			app := newTestApp(client, size.w, size.h)
 			app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
-			app.SetHomeRooms(true)
 			app.SetHomeRoom(defaultHomeID)
 			app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
 			app.SetFirstRun(true)
@@ -378,7 +377,7 @@ func TestSettingsCloseDropsAFirmwareCardStillLoading(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()
@@ -403,7 +402,7 @@ func TestSettingsCloseDropsAFirmwareCardStillLoading(t *testing.T) {
 // firmware file, in catalog order; Show all cores adds held-back models, and
 // a kit with no catalog store lists none.
 func TestSettingsFirmwareFamiliesComeFromTheCatalog(t *testing.T) {
-	app := newTestApp(nil, 1280, 720, 4)
+	app := newTestApp(nil, 1280, 720)
 	got := app.settingsFirmwareFamiliesLocked()
 	want := []settingsFirmwareFamily{
 		{"zx81", "Sinclair ZX81", []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}},

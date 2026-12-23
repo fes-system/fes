@@ -3,8 +3,6 @@ package tenfoot
 import (
 	"context"
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/color"
 	"io"
@@ -15,6 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestAppEntersAttractAndDismissesOnInput(t *testing.T) {
@@ -53,12 +55,9 @@ func TestAppEntersAttractAndDismissesOnInput(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 
 	armAttractSoon(app)
 
@@ -73,9 +72,6 @@ func TestAppEntersAttractAndDismissesOnInput(t *testing.T) {
 	snap := app.Snapshot()
 	if snap.Attract.Active {
 		t.Fatal("attract still active after input")
-	}
-	if got, ok := app.Selected(); !ok || got.ID != "snes-mario" {
-		t.Fatalf("dismiss should not also move focus, selected=%#v ok=%v", got, ok)
 	}
 }
 
@@ -100,7 +96,7 @@ func TestAppSkipsAttractWhileSessionActive(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -134,13 +130,10 @@ func TestAppSkipsAttractWhenDisabledOrModal(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.SetAttractDisabled(true)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1
-	})
 	armAttractSoon(app)
 	app.Tick(time.Now())
 	if app.Snapshot().Attract.Active {
@@ -160,6 +153,39 @@ func TestAppSkipsAttractWhenDisabledOrModal(t *testing.T) {
 }
 
 func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
+	app, launches := startAttractLaunchApp(t, availableGame("snes-mario", "Mario", "snes"))
+	app.Press(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.Launch.Phase == "ok" || snap.Session.State == "active"
+	})
+	if got := launches(); len(got) != 1 || got[0] != `{"game_id":"snes-mario"}` {
+		t.Fatalf("launches = %#v", got)
+	}
+	if app.Snapshot().Attract.Active {
+		t.Fatal("attract still active after select launch")
+	}
+}
+
+// The attract playlist only says the platform launches. Confirm must use the
+// title's catalog row so a missing firmware opens the importer, not a launch.
+func TestAppAttractSelectOpensFirmwarePickerForMissingFirmware(t *testing.T) {
+	game := availableGame("snes-mario", "Mario", "snes")
+	game.FirmwareRequired = true
+	game.ROMID = "snes-bios"
+	game.ROMRole = protocol.FirmwareRole
+	game.ROMSourceSize = protocol.FirmwareBytes
+	app, launches := startAttractLaunchApp(t, game)
+	app.Press(CmdSelect, time.Now())
+	waitSnapshot(t, app, func(snap Snapshot) bool {
+		return snap.FirmwarePicker.Open
+	})
+	if got := launches(); len(got) != 0 {
+		t.Fatalf("launches = %#v", got)
+	}
+}
+
+func startAttractLaunchApp(t *testing.T, game hostclient.Game) (*App, func() []string) {
+	t.Helper()
 	handle := strings.Repeat("ab", 32)
 	pngBytes := mustPNG(t, 32, 16, color.RGBA{R: 200, G: 20, B: 20, A: 255})
 	var launches []string
@@ -169,8 +195,10 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"games": []hostclient.Game{availableGame("snes-mario", "Mario", "snes")},
+				"games": []hostclient.Game{game},
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games/"+game.ID:
+			_ = json.NewEncoder(w).Encode(game)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/attract":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"idle_seconds": 1,
@@ -203,28 +231,17 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active
 	})
-	app.Press(CmdSelect, time.Now())
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Launch.Phase == "ok" || snap.Session.State == "active"
-	})
-	mu.Lock()
-	got := append([]string(nil), launches...)
-	mu.Unlock()
-	if len(got) != 1 || got[0] != `{"game_id":"snes-mario"}` {
-		t.Fatalf("launches = %#v", got)
-	}
-	if app.Snapshot().Attract.Active {
-		t.Fatal("attract still active after select launch")
+	return app, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), launches...)
 	}
 }
 
@@ -313,11 +330,11 @@ func TestAppHydratesHostIdleBeforeEnteringAttract(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading && snap.Attract.IdleSeconds == 300
+		return snap.Attract.IdleSeconds == 300
 	})
 
 	app.mu.Lock()
@@ -364,15 +381,12 @@ func TestAppPlaysVideoOnlyAttractEntries(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{img: frame, started: time.Now()}, nil
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Title == "Mario" && snap.Attract.Video && snap.Attract.Image != nil
@@ -412,15 +426,12 @@ func TestAppFallsBackToStillWhenAttractVideoFails(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return nil, errAttractVideoUnavailable
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Handle == cover && snap.Attract.Image != nil && !snap.Attract.Video
@@ -460,15 +471,12 @@ func TestAppFallsBackToStillWhenAttractVideoEndsBeforeFirstFrame(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{endAfter: time.Nanosecond, started: time.Now().Add(-time.Second)}, nil
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Handle == cover && snap.Attract.Image != nil && !snap.Attract.Video
@@ -504,15 +512,12 @@ func TestAppDismissTearsDownAttractVideo(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{img: frame, started: time.Now(), closed: &closed}, nil
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Video
@@ -569,16 +574,13 @@ func TestAppCancelsInFlightAttractVideoFetchOnDismiss(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(ctx context.Context, client *Client, handle string) (attractPlayer, error) {
 		_, err := client.FetchVideoFile(ctx, handle)
 		return nil, err
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	deadline := time.Now().Add(testwait.Timeout)
 	for time.Now().Before(deadline) {
@@ -660,16 +662,13 @@ func TestAppDoesNotRestartAttractVideoFetchBeforeFirstFrame(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(ctx context.Context, client *Client, handle string) (attractPlayer, error) {
 		_, err := client.FetchVideoFile(ctx, handle)
 		return nil, err
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	deadline := time.Now().Add(testwait.Timeout)
 	for time.Now().Before(deadline) {
@@ -750,15 +749,12 @@ func TestAppShowsStillRowAfterFailedVideoOnly(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return nil, errAttractVideoUnavailable
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 2 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Title == "Sonic" && snap.Attract.Image != nil && !snap.Attract.Video
@@ -798,7 +794,7 @@ func TestAppHidesAttractWhenVideoOnlyFailsWithoutStill(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(ctx context.Context, _ *Client, handle string) (attractPlayer, error) {
 		if opens.Add(1) == 1 {
 			gotHandle <- handle
@@ -814,9 +810,6 @@ func TestAppHidesAttractWhenVideoOnlyFailsWithoutStill(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	t.Cleanup(releaseOpen)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	// Attract is armed before the clip open returns. Sampling Active during
 	// that gap fails a loaded race run even though the failed open, with no
@@ -911,12 +904,9 @@ func TestPendingSouthHoldDoesNotLaunchAttractItem(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 2 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.GameID == "megadrive-sonic"
@@ -942,9 +932,6 @@ func TestPendingSouthHoldDoesNotLaunchAttractItem(t *testing.T) {
 	mu.Unlock()
 	if len(got) != 0 {
 		t.Fatalf("pending south launched %#v", got)
-	}
-	if got, ok := app.Selected(); !ok || got.ID != "snes-mario" {
-		t.Fatalf("focus moved, selected=%#v ok=%v", got, ok)
 	}
 }
 
@@ -975,12 +962,9 @@ func TestAppSkipsAttractWhileLaunchInFlight(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	app.mu.Lock()
 	app.launch.Phase = "launching"
 	app.mu.Unlock()
@@ -997,7 +981,7 @@ func TestAppSkipsAttractWhileLaunchInFlight(t *testing.T) {
 
 func TestAttractBlockedIgnoresRejectedHostLaunchPhase(t *testing.T) {
 	t.Parallel()
-	app := newTestApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720)
 	if app.attractBlockedLocked() {
 		t.Fatal("idle app blocked attract")
 	}
@@ -1051,12 +1035,9 @@ func TestAppAllowsAttractAfterRejectedHostLaunch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	app.mu.Lock()
 	app.launch.Phase = "host"
 	app.launch.Message = "host launch 500 SOURCE_UNAVAILABLE: game source is unavailable"
@@ -1100,11 +1081,11 @@ func TestAppRefreshesDecreasedHostIdleBeforeCachedDeadline(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading && snap.Attract.IdleSeconds == 300
+		return snap.Attract.IdleSeconds == 300
 	})
 	idle.Store(1)
 	app.mu.Lock()
@@ -1151,12 +1132,9 @@ func TestAppFallsBackWhenAttractArtworkFails(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Handle == cover && snap.Attract.Image != nil
@@ -1196,12 +1174,9 @@ func TestAppBacksOffWhenAttractArtworkExhausted(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	// The playlist returns before attract is armed. Backoff is the later
 	// still request: that 404 marks the only handle tried and hides attract.
@@ -1236,7 +1211,7 @@ func TestAppBacksOffWhenAttractArtworkExhausted(t *testing.T) {
 func TestPumpAttractVideoIgnoresIdleFrame(t *testing.T) {
 	t.Parallel()
 	first := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	app := newTestApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720)
 	app.attractActive = true
 	app.attractVideo = true
 	app.attractPlayer = &seqAttractPlayer{frames: []*image.RGBA{first, nil, nil}}
@@ -1257,7 +1232,7 @@ func TestTickAttractSkipsCatchUpVideoAfterPlaybackCap(t *testing.T) {
 	first := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	later := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	player := &seqAttractPlayer{frames: []*image.RGBA{first, later, later}}
-	app := newTestApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720)
 	t.Cleanup(app.Stop)
 	app.attractActive = true
 	app.attractVideo = true
@@ -1302,7 +1277,7 @@ func (s *seqAttractPlayer) Close() {}
 func TestAppStopClosesQueuedAttractVideo(t *testing.T) {
 	t.Parallel()
 	var closed atomic.Bool
-	app := newTestApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720)
 	app.attractResults <- attractResult{
 		player: &fakeAttractPlayer{closed: &closed},
 		video:  true,
@@ -1351,7 +1326,7 @@ func TestAppRestartsAttractVideoFromCachedFile(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		fetches.Add(1)
 		return &fileAttractPlayer{
@@ -1372,9 +1347,6 @@ func TestAppRestartsAttractVideoFromCachedFile(t *testing.T) {
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	deadline := time.Now().Add(testwait.Timeout)
 	for time.Now().Before(deadline) {
@@ -1431,16 +1403,13 @@ func TestAppRestartsSingleAttractVideoWhenClipEnds(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		opens.Add(1)
 		return &fakeAttractPlayer{img: frame, endAfter: 20 * time.Millisecond, started: time.Now()}, nil
 	}
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) >= 1 && !snap.Loading
-	})
 	armAttractSoon(app)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.Attract.Active && snap.Attract.Video && opens.Load() >= 2

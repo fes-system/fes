@@ -1,5 +1,5 @@
 module fes_dreamcast_hps_boot_tb;
-    logic clk = 0, reset = 1;
+    logic clk, reset = 1;
     always #5 clk <= ~clk;
     logic [5:0] address = 0;
     logic rd = 0, wr = 0;
@@ -13,12 +13,20 @@ module fes_dreamcast_hps_boot_tb;
     wire [24:2] memory_word;
     wire [3:0] memory_mask;
     wire [31:0] memory_wdata;
-    logic memory_started = 0, memory_done = 0;
-    logic [31:0] memory_rdata = 0, firmware[2];
+    logic memory_started, memory_done;
+    logic [31:0] memory_rdata, firmware[2];
     logic [31:0] fb_size = 32'h2813be7f;
     logic [23:0] fb_address = 24'h600500;
     logic fb_field = 1;
-    int wait_ticks = 0, transfers = 0;
+    int wait_ticks, transfers;
+    initial begin
+        clk = 0;
+        memory_started = 0;
+        memory_done = 0;
+        memory_rdata = 0;
+        wait_ticks = 0;
+        transfers = 0;
+    end
 
     fes_dreamcast_hps_boot boot (
         .clk, .reset, .address, .read(rd), .write(wr), .mask, .wdata(data), .selected, .owner,

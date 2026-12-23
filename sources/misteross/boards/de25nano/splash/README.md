@@ -27,12 +27,21 @@ pixel PLL, the Reset Release IP, and the FPGA-side ADV7513 I2C initializer on
 clock.
 
 Because this fabric runs during early U-Boot before Linux owns `fpga_manager`,
-`build.py` sets `f2s_data_width=0`, `f2sdram_data_width=0`, `H2F_Width=0`, and
-`Rst_hps_warm_en=true` on `hps_subsys/ip/hps_subsys/agilex_hps.ip` and retires
-the unused DDR probe, debug, OCM, translator, and F2SDRAM adapter instances so
-zero fabric-to-HPS bus masters exist and HPS warm reset remains enabled. The
-resulting project is checked for `HPS_INITIALIZATION = "HPS FIRST"` and
-verified to keep original HPS/EMIF/PLL parameters unchanged.
+`build.py` sets `f2s_data_width=0`, `H2F_Width=0`, `f2sdram_SMMU=true`, and
+`Rst_hps_warm_en=true` on `hps_subsys/ip/hps_subsys/agilex_hps.ip` while
+retaining `f2sdram_data_width=256` with `f2sdram_clk`/`f2sdram_rst` connected
+to `clk_100`/`rst_in`, and retires the unused DDR probe, debug, OCM,
+translator, and F2SDRAM adapter instances, replacing the F2SDRAM adapter with
+`fes_de25_f2sdram_idle` — a permanently idle 256-bit AXI4 terminator whose
+request/ready outputs (`arvalid`, `awvalid`, `wvalid`, `bready`, `rready`) are
+hardwired to `0` and whose response/data inputs fold into `(* noprune *)`
+registers so zero fabric-to-HPS bus transactions can ever be issued while
+`agilex_hps.f2sdram` remains legally connected for Quartus Prime Pro 26.3 and
+HPS warm reset remains enabled. Keeping F2SDRAM enabled, SMMU-aware, clocked,
+and idle-terminated matches QSPI/MENU across HPS cold resets and prevents the
+`#878` F2SDRAM grant poll error (`0x51`/`0x44`) on the next Linux MENU load. The resulting project is checked for
+`HPS_INITIALIZATION = "HPS FIRST"` and verified to keep original HPS/EMIF/PLL
+parameters unchanged.
 
 ## Required inputs
 

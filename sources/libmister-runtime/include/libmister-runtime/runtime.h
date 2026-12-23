@@ -667,15 +667,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
-// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+// Contiguous 48 kHz stereo s16le blocks of one source, copied from the
+// non-blocking audio tap. The capture follows the previous one without a gap
+// when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "silence"
+	std::string source;          // "pcm1", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
-	std::uint32_t sequence = 0;
-	std::uint64_t monotonic_ns = 0;
+	std::uint32_t first_sequence = 0; // first tap block in pcm
+	std::uint32_t sequence = 0;       // last tap block in pcm
+	std::uint64_t monotonic_ns = 0;   // when the first block was captured
 	std::string pcm;             // frames * channels * 2 bytes, little-endian
 };
 
@@ -700,6 +703,8 @@ struct DreamcastFrame {
 
 struct DreamcastLaunchFiles {
     std::string bios_path, gdi_path, flash_path;
+    // A staged library image already contains firmware and the complete TOC.
+    std::string image_path{};
     bool no_disc() const { return gdi_path == "--no-disc"; }
 };
 
@@ -805,6 +810,15 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
+ // every later core. unsupported_interface: what is loaded now outputs 60 Hz
+ // only; a later core that offers the rate still gets it.
+ virtual Error SetDisplayRefresh(std::uint32_t hz) {
+  if (hz == 60u) return {};
+  return {ErrorCode::unsupported_interface, "HDMI output is fixed at 60 Hz", "menu"};
+ }
+ // The refresh rate the 720p raster was last given.
+ virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
   (void)frames;
@@ -1139,6 +1153,7 @@ public:
  Error BeginMenuFrame(std::uint64_t,std::unique_ptr<MenuFrame>*);
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
  Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
+ Error SetDisplayRefresh(std::uint32_t hz);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live

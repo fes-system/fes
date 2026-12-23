@@ -517,10 +517,16 @@ func (p *ProgramMultiInputPlatform) effectiveControllerPortsFromStates(base [usb
 			continue
 		}
 		tracked := p.pads[st.ID]
-		if p.misterShell {
+		if p.misterShell || p.dreamcast {
 			var prof *multiPadProfile
 			if tracked != nil {
 				prof = tracked.profile
+			}
+			if p.dreamcast && (prof == nil || !prof.hasMapping) {
+				// Send the analog stick separately. Do not synthesize d-pad
+				// presses from tilt unless explicitly remapped by the user.
+				st.LeftX, st.LeftY = 0, 0
+				st.RawAxes[0], st.RawAxes[1] = 0, 0
 			}
 			ports[st.Player-1] = computerMask12FromControls(remappedControls(st, prof))
 			continue

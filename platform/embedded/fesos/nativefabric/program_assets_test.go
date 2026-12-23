@@ -206,24 +206,24 @@ func TestReadStartupRoomsThemesArtworkAndThumbCache(t *testing.T) {
 	thumbPNG := encodeTestPNGBytes(t, 120, 160, color.RGBA{R: 30, G: 90, B: 240, A: 255})
 
 	ext4Files := map[string][]byte{
-		"rooms/shared-arcade/room.toml":           []byte("id = 'shared-arcade'\ntitle = 'FESDATA3 Arcade'\n"),
-		"rooms/shared-arcade/main.lua":            []byte("function draw() end\n"),
-		"rooms/override-me/room.toml":             []byte("id = 'override-me'\ntitle = 'Shared Override'\n"),
-		"rooms/override-me/main.lua":              []byte("function draw() end\n"),
-		"themes/fes-shared.toml":                  []byte("name = \"Shared Slate\"\nbackground = \"#12161b\"\nhighlight = \"#55aaff\"\n"),
-		"games/zx81/Orbiter.p":                    []byte{0x10, 0x20, 0x30},
-		"games/zx81/Orbiter.png":                  coverPNG,
-		"artwork/zx81.png":                        coreArtworkPNG,
+		"rooms/shared-arcade/room.toml": []byte("id = 'shared-arcade'\ntitle = 'FESDATA3 Arcade'\n"),
+		"rooms/shared-arcade/main.lua":  []byte("function draw() end\n"),
+		"rooms/override-me/room.toml":   []byte("id = 'override-me'\ntitle = 'Shared Override'\n"),
+		"rooms/override-me/main.lua":    []byte("function draw() end\n"),
+		"themes/fes-shared.toml":        []byte("name = \"Shared Slate\"\nbackground = \"#12161b\"\nhighlight = \"#55aaff\"\n"),
+		"games/zx81/Orbiter.p":          []byte{0x10, 0x20, 0x30},
+		"games/zx81/Orbiter.png":        coverPNG,
+		"artwork/zx81.png":              coreArtworkPNG,
 	}
 	fatFiles := map[string][]byte{
-		"u-boot.itb": []byte("fit"),
+		"u-boot.itb":     []byte("fit"),
 		"FES/UPLOAD.BIN": []byte("tamago"),
-		"fogcast/state/FogCast/rooms/override-me/room.toml":                []byte("id = 'override-me'\ntitle = 'Loose User'\n"),
-		"fogcast/state/FogCast/rooms/override-me/main.lua":                 []byte("function draw() end\n"),
-		"fogcast/state/FogCast/rooms/.installed/selected.json":             []byte(`{"override-me":{"current":"` + rev + `"}}`),
-		"fogcast/state/FogCast/rooms/.installed/" + rev + "/room.toml":     []byte("id = 'override-me'\ntitle = 'Installed User Override'\n"),
-		"fogcast/state/FogCast/rooms/.installed/" + rev + "/main.lua":      []byte("function draw() end\n"),
-		"fogcast/state/FogCast/themes/hil-amber.toml":                      []byte("name = \"HIL Amber\"\nbackground = \"#1a1004\"\nhighlight = \"#ffb000\"\n"),
+		"fogcast/state/FogCast/rooms/override-me/room.toml":                              []byte("id = 'override-me'\ntitle = 'Loose User'\n"),
+		"fogcast/state/FogCast/rooms/override-me/main.lua":                               []byte("function draw() end\n"),
+		"fogcast/state/FogCast/rooms/.installed/selected.json":                           []byte(`{"override-me":{"current":"` + rev + `"}}`),
+		"fogcast/state/FogCast/rooms/.installed/" + rev + "/room.toml":                   []byte("id = 'override-me'\ntitle = 'Installed User Override'\n"),
+		"fogcast/state/FogCast/rooms/.installed/" + rev + "/main.lua":                    []byte("function draw() end\n"),
+		"fogcast/state/FogCast/themes/hil-amber.toml":                                    []byte("name = \"HIL Amber\"\nbackground = \"#1a1004\"\nhighlight = \"#ffb000\"\n"),
 		"fogcast/state/FogCast/catalog-cache/thumbnails/" + thumbHandle + "_256x320.png": thumbPNG,
 	}
 
@@ -253,7 +253,7 @@ func TestReadStartupRoomsThemesArtworkAndThumbCache(t *testing.T) {
 	if len(themes) != 2 || themes[0].ID != "fes-shared" || themes[1].ID != "hil-amber" {
 		t.Fatalf("themes = %#v", themes)
 	}
-	app := tenfoot.NewApp(tenfoot.NewClient("http://127.0.0.1:0", nil), 1280, 720, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient("http://127.0.0.1:0", nil), 1280, 720)
 	app.SetInstalledThemes(themes)
 	if err := app.SetPreferenceStore(&ProgramPreferences{data: []byte(`{"theme":"hil-amber"}`)}); err != nil {
 		t.Fatalf("SetPreferenceStore: %v", err)

@@ -425,7 +425,7 @@ func TestProgramUSBKeyboardRepeatedReturnAndQuitPark(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 1280, 720, 400)
+			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 1280, 720)
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}

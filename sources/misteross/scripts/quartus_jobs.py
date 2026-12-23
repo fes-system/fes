@@ -2423,13 +2423,16 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
 
     The checkout is a detached worktree of a blobless mirror this tool owns on
     each host (fetched from origin, so only pushed commits resolve). It is a
-    real checkout because producers ask git for their tree and revision."""
+    real checkout because producers ask git for their tree and revision. They
+    also read origin's URL, at the start and end of a build, and a worktree
+    reads it from its mirror's config. So each spelling of origin has its own
+    mirror, and nothing rewrites that URL after the clone."""
     tag = re.sub(r"[^A-Za-z0-9_.-]", "-", label or "job")[:40]
     # A random suffix, and a plain mkdir that fails on an existing directory,
     # so every invocation gets a new run directory.
     run_dir = f"{PROJECTS}/runs/{commit[:12]}-{stamp}-{tag}-{os.urandom(3).hex()}"
     tree = f"{run_dir}/src"
-    mirror = f"{PROJECTS}/mirror.git"
+    mirror = f"{PROJECTS}/mirror-{hashlib.sha256(origin.encode()).hexdigest()[:16]}.git"
     expand = lambda path: home + path[1:] if path.startswith("~") else path  # noqa: E731
     cache = expand(TOOLCHAIN_CACHES[host])
     inner = [part.replace("{run}", run_dir).replace("{cache}", cache) for part in command]
@@ -2464,8 +2467,6 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
         'exit 124; }; timeout "$s" "$@"; }',
         'bounded flock 9',
         f"[ -d {q(mirror)} ] || bounded git clone -q --bare --filter=blob:none {q(origin)} {q(mirror)}",
-        # The caller's origin, whoever created the mirror.
-        f"git -C {q(mirror)} remote set-url origin {q(origin)}",
         f"bounded git -C {q(mirror)} fetch -q origin {q(commit)}",
         f"bounded git -C {q(mirror)} worktree add -q --detach {q(tree)} {q(commit)}",
         "flock -u 9",

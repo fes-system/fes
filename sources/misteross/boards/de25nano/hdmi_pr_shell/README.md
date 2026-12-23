@@ -9,7 +9,8 @@ Terasic DE25-Nano (`A5EB013BB23BE4SCS`).
   (`0x10300`, expanded to 64 B with generic audio capture FIFO at `0x10328`/`0x1032c`, magic `0x4143`) and 256 MiB SMMU DDR window control (`0x10400`), `fes_hdmi_pr_shell_bus`,
   and freeze-safe `clk_sys` `fes_hdmi_pr_audio_mux` resident across partial reconfiguration.
   `fes_de25_scanout_board` drives HDMI directly; the PR slot boundary is strictly single-clock
-  (`100 MHz` `clk`) with no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.
+  (`100 MHz` `clk`) with stereo `audio_left[15:0]` / `audio_right[15:0]` outputs feeding
+  `fes_hdmi_pr_audio_mux` and the `0x4143` capture FIFO, and no `pixel_clk`, `pixel_reset_n`, `machine_video`, or `video_active` ports.
 - **Reviewed Logic Lock `slot_inst` region**: placement `X2 Y5 X100 Y49`, routing
   `X1 Y4 X101 Y50` (~83% of fabric).
 - **Personas** (all 13 non-idle personas use raw capture + CPU-HDMI with manifest `capture` — `486sx` via `pc386-native`, the other 12 via `de25-native`; Phase 3 removed `fes_hdmi_pr_video_mux`, `persona_idle_b2.sdc`, `persona_486sx_b2.sdc`, and all `pixel_clk` / `machine_video` / `video_active` PR boundary ports):

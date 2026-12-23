@@ -260,6 +260,10 @@ A port must meet all of these:
   nodes as `"${base}|emu|..."`, and records its digest as the build
   parameter `port_sdc_sha256`. It names nodes inside `emu` only, and never
   the SDRAM pins (`DRAM_CLK`, `DRAM_DQ`): the shell times those.
+- A package is refused when Quartus's synthesis report says a net lost its
+  driver: a name used before its declaration (Warning 16746) anywhere, or an
+  undriven net (16788) outside the port's own files. Verilator accepts both,
+  and the hardware then reads nothing. Declare each net before its first use.
 
 ## Building
 

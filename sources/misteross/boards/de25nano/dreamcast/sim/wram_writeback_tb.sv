@@ -51,7 +51,14 @@ module wram_writeback_tb;
 `endif
     bit row_request;
     logic row_read;
+    wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
+    wire [7:0] unused_arlen;
+    wire [3:0] unused_mvc_bus;
     fes_dreamcast_vram_axi adapter (
+        .mvc_bus(unused_mvc_bus),
+        .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
+        .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
+        .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .clk, .reset(reset || memory_reset), .memory_ready(1'b1), .valid(row_request), .write(row_request), .pvr_mem_pack_data('0), .pvr_mem_pack_mask('0), .framebuffer_write(row_request),
         .framebuffer_read(row_read), .framebuffer_read_beat(), .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
@@ -60,7 +67,7 @@ module wram_writeback_tb;
         .trace_gather_b(commits),
 `endif
         .sys_valid, .sys_ram(sys_addr[28:26]==3'b011), .sys_flash(1'b0), .sys_read_line(sys_line),
-        .sys_cpu_owner(cpu_owner), .trace_wram_events(wram_events), .trace_wram_phase(), .trace_wram_write(),
+        .sys_cpu_owner(cpu_owner), .trace_vram_read(), .trace_wram_events(wram_events), .trace_wram_phase(), .trace_wram_write(),
         .sys_address(sys_addr[23:0]), .sys_mask, .sys_wdata(sys_data), .sys_ready, .sys_rvalid,
         .sys_r_last(sys_last), .sys_rdata, .wave_valid(1'b0), .wave_write(1'b0),
         .wave_word('0), .wave_mask('0), .wave_wdata('0), .wave_ready(), .wave_rdata(),
@@ -250,6 +257,11 @@ module wram_writeback_tb;
             for (int cut=1;cut<8;cut++) begin
                 fresh();
                 for (int n=0;n<cut;n++) put_cpu(n);
+                // PVR and WRAM can overlap while a victim is still gathering.
+                // Present the row on the exact edge the adapter takes the
+                // timed-out prefix, then require exclusive access through B.
+                wait (adapter.drain_prefix);
+                @(negedge clk);
                 row_request=1;
                 do begin
                     @(posedge clk);

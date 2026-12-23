@@ -34,8 +34,11 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [1:0] unused_c2_max_burst;
     logic pvr_valid, pvr_last, pvr_lmmode, pvr_ready = 0;
     logic pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last, pvr_mem_ready = 0;
-    logic [3:0] pvr_mem_mask, unused_pvr_mem_pack_mask;
-    logic [127:0] unused_pvr_mem_pack_data;
+    logic [3:0] pvr_mem_mask;
+    logic [15:0] unused_pvr_mem_pack_mask;
+    logic [511:0] unused_pvr_mem_pack_data;
+    logic unused_hint_valid, unused_bin_select, unused_texture_select;
+    logic [28:0] unused_hint_address;
     logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config;
     logic pvr_render_update;
     logic pvr_ta_progress = 0;
@@ -137,6 +140,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic check_warm_loop = 0, check_alias_load = 1;
 
     logic unused_restart_pending, unused_restart, unused_core_read_line, unused_ext_read_line;
+    logic mem_io_page;
+    assert property (@(posedge clk) valid |-> mem_io_page == (&addr[31:24] && ~|addr[17:12]));
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
               .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
@@ -144,7 +149,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .sleeping(unused_sleeping), .standby_wake(unused_standby_wake), .manual_reset(1'b0),
         .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
-        .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
+        .mem_sq_ready(ready), .mem_addr(addr), .mem_io_page, .mem_wstrb(wstrb), .mem_wdata(wdata),
         .mem_rvalid(rvalid), .mem_rdata(rdata), .mem_r_last(1'b1), .mem_read_line(unused_core_read_line),
         .retired, .retired_pc, .fault, .fault_pc
     );
@@ -172,6 +177,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .holly_primitive_count({unused_count_high,unused_holly_outputs[34:25]}), .holly_frame_y(unused_holly_outputs[24:16]),
         .holly_frame_color(unused_holly_outputs[15:0]),
         .pvr_mem_valid, .pvr_mem_write, .pvr_mem_pio, .pvr_mem_last, .pvr_mem_address, .pvr_mem_mask,
+        .pvr_hint_valid(unused_hint_valid), .pvr_hint_address(unused_hint_address), .pvr_hint_taken(1'b0),
+        .pvr_bin_select(unused_bin_select), .pvr_texture_select(unused_texture_select),
+        .pvr_bin_pending(1'b0), .pvr_bin_done(1'b0), .pvr_bin_unretired(1'b0),
         .pvr_mem_pack_data(unused_pvr_mem_pack_data), .pvr_mem_pack_mask(unused_pvr_mem_pack_mask),
         .pvr_mem_wdata, .pvr_mem_ready, .pvr_mem_rdata, .texture_line('0), .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0), .pvr_sdram_config, .pvr_sdram_refresh, .pvr_sdram_arb_config,
         .pvr_render_update, .pvr_render_word, .pvr_render_data, .pvr_ta_progress, .pvr_ta_next_opb, .pvr_ta_itp_current,
