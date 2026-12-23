@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 // Passive probes only. The simulated host reaches the machine via
 // the actual GP mailbox, all three DDR ports and the pixel clock.
-module pc286_system_tb (
+module pc286_system_tb #(
+    parameter bit PROTECTED_ENTRY = 0
+) (
+    output wire [1:0] buffer_index,
+    output wire [9:0] width, height,
+    output wire pm, cpu_tick, shutting_down,
+    output wire [15:0] isa_port,
+    output wire isa_write, isa_access,
     output wire debug_valid, unsupported,
     output wire [7:0] debug_byte,
     output wire [15:0] cs, ip,
@@ -47,7 +54,21 @@ module pc286_system_tb (
     input wire [63:0] p2_readdata,
     input wire p2_readdatavalid
 );
-    pc286_system system (.*);
+    pc286_system #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) system (.*);
+    assign buffer_index = system.frame_buffer;
+    assign width = system.frame_width;
+    assign height = system.frame_height;
+`ifdef PC286_PIPELINE
+    assign pm = 1'b0;
+`else
+    assign pm = system.machine.bus.cpu.cpu.protected_mode;
+`endif
+    assign cpu_tick = system.machine.cpu_tick;
+    assign shutting_down = system.machine.bus.cpu.phase == 1 &&
+                           system.machine.bus.cpu.status == 4 && !system.machine.bus.cpu.address[1];
+    assign isa_port = system.machine.at.port;
+    assign isa_access = system.machine.at.access;
+    assign isa_write = system.machine.at.cycle_write;
     assign debug_valid = system.machine.debug_valid;
     assign debug_byte = system.machine.debug_byte;
     assign unsupported = system.machine.unsupported;
