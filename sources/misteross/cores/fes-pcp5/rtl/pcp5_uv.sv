@@ -684,9 +684,10 @@ module pcp5_uv #(
     assign fetch_required = {1'b0,u.len};
 
     logic [31:0] d_esp;
+    logic [7:0] x_gives_u, x_gives_v;
     wire [31:0] agu_gpr[8];
     for (genvar r=0; r<8; r++) begin : agu_read
-        assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
+        assign agu_gpr[r] = r == 4 ? d_esp : x_gives_v[r] ? rv.value : x_gives_u[r] ? ru.value : gpr[r];
     end
     // Three addends compress to two before the carry chain, so a value
     // derived from an address adds its own term beside that chain, not after.
@@ -711,6 +712,11 @@ module pcp5_uv #(
     endfunction
     function automatic logic [7:0] address_reads(input decoded_t d);
         return (d.base_used ? mask(d.base) : 8'd0) | (d.index_used ? mask(d.index) : 8'd0);
+    endfunction
+    // ADD or SUB of an immediate to ESP moves the shadow as it leaves decode,
+    // as a stack transfer does, and nothing behind it waits for its commit.
+    function automatic logic esp_step(input decoded_t d);
+        return d.dst == 4 && d.immediate && !d.memory && !d.byte_size && !d.word_size && (d.op == ADD || d.op == SUB);
     endfunction
     function automatic logic [3:0] enables(input decoded_t d);
         return (d.byte_size || d.byte_src) ? 4'b0001 : (d.word_src || d.word_size) ? 4'b0011 : 4'b1111;
@@ -773,7 +779,7 @@ module pcp5_uv #(
 
     result_t ru, rv;
     logic issue, pair_eligible, paired, pair_head, memory_in_v, stack_limit, control, patches_v, hazard;
-    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
+    logic step_in_v, stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
     logic store_pair, store_dual;
     decoded_t ds;
     logic [4:0] v_available;
@@ -882,6 +888,11 @@ module pcp5_uv #(
     // redirect the hold already covers.
     wire x_issue_live = HELD_BY_OWNER ? x_valid && !x_wrong : x_live;
     wire x_issue_done = x_issue_live && (!x_wants || r_ready) && !x_half && !x_rmw_wait;
+    // The registers execute writes on this edge. Decode takes their values from
+    // execute, so an address does not wait for the write. ESP has its shadow.
+    wire x_gives = x_live && x_done && !x_fault;
+    assign x_gives_u = x_gives && xu.writes_reg ? mask(xud) & 8'hef : 8'd0;
+    assign x_gives_v = x_gives && x_paired && xv.writes_reg ? mask(xvd) & 8'hef : 8'd0;
     wire x_issue_fault = x_issue_live && (x_stack_limit || (x_wants && r_ready && r_fault));
     // accept[i]: transit stage i takes a packet on this edge, or execute
     // for i = TRANSIT. A stage that holds a packet takes one only as its
@@ -965,19 +976,20 @@ module pcp5_uv #(
         stack_in_v = pair_eligible && v.stack_access;
         stack_issue = u.stack_access || stack_in_v;
         ds = u.stack_access ? u : v;
+        step_in_v = pair_eligible && esp_step(v);
         // An address may not use a register a packet in flight has yet to
-        // write. Stack adjustments are already in the ESP shadow, which a
+        // write, unless execute gives its value on this clock. Stack adjustments are already in the ESP shadow, which a
         // write of ESP as a register replaces only when it commits, so a
         // stack packet waits for that as an address does. A PUSH m also
         // takes its store address from ESP.
-        in_flight = x_valid && !x_wrong ? x_writes : 8'd0;
+        in_flight = x_valid && !x_wrong ? x_writes & ~(x_gives_u | x_gives_v) : 8'd0;
         control_ahead = x_valid && !x_wrong && x_control;
         for (int i = 0; i < TRANSIT; i++) if (t_valid[i]) begin
             in_flight |= t[i].writes;
             control_ahead |= t[i].control;
         end
         reads = (u.memory ? address_reads(u) | (u.pushm ? 8'h10 : 8'd0) : 8'd0) |
-                (memory_in_v ? address_reads(v) : 8'd0) | (stack_issue ? 8'h10 : 8'd0);
+                (memory_in_v ? address_reads(v) : 8'd0) | (stack_issue || esp_step(u) || step_in_v ? 8'h10 : 8'd0);
         hazard = |(in_flight & reads);
         // pc holds at a return or indirect transfer until it commits, so
         // nothing issues behind one.
@@ -1001,10 +1013,12 @@ module pcp5_uv #(
         // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
         // limit check and the ESP it leaves come from those registers
         // rather than from the address adder.
-        stack_base = ds.op == LEAVE_FRAME ? agu_gpr[5] : d_esp;
+        stack_base = stack_issue && ds.op == LEAVE_FRAME ? agu_gpr[5] : d_esp;
         stack_limit = stack_issue && (ds.store ? stack_base >= 32'd1 && stack_base <= 32'd3 :
                                                  stack_base > 32'hffff_fffc);
-        stack_delta = ds.store ? (push_dual ? -32'd8 : -32'd4) :
+        stack_delta = esp_step(u) ? (u.op == SUB ? -u.imm : u.imm) :
+                      step_in_v ? (v.op == SUB ? -v.imm : v.imm) :
+                      ds.store ? (push_dual ? -32'd8 : -32'd4) :
                       (u.op == RET_NEAR ? {15'd0, ({1'b0, u.imm[15:0]} + 17'd4)} :
                        (pop_dual ? 32'd8 : 32'd4));
         stack_next = stack_base + stack_delta;
@@ -1198,7 +1212,8 @@ module pcp5_uv #(
         head_last = head.addr[3:0] + ((dm.byte_size || dm.byte_src) ? 4'd0 : (dm.word_size || dm.word_src) ? 4'd1 : 4'd3);
         head.dwords = (4'b0001 << head.addr[3:2]) | (4'b0001 << head_last[3:2]) |
                       (head.dual ? 4'b0001 << head.second[3:2] : 4'b0000);
-        head.writes = (u.writes_reg ? mask(ud) : 8'd0) | (paired && v.writes_reg ? mask(vd) : 8'd0);
+        head.writes = (u.writes_reg && !esp_step(u) ? mask(ud) : 8'd0) |
+                      (paired && v.writes_reg && !esp_step(v) ? mask(vd) : 8'd0);
         // One early load is sent on a clock, and they are sent in packet
         // order, so their answers come in that order. It has no effect its
         // packet does not confirm in execute, so it is sent whatever is
@@ -1412,8 +1427,9 @@ module pcp5_uv #(
             // advances it at once, and a write of ESP as a register, which no
             // stack packet is behind, replaces it.
             if (kill) d_esp <= esp_we ? esp_data : gpr[4];
-            else if (enter && stack_issue && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
-            else if (esp_we && !(x_commit && x_stack_write)) d_esp <= esp_data;
+            else if (enter && (esp_step(u) || (paired && step_in_v) || (stack_issue && !(u.writes_reg && ud == 4))))
+                d_esp <= stack_next;
+            else if (esp_we && !(x_commit && (x_stack_write || esp_step(xu) || (x_paired && esp_step(xv))))) d_esp <= esp_data;
 
             if (scalar_flags_we) eflags <= scalar_flags_data;
             else if (advance_external) eflags[16] <= 0;
