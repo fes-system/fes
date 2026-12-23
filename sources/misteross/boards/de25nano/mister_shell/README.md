@@ -280,7 +280,8 @@ A port must meet all of these:
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,
   `build.py` keeps a single integer-N IOPLL when all outputs fit within
-  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
+  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), with the plan's own dividers so
+  that clock ratios stay exact, and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
   The DE25 has one IOPLL location that drives another over the dedicated

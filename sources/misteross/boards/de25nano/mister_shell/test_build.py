@@ -228,7 +228,14 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.clocks[0].mode, "single")
         self.assertEqual(spec.clocks[0].request["gui_use_coreclk"], "true")
         self.assertEqual(spec.clocks[0].request["gui_number_of_clocks"], "2")
-        self.assertEqual(spec.clocks[0].request["gui_output_clock_frequency0"], "21.477272")
+        # The plan's own dividers: given a rate alone, Quartus picks others.
+        request, solution = spec.clocks[0].request, spec.clocks[0].plan["single"]
+        self.assertEqual(request["gui_en_adv_params"], "true")
+        self.assertEqual((request["gui_divide_factor_n"], request["gui_multiply_factor"]),
+                         (str(solution["n"]), str(solution["m"])))
+        self.assertEqual([request[f"gui_divide_factor_c{index}"] for index in (0, 1)],
+                         [str(divider) for divider in solution["c_divs"]])
+        self.assertFalse([key for key in request if key.startswith("gui_output_clock_frequency")])
         self.assertEqual(spec.clocks[0].request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
 
