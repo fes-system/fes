@@ -232,6 +232,10 @@ def verify_evidence(store, receipt):
     core_dev.snapshot(evidence, expected=evidence.name)
 
 
+# The kit worker's 8 h queue wait, then a kit run.
+GATE_SECONDS = 12 * 3600
+
+
 def gate(store, executable, request, **locations):
     """Spool exact requests; synchronous farm drivers can answer inline."""
     binding = digest(encoded(request))
@@ -240,9 +244,13 @@ def gate(store, executable, request, **locations):
     if answer.is_file():
         receipt = read(answer)
     elif executable:
-        result = subprocess.run([executable], input=encoded(request), stdout=subprocess.PIPE,
-                                timeout=4 * 3600, check=False,
-                                env=dict(os.environ, FES_NIGHTLY_STORE=str(store), **locations))
+        try:
+            result = subprocess.run([executable], input=encoded(request), stdout=subprocess.PIPE,
+                                    timeout=GATE_SECONDS, check=False,
+                                    env=dict(os.environ, FES_NIGHTLY_STORE=str(store), **locations))
+        except subprocess.TimeoutExpired:
+            # The kit worker finishes on its own and keeps its result for the next nightly.
+            raise AwaitingEvidence("no farm verdict yet for " + binding) from None
         if result.returncode == 4:
             raise AwaitingEvidence("awaiting release-matched kit evidence for " + binding)
         result.check_returncode()

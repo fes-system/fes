@@ -349,25 +349,24 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-A `DE10` requirement expands to B then A. A `DE25` requirement uses
-`scripts/powerboat/de25_pool.py` to discover DE25 kits from
-`DE25_KIT_STATUS_DIR` (default `~/kit-status/de25-<SERIAL>-STATUS.md`) and choose
-capture order. Capture defaults to J8G (`TRWU8J8G`). An
-automatically expanded DE25 video cell runs on that capture kit and waits for
-it. Every DE25 cell is a video cell unless its request sets `hil.video` to
-`false`. A no-video cell prefers the kit without capture (CBL while capture
-is on J8G) and uses J8G when CBL is busy. `DE25_HDMI_SWITCH=J8G` still
-selects J8G. `DE25_HDMI_SWITCH=CBL` or `TRWU8CBL` selects CBL for video when
-capture has been moved there. The worker does not read
-`FES_NIGHTLY_ALLOW_J8G_VIDEO`. A DE25 cell explicitly naming `D25` or
-`TRWU8J8G` selects J8G directly, and an explicit `CBL` or `TRWU8CBL` request
-selects CBL. Explicit `A` and `B` still name those kits. A digest-specific
-run directory retains the raw kit evidence and verified sealed package for
-retries. If all designated kits are busy, the worker checks again for up to 45
-minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
-change the wait (`0` disables waiting) and `FES_NIGHTLY_KIT_POLL_SECONDS` to
-change the interval; progress is logged to stderr. A timeout still fails the
-nightly attempt with `designated kits unavailable`. The launcher loads worker
+A `DE10` requirement expands to B then A; the worker checks their ledgers
+every 60 seconds (`FES_NIGHTLY_KIT_POLL_SECONDS`) until one is free. Every
+DE25 cell takes a ticket in the `scripts/powerboat/de25_pool.py` FIFO queue it
+shares with PR runs, and the pool picks the kit, claims it and releases it. A
+cell that needs physical HDMI gets the kit the capture switch points at (J8G
+unless `DE25_HDMI_SWITCH` says otherwise); network-video and no-video cells
+can run on any eligible kit. `hil.video` set to `false` marks a no-video cell.
+A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
+`B`); the pool refuses a named DE25 kit that cannot do the cell's video. A
+digest-specific run directory retains the raw kit evidence and verified sealed
+package for retries.
+
+A cell waits up to 8 hours for a kit. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
+change that (`0` disables waiting). After that it fails with
+`designated kits unavailable`. A cell also fails when its kit run does not
+start 3 times on DE25 or 30 times on DE10. The farm stops waiting for a verdict
+after 12 hours; the worker finishes anyway and the next nightly reads its
+result. The launcher loads worker
 and adapter changes from the requested main or policy revision for each run.
 Only launcher changes require reinstalling `nightly-kit-launch.py` at the SSH
 entry point; preserve Powerboat's site-specific configuration when doing so.

@@ -87,8 +87,8 @@ def sha(data):
 
 
 # Family names from hil_requirements expand to the kits this worker can drive.
-# HILQ names J8G "D25". Both DE25 ledgers use "KIT D25" headings. An automatic
-# DE25 cell takes its try order from de25_pool, whose capture kit defaults to J8G.
+# HILQ names J8G "D25". Every DE25 claim goes through de25_pool's FIFO queue,
+# which picks the kit.
 TYPE_KITS = {"DE10": ["B", "A"], "DE25": ["CBL", "D25"]}
 DE25_KITS = {"TRWU8J8G": "D25", "TRWU8CBL": "CBL"}
 DE25_SERIALS = {kit: serial for serial, kit in DE25_KITS.items()}
@@ -140,22 +140,22 @@ def concrete_kits(board, names):
 
 
 def kit_is_free(kit):
-    _, de25_serials = _de25_kit_maps()
-    if kit in de25_serials:
-        ledger, heading_kit = f"de25-{de25_serials[kit]}-STATUS.md", "D25"
-    else:
-        ledger, heading_kit = f"kit{kit}-STATUS.md", kit
-    status_dir = Path(os.environ["DE25_KIT_STATUS_DIR"]) if (
-        kit in de25_serials and os.environ.get("DE25_KIT_STATUS_DIR")
-    ) else Path.home() / "kit-status"
-    entries = (status_dir / ledger).read_text().splitlines()
+    """A DE10 kit's last ledger heading, and whether it says FREE."""
+    entries = (Path.home() / "kit-status" / f"kit{kit}-STATUS.md").read_text().splitlines()
     heading = next((s for s in reversed(entries) if s.startswith("## ")), "")
     # A deliberate HELD keep-out (scripts/powerboat/kit_hold.py) is never free,
     # whatever text follows its state.
     state = re.search(r"\bKIT \S+ (FREE|IN USE|HELD|HOLD|RESTORE_INCOMPLETE|CLAIMED)\b", heading)
     if state and state.group(1) in ("HELD", "HOLD"):
         return heading, False
-    return heading, f"KIT {heading_kit} FREE" in heading
+    return heading, f"KIT {kit} FREE" in heading
+
+
+# A cell waits its turn rather than failing: PR runs share these kits, and a
+# DE25 queue can be hours long. The nightly's own time limit bounds the run.
+KIT_WAIT_SECONDS = 8 * 3600
+# A claimed or free kit that never starts the run needs a person, not more tries.
+MAX_NOT_STARTED = {"de10-nano": 30, "de25-nano": 3}
 
 
 def kit_wait_settings():
@@ -171,29 +171,11 @@ def kit_wait_settings():
             raise ValueError(f"{name} must not be negative")
         return parsed
 
-    wait = integer("FES_NIGHTLY_KIT_WAIT_SECONDS", 2700)
+    wait = integer("FES_NIGHTLY_KIT_WAIT_SECONDS", KIT_WAIT_SECONDS)
     poll = integer("FES_NIGHTLY_KIT_POLL_SECONDS", 60)
     if poll == 0:
         raise ValueError("FES_NIGHTLY_KIT_POLL_SECONDS must be greater than zero")
     return wait, poll
-
-
-def de25_try_kits(needs_video):
-    """HILQ kit order from de25_pool. Physical HDMI video is the capture kit only."""
-    require_hdmi = needs_video is None or needs_video is True or needs_video == "hdmi"
-    de25_kits, _ = _de25_kit_maps()
-    kits = []
-    for serial in de25_pool.eligible_boards(needs_video):
-        kit = de25_kits.get(serial)
-        if kit is None:
-            if require_hdmi:
-                raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
-            continue
-        if kit not in kits:
-            kits.append(kit)
-    if not kits:
-        raise ValueError("de25_pool returned no DE25 kit for this cell")
-    return kits
 
 
 DE25_HDMI_ONLY_CORES = frozenset({"fes.menu", "fes.ramtest"})
@@ -220,12 +202,27 @@ def cell_video_mode(req):
     return "network"
 
 
-def cell_needs_video(req):
-    return cell_video_mode(req) != "none"
-
-
 def kit_log(message):
-    print(f"nightly kit worker: {message}", file=sys.stderr, flush=True)
+    try:
+        print(f"nightly kit worker: {message}", file=sys.stderr, flush=True)
+    except OSError:
+        pass  # The farm hung up. Finish the run: its result is kept for the next nightly.
+
+
+def de25_pool_command(req, video_mode, wait_seconds):
+    """The de25_pool.py call that queues for this cell's kit and runs the job on it."""
+    _, serials = _de25_kit_maps()
+    names = req["hil"]["kits"]
+    kits = concrete_kits("de25-nano", names)
+    command = [sys.executable, de25_pool.__file__, "--owner", "nightly-" + req["core"],
+               "--needs-video", {"none": "no"}.get(video_mode, video_mode)]
+    if "DE25" not in names:
+        if len(kits) != 1:
+            raise ValueError("name one DE25 kit, or DE25 for any")
+        command += ["--kit", serials[kits[0]]]
+    if wait_seconds:
+        command += ["--wait", "--wait-timeout", str(wait_seconds)]
+    return [*command, "--run"]
 
 
 def fetch(relative):
@@ -391,106 +388,117 @@ def accept(binding):
             if inspected.get("package_id") != req["package_id"]:
                 raise ValueError("pc386 FogCast client inspected a different package")
             (run / "client/inspection.json").write_bytes(canonical(inspected))
-        de25_kits, de25_serials = _de25_kit_maps()
+        _, de25_serials = _de25_kit_maps()
         wait_seconds, poll_seconds = kit_wait_settings()
-        requested_kits = req["hil"]["kits"]
-        kits = concrete_kits(board, requested_kits)
-        explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
-        explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
-        video_mode = cell_video_mode(req)
-        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
-        if automatic_de25 and video_mode == "hdmi" and not explicit_cbl:
-            drive = [kit for kit in de25_try_kits("hdmi") if kit in kits]
-            capture = de25_pool.short_name(de25_pool.hdmi_switch())
-            kit_log(f"DE25 video cells use {', '.join(drive)} because HDMI capture is on {capture}")
-        elif automatic_de25 and video_mode == "network":
-            drive = [kit for kit in de25_try_kits("network") if kit in kits]
-            kit_log(f"DE25 network-video cells use {', '.join(drive)}")
-        elif automatic_de25 and video_mode == "none":
-            drive = [kit for kit in de25_try_kits(False) if kit in kits]
-        else:
-            drive = list(kits)
-        if not drive:
-            raise ValueError("de25_pool returned no kit for this DE25 cell")
-        kit_log(f"wait start: kits={', '.join(drive)} timeout={wait_seconds}s interval={poll_seconds}s")
+        kits = concrete_kits(board, req["hil"]["kits"])
+        if not kits:
+            raise ValueError("no kit for this cell")
         deadline = time.monotonic() + wait_seconds
+        base_env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=kit_head,
+                        FES_NIGHTLY_CORE=core)
+        if checker:
+            base_env.update(C_SERIES="6:8", FES_NIGHTLY_CHECKER=str(checker))
+
+        def finish(kit, evidence, returncode):
+            """The PASS report for a run that started; None when it never started."""
+            verdict = (evidence / "verdict").read_text().strip()
+            if verdict == "NOTSTARTED":
+                kit_log(f"kit {kit} did not start the run, see {evidence}")
+                return None
+            if returncode or verdict != "PASS":
+                (run / "failed").touch()
+                raise ValueError(f"kit {kit} failed, see {evidence}")
+            filename = "menu-result.json" if board == "de25-nano" and core == "fes.menu" else "result.json"
+            smoke = json.loads((evidence / "out" / filename).read_bytes())
+            if (smoke["verdict"], smoke["kit"], smoke["head"], smoke["package_id"]) != (
+                    "PASS", kit, kit_head, req["package_id"]):
+                raise ValueError(f"kit result identity mismatch in {evidence}")
+            if checker:
+                smoke["hil_check"] = json.loads((evidence / "out/hil-check.json").read_bytes())
+                if board == "de10-nano" and core == "fes.pc386" and (
+                        smoke["hil_check"].get("verdict") != "PASS"
+                        or smoke["hil_check"].get("package_id") != req["package_id"]):
+                    raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
+                smoke["hil_check_sha256"] = req["hil"]["sha256"]
+            if client:
+                smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
+            observed = evidence / "out/release-software.txt"
+            raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding,
+                                 request=req, smoke=smoke, kit=de25_serials.get(kit, kit),
+                                 restored=True, evidence_dir=str(evidence)))
+            tmp = run / "pass.json"
+            tmp.write_bytes(raw)
+            tmp.replace(report)
+            return raw
+
+        def run_de10(kit, evidence):
+            # Keep HILQ's baseline, locks, host isolation and restore. Substitute
+            # only the run-local smoke entry point to observe release identities.
+            evidence.mkdir()
+            overlay = evidence / "hilq"
+            overlay.mkdir()
+            for name in ("current.json", "kits", "host-golden", "hil_host.py", "hil_preflight.py"):
+                (overlay / name).symlink_to(QUEUE / name)
+            (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
+            env = dict(base_env, HILQ_HOME=str(overlay))
+            if client:
+                env["HILQ_FOGCAST_BIN"] = str(client)
+            with (evidence / "worker.log").open("wb") as log:
+                result = subprocess.run([QUEUE / "hil-core.sh", kit, "main", kit_head, build, evidence], env=env,
+                                        stdout=log, stderr=subprocess.STDOUT)
+            return finish(kit, evidence, result.returncode)
+
+        def run_de25(evidence, remaining):
+            # de25_pool owns the queue, the claim and the release. HILQ keeps the
+            # exact-head package smoke and verified restore; the source watcher
+            # selects the exact frozen core runner so its adapter hook executes
+            # before restore and release.
+            evidence.mkdir()
+            video_mode = cell_video_mode(req)
+            env = dict(base_env, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
+                       C_VID="/dev/v4l/by-id/fes-ms2109-hil", DE25_VIDEO_MODE=video_mode,
+                       DE25_RUN_DIR=str(evidence),
+                       FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
+            command = [*de25_pool_command(req, video_mode, remaining),
+                       "bash", str(Path(__file__).with_name("hil-de25-watch.sh").resolve()),
+                       "POOL", "main", kit_head, str(build), str(evidence)]
+            kit_log(f"queueing for a DE25 kit: video={video_mode} timeout={remaining:.0f}s, log {evidence / 'worker.log'}")
+            with (evidence / "worker.log").open("wb") as log:
+                result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT)
+            if not (evidence / "verdict").exists():
+                # 3 and 124 are the pool's "none free" and "timed out in the queue".
+                if result.returncode in (3, 124) and not (evidence / "kit").exists():
+                    raise ValueError("designated kits unavailable")
+                raise ValueError(f"DE25 pool job ended with {result.returncode} and no verdict, see {evidence}")
+            return finish((evidence / "kit").read_text().strip(), evidence, result.returncode)
+
+        not_started = 0
         attempts = {}
-        poll_round = 0
+        kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s")
         while True:
-            poll_round += 1
-            for kit in drive:
-                heading, free = kit_is_free(kit)
-                kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
-                if not free:
-                    continue
-                kit_log(f"kit {kit} is FREE; starting HIL driver")
-                attempts[kit] = attempts.get(kit, 0) + 1
-                evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
-                evidence.mkdir()
-                env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=kit_head)
-                worker = QUEUE / ("hil-de25-watch.sh" if kit in de25_serials else "hil-core.sh")
-                if checker:
-                    env["C_SERIES"] = "6:8"
-                    env["FES_NIGHTLY_CHECKER"] = str(checker)
-                if kit not in de25_serials:
-                    # Keep HILQ's baseline, locks, host isolation and restore. Substitute
-                    # only the run-local smoke entry point to observe release identities.
-                    overlay = evidence / "hilq"
-                    overlay.mkdir()
-                    for name in ("current.json", "kits", "host-golden", "hil_host.py", "hil_preflight.py"):
-                        (overlay / name).symlink_to(QUEUE / name)
-                    (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
-                    env["HILQ_HOME"] = str(overlay)
-                    env["FES_NIGHTLY_CORE"] = core
-                    if client:
-                        env["HILQ_FOGCAST_BIN"] = str(client)
-                else:
-                    # Keep the DE25 kit claim, exact-head package smoke and verified
-                    # restore in HILQ. The source watcher selects the exact
-                    # frozen core runner so its adapter hook executes before
-                    # restore and release.
-                    env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
-                               C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
-                               DE25_VIDEO_MODE=video_mode,
-                               DE25_RUN_DIR=str(evidence),
-                               FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
-                    worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
-                with (evidence / "worker.log").open("wb") as log:
-                    command = (["bash", worker] if kit in de25_serials else [worker])
-                    result = subprocess.run([*command, kit, "main", kit_head, build, evidence], env=env,
-                                            stdout=log, stderr=subprocess.STDOUT)
-                verdict = (evidence / "verdict").read_text().strip()
-                if verdict == "NOTSTARTED":
+            if board == "de25-nano":
+                raw = run_de25(run / f"DE25-{not_started + 1}", max(0, deadline - time.monotonic()))
+                if raw is not None:
+                    return raw
+                not_started += 1
+            else:
+                for kit in kits:
+                    heading, free = kit_is_free(kit)
+                    if not free:
+                        kit_log(f"kit {kit} is busy: {heading!r}")
+                        continue
+                    kit_log(f"kit {kit} is FREE; starting HIL driver")
+                    attempts[kit] = attempts.get(kit, 0) + 1
+                    raw = run_de10(kit, run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}"))
+                    if raw is not None:
+                        return raw
+                    not_started += 1
                     if wait_seconds and time.monotonic() >= deadline:
                         break
-                    continue
-                if result.returncode or verdict != "PASS":
-                    (run / "failed").touch()
-                    raise ValueError(f"kit {kit} failed, see {evidence}")
-                filename = "menu-result.json" if kit in de25_serials and core == "fes.menu" else "result.json"
-                smoke = json.loads((evidence / "out" / filename).read_bytes())
-                if (smoke["verdict"], smoke["kit"], smoke["head"], smoke["package_id"]) != (
-                        "PASS", kit, kit_head, req["package_id"]):
-                    raise ValueError(f"kit result identity mismatch in {evidence}")
-                if checker:
-                    smoke["hil_check"] = json.loads((evidence / "out/hil-check.json").read_bytes())
-                    if board == "de10-nano" and core == "fes.pc386" and (
-                            smoke["hil_check"].get("verdict") != "PASS"
-                            or smoke["hil_check"].get("package_id") != req["package_id"]):
-                        raise ValueError("DE10 pc386 FreeDOS check did not pass for this package")
-                    smoke["hil_check_sha256"] = req["hil"]["sha256"]
-                if client:
-                    smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
-                observed = evidence / "out/release-software.txt"
-                raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,
-                                     kit=de25_serials.get(kit, kit),
-                                     restored=True, evidence_dir=str(evidence)))
-                tmp = run / "pass.json"
-                tmp.write_bytes(raw)
-                tmp.replace(report)
-                return raw
+            if not_started >= MAX_NOT_STARTED[board]:
+                raise ValueError(f"{not_started} kit runs did not start, see {run}")
             remaining = deadline - time.monotonic()
-            if wait_seconds == 0 or remaining <= 0:
+            if remaining <= 0:
                 kit_log(f"wait timed out after {wait_seconds}s; no designated kit completed a run")
                 raise ValueError("designated kits unavailable")
             time.sleep(min(poll_seconds, remaining))
