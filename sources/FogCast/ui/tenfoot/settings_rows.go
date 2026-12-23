@@ -387,6 +387,16 @@ func (a *App) settingsAboutRowsLocked() []SettingsRow {
 			}
 		}
 		rows = append(rows, SettingsRow{ID: "kit-name", Label: "Kit name", Value: value})
+		if a.dev.supported {
+			value := "Off"
+			if a.dev.state.Enabled {
+				value = "On  ·  tests may use this kit"
+				if a.dev.state.Hold {
+					value = "On  ·  held for you"
+				}
+			}
+			rows = append(rows, SettingsRow{ID: devModeRow, Label: "Developer mode", Value: value})
+		}
 	}
 	if a.kitID != "" {
 		rows = append(rows, SettingsRow{ID: "kit-id", Label: "Kit ID", Value: a.kitID})
@@ -710,6 +720,8 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "kit-name":
 		return settingsActionHint(kind, "rename", "", leave)
+	case devModeRow:
+		return settingsActionHint(kind, "switch", "Left/Right", leave)
 	case netModeRow:
 		return settingsActionHint(kind, "switch", "Left/Right", leave)
 	case netAddressRow, netGatewayRow, netDNSRow:

@@ -78,7 +78,10 @@ def replace_once(source, before, after):
 def timed_reset_release(inputs):
     scanout = inputs["scanout"]
     canonical = scanout["build_identity_scheme"] == "canonical-functional-record-v2"
-    mode = (scanout["build_identity_scheme"] == "canonical-standard-computer-v2" and
+    # A diagnostic build's identity is a source profile. It carries the same
+    # reset timing and must meet the same profile; no package accepts it.
+    mode = (scanout["build_identity_scheme"] in ("canonical-standard-computer-v2",
+                                                 "standard-board-integration-source-profile") and
             inputs.get("standard_zx81", {}).get("expansion_socket") is False)
     standard = (mode and
                 inputs.get("standard_zx81", {}).get("scope") == "standard-core-board-integration" and

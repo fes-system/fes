@@ -605,6 +605,10 @@ type App struct {
 	kitShown atomic.Value
 	// setupShown is what room.setup_status() reads without a.mu.
 	setupShown atomic.Value
+	// dev is the kit's developer mode; devShown is what room.dev_mode() reads
+	// without a.mu.
+	dev      devModeState
+	devShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.

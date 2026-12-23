@@ -516,6 +516,8 @@ func (a *App) runLauncherActionForDestinationLocked(id, system string) {
 		a.openRoomControllersLocked()
 	case "games_folders":
 		a.openRoomGamesFoldersLocked(system)
+	case "kit_hold":
+		a.toggleKitHoldLocked()
 	case "local_shell":
 		a.openConsoleLocked(time.Now())
 	case "settings":
