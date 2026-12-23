@@ -63,6 +63,7 @@ public:
 	// The board SDRAM chips the image gives the core: 2 when STATUS says so
 	// (1.7, SDRAM_TWO_CHIPS), else 1.
 	Error SdramChips(unsigned* chips);
+	bool HasPictureShape() const { return minor_ >= 8; }
 	// The core's VIDEO_ARX and VIDEO_ARY (1.8) and the rotation it asks for (1.9,
 	// 0 before: 1 clockwise, 2 anticlockwise, 3 upside down). An older image has
 	// no ASPECT register and says it is unsupported.
@@ -188,8 +189,9 @@ struct MisterOption {
 // The settings FES can honour that the core shows now, in the menu's order,
 // each status bit once.
 // Entries for what FES does not have (savestates, SNAC and the like) or
-// decides itself are left out. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
-std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask);
+// decides itself are left out, as is the aspect ratio when the image does not
+// report the picture's shape. mask is the core's own hide/grey mask (UIO_GET_OSDMASK).
+std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t mask, bool picture_shape);
 // Each FES controller bit and the MiSTer joystick bit it sets for a core. The
 // directions are upstream's fixed bits 0-3; button n of the core's J1 list is
 // bit 4+n. The configuration string's jn line names, per J1 button, the
