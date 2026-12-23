@@ -3031,6 +3031,16 @@ sim-fes-pc286-protected:
 		$(PC286_NATIVE_RTL) $(abspath $(PC286)/sim/native_tb.cpp)
 	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-entry
 
+# Run the same real-mode captures on the default and experimental CPUs.
+define pc286_native_replay
+	$(1) --mov-sample $(PC286)/sim/reference/harris-mov.tsv
+	$(1) --dos-sample $(PC286)/sim/reference/harris-dos.tsv
+	$(1) --port-sample $(PC286)/sim/reference/harris-ports.tsv
+	$(1) --branch-sample $(PC286)/sim/reference/harris-branches.tsv
+	$(1) $(2) $(PC286_REFERENCE) $(3) \
+		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+endef
+
 # Boot the same pinned FreeDOS kernel, then enter protected mode from a
 # relocated .COM program. Never write the source floppy.
 .PHONY: sim-fes-pc286-protected-dos
@@ -3039,8 +3049,7 @@ sim-fes-pc286-protected-dos: sim-fes-pc286-protected pc286-test-rom
 	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/protected/PM.COM $(PC286_NATIVE_BUILD)/protected/pm.o
 	cp $(PC286_FLOPPY) $(PC286_NATIVE_BUILD)/protected/pm.img
 	mcopy -o -i $(PC286_NATIVE_BUILD)/protected/pm.img $(PC286_NATIVE_BUILD)/protected/PM.COM ::PM.COM
-	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-dos $(PC286_NATIVE_BUILD)/protected/pm.img \
-		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+	$(call pc286_native_replay,$(PC286_NATIVE_BUILD)/protected/Vfes_286,--protected-dos,$(PC286_NATIVE_BUILD)/protected/pm.img)
 
 sim-fes-pc286-native: sim-fes-pc286-protected-dos sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
@@ -3048,12 +3057,7 @@ sim-fes-pc286-native: sim-fes-pc286-protected-dos sim-fes-pc286-fabric sim-fes-p
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
 		$(PC286_NATIVE_RTL) \
 		$(abspath $(PC286)/sim/native_tb.cpp)
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --mov-sample $(PC286)/sim/reference/harris-mov.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --dos-sample $(PC286)/sim/reference/harris-dos.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --port-sample $(PC286)/sim/reference/harris-ports.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 --branch-sample $(PC286)/sim/reference/harris-branches.tsv
-	$(PC286_NATIVE_BUILD)/obj/Vfes_286 $(PC286_REFERENCE) $(PC286_FLOPPY) \
-		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+	$(call pc286_native_replay,$(PC286_NATIVE_BUILD)/obj/Vfes_286,,$(PC286_FLOPPY))
 
 sim-fes-pc286-fabric:
 	mkdir -p $(PC286_NATIVE_BUILD)/fabric

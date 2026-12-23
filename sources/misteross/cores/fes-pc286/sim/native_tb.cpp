@@ -1084,7 +1084,7 @@ void Topbench(Vfes_286 &dut, const char *path) {
 }
 
 
-void DescriptorStores(Vfes_286 &dut) {
+void DescriptorStores(Vfes_286 &dut, bool protected_entry) {
     // Include 0F 01 05 (SGDT [DI]) so a displaced ModR/M can never
     // alias 0F 05 (LOADALL). Exercise a split 6-byte operand and the
     // last legal offset with stalls at every word.
@@ -1131,13 +1131,17 @@ void DescriptorStores(Vfes_286 &dut) {
         mem.bytes[0] = 0x0f;
         mem.bytes[1] = 1;
         mem.bytes[2] = modrm;
-        mem.bytes[3] = modrm == 0x26 ? 0xff : modrm == 0x16 ? 0 : 0xfb;
+        mem.bytes[3] = modrm == 0xf0 ? 0xf4 : modrm == 0x26 ? 0xff : modrm == 0x16 ? 0 : 0xfb;
         mem.bytes[4] = 0xff;
         mem.bytes[5] = 0xf4;
         mem.operands.clear();
         Begin(dut, true, 0, 0, 0);
-        for (unsigned i = 0; i < 64 && !dut.unsupported; ++i) mem.Step(dut);
-        Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
+        for (unsigned i = 0; i < 64 && !dut.unsupported && !dut.halted; ++i) mem.Step(dut);
+        if (protected_entry && modrm == 0x16)
+            Require(dut.halted && dut.ip == 6 && mem.operands.size() == 3, "LGDT [ff00] failed");
+        else if (protected_entry && modrm == 0xf0)
+            Require(dut.halted && dut.ip == 4 && mem.operands.empty(), "LMSW AX failed");
+        else Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
     }
 }
 
@@ -3869,7 +3873,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path,
                       const char *fixed_path, const char *vga_path, const char *frame_path,
                       const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys,
-                      bool protected_dos = false) {
+                      bool protected_dos) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
     const char *requested_program = fixed_path ? std::getenv("PC286_GAME_PROGRAM") : nullptr;
     const std::string program = requested_program && *requested_program ? requested_program : "ULTIMA6";
@@ -4348,6 +4352,11 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 
 int main(int argc, char **argv) {
     std::cout << std::unitbuf;
+    const bool protected_dos = argc == 6 && std::string_view(argv[1]) == "--protected-dos";
+    if (protected_dos) {
+        --argc;
+        ++argv;
+    }
 #ifdef FES_PC286_VGA
     const bool game = argc == 10 || argc == 11;
     const bool at_boot = argc == 6;
@@ -4370,7 +4379,7 @@ int main(int argc, char **argv) {
     const bool protected_entry = argc == 2 && std::string_view(argv[1]) == "--protected-entry";
     if (!protected_entry && argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 --protected-entry\n"
-                     "       Vfes_286 --protected-dos probe-floppy bootstrap-rom extracted-kernel\n"
+                     "       Vfes_286 --protected-dos capture-table probe-floppy bootstrap-rom extracted-kernel\n"
                      "       Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
                      "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
@@ -4383,11 +4392,6 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
-        if (argc == 5 && std::string_view(argv[1]) == "--protected-dos") {
-            FreeDosBootstrap(dut, argv[2], argv[3], argv[4], nullptr, nullptr, nullptr, nullptr, 0, {}, true);
-            dut.final();
-            return 0;
-        }
         if (protected_entry) {
             ProtectedEntry(dut);
             ProtectedInterrupts(dut);
@@ -4410,7 +4414,7 @@ int main(int argc, char **argv) {
         QueuedXlat(dut);
         EmptyCoprocessor(dut);
         WarmLoop(dut);
-        DescriptorStores(dut);
+        DescriptorStores(dut, protected_dos);
         RealModeLoadall(dut);
         WarmShortBranches(dut);
         CountBranches(dut);
@@ -4455,7 +4459,7 @@ int main(int argc, char **argv) {
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4], game ? argv[5] : nullptr,
                          game ? argv[6] : at_boot ? argv[5] : nullptr,
                          game ? argv[7] : nullptr, game ? argv[8] : nullptr,
-                         game_clocks, game_keys);
+                         game_clocks, game_keys, protected_dos);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
     } catch (const std::exception &error) {

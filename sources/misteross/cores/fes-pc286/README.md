@@ -16,7 +16,8 @@ make -C sources/misteross sim-fes-pc286
 
 Run `make -C sources/misteross sim-fes-pc286-protected` for the protected-mode
 guest tests. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
-The normal native regression also runs this separate build. DE10 and
+The normal native regression runs the real-mode tests and replays all
+1,340 Harris captures on both the default and experimental CPUs. DE10 and
 DE25 keep the parameter off.
 
 The guest loads an odd-addressed GDT with LGDT, reads it back with SGDT,
