@@ -255,3 +255,25 @@ func TestFolderWatcherRunWaitsFullIntervalAfterSlowReconcile(t *testing.T) {
 		t.Fatalf("loop reconcile gap %s, want interval after a slow scan", gap)
 	}
 }
+
+func TestFolderWatcherSkipsPollsWhilePaused(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var scans, asked atomic.Int32
+	watcher := FolderWatcher{
+		Interval: time.Millisecond,
+		Paused:   func() bool { return asked.Add(1) <= 5 },
+		Scan: func(context.Context, []Root) (ScanReport, error) {
+			if scans.Add(1) == 2 {
+				if got := asked.Load(); got != 6 {
+					t.Errorf("second scan came after %d checks, want 6", got)
+				}
+				cancel()
+			}
+			return ScanReport{}, nil
+		},
+	}
+	if err := watcher.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}

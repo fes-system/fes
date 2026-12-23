@@ -25,4 +25,6 @@ printf '%s\n' "$WATCH" > "$RUN/lander-watch-job.txt"
 while [ ! -f "$WATCH/result.txt" ]; do sleep 2; done
 cat "$WATCH/result.txt" > "$RUN/lander-watch-result.txt"
 cat "$WATCH/result.txt"
-case "$(cat "$RUN/verdict" 2>/dev/null || true)" in PASS) exit 0;; *) exit 1;; esac
+# The runner only says NOTSTARTED before it changes the kit. Pass its 3 on, so
+# de25_pool can check that and release the kit instead of holding it for a person.
+case "$(cat "$RUN/verdict" 2>/dev/null || true)" in PASS) exit 0;; NOTSTARTED) exit 3;; *) exit 1;; esac

@@ -144,6 +144,8 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "catalog game was not found"
 	case protocol.CodeBusy:
 		return "another launch or stop transition is running"
+	case protocol.CodeKitQuiet:
+		return "streams are paused for a performance test"
 	case protocol.CodeUnavailable:
 		return "configured software emulator core is unavailable"
 	case protocol.CodeUnsupportedSystem:
@@ -372,7 +374,7 @@ func writeSessionError(w http.ResponseWriter, err error) {
 			apiErr.Code == protocol.CodeHdmiPrShellSelected || apiErr.Code == protocol.CodeHdmiPrShellInUse {
 			status = http.StatusConflict
 		}
-		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeCorePackageStoreUnavailable ||
+		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeKitQuiet || apiErr.Code == protocol.CodeCorePackageStoreUnavailable ||
 			apiErr.Code == protocol.CodeHdmiPrShellStoreUnavailable {
 			status = http.StatusServiceUnavailable
 		}

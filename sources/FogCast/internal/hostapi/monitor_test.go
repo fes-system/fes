@@ -2,6 +2,7 @@ package hostapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -140,6 +141,12 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if name == "monitor.css" && !strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") {
 			t.Fatalf("monitor.css must explicitly hide [hidden] canvas/img elements")
 		}
+		if (name == "fesf_stream.js" || name == "fesa_audio.js") && !strings.Contains(aRec.Body.String(), "UNSUPPORTED_OPERATION") {
+			t.Fatalf("%s must stop retrying on UNSUPPORTED_OPERATION", name)
+		}
+		if name == "monitor.js" && (!strings.Contains(aRec.Body.String(), "videoUnsupported") || !strings.Contains(aRec.Body.String(), "probeMjpegUnsupported")) {
+			t.Fatalf("monitor.js must handle unsupported capture without retry flashing")
+		}
 	}
 
 	trav := httptest.NewRequest(http.MethodGet, "/monitor/assets/..%2Fmonitor.go", nil)
@@ -242,6 +249,36 @@ func TestNewMonitorServerHandlerReadOnlyAndLANHost(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
 			t.Fatalf("%s %s status = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+	}
+}
+
+type quietKitService struct{ displayFrameTestService }
+
+func (*quietKitService) Status(context.Context) (protocol.Status, error) {
+	return protocol.Status{State: protocol.StateActive, QuietJob: "psx-frames"}, nil
+}
+
+func (*quietKitService) OpenDisplayStream(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error) {
+	return nil, &protocol.APIError{Code: protocol.CodeKitQuiet, Message: "remote text"}
+}
+
+func TestMonitorPassesOnAQuietKit(t *testing.T) {
+	svc := &quietKitService{displayFrameTestService{displayHostService: displayHostService{
+		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{{Name: "kit-a", TargetID: launcherID, Enabled: true}}},
+	}}}
+	handler := hostapi.NewMonitorServerHandler(svc, hostapi.NewStreamHub())
+	for path, want := range map[string]struct {
+		status int
+		text   string
+	}{
+		"/api/v1/status?target=kit-a":         {http.StatusOK, `"quiet_job":"psx-frames"`},
+		"/api/v1/session/stream?target=kit-a": {http.StatusServiceUnavailable, `"code":"KIT_QUIET"`},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want.status || !strings.Contains(rec.Body.String(), want.text) {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

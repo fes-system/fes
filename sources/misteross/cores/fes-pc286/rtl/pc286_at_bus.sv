@@ -3,7 +3,8 @@
 // Connect native 286 local bus cycles to the AT memory and ISA endpoints.
 // The ISA endpoint acknowledges one INTA pulse per request.
 module pc286_at_bus #(
-    parameter integer FABRIC_HZ = 100_000_000
+    parameter integer FABRIC_HZ = 100_000_000,
+    parameter bit PROTECTED_ENTRY = 0
 ) (
     input wire clk, reset, intr, a20m, hold, ram_wait,
     input wire [1:0] rom_waits,
@@ -75,7 +76,7 @@ module pc286_at_bus #(
     assign io_wdata = lanes == 2'b10 ? {24'd0, wdata[15:8]} : {16'd0, wdata};
 
     /* verilator lint_off PINCONNECTEMPTY */
-    pc286_native_cpu #(.FABRIC_HZ(FABRIC_HZ)) cpu (
+    pc286_native_cpu #(.FABRIC_HZ(FABRIC_HZ), .PROTECTED_ENTRY(PROTECTED_ENTRY)) cpu (
         .clk(clk), .reset(reset), .intr(intr), .hold(hold), .hlda(hlda),
         .cpu_tick(cpu_tick), .phase(), .status(status), .address(address),
         .lanes(lanes), .wdata(wdata), .target_valid(target_valid),
