@@ -530,6 +530,22 @@ static void two_way_data_cache(Machine& m) {
     check(m.transfer(written,15)==0x24681357 && m.transfer(written+16,15)==word(written+16) && reads()==before+2,
           "refill of a block replaced a line written since the last one");
     std::cout<<"PASS block refill passes over resident and modified lines\n";
+    // Every line a refill of a whole block replaces may be modified, and each
+    // must reach DDR. The third block of the same sets replaces the first.
+    const uint32_t v = g + 0x2000;
+    auto stored = [&](uint32_t way, uint32_t n) { return 0x5a000000u | way<<16 | n; };
+    for (uint32_t way = 0; way != 2; ++way) {
+        m.transfer(v+way*data_cache_bytes,15); settle();
+        for (uint32_t n = 0; n != block_bytes; n += 16) m.transfer(v+way*data_cache_bytes+n,15,true,stored(way,n));
+    }
+    const auto written_back = m.ram_writes;
+    m.transfer(v+2*data_cache_bytes,15);
+    for (unsigned n = 0; n != 8; ++n) settle();
+    check(m.ram_writes==written_back+block_bytes/16,"a block refill did not write back the lines it replaced");
+    for (uint32_t way = 0; way != 2; ++way)
+        for (uint32_t n = 0; n != block_bytes; n += 16)
+            check(m.transfer(v+way*data_cache_bytes+n,15)==stored(way,n),"a block refill lost a modified line it replaced");
+    std::cout<<"PASS block refill writes back a whole block of modified lines\n";
 }
 
 // The early port, announcements and committed stores, which only the integer
