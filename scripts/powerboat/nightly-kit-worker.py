@@ -437,8 +437,12 @@ def accept(binding):
             evidence.mkdir()
             overlay = evidence / "hilq"
             overlay.mkdir()
-            for name in ("current.json", "kits", "host-golden", "hil_host.py", "hil_preflight.py"):
+            for name in ("current.json", "kits", "host-golden"):
                 (overlay / name).symlink_to(QUEUE / name)
+            # hil-core.sh is installed apart from this repo and gains helpers
+            # over time, so link them all instead of naming the ones it has now.
+            for helper in sorted((*QUEUE.glob("hil_*.py"), *QUEUE.glob("hil_*.sh"))):
+                (overlay / helper.name).symlink_to(helper)
             (overlay / "hilcore.py").symlink_to(Path(__file__).with_name("nightly-de10-smoke.py").resolve())
             env = dict(base_env, HILQ_HOME=str(overlay))
             if client:

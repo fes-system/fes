@@ -456,6 +456,20 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(self.driver_calls, ["B"])
 
+    def test_de10_overlay_links_every_installed_driver_helper(self):
+        self.configure(kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self.queue.mkdir()
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh", "hil_private.sh.bak-1", "hilcore.py"):
+            (self.queue / name).write_text(name)
+        _, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        overlay = Path(self.driver_envs[0]["HILQ_HOME"])
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh"):
+            self.assertEqual((overlay / name).read_text(), name)
+        self.assertFalse((overlay / "hil_private.sh.bak-1").is_symlink())
+        self.assertEqual((overlay / "hilcore.py").resolve().name, "nightly-de10-smoke.py")
+
     def test_notstarted_keeps_waiting_and_driver_time_uses_same_deadline(self):
         self.configure(kits=("B",))
         self.set_status("B", "## KIT B FREE")
