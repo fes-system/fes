@@ -51,8 +51,15 @@ branches, loops, stack frames, PUSHA/POPA and flag transfers. The string
 tests include a REP MOVSW that faults on its second word. The handler
 reloads ES and returns to the REP prefix. The test counts memory writes
 to check that the first word was copied only once. Unsupported instructions
-still stop explicitly. Expand-down segments, conforming execution and
-protected I/O are outside this subset.
+still stop explicitly. Expand-down segments and conforming execution
+are outside this subset.
+
+LMSW leaves the real-mode segment caches usable until each segment is
+reloaded. A guest can finish a procedure on its original stack after
+setting PE. IN, OUT, INS and OUTS require CPL <= IOPL. A privilege
+violation raises #GP(0) before any operand or port access. Each REP
+iteration checks the entire memory operand, including the destination
+of INS before reading the port.
 
 ### Interrupts and exceptions
 
@@ -107,7 +114,6 @@ a short TSS, an invalid backlink, an invalid incoming data selector
 and task-gate recovery when the new SS cannot be loaded.
 See the [Intel 286 OS Writer’s Guide, switching tasks](https://www.bitsavers.org/components/intel/80286/1983_iAPX_286_Operating_System_Writers_Guide.pdf#page=85).
 
-The initial bootstrap requires a loaded protected SS to service faults.
 Failed double-fault delivery stops with `unsupported` without a shutdown
 bus cycle. The segment and instruction subset above still applies.
 These are functional simulations. Protected-mode silicon timing and

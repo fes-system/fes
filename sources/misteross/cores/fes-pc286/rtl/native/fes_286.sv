@@ -326,7 +326,7 @@ module fes_286 #(
     wire [1:0] source_index = decoded[0].segment_override ? decoded[0].segment_index : DS;
     wire [23:0] source_segment = seg_base[source_index];
     wire cold_ready = refill_slots == 2'd3;
-    wire instruction_boundary = clocks_left == 0 && (eu == EU_IDLE || out_finish);
+    wire instruction_boundary = clocks_left == 0 && (eu == EU_IDLE || (out_finish && !protected_mode));
     // REP checks INTR before the next iteration. Wait for the final
     // byte of the final operand, then commit the completed iteration's
     // index, count and flags even when the interrupt wins the next bus
@@ -348,9 +348,11 @@ module fes_286 #(
     wire pm_selector = decoded[0].selector_group && reg_field < 4;
     wire pm_table = decoded[0].system_group && mode != 3 && reg_field < 4;
     wire pm_system = pm_table || (decoded[0].system_group && reg_field inside {4,6});
+    wire string_io = op[7:2] == 6'h1b;
+    wire port_io = string_io || op[7:2] inside {6'h39, 6'h3b};
     wire privileged = (cpl != 0 && (op == 8'hf4 || (pm_selector && reg_field[1]) ||
                        (decoded[0].system_group && reg_field inside {2,3,6}))) ||
-                      (cpl > flags[13:12] && op inside {8'hfa,8'hfb});
+                      (cpl > flags[13:12] && (port_io || op inside {8'hfa,8'hfb}));
     wire clts = !decoded[0].selector_group && !decoded[0].system_group &&
                 !pm_query && insn[15:0] == 16'h060f;
     wire pm_direct = op[7:2] == 6'h28;
@@ -367,7 +369,7 @@ module fes_286 #(
                    op inside {8'h06,8'h0e,8'h16,8'h1e,8'h68,8'h6a,8'h9c};
     wire pm_pop = op[7:3] == 5'b01011 || op inside {8'h07,8'h17,8'h1f,8'h9d,8'hc2,8'hc3};
     wire pm_string = op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf};
-    wire pm_supported = pm_string || pm_rm || clts || pm_push || pm_pop || pm_direct || compact_incdec ||
+    wire pm_supported = port_io || pm_string || pm_rm || clts || pm_push || pm_pop || pm_direct || compact_incdec ||
                         (op[7:6] == 0 && op[2:1] == 2'b10) || op[7:4] inside {7,9,11} ||
                         (op == 8'h8d && mode != 3) ||
                         op inside {8'h60,8'h61,8'hc8,8'hc9,8'hd7,8'ha8,8'ha9,8'hca,8'hcb,8'hcc,8'hcd,8'hce,8'hcf,
@@ -455,18 +457,18 @@ module fes_286 #(
 
     wire operand_fault = pm_memory && (!descriptor_loaded[checked_segment] ||
                          checked_last > {1'b0, seg_limit[checked_segment]} ||
-                         (!seg_writable[checked_segment] && (pm_direct ? op[1] : modifies_rm ||
+                         ((checked_segment == CS ? cs_read_only : !seg_writable[checked_segment]) && (pm_direct ? op[1] : modifies_rm ||
                           op == 8'h63 || (pm_selector && reg_field < 2))));
 
     // String operands are rechecked on every iteration. Keep the source
     // override after dispatch. The destination is always ES.
-    wire string_source = string_op inside {2,3,6};
-    wire string_dest = string_op != 6;
+    wire string_source = string_op inside {1,2,3,6};
+    wire string_dest = string_op inside {0,2,3,5,7};
     wire string_source_fault = string_source && (!descriptor_loaded[string_segment] ||
                                {1'b0, gpr[SI]} + 17'(mem_word) > {1'b0, seg_limit[string_segment]});
     wire string_dest_fault = string_dest && (!descriptor_loaded[ES] ||
                              {1'b0, gpr[DI]} + 17'(mem_word) > {1'b0, seg_limit[ES]} ||
-                             (string_op inside {2,5} && !seg_writable[ES]));
+                             (string_op inside {0,2,5} && !seg_writable[ES]));
     wire loadall = eu == EU_LOADALL;
     wire loadall_start = dispatch && !decoded[0].system_group && !decoded[0].selector_group &&
                          !pm_query && insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
@@ -580,11 +582,11 @@ module fes_286 #(
     wire string_input = op[7:1] == 7'h36;
     wire [15:0] string_index = string_input ? gpr[DI] : gpr[SI];
     wire string_fault = word_op && string_index == 16'hffff;
-    wire string_start = dispatch && op[7:2] == 6'h1b && decoded[0].length == 1 && !data_busy && !string_fault;
+    wire string_start = dispatch && !protected_mode && string_io && decoded[0].length == 1 && !data_busy && !string_fault;
     wire [23:0] port_dx = {8'd0, gpr[DX]};
     wire [15:0] string_next_index = (mem_op == INS_STORE ? gpr[DI] : gpr[SI]) + movs_step;
     wire string_next_fault = mem_word && string_next_index == 16'hffff;
-    wire string_continue = repeat_more && !take_intr && !string_next_fault;
+    wire string_continue = !protected_mode && repeat_more && !take_intr && !string_next_fault;
     wire string_chain = eu == EU_DATA_WAIT &&
                         (mem_op == OUTS_LOAD || (mem_op == INS_READ && !ins_gap) ||
                          ((mem_op == OUTS_WRITE || mem_op == INS_STORE) && string_continue));
@@ -744,7 +746,7 @@ module fes_286 #(
     task automatic fault(input logic [7:0] vector, input logic [15:0] error_code);
         // 80286 PRM ch. 9. A second fault during a contributory fault
         // selects #DF. A fault while loading a task can still use a task
-        // gate before SS is usable. Initial bootstrap needs its own stack.
+        // gate before SS is usable.
         if ((!descriptor_loaded[SS] && !task_loading) ||
             (event_kind == EXCEPTION && int_vector == DOUBLE_FAULT)) begin
             unsupported <= 1;
@@ -1129,8 +1131,10 @@ module fes_286 #(
             idt_limit <= 16'h03ff;
             gdt_base <= 0;
             gdt_limit <= 0;
-            descriptor_loaded <= 0;
-            seg_writable <= 0;
+            // LMSW changes PE without invalidating the real-mode caches.
+            // CS write access follows cs_read_only, including LOADALL.
+            descriptor_loaded <= 4'hf;
+            seg_writable <= 4'hd;
             cpl <= 0;
             ldtr <= 0;
             tr <= 0;
@@ -1297,6 +1301,8 @@ module fes_286 #(
                     if (string_source_fault || string_dest_fault)
                         fault(string_source_fault && string_segment == SS ? STACK_FAULT : GP, 0);
                     else case (string_op)
+                        0: continue_memory(INS_READ, 0, mem_word, port_dx, 0, 0);
+                        1: continue_memory(OUTS_LOAD, 0, mem_word, string_base, gpr[SI], 0);
                         2: continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI], 0);
                         3: continue_memory(MEM_CMPS_SRC, 0, mem_word, string_base, gpr[SI], 0);
                         5: continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI], gpr[AX]);
@@ -1524,7 +1530,8 @@ module fes_286 #(
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (string_continue) mem_op <= mem_op == INS_STORE ? INS_READ : OUTS_LOAD;
                             else if (!take_intr) begin
-                                if (repeat_more) unsupported <= 1;
+                                if (repeat_more && protected_mode) eu <= EU_STRING;
+                                else if (repeat_more) unsupported <= 1;
                                 else finish_memory();
                             end
                         end
@@ -2419,6 +2426,17 @@ module fes_286 #(
                         if (decoded[0].repeat_kind != 0 && cx == 0) begin
                             ip <= next_ip;
                             clocks_left <= first_after_refill ? 7 : 4;
+                        end else if (protected_mode) begin
+                            // Validate memory before either side of every port
+                            // transfer. An INS read can consume device state.
+                            string_repeat <= decoded[0].repeat_kind;
+                            string_base <= source_segment;
+                            string_segment <= source_index;
+                            string_op <= {2'b00, op[1]};
+                            mem_word <= word_op;
+                            ins_gap <= 0;
+                            saved_next_ip <= next_ip;
+                            eu <= EU_STRING;
                         end else if (string_fault) unsupported <= 1;
                         else begin
                             string_repeat <= decoded[0].repeat_kind;

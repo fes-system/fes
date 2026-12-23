@@ -1244,7 +1244,11 @@ void ProtectedEntry(Vfes_286 &dut) {
         word(sizeof(bootstrap) - 3, selector);
         run(0);
         Require(dut.unsupported && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
-                mem.operands.size() == 9, "bad selector issued a descriptor read");
+                mem.operands.size() > 9 &&
+                std::all_of(mem.operands.begin() + 9, mem.operands.end(), [](const Beat &b) {
+                    // With SS still usable, #GP and then #DF read the empty IDT.
+                    return b.status == MemRead && ((b.addr & ~7u) == 0x68 || (b.addr & ~7u) == 0x40);
+                }), "bad selector issued a descriptor read");
     }
     prepare();
     word(sizeof(bootstrap) - 3, 9); // RPL requires knowing whether this is a gate
@@ -1283,10 +1287,31 @@ void ProtectedEntry(Vfes_286 &dut) {
     Require(dut.unsupported && dut.ip == limit - 2 && mem.bytes[data + 0x22] == 0xcc,
             "stack write beyond SS limit");
     prepare();
+    BeginRegisters(dut, true, 0, 0, {0,0,0,0,1}, 0, 0, 0, 0);
     mem.bytes[code + 3] = 0x60; // PUSHA must not issue its fast stack write
     run(0);
-    Require(dut.unsupported && dut.ip == 3 && mem.operands.back().addr == gdt + 13,
+    Require(dut.unsupported && dut.ip == 3 &&
+            std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr < 0x10000 && (b.addr < 0x210 || b.addr > 0x215);
+            }),
             "unchecked protected stack operation");
+
+    // OS/2 enters PE inside a procedure and executes LEAVE before
+    // reloading SS. Keep distinct real-mode DS, ES and SS bases alive.
+    constexpr uint8_t inherited[]{
+        0xb8,1,0,0x0f,1,0xf0,         // LMSW AX
+        0xa1,0x20,0,0x26,0xa3,0x30,0, // MOV AX,[20h] / MOV ES:[30h],AX
+        0xc9,0xc3,0xf4                // LEAVE / RET / HLT
+    };
+    prepare();
+    std::copy(std::begin(inherited), std::end(inherited), mem.bytes.begin());
+    word(0x1020, 0x3128);
+    word(0x2040, 0x1234);
+    word(0x2042, sizeof(inherited) - 1);
+    BeginRegisters(dut, true, 0, 0, {0,0,0,0,0x38,0x40}, 0, 0x100, 0x200, 0x300);
+    run(0);
+    Require(dut.halted && dut.ip == sizeof(inherited) && dut.register_image[2] == 0x12340044 &&
+            mem.bytes[0x3030] == 0x28 && mem.bytes[0x3031] == 0x31, "LMSW lost real-mode caches");
 
     // Memory-form LMSW and reset after an unsupported protected opcode.
     constexpr uint8_t memory_form[]{0x0f,1,0x36,0x01,0x02, 0x0f,1,0xe1, 0xf4};
@@ -1358,8 +1383,12 @@ void ProtectedInterrupts(Vfes_286 &dut) {
         mem.operands.clear();
         Begin(dut, true, 0, 0, 0);
     };
+    struct PortCycle { unsigned status, addr, lanes, value; };
+    std::vector<PortCycle> ports;
     auto run = [&](unsigned hold_at = 0, bool external = false, unsigned budget = 2000) {
         BusHold request{hold_at};
+        ports.clear();
+        unsigned port_waits = 0;
         unsigned acknowledgements = 0;
         while (mem.tick < budget && !dut.unsupported) {
             if (dut.halted && external && !acknowledgements) dut.intr = 1;
@@ -1370,7 +1399,16 @@ void ProtectedInterrupts(Vfes_286 &dut) {
                 ++acknowledgements;
                 dut.intr = 0;
             }
-            if (dut.phase == Tc && dut.status == Inta) {
+            if (dut.phase == Tc && (dut.status == Read || dut.status == Write)) {
+                dut.ready = port_waits++ == 2;
+                dut.rdata = 0xa531;
+                if (dut.ready) {
+                    ports.push_back({dut.status, dut.address, dut.lanes, dut.wdata});
+                    port_waits = 0;
+                }
+                Clock(dut);
+                ++mem.tick;
+            } else if (dut.phase == Tc && dut.status == Inta) {
                 dut.ready = 1;
                 dut.rdata = dut.lanes ? 0x9320 : 0xffff;
                 Clock(dut);
@@ -1586,11 +1624,11 @@ void ProtectedInterrupts(Vfes_286 &dut) {
         put(outer + 0x6e, 0);
         put(data + 1, 0);
     };
-    auto outer_fault = [&](unsigned ring, unsigned error, unsigned ip) {
+    auto outer_fault = [&](unsigned ring, unsigned error, unsigned ip, unsigned saved_flags = 0x202) {
         Require(dut.halted && !dut.unsupported && dut.cs == 24 && dut.ip == 0x42 &&
                 (dut.register_image[2] & 0xffff) == 0xd4 && word(stack + 0xd4) == error &&
                 word(stack + 0xd6) == ip && word(stack + 0xd8) == 4 + ring &&
-                word(stack + 0xda) == 0x202 && word(stack + 0xdc) == 0x70 &&
+                word(stack + 0xda) == saved_flags && word(stack + 0xdc) == 0x70 &&
                 word(stack + 0xde) == 12 + ring, "privilege fault frame");
     };
     for (unsigned ring : {1u, 2u, 3u}) {
@@ -1926,6 +1964,57 @@ void ProtectedInterrupts(Vfes_286 &dut) {
     }
     std::cout << "PASS 128 call gate argument counts and stack alignments\n";
 
+    // Ring 3 must fault at the opcode (or REP prefix), before a
+    // device read, write or OUTS source read, even at IOPL 2.
+    for (unsigned op : {0xe4,0xe5,0xe6,0xe7,0xec,0xed,0xee,0xef,0x6c,0x6d,0x6e,0x6f}) {
+        task(3);
+        put(stack + 0x84, 0x2202);
+        emit(user, {0xb8,23,0,0x8e,0xd8,0x8e,0xc0,0xb9,2,0,0xba,0x70,0});
+        if (op == 0x6d || op == 0x6f) emit(user + 13, {0xf3,uint8_t(op)});
+        else emit(user + 13, {uint8_t(op),0x70});
+        run();
+        outer_fault(3, 0, 13, 0x2202);
+        Require(ports.empty() && dut.cx == 2 && dut.register_image[3] == 0 &&
+                std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                    return b.addr >= data - 1 && b.addr < data + 2;
+                }), "denied I/O touched memory, a port or string registers");
+    }
+    // Equal privilege permits both immediate and DX forms. HLT still
+    // faults at ring 3, providing a checked end to the sequence.
+    task(3);
+    put(stack + 0x84, 0x3202);
+    emit(user, {0xb0,0x8f,0xe6,0x70,0xe4,0x71,0xba,0x72,0,0xed,0xef,0xf4});
+    run();
+    outer_fault(3, 0, 11, 0x3202);
+    Require(ports.size() == 4 && ports[0].status == Write && ports[0].addr == 0x70 &&
+            (ports[0].value & 255) == 0x8f && ports[1].status == Read && ports[1].addr == 0x71 &&
+            ports[2].status == Read && ports[2].addr == 0x72 && ports[2].lanes == 3 &&
+            ports[3].status == Write && ports[3].addr == 0x72 && ports[3].value == 0xa531,
+            "permitted protected IN/OUT");
+    // Only the first word fits. No second port access is allowed even
+    // for INS, whose device read precedes the destination write.
+    for (uint8_t op : {0x6d,0x6f}) {
+        prepare({0xb8,32,0,0x8e,0xc0,0x8e,0xd8,0xba,0x70,0,0xb9,2,0,
+                 0xbe,0x20,0,0xbf,0x20,0,0xf3,op}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, 0x21, 0x92);
+        put(data + 0x20, 0x286);
+        run();
+        fault_frame(0, at + 19);
+        Require(ports.size() == 1 && ports[0].addr == 0x70 && ports[0].lanes == 3 && dut.cx == 1 &&
+                (op == 0x6d ? ports[0].status == Read && word(data + 0x20) == 0xa531 &&
+                              dut.register_image[3] == 0x00220020 :
+                              ports[0].status == Write && ports[0].value == 0x286 &&
+                              dut.register_image[3] == 0x00200022), "REP port fault boundary");
+    }
+    prepare({0xb8,32,0,0x8e,0xc0,0x6c}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xff, 0x90);
+    run();
+    fault_frame(0, at + 5);
+    Require(ports.empty(), "INS consumed input before ES write check");
+    std::cout << "PASS PC286 protected ports, IOPL and REP I/O fault boundaries\n";
+
     // A selector probe can see a non-present descriptor. It never sets
     // the accessed bit. Invalid probes preserve their destination.
     for (unsigned access : {0x92u, 0x10u, 0x9au, 0x98u, 0x9eu, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u}) {
@@ -2067,9 +2156,10 @@ void ProtectedInterrupts(Vfes_286 &dut) {
             std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
                 return b.status == MemWrite && b.addr >= data + 0x2f && b.addr <= data + 0x33;
             }) == 4, "REP MOVSW did not restart at its first uncommitted word");
-    prepare({0xb9,0,0,0xf3,0xab}, 13, {0xf4}); // no access with CX=0 and ES invalid
+    prepare({0xb8,0,0,0x8e,0xc0,0xb9,0,0,0xf3,0xab,0xf3,0x6d}, 13, {0xf4});
     run();
-    returned(at + 6);
+    returned(at + 13);
+    Require(ports.empty(), "zero-length REP touched a port with null ES");
     prepare({0x1e,0x07,0xbf,0x23,0,0xb9,2,0,0xb8,0x21,0x43,0xfd,0xf3,0xab,
              0xfc,0xbf,0x21,0,0xb9,2,0,0xf3,0xaf}, 13, {0xf4});
     run();

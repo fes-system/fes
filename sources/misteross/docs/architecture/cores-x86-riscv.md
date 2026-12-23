@@ -699,6 +699,12 @@ flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
 Protected dispatch checks data and stack limits before the operand sequencer
 can start. Board configurations leave this path disabled.
 
+Setting PE preserves the real-mode segment caches. Protected port I/O
+uses the same CPL and IOPL comparison as CLI and STI. INS and OUTS
+use the protected string checks before starting each transfer through
+the operand sequencer. Only real mode chains consecutive iterations
+directly on the bus.
+
 The protected dispatch checks the complete operand width against the
 cached limit and write permission. Segment loads defer POP's SP update
 and LDS/LES's register update until the selector validates. String
