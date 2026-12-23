@@ -34,14 +34,28 @@ function setTileQuiet(tile, job) {
   if (job === tile.quietJob) return;
   tile.quietJob = job;
   if (job) {
-    if (tile.audioBeforeQuiet === null) tile.audioBeforeQuiet = tile.audio.mode;
+    if (tile.heldAudioMode === null) tile.heldAudioMode = tile.audio.mode;
     tile.audio.setMode("off").then(() => updateTileAudioButtons(tile));
   } else {
-    const mode = tile.audioBeforeQuiet;
-    tile.audioBeforeQuiet = null;
-    if (mode) applyTileAudioMode(tile, mode);
+    const mode = tile.heldAudioMode;
+    tile.heldAudioMode = null;
+    setTileAudioMode(tile, mode);
   }
   updateTileVideo(tile, true);
+}
+
+// The audio mode the user chose, which a quiet tile holds until the job ends.
+function chosenAudioMode(tile) {
+  return tile.heldAudioMode === null ? tile.audio.mode : tile.heldAudioMode;
+}
+
+async function setTileAudioMode(tile, mode) {
+  if (tile.quietJob) {
+    tile.heldAudioMode = mode;
+  } else {
+    await tile.audio.setMode(mode);
+  }
+  updateTileAudioButtons(tile);
 }
 
 function query(params) {
@@ -253,12 +267,12 @@ function updateTileVideo(tile, forceRetry) {
 }
 
 function updateTileAudioButtons(tile) {
-  const mode = tile.audio.mode;
+  const mode = chosenAudioMode(tile);
   tile.listenBtn.textContent = mode === "listen" ? "Mute" : "Listen";
   tile.listenBtn.classList.toggle("is-listen", mode === "listen");
   tile.metersBtn.textContent = mode === "meters" || mode === "listen" ? "Meters On" : "Meters";
   tile.metersBtn.classList.toggle("is-on", mode === "meters" || mode === "listen");
-  if (mode === "off") {
+  if (tile.audio.mode === "off") {
     tile.audioBadge.textContent = "OFF";
     tile.audioBadge.className = "badge silent";
     tile.audioSrcBadge.hidden = true;
@@ -272,23 +286,17 @@ function updateTileAudioButtons(tile) {
 
 async function applyTileAudioMode(tile, mode) {
   if (tile.disposed) return;
-  if (tile.quietJob) {
-    tile.audioBeforeQuiet = mode;
-    return;
-  }
   if (mode === "listen") {
     if (listeningTile && listeningTile !== tile) {
       const prev = listeningTile;
       listeningTile = null;
-      await prev.audio.setMode(metersAll ? "meters" : "off");
-      updateTileAudioButtons(prev);
+      await setTileAudioMode(prev, metersAll ? "meters" : "off");
     }
     listeningTile = tile;
   } else if (listeningTile === tile) {
     listeningTile = null;
   }
-  await tile.audio.setMode(mode);
-  updateTileAudioButtons(tile);
+  await setTileAudioMode(tile, mode);
 }
 
 function renderTileTelemetry(tile) {
@@ -471,7 +479,7 @@ function buildTile(name) {
     disposed: false,
     paused: false,
     quietJob: "",
-    audioBeforeQuiet: null,
+    heldAudioMode: null,
     wasOffline: false,
     streamFailed: false,
     videoUnsupported: false,
@@ -594,11 +602,11 @@ function buildTile(name) {
     updateTileVideo(tile, false);
   });
   listenBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "listen" ? (metersAll ? "meters" : "off") : "listen";
+    const next = chosenAudioMode(tile) === "listen" ? (metersAll ? "meters" : "off") : "listen";
     applyTileAudioMode(tile, next);
   });
   metersBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "off" ? "meters" : "off";
+    const next = chosenAudioMode(tile) === "off" ? "meters" : "off";
     applyTileAudioMode(tile, next);
   });
 
@@ -724,9 +732,9 @@ metersAllBtn.addEventListener("click", () => {
   metersAllBtn.textContent = metersAll ? "Meters All: On" : "Meters All: Off";
   metersAllBtn.classList.toggle("is-on", metersAll);
   tiles.forEach((t) => {
-    if (metersAll && t.audio.mode === "off") {
+    if (metersAll && chosenAudioMode(t) === "off") {
       applyTileAudioMode(t, "meters");
-    } else if (!metersAll && t.audio.mode === "meters") {
+    } else if (!metersAll && chosenAudioMode(t) === "meters") {
       applyTileAudioMode(t, "off");
     }
   });
