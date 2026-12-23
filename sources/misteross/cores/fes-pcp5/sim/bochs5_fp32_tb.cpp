@@ -116,6 +116,15 @@ class Comparison {
         both({0xd9, 0x2d, 0, 0x40, 0, 0}); // FLDCW [4000h]
     }
 
+    // A dword store asks first whether it can be committed early, one clock,
+    // and waits three for the answer. This bench gives none, so the request follows.
+    void unpromised(uint16_t status) {
+        for (unsigned i = 0; i < 4 && !d.mem_valid; ++i) {
+            tick(d);
+            require(!d.retire_count && !d.stopped && d.fp_status == status, "x87 store moved before its request");
+        }
+    }
+
     StepResult step(const Bytes &op) {
         const auto ip = ref->get_state().eip;
         mem.write(ip, op.size(), op.data());
@@ -127,10 +136,13 @@ class Comparison {
         auto event = step(op);
         require(event.retired && event.events.empty(), "oracle setup");
         present(d, op);
+        const auto pc = d.pc;
         tick(d);
-        // An integer instruction retires from execute, some clocks after issue.
-        for (unsigned clock=0; clock<8 && d.integer_busy && !d.retire_count; ++clock) {
-            present(d, {});
+        // An integer instruction retires from execute, some clocks after
+        // issue. An x87 load leaves the head to wait for its operand, and a
+        // dword store stays there while it asks for its early commit.
+        for (unsigned clock=0; clock<12 && !d.retire_count && !d.stopped; ++clock) {
+            if (d.integer_busy || d.pc != pc) present(d, {});
             tick(d);
         }
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
@@ -560,6 +572,7 @@ class Comparison {
         tick(d);
         const Bytes store={uint8_t(word ? 0xdf : 0xdb),uint8_t(pop ? 0x1d : 0x15),0,0x50,0,0};
         const char *name=word ? "FIST m16int" : "FIST m32int";
+        const uint16_t before=d.fp_status;
         mem.dword(destination,sentinel);
         const auto pc=d.pc;
         const auto event=step(store);
@@ -569,6 +582,7 @@ class Comparison {
         present(d,store);
         uint32_t value=sentinel;
         if (stored) {
+            unpromised(before);
             if (!(d.mem_valid && d.mem_write && d.mem_addr==destination && d.mem_be==(word ? 3 : 15)))
                 error(source,cw,pop,name,d.mem_be,word ? 3 : 15);
             value=word ? (sentinel&0xffff0000u)|(d.mem_wdata&0xffff) : uint32_t(d.mem_wdata);
@@ -812,14 +826,19 @@ class Comparison {
         require(step(add).retired, "reference add");
         present(d, add);
         tick(d);
-        require(d.retire_count == 1, "RTL add dispatch");
+        require(!d.retire_count && !d.stopped, "the add did not queue for its operand");
         const Bytes store = {0xd9, uint8_t(pop ? 0x1d : 0x15), 0, 0x50, 0, 0};
         require(step(store).retired, "reference forwarded store");
         present(d, store);
-        unsigned stalls = 0;
-        while (!d.mem_valid && stalls < 100) {
+        unsigned stalls = 0, issued = 0;
+        while (!(d.mem_valid && d.mem_write) && stalls < 100) {
             tick(d);
-            ++stalls;
+            stalls += issued;
+            if (d.retire_count) {
+                require(!issued && d.retire_count == 1 && d.fp_busy, "RTL add dispatch");
+                issued = 1;
+            }
+            require(!d.stopped, "RTL add stopped");
         }
         require(stalls && d.mem_valid && d.mem_write && d.mem_wdata == mem.dword(destination),
                 "pending producer did not forward its rounded result");
@@ -860,6 +879,7 @@ class Comparison {
         // are sampled before FSTP changes the physical ST(0) mapping.
         d.mem_ready = d.mem_late_ready = 0;
         present(d, store);
+        unpromised(before.status);
         require(d.mem_valid && d.mem_write && d.mem_be == 15 && d.mem_addr == destination, "RTL store port");
         uint32_t value = d.mem_wdata;
         for (unsigned i = 0; i < 3; ++i) {
