@@ -2016,12 +2016,14 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
 
     always_comb begin
         logic [2:0] sp;
+        q_slot_t    slot;
         q_all_st_or_nop = 1'b1;
         sp              = 3'd0;
         for (int k = 0; k < QUEUE_DEPTH; k++) begin
-            if ({1'b0, (q_slot_t'(k) - q_slot_t'(q_head))} < q_count) begin
-                if (q_kind[k] == QK_NORM) q_all_st_or_nop = 1'b0;
-                if (q_kind[k] == QK_ST_POP) sp = sp + 3'd1;
+            slot = q_slot_t'(q_head) + q_slot_t'(k);
+            if (q_ptr_t'(k) < q_count) begin
+                if (q_kind[slot] == QK_NORM) q_all_st_or_nop = 1'b0;
+                if (q_kind[slot] == QK_ST_POP) sp = sp + 3'd1;
             end
         end
         q_spec_pops = sp;
@@ -2288,7 +2290,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             end else if (q_st_enq) begin
                 q_op[q_slot_t'(q_tail)]      <= cur_op_raw;
                 q_kind[q_slot_t'(q_tail)]    <= cur_pop ? QK_ST_POP : QK_ST;
-                q_st_meta[q_slot_t'(q_tail)] <= '{pop: cur_pop, sf: psf, c1: pc1, fl: pfl};
+                q_st_meta[q_slot_t'(q_tail)] <= {cur_pop, psf, pc1, pfl};
                 q_tail <= q_tail + q_ptr_t'(1);
             end
             if (q_commit) begin
