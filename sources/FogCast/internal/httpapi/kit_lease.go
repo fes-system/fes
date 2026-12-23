@@ -36,7 +36,7 @@ const kitLeaseRevokingClaimWait = 2 * time.Second
 
 func claimWithRevokingWait(ctx context.Context, manager *internallease.Manager, claim func() (contractlease.Grant, error)) (contractlease.Grant, error) {
 	grant, err := claim()
-	if !errors.Is(err, internallease.ErrBusy) || manager.Status().State != "revoking" {
+	if !errors.Is(err, internallease.ErrBusy) {
 		return grant, err
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, kitLeaseRevokingClaimWait)
