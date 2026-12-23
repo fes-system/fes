@@ -26,11 +26,12 @@ func TestAudioStreamOptionsValidation(t *testing.T) {
 
 func TestRawAudioStreamHeaderRoundTrip(t *testing.T) {
 	hdr, err := EncodeRawAudioStreamHeader(RawAudioStreamHeader{
-		SampleRate:   AudioSampleRate,
-		Channels:     AudioChannels,
-		Sequence:     17,
-		MonoNS:       123456789,
-		PayloadBytes: 3840,
+		SampleRate:    AudioSampleRate,
+		Channels:      AudioChannels,
+		Sequence:      17,
+		MonoNS:        123456789,
+		PayloadBytes:  3840,
+		FirstSequence: 14,
 	})
 	if err != nil {
 		t.Fatalf("encode failed: %v", err)
@@ -43,8 +44,28 @@ func TestRawAudioStreamHeaderRoundTrip(t *testing.T) {
 		t.Fatalf("decode failed: %v", err)
 	}
 	if got.SampleRate != AudioSampleRate || got.Channels != AudioChannels || got.Sequence != 17 ||
-		got.MonoNS != 123456789 || got.PayloadBytes != 3840 {
+		got.MonoNS != 123456789 || got.PayloadBytes != 3840 || got.FirstSequence != 14 {
 		t.Fatalf("round trip mismatch: %+v", got)
+	}
+}
+
+func TestRawAudioStreamHeaderFollows(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		prev, first, last uint32
+		want              bool
+	}{
+		{"next batch", 9, 10, 14, true},
+		{"lost blocks", 9, 11, 14, false},
+		{"repeated block", 9, 9, 14, false},
+		{"one block, first not reported", 9, 0, 10, true},
+		{"lost block, first not reported", 9, 0, 11, false},
+		{"wrap skips zero", 0xffffffff, 1, 3, true},
+	} {
+		next := RawAudioStreamHeader{FirstSequence: tc.first, Sequence: tc.last}
+		if got := next.Follows(RawAudioStreamHeader{Sequence: tc.prev}); got != tc.want {
+			t.Errorf("%s: Follows = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

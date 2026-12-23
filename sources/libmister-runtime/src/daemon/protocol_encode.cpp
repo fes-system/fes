@@ -975,6 +975,8 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 		output.Append(std::to_string(audio_capture->frames));
 		output.Append(",\"byte_count\":");
 		output.Append(std::to_string(audio_capture->byte_count));
+		output.Append(",\"first_sequence\":");
+		output.Append(std::to_string(audio_capture->first_sequence));
 		output.Append(",\"sequence\":");
 		output.Append(std::to_string(audio_capture->sequence));
 		output.Append(",\"monotonic_ns\":");
