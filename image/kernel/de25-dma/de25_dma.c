@@ -30,6 +30,12 @@ static_assert(FES_DE25_SCANOUT_DMA_ADDRESS_BITS == 32);
 static_assert(sizeof(struct fes_de25_dma_info) == 104);
 static_assert(sizeof(struct fes_de25_dma_publish) == 24);
 static_assert(sizeof(struct fes_de25_dma_mode) == 24);
+static_assert(sizeof(struct fes_de25_dma_edid) == 272);
+static_assert(FES_DE25_DMA_EDID_BYTES == FES_DE25_SCANOUT_EDID_BYTES);
+static_assert(FES_DE25_DMA_EDID_READING == FES_DE25_SCANOUT_EDID_RESULT_READING);
+static_assert(FES_DE25_DMA_EDID_COMPLETE == FES_DE25_SCANOUT_EDID_RESULT_COMPLETE);
+static_assert(FES_DE25_DMA_EDID_NONE == FES_DE25_SCANOUT_EDID_RESULT_NONE);
+static_assert(FES_DE25_DMA_EDID_NO_ACKNOWLEDGE == FES_DE25_SCANOUT_EDID_RESULT_NO_ACKNOWLEDGE);
 static_assert(sizeof(struct fes_de25_dma_diagnostics) == 48);
 static_assert(sizeof(struct fes_de25_dma_retirement) == 96);
 static_assert(FES_DE25_DMA_SLOTS == 2);
@@ -584,7 +590,7 @@ int fes_de25_dma_mode(struct file *file, struct fes_de25_dma_mode *mode)
 			ret = io->io_fence(io->context);
 		if (!ret)
 			ret = io->read32(io->context, FES_DE25_SCANOUT_COMMAND_OFFSET, &live);
-		if (!ret && (live & ~FES_DE25_SCANOUT_MODE_MASK ||
+		if (!ret && (live & ~(FES_DE25_SCANOUT_MODE_MASK | FES_DE25_SCANOUT_EDID_SUPPORTED) ||
 			     !!(live & FES_DE25_SCANOUT_MODE_REQUESTED720P50) != (mode->refresh_hz == 50)))
 			ret = -EIO;
 		if (ret)
@@ -597,6 +603,51 @@ int fes_de25_dma_mode(struct file *file, struct fes_de25_dma_mode *mode)
 	mode->refresh_hz = live & FES_DE25_SCANOUT_MODE_REQUESTED720P50 ? 50 : 60;
 	mode->active_hz = live & FES_DE25_SCANOUT_MODE_ACTIVE720P50 ? 50 : 60;
 	goto out;
+uncertain:
+	if (ret == -ESTALE)
+		fes_de25_dma_forget_diagnostics(grant);
+	if (grant->exposed)
+		grant->uncertain = true;
+out:
+	mutex_unlock(&grant->lock);
+	return ret;
+}
+
+int fes_de25_dma_edid(struct file *file, struct fes_de25_dma_edid *edid)
+{
+	struct fes_de25_dma *grant = file->private_data;
+	struct fes_de25_dma_backend *io = &grant->backend;
+	u32 live;
+	int ret;
+
+	mutex_lock(&grant->lock);
+	if (edid->version != FES_DE25_DMA_EDID_VERSION || edid->result ||
+	    edid->generation != grant->generation) {
+		ret = -EINVAL;
+		goto out;
+	}
+	if (grant->revoked || grant->uncertain) {
+		ret = -EBUSY;
+		goto out;
+	}
+	if (io->epoch(io->context) != grant->epoch) {
+		ret = -ESTALE;
+		goto uncertain;
+	}
+	ret = io->read32(io->context, FES_DE25_SCANOUT_COMMAND_OFFSET, &live);
+	if (ret)
+		goto uncertain;
+	/* Any other scanout faults on the EDID registers. */
+	if (!(live & FES_DE25_SCANOUT_EDID_SUPPORTED) || !io->edid) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+	ret = io->edid(io->context, &edid->result, edid->data);
+	if (ret)
+		goto uncertain;
+	if (io->epoch(io->context) == grant->epoch)
+		goto out;
+	ret = -ESTALE;
 uncertain:
 	if (ret == -ESTALE)
 		fes_de25_dma_forget_diagnostics(grant);
@@ -849,7 +900,8 @@ static long fes_de25_dma_ioctl(struct file *file, unsigned int cmd, unsigned lon
 	struct fes_de25_dma_diagnostics diagnostics;
 	struct fes_de25_dma_retirement retirement;
 	struct fes_de25_dma_mode mode;
-	int mode_ret;
+	struct fes_de25_dma_edid edid;
+	int grant_ret;
 
 	switch (cmd) {
 	case FES_DE25_DMA_INFO:
@@ -880,10 +932,17 @@ static long fes_de25_dma_ioctl(struct file *file, unsigned int cmd, unsigned lon
 	case FES_DE25_DMA_MODE:
 		if (copy_from_user(&mode, (void __user *)arg, sizeof(mode)))
 			return -EFAULT;
-		mode_ret = fes_de25_dma_mode(file, &mode);
-		if (mode_ret)
-			return mode_ret;
+		grant_ret = fes_de25_dma_mode(file, &mode);
+		if (grant_ret)
+			return grant_ret;
 		return copy_to_user((void __user *)arg, &mode, sizeof(mode)) ? -EFAULT : 0;
+	case FES_DE25_DMA_EDID:
+		if (copy_from_user(&edid, (void __user *)arg, sizeof(edid)))
+			return -EFAULT;
+		grant_ret = fes_de25_dma_edid(file, &edid);
+		if (grant_ret)
+			return grant_ret;
+		return copy_to_user((void __user *)arg, &edid, sizeof(edid)) ? -EFAULT : 0;
  case FES_DE25_DMA_RETIREMENT:
   if (copy_from_user(&retirement, (void __user *)arg, sizeof(retirement)))
    return -EFAULT;
