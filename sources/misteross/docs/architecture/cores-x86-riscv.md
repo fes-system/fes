@@ -728,6 +728,17 @@ TF and NT. Same-level IRET reads all three words without advancing SP,
 validates the target descriptor and commits the return through the normal
 redirect path. An invalid return can therefore fault on the original stack.
 
+Failed double-fault delivery issues one shutdown status cycle with A1
+low. HLT drives A1 high. Neither cycle needs READY. The standalone
+processor waits for reset after shutdown. With protected mode enabled,
+the native AT wrapper resets the processor at the end of that cycle,
+leaving the clock divider, RAM and devices running. The experimental
+[BIOS return path](../../cores/fes-pc286/sim/bootstrap.S) checks CMOS
+register 0Fh before using the stack. For 09h it clears the byte, loads
+SP and SS from the pointer at 0040:0067, restores DS, ES and the PUSHA
+frame, then executes IRET. The [reset test](../../cores/fes-pc286/sim/native_shutdown_tb.sv)
+uses the AT bus and the assembled ROM.
+
 LLDT and LTR cache GDT system descriptors. LTR waits for its busy-bit
 store before exposing the new TR. A selector with TI set uses the cached
 LDT and preserves TI in selector errors. The execution unit checks CPL,

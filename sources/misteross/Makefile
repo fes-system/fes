@@ -3023,8 +3023,24 @@ sim-fes-pc286-memory-path:
 	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
+PC286_SHUTDOWN := $(PC286_NATIVE_BUILD)/shutdown
+.PHONY: sim-fes-pc286-shutdown
+sim-fes-pc286-shutdown:
+	mkdir -p $(PC286_SHUTDOWN)
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_PROTECTED_RETURN=1 \
+		-o $(PC286_SHUTDOWN)/bios.o $(PC286)/sim/bootstrap.S
+	$(AS) --32 -o $(PC286_SHUTDOWN)/guest.o $(PC286)/sim/shutdown286.S
+	objcopy -O verilog -j .text $(PC286_SHUTDOWN)/bios.o $(PC286_SHUTDOWN)/bios.hex
+	objcopy -O verilog -j .text $(PC286_SHUTDOWN)/guest.o $(PC286_SHUTDOWN)/guest.hex
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module native_shutdown_tb \
+		--Mdir $(PC286_SHUTDOWN) $(VERILATOR_WAIVERS) \
+		$(PC286_NATIVE_RTL) $(PC286_AT)/rtl/pc386_rate.sv $(PC286)/rtl/pc286_native_cpu.sv \
+		$(PC286)/rtl/pc286_at_bus.sv $(PC286)/sim/native_shutdown_tb.sv
+	cd $(PC286_SHUTDOWN) && ./Vnative_shutdown_tb
+
 .PHONY: sim-fes-pc286-protected
-sim-fes-pc286-protected:
+sim-fes-pc286-protected: sim-fes-pc286-shutdown
 	mkdir -p $(PC286_NATIVE_BUILD)/protected
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 "-GPROTECTED_ENTRY=1'b1" \
 		--Mdir $(PC286_NATIVE_BUILD)/protected $(VERILATOR_WAIVERS) \

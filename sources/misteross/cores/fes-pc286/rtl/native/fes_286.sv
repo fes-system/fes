@@ -37,7 +37,7 @@ module fes_286 #(
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_DIVIDE_FAULT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
         EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC, EU_DESCRIPTOR, EU_GATE, EU_ENTER_HANDLER, EU_SWITCH,
-        EU_TASK_SAVE, EU_TASK_LOAD, EU_TASK_SEG, EU_TASK_NEXT, EU_TASK_START, EU_STRING
+        EU_TASK_SAVE, EU_TASK_LOAD, EU_TASK_SEG, EU_TASK_NEXT, EU_TASK_START, EU_STRING, EU_SHUTDOWN, EU_STOPPED
     } eu_state_t;
     typedef enum logic [6:0] {
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -553,7 +553,9 @@ module fes_286 #(
         endcase
     end
     wire out_in = (eu == EU_DELAY && clocks_left == 1) || io_split || esc_issue;
-    wire halt_status = eu == EU_HALT;
+    // Both notifications occupy Ts only. A1 distinguishes HLT from
+    // shutdown. A shutdown cannot resume on an interrupt.
+    wire halt_status = eu == EU_HALT || eu == EU_SHUTDOWN;
     // Intel, 80286 PRM, Jcond and JMP short: 7 + target bytes.
     // With a queued branch the dispatch and redirect take two clocks,
     // then six for the first target byte. The target's own refill and
@@ -601,7 +603,7 @@ module fes_286 #(
     // The local address pins carry FFFFh + 1 into A16. The AT I/O
     // decoder independently selects the low sixteen bits of the port.
     wire [16:0] io_address = {1'b0, io_port} + 17'(io_split);
-    wire [23:0] req_address = load_request ? load_address : halt_status ? 24'd2 : inta_request ? 24'd0 : out_in ? {7'd0, io_address} :
+    wire [23:0] req_address = load_request ? load_address : halt_status ? (eu == EU_HALT ? 24'd2 : 24'd0) : inta_request ? 24'd0 : out_in ? {7'd0, io_address} :
                              data_request ? data_address :
                              restart ? branch_base + {8'd0, branch_ip} :
                              base + {8'd0, fetch_ip[15:0]};
@@ -749,8 +751,8 @@ module fes_286 #(
         // gate before SS is usable.
         if ((!descriptor_loaded[SS] && !task_loading) ||
             (event_kind == EXCEPTION && int_vector == DOUBLE_FAULT)) begin
-            unsupported <= 1;
-            eu <= EU_IDLE;
+            step_pending <= 0;
+            eu <= EU_SHUTDOWN;
         end else if (event_kind == EXCEPTION && int_vector inside {DE, INVALID_TSS, NP, STACK_FAULT, GP})
             start_event(EXCEPTION, DOUBLE_FAULT, ip, 0);
         else start_event(EXCEPTION, vector, ip, error_code);
@@ -2111,6 +2113,10 @@ module fes_286 #(
                             end
                         end
                     end
+                end
+                EU_SHUTDOWN: if (accept) begin
+                    halted <= 1;
+                    eu <= EU_STOPPED;
                 end
                 EU_HALT: if (accept) begin
                     halted <= 1;

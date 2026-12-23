@@ -1064,9 +1064,34 @@ no_boot:
 .include "post286.inc"
 .endif
 
+.ifdef PC286_PROTECTED_RETURN
+/* AT shutdown 09h. The BIOS data area holds SP then SS for the
+ * INT 15h block-move return. Do not use the stack or run cold POST
+ * before checking CMOS. Consume the shutdown code exactly once. */
+shutdown_check:
+    cli
+    cmos_read 0x0f, %ah
+    cmpb $9, %ah
+    jne boot
+    xorb %al, %al
+    outb %al, $0x71
+    xorw %ax, %ax
+    movw %ax, %ds
+    movw 0x469, %ss
+    movw 0x467, %sp
+    popw %ds
+    popw %es
+    popa
+    iret
+.endif
+
 .org 0xfff0, 0xf4
 reset_vector:
+.ifdef PC286_PROTECTED_RETURN
+    ljmp $0xf000, $(shutdown_check - rom_start)
+.else
     ljmp $0xf000, $(boot - rom_start)
+.endif
 .org 0xfffe, 0xf4
     .byte 0xfc                  /* AT model byte at FFFF:000E */
     hlt

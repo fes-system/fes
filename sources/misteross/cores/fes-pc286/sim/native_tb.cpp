@@ -1145,6 +1145,11 @@ void DescriptorStores(Vfes_286 &dut, bool protected_entry) {
     }
 }
 
+bool Shutdown(const Vfes_286 &dut) {
+    return dut.halted && !dut.unsupported && dut.phase == Ts &&
+           dut.status == Halt && !(dut.address & 2) && !dut.lanes;
+}
+
 void ProtectedEntry(Vfes_286 &dut) {
     // All three bases are above 1 MiB. Odd addresses exercise split
     // pseudo-descriptor and descriptor reads, plus a split data word.
@@ -1243,7 +1248,7 @@ void ProtectedEntry(Vfes_286 &dut) {
         prepare();
         word(sizeof(bootstrap) - 3, selector);
         run(0);
-        Require(dut.unsupported && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
+        Require(Shutdown(dut) && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
                 mem.operands.size() > 9 &&
                 std::all_of(mem.operands.begin() + 9, mem.operands.end(), [](const Beat &b) {
                     // With SS still usable, #GP and then #DF read the empty IDT.
@@ -1253,44 +1258,44 @@ void ProtectedEntry(Vfes_286 &dut) {
     prepare();
     word(sizeof(bootstrap) - 3, 9); // RPL requires knowing whether this is a gate
     run(0);
-    Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "direct jump RPL");
+    Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "direct jump RPL");
     for (unsigned rights : {0x1au, 0x92u, 0xbau, 0x82u}) {
         prepare();
         descriptor(8, code, limit, rights);
         run(0);
-        Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == rights,
+        Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == rights,
                 "invalid code descriptor installed");
     }
     prepare();
     word(gdt + 8, 2);
     run(0);
-    Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "far jump beyond limit");
+    Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "far jump beyond limit");
     prepare();
     word(gdt + 16, 0x20);
     run(0);
-    Require(dut.unsupported && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
+    Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
             "word straddling data limit");
     for (unsigned rights : {0x12u, 0x98u, 0x96u, 0x82u}) {
         prepare();
         descriptor(16, data, 0x21, rights);
         run(0);
-        Require(dut.unsupported && dut.cs == 8 && dut.ip == 6 && mem.bytes[gdt + 21] == rights,
+        Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 6 && mem.bytes[gdt + 21] == rights,
                 "invalid or unsupported data descriptor installed");
     }
     prepare();
     word(gdt + 8, 3); // MOV AX,imm16 straddles the CS limit
     run(0);
-    Require(dut.unsupported && dut.cs == 8 && dut.ip == 3, "partial instruction at CS limit");
+    Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 3, "partial instruction at CS limit");
     prepare();
     word(code + limit - 4, 0x23); // PUSH would span 21h..22h
     run(0);
-    Require(dut.unsupported && dut.ip == limit - 2 && mem.bytes[data + 0x22] == 0xcc,
+    Require(Shutdown(dut) && dut.ip == limit - 2 && mem.bytes[data + 0x22] == 0xcc,
             "stack write beyond SS limit");
     prepare();
     BeginRegisters(dut, true, 0, 0, {0,0,0,0,1}, 0, 0, 0, 0);
     mem.bytes[code + 3] = 0x60; // PUSHA must not issue its fast stack write
     run(0);
-    Require(dut.unsupported && dut.ip == 3 &&
+    Require(Shutdown(dut) && dut.ip == 3 &&
             std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
                 return b.status == MemWrite && b.addr < 0x10000 && (b.addr < 0x210 || b.addr > 0x215);
             }),
@@ -1581,9 +1586,17 @@ void ProtectedInterrupts(Vfes_286 &dut) {
     gate(12);
     gate(8);
     run();
-    Require(dut.unsupported && (dut.register_image[2] & 0xffff) == 5 &&
+    Require(Shutdown(dut) && (dut.register_image[2] & 0xffff) == 5 &&
             mem.bytes[gdt + 29] == 0x9a && word(stack + 3) == 0xcccc,
             "unserviceable #DF changed the stack or target");
+    // A shutdown notification takes no READY and cannot wake on INTR.
+    dut.intr = 1;
+    dut.ready = 0;
+    for (unsigned n = 0; n < 32; ++n) {
+        Clock(dut);
+        Require(dut.phase == Ti && dut.halted && !dut.unsupported, "shutdown resumed without reset");
+    }
+    dut.intr = 0;
     std::cout << "PASS PC286 protected gates, faults, INTR, IRET, READY and HOLD\n";
 
     // IRET from ring 0 to a local code segment at LDT index zero. A

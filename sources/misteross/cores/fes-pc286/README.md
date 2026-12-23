@@ -114,8 +114,21 @@ a short TSS, an invalid backlink, an invalid incoming data selector
 and task-gate recovery when the new SS cannot be loaded.
 See the [Intel 286 OS Writer’s Guide, switching tasks](https://www.bitsavers.org/components/intel/80286/1983_iAPX_286_Operating_System_Writers_Guide.pdf#page=85).
 
-Failed double-fault delivery stops with `unsupported` without a shutdown
-bus cycle. The segment and instruction subset above still applies.
+### Shutdown and real-mode return
+
+Run `make -C sources/misteross sim-fes-pc286-shutdown` for the
+[AT reset test](sim/native_shutdown_tb.sv). The protected-mode suite
+also runs it. The [guest](sim/shutdown286.S) forces two shutdowns
+using a zero-limit IDT and INT 3. Each time, the CPU resets, fetches
+the BIOS at FFFFF0h and resumes the guest in real mode. The test
+checks the return frame, general and segment registers, PE, and the
+CMOS shutdown byte. It needs no private disks.
+
+The native AT wrapper enables this reset path with `PROTECTED_ENTRY=1`.
+The test assembles the AT firmware with `PC286_PROTECTED_RETURN=1`
+for the [AT CMOS 09h block-move return](https://bitsavers.trailing-edge.com/pdf/ibm/pc/ps2/bios/System_BIOS_for_IBM_PC_XT_AT_Computers_and_Compatibles_198908.pdf#page=140).
+Other CMOS values follow cold startup. Board builds leave both options off.
+
 These are functional simulations. Protected-mode silicon timing and
 Windows 3.1 Standard Mode boot remain unverified.
 
