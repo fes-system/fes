@@ -9,7 +9,9 @@
 #
 # A core also always owns its producer script, its toolchain lock and its
 # recipe entry in config/core-recipes.toml; those come from the recipe and are
-# not repeated here. Paths are relative to sources/misteross. Variants that
+# not repeated here. Documentation, signoff_bases.py review tables and test
+# benches inside an owned path rebuild nothing (not_built in
+# scripts/core_ownership.py). Paths are relative to sources/misteross. Variants that
 # share a family (fes.zx80 and fes.zx81, the C64 models, ...) own the same
 # directory and rebuild together.
 version = 1
