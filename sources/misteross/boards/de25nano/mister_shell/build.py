@@ -684,7 +684,14 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
     """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan as module."""
     mode = plan["mode"]
     if mode == "single":
-        return {module: pll_request(pll)}
+        # KIT TEST ONLY: the plan's own dividers. Left to choose, Quartus gives
+        # PSX's clk_2x a rounded divider, no longer twice clk_1x.
+        single, request = plan["single"], pll_request(pll)
+        for output in pll.outputs:
+            del request[f"gui_output_clock_frequency{output.index}"]
+            request[f"gui_divide_factor_c{output.index}"] = str(single["c_divs"][output.index])
+        return {module: {**request, "gui_en_adv_params": "true", "gui_divide_factor_n": str(single["n"]),
+                         "gui_multiply_factor": str(single["m"])}}
     if mode == "cascade":
         c = plan["cascade"]
         s1 = {
