@@ -191,6 +191,24 @@ the images before and after input. A successful process exit only checks
 frame delivery, some protected execution and keyboard queue drain.
 Production ROMs, package settings and hardware qualification are separate.
 
+#### Private full-system results
+
+The same installed disks described above booted through `pc286_system`,
+including its RTL AT devices, GP input mailbox and VGA capture path.
+The bench models external memory. These were cold boots of existing
+disks. Neither installation nor save and relaunch was tested here.
+
+| Guest | Captured before input | Captured after input |
+| --- | --- | --- |
+| Windows 3.11 OEM, `WIN /S` | Program Manager with File Manager selected at 300 million CPU ticks | Enter opened `C:\WINDOWS` with 41 files at 360 million ticks |
+| OS/2 1.30 EE | Desktop Manager with File Manager selected in Main at 340 million ticks | Enter opened the directory tree at 410 million ticks. Down selected `C:\OS2` at 420 million ticks |
+
+Both desktop runs used the diagnostic bench with ISA tracing and
+individual key requests at the original 2 ms make/break spacing. The
+final inbox runner used the same ROM and repeated the OS/2 command-line
+boot at 18 ms spacing. `VER` printed 1.30 and returned to the prompt.
+Some text glyphs were distorted in the command-line capture.
+
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
