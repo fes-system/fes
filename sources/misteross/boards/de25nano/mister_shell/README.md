@@ -237,7 +237,11 @@ records why ports are forks behind one versioned shell. The contract is
   FIFOs; the core is in reset meanwhile. The window is about 50 MHz x 128
   bits, through the F2SDRAM bridge, so a read waits several hundred
   nanoseconds where a DE10's DDR3 answers in about a hundred: a core that
-  stalls on each read runs slower. `sim.py --ddram` is its bench.
+  stalls on each read runs slower. A one-word read with no other read owed
+  therefore fetches its whole 32-byte line, and the reads that follow take the
+  line's other words at once. Each kept word is given once, a write to the line
+  drops it, and it lasts 511 `DDRAM_CLK` clocks at most, so a core that polls a
+  word the HPS writes still sees the change. `sim.py --ddram` is its bench.
 
 ## What a port may contain
 
