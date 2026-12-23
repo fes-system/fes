@@ -77,9 +77,15 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 					a.confirmDisplayRefreshLocked()
 					return
 				}
+				if a.refuseDisplayRefreshStepLocked(a.displayRefresh) {
+					return
+				}
 				a.chooseDisplayRefreshLocked(stepDisplayRefresh(a.displayRefresh, delta), a.clockNowLocked())
 			} else {
 				cur := a.currentScopeEffectiveSettingsLocked().DisplayRefresh
+				if a.refuseDisplayRefreshStepLocked(cur) {
+					return
+				}
 				next := stepDisplayRefresh(cur, delta)
 				a.mutateActiveOverrideLocked(func(ov *SettingsOverride, parent EffectiveDisplaySettings) {
 					if next == parent.DisplayRefresh {

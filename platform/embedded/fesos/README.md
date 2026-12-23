@@ -15,6 +15,13 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
 Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 `make embedded`. Host `go test` runs need no opt-in and touch no hardware.
 
+The DE25 HDMI+PR shell can start the PC286 with a staged, per-game ATA disk.
+The guest stays held while the disk service prepares the saved or base boot
+sector and commits the disk, and the service is
+flushed after accepted HPS requests drain and before the shell releases its
+HPS window. The switch request and
+current hardware qualification are described in [DE25 PR-shell personas](../../../docs/de25-pr-shell-personas.md).
+
 ## Toolchain setup
 
 The TamaGo framework and its modified Go compiler are pinned to **1.26.5** in

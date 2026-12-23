@@ -141,6 +141,33 @@ func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, ge
 	}
 }
 
+func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bool) {
+	if s == nil || s.state == nil {
+		return nil, false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	if !p.prShellActive || !p.prShellRunning {
+		p.viewMu.Unlock()
+		return nil, false
+	}
+	desc, pkgID, gen, disk := p.prShellDesc, p.prShellPackageID, p.prShellGen, p.prShellAtaState
+	p.viewMu.Unlock()
+	cps := buildPRShellCorePackageStatus(desc, pkgID, gen)
+	var states [4]programMediaUnitState
+	states[protocol.AtaDiskUnit] = disk
+	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
+	for _, iface := range cps.ActiveInterfaces {
+		if iface.ID == cg.FesComputerInterfaceMediaAtaDiskID {
+			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, states)...)
+		}
+	}
+	if disk.persistent && protocol.PersistentMediaStatusValid(cps) {
+		cps.PersistenceMode = "persistent"
+	}
+	return cps, true
+}
+
 func hasPongPersistence(desc corepackage.Descriptor) bool {
 	return descriptorDeclaresInterface(desc, "fes.persistence.words") &&
 		descriptorDeclaresInterface(desc, "fes.pong.progress")

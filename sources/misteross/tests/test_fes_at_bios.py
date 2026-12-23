@@ -85,6 +85,24 @@ class RomTest(unittest.TestCase):
             self.assertEqual(bios.font(16)[ord('D')*16+13:ord('D')*16+15], bytes(2))
 
 
+    def test_vga286_has_its_own_locked_rom_without_changing_super_vga(self):
+        import tomllib
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            super_vga = bios.vga_image(output).read_bytes()
+            vga286 = bios.vga_image(output, cpu286=True).read_bytes()
+            self.assertEqual(len(vga286), 32768)
+            self.assertEqual(vga286[:3], bytes.fromhex('55 aa 40'))
+            self.assertEqual(sum(vga286) & 255, 0)
+            self.assertIn(b'FES VGA/286 1.00', vga286)
+            self.assertNotIn(b'VESA', vga286)
+            lock286 = ROOT / 'cores/fes-pc286/firmware/fes_at286/vga.lock'
+            self.assertEqual(hashlib.sha256(vga286).hexdigest(), lock286.read_text().strip())
+            lock386 = tomllib.loads((bios.SOURCE / 'roms.lock').read_text())
+            self.assertEqual(hashlib.sha256(super_vga).hexdigest(), lock386['vgabios'])
+            self.assertEqual(vga286, bios.vga_image(output, cpu286=True).read_bytes())
+
+
 class Machine:
     """QEMU's ISA machine, no APIC, fixed RTC, and the same C0000h bytes as the RTL."""
     def __init__(self, process, work):

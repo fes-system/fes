@@ -105,6 +105,7 @@ lists that family under `families`. No native family repository is pinned in
 | `config/cores.toml` | MiSTer port pins and native family pins ([ADR 0011](adr/0011-mister-ports-as-forks.md), [ADR 0013](adr/0013-native-cores-in-family-repositories.md)) | Reviewed pin PRs |
 | `config/core-library.toml`, `config/catalog-v2/` | First-party library standing and catalog spec rows | With catalog changes |
 | `config/core-ownership.toml` | Paths a core owns for rebuild and nightly rules | With ownership changes |
+| `config/core-interfaces.toml` | Majors of core interfaces with no `mister-packages` contract | When a producer declares a new one |
 | `scripts/inputs.py` | Committed module selection and generated runtime assembly inputs | Parent implementation |
 | `scripts/consistency.py` | Generated consumer, fixture and external source-pin checks | Parent implementation |
 | `scripts/cores.py`, `scripts/native_core.py` | Pin checks and native-family assembly | Parent implementation |

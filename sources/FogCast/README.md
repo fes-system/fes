@@ -146,7 +146,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   single-pad cores retain their existing uinput path. See
   [shared controller ports](docs/ARCHITECTURE.md#shared-controller-ports).
 
-- [Dreamcast GDI](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
+- [Dreamcast GDI and GD-ROM CHD](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
   uses the package library, private firmware, CPU HDMI and a read-only disc.
   A standalone entry boots the BIOS with an empty drive.
 

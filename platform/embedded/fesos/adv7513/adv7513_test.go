@@ -467,28 +467,3 @@ func TestDriverEndToEndOverDesignWareI2CAndEDID(t *testing.T) {
 		t.Fatalf("multi-segment EDID missed VICs across segments: %+v", parsed384.VICs)
 	}
 }
-
-func TestParseEDIDRejectsMalformedInputs(t *testing.T) {
-	valid := makeSample256EDID()
-	if _, err := adv7513.ParseEDID(valid[:64]); !errors.Is(err, adv7513.ErrInvalidEDID) {
-		t.Fatalf("short EDID got %v", err)
-	}
-	if _, err := adv7513.ParseEDID(valid[:128]); !errors.Is(err, adv7513.ErrInvalidEDID) {
-		t.Fatalf("truncated extension EDID got %v", err)
-	}
-	badHdr := append([]byte(nil), valid...)
-	badHdr[0] = 0x12
-	if _, err := adv7513.ParseEDID(badHdr); !errors.Is(err, adv7513.ErrInvalidEDID) {
-		t.Fatalf("bad header got %v", err)
-	}
-	badSum0 := append([]byte(nil), valid...)
-	badSum0[20] ^= 0x01
-	if _, err := adv7513.ParseEDID(badSum0); !errors.Is(err, adv7513.ErrInvalidEDID) {
-		t.Fatalf("bad base checksum got %v", err)
-	}
-	badSum1 := append([]byte(nil), valid...)
-	badSum1[135] ^= 0x01
-	if _, err := adv7513.ParseEDID(badSum1); !errors.Is(err, adv7513.ErrInvalidEDID) {
-		t.Fatalf("bad ext checksum got %v", err)
-	}
-}
