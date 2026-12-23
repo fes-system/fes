@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
 #include "Vpcp5_at_memory___024root.h"
+#include "refill.h"
 #include <array>
 #include <deque>
 #include <cstdint>
@@ -8,8 +9,6 @@
 #include <stdexcept>
 #include <vector>
 
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 // Physical lines this far apart share a set of the two-way data cache.
 static constexpr uint32_t data_cache_bytes=256*1024;
 // A write-back data cache completes stores to its resident lines in place.
@@ -33,8 +32,8 @@ struct Machine {
         const uint32_t modified_tag=(3u<<tag_bits)|(line>>13);  // {modified, valid, tag}
         const uint32_t *found=nullptr;
         for (unsigned n=0;n<r.pcp5_at_memory__DOT__ram__DOT__victim_count;++n)
-            if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7]==line)
-                found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7].data();
+            if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&31]==line)
+                found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&31].data();
         if (r.pcp5_at_memory__DOT__ram__DOT__d_victim_valid && r.pcp5_at_memory__DOT__ram__DOT__d_victim_line==line) found=r.pcp5_at_memory__DOT__ram__DOT__d_victim_data.data();
         if ((r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]&tag_mask)==modified_tag)
             found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
@@ -96,8 +95,7 @@ struct Machine {
             if (rtl.av_read) {
                 ram_reads.push_back(address);
                 check(beats.empty(), "multiple outstanding RAM reads");
-                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= dram.size(),
-                      "refill is not one aligned group");
+                check(whole_groups(rtl.av_burst,address,dram.size()),"refill is not whole groups of one block");
                 ram_return = clock + 3;
                 for (unsigned n = 0; n != rtl.av_burst; ++n) {
                     beats.emplace_back();
@@ -145,7 +143,7 @@ struct Machine {
     }
     void fetch(uint32_t pc, uint32_t expected) {
         rtl.pc = rtl.fetch_eip = pc;
-        for (unsigned i=0; i!=100; ++i) {
+        for (unsigned i=0; i!=200; ++i) {
             step();
             if (rtl.insn_count >= 4 && rtl.insn_bytes[0] == expected) return;
         }
@@ -387,6 +385,7 @@ static void paged_l1_latency() {
               "store to an absent line evicted the resident line of its set");
         check(m.transfer(line+0x2000,15)==0x5a5a1234 && m.ram_reads.size()==reads_before+1,
               "stored line was not read back from DDR");
+        for (unsigned i=0;i<40;i++) m.step();   // the rest of that refill holds a store back
         std::cout<<"PASS store to an absent line keeps its set's resident line\n";
     }
 
@@ -400,7 +399,8 @@ static void paged_l1_latency() {
             m.step(); revoked|=m.fetch_invalidated;
             if (m.cpu_done) { done=true; m.rtl.cpu_valid=0; }
         }
-        check(done && revoked,"store into a fetched line left its instruction bytes visible");
+        check(done,"store into a fetched line did not complete");
+        check(revoked,"store into a fetched line left its instruction bytes visible");
     }
     std::cout<<"PASS stores revoke decode bytes only in the lines fetch holds\n";
 }
@@ -516,6 +516,20 @@ static void two_way_data_cache(Machine& m) {
     check(m.transfer(g,15)==0x13572468 && word(g)==0x13572468 && reads()==before+1,
           "store to a refilled group's resident line read back stale");
     std::cout<<"PASS group refill leaves resident lines in their ways\n";
+    // A refill from the start of a block passes over the later groups, there
+    // since an earlier refill, and a line of theirs written since keeps its store.
+    const uint32_t b = g + 0x1000, tail = b + 2*group_bytes, written = tail + group_bytes + 32;
+    for (uint32_t n = 0; n != block_bytes; ++n) m.mem[b+n] = uint8_t(0x31 + 5*n);
+    before = reads();
+    check(m.transfer(tail,15)==word(tail) && reads()==before+1 && m.ram_reads.back()==tail,
+          "refill did not start at the demanded group");
+    m.transfer(written,15,true,0x24681357);
+    settle();
+    check(m.transfer(b,15)==word(b) && reads()==before+2 && m.ram_reads.back()==b,"start of the block was not refilled");
+    settle();
+    check(m.transfer(written,15)==0x24681357 && m.transfer(written+16,15)==word(written+16) && reads()==before+2,
+          "refill of a block replaced a line written since the last one");
+    std::cout<<"PASS block refill passes over resident and modified lines\n";
 }
 
 // The early port, announcements and committed stores, which only the integer
@@ -596,18 +610,18 @@ static void early_port(bool paged) {
     commit(ram+8,0x33330002,true,12,0x33330003);
     check(m.transfer(ram+8,15)==0x33330002 && m.transfer(ram+12,15)==0x33330003,"committed pair was lost");
     // One committed to an absent line with the bus stalled, then a DMA read.
-    warm(other+0xf00);      // its translation, from a line of its own
+    warm(other+0xf00);      // its translation, from a block of its own
     for (unsigned i=0;i<6;i++) {
         m.force_ram_wait=true;
-        commit(other+0x100*i,0x44440000+i);
-        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=other+0x100*i;
+        commit(other+block_bytes*i,0x44440000+i);
+        m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=other+block_bytes*i;
         for (unsigned n=0;n<4;n++) { m.step(); check(!m.dma_done,"DMA passed a committed store"); }
         m.force_ram_wait=false;
         for (unsigned n=0;n<200 && !m.dma_done;n++) m.step();
         check(m.dma_done && (m.data&255)==i,"DMA read before the committed store it followed");
         m.rtl.dma_valid=0;
         settle();
-        check(word(other+0x100*i)==0x44440000+i,"committed store did not reach memory");
+        check(word(other+block_bytes*i)==0x44440000+i,"committed store did not reach memory");
     }
     // Committed into a line held for decode: its bytes are withdrawn, then
     // fetched as written.
@@ -730,7 +744,7 @@ int main() {
         check(m.transfer(0x2000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
         m.rtl.hold=1;
-        for (unsigned i=0; i!=20; ++i) m.step();
+        for (unsigned i=0; i!=60; ++i) m.step();    // a data refill, then an instruction refill
         check(m.rtl.idle && !m.rtl.av_read && !m.rtl.av_write,"DDR did not drain");
         std::cout<<"PASS PCP5 AT memory, ROM, A20, VGA byte lanes, DMA, grant drain\n";
     } catch (const std::exception& error) {
