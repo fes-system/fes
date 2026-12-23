@@ -114,11 +114,25 @@ class PortTableTests(unittest.TestCase):
                '; Starting node ; Loop size ; Waived ;\n' + '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout') * 3)
         with self.assertRaisesRegex(m.BuildError, 'covers 3 rows, reviewed 1..2'):
             m.review(two, '', [basis], m.PORT_POLICY)
-        for minimum in ('0', '2', '"1"'):
+        for minimum in ('-1', '2', '"1"', 'true'):
             with self.subTest(minimum=minimum):
                 self.table(self.BASIS.replace('count = 1\n', 'count = 2\nminimum = %s\n' % minimum) % '<emu>x')
-                with self.assertRaisesRegex(m.BuildError, 'minimum is positive and below its count'):
+                with self.assertRaisesRegex(m.BuildError, 'minimum is a whole number below its count'):
                     m.port_bases('mister.demo', self.text)
+
+    def test_a_port_basis_may_cover_a_row_some_fits_leave_out(self):
+        self.table(self.BASIS.replace('count = 1\n', 'count = 1\nminimum = 0\n') % '<emu>mycore\\|lc\\|combout')
+        [basis] = m.port_bases('mister.demo', self.text)
+        self.assertEqual((basis['count'], basis['minimum']), (1, 0))
+        rest = m.advisory('TMC-20017', 'rest', 0, m.re.escape(E + 'other'), 'test')
+        report = ('Status: Failed\n; TMC-20017 - Loops Detected ; High ; %d ;\n; TMC-20017 - Loops Detected ;\n'
+                  '; Starting node ; Loop size ; Waived ;\n')
+        row, other = '; %s ; 137 ; ;\n' % (E + 'emu|mycore|lc|combout'), '; %s ; 137 ; ;\n' % (E + 'other')
+        for rows, covered in ((other, 0), (row + other, 1)):
+            [entry] = m.review(report % rows.count('\n') + rows, '', [basis, rest], m.PORT_POLICY)
+            self.assertEqual(entry['groups'][0]['rows'], covered)
+        with self.assertRaisesRegex(m.BuildError, 'covers 2 rows, reviewed 0..1'):
+            m.review(report % 3 + row * 2 + other, '', [basis, rest], m.PORT_POLICY)
 
     def test_a_port_table_needs_exact_counts_and_its_version(self):
         for text, message in ((self.BASIS.replace('count = 1', 'count = 0') % '<emu>x', 'exact and positive'),
