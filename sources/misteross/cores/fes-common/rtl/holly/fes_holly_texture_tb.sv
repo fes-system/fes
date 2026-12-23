@@ -855,6 +855,23 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        // FB_W_CTRL mode 3 stores five bits per channel and one alpha bit.
+        reg_write('h12, 32'h00ff0003);
+        check_direct_format(0, 2, 16'hacf3, 16'h42a4); // Blended alpha below 255.
+        check_direct_format(0, 0, 16'hacf3, 16'hacf3); // Equal to the threshold.
+        // Snapshot the zero threshold and dither setting before reprogramming.
+        reg_write('h12, 11);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h12, 1);
+        wait (frame_done);
+        @(negedge clk);
+        assert (pixels[1][1] == 16'hacf3);
+        // Dither adds 7 to (90,57,156) at (3,0), carrying all three channels.
+        assert (pixels[0][3] == 16'hb114);
+        render_frame();
+        assert (pixels[1][1] == 16'h59d3);
         // Unequal U/V fractions expose a swapped lane in either pair.
         // Cover a Morton block edge in each direction and then both at once.
         check_batched_taps(0, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
