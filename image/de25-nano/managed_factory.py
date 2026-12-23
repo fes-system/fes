@@ -197,7 +197,7 @@ def verify_rootfs(directory, env):
             raise ValueError('factory dual-boot startup differs')
         for name in ('etc/fes-board', 'etc/fes/software-base.json', 'etc/fstab', 'etc/inittab',
                      'etc/mdev.conf', 'etc/init.d/S15fpga', 'etc/init.d/S20mister-network',
-                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
+                     'etc/init.d/S22fes-provision', 'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
                      'etc/init.d/S40fes-kit-software', 'usr/share/fes/managed-factory.json',
                      'usr/share/fes/kernel-modules.json', 'usr/share/mister-runtime/idle.rbf'):
             checked.add(target / name)
