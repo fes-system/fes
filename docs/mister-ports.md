@@ -141,6 +141,7 @@ Current SDRAM tables:
 | `mister.snes` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
+| `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
