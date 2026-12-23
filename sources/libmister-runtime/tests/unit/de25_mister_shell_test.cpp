@@ -134,6 +134,7 @@ public:
 			else dout = 0;
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
 			if (command == 0x1e && count == 1) { status_word = word; status_words.push_back(word); }
+			if (command == 0x05) { if (count == 0) keys.push_back({}); else keys.back().push_back(std::uint8_t(word)); }
 			if (command == 0x22 || command == 0x24) times.push_back(word);
 			if (command == 0x02 && count == 1) joystick = word;
 			if (command == 0x31 && count == 1) { memsz = word; memsz_in_reset = status_word & 1; }
@@ -193,6 +194,8 @@ public:
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
 	std::vector<std::uint16_t> times;
+	// Each UIO_KEYBOARD command's bytes.
+	std::vector<std::vector<std::uint8_t>> keys;
 	std::uint32_t id = FesMisterShellIdentity, gpo = 0x80000000u, gpi = 0, gpi_before = 0;
 	std::uint32_t run = 0, fault = 0;
 	int busy = 0, stale = 0, count = -1;
@@ -322,6 +325,86 @@ void TestThePadReachesTheCoresJoystickThroughItsJnLine()
 	assert(driver.SetController(0, 0, 1, 100).code == ErrorCode::invalid_request);
 	assert(driver.NeutralizeButtons(context, 100).error.ok());
 	assert(fake.joystick == 0 && fake.joystick_high == 0 && fake.second == 0 && fake.second_high == 0);
+}
+
+KeyboardHidRows Keys(std::initializer_list<unsigned> usages)
+{
+	KeyboardHidRows rows{};
+	for (const unsigned usage : usages) {
+		if (usage >= 0xe0) rows[8] |= std::uint16_t(1u << (usage - 0xe0));
+		else rows[usage / 16] |= std::uint16_t(1u << usage % 16);
+	}
+	return rows;
+}
+
+// Set 2 bytes as Main_MiSTer's send_keycode sends them.
+void TestAKeyIsItsPs2Bytes()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	assert(MisterPs2Bytes(0x04, true) == Bytes({0x1c}) && MisterPs2Bytes(0x04, false) == Bytes({0xf0, 0x1c}));
+	assert(MisterPs2Bytes(0x1d, true) == Bytes({0x1a}) && MisterPs2Bytes(0x27, true) == Bytes({0x45}));
+	assert(MisterPs2Bytes(0x40, true) == Bytes({0x83}) && MisterPs2Bytes(0x45, true) == Bytes({0x07}));
+	assert(MisterPs2Bytes(0x52, true) == Bytes({0xe0, 0x75}) && MisterPs2Bytes(0x52, false) == Bytes({0xe0, 0xf0, 0x75}));
+	assert(MisterPs2Bytes(0x58, true) == Bytes({0xe0, 0x5a}) && MisterPs2Bytes(0x62, true) == Bytes({0x70}));
+	assert(MisterPs2Bytes(0x64, true) == Bytes({0x61}) && MisterPs2Bytes(0x65, true) == Bytes({0xe0, 0x2f}));
+	assert(MisterPs2Bytes(0xe1, true) == Bytes({0x12}) && MisterPs2Bytes(0xe4, false) == Bytes({0xe0, 0xf0, 0x14}));
+	assert(MisterPs2Bytes(0xe7, true) == Bytes({0xe0, 0x27}));
+	assert(MisterPs2Bytes(0x46, true) == Bytes({0xe0, 0x12, 0xe0, 0x7c}));
+	assert(MisterPs2Bytes(0x46, false) == Bytes({0xe0, 0xf0, 0x7c, 0xe0, 0xf0, 0x12}));
+	assert(MisterPs2Bytes(0x48, true) == Bytes({0xe1, 0x14, 0x77, 0xe1, 0xf0, 0x14, 0xf0, 0x77}));
+	assert(MisterPs2Bytes(0x48, false).empty());
+	for (const unsigned none : {0x00u, 0x03u, 0x66u, 0xdfu, 0xe8u, 0xffu}) assert(MisterPs2Bytes(std::uint8_t(none), true).empty());
+}
+
+void TestKeysReachTheCoreAsPs2Events()
+{
+	using Bytes = std::vector<std::uint8_t>;
+	FakeShell fake;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	bool pending = true;
+	assert(!driver.SetKeyboardHid(Keys({0x04}), 100).ok());
+	assert(driver.ServiceKeyboard(100, &pending).ok() && !pending && fake.keys.empty());
+	assert(driver.Identify(context, 100).error.ok());
+	const auto set = [&](const KeyboardHidRows& rows) {
+		assert(driver.SetKeyboardHid(rows, clock.now + 100).ok());
+		assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok());
+	};
+	// Shift goes down before the letter and comes up after it.
+	set(Keys({0xe1, 0x04}));
+	assert(!pending && fake.keys == std::vector<Bytes>({{0x12}, {0x1c}}));
+	set(Keys({0xe1, 0x04}));
+	assert(fake.keys.size() == 2);
+	set({});
+	assert(!pending && fake.keys.size() == 4 && fake.keys[2] == Bytes({0xf0, 0x1c}) && fake.keys[3] == Bytes({0xf0, 0x12}));
+	// A key with no PS/2 code is taken and sends nothing.
+	set(Keys({0x67}));
+	assert(!pending && fake.keys.size() == 4);
+
+	// Twelve arrow and editing keys let go at once are 36 bytes: more than
+	// the FIFO holds, so the last wait until it has drained.
+	const KeyboardHidRows many = Keys({0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x54, 0x58});
+	clock.now += 100;
+	set(many);
+	assert(!pending && fake.keys.size() == 16);
+	clock.now += 100;
+	set({});
+	assert(pending && fake.keys.size() == 26);
+	assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok() && pending && fake.keys.size() == 26);
+	clock.now += 12;
+	assert(driver.ServiceKeyboard(clock.now + 100, &pending).ok() && !pending && fake.keys.size() == 28);
+
+	// The next core starts with no key down.
+	set(Keys({0x05}));
+	fake.keys.clear();
+	assert(driver.Identify(context, clock.now + 100).error.ok());
+	set({});
+	assert(fake.keys.empty());
+	assert(!fake.dropped);
 }
 
 void TestAnotherImageIsRefusedBeforeAnyWrite()
@@ -1467,6 +1550,8 @@ int main()
 	TestTheSaveImageGrowsToWhatTheCoreWrites();
 	TestIdentifyReadsTheConfigurationStringAndHoldsReset();
 	TestThePadReachesTheCoresJoystickThroughItsJnLine();
+	TestAKeyIsItsPs2Bytes();
+	TestKeysReachTheCoreAsPs2Events();
 	TestAnotherImageIsRefusedBeforeAnyWrite();
 	TestTheImageOffersTheDeclaredMinor();
 	TestAMissingMagicTimesOut();

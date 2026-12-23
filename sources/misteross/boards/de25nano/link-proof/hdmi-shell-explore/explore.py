@@ -202,9 +202,9 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
     # Note: scanout.prepare uses git show(revision:...) when revision is given; fall back to working tree only if dirty without package_build_id
     scanout_out = output / "scanout-base"
     if revision is not None:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge, minimal_scanout=True)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=revision, hps_first=True, linux_dma=True, package_build_id=build_id, window=ddr_bridge, minimal_scanout=True, edid=True)
     else:
-        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge, minimal_scanout=True)
+        scanout_out, _, hps, _ = scanout.prepare(vendor_archive, scanout_out, revision=None, hps_first=True, linux_dma=True, window=ddr_bridge, minimal_scanout=True, edid=True)
 
     project = scanout_out / "combined/hps/project"
     local = project / "fes_link"

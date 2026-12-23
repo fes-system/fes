@@ -81,6 +81,9 @@ public:
  Error DuplicateForCapture(int* fd);
  // Every range must have been revoked and closed first.
  Error Release();
+ // Wait for held and drained ports without revoking a live range. A paged
+ // media worker remains available to complete outstanding guest requests.
+ Error WaitForQuiesce(const Clock&, std::uint64_t deadline);
  // After execution hold is acknowledged, wait for this grant's ports to
  // be held and drained before asking the owner to revoke it.
  Error ReleaseAfterQuiesce(const Clock&, std::uint64_t deadline);
@@ -98,6 +101,7 @@ private:
  // At Open the machine is still held: the grant must also report its ports
  // held and drained. Later checks run while the machine executes.
  Error Validate(const De25WindowGrant&,bool held) const;
+ Error WaitForQuiesceLocked(const Clock&, std::uint64_t deadline);
  Error Poison(Error);
  De25WindowOperations& operations_;
  mutable std::mutex mutex_;

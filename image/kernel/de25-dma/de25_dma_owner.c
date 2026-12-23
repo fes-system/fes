@@ -109,6 +109,11 @@ static int owner_write(void *context, u32 offset, u32 value)
 	return fes_de25_guard_write(((struct fes_de25_owner *)context)->guard, offset, value);
 }
 
+static int owner_edid(void *context, u32 *result, u8 data[FES_DE25_SCANOUT_EDID_BYTES])
+{
+	return fes_de25_guard_edid(((struct fes_de25_owner *)context)->guard, result, data);
+}
+
 static int owner_fence(void *context)
 {
 	return fes_de25_guard_fence(((struct fes_de25_owner *)context)->guard);
@@ -228,6 +233,7 @@ static struct file *owner_allocate(struct fes_de25_owner *owner)
 	struct fes_de25_dma_backend backend = {
 		.acquire = owner_acquire, .release = owner_release, .epoch = owner_epoch,
 		.read32 = owner_read, .write32 = owner_write, .io_fence = owner_fence,
+		.edid = owner_edid,
 		.context = owner,
 	};
 	struct file *file;

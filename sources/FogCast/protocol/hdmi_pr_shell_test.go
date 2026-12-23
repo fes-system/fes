@@ -6,6 +6,8 @@ import (
 )
 
 func TestHdmiPrShellRequestValidation(t *testing.T) {
+	disk := &StagedDisk{SHA256: strings.Repeat("a", 64), Size: 1 << 20,
+		Geometry: DiskGeometry{Cylinders: 2, Heads: 16, SectorsPerTrack: 63}}
 	valid := []HdmiPrShellRequest{
 		{Action: "status"},
 		{Action: "start"},
@@ -16,6 +18,7 @@ func TestHdmiPrShellRequestValidation(t *testing.T) {
 		{Action: "switch", Persona: "spectrum", FirmwarePath: "/tmp/spectrum-48k.rom"},
 		{Action: "switch", Persona: "486sx", RequiresHpsWindow: true},
 		{Action: "switch", Persona: "fes.pc386"},
+		{Action: "switch", Persona: "pc286", GameID: "dos", ATADisk: disk},
 		{Action: "stop_to_idle"},
 		{Action: "shutdown"},
 	}
@@ -46,6 +49,9 @@ func TestHdmiPrShellRequestValidation(t *testing.T) {
 		{Action: "switch", Persona: "bad persona"},
 		{Action: "switch", Persona: "zx81", BundlePath: "/tmp/x"},
 		{Action: "switch", Persona: "zx81", PackageID: strings.Repeat("a", 64)},
+		{Action: "switch", Persona: "pc286", GameID: "dos"},
+		{Action: "switch", Persona: "pc286", ATADisk: disk},
+		{Action: "start", GameID: "dos", ATADisk: disk},
 		{Action: "switch", Persona: strings.Repeat("a", 129)},
 	}
 	for _, req := range invalid {

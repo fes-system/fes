@@ -379,6 +379,13 @@ and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_sta
 `hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), built-in M20K ROM personas such as `486sx` and `pc286`, plus media-staged Z80 console personas `sg1000` (`0xc003000c`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.application` `1.0` `caps=0x007e`), and `sms` (`0xc003000e`, `fes.simple-computer` `1.0` `caps=0x001f`) which defer `ExecutionRelease` until cartridge commit via `fes.media.blob`/`fes.media.blob-stream`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
+For the `pc286` persona, a switch may also supply a staged ATA image and game
+binding. The existing paged ATA server verifies the base, loads its per-game
+delta and commits the geometry before execution release. Before replacing the
+persona, `FlushSave` freezes and publishes the delta; the server stays alive
+until the guest is held and its HPS requests have drained, then stops before
+the HPS grant is revoked. A failed
+save or uncertain release does not authorize discarding the active disk.
 GP personas receive the button bits. The Dreamcast driver also consumes the
 stick coordinates. Detach sends neutral input before retiring the writer.
 A callback retained from a detached persona cannot write to its driver.
