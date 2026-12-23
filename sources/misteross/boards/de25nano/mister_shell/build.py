@@ -501,7 +501,7 @@ def _inspect(tree, *, reconfig_profiles=None):
     try:
         plls = port.core_plls(tree)
         for pll in plls.values():
-            pll_request(pll)
+            check_pll_reference(pll)
             if pll.has_reconfig and profiles is not None or (pll.has_reconfig and not any(
                     "reconfig profiles" in p for p in problems)):
                 pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles)
@@ -526,16 +526,26 @@ def check_port(tree, *, reconfig_profiles=None):
     return _inspect(Path(tree).resolve(), reconfig_profiles=reconfig_profiles)[2]
 
 
-def pll_request(pll):
-    """The single-IOPLL parameters that stand in for the core's altera_pll."""
+def check_pll_reference(pll):
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+
+
+def pll_request(pll, solution):
+    """The single-IOPLL parameters that stand in for the core's altera_pll.
+
+    They name the plan's dividers, not only its rates: Quartus picks its own
+    for a rate, and rounds one that its VCO does not reach, with a warning.
+    """
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
-                  "gui_use_locked": "true" if "locked" in pll.ports else "false"}
+                  "gui_use_locked": "true" if "locked" in pll.ports else "false",
+                  "gui_en_adv_params": "true",
+                  "gui_divide_factor_n": str(solution["n"]),
+                  "gui_multiply_factor": str(solution["m"])}
     for output in pll.outputs:
-        parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
+        parameters[f"gui_divide_factor_c{output.index}"] = str(solution["c_divs"][output.index])
         parameters[f"gui_ps_units{output.index}"] = "ps"
         parameters[f"gui_phase_shift{output.index}"] = repr(output.phase_ps)
         parameters[f"gui_duty_cycle{output.index}"] = repr(float(output.duty_cycle))
@@ -577,8 +587,7 @@ def _encode_hvio_profile(entry, sol):
 
 def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
     """Select single integer-N, two-stage cascade, HVIO C-div modulation, or HVIO reconfig bridge."""
-    if abs(pll.reference_mhz - 50.0) > 1e-9:
-        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    check_pll_reference(pll)
     targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
     if getattr(pll, "has_reconfig", False):
         if mode not in ("auto", "hvio-reconfig"):
@@ -728,7 +737,7 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
     """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan as module."""
     mode = plan["mode"]
     if mode == "single":
-        return {module: pll_request(pll)}
+        return {module: pll_request(pll, plan["single"])}
     if mode == "cascade":
         c = plan["cascade"]
         s1 = {
