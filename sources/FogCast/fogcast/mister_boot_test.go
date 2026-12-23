@@ -134,3 +134,29 @@ func TestAFamicomDiskNeedsTheUsersDiskSystemBios(t *testing.T) {
 		}
 	}
 }
+
+func TestAnSVI328NeedsTheUsersBasicAndTakesTheCardsFont(t *testing.T) {
+	dir := t.TempDir()
+	basic, font := bytes.Repeat([]byte{0xba}, 32<<10), bytes.Repeat([]byte{0xf0}, 4<<10)
+	files := map[string]string{"svi328_basic": filepath.Join(dir, "basic.rom"), "svi328_sv806_font": filepath.Join(dir, "sv806.rom")}
+	if os.WriteFile(files["svi328_basic"], basic, 0o600) != nil || os.WriteFile(files["svi328_sv806_font"], font, 0o600) != nil {
+		t.Fatal("write ROMs")
+	}
+	svi := misterShellPort("p", "mister.svi328", true).Descriptor
+	tape := streamedFile([]byte("tape"))
+	tape.extension = "cas"
+	if _, err := withMisterBootROMs(svi, map[string]string{"svi328_sv806_font": files["svi328_sv806_font"]}, tape); err == nil {
+		t.Fatal("an SVI-328 tape launched without BASIC")
+	}
+	media, err := withMisterBootROMs(svi, files, tape)
+	if err != nil || media.extension != "cas" || media.size != 8+4+2*8+(32<<10)+(4<<10)+4 {
+		t.Fatalf("media = %+v, %v", media, err)
+	}
+	media, err = withMisterBootROMs(svi, map[string]string{"svi328_basic": files["svi328_basic"]}, tape)
+	if err != nil || media.size != 8+4+8+(32<<10)+4 {
+		t.Fatalf("media without the card = %+v, %v", media, err)
+	}
+	if !misterTypedMedia(svi, []*coreEntryMedia{tape}) {
+		t.Fatal("a tape is not the SVI-328's first file type")
+	}
+}

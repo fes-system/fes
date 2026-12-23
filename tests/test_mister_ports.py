@@ -552,6 +552,8 @@ class PortInitTest(unittest.TestCase):
         self.assertEqual(self.init.media_extensions(entries), [".nes", ".fds", ".nsf"])
         self.assertEqual(self.init.media_extensions(["X", "H1F2,BIN,Load", "P1FC3,PAL,Palette"]), [])
         self.assertEqual(self.init.media_extensions(["GAMEBOY", "FS1,GBCGB BIN,Load ROM"]), [".gbc", ".gb", ".bin"])
+        self.assertEqual(self.init.media_extensions(["COCO2", "-", "S0,DSKJVC,Drive 0", "S1,DSK,Drive 1", "H1S2,VHD,Disk",
+                                                     "F1,CCCROM,Load", "F2,CAS,Tape"]), [".dsk", ".jvc", ".ccc", ".rom"])
 
     def test_init_scaffolds_a_fork_and_never_overwrites(self):
         with tempfile.TemporaryDirectory() as tmp:

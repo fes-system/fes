@@ -191,6 +191,10 @@ the error does not confirm remote release. Waiting adds a bridge round trip to
 each event. An explicit timed key tap probes support and requests one
 generation-bound operation with a 60 ms target-side hold; its receipt confirms
 target sink acceptance, not guest consumption or a hardware timing bound.
+A tap refused by the target sink before any press is posted replies with
+`InputFlagReceiptRefused`, keeps the input stream open, and returns 409
+`INPUT_REFUSED`; post-press or unconfirmed failures still close the stream and
+return 503 `INPUT_UNCONFIRMED`.
 Unsupported bridges receive no tap press; taps require neutral
 remote controls so a disconnect cannot release another remote hold. Separate
 event requests still have
