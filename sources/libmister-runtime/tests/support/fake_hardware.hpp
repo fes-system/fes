@@ -117,6 +117,17 @@ public:
  unsigned menu_present_calls=0;
  mister::Error menu_present_result;
  std::function<void()> on_menu_present;
+ std::vector<std::uint32_t> display_refreshes;
+ mister::Error display_refresh_result;
+ mister::Error SetDisplayRefresh(std::uint32_t hz) override {
+  display_refreshes.push_back(hz);return display_refresh_result;
+ }
+ mister::DisplayEdid display_edid;
+ mister::Error display_edid_result;
+ mister::Error ReadDisplayEdid(mister::DisplayEdid* out) override {
+  if(display_edid_result.ok())*out=display_edid;
+  return display_edid_result;
+ }
  // A failure models a plane whose drain is not proved: launcher focus stays.
  mister::Error SetSessionDisplay(bool visible,bool launcher_focus) override {
   ++session_display_calls;if(on_session_display)on_session_display();
@@ -325,13 +336,17 @@ public:
 	}
 	mister::HardwareResult SwitchHdmiPrShellPersona(const std::string& persona,
 		bool requires_hps_window, std::uint64_t timeout_ms, mister::HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "") override {
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const mister::AtaDiskImage* ata_disk = nullptr) override {
 		(void)timeout_ms;
 		++hdmi_pr_shell_switch_calls;
 		hdmi_pr_shell_last_persona = persona;
 		hdmi_pr_shell_last_window = requires_hps_window;
 		hdmi_pr_shell_last_generation = generation;
 		hdmi_pr_shell_last_firmware_path = firmware_path;
+		hdmi_pr_shell_last_game_id = game_id;
+		hdmi_pr_shell_last_has_ata = ata_disk != nullptr;
+		if (ata_disk) hdmi_pr_shell_last_ata = *ata_disk;
 		if (hdmi_pr_shell_switch_result.error.ok()) {
 			hdmi_pr_shell_status.active_persona = persona;
 			hdmi_pr_shell_status.active_core_id = persona == "zx81" ? "fes.zx81"
@@ -596,8 +611,31 @@ public:
 	std::string hdmi_pr_shell_expected_package_id;
 	std::string hdmi_pr_shell_last_persona;
 	std::string hdmi_pr_shell_last_firmware_path;
+	std::string hdmi_pr_shell_last_game_id;
+	bool hdmi_pr_shell_last_has_ata = false;
+	mister::AtaDiskImage hdmi_pr_shell_last_ata;
 	bool hdmi_pr_shell_last_window = false;
 	std::uint64_t hdmi_pr_shell_last_generation = 0;
+	std::vector<mister::CoreOption> core_options;
+	std::vector<std::pair<unsigned, unsigned>> core_option_changes;
+	mister::Error core_options_result;
+	std::function<void()> on_core_options;
+	mister::Error CoreOptions(std::vector<mister::CoreOption>* options) override
+	{
+		if (on_core_options) on_core_options();
+		if (core_options_result.ok()) *options = core_options;
+		return core_options_result;
+	}
+	mister::Error SetCoreOption(unsigned id, unsigned value) override
+	{
+		core_option_changes.push_back({id, value});
+		for (auto& option : core_options)
+			if (option.id == id && value < option.values.size()) {
+				option.value = value;
+				return {};
+			}
+		return {mister::ErrorCode::invalid_request, "no such setting", "input"};
+	}
 	mister::Error EjectComputerMedia(std::uint8_t unit) override
 	{
 		++eject_media_calls;

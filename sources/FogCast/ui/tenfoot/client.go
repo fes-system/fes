@@ -54,7 +54,6 @@ const (
 	// hostDefaultTimeout matches hostclient's default request timeout.
 	hostDefaultTimeout        = 15 * time.Second
 	defaultPageLimit          = 200
-	defaultMaxGames           = 10000
 	maxAPIResponse            = 16 << 20
 	defaultAttractLimit       = 24
 	defaultAttractIdleSeconds = 60

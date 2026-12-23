@@ -702,6 +702,15 @@ existing ATA, keyboard, memory, graphics and speaker checks. This target
 uses the real-mode AT services. Windows 3.1 Standard Mode requires
 further protected-mode CPU support.
 
+The ATA BIOS waits for a bounded 16 batches of 65,535 status polls in both
+the data and write-completion phases. This allows for a paged backing disk
+whose service is delayed while still reporting an error if it does not respond.
+`sim-fes-pc286-at-bus` checks the ordinary path and a sector write.
+`sim-fes-pc286-at-slow-ata` checks a first disk read delayed by 500 ms and
+is part of the native simulation suite. The longer
+`sim-fes-pc286-at-timeout` verifies that a disk which never responds returns
+an error.
+
 ## FES VGA/286 option ROM
 
 The default FES VGA/286 1.00 ROM is the standard ISA VGA companion

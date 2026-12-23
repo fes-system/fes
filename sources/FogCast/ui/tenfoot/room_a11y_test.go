@@ -21,7 +21,7 @@ func TestRoomScriptCannotSuppressBackOrSettings(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "swallow", swallowRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "swallow")
 	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open })
@@ -57,7 +57,7 @@ func TestRoomReducedMotionPrefAppliesToOpenRoom(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "swallow", swallowRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	app.SetPrefsPath(path)
 	now := time.Now()
 	openTestRoom(t, app, "swallow")

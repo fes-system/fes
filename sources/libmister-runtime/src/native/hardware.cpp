@@ -338,16 +338,6 @@ InputRecipe GamepadRecipe(ProgrammingProfile profile)
 		recipe.y = kDreamcastInputY;
 		recipe.analog_stick = true;
 	}
-	if (profile == ProgrammingProfile::de25_mister_shell_v1) {
-		// The shell driver maps these to the core's own joystick bits.
-		recipe.player_command = 2;
-		recipe.up = kMisterShellPadUp; recipe.down = kMisterShellPadDown;
-		recipe.left = kMisterShellPadLeft; recipe.right = kMisterShellPadRight;
-		recipe.a = kMisterShellPadA; recipe.b = kMisterShellPadB;
-		recipe.x = kMisterShellPadX; recipe.y = kMisterShellPadY;
-		recipe.l = kMisterShellPadL; recipe.r = kMisterShellPadR;
-		recipe.select = kMisterShellPadSelect; recipe.start = kMisterShellPadStart;
-	}
 	if (IsMisterCartridgeProfile(profile)) {
 		recipe.player_command = 2;
 		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
@@ -651,14 +641,14 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 	return {};
 }
 
-Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
+Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata)
 {
 	const Error input_err = StopInput(deadline_ms);
 	const Error floppy_err = FlushPc386FloppySaves();
 	ForgetPc386Floppies();
 	ForgetPc386Cd();
 	ForgetMediaData();
-	ForgetAtaDisk();
+	if (!retain_ata) ForgetAtaDisk();
 	if (active_driver_ == pr_shell_driver_) {
 		active_driver_ = nullptr;
 		active_context_ = {};
@@ -671,6 +661,24 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 	has_active_input_recipe_ = false;
 	if (!input_err.ok()) return WithPhase(input_err, "input");
 	return floppy_err;
+}
+
+Error NativeHardware::RetirePersistentShellAtaDisk(std::uint64_t deadline_ms)
+{
+	// Freeze only fences writes; reads can still be outstanding until the
+	// machine is held. Do not stop their server or release unsaved changes.
+	if (ata_delta_file_ && !ata_flushed_)
+		return {ErrorCode::save_failed, "persistent shell ATA disk has not been saved", "media_data"};
+	if (ata_paged_server_) {
+		if (!hps_window_)
+			return {ErrorCode::io_failed, "persistent shell ATA window is unavailable", "quiesce"};
+		const Error drained = hps_window_->WaitForQuiesce(clock_, deadline_ms);
+		if (!drained.ok()) return drained;
+	}
+	const Error stopped = StopPagedAtaServer();
+	if (!stopped.ok()) return stopped;
+	ForgetAtaDisk();
+	return {};
 }
 
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
@@ -1736,6 +1744,8 @@ Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
 			return {ErrorCode::unsupported_interface, "Dreamcast capture supports one Maple controller", "input"};
 		return dreamcast->SetControllerInput(buttons, 0, 0).error;
 	}
+	if (auto* shell = dynamic_cast<De25MisterShellCoreDriver*>(active_driver_))
+		return shell->SetController(port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
 	auto* driver = ActiveFesGpDriver();
 	if (driver == nullptr)
 		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
@@ -1811,17 +1821,31 @@ bool NativeHardware::ActiveMisterShell() const
 		active_driver_ == ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
 }
 
+Error NativeHardware::CoreOptions(std::vector<CoreOption>* options)
+{
+	if (!ActiveMisterShell()) return Hardware::CoreOptions(options);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->Options(options,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::SetCoreOption(unsigned id, unsigned value)
+{
+	if (!ActiveMisterShell()) return Hardware::SetCoreOption(id, value);
+	return static_cast<De25MisterShellCoreDriver*>(active_driver_)->SetOption(id, value,
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
 // A MiSTer port's file goes to its core whole, as Main_MiSTer sends it.
 Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
 	// the core keeps no save.
-	if (!cartridge.game_id.empty()) {
-		if (!active_package_ || active_package_->info().descriptor.core.id != kMisterNeoGeoCoreId)
-			return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	if (!cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterNeoGeoCoreId) {
 		std::vector<std::uint8_t> container;
 		const Error error = MisterNeoGeoReadBound(path, size, cartridge.base_media_id, clock_, deadline, &container);
 		if (!error.ok()) return error;
@@ -1836,7 +1860,30 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	std::vector<std::uint8_t> bytes(size);
 	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 	if (!error.ok()) return WithPhase(error, "request");
-	return active_driver_->LoadMedia(bytes, deadline);
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
+		return active_driver_->LoadMedia(bytes, deadline);
+	// The game's digest is its own file's, without the user's boot ROMs.
+	MisterBootLoad boot;
+	error = MisterBootPlan(bytes, &boot);
+	if (!error.ok()) return error;
+	Sha256 digest;
+	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(cartridge.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (!error.ok()) return error;
+	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+	if (error.ok()) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
 }
 
 Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
@@ -2245,12 +2292,27 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
 	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
 		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+}
+
+Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
+	const std::string& game_id, const AtaDiskImage& image, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (core_id != "fes.pc286")
+		return {ErrorCode::unsupported_interface, "PR persona does not support a PC286 hard disk", "admission"};
+	return PrepareAtaDiskBinding(core_id, game_id, image, generated::FesDe25AtaPagedMaxBytes, output);
+}
+
+Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
 		max_bytes, image.translation))
 		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
 	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
 	prepared->image = image;
-	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
+	prepared->identity = {core_id, game_id, image.base_media_id, 0};
 	if (!ValidMediaDataIdentity(prepared->identity))
 		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
 	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
@@ -2259,7 +2321,21 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 	if (error.ok()) error = prepared->file->Read(&delta);
 	if (error.ok()) error = prepared->file->CheckWritable();
 	if (!error.ok()) return error;
-	admitted->ata_disk_ = std::move(prepared);
+	*output = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::LoadPersistentShellAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
+{
+	if (!driver.AtaDiskPagedCapable())
+		return {ErrorCode::unsupported_interface, "PR persona lacks paged ATA", "admission"};
+	Error error = LoadAtaDisk(driver, disk);
+	if (!error.ok()) return error;
+	ata_delta_file_ = std::move(disk.file);
+	ata_identity_ = disk.identity;
+	ata_size_ = disk.image.size;
+	ata_ready_ = true;
+	ata_flushed_ = false;
 	return {};
 }
 
@@ -3411,8 +3487,9 @@ Error NativeHardware::QueueDreamcastFrame(std::future<DreamcastFrame>* result)
 Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
 {
 	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
-	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1)
-		return {ErrorCode::unsupported_programming_profile, "not a DE25 Dreamcast WIP package", "admission"};
+	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1 ||
+		(!files.image_path.empty() && !HasDe25DreamcastWindow(admitted->opened_.descriptor)))
+		return {ErrorCode::unsupported_programming_profile, "incompatible DE25 Dreamcast package", "admission"};
 	std::unique_ptr<De25DreamcastMedia> media(new De25DreamcastMedia);
 	const Error e = media->Prepare(files, clock_, Deadline(clock_, timeouts_.media_io_ms));
 	if (e.ok()) admitted->dreamcast_ = std::move(media);
@@ -3511,8 +3588,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1;
-	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 ||
-		admitted->profile_ == ProgrammingProfile::de25_mister_shell_v1) &&
+	// The MiSTer shell's pads arrive as controller snapshots (SetController).
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
 		RequiresFesGamepad(admitted->opened_.descriptor);
 	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
 	log_.Write({"load_core", admitted->opened_.descriptor.core.system,

@@ -462,10 +462,14 @@ class AffectedTests(unittest.TestCase):
                        if any(path == root or path.startswith(root + '/') for root in roots)}
             with self.subTest(producer=producer):
                 self.assertEqual(covered, compiled if producer == 'build_fes_ramtest' else set())
+        # The CPU HDMI wrapper generator specializes the existing Dreamcast
+        # PHY instance with the measured part's timing parameters.
+        wrapper = 'boards/de25nano/dreamcast/cpu_capture.py'
+        self.assertEqual(graph(['sources/misteross/' + wrapper])['cores'], ['sh4'])
         # No other tracked build file instantiates the controller or names its
         # sources: a new consumer must add itself to the CI and HIL plans.
         misteross = Path(__file__).resolve().parents[1] / 'sources/misteross'
-        consumers = {'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
+        consumers = {wrapper, 'cores/fes-ramtest/rtl/top.v', 'scripts/build_fes_ramtest.py',
                      'scripts/build_fes_ramtest_quartus.py', 'scripts/source_closures.json',
                      'scripts/sim_fes_ramtest.py', 'scripts/sim_fes_sdram.py',
                      'boards/de25nano/ramtest/managed/fes_de25_ramtest_standard.v',

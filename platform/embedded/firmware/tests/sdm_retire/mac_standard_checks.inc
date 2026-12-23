@@ -3,6 +3,26 @@ static void test_standard_window(void)
 {
 #if defined(FES_NANO_PR_SHELL) && FES_NANO_PR_SHELL
  const uint64_t bridge_gen=12;
+ if(dreamcast_case) {
+    assert(mac_window.active && pr_state.scanout_ste_live && !fes_nano_menu_mac_admit());
+    assert(!fes_nano_standard_mac_scope(0,17,bridge_gen) && !fetch_reads);
+    assert(standard_window_hw_identity(WINDOW_OPEN) && standard_window_hw_identity(WINDOW_CLOSE));
+    assert(!standard_window_hw_identity(WINDOW_RUNNING));
+    changed_scanout_build=1;
+    assert(!standard_window_hw_identity(WINDOW_OPEN));
+    changed_scanout_build=0;
+    const unsigned regs[]={0,1,2,2,2,2,9,16,17,17,17,17,20};
+    const uint32_t bits[]={1,1,1,2,4,8,1,1,1,2,4,8,1};
+    for(unsigned i=0;i<sizeof(regs)/sizeof(regs[0]);i++) {
+        dc_regs[regs[i]]^=bits[i];
+        assert(!standard_window_hw_identity(WINDOW_OPEN) && !standard_window_hw_identity(WINDOW_CLOSE));
+        dc_regs[regs[i]]^=bits[i];
+    }
+    dc_regs[20]|=1U<<31;
+    dc_regs[17]|=2U<<16;
+    assert(!standard_window_hw_identity(WINDOW_OPEN) && standard_window_hw_identity(WINDOW_CLOSE));
+    return;
+ }
  if(test_problem==5){
     changed_scanout_build=1; /* Mismatched live scanout build word. */
     assert(!fes_nano_menu_mac_admit() && !fes_nano_standard_mac_scope(0,17,bridge_gen) && fetch_reads==0);_exit(0);

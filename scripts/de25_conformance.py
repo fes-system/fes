@@ -30,11 +30,13 @@ import json
 import random
 import re
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.error
@@ -971,26 +973,38 @@ def normalise(text: str) -> str:
     return "".join(ch for ch in text.upper() if ch.isalnum())
 
 
-def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int = 4) -> list[tuple[int, int]]:
+def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int | None = None) -> list[tuple[int, int]]:
     """Bands of scanlines that carry text, found by colour edges along each line.
 
     Borders and plain fields give a handful of edges per line; a line through
     characters gives many.  Bands are padded and clipped to the frame.
     """
+    if width <= 0 or len(raw) < 3 * width:
+        return []
     height = len(raw) // (3 * width)
+    small = height < 500
+    step = 3 if small else 6
+    min_height = 5 if small else 8
+    if pad is None:
+        pad = 0 if small else 4
     inked = []
     for y in range(height):
         row = raw[y * width * 3:(y + 1) * width * 3]
         edges = 0
-        for x in range(6, width * 3 - 2, 6):
-            edges += abs(row[x] - row[x - 6]) + abs(row[x + 1] - row[x - 5]) + abs(row[x + 2] - row[x - 4]) > 96
+        for x in range(step, width * 3 - 2, step):
+            edges += (
+                abs(row[x] - row[x - step])
+                + abs(row[x + 1] - row[x - step + 1])
+                + abs(row[x + 2] - row[x - step + 2])
+                > 96
+            )
         inked.append(edges >= min_edges)
     runs, start = [], None
     for y, ink in enumerate(inked + [False]):
         if ink and start is None:
             start = y
         elif not ink and start is not None:
-            if y - start >= 8:
+            if y - start >= min_height:
                 runs.append((start, y))
             start = None
     if not runs:
@@ -1011,35 +1025,58 @@ def tesseract(png: Path, psm: int) -> str:
     return subprocess.run(["tesseract", str(png), "-", "--psm", str(psm)], capture_output=True, text=True).stdout
 
 
+def _ffmpeg_filter(src: Path, dest: Path, filt: str) -> None:
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-vf", filt, str(dest)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+    )
+
+
 def ocr(path: Path) -> str:
     """Every reading of the frame, joined: the whole frame as captured,
-    inverted and at half size, then each text row on its own.  Tesseract
-    misreads blocky machine fonts in a full-screen layout (a reverse-video
-    line can swallow the line below it) but reads them reliably one row at
-    a time."""
+    inverted and scaled as appropriate for its resolution, then each text row
+    on its own.  Tesseract misreads blocky machine fonts in a full-screen
+    layout (a reverse-video line can swallow the line below it) but reads them
+    reliably one row at a time."""
     work = path.with_suffix(".ocr")
     work.mkdir(exist_ok=True)
     texts = []
     dims = png_dimensions(path)
-    filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
-    if dims is not None and dims[1] < 500:
-        filters.extend([
+    small = dims is not None and dims[1] < 500
+    if small:
+        scale = 4 if dims[1] < 360 else 2
+        filters = [
+            "format=gray",
+            "format=gray,negate",
             "scale=iw*2:ih*2:flags=neighbor,format=gray",
             "scale=iw*2:ih*2:flags=neighbor,format=gray,negate",
-        ])
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize",
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize,negate",
+        ]
+    else:
+        filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
     for n, filt in enumerate(filters):
         png = work / f"frame-{n}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
+        _ffmpeg_filter(path, png, filt)
         texts.append(tesseract(png, 6))
     raw = rgb(path)
     width = dims[0] if dims is not None else (1920 if len(raw) >= 1920 * 1080 * 3 else 1280)
     for top, bottom in text_rows(raw, width):
-        png = work / f"row-{top:04d}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf",
-                        f"crop=iw:{bottom - top}:0:{top},format=gray", str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
-        texts.append(tesseract(png, 7))
+        crop = f"crop=iw:{bottom - top}:0:{top}"
+        if not small:
+            png = work / f"row-{top:04d}.png"
+            _ffmpeg_filter(path, png, f"{crop},format=gray")
+            texts.append(tesseract(png, 7))
+            continue
+        row_filters = (
+            f"{crop},format=gray,normalize,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+            f"{crop},format=gray,normalize,negate,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+        )
+        for k, filt in enumerate(row_filters):
+            png = work / f"row-{top:04d}-{k}.png"
+            _ffmpeg_filter(path, png, filt)
+            texts.append(tesseract(png, 7))
     return "\n".join(texts)
 
 
@@ -1168,12 +1205,167 @@ def wait_units(host, value: dict, covers: list[str]) -> tuple[bool, str]:
     return all(units[c] == "ready" for c in wanted), "units " + ", ".join(f"{c}={units[c]}" for c in wanted)
 
 
+# ---------------------------------------------------------------- network audio
+
+
+def _read_exact(stream, size: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < size:
+        chunk = stream.read(size - len(buf))
+        if not chunk:
+            raise AudioError(f"truncated WAV stream header ({len(buf)}/{size} bytes)")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _shutdown_response(resp) -> None:
+    if resp is None:
+        return
+    try:
+        raw = getattr(getattr(resp, "fp", None), "raw", None)
+        sock = getattr(raw, "_sock", None)
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        resp.close()
+    except OSError:
+        pass
+
+
+# Real time a network recording may miss: the fixed part covers buffering at
+# each end and one source change, the share covers clock and pacing differences.
+# The stream sends nothing while a core is launched, stopped or replaced, so a
+# recording must not span one.
+AUDIO_LOSS_ALLOWANCE_S = 0.5
+AUDIO_LOSS_SHARE = 0.05
+
+
+class NetworkAudioRecorder:
+    """Record 48 kHz stereo s16le PCM from a streaming /v1/audio/stream?format=wav URL."""
+
+    def __init__(self, evidence: Path, audio_url: str, *,
+                 headers: dict[str, str] | None = None,
+                 connect_timeout: float = 15.0) -> None:
+        self.evidence = Path(evidence)
+        self.audio_url = audio_url
+        self.headers = dict(headers or {})
+        self.connect_timeout = connect_timeout
+        self.path = self.evidence / "network-audio.wav"
+        if self.path.exists():
+            raise AudioError("network audio evidence already exists")
+        self.source = ""
+        self.frames = 0
+        self._first_audio: float | None = None
+        self._resp = None
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._error: BaseException | None = None
+        self._lock = threading.Lock()
+
+    def start(self) -> None:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        req = urllib.request.Request(self.audio_url, headers=self.headers)
+        try:
+            resp = opener.open(req, timeout=self.connect_timeout)
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise AudioError(f"failed to open network audio stream: {exc}") from exc
+        try:
+            status = getattr(resp, "status", None)
+            if status is None:
+                status = resp.getcode()
+            if status != 200:
+                raise AudioError(f"unexpected HTTP status {status} from network audio stream")
+            ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "audio/wav":
+                raise AudioError(f"unexpected Content-Type {ctype!r} from network audio stream")
+            self.source = (resp.headers.get("X-FES-Audio-Source") or "").strip().lower()
+            hdr = _read_exact(resp, 44)
+            if hdr[:4] != b"RIFF" or hdr[8:12] != b"WAVE" or hdr[12:16] != b"fmt ":
+                raise AudioError("invalid RIFF/WAVE header on network audio stream")
+            fmt_size, audio_fmt, channels, sample_rate, _, _, bits_per_sample = struct.unpack_from("<IHHIIHH", hdr, 16)
+            if (fmt_size, audio_fmt, channels, sample_rate, bits_per_sample) != (16, 1, 2, 48000, 16):
+                raise AudioError(
+                    f"unsupported WAV format fmt_size={fmt_size} audio_fmt={audio_fmt} "
+                    f"channels={channels} rate={sample_rate} bits={bits_per_sample}"
+                )
+            if hdr[36:40] != b"data":
+                raise AudioError("missing WAV data chunk on network audio stream")
+        except BaseException:
+            _shutdown_response(resp)
+            raise
+        self._resp = resp
+        self._thread = threading.Thread(target=self._pump, daemon=True)
+        self._thread.start()
+
+    def _pump(self) -> None:
+        remainder = b""
+        try:
+            with wave.open(str(self.path), "wb") as wf:
+                wf.setnchannels(2)
+                wf.setsampwidth(2)
+                wf.setframerate(48000)
+                while not self._stop.is_set():
+                    chunk = self._resp.read(4096)
+                    if not chunk:
+                        break
+                    data = remainder + chunk
+                    aligned = (len(data) // 4) * 4
+                    if aligned:
+                        wf.writeframes(data[:aligned])
+                        with self._lock:
+                            if self._first_audio is None:
+                                self._first_audio = time.monotonic()
+                            self.frames += aligned // 4
+                    remainder = data[aligned:]
+        except BaseException as exc:  # noqa: BLE001
+            if not self._stop.is_set():
+                self._error = exc
+        finally:
+            _shutdown_response(self._resp)
+
+    def check(self) -> None:
+        if self._error is not None:
+            raise AudioError(f"network audio stream failed: {self._error}") from self._error
+        if self._thread is not None and not self._thread.is_alive() and not self._stop.is_set():
+            raise AudioError("network audio stream ended unexpectedly")
+
+    def stop(self, *, allow_empty: bool = False) -> None:
+        stopped = time.monotonic()
+        self._stop.set()
+        _shutdown_response(self._resp)
+        if self._thread is not None:
+            self._thread.join(timeout=5.0)
+            if self._thread.is_alive():
+                error = AudioError("network audio reader thread did not stop within 5 seconds")
+                error.audio_cleanup_incomplete = True
+                raise error
+        if self._error is not None:
+            raise AudioError(f"network audio stream failed: {self._error}") from self._error
+        with self._lock:
+            frames, first_audio = self.frames, self._first_audio
+        if allow_empty:
+            return
+        if frames <= 0:
+            raise AudioError("network audio stream captured zero frames")
+        # The stream is live, so a recording shorter than the time it took has
+        # lost sound. WAV carries no sequence numbers to show where.
+        elapsed, recorded = stopped - first_audio, frames / 48000
+        if elapsed - recorded > AUDIO_LOSS_ALLOWANCE_S + AUDIO_LOSS_SHARE * elapsed:
+            raise AudioError(f"network audio stream lost sound: {recorded:.1f} s recorded in {elapsed:.1f} s")
+
+
 # ---------------------------------------------------------------- run
 
 def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: str, out: Path,
         kit: str | None = None, recorder=AudioRecorder, package_id: str = "",
         not_applicable: dict | None = None, key_gap: float = KEY_GAP,
-        skip_hdmi_audio: bool = False) -> dict:
+        skip_hdmi_audio: bool = False, audio_url: str | None = None,
+        network_recorder=NetworkAudioRecorder) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -1210,7 +1402,43 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         recorder_started = False
         cleanup_incomplete = False
         if "audio" in expect:
-            if skip_hdmi_audio:
+            if audio_url:
+                try:
+                    evidence = out / f"audio-{index:02d}-{name}"
+                    evidence.mkdir(exist_ok=True)
+                    rec = network_recorder(evidence, audio_url)
+                    rec.start()
+                    source = (getattr(rec, "source", "") or "").strip().lower()
+                    if source == "silence" and skip_hdmi_audio:
+                        try:
+                            rec.stop(allow_empty=True)
+                        except (AudioError, OSError, ValueError, wave.Error) as stop_exc:
+                            cleanup_incomplete = bool(getattr(stop_exc, "audio_cleanup_incomplete", False))
+                            if cleanup_incomplete:
+                                ok = False
+                                detail.append(f"audio cleanup incomplete: {stop_exc}; aborting remaining steps")
+                            else:
+                                detail.append(f"skipped_hdmi_audio (network silence stop note: {stop_exc})")
+                        rec = None
+                        report["skipped_hdmi_audio"] = True
+                        report["audio_source"] = "silence"
+                        detail.append("skipped_hdmi_audio (network audio source=silence)")
+                    else:
+                        recorder_started = True
+                        report["audio_source"] = source or "network"
+                except (AudioError, OSError) as exc:
+                    rec = None
+                    cleanup_incomplete = bool(getattr(exc, "audio_cleanup_incomplete", False))
+                    if cleanup_incomplete:
+                        ok = False
+                        detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
+                    elif skip_hdmi_audio:
+                        report["skipped_hdmi_audio"] = True
+                        detail.append(f"skipped_hdmi_audio (network audio unavailable: {exc})")
+                    else:
+                        ok = False
+                        detail.append(f"network audio capture did not start: {exc}")
+            elif skip_hdmi_audio:
                 report["skipped_hdmi_audio"] = True
                 detail.append("skipped_hdmi_audio")
             else:
@@ -1402,6 +1630,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kit", help="kit whose HDMI audio capture the audio steps record (D25)")
     parser.add_argument("--skip-hdmi-audio", action="store_true",
                         help="skip HDMI audio capture checks when running with network frame capture")
+    parser.add_argument("--audio-url", default="",
+                        help="streaming WAV URL (e.g. /api/v1/session/audio/stream?format=wav) for network audio checks")
     args = parser.parse_args(argv)
     entry = load_spec(args.spec)["cores"].get(args.core)
     if not entry:
@@ -1411,7 +1641,8 @@ def main(argv: list[str] | None = None) -> int:
                  Host(args.api, args.fogcast, args.out), args.video, args.out, kit=args.kit,
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
                  key_gap=entry.get("key_gap", KEY_GAP),
-                 skip_hdmi_audio=args.skip_hdmi_audio)
+                 skip_hdmi_audio=args.skip_hdmi_audio,
+                 audio_url=args.audio_url or None)
     if entry.get("no_media_video"):
         # The smoke's core_video check (a picture with no media) is not
         # applicable, for the stated reason.

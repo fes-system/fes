@@ -58,8 +58,15 @@ records why ports are forks behind one versioned shell. The contract is
   HDMI scales, applies Screen FX/CRT, and composites overlays onto
   `fes_de25_min_scanout`. `MENU_CONTROL(index=1)` handles presenter
   suppression and `960x720` crop control.
-- **Audio.** The core's left and right 16-bit samples are mixed into the
-  board's one PCM sample stream, which plays on both HDMI channels.
+- **Audio.** The core's left and right 16-bit samples play on the left and
+  right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
+  and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
+  upstream's `audio_out.v` uses. As there, a DC blocker
+  (`fes_mister_dc_blocker.v`) then takes out the level a core rests at, which
+  is the bottom of the range for one with unsigned samples (`AUDIO_S` = 0).
+  It also hides the step a core makes to its running level when its game
+  starts: sound begins 84 ms after the core's output first moves.
+  `sim.py --audio` is its bench.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`
@@ -251,6 +258,10 @@ A port must meet all of these:
   nodes as `"${base}|emu|..."`, and records its digest as the build
   parameter `port_sdc_sha256`. It names nodes inside `emu` only, and never
   the SDRAM pins (`DRAM_CLK`, `DRAM_DQ`): the shell times those.
+- A package is refused when Quartus's synthesis report says a net lost its
+  driver: a name used before its declaration (Warning 16746) anywhere, or an
+  undriven net (16788) outside the port's own files. Verilator accepts both,
+  and the hardware then reads nothing. Declare each net before its first use.
 
 ## Building
 

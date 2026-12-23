@@ -348,9 +348,11 @@ read-only network frame capture and streaming endpoints:
      sharing `monoclock.NowNS()`. Live DE25 kit HIL remains pending.
 
 4. **Network audio stream** (alongside the frame endpoints above):
-   - Runtime Protocol 2 `"capture_audio"` copies the next 48 kHz stereo
-     `s16le` chunk from a bounded non-blocking tap (`AudioTap`: 50-chunk /
-     1 s ring, drop-oldest, producer never waits). Live samples come from
+   - Runtime Protocol 2 `"capture_audio"` copies every contiguous 48 kHz
+     stereo `s16le` block after `after_seq` (one source, up to 1 s) from a
+     bounded non-blocking tap (`AudioTap`: 1 s ring for any block size,
+     drop-oldest, producer never waits), so a request slower than one
+     5.33 ms `PCM1` block loses nothing. Live samples come from
      the pc386 native-capture `PCM1` ring at HPS window offset `0x01005000`
      when that ring is mapped; otherwise, when the DE25 persistent HDMI+PR
      shell exposes the `0x4143` stereo audio capture FIFO
@@ -369,7 +371,13 @@ read-only network frame capture and streaming endpoints:
      prefixes each chunk with a 32-byte little-endian header (`magic[4]`,
      `version u8`, `format u8`, `channels u8`, `reserved u8`,
      `sample_rate u32`, `sequence u32`, `mono_ns u64`, `payload_bytes u32`,
-     `reserved2 u32`). Both `FESF` and `FESA` carry capture-time
+     `first_sequence u32`). `first_sequence` and `sequence` are the first
+     and last tap blocks in the payload, and `mono_ns` is the first
+     block's. A payload whose `first_sequence` is not the previous
+     `sequence + 1` follows lost samples; the tap also skips a number when
+     it falls behind the FPGA ring. `first_sequence` 0 means not reported
+     (FesOS, one block per payload). The headerless formats and `wav` cannot
+     mark a gap. Both `FESF` and `FESA` carry capture-time
      `CLOCK_MONOTONIC` nanoseconds (`monotonic_ns` from runtime
      `capture_frame`/`capture_audio`, falling back to `CLOCK_MONOTONIC`
      when unset) so a host muxer can align video and audio without NTP or
@@ -396,7 +404,11 @@ Physical HDMI capture remains required for scanout timing/scaling checks,
 `fes.menu` / `fes.ramtest` scanout verification, and HDMI audio checks
 that need the analog/HDMI sink itself. Network audio lets a kit without
 HDMI capture hardware still record the runtime PCM tap.
-In `--needs-video network` mode, `fes.pc386` (`486sx`/`486dx`) and `fes.pcp5`
-use network frame capture and qualify Quake audio from the hardware
-`fes.capture.pc386-native` (`PCM1`) ring instead of physical HDMI audio,
-allowing them to run across multiple DE25 kits without a capture dongle.
+In DE25 HIL, all CPU-HDMI cores default to network video and audio capture
+across all dynamically discovered DE25 kits (`fes.menu` and `fes.ramtest`
+remain on HDMI capture on J8G unless `DE25_CAPTURE_MODE=network` is set):
+`fes.pc386` (`486sx`/`486dx`) and `fes.pcp5` qualify Quake audio from the
+hardware `fes.capture.pc386-native` (`PCM1`) ring, `de25_conformance.py`
+consumes `/api/v1/session/audio/stream?format=wav` via `--audio-url`, and
+`verify_fesos_2b.py` supports `--audio-mode auto|hdmi|network` against
+`/v1/audio/stream?format=wav`.

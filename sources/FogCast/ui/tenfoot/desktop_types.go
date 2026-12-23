@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"context"
+	"image"
 	"time"
 )
 
@@ -23,7 +24,16 @@ type DesktopServices struct {
 	Mkdir      func(ctx context.Context, path string) error
 	Remove     func(ctx context.Context, path string, recursive bool) error
 	CopyFile   func(ctx context.Context, src, dst string) error
+	Rename     func(ctx context.Context, oldPath, newPath string) error
 	StatMounts func(ctx context.Context) []string
+}
+
+// DesktopPackageEntry is one installed core package row shown by the Packages applet.
+type DesktopPackageEntry struct {
+	Selected  bool
+	CoreID    string
+	Version   string
+	PackageID string
 }
 
 // desktopWinKind selects which built-in Workbench applet a window renders.
@@ -35,6 +45,11 @@ const (
 	winEditor
 	winSystem
 	winFSCheck
+	winPrefs
+	winPackages
+	winLogs
+	winImage
+	winHardware
 	winAbout
 )
 
@@ -45,11 +60,13 @@ const (
 	wbStatusBarH    = 20
 	wbBorder        = 3
 	wbIconW         = 86
-	wbIconH         = 74
-	wbIconGapY      = 12
+	wbIconH         = 66
+	wbIconGapY      = 8
 	wbIconStartX    = 14
 	wbIconStartY    = wbMenuBarH + 14
 	wbEditorMaxSize = 64 << 10
+	wbImageMaxSize  = 2 << 20
+	wbImageMaxDim   = 2048
 	wbDoubleClickMS = 450
 )
 
@@ -83,11 +100,15 @@ type desktopIcon struct {
 }
 
 type desktopPrompt struct {
-	Kind   string // "mkdir", "copy", "delete", "unzip"
-	Title  string
-	Path   string // base dir or target file
-	Value  string
-	Cursor int
+	Kind        string // "mkdir", "mkfile", "rename", "copy", "delete", "unzip", "find", "log-filter", "prefs-exec", "confirm"
+	Title       string
+	Path        string // base dir or target file
+	Value       string
+	Cursor      int
+	ConfirmOnly bool
+	ExecCmd     string
+	WinID       int
+	Recursive   bool
 }
 
 type desktopButton struct {
@@ -111,9 +132,10 @@ type desktopWindow struct {
 	ReqGen   uint64
 
 	// File Manager fields.
-	Path     string
-	Entries  []DesktopDirEntry
-	Selected int
+	Path       string
+	Entries    []DesktopDirEntry
+	Selected   int
+	SortBySize bool
 
 	// Editor fields.
 	FilePath    string
@@ -131,32 +153,53 @@ type desktopWindow struct {
 	CursorCol   int
 	HorizOff    int
 
-	// System & Diagnostics fields.
-	Tab       string // "system", "storage", "network", "hardware", "boot"
-	Output    []string
-	CheckTag  string // "Idle", "Running", "CLEAN", "ISSUES"
+	// System, Diagnostics, Prefs, Packages, and Logs fields.
+	Tab      string // System: "system".."boot"; Prefs: "network", "ssh", "boot", "ntp"
+	Output   []string
+	CheckTag string // "Idle", "Running", "CLEAN", "ISSUES"
+	Packages []DesktopPackageEntry
+	RawLogs  []string
+	Filter   string
+	LogCmd   string
+	FindMode bool
+
+	// Image viewer & Hardware fields.
+	Image       *image.RGBA
+	ImgW        int
+	ImgH        int
+	ImgNative   bool
+	TestPattern bool
 }
 
 type desktopState struct {
-	initialized bool
-	screenW     int
-	screenH     int
-	nextWinID   int
-	cursorX     int
-	cursorY     int
-	cursorVis   bool
-	leftDown    bool
-	dragWinID   int
-	dragOffX    int
-	dragOffY    int
-	openMenu    string
-	selectedIco string
-	icons       []desktopIcon
-	windows     []*desktopWindow // back-to-front; last element is active
-	prompt      *desktopPrompt
-	toast       string
-	toastUntil  time.Time
-	writable    bool
+	initialized  bool
+	screenW      int
+	screenH      int
+	nextWinID    int
+	cursorX      int
+	cursorY      int
+	cursorVis    bool
+	leftDown     bool
+	dragWinID    int
+	dragOffX     int
+	dragOffY     int
+	resizeWinID  int
+	resizeOrigW  int
+	resizeOrigH  int
+	resizeStartX int
+	resizeStartY int
+	openMenu     string
+	selectedIco  string
+	icons        []desktopIcon
+	windows      []*desktopWindow // back-to-front; last element is active
+	prompt       *desktopPrompt
+	toast        string
+	toastUntil   time.Time
+	writable     bool
+
+	lastPadCmd string
+	lastPadDir Command
+	lastPadAt  time.Time
 
 	lastClickAt     time.Time
 	lastClickX      int
@@ -195,10 +238,11 @@ type DesktopMenuSnapshot struct {
 
 // DesktopPromptSnapshot is the renderer-facing snapshot of an inline dialog prompt.
 type DesktopPromptSnapshot struct {
-	Kind   string
-	Title  string
-	Value  string
-	Cursor int
+	Kind        string
+	Title       string
+	Value       string
+	Cursor      int
+	ConfirmOnly bool
 }
 
 // DesktopWindowSnapshot is the renderer-facing snapshot of one Workbench window.
@@ -215,9 +259,10 @@ type DesktopWindowSnapshot struct {
 	ErrorMsg   string
 
 	// File Manager.
-	Path     string
-	Entries  []DesktopDirEntry
-	Selected int
+	Path       string
+	Entries    []DesktopDirEntry
+	Selected   int
+	SortBySize bool
 
 	// Editor.
 	FilePath   string
@@ -230,10 +275,28 @@ type DesktopWindowSnapshot struct {
 	CursorCol  int
 	HorizOff   int
 
-	// System & fsck.
+	// System, fsck, Prefs, Packages, Logs.
 	Tab      string
 	Output   []string
 	CheckTag string
+	Packages []DesktopPackageEntry
+	Filter   string
+	FindMode bool
+
+	// Image viewer & Hardware.
+	Image       *image.RGBA
+	ImgW        int
+	ImgH        int
+	ImgNative   bool
+	TestPattern bool
+}
+
+// DesktopTaskbarItem is one open-window switcher pill in the top menu bar.
+type DesktopTaskbarItem struct {
+	WinID  int
+	Label  string
+	Rect   wbRect
+	Active bool
 }
 
 // DesktopSnapshot is the complete renderer-facing Workbench OS state.
@@ -245,8 +308,12 @@ type DesktopSnapshot struct {
 	CursorX      int
 	CursorY      int
 	CursorVis    bool
+	LeftDown     bool
+	LastPadCmd   string
+	Pads         []string
 	Icons        []DesktopIconSnapshot
 	Menus        []DesktopMenuSnapshot
+	Taskbar      []DesktopTaskbarItem
 	ExitRect     wbRect
 	Windows      []DesktopWindowSnapshot
 	Prompt       *DesktopPromptSnapshot

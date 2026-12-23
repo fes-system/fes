@@ -117,6 +117,18 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
 `else
     assign bus_read_line = refill_request;
 `endif
+    // WB_READ fixes the victim beat and its destination before WB_SEND.
+    // Hold that decision through stalls. The final grant still owns the
+    // counter, tag updates and transition into MOVCA allocation.
+    logic wb_allocate, wb_invalidate;
+    always_ff @(posedge clk)
+        if (state == WB_READ) begin
+            wb_allocate <= line_word == 3'd7 && !saved_array &&
+                           line_maintenance == 0 && allocate;
+            wb_invalidate <= line_word == 3'd7 &&
+                             (line_maintenance == 0 || line_maintenance[0]);
+        end
+
     assign bus_writeback = state == WB_SEND;
     assign bus_request = state == REQUEST || bus_writeback;
     assign bus_address = bus_writeback ? {tag_q, saved_addr[9:5], line_word, 2'b00} :
@@ -127,6 +139,13 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign refill = state == REPLY && bus_response && fills_line;
     assign last_refill = refill && line_word == 3'd7;
     assign store_complete = state == REQUEST && bus_ready && write_access && !fills_line;
+    // Mirror an accepted write-through hit during DONE. No lookup can
+    // use the data port until IDLE, and saved_index, saved_wstrb and
+    // saved_wdata stay fixed through completion. Keep bus_ready off M20K WE.
+    logic mirror_store;
+    always_ff @(posedge clk)
+        mirror_store <= store_complete && store_hit;
+
     assign array_tag_write = state == ARRAY_WRITE && !saved_data_array && !saved_assoc;
     assign ram_read_addr = state == WB_READ ? {saved_index[13:5], line_word} : index;
     assign ram_write_addr = refill || allocate_word ? {saved_index[13:5], line_word} : saved_index;
@@ -135,7 +154,7 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign ram_write_data = refill ? bus_rdata :
                             allocate_word && !allocation_payload_word[0] ? 32'b0 : saved_wdata;
     assign ram_write_mask = refill || allocate_word ? 4'b1111 :
-                            (state == UPDATE || (store_complete && store_hit) ||
+                            (state == UPDATE || (state == DONE && mirror_store) ||
                              (state == ARRAY_WRITE && saved_data_array)) ? saved_wstrb : 4'b0000;
 
     // Both allocation entries start at word zero. Keep the requested word
@@ -271,18 +290,20 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                 WB_READ: state <= WB_SEND;
                 WB_SEND: if (bus_ready) begin
                     line_word <= line_word + 3'd1;
-                    if (line_word == 3'd7) begin
+                    if (line_word == 3'd7)
                         {write_dirty, dirty_value} <= {1'b1, 1'b0};
-                        if (line_maintenance == 0 || line_maintenance[0])
-                            {write_valid, valid_value} <= {1'b1, 1'b0};
-                        if (saved_array)
-                            state <= ARRAY_WRITE;
-                        else if (line_maintenance != 0)
-                            state <= DONE;
-                        else
-                            state <= allocate ? ALLOCATE : REQUEST;
-                    end else
+                    if (wb_invalidate)
+                        {write_valid, valid_value} <= {1'b1, 1'b0};
+                    if (wb_allocate)
+                        state <= ALLOCATE;
+                    else if (line_word != 3'd7)
                         state <= WB_READ;
+                    else if (saved_array)
+                        state <= ARRAY_WRITE;
+                    else if (line_maintenance != 0)
+                        state <= DONE;
+                    else
+                        state <= REQUEST;
                 end
                 REQUEST: if (bus_ready) begin
                     line_streaming <= bus_read_line;

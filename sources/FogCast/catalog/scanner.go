@@ -453,6 +453,9 @@ func (s Scanner) collectRootCandidates(
 			return nil
 		}
 		extension := strings.ToLower(filepath.Ext(name))
+		if root.System == protocol.ArcadePlatform && extension == ".zip" {
+			return nil // A MAME set: the .mra files that read it are the games.
+		}
 		kind := SourceKindRaw
 		recognised := true
 		set := neoGeoSetCandidate(root.System, name)

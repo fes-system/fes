@@ -3,16 +3,15 @@ package tenfoot
 import (
 	"image"
 	"image/color"
+	"math"
 	"testing"
-
-	"github.com/fes-system/fes/sources/software/hostclient"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
-func testDrawGrid() Grid {
-	var g Grid
+func testDrawGrid() Screen {
+	var g Screen
 	g.Layout(1280, 720)
 	return g
 }
@@ -31,7 +30,7 @@ func TestRoomChromeFooterSeparatesStatusAndHintRows(t *testing.T) {
 func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 	g := testDrawGrid()
 	base := Snapshot{
-		Grid:     g,
+		Screen:   g,
 		Room:     RoomSnapshot{Open: true, ID: colecoArcadeRoomID, Width: g.Width, Height: g.Height},
 		Health:   HealthSnapshot{Ready: true, TargetReachable: true, TargetReady: true, Line: "host ready · kit ready"},
 		KitLease: KitLeaseSnapshot{State: "free", Line: "lease free"},
@@ -63,11 +62,13 @@ func TestNonHeroRoomFooterShowsActionableStatusOnly(t *testing.T) {
 	}
 }
 
-func TestNoPanelRoomFooterStatusUsesDarkInk(t *testing.T) {
+// The status sits on the right of the room's retro footer bar, in an ink
+// that reads on the theme's footer colour.
+func TestNoPanelRoomFooterStatusReadsOnTheFooterBar(t *testing.T) {
 	grid := testDrawGrid()
 	const status = "Host is unreachable."
 	snap := Snapshot{
-		Grid: grid,
+		Screen: grid,
 		Room: RoomSnapshot{
 			Open: true, NoPanel: true,
 			OffsetX: grid.contentLeft(), OffsetY: grid.contentTop(),
@@ -85,8 +86,12 @@ func TestNoPanelRoomFooterStatusUsesDarkInk(t *testing.T) {
 		}
 		for _, call := range rec.Calls {
 			if call.Op == "DrawMask" && call.Mask == label.mask {
-				if call.Color != loungeText {
-					t.Fatalf("no-panel footer status ink = %+v, want dark FES ink %+v", call.Color, loungeText)
+				bar := drawTheme(snap).FooterBar
+				if contrast := wcagContrast(call.Color, bar); contrast < 4.5 {
+					t.Fatalf("no-panel footer status ink %+v on footer bar %+v: contrast %.2f", call.Color, bar, contrast)
+				}
+				if x := call.X; x < snap.Room.OffsetX+snap.Room.Width/2 {
+					t.Fatalf("status starts at x=%d, over the room's legend on the left half", x)
 				}
 				return
 			}
@@ -122,7 +127,7 @@ func TestPresentFrameParkKeepsPreviewDestroysCovers(t *testing.T) {
 	labels := map[string]gpuTexture{}
 	snap := Snapshot{
 		GPUParked: true,
-		Grid:      testDrawGrid(),
+		Screen:    testDrawGrid(),
 		Preview:   PreviewSnapshot{Live: true, Image: testDrawRGBA(16, 9), FrameSeq: 1},
 	}
 	if parked := presentFrame(rec, snap, textures, labels, false); !parked {
@@ -153,12 +158,9 @@ func TestPresentFrameUnparkDropsPreview(t *testing.T) {
 		"preview": {tex: preview, w: 16, h: 9},
 	}
 	labels := map[string]gpuTexture{}
-	g := testDrawGrid()
-	g.Count = 1
 	snap := Snapshot{
 		GPUParked: false,
-		Grid:      g,
-		Games:     []hostclient.Game{{ID: "sonic", Title: "Sonic"}},
+		Screen:    testDrawGrid(),
 		Covers:    map[string]*image.RGBA{"sonic": coverImg},
 	}
 	if parked := presentFrame(rec, snap, textures, labels, true); parked {
@@ -196,7 +198,7 @@ func TestPresentFrameAttractTearsDownOtherTextures(t *testing.T) {
 		"attract": {tex: attract, w: 32, h: 18, src: attractImg, seq: 3},
 	}
 	snap := Snapshot{
-		Grid: testDrawGrid(),
+		Screen: testDrawGrid(),
 		Attract: AttractSnapshot{
 			Active:   true,
 			Title:    "Attract",
@@ -233,7 +235,7 @@ func TestPresentFrameLeavingAttractDropsStage(t *testing.T) {
 	textures := map[string]gpuTexture{
 		"attract": {tex: attract, w: 32, h: 18},
 	}
-	snap := Snapshot{Grid: testDrawGrid(), Attract: AttractSnapshot{Active: false}}
+	snap := Snapshot{Screen: testDrawGrid(), Attract: AttractSnapshot{Active: false}}
 	_ = presentFrame(rec, snap, textures, map[string]gpuTexture{}, false)
 	if _, ok := textures["attract"]; ok {
 		t.Fatal("attract texture should drop when attract is inactive")
@@ -255,7 +257,7 @@ func TestAttractReuploadUsesUpdateWhenSizeMatches(t *testing.T) {
 		"attract": {tex: attract, w: 32, h: 18, src: img1, seq: 1},
 	}
 	snap := Snapshot{
-		Grid: testDrawGrid(),
+		Screen: testDrawGrid(),
 		Attract: AttractSnapshot{
 			Active:   true,
 			Image:    img2,
@@ -290,7 +292,7 @@ func TestParkEntryDropsLabels(t *testing.T) {
 	rec := gfx.NewRecorder()
 	mask, src, _ := gfx.UIText("stale", 16, gfx.WeightRegular, 0)
 	labels := map[string]gpuTexture{"stale": {w: src.Dx(), h: src.Dy(), mask: mask, maskSrc: src}}
-	snap := Snapshot{GPUParked: true, Grid: testDrawGrid()}
+	snap := Snapshot{GPUParked: true, Screen: testDrawGrid()}
 	_ = presentFrame(rec, snap, map[string]gpuTexture{}, labels, false)
 	if _, ok := labels["stale"]; ok {
 		t.Fatal("park entry should drop existing labels")
@@ -304,27 +306,27 @@ func TestUploadTextureRejectsEmpty(t *testing.T) {
 	}
 }
 
-func TestLibraryDrawFrameUsesWarmFESBackground(t *testing.T) {
+func TestNoRoomFrameUsesWarmFESBackground(t *testing.T) {
 	rec := gfx.NewRecorder()
-	snap := Snapshot{Grid: testDrawGrid()}
+	snap := Snapshot{Screen: testDrawGrid()}
 	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 	if len(rec.Calls) < 2 || rec.Calls[0].Op != "BeginFrame" || rec.Calls[1].Op != "Clear" {
 		t.Fatalf("ops %#v", rec.Ops())
 	}
 	if rec.Calls[1].Color != loungeBackground {
-		t.Fatalf("default Library clear %+v", rec.Calls[1].Color)
+		t.Fatalf("default clear %+v", rec.Calls[1].Color)
 	}
 	rec = gfx.NewRecorder()
 	snap.Theme = theme.Night() // Provisioned sofa-dim resolves to Night.
 	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 	if rec.Calls[1].Color != loungeBackground {
-		t.Fatalf("provisioned Library clear %+v", rec.Calls[1].Color)
+		t.Fatalf("provisioned clear %+v", rec.Calls[1].Color)
 	}
 	rec = gfx.NewRecorder()
 	snap.Theme = theme.Arcade()
 	drawFrame(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 	if rec.Calls[1].Color != theme.Arcade().SofaBackground {
-		t.Fatalf("Library clear %+v", rec.Calls[1].Color)
+		t.Fatalf("arcade clear %+v", rec.Calls[1].Color)
 	}
 	if theme.Arcade().SofaBackground == theme.Default().SofaBackground {
 		t.Fatal("arcade sofa must differ")
@@ -333,7 +335,7 @@ func TestLibraryDrawFrameUsesWarmFESBackground(t *testing.T) {
 
 func TestDrawAttractClearsWithTheme(t *testing.T) {
 	rec := gfx.NewRecorder()
-	snap := Snapshot{Grid: testDrawGrid(), Theme: theme.Arcade(), Attract: AttractSnapshot{Active: true}}
+	snap := Snapshot{Screen: testDrawGrid(), Theme: theme.Arcade(), Attract: AttractSnapshot{Active: true}}
 	drawAttract(rec, snap, map[string]gpuTexture{}, map[string]gpuTexture{})
 	if len(rec.Calls) < 2 || rec.Calls[1].Op != "Clear" || rec.Calls[1].Color != theme.Arcade().AttractBackground {
 		t.Fatalf("ops %#v color %+v", rec.Ops(), rec.Calls)
@@ -372,7 +374,7 @@ func TestDrawLabelReusesClippedGlyphs(t *testing.T) {
 }
 
 func TestMediaSelectorLeavesMachinePixelsVisible(t *testing.T) {
-	snap := Snapshot{Grid: testDrawGrid(), Session: SessionSnapshot{State: "active", MediaSelector: true, ControlsOpen: true},
+	snap := Snapshot{Screen: testDrawGrid(), Session: SessionSnapshot{State: "active", MediaSelector: true, ControlsOpen: true},
 		TapePicker: TapePickerSnapshot{Open: true, Title: "Change media", Rows: []TapePickerRow{{Name: "Eject media", Kind: tapePickerKindEject, Selectable: true}}}}
 	dev, err := gfx.NewSoftware(1280, 720)
 	if err != nil {
@@ -387,4 +389,22 @@ func TestMediaSelectorLeavesMachinePixelsVisible(t *testing.T) {
 	if !ok || img.RGBAAt(panel.X+2, panel.Y+2).A != 255 {
 		t.Fatal("media panel must remain opaque")
 	}
+}
+
+func wcagContrast(a, b gfx.Color) float64 {
+	lum := func(c gfx.Color) float64 {
+		ch := func(v uint8) float64 {
+			s := float64(v) / 255
+			if s <= 0.04045 {
+				return s / 12.92
+			}
+			return math.Pow((s+0.055)/1.055, 2.4)
+		}
+		return 0.2126*ch(c.R) + 0.7152*ch(c.G) + 0.0722*ch(c.B)
+	}
+	la, lb := lum(a), lum(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
 }

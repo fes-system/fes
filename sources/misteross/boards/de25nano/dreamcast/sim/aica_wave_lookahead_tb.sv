@@ -24,7 +24,7 @@ module aica_wave_lookahead_tb;
     fes_aica_wave_lookahead dut(.clk,.sdram_clk,.audio_reset,.transport_reset(reset),.transport_reset_sd(reset),.sample_begin,
       .wanted,.playing('0),.cfg_write,.cfg_slot,.cfg_sa_low,.cfg_mask(2'b11),.cfg_value,
       .save(1'b0),.save_slot('0),.save_position('0),.save_held_key(1'b0),
-      .want(demand),.dsp_want(1'b0),.dsp_idle(1'b1),.dsp_program,.dsp_cfg_we,.dsp_cfg_bank,.dsp_cfg_addr,.dsp_cfg_data,
+      .local_want(1'b0),.local_hit(),.want(demand),.dsp_want(1'b0),.dsp_idle(1'b1),.dsp_program,.dsp_cfg_we,.dsp_cfg_bank,.dsp_cfg_addr,.dsp_cfg_data,
       .dsp_pc('0),.rbase(20'h00800),.rlength(16'hffff),.rdec(16'd0),.demand_slot('0),
       .cached_write(1'b0),.cached_invalidate(1'b0),.cached_word('0),.demand_word,
       .group_accept(1'b0),.group_retire(1'b0),.group_accept_line('0),.group_retire_line('0),

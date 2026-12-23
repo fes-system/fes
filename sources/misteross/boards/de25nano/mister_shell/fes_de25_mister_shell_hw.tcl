@@ -23,7 +23,7 @@ set_parameter_property SDRAM_CHIPS AFFECTS_GENERATION false
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_mister_shell
 add_fileset_file fes_de25_mister_shell.v VERILOG PATH fes_de25_mister_shell.v TOP_LEVEL_FILE
-foreach file {fes_mister_transport.v fes_mister_uart_rx.v fes_mister_gp_crossing.v fes_mister_hps_link.v fes_mister_file_burst.v fes_mister_capture.v
+foreach file {fes_mister_transport.v fes_mister_uart_rx.v fes_mister_dc_blocker.v fes_mister_gp_crossing.v fes_mister_hps_link.v fes_mister_file_burst.v fes_mister_capture.v
     fes_mister_ddram.v fes_mister_window.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v fes_de25_raw_capture_dyn.v
     fes_de25_min_scanout.v fes_display_cdc.v} {
@@ -117,7 +117,8 @@ add_interface clock_fault conduit end
 add_interface_port clock_fault clock_fault export Input 1
 add_interface audio conduit end
 set_interface_property audio associatedClock machine_clk
-add_interface_port audio audio_sample sample Output 16
+add_interface_port audio audio_left left Output 16
+add_interface_port audio audio_right right Output 16
 add_interface_port audio exec_reset reset Output 1
 # The core's SDRAM_* on the board's SDRAM pins. The core drives DQ and its
 # output enable itself, so DQ is one inout to the pins; the masks are

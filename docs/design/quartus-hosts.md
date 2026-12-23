@@ -374,11 +374,14 @@ answer, or answers garbage, counts as one failed probe. `remote` takes only a co
 branch, because that is the remote the build host fetches.
 
 `remote` builds only a pushed commit. On the chosen host it fetches that
-commit into a blobless mirror this tool owns (`/data/projects/fes-quartus/mirror.git`),
-then adds a detached worktree of it at
+commit into a blobless mirror this tool owns
+(`/data/projects/fes-quartus/mirror-<hash of the origin URL>.git`), then adds a
+detached worktree of it at
 `/data/projects/fes-quartus/runs/<commit>-<time>-<label>-<random>/src`. Each run gets its
 own clean tree. It is a git checkout, not a `git archive`, because producers
-ask git for their tree and revision. The command runs there from
+ask git for their tree, revision and origin URL. A worktree reads that URL from
+its mirror's config, so each spelling of the URL has its own mirror and no
+dispatch rewrites it under a running job. The command runs there from
 `sources/misteross` under `quartus_jobs.py run`, with `QUARTUS_ROOTDIR` and
 `FES_TOOLCHAIN_CACHE_ROOT` set for that host. `{run}` becomes the run
 directory, which also holds `job.json`, `job.log` and `peak-rss.json`, and

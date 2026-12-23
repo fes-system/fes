@@ -101,10 +101,27 @@ FogCast host routes (bound to a target):
 A `switch` body names `persona` and may name `firmware_path` and
 `requires_hps_window`. `start` may name `bundle_path` or `package_id`.
 
+For `pc286` (or `fes.pc286`), the switch may also bind a staged hard disk.
+First stage the image on the target using the existing hard-disk image route.
+Then include both `game_id` and `ata_disk` in the switch body. The disk object
+contains its `sha256`, byte `size`, and `geometry` (`cylinders`, `heads`,
+`sectors_per_track`, and optional `translation`). The host route also needs
+`target`; the target route does not. The 286 is held while the paged disk
+service is started and its geometry is committed. A switch or shutdown saves
+the per-game disk changes and waits for accepted memory requests to drain
+before the service and HPS window are released.
+The saved record is on that kit; it is not automatically copied from a DE10.
+Linux and FesOS use their existing separate disk-save stores, so changing
+operating systems does not transfer a disk's changes automatically.
+Omitting the disk starts the persona with no hard disk. These paths require
+DE25 hardware qualification for the particular software and shell bundle used.
+
 ### FesOS
 
 A Nano `fpgaload` build needs `--pr-shell`, or `--de25-parity-profile`
-on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
+on a PIO SD profile (that profile sets `--pr-shell`). For PC286, FesOS reads
+the saved or base boot sector while the guest is held and serves it to the
+first matching disk request. Target routes:
 
 | Route | Effect |
 | --- | --- |
@@ -115,18 +132,36 @@ on a PIO SD profile (that profile sets `--pr-shell`). Target routes:
 
 FesOS build and boot are in [FesOS on DE25-Nano](fesos-guide.md).
 
-## Video today: FPGA mux
+The PC286 FesOS acceptance driver uses a claimed physical-HDMI kit to boot a
+64/16/63 DOS image, write a unique file, stop and relaunch the persona, and
+read back the saved disk after the kit is restored. Supply the FesOS image,
+sealed shell, the runner's baseline core fixture, and a private DOS disk image;
+the disk must have its FAT partition at LBA 63. Run it through the kit pool:
 
-Current persona wrappers still drive `video_active` and a 720p pixel
-stream. The static `fes_hdmi_pr_video_mux` switches HDMI onto that slot
-video on a rising VSYNC once the slot is active and the region is not
-frozen, and returns to the static scanout stream while frozen. Idle
-MENU uses the same mux.
+```sh
+python3 scripts/powerboat/de25_pool.py --owner pc286-hil --needs-video yes --wait --run -- \
+  python3 scripts/powerboat/verify_pc286_pr_shell.py --pr <PR> \
+  --artifact <fesos.itb> --fcore <baseline.fcore> --shell <pc286.fhshell> \
+  --disk <dos.img> --run-dir <empty-run-directory>
+```
 
-Standalone DE25 packages (Option 2 in
-[de25-video-tiers.md](design/de25-video-tiers.md)) already capture raw
-frames for CPU HDMI. The PR-shell personas on `main` still present
-through the FPGA mux.
+The driver records the frame source and session identity, requires a physical
+HDMI capture of the guest's saved marker, and verifies the reconstructed disk.
+The screen check tolerates small OCR errors; the disk readback requires the
+exact marker bytes. Its pass applies only to the supplied artifacts and the
+tested FesOS path. For a network-only diagnostic on a kit without physical
+capture, use `--needs-video network` and pass `--network-only` to the driver;
+that checks the displayed framebuffer but does not establish physical HDMI.
+
+## Video path: CPU HDMI (Phase 3)
+
+All 13 non-idle PR-shell personas emit raw capture frames for CPU-HDMI
+(`capture: "pc386-native"` for `486sx`, `"de25-native"` for the other 12).
+The static shell (`pr_base_b2`) connects `fes_de25_scanout_board` directly to
+HDMI and keeps only the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch.
+The legacy pixel-domain video mux (`fes_hdmi_pr_video_mux`) and the
+`pixel_clk`, `pixel_reset_n`, `machine_video`, and `video_active` PR slot
+boundary ports have been removed from `pr_base_b2` and all 14 persona wrappers.
 
 ## Raw-capture field
 
@@ -143,10 +178,10 @@ A capture persona needs an open HPS DDR window and the HPS DDR memory
 capability. `pc386-native` also requires `fes.computer` 1.1 with
 `fes.pc386.machine`.
 
-The HDMI+PR producer on `main` does not write `capture` into persona
-manifests. Bundles built from this tree therefore keep the FPGA mux
-path. Runtime and FesOS already run CPU-HDMI when a bundle does
-advertise capture.
+The HDMI+PR producer writes `capture` for personas that declare it,
+including PC286. Runtime and FesOS start CPU HDMI for those capture
+personas. A persona without capture does not provide CPU-HDMI guest frames;
+the idle persona displays the static shell.
 
 ## CPU-HDMI capture
 

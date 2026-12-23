@@ -118,7 +118,17 @@ module fes_sdram_de25_sweep #(
         .sd_we_n(dram_we_n), .sd_ba(dram_ba), .sd_a(dram_addr), .sd_dqm(dram_dqm),
         .sd_dq_out(dq_o), .sd_dq_oe(dq_oe), .sd_dq_in(dq_sample)
     );
+`ifdef QUARTUS
+    // DRAM_CLK leaves through the pin's own DDIO output on the machine clock:
+    // low while clk is high and high while it is low, so it is still the
+    // inverted machine clock, but launched at the pad rather than through
+    // fabric routing (ramtest-clocks.sdc takes DRAM_CLK from this cell).
+    tennm_ph2_ddio_out #(.mode("MODE_DDR"), .asclr_ena("ASCLR_ENA_NONE"), .sclr_ena("SCLR_ENA_NONE"))
+        dram_clk_ddio (.ena(1'b1), .areset(1'b0), .sreset(1'b0),
+                       .datainhi(1'b0), .datainlo(1'b1), .dataout(dram_clk), .clk(clk));
+`else
     assign dram_clk = ~clk;
+`endif
 
     // Which path and load edge the phase picks (registered: the selection is
     // static while reads are in flight).

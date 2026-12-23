@@ -48,7 +48,7 @@ func TestRoomDestinationPanelAndConfirmStates(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	snap := waitFor(t, app, "room dest", func(s Snapshot) bool {
@@ -134,7 +134,7 @@ function load()
 end
 function draw() end
 `)
-	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{pack}), false, true)
+	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{pack}), true)
 	app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms"}}}, &fakePadFeed{})
 	if app.kitHost || !app.client.paired {
 		t.Fatalf("test requires paired shared-host mode: kitHost=%v paired=%v", app.kitHost, app.client.paired)
@@ -182,7 +182,7 @@ end
 function draw() gfx.rect(0,0,10,10,'#fff') end
 `
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "storm", script)})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "storm")
 	snap := waitFor(t, app, "backend choice", func(s Snapshot) bool {
@@ -237,7 +237,7 @@ end
 function draw() gfx.rect(0,0,10,10,'#fff') end
 `
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "storm", script)})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "storm")
 	snap := waitFor(t, app, "emulator ready", func(s Snapshot) bool {
@@ -314,7 +314,7 @@ func TestRoomDetailsOpensSharedPanelAndKeepsContext(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready dest", func(s Snapshot) bool {
@@ -356,7 +356,7 @@ func TestRoomDetailsLoadsCoverArtworkOffGrid(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready dest", func(s Snapshot) bool {
@@ -370,11 +370,6 @@ func TestRoomDetailsLoadsCoverArtworkOffGrid(t *testing.T) {
 		t.Fatalf("choice overlay %+v", snap.Room.Choice)
 	}
 	offGridID := snap.Room.Choice.Rows[0].ID
-	for _, game := range snap.Games {
-		if game.ID == offGridID {
-			t.Fatalf("%s is already on the browse grid", offGridID)
-		}
-	}
 
 	app.HandleCommand(CmdDetails, now)
 	snap = app.Snapshot()
@@ -389,7 +384,7 @@ func TestRoomDetailsLoadsCoverArtworkOffGrid(t *testing.T) {
 func TestRoomAttractStaysOffWhileFocused(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "room", func(s Snapshot) bool { return s.Room.Open })
 	app.mu.Lock()
@@ -433,7 +428,7 @@ function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 func TestRoomDestinationPlayedIsNotCompleted(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "history", playHistoryRoomScript)})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "history")
 	snap := waitFor(t, app, "played dest", func(s Snapshot) bool {
@@ -489,7 +484,7 @@ func TestRoomDestinationStripPointerOpensDetails(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	snap := waitFor(t, app, "ready dest", func(s Snapshot) bool {
@@ -565,7 +560,7 @@ func TestRoomEditionPreferencePersistsAndSkipsReask(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	enterOverworldChoice(t, app, now)
 
@@ -588,7 +583,7 @@ func TestRoomEditionPreferencePersistsAndSkipsReask(t *testing.T) {
 	waitFor(t, app, "unpark", func(s Snapshot) bool { return !s.GPUParked })
 	app.Stop()
 
-	revisit := newRoomApp(t, h, index, true)
+	revisit := newRoomApp(t, h, index)
 	enterOverworldChoice(t, revisit, now)
 	snap = waitFor(t, revisit, "preferred dest", func(s Snapshot) bool {
 		return s.Room.Open && s.Room.Destination.Availability == rooms.AvailReady && s.Room.Destination.GameID == "nes-smb-usa"
@@ -628,7 +623,7 @@ func TestPlacementSelectionLaunchesWithoutAMachineAsk(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "overworld", destRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready", func(s Snapshot) bool {
@@ -698,7 +693,7 @@ func TestForeignLeaseShowsInUseAndDoesNotLaunch(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "overworld", destRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openTestRoom(t, app, "overworld")
 	waitFor(t, app, "ready", func(s Snapshot) bool {
@@ -722,8 +717,7 @@ func TestForeignLeaseShowsInUseAndDoesNotLaunch(t *testing.T) {
 	}
 
 	app.mu.Lock()
-	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
-	app.startLaunchGameLocked(app.games[0])
+	app.startLaunchGameLocked(availableGame("snes-mario", "Mario", "snes"))
 	phase := app.launch.Phase
 	app.mu.Unlock()
 	if phase == "launching" || phase == "ok" || h.launchCount() != 0 {
@@ -749,7 +743,7 @@ func TestPairedKitLeaseIgnoresSelectedTargetBusyAndBlocksOwnForeignLease(t *test
 	h := newRoomHost(t)
 	// Pair the client before Start: the session poller reads client.paired
 	// from its own goroutine, so setting it afterwards is a data race.
-	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)}), true, true)
+	app := newRoomApp(t, h, rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)}), true)
 	app.mu.Lock()
 	app.healthHave = true
 	app.health.Connection = hostclient.TargetConnection{State: "busy", Owner: "foreign-on-target-b"}
@@ -773,7 +767,7 @@ func TestPairedKitLeaseIgnoresSelectedTargetBusyAndBlocksOwnForeignLease(t *test
 func TestPairedKitStatus404KeepsBrowsingAndRefusesLaunch(t *testing.T) {
 	h := newRoomHost(t)
 	index := rooms.NewIndex([]rooms.Pack{testRoomPack(t, "overworld", destRoomScript)})
-	app := newRoomApp(t, h, index, true, true)
+	app := newRoomApp(t, h, index, true)
 	openTestRoom(t, app, "overworld")
 	app.fetchHealth(t.Context()) // the scoped /launcher/kit-lease endpoint returns 404
 	snap := app.Snapshot()

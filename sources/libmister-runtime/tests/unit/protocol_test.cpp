@@ -98,11 +98,12 @@ void TestCaptureAudioProtocol()
 	reply.channels = 2;
 	reply.frames = 960;
 	reply.byte_count = 3840;
+	reply.first_sequence = 8;
 	reply.sequence = 9;
 	reply.monotonic_ns = 123456789ull;
 	const auto encoded = mister::daemon::EncodeResponse(2, true, current, "test",
 		nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &reply);
-	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
+	assert(encoded.find(R"("audio_capture":{"source":"silence","sample_rate":48000,"channels":2,"sample_format":"s16le","frames":960,"byte_count":3840,"first_sequence":8,"sequence":9,"monotonic_ns":123456789})") != std::string::npos);
 }
 
 void TestNativeCaptureProtocol()
@@ -137,12 +138,12 @@ void TestControllerSnapshotRequest()
 {
 	const std::string prefix = "{\"protocol\":2,\"operation\":\"set_controller\",\"package_id\":\"" + std::string(64, 'a') + "\",\"expected_generation\":7,";
 	Request request;
-	assert(Parse(prefix + "\"port\":1,\"buttons\":255,\"keypad\":4095}", &request).ok());
+	assert(Parse(prefix + "\"port\":1,\"buttons\":4095,\"keypad\":4095}", &request).ok());
 	assert(request.operation == Operation::set_controller && request.controller_port == 1);
-	assert(request.controller_buttons == 255 && request.controller_keypad == 4095);
+	assert(request.controller_buttons == 4095 && request.controller_keypad == 4095);
 	assert(request.expected_generation == 7);
 	for (const auto& fields : {"\"port\":2,\"buttons\":0,\"keypad\":0}",
-		"\"port\":0,\"buttons\":256,\"keypad\":0}",
+		"\"port\":0,\"buttons\":4096,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0,\"keypad\":4096}",
 		"\"port\":-1,\"buttons\":0,\"keypad\":0}",
 		"\"port\":0,\"buttons\":0}",
@@ -788,7 +789,10 @@ void TestMediaStreamRequestAndObservedResponse()
 		assert(!Parse(prefix + "1,\"size\":" + size + "}", &request).ok());
 	assert(!Parse(prefix + "1}", &request).ok());
 	assert(!Parse(prefix + "1,\"size\":1,\"extra\":0}", &request).ok());
-	assert(Parse(prefix + "1,\"size\":33554432}", &request).ok());
+	assert(Parse(prefix + "1,\"size\":33554432}", &request).ok() && request.media_query.extension.empty());
+	assert(Parse(prefix + "1,\"size\":1,\"extension\":\"fds\"}", &request).ok() && request.media_query.extension == "fds");
+	for (const auto& extension : {"\"\"", "\"FDS\"", "\".fds\"", "\"f/s\"", "\"ninechars\"", "1"})
+		assert(!Parse(prefix + "1,\"size\":1,\"extension\":" + extension + "}", &request).ok());
 	mister::Status status;
 	status.capabilities.media_stream = {{"fes.media.blob-stream", 1, 0}, 1, 32768, 512};
 	status.state = State::running_development;
@@ -976,6 +980,11 @@ void TestDreamcastWipProtocol()
 		{"/bios boot.bin", "/media/\"disc\".gdi", ""});
 	Request request;
 	assert(Parse(launch, &request).ok());
+	const auto staged = R"({"protocol":2,"operation":"load_dreamcast_core","package_path":"/pkg","package_id":")" +
+		id + R"(","image_path":"/games/disc.img")";
+	Request image;
+	assert(Parse(staged + "}", &image).ok() && image.dreamcast.image_path == "/games/disc.img");
+	assert(!Parse(staged + R"(,"bios_path":"/extra"})", &image).ok());
 	assert(request.operation == Operation::load_dreamcast_core && request.package_id == id);
 	assert(request.dreamcast.bios_path == "/bios boot.bin");
 	assert(request.dreamcast.gdi_path == "/media/\"disc\".gdi" && request.dreamcast.flash_path.empty());
@@ -1367,6 +1376,40 @@ void TestComputerOperationRequests()
 		bad.replace(bad.find(replacement.first), replacement.first.size(), replacement.second);
 		ExpectError(bad, ErrorCode::invalid_request);
 	}
+}
+
+void TestCoreOptionsAreReadAndSet()
+{
+	const std::string id(64, 'a');
+	Request request;
+	const std::string read = "{\"protocol\":2,\"operation\":\"core_options\",\"expected_package_id\":\"" + id +
+		"\",\"expected_generation\":7}";
+	assert(Parse(read, &request).ok() && request.operation == Operation::core_options);
+	assert(request.expected_package_id == id && request.expected_generation == 7);
+	const std::string set = "{\"protocol\":2,\"operation\":\"set_core_option\",\"expected_package_id\":\"" + id +
+		"\",\"expected_generation\":7,\"id\":70,\"value\":4}";
+	assert(Parse(set, &request).ok() && request.operation == Operation::set_core_option);
+	assert(request.core_option.id == 70 && request.core_option.value == 4);
+	for (const auto& replacement : std::vector<std::pair<std::string, std::string>>{
+		{"\"id\":70", "\"id\":0"}, {"\"id\":70", "\"id\":128"}, {"\"value\":4", "\"value\":256"},
+		{"\"value\":4", "\"value\":-1"}, {",\"value\":4", ""}, {"set_core_option", "core_options"},
+		{"\"expected_generation\":7", "\"expected_generation\":0"}}) {
+		auto bad = set;
+		bad.replace(bad.find(replacement.first), replacement.first.size(), replacement.second);
+		ExpectError(bad, ErrorCode::invalid_request);
+	}
+
+	mister::CoreOption first, second;
+	first.id = 70; first.value = 1; first.label = "System \"Type\""; first.values = {"Auto", "PAL"};
+	second.id = 47; second.page = "Audio & Video"; second.label = "Palette"; second.values = {"A", "B"};
+	second.disabled = second.next_launch = true;
+	const std::vector<mister::CoreOption> options = {first, second};
+	const std::string encoded = mister::daemon::EncodeResponse(2, true, Status{}, "v1", nullptr, nullptr, nullptr, nullptr, nullptr,
+		nullptr, nullptr, nullptr, nullptr, &options);
+	assert(encoded.find(",\"core_options\":[{\"id\":70,\"label\":\"System \\\"Type\\\"\",\"values\":[\"Auto\",\"PAL\"],\"value\":1},"
+		"{\"id\":47,\"page\":\"Audio & Video\",\"label\":\"Palette\",\"values\":[\"A\",\"B\"],\"value\":0,\"disabled\":true,\"next_launch\":true}]") !=
+		std::string::npos);
+	assert(mister::daemon::EncodeResponse(2, true, Status{}, "v1").find("core_options") == std::string::npos);
 }
 
 std::string SlotTuple(const std::string& package, const std::string& slots)
@@ -2089,6 +2132,15 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 	assert(parsed.hdmi_pr_shell.firmware_path == "/tmp/spec.rom");
 	assert(!parsed.hdmi_pr_shell.requires_hps_window);
 
+	const std::string ata_json = std::string(R"({"path":"/tmp/dos.img","size":1048576,"base_media_id":")") +
+		pkg_hex + R"(","data_root":"/tmp/saves","cylinders":2,"heads":16,"sectors_per_track":63})";
+	const std::string ata_request = std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","game_id":"dos","ata_disk":)") + ata_json + "}";
+	assert(Parse(ata_request, &parsed).ok());
+	assert(parsed.hdmi_pr_shell.has_ata_disk && parsed.hdmi_pr_shell.game_id == "dos");
+	assert(parsed.hdmi_pr_shell.ata_disk.path == "/tmp/dos.img" && parsed.hdmi_pr_shell.ata_disk.size == 1048576);
+	ExpectError(std::string(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","ata_disk":)") + ata_json + "}", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"hdmi_pr_shell_switch","persona":"pc286","game_id":"dos"})", ErrorCode::invalid_request);
+
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_stop_to_idle"})", &parsed).ok());
 	assert(parsed.hdmi_pr_shell.action == mister::HdmiPrShellAction::stop_to_idle);
 	assert(Parse(R"({"protocol":2,"operation":"hdmi_pr_shell_shutdown"})", &parsed).ok());
@@ -2123,6 +2175,7 @@ void TestHdmiPrShellProtocolParsingAndEncoding()
 
 int main(int argc, char** argv)
 {
+	TestCoreOptionsAreReadAndSet();
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
  TestCaptureFrameProtocol();
@@ -2207,6 +2260,39 @@ int main(int argc, char** argv)
 		assert(!Parse(R"({"protocol":2,"operation":"menu_audio","pcm_b64":""})", &req).ok());
 		const std::string too_big((8196u / 3u) * 4u, 'A');
 		assert(!Parse(std::string(R"({"protocol":2,"operation":"menu_audio","pcm_b64":")") + too_big + R"("})", &req).ok());
+	}
+	// display_refresh takes exactly the two rates the 720p raster has.
+	{
+		Request req;
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50})", &req).ok());
+		assert(req.operation == Operation::display_refresh && req.refresh_hz == 50u);
+		assert(Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":60})", &req).ok());
+		assert(req.refresh_hz == 60u);
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":70})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":"50"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh"})", &req).ok());
+		assert(!Parse(R"({"protocol":2,"operation":"display_refresh","refresh_hz":50,"x":1})", &req).ok());
+	}
+	// display_edid takes nothing, and returns bytes only when they are whole.
+	{
+		Request req;
+		assert(Parse(R"({"protocol":2,"operation":"display_edid"})", &req).ok());
+		assert(req.operation == Operation::display_edid);
+		assert(!Parse(R"({"protocol":2,"operation":"display_edid","x":1})", &req).ok());
+		mister::DisplayEdid edid;
+		const auto encode = [&] {
+			return mister::daemon::EncodeResponse(2, true, Status(), "test", nullptr, nullptr, nullptr, nullptr,
+				nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &edid);
+		};
+		assert(encode().find(R"("display_edid":{"result":"reading"}})") != std::string::npos);
+		edid.result = mister::DisplayEdid::Result::none;
+		assert(encode().find(R"("display_edid":{"result":"none"}})") != std::string::npos);
+		edid.result = mister::DisplayEdid::Result::complete;
+		edid.bytes[1] = 0xff;
+		edid.bytes[255] = 0x16;
+		const std::string reply = encode();
+		assert(reply.find(R"("display_edid":{"result":"complete","edid_hex":"00ff00)") != std::string::npos);
+		assert(reply.find(R"(0016"}})") != std::string::npos);
 	}
 	std::cout << "protocol_test: all groups passed\n";
 }

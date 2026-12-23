@@ -69,7 +69,7 @@ module fes_sh4_fp_arithmetic (
     logic [3:0] normalize_shift;
     logic normalize_more;
     logic [10:0] exp_distance;
-    logic [55:0] large_sig, small_sig, norm_sig, fine_shifted;
+    logic [55:0] large_sig, small_sig, norm_sig;
     logic [55:0] aligned_sig;
     logic [55:3] direct_round_sig, round_sig;
     logic [55:0] overflow_sum_sig, product_or_digit_sig;
@@ -78,7 +78,8 @@ module fes_sh4_fp_arithmetic (
     logic [7:0] fine_jam;
     logic aligned_round, direct_round, pack_discarded;
     logic [53:0] product_a, product_b;
-    (* multstyle = "dsp" *) logic [35:0] partial [0:2][0:2];
+    (* multstyle = "dsp" *) logic [35:0] partial_low, partial_middle, partial_high;
+    (* multstyle = "dsp" *) logic [36:0] paired_1, paired_2, paired_3;
     logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
     logic [37:0] diagonal_2;
     logic [19:0] column_carry;
@@ -163,7 +164,22 @@ module fes_sh4_fp_arithmetic (
     for (genvar n = 0; n < 8; n++) begin : fine_jam_options
         assign fine_jam[n] = |small_sig[n:0];
     end
-    assign fine_shifted = {small_sig[55:1] >> distance[2:0], fine_jam[distance[2:0]]};
+    // A one-hot scale shifts each limb. Register the DSP products on the
+    // former aligned_sig edge, then join their non-overlapping bit ranges.
+    wire [7:0] align_factor = 8'h80 >> distance[2:0];
+    (* multstyle = "dsp" *) logic [25:0] align_low, align_middle;
+    (* multstyle = "dsp" *) logic [26:0] align_high;
+    logic align_jam;
+    wire [62:0] align_scaled = {37'b0, align_low} |
+                               {19'b0, align_middle, 18'b0} |
+                               {align_high, 36'b0};
+    always_ff @(posedge clk) begin
+        align_low <= small_sig[18:1] * align_factor;
+        align_middle <= small_sig[36:19] * align_factor;
+        align_high <= small_sig[55:37] * align_factor;
+        align_jam <= fine_jam[distance[2:0]];
+    end
+    assign aligned_sig = {align_scaled[61:7], align_jam};
 
     // Classification already gives both operands two edges to reach the
     // product pipeline before any diagonal reads it. Use those edges for
@@ -172,29 +188,36 @@ module fes_sh4_fp_arithmetic (
         product_a <= {1'b0, a_sig};
         product_b <= {1'b0, b_sig};
     end
-    for (genvar i = 0; i < 3; i++) begin : product_rows
-        for (genvar j = 0; j < 3; j++) begin : product_columns
-            always_ff @(posedge clk)
-                partial[i][j] <= product_a[18*i +: 18] * product_b[18*j +: 18];
-        end
+    // Independent diagonal pairs can use the native dual-multiply sum.
+    // Keep the pipeline edges and the center product used by binary32.
+    always_ff @(posedge clk) begin
+        partial_low <= product_a[17:0] * product_b[17:0];
+        partial_middle <= product_a[35:18] * product_b[35:18];
+        partial_high <= product_a[53:36] * product_b[53:36];
+        paired_1 <= product_a[17:0] * product_b[35:18] +
+                    product_a[35:18] * product_b[17:0];
+        paired_2 <= product_a[17:0] * product_b[53:36] +
+                    product_a[53:36] * product_b[17:0];
+        paired_3 <= product_a[35:18] * product_b[53:36] +
+                    product_a[53:36] * product_b[35:18];
     end
     // The registered DSP outputs are ready on entry to PRODUCT. Form
     // the diagonals alongside exponent setup and FMAC classification.
     always_ff @(posedge clk) begin
         if (state == PRODUCT) begin
-            diagonal_1 <= {1'b0, partial[0][1]} + {1'b0, partial[1][0]};
-            diagonal_2_first <= {1'b0, partial[0][2]} + {1'b0, partial[1][1]};
-            diagonal_3 <= {1'b0, partial[1][2]} + {1'b0, partial[2][1]};
+            diagonal_1 <= paired_1;
+            diagonal_2_first <= paired_2;
+            diagonal_3 <= paired_3;
         end
         if (state == MIDDLE)
-            diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
+            diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial_middle};
         if (state == COLUMN_3)
             incremented_product_exponent <= product_exponent + 13'sd1;
     end
-    assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
+    assign column_1 = {1'b0, diagonal_1} + {20'b0, partial_low[35:18]};
     assign column_2 = diagonal_2 + {18'b0, column_carry};
     assign column_3 = {1'b0, diagonal_3} + {18'b0, column_carry};
-    assign column_4 = partial[2][2][33:0] + {14'b0, column_carry};
+    assign column_4 = partial_high[33:0] + {14'b0, column_carry};
     assign normalized_product_exponent = product_result[105] ? incremented_product_exponent : product_exponent;
     assign bias = wide ? 11'd1023 : 11'd127;
     assign root_biased_exponent = {1'b0, a_exponent[10:1]} + {1'b0, bias[10:1]} + {10'b0, a_exponent[0]};
@@ -217,8 +240,11 @@ module fes_sh4_fp_arithmetic (
     // down four radicand bits fits in 33 bits. For division, discard
     // the 23 zero bits of the divisor and double the shifted remainder
     // for the second quotient bit. Select the largest affordable digit.
+    // Both narrow phases keep the unshifted residue in bits 56:24.
+    // The root starts at zero and RECIPROCAL_PREP replaces the last
+    // root residue. Only the next trial needs the phase-specific shift.
     assign narrow_dividend = digit_root ?
-        {remainder[28:0], radicand[109:106]} : {remainder[54:23], 1'b0};
+        {remainder[52:24], radicand[109:106]} : {remainder[54:23], 1'b0};
     assign narrow_one = digit_root ?
         {2'b0, digit_value[27:0], 3'b001} : {3'b0, divisor[52:23]};
     assign narrow_two = digit_root ?
@@ -228,7 +254,17 @@ module fes_sh4_fp_arithmetic (
         {1'b0, digit_value[27:0], 4'b1000} : {2'b0, divisor[52:23], 1'b0};
     assign try_one = {1'b0, narrow_dividend} - {1'b0, narrow_one};
     assign try_two = {1'b0, narrow_dividend} - {1'b0, narrow_two};
-    assign try_three = {1'b0, narrow_dividend} - {1'b0, narrow_one} - {1'b0, narrow_extra};
+    // Compress the two subtrahends and inverted dividend before the
+    // single carry-propagating addition. Complementing the sum yields
+    // dividend - one - extra, including the original borrow bit.
+    wire [33:0] inverted_dividend = ~{1'b0, narrow_dividend};
+    wire [33:0] three_one = {1'b0, narrow_one};
+    wire [33:0] three_extra = {1'b0, narrow_extra};
+    wire [33:0] three_sum = inverted_dividend ^ three_one ^ three_extra;
+    wire [33:0] three_carry = ((inverted_dividend & three_one) |
+                              (inverted_dividend & three_extra) |
+                              (three_one & three_extra)) << 1;
+    assign try_three = ~(three_sum + three_carry);
     assign narrow_digit = !try_three[33] ? 2'd3 : !try_two[33] ? 2'd2 :
                           !try_one[33] ? 2'd1 : 2'd0;
     assign narrow_rest = !try_three[33] ? try_three[32:0] : !try_two[33] ? try_two[32:0] :
@@ -255,6 +291,15 @@ module fes_sh4_fp_arithmetic (
         endcase
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
+    // The existing NORMALIZE_SHIFT edge captures the composed product.
+    // A one-hot factor keeps each limb's shifted bits disjoint.
+    wire [15:0] norm_factor = 16'b1 << normalize_shift;
+    (* multstyle = "dsp" *) wire [33:0] norm_low = norm_sig[17:0] * norm_factor;
+    (* multstyle = "dsp" *) wire [33:0] norm_middle = norm_sig[35:18] * norm_factor;
+    (* multstyle = "dsp" *) wire [35:0] norm_high = norm_sig[55:36] * norm_factor;
+    wire [55:0] norm_scaled = {22'b0, norm_low} |
+                              {4'b0, norm_middle, 18'b0} |
+                              {norm_high[19:0], 36'b0};
 
     function automatic round_hint_t rounding_hint(
         input logic wide_guard, wide_sticky, wide_low,
@@ -377,7 +422,6 @@ module fes_sh4_fp_arithmetic (
     // Sample the fine shift on every alignment edge. Only the last
     // sample, with fewer than eight bits left, reaches SUM or ROUND.
     always_ff @(posedge clk) begin
-        aligned_sig <= fine_shifted;
         aligned_hint <= aligned_hint_options[distance[2:0]];
         aligned_round <= state == ALIGN;
         // Product, divide and carry-out results go directly to ROUND.
@@ -532,7 +576,7 @@ module fes_sh4_fp_arithmetic (
                 // middle-limb product carries into column 3. Binary64
                 // overwrites both seeds in columns 1 and 2.
                 product_result[53:0] <= '0;
-                column_carry <= {2'b0, partial[1][1][35:18]};
+                column_carry <= {2'b0, partial_middle[35:18]};
                 state <= DONE;
                 if (transfer != MAC)
                     state <= input_wide ? MIDDLE : COLUMN_3;
@@ -696,7 +740,7 @@ module fes_sh4_fp_arithmetic (
             end
             MIDDLE: state <= COLUMN_1;
             COLUMN_1: begin
-                product_result[35:0] <= {column_1[17:0], partial[0][0][17:0]};
+                product_result[35:0] <= {column_1[17:0], partial_low[17:0]};
                 column_carry <= column_1[37:18];
                 state <= COLUMN_2;
             end
@@ -734,11 +778,9 @@ module fes_sh4_fp_arithmetic (
             end
             DIGIT_TEST: if (narrow_reciprocal_root) begin
                 digit_value <= {digit_value[52:0], narrow_digit};
-                if (digit_root) begin
-                    remainder <= {24'b0, narrow_rest};
+                remainder <= {narrow_rest, 24'b0};
+                if (digit_root)
                     radicand <= {radicand[105:0], 4'b0};
-                end else
-                    remainder <= {narrow_rest, 1'b0, 23'b0};
                 digits_left <= digits_left - 6'd2;
                 if (digits_left == 6'd2)
                     state <= digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
@@ -807,7 +849,7 @@ module fes_sh4_fp_arithmetic (
                 end
             end
             NORMALIZE_SHIFT: begin
-                norm_sig <= norm_sig << normalize_shift;
+                norm_sig <= norm_scaled;
                 exp_result <= exp_result - {7'b0, normalize_shift};
                 state <= normalize_more ? NORMALIZE : ROUND;
             end

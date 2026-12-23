@@ -168,6 +168,8 @@ help:
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
 		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
+		"  sim-fes-pc286-at-slow-ata  Check a delayed ATA read on the native 286 AT fabric" \
+		"  sim-fes-pc286-at-timeout  Check the bounded BIOS error for an unresponsive ATA disk" \
 		"  pc286-fes-bios  Assemble the experimental GPLv3 AT/286 system ROM" \
 		"  sim-fes-pc286-fes-bios  Check FES AT/286 POST and boot FreeDOS with native VGA and ATA" \
 		"  pc286-fes-vga   Assemble the original 80286 ISA VGA ROM" \
@@ -3022,7 +3024,7 @@ sim-fes-pc286-memory-path:
 	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
-sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-bus sim-fes-pc286-refresh sim-fes-pc286-memory
+sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \
@@ -3070,6 +3072,20 @@ sim-fes-pc286-at-bus: pc286-at-bus-build
 	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/boot.hex
 	objcopy -O verilog -j .ata_boot $(PC286_NATIVE_BUILD)/at-bus/boot.o $(PC286_NATIVE_BUILD)/at-bus/disk.hex
 	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_WRITE=1 -o $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286)/sim/at_bus_boot.S
+	objcopy -O verilog -j .text $(PC286_NATIVE_BUILD)/at-bus/write.o $(PC286_NATIVE_BUILD)/at-bus/write.hex
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +writeata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/write.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+.PHONY: sim-fes-pc286-at-slow-ata
+sim-fes-pc286-at-slow-ata: sim-fes-pc286-at-bus
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +slowata \
+		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
+
+.PHONY: sim-fes-pc286-at-timeout
+sim-fes-pc286-at-timeout: sim-fes-pc286-at-bus
+	$(PC286_NATIVE_BUILD)/at-bus/Vnative_at_bus_tb +timeoutata \
 		"+rom=$(abspath $(PC286_NATIVE_BUILD)/at-bus/boot.hex)" "+disk=$(abspath $(PC286_NATIVE_BUILD)/at-bus/disk.hex)"
 
 sim-fes-pc286-at-dos: pc286-test-rom pc286-at-bus-build

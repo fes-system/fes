@@ -29,7 +29,7 @@ func TestRoomStopRestoresSameLocation(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label
@@ -72,7 +72,7 @@ func TestNestedRoomPlayReturnKeepsParentStack(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	openOverworldRoom(t, app)
 	app.HandleCommand(CmdRight, now)
@@ -137,7 +137,7 @@ func TestRoomSaveFailedStaysVisibleUntilRetryStop(t *testing.T) {
 		testRoomPack(t, "overworld", destRoomScript),
 		testRoomPack(t, "nested", nestedPlayRoomScript),
 	})
-	app := newRoomApp(t, h, index, true)
+	app := newRoomApp(t, h, index)
 	now := time.Now()
 	snap := openOverworldRoom(t, app)
 	focus := snap.Room.Destination.Label

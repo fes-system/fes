@@ -95,7 +95,7 @@ class ProducerUnitTests(unittest.TestCase):
             producer.QUARTUS_LOCK: '3' * 64,
             producer.VENDOR_LOCK: '4' * 64,
             'boards/de25nano/hdmi_pr_shell/personas_realcore.v': '5' * 64,
-            'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc': '6' * 64,
+            'boards/de25nano/hdmi_pr_shell/pr_audio_mux.v': '6' * 64,
             'boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v': '7' * 64,
             'cores/fes-zx81/rtl/zx81.v': '8' * 64,
             'boards/de25nano/mister_shell/machine_pll.ip': 'a' * 64,
@@ -118,7 +118,7 @@ class ProducerUnitTests(unittest.TestCase):
         static = producer.static_shell_projection(source_inputs, tools, params, roots)
         self.assertNotIn('boards/de25nano/hdmi_pr_shell/persona_zx81_wrapper.v', static['source_inputs'])
         self.assertNotIn('cores/fes-zx81/rtl/zx81.v', static['source_inputs'])
-        self.assertIn('boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc', static['source_inputs'])
+        self.assertIn('boards/de25nano/hdmi_pr_shell/pr_audio_mux.v', static['source_inputs'])
         self.assertEqual(set(static['parameters']), set(producer.STATIC_PARAMETERS))
 
         # Persona-only changes keep the id: persona RTL, persona shell wrapper,
@@ -136,7 +136,7 @@ class ProducerUnitTests(unittest.TestCase):
         # Static shell changes move it: static RTL, the idle slot, the locked
         # vendor archive and Quartus, the tool identity and the build settings.
         for path in ('boards/de25nano/hdmi_pr_shell/personas_realcore.v',
-                     'boards/de25nano/hdmi_pr_shell/persona_idle_b2.sdc',
+                     'boards/de25nano/hdmi_pr_shell/pr_audio_mux.v',
                      'boards/de25nano/mister_shell/machine_pll.ip',
                      'boards/de25nano/shared-rtl/fes_de25_machine_audio.v',
                      'cores/fes-common/rtl/fes_audio_output.v',
@@ -580,7 +580,7 @@ class ProducerUnitTests(unittest.TestCase):
         if shutil.which('verilator') is None:
             self.skipTest('verilator unavailable')
         rtl_dir = MISTEROSS / producer.SHELL_DIR
-        for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_video_mux.v',
+        for name in ('fes_de25_pr_core_bridge.v', 'pr_shell_bus.v', 'pr_audio_mux.v',
                      'personas_realcore.v', '../spectrum/hdmi_pr_persona/spectrum_pr_tape_store.v',
                      'c64_pr_disk_store.v', 'pcxt_pr_window_memory.v',
                      'atari_st_pr_window_memory.v', 'fes_pr_window_capture_arbiter.v',
@@ -1542,8 +1542,8 @@ static uint32_t read_u32(const std::vector<uint8_t>& mem, uint32_t off) {
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     auto* top = new Vhdmi_pr_realcore_slot_pong;
-    top->clk = 0; top->pixel_clk = 0;
-    top->reset = 1; top->pixel_reset_n = 0;
+    top->clk = 0;
+    top->reset = 1;
     top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
     top->win_grant_valid = 1; top->win_waitrequest = 0;
     top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
@@ -1552,7 +1552,6 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t tick = 0;
-    bool video_active_seen = false;
     int committed_slot = -1;
     auto step_sys = [&]() {
         top->win_writeresponsevalid = 0;
@@ -1577,15 +1576,13 @@ int main(int argc, char** argv) {
                     committed_slot = s;
             }
         }
-        top->clk = 1; top->pixel_clk = 1; top->eval();
-        if (top->video_active) video_active_seen = true;
-        top->clk = 0; top->pixel_clk = 0; top->eval();
+        top->clk = 1; top->eval();
+            top->clk = 0; top->eval();
         ++tick;
     };
 
     for (int i = 0; i < 16; ++i) step_sys();
     top->reset = 0;
-    top->pixel_reset_n = 1;
     for (int i = 0; i < 16; ++i) step_sys();
 
     top->pr_address = 0; top->pr_req = 1;
@@ -1629,7 +1626,6 @@ int main(int argc, char** argv) {
     gp_exchange(2, 0, 1);
 
     for (int f = 0; f < 400000 && committed_slot < 0; ++f) step_sys();
-    if (video_active_seen) fail("pong asserted video_active in capture mode", tick);
     if (committed_slot < 0) fail("pong failed to commit FVI1 frame", tick);
     const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
     const uint32_t tr = base + 0x00200000u - 64u;
@@ -1656,8 +1652,8 @@ int main(int argc, char** argv) {
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     auto* top = new Vhdmi_pr_realcore_slot_riscv;
-    top->clk = 0; top->pixel_clk = 0;
-    top->reset = 1; top->pixel_reset_n = 0;
+    top->clk = 0;
+    top->reset = 1;
     top->pr_req = 0; top->pr_address = 0; top->gpo = 0;
     top->win_grant_valid = 1; top->win_waitrequest = 0;
     top->win_readdatavalid = 0; top->win_writeresponsevalid = 0;
@@ -1666,7 +1662,6 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t tick = 0;
-    bool video_active_seen = false;
     int committed_slot = -1;
     uint32_t last_seq = 0;
     auto step_sys = [&]() {
@@ -1694,15 +1689,13 @@ int main(int argc, char** argv) {
                 }
             }
         }
-        top->clk = 1; top->pixel_clk = 1; top->eval();
-        if (top->video_active) video_active_seen = true;
-        top->clk = 0; top->pixel_clk = 0; top->eval();
+        top->clk = 1; top->eval();
+            top->clk = 0; top->eval();
         ++tick;
     };
 
     for (int i = 0; i < 16; ++i) step_sys();
     top->reset = 0;
-    top->pixel_reset_n = 1;
     for (int i = 0; i < 16; ++i) step_sys();
 
     top->pr_address = 0; top->pr_req = 1;
@@ -1747,7 +1740,6 @@ int main(int argc, char** argv) {
 
     // Wait for a second FVI1 frame (~1.7M cycles) so firmware has finished drawing gradient+banner+box.
     for (int f = 0; f < 2200000 && last_seq < 2u; ++f) step_sys();
-    if (video_active_seen) fail("riscv asserted video_active in capture mode", tick);
     if (committed_slot < 0) fail("riscv failed to commit FVI1 frame", tick);
     const uint32_t base = 0x00a00000u + uint32_t(committed_slot) * 0x00200000u;
     const uint32_t tr = base + 0x00200000u - 64u;
@@ -1884,8 +1876,6 @@ int main(int argc, char** argv) {
     auto& root = *top->rootp;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -1899,45 +1889,38 @@ int main(int argc, char** argv) {
     top->eval();
 
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool video_active_seen = false;
     uint32_t cap_writes = 0;
     uint32_t wburst_rem = 0, wburst_addr = 0;
     bool cap_magic_seen = false;
     std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;  // 100 MHz
-            if (!top->clk) {
-                top->win_writeresponsevalid = 0;
-                if (top->win_write) {
-                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
-                    if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
-                    ++cap_writes;
-                    for (int w = 0; w < 4; ++w) {
-                        const uint32_t val = top->win_writedata[w];
-                        for (int b = 0; b < 4; ++b) {
-                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
-                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
-                        }
-                    }
-                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-                    wburst_addr = addr + 16u;
-                    if (wburst_rem == 0) top->win_writeresponsevalid = 1;
-                    for (uint32_t slot = 0; slot < 3u; ++slot) {
-                        const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
-                        const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
-                                               (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
-                        if (magic == 0x31495646u) cap_magic_seen = true;
+        next_sys += 5000;
+        if (!top->clk) {
+            top->win_writeresponsevalid = 0;
+            if (top->win_write) {
+                const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
+                ++cap_writes;
+                for (int w = 0; w < 4; ++w) {
+                    const uint32_t val = top->win_writedata[w];
+                    for (int b = 0; b < 4; ++b) {
+                        if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                            ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
                     }
                 }
+                if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                wburst_addr = addr + 16u;
+                if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+                for (uint32_t slot = 0; slot < 3u; ++slot) {
+                    const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
+                    const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
+                                           (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
+                    if (magic == 0x31495646u) cap_magic_seen = true;
+                }
             }
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;  // 74.25 MHz
-            top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
+        top->clk = !top->clk;
         top->eval();
         ++tick;
     };
@@ -1981,7 +1964,6 @@ int main(int argc, char** argv) {
     run_sys_cycles(24);
     top->gpo = 0;
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys_cycles(16);
 
     // 1. Check PR slot register ID 0xc0030006.
@@ -2085,10 +2067,10 @@ int main(int argc, char** argv) {
         }
         if (step_n * 10000ull >= 55000000ull) fail("timed out waiting for Spectrum capture + PZX tape load", tick);
     }
-    if (video_active_seen || !cap_magic_seen || cap_writes == 0 || !tape_decoded)
+    if (!cap_magic_seen || cap_writes == 0 || !tape_decoded)
         fail("Spectrum PR capture checks incomplete", tick);
 
-    std::printf("PASS spectrum_pr_slot cap_writes=%u FVI1=1 video_active=0 tape_decoded=1\n", cap_writes);
+    std::printf("PASS spectrum_pr_slot cap_writes=%u FVI1=1 tape_decoded=1\n", cap_writes);
     delete top;
     return 0;
 }
@@ -2197,8 +2179,6 @@ int main(int argc, char** argv) {
     auto& root = *top->rootp;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -2212,45 +2192,38 @@ int main(int argc, char** argv) {
     top->eval();
 
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool video_active_seen = false;
     uint32_t cap_writes = 0;
     uint32_t wburst_rem = 0, wburst_addr = 0;
     bool cap_magic_seen = false;
     std::vector<uint8_t> ddr(16u * 1024u * 1024u, 0u);
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;  // 100 MHz
-            if (!top->clk) {
-                top->win_writeresponsevalid = 0;
-                if (top->win_write) {
-                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
-                    if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
-                    ++cap_writes;
-                    for (int w = 0; w < 4; ++w) {
-                        const uint32_t val = top->win_writedata[w];
-                        for (int b = 0; b < 4; ++b) {
-                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
-                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
-                        }
-                    }
-                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-                    wburst_addr = addr + 16u;
-                    if (wburst_rem == 0) top->win_writeresponsevalid = 1;
-                    for (uint32_t slot = 0; slot < 3u; ++slot) {
-                        const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
-                        const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
-                                               (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
-                        if (magic == 0x31495646u) cap_magic_seen = true;
+        next_sys += 5000;
+        if (!top->clk) {
+            top->win_writeresponsevalid = 0;
+            if (top->win_write) {
+                const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                if (addr + 16u > ddr.size()) fail("capture write out of 16 MiB range", tick);
+                ++cap_writes;
+                for (int w = 0; w < 4; ++w) {
+                    const uint32_t val = top->win_writedata[w];
+                    for (int b = 0; b < 4; ++b) {
+                        if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                            ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
                     }
                 }
+                if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                wburst_addr = addr + 16u;
+                if (wburst_rem == 0) top->win_writeresponsevalid = 1;
+                for (uint32_t slot = 0; slot < 3u; ++slot) {
+                    const uint32_t tr = 0x00a00000u + slot * 0x00200000u + 0x00200000u - 64u + 44u;
+                    const uint32_t magic = uint32_t(ddr[tr]) | (uint32_t(ddr[tr + 1]) << 8) |
+                                           (uint32_t(ddr[tr + 2]) << 16) | (uint32_t(ddr[tr + 3]) << 24);
+                    if (magic == 0x31495646u) cap_magic_seen = true;
+                }
             }
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;  // 74.25 MHz
-            top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
+        top->clk = !top->clk;
         top->eval();
         ++tick;
     };
@@ -2282,7 +2255,6 @@ int main(int argc, char** argv) {
     run_sys_cycles(24);
     top->gpo = 0;
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys_cycles(16);
 
     // 1. Check PR slot register ID 0xc0030007.
@@ -2385,10 +2357,10 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    if (!medium_ready || video_active_seen || !cap_magic_seen || cap_writes == 0)
+    if (!medium_ready || !cap_magic_seen || cap_writes == 0)
         fail("C64 PR capture checks incomplete", tick);
 
-    std::printf("PASS c64_pr_slot cap_writes=%u FVI1=1 video_active=0 disk_medium=1\n", cap_writes);
+    std::printf("PASS c64_pr_slot cap_writes=%u FVI1=1 disk_medium=1\n", cap_writes);
     delete top;
     return 0;
 }
@@ -2565,8 +2537,6 @@ int main(int argc, char** argv) {
     auto& root = *top->rootp;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -2587,7 +2557,6 @@ int main(int argc, char** argv) {
     std::deque<PendingResp> ddr_queue;
     uint32_t wburst_rem = 0, wburst_addr = 0, cap_writes = 0;
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool video_active_seen = false;
 
     auto read_beat = [&](uint32_t byte_addr) -> std::array<uint32_t, 4> {
         std::array<uint32_t, 4> beat{};
@@ -2612,54 +2581,48 @@ int main(int argc, char** argv) {
     };
 
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;  // 100 MHz
-            if (!top->clk) {
-                // Falling clk edge: prepare next rising clk inputs for DDR window model.
-                top->win_readdatavalid = 0;
-                top->win_writeresponsevalid = 0;
-                if (top->win_read && top->win_write) fail("simultaneous win_read and win_write", tick);
-                if ((top->win_read || top->win_write) && !top->win_grant_valid)
-                    fail("issued DDR transaction before win_grant_valid", tick);
-                // Deterministic intermittent waitrequest backpressure.
-                top->win_waitrequest = ((tick / 3) % 5 == 0) ? 1 : 0;
-                if ((top->win_read || top->win_write) && !top->win_waitrequest) {
-                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-                    const uint32_t addr = (top->win_write && wburst_rem > 0) ? wburst_addr : top->win_address;
-                    if (addr + 16u > ddr.size() || (addr & 0xfu) != 0)
-                        fail("invalid DDR address/alignment", tick);
-                    if (top->win_write) {
-                        write_beat(addr, top->win_writedata, top->win_byteenable);
-                        if (addr >= 0x00a00000u) ++cap_writes;
-                        if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-                        wburst_addr = addr + 16u;
-                        if (wburst_rem == 0) ddr_queue.push_back({2, true, {}});
-                    } else {
-                        if (bc != 1u || wburst_rem != 0) fail("invalid read burst", tick);
-                        ddr_queue.push_back({3, false, read_beat(addr)});
-                    }
-                }
-                if (!ddr_queue.empty()) {
-                    auto& front = ddr_queue.front();
-                    if (front.delay > 0) {
-                        --front.delay;
-                    } else {
-                        if (front.write) {
-                            top->win_writeresponsevalid = 1;
-                        } else {
-                            top->win_readdatavalid = 1;
-                            for (int w = 0; w < 4; ++w) top->win_readdata[w] = front.data[w];
-                        }
-                        ddr_queue.pop_front();
-                    }
+        next_sys += 5000;
+        if (!top->clk) {
+            // Falling clk edge: prepare next rising clk inputs for DDR window model.
+            top->win_readdatavalid = 0;
+            top->win_writeresponsevalid = 0;
+            if (top->win_read && top->win_write) fail("simultaneous win_read and win_write", tick);
+            if ((top->win_read || top->win_write) && !top->win_grant_valid)
+                fail("issued DDR transaction before win_grant_valid", tick);
+            // Deterministic intermittent waitrequest backpressure.
+            top->win_waitrequest = ((tick / 3) % 5 == 0) ? 1 : 0;
+            if ((top->win_read || top->win_write) && !top->win_waitrequest) {
+                const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                const uint32_t addr = (top->win_write && wburst_rem > 0) ? wburst_addr : top->win_address;
+                if (addr + 16u > ddr.size() || (addr & 0xfu) != 0)
+                    fail("invalid DDR address/alignment", tick);
+                if (top->win_write) {
+                    write_beat(addr, top->win_writedata, top->win_byteenable);
+                    if (addr >= 0x00a00000u) ++cap_writes;
+                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                    wburst_addr = addr + 16u;
+                    if (wburst_rem == 0) ddr_queue.push_back({2, true, {}});
+                } else {
+                    if (bc != 1u || wburst_rem != 0) fail("invalid read burst", tick);
+                    ddr_queue.push_back({3, false, read_beat(addr)});
                 }
             }
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;  // 74.25 MHz
-            top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk && top->video_active) video_active_seen = true;
+            if (!ddr_queue.empty()) {
+                auto& front = ddr_queue.front();
+                if (front.delay > 0) {
+                    --front.delay;
+                } else {
+                    if (front.write) {
+                        top->win_writeresponsevalid = 1;
+                    } else {
+                        top->win_readdatavalid = 1;
+                        for (int w = 0; w < 4; ++w) top->win_readdata[w] = front.data[w];
+                    }
+                    ddr_queue.pop_front();
+                }
+            }
         }
+        top->clk = !top->clk;
         top->eval();
         ++tick;
     };
@@ -2689,7 +2652,6 @@ int main(int argc, char** argv) {
     run_sys_cycles(24);
     top->gpo = 0;
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys_cycles(16);
 
     // 1. Check PR slot register ID 0xc0030009 while win_grant_valid == 0.
@@ -2811,8 +2773,8 @@ int main(int argc, char** argv) {
             cap_writes);
         fail("68000 diagnostic did not complete ($0400 != $C0DE)", tick);
     }
-    if (video_active_seen || !has_fv56() || cap_writes == 0)
-        fail("Atari ST raw FV56 capture missing or video_active stayed high", tick);
+    if (!has_fv56() || cap_writes == 0)
+        fail("Atari ST raw FV56 capture missing", tick);
 
     // 6. Upload a 360 KiB .st floppy image while running via GP media opcodes.
     std::vector<uint8_t> disk(368640u);
@@ -2846,7 +2808,7 @@ int main(int argc, char** argv) {
     if (gp(29, 2, 0) != 2u) fail("hold dropped Atari ST firmware", tick);
     gp(2, 0, 1);
 
-    std::printf("PASS atari_st_pr_slot cap_writes=%u FV56=1 video_active=0\n", cap_writes);
+    std::printf("PASS atari_st_pr_slot cap_writes=%u FV56=1\n", cap_writes);
     delete top;
     return 0;
 }
@@ -2946,8 +2908,6 @@ int main(int argc, char** argv) {
     auto& root = *top->rootp;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -2965,7 +2925,7 @@ int main(int argc, char** argv) {
     };
     uint32_t wburst_rem = 0, wburst_addr = 0;
     uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool video_active_seen = false, black_bg_seen = false, white_fg_seen = false, color_pixel_seen = false;
+    bool black_bg_seen = false, white_fg_seen = false, color_pixel_seen = false;
     bool cap_frame_seen = false;
     uint32_t last_cap_seq = 0;
     uint32_t cap_writes = 0;
@@ -2989,43 +2949,37 @@ int main(int argc, char** argv) {
         cap_frame_seen = true;
     };
     auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;
-            if (!top->clk) {
-                top->win_writeresponsevalid = 0;
-                if (top->win_write) {
-                    const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
-                    const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
-                    if (addr + 16u > ddr.size()) fail("Apple II capture write out of 16 MiB range", tick);
-                    ++cap_writes;
-                    for (int w = 0; w < 4; ++w) {
-                        const uint32_t val = top->win_writedata[w];
-                        for (int b = 0; b < 4; ++b) {
-                            if ((top->win_byteenable >> (w * 4 + b)) & 1u)
-                                ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
-                        }
+        next_sys += 5000;
+        if (!top->clk) {
+            top->win_writeresponsevalid = 0;
+            if (top->win_write) {
+                const uint32_t bc = top->win_burstcount ? top->win_burstcount : 1u;
+                const uint32_t addr = (wburst_rem == 0) ? (top->win_address & ~0xfu) : wburst_addr;
+                if (addr + 16u > ddr.size()) fail("Apple II capture write out of 16 MiB range", tick);
+                ++cap_writes;
+                for (int w = 0; w < 4; ++w) {
+                    const uint32_t val = top->win_writedata[w];
+                    for (int b = 0; b < 4; ++b) {
+                        if ((top->win_byteenable >> (w * 4 + b)) & 1u)
+                            ddr[addr + w * 4 + b] = static_cast<uint8_t>((val >> (b * 8)) & 0xffu);
                     }
-                    if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
-                    wburst_addr = addr + 16u;
-                    if (wburst_rem == 0) {
-                        top->win_writeresponsevalid = 1;
-                        for (int s = 0; s < 3; ++s) {
-                            const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
-                            const uint32_t seq = read_u32(tr + 0u);
-                            if (seq > last_cap_seq && read_u32(tr + 44u) == 0x31495646u && read_u32(tr + 40u) == seq) {
-                                last_cap_seq = seq;
-                                inspect_committed(s);
-                            }
+                }
+                if (wburst_rem == 0) wburst_rem = bc - 1u; else --wburst_rem;
+                wburst_addr = addr + 16u;
+                if (wburst_rem == 0) {
+                    top->win_writeresponsevalid = 1;
+                    for (int s = 0; s < 3; ++s) {
+                        const uint32_t tr = 0x00a00000u + uint32_t(s) * 0x00200000u + 0x00200000u - 64u;
+                        const uint32_t seq = read_u32(tr + 0u);
+                        if (seq > last_cap_seq && read_u32(tr + 44u) == 0x31495646u && read_u32(tr + 40u) == seq) {
+                            last_cap_seq = seq;
+                            inspect_committed(s);
                         }
                     }
                 }
             }
-            top->clk = !top->clk;
-        } else {
-            next_pix += 6734;
-            top->pixel_clk = !top->pixel_clk;
-            if (top->pixel_clk && top->video_active) video_active_seen = true;
         }
+        top->clk = !top->clk;
         top->eval();
         ++tick;
     };
@@ -3056,7 +3010,6 @@ int main(int argc, char** argv) {
     run_sys_cycles(24);
     top->gpo = 0;
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys_cycles(16);
 
     // 1. PR slot register ID 0xc003000a.
@@ -3152,7 +3105,6 @@ int main(int argc, char** argv) {
         }
     }
     if (!selftest_ok) fail("Apple II 6502 diagnostic self-test did not set $03F0 = $11", tick);
-    if (video_active_seen) fail("Apple II asserted video_active in capture mode", tick);
     if (!cap_frame_seen || !black_bg_seen || !white_fg_seen)
         fail("Apple II FVI1 text frame missing expected white-on-black pixels", tick);
 
@@ -3195,7 +3147,7 @@ int main(int argc, char** argv) {
     if (!motor_seen) fail("Apple II Disk II motor never turned on after 'B'", tick);
     if (!sector0_decoded) fail("Apple II Disk II sector 0 was not decoded into $0800..$08FF", tick);
 
-    std::printf("PASS apple2_pr_slot fvi1=560x192 seq=%u cap_writes=%u active_px=%u video_active=0 white_fg=1 black_bg=1 lores_color=1 selftest=0x11 sector0=1\n",
+    std::printf("PASS apple2_pr_slot fvi1=560x192 seq=%u cap_writes=%u active_px=%u white_fg=1 black_bg=1 lores_color=1 selftest=0x11 sector0=1\n",
                 last_cap_seq, cap_writes, active_px);
     delete top;
     return 0;
@@ -3284,7 +3236,7 @@ int main(int argc, char** argv) {
             'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
                 (MISTEROSS / 'boards/de25nano/shared-rtl/fes_computer_mailbox.v').read_bytes()
             ),
-            'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
+            'cores/fes-common/rtl/fes_computer_storage.v': p286.retarget_pc286_storage(storage_derived),
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
             'cores/fes-pc386/rtl/pc386_vga.sv': vga_derived,
@@ -3384,6 +3336,7 @@ int main(int argc, char** argv) {
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 
 [[noreturn]] static void fail(const char* msg, uint64_t tick) {
     std::fprintf(stderr, "FAIL[pc286] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
@@ -3395,8 +3348,6 @@ int main(int argc, char** argv) {
     auto* top = new Vhdmi_pr_realcore_slot_pc286;
     top->clk = 0;
     top->reset = 1;
-    top->pixel_clk = 0;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -3407,34 +3358,41 @@ int main(int argc, char** argv) {
     top->win_writeresponsevalid = 0;
     top->eval();
 
-    uint64_t next_sys = 0, next_pix = 0, tick = 0;
+    uint64_t tick = 0;
     bool saw_ddr_clear = false;
-    auto step_tick = [&]() {
-        if (next_sys <= next_pix) {
-            next_sys += 5000;
-            top->clk = !top->clk;
-            if (top->clk && top->win_write && top->win_address == 0x04000000u) {
-                saw_ddr_clear = true;
-            }
-        } else {
-            next_pix += 6734;
-            top->pixel_clk = !top->pixel_clk;
+    std::deque<uint64_t> reads, writes;
+    unsigned write_left = 0;
+    auto step_cycle = [&]() {
+        top->clk = 0;
+        top->win_readdatavalid = !reads.empty() && reads.front() <= tick;
+        if (top->win_readdatavalid) reads.pop_front();
+        top->win_writeresponsevalid = !writes.empty() && writes.front() <= tick;
+        if (top->win_writeresponsevalid) writes.pop_front();
+        top->win_readdata = {};
+        top->eval();
+        if (top->win_write && top->win_address == 0x04000000u) {
+            saw_ddr_clear = true;
         }
+        if (top->win_read && !top->win_waitrequest) {
+            uint64_t due = tick + 5;
+            if (!reads.empty() && due <= reads.back()) due = reads.back() + 1;
+            for (unsigned i = 0; i < top->win_burstcount; ++i) reads.push_back(due + i);
+        }
+        if (top->win_write && !top->win_waitrequest) {
+            if (!write_left) write_left = top->win_burstcount;
+            if (!write_left) fail("zero DDR write burst", tick);
+            if (!--write_left) writes.push_back(tick + 5);
+        }
+        top->clk = 1;
         top->eval();
         ++tick;
     };
     auto run_sys_cycles = [&](uint64_t cycles) {
-        int prev = top->clk;
-        for (uint64_t i = 0; i < cycles;) {
-            step_tick();
-            if (top->clk && !prev) ++i;
-            prev = top->clk;
-        }
+        for (uint64_t i = 0; i < cycles; ++i) step_cycle();
     };
 
     run_sys_cycles(16);
     top->reset = 0;
-    top->pixel_reset_n = 1;
     run_sys_cycles(16);
 
     top->pr_address = 0;
@@ -3479,7 +3437,43 @@ int main(int argc, char** argv) {
     run_sys_cycles(64);
     if (!saw_ddr_clear) fail("pc286_memory did not initiate DDR clear after execution release", tick);
 
-    std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1\n");
+    // A reconfigured slot can retain a running persona's drained=0. Hold
+    // slot reset while that state is present, then attach a paged ATA disk.
+    // The disk's verify write and read barrier must reach the DDR window.
+    for (unsigned launch = 0; launch < 2; ++launch) {
+        top->reset = 1;
+        top->gpo = 0;
+        run_sys_cycles(32);
+        reads.clear(); writes.clear(); write_left = 0;
+        top->reset = 0;
+        toggle = false;
+        run_sys_cycles(64);
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 1) fail("ATA disk not empty on slot entry", tick);
+        if (gp(16, 6, 0) != 0 || gp(16, 7, 0) != 0) fail("stale ATA flags or epoch", tick);
+        gp(17, 0, 0);
+        const uint16_t disk_words[] = {2048, 0, 16, 4, 32, 0, 0, 0};
+        for (unsigned i = 0; i < 8; ++i) gp(22, i, disk_words[i]);
+        gp(17, 0, 1);
+        bool disk_ready = false;
+        for (unsigned i = 0; i < 100; ++i) {
+            const uint16_t state = gp(16, 5, 0);
+            if (state == 3) { disk_ready = true; break; }
+            if (state != 4) fail("unexpected paged disk state after slot reset", tick);
+        }
+        if (!disk_ready) fail("paged disk verification stuck after slot reset", tick);
+
+        // Save and hold the machine as Linux does before switching to idle.
+        // Execution reset must retain media. Only slot reset starts a new session.
+        gp(2, 0, 1);
+        run_sys_cycles(64);
+        gp(17, 0, 3);  // Freeze
+        gp(17, 0, 5);  // Saved
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 3 || !(gp(16, 6, 0) & 2)) fail("lost frozen ATA disk", tick);
+    }
+
+    std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1 disk_relaunch=1\n");
     delete top;
     return 0;
 }
@@ -3579,9 +3573,7 @@ int main(int argc, char** argv) {{
     const std::size_t kRomLen = sizeof(kRom);
 
     top->clk = 0;
-    top->pixel_clk = 0;
     top->reset = 1;
-    top->pixel_reset_n = 0;
     top->pr_req = 0;
     top->pr_address = 0;
     top->gpo = 0;
@@ -3595,7 +3587,6 @@ int main(int argc, char** argv) {{
     std::uint32_t wburst_rem = 0, wburst_addr = 0;
     std::uint32_t last_cap_seq = 0;
     int committed_slot = -1;
-    bool video_active_seen = false;
     std::uint64_t cap_writes = 0;
     auto service_win = [&]() {{
         top->win_writeresponsevalid = 0;
@@ -3629,16 +3620,10 @@ int main(int argc, char** argv) {{
 
     auto step_clk = [&](int n) {{
         for (int i = 0; i < n; ++i) {{
-            pix_phase += 7425u;
-            bool adv_pix = (pix_phase >= 10000u);
-            if (adv_pix) pix_phase -= 10000u;
             service_win();
             top->clk = 1;
-            if (adv_pix) top->pixel_clk = 1;
             top->eval();
-            if (top->video_active) video_active_seen = true;
-            top->clk = 0;
-            if (adv_pix) top->pixel_clk = 0;
+                    top->clk = 0;
             top->eval();
             ++tick;
         }}
@@ -3646,7 +3631,6 @@ int main(int argc, char** argv) {{
 
     step_clk(20);
     top->reset = 0;
-    top->pixel_reset_n = 1;
     step_clk(16);
 
     top->pr_req = 1;
@@ -3728,7 +3712,6 @@ int main(int argc, char** argv) {{
     for (int tries = 0; tries < 60 && last_cap_seq == warmup_seq; ++tries) {{
         step_clk(100000);
     }}
-    if (video_active_seen) fail("asserted video_active in capture mode", tick);
     if (committed_slot < 0 || last_cap_seq == warmup_seq) fail("no post-warmup FVI1 frame committed", tick);
     const std::uint32_t base = 0x00a00000u + std::uint32_t(committed_slot) * 0x00200000u;
     const std::uint32_t tr = base + 0x00200000u - 64u;
@@ -3942,6 +3925,184 @@ int main(int argc, char** argv) {
                     r'display_opcode\s*==\s*7\'h12\s*&&\s*display_index\s*==\s*8\'h09\)\s*'
                     r'\?\s*16\'h0008\s*:\s*16\'d0;',
                 )
+
+
+    def test_phase3_removed_video_mux_and_pixel_ports(self):
+        import re
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        for gone in ('pr_video_mux.v', 'persona_idle_b2.sdc', 'persona_486sx_b2.sdc'):
+            self.assertFalse((shell_dir / gone).exists(), msg=f'{gone} should be deleted')
+        audio_mux = (shell_dir / 'pr_audio_mux.v').read_text(encoding='utf-8')
+        self.assertIn('module fes_hdmi_pr_audio_mux', audio_mux)
+        self.assertNotIn('pixel_clk', audio_mux)
+        self.assertNotIn('machine_video', audio_mux)
+        self.assertNotIn('video_active', audio_mux)
+
+        wrappers = [
+            shell_dir / 'personas_realcore.v',
+            shell_dir / 'persona_zx81_wrapper.v',
+            shell_dir / 'persona_486sx_wrapper.v',
+            shell_dir / 'persona_pong_wrapper.v',
+            shell_dir / 'persona_riscv_wrapper.v',
+            MISTEROSS / 'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_wrapper.v',
+            shell_dir / 'persona_c64_wrapper.v',
+            shell_dir / 'persona_pcxt_wrapper.v',
+            shell_dir / 'persona_atari_st_wrapper.v',
+            shell_dir / 'persona_apple2_wrapper.v',
+            shell_dir / 'persona_pc286_wrapper.v',
+            shell_dir / 'persona_sg1000_wrapper.v',
+            shell_dir / 'persona_coleco_wrapper.v',
+            shell_dir / 'persona_sms_wrapper.v',
+        ]
+        for wp in wrappers:
+            with self.subTest(wrapper=wp.name):
+                text = wp.read_text(encoding='utf-8')
+                m = re.search(r'module\s+\w+\s*(?:#\s*\(.*?\)\s*)?\((.*?)\);', text, re.S)
+                self.assertIsNotNone(m, msg=f'no module header in {wp.name}')
+                ports = m.group(1)
+                for forbidden in ('pixel_clk', 'pixel_reset_n', 'machine_video', 'video_active'):
+                    self.assertNotIn(forbidden, ports, msg=f'{wp.name} still declares {forbidden}')
+
+        repo_root = MISTEROSS.parents[1]
+        expected_iface = producer.interface_sha256() if hasattr(producer, 'interface_sha256') else producer.canonical_sha256(producer.INTERFACE_SPEC)
+        for rel in (
+            'sources/libmister-runtime/src/native/de25_hdmi_pr_shell.cpp',
+            'sources/FogCast/internal/hdmiprshell/bundle.go',
+            'platform/embedded/fesos/prshell/bundle.go',
+        ):
+            with self.subTest(consumer=rel):
+                ctext = (repo_root / rel).read_text(encoding='utf-8')
+                self.assertIn(expected_iface, ctext, msg=f'{rel} interface_sha256 pin drifted from {expected_iface}')
+
+    def test_static_fit_only_hold_guardband_leaves_signoff_unchanged(self):
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        sdc = (shell_dir / 'clocks_b2_static.sdc').read_text(encoding='utf-8')
+        guard = 'if {$::quartus(nameofexecutable) eq "quartus_fit"} {'
+        self.assertEqual(sdc.count(guard), 1)
+        block = sdc.split(guard, 1)[1].split('}', 1)[0]
+        for pair in (
+            '-from $static_video_clock -to $static_sys_clock 0.040',
+            '-from $static_sys_clock -to $static_audio_clock 0.040',
+            '-from $static_i2s_word_clock -to $static_audio_clock 0.040',
+        ):
+            self.assertIn(
+                f'set_clock_uncertainty -hold -add -enable_same_physical_edge {pair}',
+                block,
+            )
+        self.assertNotIn('fault_v_pix', sdc)
+        self.assertNotIn('fault_h_pix', sdc)
+        self.assertNotIn('fault_lane_pix', sdc)
+        self.assertNotIn('fault_', sdc.split(guard, 1)[1])
+        self.assertNotIn('set_min_delay', sdc.split(guard, 1)[1])
+        self.assertNotIn('set_false_path', sdc.split(guard, 1)[1])
+        # Verify clocks_min.sdc still enforces set_min_delay 0.000 on frame_end_meta untouched.
+        clocks_min = (MISTEROSS / 'boards/de25nano/scanout/clocks_min.sdc').read_text(encoding='utf-8')
+        self.assertIn('set_min_delay 0.000 -from $launches -to $captures', clocks_min)
+
+    def test_stereo_pr_slot_audio_boundary(self):
+        import re
+        import shutil
+        import subprocess
+        import tempfile
+
+        shell_dir = MISTEROSS / producer.SHELL_DIR
+        audio_mux = (shell_dir / 'pr_audio_mux.v').read_text(encoding='utf-8')
+        self.assertIn('slot_audio_left', audio_mux)
+        self.assertIn('slot_audio_right', audio_mux)
+        self.assertNotIn('slot_audio_sample', audio_mux)
+
+        explore = (MISTEROSS / 'boards/de25nano/link-proof/hdmi-shell-explore/explore.py').read_text(encoding='utf-8')
+        self.assertIn('.slot_audio_left(slot_audio_left),', explore)
+        self.assertIn('.slot_audio_right(slot_audio_right),', explore)
+        self.assertIn('.audio_left(slot_audio_left),', explore)
+        self.assertIn('.audio_right(slot_audio_right)', explore)
+        self.assertNotIn('slot_audio_sample', explore)
+
+        wrappers = [
+            shell_dir / 'personas_realcore.v',
+            shell_dir / 'persona_zx81_wrapper.v',
+            shell_dir / 'persona_486sx_wrapper.v',
+            shell_dir / 'persona_pong_wrapper.v',
+            shell_dir / 'persona_riscv_wrapper.v',
+            MISTEROSS / 'boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum_wrapper.v',
+            shell_dir / 'persona_c64_wrapper.v',
+            shell_dir / 'persona_pcxt_wrapper.v',
+            shell_dir / 'persona_atari_st_wrapper.v',
+            shell_dir / 'persona_apple2_wrapper.v',
+            shell_dir / 'persona_pc286_wrapper.v',
+            shell_dir / 'persona_sg1000_wrapper.v',
+            shell_dir / 'persona_coleco_wrapper.v',
+            shell_dir / 'persona_sms_wrapper.v',
+        ]
+        for wp in wrappers:
+            with self.subTest(wrapper=wp.name):
+                text = wp.read_text(encoding='utf-8')
+                m = re.search(r'module\s+\w+\s*(?:#\s*\(.*?\)\s*)?\((.*?)\);', text, re.S)
+                self.assertIsNotNone(m, msg=f'no module header in {wp.name}')
+                ports = m.group(1)
+                self.assertIn('audio_left', ports, msg=f'{wp.name} missing audio_left')
+                self.assertIn('audio_right', ports, msg=f'{wp.name} missing audio_right')
+                self.assertNotIn('audio_sample', ports, msg=f'{wp.name} still declares audio_sample')
+
+        sx_text = (shell_dir / 'persona_486sx_wrapper.v').read_text(encoding='utf-8')
+        self.assertIn('.sample_left(sys_sample_left),', sx_text)
+        self.assertIn('.sample_right(sys_sample_right),', sx_text)
+        self.assertIn('audio_left   <= sys_sample_left;', sx_text)
+        self.assertIn('audio_right  <= sys_sample_right;', sx_text)
+
+        verilator = shutil.which('verilator')
+        if not verilator:
+            self.skipTest('verilator not installed')
+        with tempfile.TemporaryDirectory(prefix='fes-pr-audio-mux-') as tmp:
+            tdir = Path(tmp)
+            tb = tdir / 'tb.cpp'
+            tb.write_text(
+                '#include "Vfes_hdmi_pr_audio_mux.h"\n'
+                '#include <cstdint>\n'
+                '#include <cstdlib>\n'
+                '#include <iostream>\n'
+                'static void tick(Vfes_hdmi_pr_audio_mux& m) {\n'
+                '    m.clk_sys = 0; m.eval();\n'
+                '    m.clk_sys = 1; m.eval();\n'
+                '}\n'
+                'static void check(bool ok, const char* msg) {\n'
+                '    if (!ok) { std::cerr << "FAIL: " << msg << "\\n"; std::exit(1); }\n'
+                '}\n'
+                'int main() {\n'
+                '    Vfes_hdmi_pr_audio_mux m;\n'
+                '    m.pr_frozen = 0; m.menu_audio_active = 0; m.audio_lrclk = 0;\n'
+                '    m.slot_audio_left = 0x1234; m.slot_audio_right = 0x5678;\n'
+                '    m.menu_audio_left = 0xaaaa; m.menu_audio_right = 0xbbbb;\n'
+                '    tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0x1234, "slot left passthrough");\n'
+                '    check(m.latched_audio_right == 0x5678, "slot right passthrough");\n'
+                '    check(m.menu_audio_pop == 0, "no pop while lrclk low");\n'
+                '    m.pr_frozen = 1; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0xaaaa && m.latched_audio_right == 0xbbbb, "frozen selects menu stereo");\n'
+                '    m.pr_frozen = 0; m.menu_audio_active = 1; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0xaaaa && m.latched_audio_right == 0xbbbb, "menu_audio_active selects menu stereo");\n'
+                '    m.menu_audio_active = 0; tick(m); tick(m);\n'
+                '    check(m.latched_audio_left == 0x1234 && m.latched_audio_right == 0x5678, "unfrozen returns slot stereo");\n'
+                '    m.audio_lrclk = 1;\n'
+                '    int pops = 0;\n'
+                '    for (int i = 0; i < 6; ++i) { tick(m); pops += m.menu_audio_pop; }\n'
+                '    check(pops == 1, "single-cycle menu_audio_pop on lrclk rising edge");\n'
+                '    std::cout << "PASS\\n";\n'
+                '    return 0;\n'
+                '}\n',
+                encoding='utf-8',
+            )
+            subprocess.run(
+                [verilator, '--cc', '--exe', '--build', '--quiet', '-Wall',
+                 '-Wno-UNUSED', '-Wno-SYNCASYNCNET', '-Wno-DECLFILENAME',
+                 '--prefix', 'Vfes_hdmi_pr_audio_mux',
+                 '--Mdir', str(tdir / 'obj'),
+                 str(shell_dir / 'pr_audio_mux.v'), str(tb),
+                 '-o', str(tdir / 'sim')],
+                check=True,
+            )
+            out = subprocess.run([str(tdir / 'sim')], check=True, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), 'PASS')
 
 
 if __name__ == '__main__':

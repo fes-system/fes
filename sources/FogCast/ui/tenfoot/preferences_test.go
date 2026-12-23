@@ -47,13 +47,13 @@ func (s *queuedPreferenceStore) WritePreferences(data []byte) error {
 func (s *queuedPreferenceStore) PreferenceSaveState() PreferenceSaveState { return s.state }
 
 func TestPreferenceStoreQueuedSettingsShowPendingAndFailure(t *testing.T) {
-	store := &queuedPreferenceStore{data: []byte(`{"layout":"grid"}`)}
-	app := catalogApp(8)
+	store := &queuedPreferenceStore{data: []byte(`{"safe_area_pct":0.05}`)}
+	app := catalogApp()
 	if err := app.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
 	app.settingsOpen = true
-	app.HandleCommand(CmdLayoutCycle, app.lastInput)
+	app.HandleCommand(CmdSafeAreaIn, app.lastInput)
 	if app.prefsWriteWarned || !strings.Contains(app.Snapshot().Settings.Hint, "Settings waiting to save") {
 		t.Fatal("queued save reported as failed or durable")
 	}
@@ -70,8 +70,8 @@ func TestPreferenceStoreQueuedSettingsShowPendingAndFailure(t *testing.T) {
 func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	const guid = "0300cb231f08000001e4000010010000"
 	initial := tenfootPrefs{
-		SafeAreaPct: 0.08, Layout: "shelf", AttractEnabled: boolPtr(false),
-		Home: "rooms", HomeRoom: " arcade ",
+		SafeAreaPct: 0.08, AttractEnabled: boolPtr(false),
+		HomeRoom:      " arcade ",
 		ReducedMotion: true, Surround: boolPtr(false), Theme: "preserved-theme", UpdateChannel: "experimental",
 		Controllers: map[string]inputmap.Profile{guid: {Preset: inputmap.PresetSwapAB}},
 	}
@@ -80,16 +80,16 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &testPreferenceStore{data: data}
-	app := catalogApp(8)
+	app := catalogApp()
 	path := filepath.Join(t.TempDir(), "unused.json")
 	app.SetPrefsPath(path)
 	if err = app.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
-	if app.safeAreaPct != 0.08 || app.grid.Mode != LayoutShelf || !app.attractDisabled || app.attractPrefEnabled ||
+	if app.safeAreaPct != 0.08 || !app.attractDisabled || app.attractPrefEnabled ||
 		app.homeRoom != "arcade" || !app.reducedMotion || app.surround {
-		t.Fatalf("stored settings were not applied: safe=%v layout=%v attract=%v home=%q motion=%v surround=%v",
-			app.safeAreaPct, app.grid.Mode, app.attractDisabled, app.homeRoom, app.reducedMotion, app.surround)
+		t.Fatalf("stored settings were not applied: safe=%v attract=%v home=%q motion=%v surround=%v",
+			app.safeAreaPct, app.attractDisabled, app.homeRoom, app.reducedMotion, app.surround)
 	}
 	if ch := app.UpdateChannel(); ch != "experimental" {
 		t.Fatalf("update channel = %q, want the stored experimental", ch)
@@ -101,38 +101,38 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	if remap, err := savedRemap(app, guid); err != nil || remap == nil {
 		t.Fatalf("controller profile did not read store: %v %v", remap, err)
 	}
-	app.HandleCommand(CmdLayoutCycle, app.lastInput)
+	app.HandleCommand(CmdSafeAreaIn, app.lastInput)
 	if store.writeCalls != 1 {
 		t.Fatalf("writes = %d", store.writeCalls)
 	}
 	if _, err = os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("store write touched preference path: %v", err)
 	}
-	restored := newTestApp(nil, 1280, 720, 10)
+	restored := newTestApp(nil, 1280, 720)
 	if err = restored.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
-	if restored.grid.Mode != LayoutList || restored.safeAreaPct != 0.08 || !restored.reducedMotion || restored.surround {
-		t.Fatalf("recreated App did not restore updated settings: mode=%v safe=%v motion=%v surround=%v", restored.grid.Mode, restored.safeAreaPct, restored.reducedMotion, restored.surround)
+	if restored.safeAreaPct != app.safeAreaPct || restored.safeAreaPct == 0.08 || !restored.reducedMotion || restored.surround {
+		t.Fatalf("recreated App did not restore updated settings: safe=%v motion=%v surround=%v", restored.safeAreaPct, restored.reducedMotion, restored.surround)
 	}
 	prefs, err := decodeTenfootPrefs(store.data)
 	if err != nil || prefs.Theme != initial.Theme || len(prefs.Controllers) != 1 {
-		t.Fatalf("saving layout discarded unrelated preferences: %#v %v", prefs, err)
+		t.Fatalf("saving the safe area discarded unrelated preferences: %#v %v", prefs, err)
 	}
 }
 
 func TestPreferenceStoreRejectsFailedLoadAndLateInstall(t *testing.T) {
-	app := newTestApp(platformFixtureClient(), 1280, 720, 10)
-	app.SetLayout(LayoutShelf)
+	app := newTestApp(platformFixtureClient(), 1280, 720)
+	app.SetSafeAreaPct(0.05)
 	readFailure := errors.New("storage unavailable")
 	if err := app.SetPreferenceStore(&testPreferenceStore{readErr: readFailure}); !errors.Is(err, readFailure) {
 		t.Fatalf("read failure = %v", err)
 	}
-	for _, malformed := range []string{"", " ", "null", "[]", `{"layout":`, `{"layout":true}`} {
+	for _, malformed := range []string{"", " ", "null", "[]", `{"safe_area_pct":`, `{"safe_area_pct":"wide"}`} {
 		if err := app.SetPreferenceStore(&testPreferenceStore{data: []byte(malformed)}); err == nil {
 			t.Fatalf("malformed record accepted: %q", malformed)
 		}
-		if app.preferenceStore != nil || app.grid.Mode != LayoutShelf {
+		if app.preferenceStore != nil || app.safeAreaPct != 0.05 {
 			t.Fatal("failed load changed App")
 		}
 	}
@@ -155,21 +155,21 @@ func TestPreferenceStoreWriteFailureLeavesSavedRecord(t *testing.T) {
 		stateWarnWriter = oldWriter
 		stateWarnMu.Unlock()
 	})
-	store := &testPreferenceStore{data: []byte(`{"safe_area_pct":0.08,"layout":"grid"}`), writeErr: errors.New("flush failed")}
-	app := catalogApp(8)
+	store := &testPreferenceStore{data: []byte(`{"safe_area_pct":0.08}`), writeErr: errors.New("flush failed")}
+	app := catalogApp()
 	if err := app.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
-	app.HandleCommand(CmdLayoutCycle, app.lastInput)
+	app.HandleCommand(CmdSafeAreaIn, app.lastInput)
 	if store.writeCalls != 1 || !strings.Contains(warning.String(), "flush failed") {
 		t.Fatalf("write attempts=%d warning=%q", store.writeCalls, warning.String())
 	}
-	restored := newTestApp(nil, 1280, 720, 10)
-	if err := restored.SetPreferenceStore(store); err != nil || restored.grid.Mode != LayoutGrid {
-		t.Fatalf("failed write changed saved settings: layout=%v error=%v", restored.grid.Mode, err)
+	restored := newTestApp(nil, 1280, 720)
+	if err := restored.SetPreferenceStore(store); err != nil || restored.safeAreaPct != 0.08 {
+		t.Fatalf("failed write changed saved settings: safe=%v error=%v", restored.safeAreaPct, err)
 	}
 	store.data = []byte(`invalid`)
-	app.HandleCommand(CmdLayoutCycle, app.lastInput)
+	app.HandleCommand(CmdSafeAreaIn, app.lastInput)
 	if store.writeCalls != 1 {
 		t.Fatal("unreadable existing preferences were overwritten")
 	}
@@ -179,11 +179,9 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 	const guid = "0300cb231f08000001e4000010010000"
 	initial := tenfootPrefs{
 		SafeAreaPct:      0.08,
-		Layout:           "shelf",
 		AttractEnabled:   boolPtr(false),
 		Theme:            theme.NameNight,
 		UpdateChannel:    "nightly",
-		Home:             "rooms",
 		HomeRoom:         "computers",
 		ReducedMotion:    true,
 		Surround:         boolPtr(false),
@@ -200,7 +198,7 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 	}
 	runResetCheck := func(t *testing.T, store PreferenceStore, readBack func() ([]byte, error)) {
 		t.Helper()
-		app := catalogApp(8)
+		app := catalogApp()
 		unusedDir := t.TempDir()
 		prefsPath := filepath.Join(unusedDir, "tenfoot.json")
 		drivesPath := filepath.Join(unusedDir, "drives.json")
@@ -229,10 +227,10 @@ func TestPreferenceStoreRestoresExtendedFieldsAndFactoryResets(t *testing.T) {
 		if app.settingsStatus != "" || app.PadProfileGeneration() <= genBefore || len(app.padProfiles) != 0 {
 			t.Fatalf("factory reset failed: settingsStatus=%q status=%q gen=%d->%d profiles=%d", app.settingsStatus, app.status, genBefore, app.PadProfileGeneration(), len(app.padProfiles))
 		}
-		if app.safeAreaPct != DefaultSafeAreaPct || app.grid.Mode != LayoutGrid || app.allCores || app.reducedMotion || !app.surround ||
+		if app.safeAreaPct != DefaultSafeAreaPct || app.allCores || app.reducedMotion || !app.surround ||
 			app.setup.done || len(app.firmwareCardSeen) != 0 || app.themeSpec != "" || app.kitName != "Bench Kit" {
-			t.Fatalf("unexpected post-reset App state: safe=%v layout=%v allCores=%v motion=%v surround=%v setup=%+v fw=%v themeSpec=%q kitName=%q",
-				app.safeAreaPct, app.grid.Mode, app.allCores, app.reducedMotion, app.surround, app.setup, app.firmwareCardSeen, app.themeSpec, app.kitName)
+			t.Fatalf("unexpected post-reset App state: safe=%v allCores=%v motion=%v surround=%v setup=%+v fw=%v themeSpec=%q kitName=%q",
+				app.safeAreaPct, app.allCores, app.reducedMotion, app.surround, app.setup, app.firmwareCardSeen, app.themeSpec, app.kitName)
 		}
 		if _, err := os.Stat(prefsPath); err != nil {
 			t.Fatalf("PreferenceStore reset touched prefsPath: %v", err)

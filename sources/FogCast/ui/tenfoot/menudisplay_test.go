@@ -2,11 +2,12 @@ package tenfoot
 
 import (
 	"context"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/menudisplay"
@@ -40,8 +41,8 @@ func TestMenuDisplayForces720p(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := app.Snapshot()
-	if snap.Grid.Width != 1280 || snap.Grid.Height != 720 {
-		t.Fatalf("grid %dx%d", snap.Grid.Width, snap.Grid.Height)
+	if snap.Screen.Width != 1280 || snap.Screen.Height != 720 {
+		t.Fatalf("grid %dx%d", snap.Screen.Width, snap.Screen.Height)
 	}
 }
 
@@ -101,8 +102,8 @@ func TestTenfootMenuDisplayIsChangeDrivenAnd720p(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := app.Snapshot()
-	if snap.Grid.Width != 1280 || snap.Grid.Height != 720 {
-		t.Fatalf("grid %dx%d despite -width/-height", snap.Grid.Width, snap.Grid.Height)
+	if snap.Screen.Width != 1280 || snap.Screen.Height != 720 {
+		t.Fatalf("grid %dx%d despite -width/-height", snap.Screen.Width, snap.Screen.Height)
 	}
 	dev.Clear(gfx.RGB(1, 2, 3))
 	dev.Present()

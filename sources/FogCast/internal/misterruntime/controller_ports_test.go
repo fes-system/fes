@@ -51,7 +51,7 @@ func TestControllerNeutralRetirementRequiresFreshSafeObservation(t *testing.T) {
 		name      string
 		status    Protocol2Response
 		statusErr error
-		buttons   uint8
+		buttons   uint16
 		success   bool
 	}{
 		{"clean idle", Protocol2Response{OK: true, State: "idle"}, nil, 0, true},

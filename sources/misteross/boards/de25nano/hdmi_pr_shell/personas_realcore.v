@@ -5,8 +5,6 @@
 module hdmi_pr_realcore_slot_idle (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -24,9 +22,8 @@ module hdmi_pr_realcore_slot_idle (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0] PERSONA_ID = 32'hc0030001;
 
@@ -36,7 +33,6 @@ module hdmi_pr_realcore_slot_idle (
     (* preserve, dont_merge *) reg [31:0]  gpo_q;
     (* preserve, dont_merge *) reg         win_wait_q, win_rvalid_q, win_wresp_q;
     (* preserve, dont_merge *) reg [127:0] win_rdata_q;
-    (* preserve, dont_merge *) reg         diag_en_q;
     reg        pipe1_valid;
     reg [7:0]  pipe1_addr;
     reg [31:0] mem_q, counter;
@@ -64,8 +60,8 @@ module hdmi_pr_realcore_slot_idle (
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
-            audio_sample   <= 16'd0;
-            diag_en_q      <= 1'b0;
+            audio_left     <= 16'd0;
+            audio_right    <= 16'd0;
             win_address    <= 28'd0;
             win_burstcount <= 8'd0;
             win_read       <= 1'b0;
@@ -90,10 +86,10 @@ module hdmi_pr_realcore_slot_idle (
                 end
             end
             gpi          <= gpo_q ^ counter ^ PERSONA_ID ^ {28'd0, grant_q, win_wait_q, win_rvalid_q, win_wresp_q} ^ win_rdata_fold;
-            audio_sample <= (req_q && addr_q == 8'hff) ? gpo_q[15:0] : 16'd0;
+            audio_left   <= (req_q && addr_q == 8'hff) ? gpo_q[15:0]  : 16'd0;
+            audio_right  <= (req_q && addr_q == 8'hff) ? gpo_q[31:16] : 16'd0;
 
             if (req_q && addr_q == 8'hff) begin
-                diag_en_q      <= gpo_q[3];
                 win_address    <= gpo_q[27:0] ^ counter[27:0];
                 win_burstcount <= addr_q;
                 win_read       <= grant_q && gpo_q[0];
@@ -101,34 +97,8 @@ module hdmi_pr_realcore_slot_idle (
                 win_writedata  <= {win_rdata_q[95:0], gpo_q};
                 win_byteenable <= gpo_q[15:0] ^ counter[15:0];
             end else begin
-                diag_en_q <= 1'b0;
                 win_read  <= 1'b0;
                 win_write <= 1'b0;
-            end
-        end
-    end
-
-    (* preserve, dont_merge, async_reg = "true",
-       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
-    reg [1:0] pix_diag_sync;
-    (* preserve, dont_merge *) reg pix_rst_n_q;
-    reg [23:0] pix_counter;
-
-    always @(posedge pixel_clk) begin
-        pix_rst_n_q   <= pixel_reset_n;
-        pix_diag_sync <= {pix_diag_sync[0], diag_en_q};
-        if (!pix_rst_n_q) begin
-            pix_counter   <= 24'd0;
-            machine_video <= 28'd0;
-            video_active  <= 1'b0;
-        end else begin
-            pix_counter <= pix_counter + 24'd1;
-            if (pix_diag_sync[1]) begin
-                video_active  <= 1'b1;
-                machine_video <= {1'b1, pix_counter[2:0], pix_counter};
-            end else begin
-                video_active  <= 1'b0;
-                machine_video <= 28'd0;
             end
         end
     end

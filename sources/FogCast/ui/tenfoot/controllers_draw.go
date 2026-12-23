@@ -31,7 +31,7 @@ type controllersSheet struct {
 	scale  float64
 }
 
-func newControllersSheet(grid Grid) controllersSheet {
+func newControllersSheet(grid Screen) controllersSheet {
 	w, h := grid.contentWidth(), grid.contentHeight()
 	scale := math.Min(float64(w)/controllersSheetW, float64(h)/controllersSheetH)
 	return controllersSheet{
@@ -177,8 +177,8 @@ func drawControllers(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture
 	if !page.Open {
 		return
 	}
-	s := newControllersSheet(snap.Grid)
-	fillRectI(dev, image.Rect(0, 0, snap.Grid.Width, snap.Grid.Height), loungeBackground)
+	s := newControllersSheet(snap.Screen)
+	fillRectI(dev, image.Rect(0, 0, snap.Screen.Width, snap.Screen.Height), loungeBackground)
 	drawControllersHeader(dev, snap, labels, used, s)
 	hint := ""
 	if page.Learn.Open {

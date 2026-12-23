@@ -511,3 +511,129 @@ func TestNonMatrixHIDCoreLocalDisconnectDoesNotPoisonPendingMatrixNeutral(t *tes
 		t.Fatalf("local disconnect tainted matrix state: pending=%t posts=%d", ports.pendingMatrixNeutral, control.neutralPosts)
 	}
 }
+
+func TestReleaseAllRecoversUnboundMatrixAfterFailedCoreLoadClearsToIdle(t *testing.T) {
+	instance := strings.Repeat("a", 32)
+	control := &matrixLifecycleControl{}
+	runtime := misterruntime.NewRuntime(control, "", 0, 0)
+	keys := NewKeyboardSink()
+	keys.SetPoster(runtime.SetKeyboard)
+	keys.SetRetirer(runtime.RetireMatrixUncertainty)
+	ports := &controllerPortsSink{keys: keys}
+	controller := newTargetControllerWithSink("", ports)
+	controller.ports, controller.keyboard = ports, keys
+	idleConfirmed := false
+	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
+		if !idleConfirmed {
+			return CoreObservation{RuntimeInstance: instance}, nil
+		}
+		return CoreObservation{IdleConfirmed: true, RuntimeInstance: instance}, nil
+	})
+	controller.SetKeyboardMediaRetirement(runtime.MatrixMediaUncertainty, runtime.RetireMatrixMediaUncertainty, runtime.NeutralMatrixMediaUncertainty)
+
+	firstErr := controller.ReleaseAll(context.Background())
+	if firstErr == nil {
+		t.Fatal("unbound cleanup succeeded before idle was confirmed")
+	}
+	for _, want := range []string{
+		"matrix operation was not dispatched",
+		"invalid runtime request",
+		"keyboard matrix source is unconfirmed",
+	} {
+		if !strings.Contains(firstErr.Error(), want) {
+			t.Fatalf("first ReleaseAll error %q missing %q", firstErr.Error(), want)
+		}
+	}
+
+	// Simulate runtime Stop clearing the retained failed-load error to clean idle.
+	idleConfirmed = true
+	if err := controller.ReleaseAll(context.Background()); err != nil {
+		t.Fatalf("retry ReleaseAll after idle confirmed failed: %v", err)
+	}
+	if control.neutralPosts != 0 {
+		t.Fatalf("unbound idle cleanup posted matrix neutral: %d", control.neutralPosts)
+	}
+}
+
+func TestReleaseAllRetryDoesNotHideMixedBridgeCloseError(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	instance, id, generation := strings.Repeat("a", 32), strings.Repeat("b", 64), uint64(7)
+	response := misterruntime.Protocol2Response{Protocol: 2, OK: true, State: "running_development", Execution: "development", RuntimeInstance: &instance, Generation: &generation,
+		ActivePackage: &misterruntime.Protocol2ActivePackage{PackageID: id, Descriptor: corepackage.Descriptor{ABI: corepackage.Contract{ID: "fes.simple-computer", Major: 1}}},
+		Capabilities:  misterruntime.Protocol2Capabilities{ActiveInterfaces: []misterruntime.Protocol2Interface{{ID: "fes.keyboard", Major: 1}}}}
+	control := &matrixLifecycleControl{response: response}
+	runtime := misterruntime.NewRuntime(control, "", 0, 0)
+	keys := NewKeyboardSink()
+	keys.SetPoster(runtime.SetKeyboard)
+	keys.SetRetirer(runtime.RetireMatrixUncertainty)
+	ports := &controllerPortsSink{keys: keys}
+	controller := newTargetControllerWithSink("", ports)
+	controller.ports, controller.keyboard = ports, keys
+	listener := &failingCloseMemoryListener{&memoryListener{incoming: make(chan net.Conn, 1), done: make(chan struct{})}}
+	controller.listen = func(string, string) (net.Listener, error) { return listener, nil }
+	idleConfirmed := false
+	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
+		if idleConfirmed {
+			return CoreObservation{IdleConfirmed: true, RuntimeInstance: instance}, nil
+		}
+		return CoreObservation{Active: true, Keyboard: true, RuntimeInstance: instance, PackageID: id, Generation: generation}, nil
+	})
+	controller.SetKeyboardMediaRetirement(runtime.MatrixMediaUncertainty, runtime.RetireMatrixMediaUncertainty, runtime.NeutralMatrixMediaUncertainty)
+	if err := controller.Attach(context.Background(), Spec{Session: 1, Token: []byte("0123456789abcdef"), Core: "fes.sms"}); err != nil {
+		t.Fatal(err)
+	}
+	firstErr := controller.ReleaseAll(context.Background())
+	if firstErr == nil || !strings.Contains(firstErr.Error(), "listener close failed") {
+		t.Fatalf("first ReleaseAll = %v, want listener close failed", firstErr)
+	}
+	idleConfirmed = true
+	retryErr := controller.ReleaseAll(context.Background())
+	if retryErr == nil || !strings.Contains(retryErr.Error(), "listener close failed") {
+		t.Fatalf("retry ReleaseAll hid mixed close error: %v", retryErr)
+	}
+}
+
+func TestReleaseAllRetryRecoversPureReleaseErrorAfterIdle(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	instance, id, generation := strings.Repeat("a", 32), strings.Repeat("b", 64), uint64(7)
+	response := misterruntime.Protocol2Response{Protocol: 2, OK: true, State: "running_development", Execution: "development", RuntimeInstance: &instance, Generation: &generation,
+		ActivePackage: &misterruntime.Protocol2ActivePackage{PackageID: id, Descriptor: corepackage.Descriptor{ABI: corepackage.Contract{ID: "fes.simple-computer", Major: 1}}},
+		Capabilities:  misterruntime.Protocol2Capabilities{ActiveInterfaces: []misterruntime.Protocol2Interface{{ID: "fes.keyboard", Major: 1}}}}
+	control := &matrixLifecycleControl{response: response, failNeutral: true}
+	runtime := misterruntime.NewRuntime(control, "", 0, 0)
+	keys := NewKeyboardSink()
+	if err := keys.BindInitial(MatrixBinding{RuntimeInstance: instance, PackageID: id, Generation: generation}); err != nil {
+		t.Fatal(err)
+	}
+	keys.SetPoster(runtime.SetKeyboard)
+	keys.SetRetirer(runtime.RetireMatrixUncertainty)
+	ports := &controllerPortsSink{keys: keys}
+	controller := newTargetControllerWithSink("", ports)
+	controller.ports, controller.keyboard = ports, keys
+	idleConfirmed := false
+	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
+		if idleConfirmed {
+			return CoreObservation{IdleConfirmed: true, RuntimeInstance: instance}, nil
+		}
+		return CoreObservation{Active: true, Keyboard: true, RuntimeInstance: instance, PackageID: id, Generation: generation}, nil
+	})
+	controller.SetKeyboardMediaRetirement(runtime.MatrixMediaUncertainty, runtime.RetireMatrixMediaUncertainty, runtime.NeutralMatrixMediaUncertainty)
+	if err := controller.Attach(context.Background(), Spec{Session: 1, Token: []byte("0123456789abcdef"), Core: "fes.sms"}); err != nil {
+		t.Fatal(err)
+	}
+	firstErr := controller.ReleaseAll(context.Background())
+	if firstErr == nil {
+		t.Fatal("first ReleaseAll succeeded while matrix neutral failed")
+	}
+	if keys.uncertain == nil {
+		t.Fatal("expected uncertain matrix witness after failed release")
+	}
+	// Once Stop reaches confirmed idle, retrying ReleaseAll retires the pure release error.
+	idleConfirmed = true
+	if err := controller.ReleaseAll(context.Background()); err != nil {
+		t.Fatalf("retry ReleaseAll after idle failed: %v", err)
+	}
+	if keys.uncertain != nil {
+		t.Fatal("retry ReleaseAll left uncertain matrix witness latched")
+	}
+}

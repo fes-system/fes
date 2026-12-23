@@ -94,15 +94,41 @@ DE25_KITS = {"TRWU8J8G": "D25", "TRWU8CBL": "CBL"}
 DE25_SERIALS = {kit: serial for serial, kit in DE25_KITS.items()}
 
 
+def _de25_kit_maps():
+    """Return (serial->short, short->serial) for known and discovered DE25 kits."""
+    kits = dict(DE25_KITS)
+    status_dir = os.environ.get("DE25_KIT_STATUS_DIR")
+    if status_dir:
+        boards = de25_pool.discover_boards(status_dir=status_dir)
+    else:
+        home_status = Path.home() / "kit-status"
+        boards = (de25_pool.discover_boards(status_dir=home_status)
+                  if home_status.is_dir() else de25_pool.discover_boards())
+    for serial in sorted(boards):
+        if serial not in kits:
+            short = de25_pool.short_name(serial)
+            if short in kits.values():
+                raise ValueError(f"DE25 short name {short!r} collides for serial {serial!r}")
+            kits[serial] = short
+    serials = {kit: serial for serial, kit in kits.items()}
+    return kits, serials
+
+
 def concrete_kits(board, names):
     """Expand type tokens, and keep a letter or serial as that one kit."""
-    allowed = TYPE_KITS["DE25"] if board == "de25-nano" else TYPE_KITS["DE10"]
+    de25_kits, de25_serials = _de25_kit_maps()
+    allowed = list(de25_serials) if board == "de25-nano" else TYPE_KITS["DE10"]
     expanded = []
     for name in names:
-        if name in TYPE_KITS:
+        if name == "DE25":
+            chosen = [kit for kit in TYPE_KITS["DE25"] if kit in de25_serials]
+            for kit in sorted(de25_serials):
+                if kit not in chosen:
+                    chosen.append(kit)
+        elif name in TYPE_KITS:
             chosen = TYPE_KITS[name]
-        elif name in DE25_KITS:
-            chosen = [DE25_KITS[name]]
+        elif name in de25_kits:
+            chosen = [de25_kits[name]]
         else:
             chosen = [name]
         for kit in chosen:
@@ -114,11 +140,15 @@ def concrete_kits(board, names):
 
 
 def kit_is_free(kit):
-    if kit in DE25_SERIALS:
-        ledger, heading_kit = f"de25-{DE25_SERIALS[kit]}-STATUS.md", "D25"
+    _, de25_serials = _de25_kit_maps()
+    if kit in de25_serials:
+        ledger, heading_kit = f"de25-{de25_serials[kit]}-STATUS.md", "D25"
     else:
         ledger, heading_kit = f"kit{kit}-STATUS.md", kit
-    entries = (Path.home() / "kit-status" / ledger).read_text().splitlines()
+    status_dir = Path(os.environ["DE25_KIT_STATUS_DIR"]) if (
+        kit in de25_serials and os.environ.get("DE25_KIT_STATUS_DIR")
+    ) else Path.home() / "kit-status"
+    entries = (status_dir / ledger).read_text().splitlines()
     heading = next((s for s in reversed(entries) if s.startswith("## ")), "")
     # A deliberate HELD keep-out (scripts/powerboat/kit_hold.py) is never free,
     # whatever text follows its state.
@@ -151,9 +181,10 @@ def kit_wait_settings():
 def de25_try_kits(needs_video):
     """HILQ kit order from de25_pool. Physical HDMI video is the capture kit only."""
     require_hdmi = needs_video is None or needs_video is True or needs_video == "hdmi"
+    de25_kits, _ = _de25_kit_maps()
     kits = []
     for serial in de25_pool.eligible_boards(needs_video):
-        kit = DE25_KITS.get(serial)
+        kit = de25_kits.get(serial)
         if kit is None:
             if require_hdmi:
                 raise ValueError(f"de25_pool capture kit {serial} is not a nightly kit")
@@ -165,7 +196,7 @@ def de25_try_kits(needs_video):
     return kits
 
 
-DE25_NETWORK_VIDEO_CORES = frozenset({"fes.pc386", "fes.pcp5"})
+DE25_HDMI_ONLY_CORES = frozenset({"fes.menu", "fes.ramtest"})
 
 
 def cell_video_mode(req):
@@ -174,17 +205,19 @@ def cell_video_mode(req):
     video = req["hil"].get("video")
     if video is False or video == "none":
         return "none"
+    if video == "hdmi":
+        return "hdmi"
     if video == "network":
         return "network"
     core = req.get("core", "")
-    # pc386/pcp5 check native capture over the network, so any free DE25 kit
-    # can run them; only the HDMI capture kit can run an HDMI cell.
-    if core in DE25_NETWORK_VIDEO_CORES:
-        return "network"
     # fes.menu/fes.ramtest check physical scanout.
-    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "1" and core not in ("fes.menu", "fes.ramtest"):
-        return "network"
-    return "hdmi"
+    if core in DE25_HDMI_ONLY_CORES:
+        return "hdmi"
+    if os.environ.get("FES_DE25_NETWORK_VIDEO") == "0":
+        return "hdmi"
+    # Default DE25 CPU-HDMI cores to network frame/audio capture so any free
+    # DE25 kit can run them in parallel without contending for the HDMI switch.
+    return "network"
 
 
 def cell_needs_video(req):
@@ -358,6 +391,7 @@ def accept(binding):
             if inspected.get("package_id") != req["package_id"]:
                 raise ValueError("pc386 FogCast client inspected a different package")
             (run / "client/inspection.json").write_bytes(canonical(inspected))
+        de25_kits, de25_serials = _de25_kit_maps()
         wait_seconds, poll_seconds = kit_wait_settings()
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
@@ -367,7 +401,7 @@ def accept(binding):
         automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
         if automatic_de25 and video_mode == "hdmi" and not explicit_cbl:
             drive = [kit for kit in de25_try_kits("hdmi") if kit in kits]
-            capture = de25_pool.SHORT[de25_pool.hdmi_switch()]
+            capture = de25_pool.short_name(de25_pool.hdmi_switch())
             kit_log(f"DE25 video cells use {', '.join(drive)} because HDMI capture is on {capture}")
         elif automatic_de25 and video_mode == "network":
             drive = [kit for kit in de25_try_kits("network") if kit in kits]
@@ -394,11 +428,11 @@ def accept(binding):
                 evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
                 evidence.mkdir()
                 env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=kit_head)
-                worker = QUEUE / ("hil-de25-watch.sh" if kit in DE25_SERIALS else "hil-core.sh")
+                worker = QUEUE / ("hil-de25-watch.sh" if kit in de25_serials else "hil-core.sh")
                 if checker:
                     env["C_SERIES"] = "6:8"
                     env["FES_NIGHTLY_CHECKER"] = str(checker)
-                if kit not in DE25_SERIALS:
+                if kit not in de25_serials:
                     # Keep HILQ's baseline, locks, host isolation and restore. Substitute
                     # only the run-local smoke entry point to observe release identities.
                     overlay = evidence / "hilq"
@@ -418,10 +452,11 @@ def accept(binding):
                     env.update(C_KIT=kit, C_HEAD=kit_head, C_PKG=str(archive), C_OUT=str(evidence / "out"),
                                C_VID="/dev/v4l/by-id/fes-ms2109-hil", FES_NIGHTLY_CORE=core,
                                DE25_VIDEO_MODE=video_mode,
+                               DE25_RUN_DIR=str(evidence),
                                FES_NIGHTLY_HIL_DE25_CORE=str(Path(__file__).with_name("hil-de25-core.sh").resolve()))
                     worker = Path(__file__).with_name("hil-de25-watch.sh").resolve()
                 with (evidence / "worker.log").open("wb") as log:
-                    command = (["bash", worker] if kit in DE25_SERIALS else [worker])
+                    command = (["bash", worker] if kit in de25_serials else [worker])
                     result = subprocess.run([*command, kit, "main", kit_head, build, evidence], env=env,
                                             stdout=log, stderr=subprocess.STDOUT)
                 verdict = (evidence / "verdict").read_text().strip()
@@ -432,7 +467,7 @@ def accept(binding):
                 if result.returncode or verdict != "PASS":
                     (run / "failed").touch()
                     raise ValueError(f"kit {kit} failed, see {evidence}")
-                filename = "menu-result.json" if kit in DE25_SERIALS and core == "fes.menu" else "result.json"
+                filename = "menu-result.json" if kit in de25_serials and core == "fes.menu" else "result.json"
                 smoke = json.loads((evidence / "out" / filename).read_bytes())
                 if (smoke["verdict"], smoke["kit"], smoke["head"], smoke["package_id"]) != (
                         "PASS", kit, kit_head, req["package_id"]):
@@ -448,7 +483,7 @@ def accept(binding):
                     smoke["fogcast_client"] = dict(revision=policy_head, sha256=sha(client.read_bytes()))
                 observed = evidence / "out/release-software.txt"
                 raw = canonical(dict(software=observed.read_text() if observed.exists() else None, request_sha256=binding, request=req, smoke=smoke,
-                                     kit=DE25_SERIALS.get(kit, kit),
+                                     kit=de25_serials.get(kit, kit),
                                      restored=True, evidence_dir=str(evidence)))
                 tmp = run / "pass.json"
                 tmp.write_bytes(raw)

@@ -18,7 +18,7 @@ module native_at_bus_tb;
     wire key_event_accept;
     localparam int DOS_SECTORS = 720, KERNEL_BYTES = 43863;
     localparam int FIXED_SECTORS = 260 * 16 * 63, SMOKE_LBA = 'h31234;
-    logic dos, fixed_disk;
+    logic dos, fixed_disk, slow_ata, write_ata, timeout_ata;
     wire [31:0] sectors = dos && !fixed_disk ? DOS_SECTORS : FIXED_SECTORS;
     int disk_fd;
     logic [7:0] ram [0:(1 << 20)-1];
@@ -26,6 +26,12 @@ module native_at_bus_tb;
     logic [7:0] vbr [0:511];
     logic [7:0] kernel [0:KERNEL_BYTES - 1];
     wire disk_valid, disk_write;
+    wire [63:0] disk_wdata;
+    // At 100 MHz this holds the first backing read for 500 ms, longer than
+    // the original BIOS polling limit. Later beats run at normal speed.
+    localparam int SLOW_ATA_CLOCKS = 50_000_000;
+    int unsigned disk_wait_clocks;
+    wire disk_ready = disk_valid && !timeout_ata && (!slow_ata || disk_wait_clocks >= SLOW_ATA_CLOCKS);
     wire [23:0] disk_address;
     logic disk_rvalid;
     logic [63:0] disk_rdata;
@@ -67,8 +73,8 @@ module native_at_bus_tb;
         .dirty_clearing(), .writer_busy(), .fenced(), .written(),
         .disk_sectors(sectors), .disk_cylinders(dos && !fixed_disk ? 16'd40 : 16'd260),
         .disk_heads(dos && !fixed_disk ? 5'd2 : 5'd16), .disk_spt(dos && !fixed_disk ? 6'd9 : 6'd63),
-        .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(),
-        .disk_ready(disk_valid), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata)
+        .disk_valid(disk_valid), .disk_write(disk_write), .disk_address(disk_address), .disk_wdata(disk_wdata),
+        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
@@ -76,7 +82,7 @@ module native_at_bus_tb;
     int unsigned debug_count, irq_requests, irq_cycles, port_b_reads, port_b_writes, speaker_edges;
     int unsigned fabric_clocks, port_b_read_clock, port_b_spacing;
     int unsigned port_b_waits, port_b_direct;
-    int unsigned disk_reads, pio_words;
+    int unsigned disk_reads, disk_writes, pio_words, pio_write_words;
     logic saw_reset_alias, speaker_last;
     int unsigned slot_ticks, slot_length, memory_waits, refresh_ticks, refreshes;
     logic aligned_start, at_configured, saw_fast_ram, saw_wait_ram, saw_rom;
@@ -100,8 +106,9 @@ module native_at_bus_tb;
     wire [7:0] key_event_code = key_events_sent < KEY_EVENTS ? TYPE_KEYS[key_events_sent[4:1]] : 8'd0;
 
     always @(posedge clk) begin
-        disk_rvalid <= !reset && disk_valid;
+        disk_rvalid <= !reset && disk_ready && !disk_write;
         if (reset) begin
+            disk_wait_clocks <= 0;
             debug_count <= 0;
             irq_requests <= 0;
             irq_cycles <= 0;
@@ -114,7 +121,9 @@ module native_at_bus_tb;
             port_b_waits <= 0;
             port_b_direct <= 0;
             disk_reads <= 0;
+            disk_writes <= 0;
             pio_words <= 0;
+            pio_write_words <= 0;
             disk_rdata <= 0;
             saw_reset_alias <= 0;
             speaker_last <= 0;
@@ -144,6 +153,8 @@ module native_at_bus_tb;
             prompt_tail <= 0;
             console <= "";
         end else begin
+            if (slow_ata && disk_valid && disk_wait_clocks < SLOW_ATA_CLOCKS)
+                disk_wait_clocks <= disk_wait_clocks + 1;
             fabric_clocks <= fabric_clocks + 1;
             if (key_event_valid && key_event_accept) key_events_sent <= key_events_sent + 1;
             assert (!unsupported) else $fatal(1, "unsupported guest instruction at %04h:%04h",
@@ -242,9 +253,15 @@ module native_at_bus_tb;
             end
             if (speaker != speaker_last) speaker_edges <= speaker_edges + 1;
             speaker_last <= speaker;
-            if (disk_valid) begin
-                assert (!disk_write) else $fatal(1, "unexpected ATA write");
-                if (dos) begin
+            if (disk_ready) begin
+                if (disk_write) begin
+                    assert (write_ata && disk_writes < 64 && disk_address == 24'(64 * SMOKE_LBA + disk_writes))
+                        else $fatal(1, "wrong or unexpected disk write at %0d", disk_address);
+                    for (int i = 0; i < 8; i++)
+                        assert (disk_wdata[i * 8 +: 8] == boot_sector[{disk_address[5:0], 3'b000} + 9'(i)])
+                            else $fatal(1, "wrong disk write data at %0d byte %0d", disk_address, i);
+                    disk_writes <= disk_writes + 1;
+                end else if (dos) begin
                     logic [7:0] beat [0:7];
                     assert (32'(disk_address) < sectors * 64 && disk_address[5:0] == 6'(disk_reads))
                         else $fatal(1, "out-of-range or misordered image read at %0d", disk_address);
@@ -257,12 +274,13 @@ module native_at_bus_tb;
                     for (int i = 0; i < 8; i++)
                         disk_rdata[i * 8 +: 8] <= boot_sector[{disk_address[5:0], 3'b000} + 9'(i)];
                 end
-                disk_reads <= disk_reads + 1;
+                if (!disk_write) disk_reads <= disk_reads + 1;
             end
             if (at.access && at.port == 16'h1f0) begin
-                assert (at.cycle_word && !at.cycle_write)
-                    else $fatal(1, "expected a 16-bit ATA read");
-                pio_words <= pio_words + 1;
+                assert (at.cycle_word && (!at.cycle_write || write_ata))
+                    else $fatal(1, "expected a supported 16-bit ATA transfer");
+                if (at.cycle_write) pio_write_words <= pio_write_words + 1;
+                else pio_words <= pio_words + 1;
             end
             if (dos) begin
                 if (at.access && at.select_kbc && at.port == 16'h60 && !at.cycle_write)
@@ -315,7 +333,9 @@ module native_at_bus_tb;
                     end
                 end
             end else if (debug_valid) begin
-                assert (debug_count < 6 && debug_byte == EXPECTED[debug_count])
+                assert (debug_count < 6 &&
+                        ((timeout_ata && debug_count == 5) ? debug_byte == 8'hee :
+                                                           debug_byte == EXPECTED[debug_count]))
                     else $fatal(1, "guest marker %0d was %02h", debug_count, debug_byte);
                 debug_count <= debug_count + 1;
             end
@@ -346,6 +366,9 @@ module native_at_bus_tb;
         reset = 1;
         dos = $test$plusargs("freedos");
         fixed_disk = $test$plusargs("fixed");
+        slow_ata = $test$plusargs("slowata");
+        write_ata = $test$plusargs("writeata");
+        timeout_ata = $test$plusargs("timeoutata");
         if (!$value$plusargs("rom=%s", rom)) $fatal(1, "missing boot ROM path");
         measure = $value$plusargs("endip=%h", end_ip);
         sweeping = $test$plusargs("refresh");
@@ -405,16 +428,26 @@ module native_at_bus_tb;
                      dos_keyboard_interrupts);
             $fclose(disk_fd);
             $finish;
+        end else if (timeout_ata) begin
+            for (int i = 0; i < 500_000_000 && !(debug_count == 6 && halted); i++) @(negedge clk);
+            assert (debug_count == 6 && halted && disk_reads == 0 && pio_words == 0 && !unsupported)
+                else $fatal(1, "unresponsive ATA disk did not produce the bounded BIOS error");
+            $display("PC286 AT bus: unresponsive disk returned the BIOS error");
+            $finish;
         end else begin
-            for (int i = 0; i < 300_000 && !(debug_count == 6 && halted); i++)
+            for (int i = 0; i < (slow_ata ? 60_000_000 : 300_000) &&
+                 !(debug_count == 6 && halted && (!write_ata || disk_writes == 64)); i++)
                 @(negedge clk);
-            assert (debug_count == 6 && halted)
+            assert (debug_count == 6 && halted && (!write_ata || disk_writes == 64))
                 else $fatal(1, "AT boot stopped at marker %0d with %0d acknowledgements and %0d PIO words",
                             debug_count, irq_requests, pio_words);
             assert (saw_reset_alias && irq_requests == 2 && irq_cycles == 2 &&
                     port_b_writes == 2 && port_b_reads == 2 && port_b_direct == 3 && speaker_edges > 4 &&
                     disk_reads == 64 && pio_words == 256)
                 else $fatal(1, "missing or repeated AT bus cycle");
+            if (write_ata)
+                assert (disk_writes == 64 && pio_write_words == 256)
+                    else $fatal(1, "incomplete ATA write: %0d beats, %0d words", disk_writes, pio_write_words);
             assert (at_configured && saw_rom && saw_wait_ram && saw_fast_ram && refreshes > 16)
                 else $fatal(1, "missing NEAT mode or refresh");
             // One RAM wait and SYSCLK alignment put 22 guest clocks between accesses.
@@ -426,6 +459,8 @@ module native_at_bus_tb;
             $display("PC286 AT bus PASS: A20, byte lanes, PIT speaker, separate PIC INTA pulses and IRET");
             $display("PC286 AT bus port B IN/OR/OUT spacing: %0d fabric clocks at 100 MHz", port_b_spacing);
             $display("PC286 AT bus boot: executed verified 512-byte sector from ATA LBA %0d", SMOKE_LBA);
+            if (write_ata) $display("PC286 AT bus write: verified 512 bytes and preserved BP");
+            if (slow_ata) $display("PC286 AT bus boot: served the first disk read after 500 ms");
             $finish;
         end
     end

@@ -9,9 +9,18 @@ device drivers, Tenfoot launcher wiring, and QEMU regression harnesses.
   [../ARCHITECTURE.md](../ARCHITECTURE.md)
 - **DE25-Nano SD launcher workflow:** [../nano/launcher.md](../nano/launcher.md)
 - **Board selection & schema-8 handoff:** [board/README.md](board/README.md)
+- **DE25 Dreamcast discs, video and controls** are covered in the
+  [native launcher guide](nativefabric/README.md#dreamcast-on-de25).
 
 Set `FES_EXPERIMENTAL_DE25_EMBEDDED=1` before running `run.py` or
 `make embedded`. Host `go test` runs need no opt-in and touch no hardware.
+
+The DE25 HDMI+PR shell can start the PC286 with a staged, per-game ATA disk.
+The guest stays held while the disk service prepares the saved or base boot
+sector and commits the disk, and the service is
+flushed after accepted HPS requests drain and before the shell releases its
+HPS window. The switch request and
+current hardware qualification are described in [DE25 PR-shell personas](../../../docs/de25-pr-shell-personas.md).
 
 ## Toolchain setup
 
@@ -52,6 +61,8 @@ It writes only under a fresh `out/` directory and builds with `GOPROXY=off`,
 | `programfetch` | `qemu` (manual) | `nativefabric.ProgramSource.Fetch` over VirtIO/`lneto` HTTP (not in default CI set) |
 | `fpgaload` | `de25-nano` | Full DE25-Nano Tenfoot launcher image (paired MENU, USB, FAT32, EL3 SMCs) |
 
+Every `fpgaload` Tenfoot build, UART-only (`de25tenfootserial`) included, opens the Home room (`example.home`). Its `FES_NATIVE_TENFOOT_STATE` line lists the catalog titles, with focus on the program the open room publishes.
+
 ### Example: Tenfoot two-boot QEMU regression
 
 ```sh
@@ -61,7 +72,11 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py tenfoot 
   --output out/native-go-system
 ```
 
-Add `--interactive --display sdl --disk out/my-boot.img` for interactive use
+`cmd/tenfoot` opens the built-in Home (`example.home`). The run waits for
+Home to show the host's catalog, moves its GAMES shelf with Right, widens the
+safe area with `=` (or narrows it with `-` at the 20% limit), and checks that
+the saved safe area is on FAT32 and shown again after the second boot. Add
+`--interactive --display sdl --disk out/my-boot.img` for interactive use
 (`--input uart` selects serial input instead of USB).
 
 ## Runtime admission of verified packages
@@ -101,10 +116,12 @@ FES_EXPERIMENTAL_DE25_EMBEDDED=1 python3 platform/embedded/fesos/run.py play \
   --output out/native-tenfoot-play
 ```
 
-Drives Play and Back in `cmd/tenfoot` over QEMU USB keyboard against
-[modelbackend](modelbackend/README.md) (normal launch/return, wrong ROM/receipt,
+Drives Play and Back from Home's GAMES shelf in `cmd/tenfoot` over QEMU USB
+keyboard against [modelbackend](modelbackend/README.md) (normal launch/return, wrong ROM/receipt,
 canceled preparation, identity recovery, failed save retry, and CPU/video parts
-cases) without physical FPGA output.
+cases) without physical FPGA output. `play_support.py` finds each model title
+on the shelf (two rows of five covers at 1280x720), presses Enter to play it,
+and dismisses a refused launch with Escape.
 
 ### CPU/video parts in retained activation
 

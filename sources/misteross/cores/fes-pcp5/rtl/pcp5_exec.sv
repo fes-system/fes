@@ -93,7 +93,6 @@ module pcp5_exec #(
     // have read too soon.
     // mem_early_write: a store is sent for a promise that it can be
     // committed. mem_early_intent: the load is a read-modify-write's.
-    input logic mem_early_enable,
     output logic mem_early, mem_early_dual, mem_early_write, mem_early_intent,
     output logic [31:0] mem_early_addr,
     output logic [3:0] mem_early_be, mem_early_second,
@@ -401,7 +400,7 @@ module pcp5_exec #(
     // It enters as one waiting, so the head makes no request of its own.
     wire head_forward = fwd_valid && fwd_hit && head_class.load && !head_class.two_words &&
                         fp_geometry.memory_format inside {pcp5_fp_format_pkg::REAL32, pcp5_fp_format_pkg::INT32};
-    wire head_early = mem_early_enable && (!head_class.two_words || addr[1:0] == 0) && store_age == 0;
+    wire head_early = (!head_class.two_words || addr[1:0] == 0) && store_age == 0;
     wire queue_behind = queue_head && ring_busy && head_stack_ok && ring_room && !queue_discard && !operand_fault;
     // Behind an empty queue a load the early port can answer enters too,
     // so the next can follow it at once.
@@ -448,7 +447,7 @@ module pcp5_exec #(
     logic page_promised;
     logic [19:0] promised_page;
     wire [31:0] store_linear = announce_base + addr;
-    wire page_held = store_simple && mem_early_enable && page_promised && promised_page == store_linear[31:12];
+    wire page_held = store_simple && page_promised && promised_page == store_linear[31:12];
     wire store_here = store_simple && store_sent && store_pc == pc && sent_linear == store_linear;
     wire store_waits = store_here && store_due != 0 && !page_held;
     wire store_ready = (store_here && store_promised) || page_held;
@@ -715,7 +714,7 @@ module pcp5_exec #(
     wire handoff_announce = !queue_discard && operand_advance && ring_count >= 2 &&
                             slot_state[second_slot] == OP_NEED && (!operand_request || request_ends) &&
                             early_due[EARLY_CLOCKS-2:0] == 0;
-    wire early_port_free = mem_early_enable && !queue_discard && (!operand_request || request_ends) &&
+    wire early_port_free = !queue_discard && (!operand_request || request_ends) &&
                            !need_announce && !handoff_announce && !entry_announce;
     wire send_slot = early_port_free && unsent_any;
     wire send_head = early_port_free && !unsent_any && entering_load && head_early && !queue_unanswered &&
@@ -769,7 +768,7 @@ module pcp5_exec #(
     // A store sends for its promise unless its request has begun, and waits
     // for it. No load enters behind a store at the head, so the port is free
     // unless the ring requests, falls back or has a load to send.
-    wire store_port_free = mem_early_enable && !mem_early_void && !queue_discard &&
+    wire store_port_free = !mem_early_void && !queue_discard &&
                            (!operand_request || request_ends) &&
                            !need_announce && !handoff_announce && !unsent_any;
     wire store_send = store_simple && store_port_free && !(store_sent && store_pc == pc) && !page_held &&
@@ -813,7 +812,7 @@ module pcp5_exec #(
             if (mem_early_void) store_promised <= 0;
         end
         if (store_send) sent_linear <= store_linear;
-        if (reset || redirect_valid || scalar_active || !mem_early_enable || mem_early_void) page_promised <= 0;
+        if (reset || redirect_valid || scalar_active || mem_early_void) page_promised <= 0;
         else if (store_due[EARLY_CLOCKS-1] && mem_early_hit) begin
             page_promised <= 1;
             promised_page <= sent_linear[31:12];
@@ -999,7 +998,7 @@ module pcp5_exec #(
         .announce_base, .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
-        .early_enable(mem_early_enable), .early_announce(uv_early),
+        .early_announce(uv_early),
         .early_dual(uv_early_dual), .early_addr(uv_early_addr), .early_be(uv_early_be),
         .early_second(uv_early_second), .early_hit(mem_early_hit), .early_pair(mem_early_pair),
         .early_void(mem_early_void),

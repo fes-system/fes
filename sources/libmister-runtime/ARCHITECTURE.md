@@ -357,7 +357,16 @@ descriptors and orchestrates:
    if an HPS DDR window is open, then hot-swaps the PR slot through
    `ProgramTwoTierSlot`—invoking `before_resume` (`De25HpsWindow::Open`) while
    `fes_pr_control` is verified frozen before `PR_RESUME`—without revoking
-   live HDMI scanout.
+   live HDMI scanout on healthy transitions. If persistent scanout hit a
+   recoverable transient underflow while the outgoing persona was running
+   (`De25ShellScanout::NeedsRecovery()`, backed by
+   `LinuxDe25Menu::CanRecoverTransientUnderflow()`), `SwitchPersona` (and
+   therefore `StopToIdle`) retires and replaces the scanout allocation
+   (`Revoke` -> `Bind` -> `Activate(true, false)` -> `Configure` -> `Enable`)
+   strictly after the outgoing HPS DDR window is released (so kernel
+   `OWNER_REAP` never revokes a live window) and before the PR swap / new
+   window open, incrementing `scanout_recovery_count`. Any failed recovery
+   clears `scanout_active` and poisons the session.
 3. `Shutdown`: quiesces the active core, freezes/releases any HPS DDR window,
    freezes the PR slot, revokes persistent HDMI scanout, and releases FPGA
    configuration (`ReleaseConfiguration`).
@@ -370,6 +379,13 @@ and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_sta
 `hdmi_pr_shell_switch` with optional `firmware_path` for `fes.fabric.firmware-upload` personas such as `spectrum` (16 KiB), `c64` (36 KiB), `pcxt` (73,728 B), `atari_st` (192 KiB), and `apple2` (16 KiB), built-in M20K ROM personas such as `486sx` and `pc286`, plus media-staged Z80 console personas `sg1000` (`0xc003000c`, `fes.application` `1.0` `caps=0x0036`), `coleco` (`0xc003000d`, `fes.application` `1.0` `caps=0x007e`), and `sms` (`0xc003000e`, `fes.simple-computer` `1.0` `caps=0x001f`) which defer `ExecutionRelease` until cartridge commit via `fes.media.blob`/`fes.media.blob-stream`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
 
 The persistent shell consumes the same controller snapshot as a loaded core.
+For the `pc286` persona, a switch may also supply a staged ATA image and game
+binding. The existing paged ATA server verifies the base, loads its per-game
+delta and commits the geometry before execution release. Before replacing the
+persona, `FlushSave` freezes and publishes the delta; the server stays alive
+until the guest is held and its HPS requests have drained, then stops before
+the HPS grant is revoked. A failed
+save or uncertain release does not authorize discarding the active disk.
 GP personas receive the button bits. The Dreamcast driver also consumes the
 stick coordinates. Detach sends neutral input before retiring the writer.
 A callback retained from a detached persona cannot write to its driver.
@@ -944,7 +960,20 @@ counters only for the same ABI, generation and build. These values are labelled
 cached; they do not replace a failed snapshot or become accepted runtime state.
 Missing or mismatched diagnostic metadata leaves the original error intact.
 The allocation still faults immediately, with no publication, retry or recovery
-authorized by the diagnostic read.
+authorized by the diagnostic read itself. Separately, for non-session-controlled
+persistent shell allocations, `LinuxDe25Menu` records
+`recoverable_underflow_` (`CanRecoverTransientUnderflow()`) solely for a
+strictly fail-closed underflow-only fault: authenticated `version`,
+`generation`, `build_id`, geometry, known state bits only
+(`EXPOSED|UNCERTAIN|PENDING`), `FAULT=1`, `CLOCK_FAULT=0`, `DISPLAY_READY=1`,
+`hardware_errors == FesDe25ScanoutErrorUnderflow`, and `underflows > 0`
+(excluding deadline expiry, `info_error`, combined/non-underflow errors, or
+session-controlled allocations). Live calls (`ReadInfo`, `PollScanout`, `Share`,
+`Submit`) continue to fail until an explicit `Revoke()` and fresh `Bind()`
+run; `Fault()`, `BindLocked()`, and `Retire()` clear the flag. Only
+`De25HdmiPrShellSession::SwitchPersona` (including `StopToIdle`) consumes this
+classification to retire and rebind scanout after releasing the outgoing HPS DDR
+window.
 
 Its memory clean validates the back slot and rectangles; coherent CPU writes
 are ordered by kernel PUBLISH, without runtime mmap, PL310 calls or copies.
@@ -1622,6 +1651,22 @@ This does not establish native factory or physical display acceptance.
 
 ## DE25 Dreamcast disc transport
 
+The agent sends a single `image_path` to `load_dreamcast_core` for library
+Play. This is exclusive with the separate local firmware and GDI paths.
+The CPU HDMI profile requires its HPS window. Before programming, the
+driver checks the file and keeps one read-only handle for sector service.
+
+The first 4096 bytes start with `FESGDI1` followed by NUL, a little-endian
+32-bit track count, then a zero word. Each track record contains four
+little-endian 32-bit words for first FAD, exclusive end FAD, control and
+sector byte size. The unused header bytes are zero. The 2 MiB BIOS,
+128 KiB initial flash and track bytes in record order follow. The host
+pads the result to 512 bytes. Zero tracks means an empty drive. Stop
+discards the running session and any in-memory writes.
+
+The HPS boot loader owns offsets 0x34 and 0x38. This path keeps CD-DA
+on the drive clock even when the shared status advertises a PCM FIFO.
+
 The WIP driver and the standalone HPS client poll the same read-only GD-ROM
 task file. The local launch option `--no-disc` leaves media unmounted while
 the WIP driver continues to service that task file. Generation-checked local
@@ -1634,7 +1679,7 @@ an exclusive-end FAD range of audio tracks and a repeat count. CD SEEK mode
 4 pauses it and CD PLAY mode 7 resumes it. Headless profiles advance at
 75 sectors per second on the drive clock, retaining fractional sectors.
 
-On native PCM profiles, the HPS reads the selected GDI audio track at
+On the standalone PCM path, the HPS reads the selected GDI audio track at
 its declared file offset. Each 2,352-byte sector supplies 588 signed
 little-endian stereo pairs. The service fills a 512-pair FIFO in bursts
 of at most eight writes per mailbox poll. Only pairs taken by AICA advance
@@ -2029,8 +2074,9 @@ When `De25HdmiPrShellSession::SwitchPersona` targets a capture-enabled persona:
   `menu_status_`/`menu_slot_`, initializes `menu_status_.picture` (falling back
   to the scanout geometry when the live read reports none), and rolls back on
   failure. `HasSessionDisplay` permits `fes.simple-game` only on
-  `de25-hdmi-pr-shell-v1`. Because `De25HdmiPrShellSession` owns the scanout
-  allocation until `Shutdown`, `SetSessionDisplay(false, false)`,
+  `de25-hdmi-pr-shell-v1`. Because `De25HdmiPrShellSession` owns the scanout allocation until `Shutdown`
+  (or an underflow-only recovery replacement inside `SwitchPersona`/`StopToIdle`
+  after the outgoing HPS DDR window is closed), `SetSessionDisplay(false, false)`,
   `DetachPersistentShellDriver`, and `FailMenuPresent` do not revoke or quiesce
   it.
 - `NativeHardware::capabilities()` merges required PR persona interfaces across
@@ -2086,10 +2132,15 @@ the corresponding black RGB24 image before the first presenter frame.
 
 ### Network audio capture (`Runtime::CaptureAudio` / `capture_audio`)
 
-`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies the next
-48 kHz stereo `s16le` chunk from `AudioTap`. The tap is a bounded
-non-blocking ring (50 chunks / 1 s): the producer never waits for HTTP or
-IPC consumers, and a full ring drops the oldest chunk. Live samples are
+`Runtime::CaptureAudio(after_seq, CapturedAudioChunk*)` copies every
+contiguous 48 kHz stereo `s16le` block of one source after `after_seq` from
+`AudioTap` (only the newest block when `after_seq` is 0). The tap is a bounded
+non-blocking ring holding 1 s whatever the block size: the producer never
+waits for HTTP or IPC consumers, and a full ring drops the oldest block.
+Blocks are numbered consecutively, and a number is skipped where the tap lost
+samples or restarted, so a capture whose `first_sequence` is not the previous
+`sequence + 1` follows a gap. Overflow inside the FPGA capture FIFO itself is
+not reported. Live samples are
 read from the pc386 native-capture `PCM1` ring at HPS window offset
 `0x01005000` when that ring is mapped (mono upmixed to stereo). Each
 PCM1 block is accepted only after publication fences and a matching
@@ -2105,5 +2156,6 @@ keep moving. Daemon Protocol 2 operation
 `capture_audio` (`after_seq` optional) writes the PCM bytes into a sealed
 `memfd` and returns it via `SCM_RIGHTS` with `"audio_capture"` metadata
 (`source`, `sample_rate`, `channels`, `sample_format`, `frames`,
-`byte_count`, `sequence`, `monotonic_ns`) for `mister-agent`'s
+`byte_count`, `first_sequence`, `sequence`, `monotonic_ns` of the first
+block) for `mister-agent`'s
 `/v1/audio/stream` endpoint.

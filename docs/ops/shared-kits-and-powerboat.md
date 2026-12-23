@@ -26,7 +26,10 @@ non-capture kit), while video jobs (and jobs that do not declare video)
 default to J8G and wait for it. Moving capture to another capture-capable
 kit requires the owner to flip the switch by hand and set
 `DE25_HDMI_SWITCH`. The capture node is `/dev/v4l/by-id/fes-ms2109-hil`.
-Do not open the raw MS2109 device.
+Do not open the raw capture device.
+The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
+1080p60, ALSA card `S3`). J8G stays the HDMI capture kit; DE25 kits added
+later have no HDMI capture and use direct network capture.
 
 Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL, the
 same as Linux. A flaky result is investigated and rerun, not waived. QEMU,

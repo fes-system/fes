@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
-	"github.com/fes-system/fes/sources/software/ui/shared"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
@@ -74,16 +73,53 @@ func applyGPUPark(dev gfx.Device, snap Snapshot, textures, labels map[string]gpu
 	}
 	syncTextures(dev, snap, textures)
 	syncRoomTextures(dev, snap, textures)
+	syncDesktopTextures(dev, snap, textures)
 	drawFrame(dev, snap, textures, labels)
 	return false
 }
 
-func syncTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) {
-	start, end := snap.Grid.PrefetchRange(prefetchRows)
+const desktopTexturePrefix = "wb-img:"
+
+func syncDesktopTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) {
 	needed := map[string]struct{}{}
-	for i := start; i < end && i < len(snap.Games); i++ {
-		id := snap.Games[i].ID
-		img := snap.Covers[id]
+	if snap.Console.Open && snap.Console.Desktop.Active {
+		for _, ws := range snap.Console.Desktop.Windows {
+			if ws.Kind != winImage || ws.Image == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s%d", desktopTexturePrefix, ws.ID)
+			needed[key] = struct{}{}
+			if existing, ok := textures[key]; ok && existing.src == ws.Image {
+				continue
+			}
+			if existing, ok := textures[key]; ok {
+				dev.Destroy(existing.tex)
+				delete(textures, key)
+			}
+			tex, err := uploadTexture(dev, ws.Image)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "tenfoot: desktop image texture %s: %v\n", ws.FilePath, err)
+				continue
+			}
+			tex.src = ws.Image
+			textures[key] = tex
+		}
+	}
+	for id, item := range textures {
+		if !strings.HasPrefix(id, desktopTexturePrefix) {
+			continue
+		}
+		if _, ok := needed[id]; ok {
+			continue
+		}
+		dev.Destroy(item.tex)
+		delete(textures, id)
+	}
+}
+
+func syncTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture) {
+	needed := map[string]struct{}{}
+	for id, img := range snap.Covers {
 		if img == nil {
 			continue
 		}
@@ -125,7 +161,7 @@ func syncTextures(dev gfx.Device, snap Snapshot, textures map[string]gpuTexture)
 		textures[id] = tex
 	}
 	for id, item := range textures {
-		if id == "attract" || id == "preview" || strings.HasPrefix(id, roomTexturePrefix) {
+		if id == "attract" || id == "preview" || strings.HasPrefix(id, roomTexturePrefix) || strings.HasPrefix(id, desktopTexturePrefix) {
 			continue
 		}
 		if _, ok := needed[id]; ok {
@@ -174,7 +210,7 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 	if snap.Session.MediaSelector && snap.Session.ControlsOpen {
 		dev.Clear(gfx.Color{})
 		if !snap.TapePicker.Open {
-			drawLabel(dev, labels, used, "media-return", 48, 48, snap.Grid.Width-96, 20, snap.Status)
+			drawLabel(dev, labels, used, "media-return", 48, 48, snap.Screen.Width-96, 20, snap.Status)
 		}
 	} else if snap.Room.Open {
 		drawRoom(dev, snap, textures, labels, used)
@@ -184,20 +220,13 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		drawRoomChoice(dev, snap, labels, used)
 		drawLaunchOverlay(dev, snap, labels, used)
 	} else {
+		// No room yet: the host is starting or Home could not open.
 		background := loungeBackground
 		if th := drawTheme(snap); th.Name != theme.NameDefault && th.Name != theme.NameNight {
 			background = th.SofaBackground
 		}
 		dev.Clear(background)
 		drawHeader(dev, snap, labels, used)
-		if snap.Grid.Mode == LayoutList {
-			drawListRows(dev, snap, textures, labels, used)
-		} else {
-			drawCoverCells(dev, snap, textures, labels, used)
-		}
-		drawDetail(dev, snap, labels, used, textures)
-		drawViewPicker(dev, snap, labels, used)
-		drawCollectionMenu(dev, snap, labels, used)
 	}
 	drawFirmwarePicker(dev, snap, labels, used)
 	drawTapePicker(dev, snap, labels, used)
@@ -220,93 +249,11 @@ func drawFrame(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTex
 		overlay.FirmwarePicker = snap.Storage
 		drawFilePicker(dev, overlay, labels, used, func(row FirmwarePickerRow) string { return row.Name })
 	}
-	drawFilters(dev, snap, labels, used)
 	drawOSK(dev, snap, labels, used)
-	drawConsole(dev, snap, labels, used)
+	drawConsole(dev, snap, textures, labels, used)
 	drawDebugHUD(dev, snap)
 	dropUnusedLabels(labels, used)
 	dev.Present()
-}
-
-func drawCoverCells(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
-	start, end := snap.Grid.VisibleRange()
-	for i := start; i < end && i < len(snap.Games); i++ {
-		x, y, ok := snap.Grid.CellOrigin(i)
-		if !ok {
-			continue
-		}
-		game := snap.Games[i]
-		focused := i == snap.Grid.Focus && !snap.BrowseActions.Focused
-		if focused {
-			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 4), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 8)}, loungeAccent)
-		}
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, loungeSurface)
-		if tex, ok := textures[game.ID]; ok {
-			dx, dy, dw, dh := shared.CoverDestRect(x, y, snap.Grid.CellW, snap.Grid.CellH-40, tex.w, tex.h)
-			drawGPU(dev, tex, dx, dy, dw, dh)
-		} else {
-			r, g, b := placeholderColor(game.Title)
-			fillRect(dev, float32(x+8), float32(y+8), float32(snap.Grid.CellW-16), float32(snap.Grid.CellH-52), r, g, b, 255)
-			// Keep missing-art identity on paper rather than variable colour.
-			dev.FillRect(gfx.Rect{X: float32(x + 12), Y: float32(y + 16), W: float32(snap.Grid.CellW - 24), H: 30}, loungeSurface)
-			// Missing art names the platform, not an acronym; the full
-			// title is the label under the art.
-			drawFESLabel(dev, labels, used, "i:"+game.ID, x+16, y+20, snap.Grid.CellW-32, 18, placeholderSystem(snap, game))
-		}
-		drawCellBlockTag(dev, labels, used, x+8, y+snap.Grid.CellH-44, snap.Grid.CellW-16, game, snap.KitPlay)
-		loungeLine(dev, labels, used, x+6, y+snap.Grid.CellH-31, snap.Grid.CellW-12, 20, i == snap.Grid.Focus, loungeText, game.Title)
-	}
-}
-
-func drawListRows(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
-	start, end := snap.Grid.VisibleRange()
-	for i := start; i < end && i < len(snap.Games); i++ {
-		x, y, ok := snap.Grid.CellOrigin(i)
-		if !ok {
-			continue
-		}
-		game := snap.Games[i]
-		focused := i == snap.Grid.Focus && !snap.BrowseActions.Focused
-		if focused {
-			dev.FillRect(gfx.Rect{X: float32(x - 4), Y: float32(y - 2), W: float32(snap.Grid.CellW + 8), H: float32(snap.Grid.CellH + 4)}, loungeAccent)
-		}
-		dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(snap.Grid.CellW), H: float32(snap.Grid.CellH)}, loungeSurface)
-		tx, ty, tw, th := snap.Grid.listThumbRect(x, y)
-		dev.FillRect(gfx.Rect{X: float32(tx), Y: float32(ty), W: float32(tw), H: float32(th)}, loungeSurface)
-		if tex, ok := textures[game.ID]; ok {
-			dx, dy, dw, dh := shared.CoverDestRect(tx, ty, tw, th, tex.w, tex.h)
-			drawGPU(dev, tex, dx, dy, dw, dh)
-		} else {
-			r, g, b := placeholderColor(game.Title)
-			fillRect(dev, float32(tx+2), float32(ty+2), float32(tw-4), float32(th-4), r, g, b, 255)
-		}
-		textX := tx + tw + 16
-		textW := x + snap.Grid.CellW - textX - 12
-		if textW < 1 {
-			textW = 1
-		}
-		title := game.Title
-		if game.Favorite {
-			title = "* " + title
-		}
-		loungeLine(dev, labels, used, textX, y+12, textW, 22, i == snap.Grid.Focus, loungeText, title)
-		meta := strings.TrimSpace(game.System)
-		if year := strings.TrimSpace(game.Year); year != "" {
-			if meta != "" {
-				meta += "  ·  " + year
-			} else {
-				meta = year
-			}
-		}
-		if play := classifyLibraryGame(game, snap.KitPlay).Availability.Label(); play != "" {
-			if meta != "" {
-				meta += "  ·  " + play
-			} else {
-				meta = play
-			}
-		}
-		drawFESLabel(dev, labels, used, "lm:"+game.ID, textX, y+40, textW, 16, meta)
-	}
 }
 
 func drawLabel(dev gfx.Device, labels map[string]gpuTexture, used map[string]struct{}, key string, x, y, maxW, sizePx int, text string) {
@@ -356,9 +303,9 @@ func drawTintedLabel(dev gfx.Device, labels map[string]gpuTexture, used map[stri
 }
 
 func drawHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
-	x, y, w := snap.Grid.contentLeft(), snap.Grid.headerY(), snap.Grid.contentWidth()
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(snap.Grid.HeaderHeight)}, loungeBackground)
-	title := "FES  |  Library"
+	x, y, w := snap.Screen.contentLeft(), snap.Screen.headerY(), snap.Screen.contentWidth()
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y), W: float32(w), H: float32(snap.Screen.HeaderHeight)}, loungeBackground)
+	title := "FES"
 	if snap.GPUParked || snap.Session.State == "active" {
 		title = "FES  |  Now playing"
 	}
@@ -368,7 +315,7 @@ func drawHeader(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, use
 	for i, line := range gfx.WrapText(snap.HeaderHint(), 18, w-48, 2) {
 		loungeLine(dev, labels, used, x+24, y+68+i*22, w-48, 18, false, loungeSecondary, line)
 	}
-	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y + snap.Grid.HeaderHeight - 2), W: float32(w), H: 2}, loungeDivider)
+	dev.FillRect(gfx.Rect{X: float32(x), Y: float32(y + snap.Screen.HeaderHeight - 2), W: float32(w), H: 2}, loungeDivider)
 }
 
 func fillRect(dev gfx.Device, x, y, w, h float32, r, g, b, a uint8) {
@@ -384,10 +331,10 @@ func drawDebugHUD(dev gfx.Device, snap Snapshot) {
 	if size < 10 {
 		size = 10
 	}
-	x := snap.Grid.contentLeft() + 8
-	y := snap.Grid.footerY() - (size+2)*len(snap.DebugHUD.Lines) - 4
-	if y < snap.Grid.contentTop()+snap.Grid.HeaderHeight {
-		y = snap.Grid.contentTop() + 8
+	x := snap.Screen.contentLeft() + 8
+	y := snap.Screen.footerY() - (size+2)*len(snap.DebugHUD.Lines) - 4
+	if y < snap.Screen.contentTop()+snap.Screen.HeaderHeight {
+		y = snap.Screen.contentTop() + 8
 	}
 	for _, line := range snap.DebugHUD.Lines {
 		line = strings.TrimSpace(line)
@@ -397,14 +344,6 @@ func drawDebugHUD(dev gfx.Device, snap Snapshot) {
 		dev.DrawText(x, y, line, size, th.Status)
 		y += size + 2
 	}
-}
-
-func placeholderColor(title string) (uint8, uint8, uint8) {
-	var h uint32
-	for i := 0; i < len(title); i++ {
-		h = h*33 + uint32(title[i])
-	}
-	return uint8(40 + h%80), uint8(50 + (h>>8)%90), uint8(70 + (h>>16)%100)
 }
 
 func destroyTextures(dev gfx.Device, textures map[string]gpuTexture) {

@@ -184,46 +184,17 @@ setup action instead of invented games.
 
 ## Library presentation
 
-The shared presentation covers the existing Library grid, list, header, Details
-presentation and their visible prompts. Reuse its data, view modes, filters,
-artwork cache, readiness classifier, import flow and return behavior. The
-[proposed Library sheet](references/library-target.svg) is a hierarchy and
-interaction reference. Its fictional content and sample readiness are not a
-production catalog specification.
-
-| Element | Required result |
-| --- | --- |
-| Shared chrome | FES identity, warm neutral surfaces and the existing embedded proportional fonts; room character may vary within the shared language. |
-| Selected title | Primary text stays on a controlled neutral surface, or uses the explicit text-on-accent role when filled. Selection never makes the title harder to read. |
-| Focus | A solid outline and a stable selected treatment separate focus from readiness. Grid and list selection remain equally legible. |
-| Selected-item summary | Title first, then known creator/machine metadata, truthful readiness and picture destination, then the useful next action. Omit absent metadata rather than invent it. |
-| Actions | Confirm on a Ready item retains direct Play. A visible Details control is also reachable with directions and Confirm; Back restores the selected item and browse position. Blocked actions use the existing classifier and supported remedy. |
-| Prompts | Full-word, readable prompts from the active logical mapping; do not reuse the small debug-font shortcut line as the primary instruction. Keep text out of variable cover art. |
-| Missing art and empty results | A labelled machine/title fallback, stable geometry and useful filter/setup recovery. No fabricated library entries. |
-
-Library (the warm screens) uses paper title plates and a green outline independently of readiness.
-Its header and footer use the same FES identity and proportional faces as Home.
-Details keeps requirement reasons and the supported remedy. Default and Night
-Library chrome share the warm surface; Arcade and custom resolved backgrounds
-retain their existing look. No theme-file schema changed.
-
-The earlier selected-grid title was `#ECF0F8` on `#FFB830` (about 1.51:1).
-The current title uses `#243631` on `#FFFCF5` (about 12.44:1); action text uses
-`#FCFCF3` on `#235A46` (about 7.76:1). These pairs do not constitute an audit of
-arbitrary custom looks or authored artwork.
-
-Treat the current renderer's Home and Workshop as implementation references.
-Extend its existing color and text roles where necessary; this task needs no
-general theme framework. Keep opaque surfaces and cached labels/artwork, and
-measure changed-frame cost after the visual pass. The reference sheet does
-not require an animated background, a new view mode, Games/Machines filtering
-or a destination picker where only one output is supported.
+The Library grid, list and their header are gone: every screen is now a room
+on the retro grid (Home, Game info, the system view, setup and Workshop).
+Details keeps requirement reasons and the supported remedy, and a selected
+title stays readable: primary text on a controlled surface, or the explicit
+text-on-accent role when filled, with a solid outline separating focus from
+readiness. The [proposed Library sheet](references/library-target.svg) stays
+as a hierarchy reference only.
 
 ### Directional action contract
 
-Confirm on a selected Ready item plays directly. In Library, Down from the
-bottom visible item row enters the footer actions; Left/Right chooses Play or
-Details, Confirm activates, and Up or Back returns to the same item. On Home,
+Confirm on a selected Ready item plays directly. On Home,
 Y opens Game info for the focused game and Up from the top row reaches the
 header routes; X jumps the shelf, and the system view's games, to the next
 first letter. Left/Right moves within each row. Prompts describe the focused

@@ -20,6 +20,24 @@ module fes_holly_quad_lod_tb;
     initial begin
         repeat (2) @(negedge clk);
         clear=0;
+        // Retire the only queued anchor and issue its neighbour on the
+        // same edge. The new head must see the just-written fallback.
+        issue(6,8);
+        claim=1; position={5'd9,5'd7};
+        take(1,4,0); claim=0;
+        take(3,4,1);
+        // The next anchor changes rows. Its neighbour must see the new
+        // level, while a different column cannot reuse the previous row.
+        issue(4,8); take(2,2,1);
+        issue(6,10); issue(7,10); issue(5,11);
+        take(3,3,1);
+        take(1,3,1);
+        take(5,5,1);
+        // Flush also discards a simultaneous claim and anchor retirement.
+        issue(8,10);
+        clear=1; claim=1; consume=1; position={5'd10,5'd9};
+        @(negedge clk); clear=0; claim=0; consume=0;
+        issue(9,10); take(6,6,1);
         // A second vote issues before a stalled anchor retires. Accept a
         // third request as the two-entry queue starts to drain.
         issue(0,12); issue(1,12);

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 type platformTransport func(*http.Request) (*http.Response, error)
@@ -56,7 +58,7 @@ type navigationPlatform struct {
 	app       *App
 	device    *gfx.Software
 	stage     int
-	focused   []int
+	focused   []string
 	frames    int
 	sawPixels bool
 }
@@ -69,7 +71,7 @@ func (p *navigationPlatform) Next(ctx context.Context) (PlatformInput, error) {
 	}
 	in := PlatformInput{At: time.Now()}
 	snapshot := p.app.Snapshot()
-	if snapshot.Loading || len(snapshot.Games) != 2 {
+	if !snapshot.Room.Open || snapshot.Room.Destination.GameID == "" {
 		return in, nil
 	}
 	switch p.stage {
@@ -89,8 +91,10 @@ func (p *navigationPlatform) Next(ctx context.Context) (PlatformInput, error) {
 
 func (p *navigationPlatform) Present(_ context.Context, snapshot Snapshot) error {
 	p.frames++
-	if len(snapshot.Games) == 2 {
-		p.focused = append(p.focused, snapshot.Grid.Focus)
+	if id := snapshot.Room.Destination.GameID; snapshot.Room.Open && id != "" {
+		if n := len(p.focused); n == 0 || p.focused[n-1] != id {
+			p.focused = append(p.focused, id)
+		}
 	}
 	for _, value := range p.device.Framebuffer().Pix {
 		if value != 0 {
@@ -107,9 +111,11 @@ func TestRunPlatformRendersAndNavigatesRealApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := newTestApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480)
 	app.SetAttractDisabled(true)
 	app.SetPrefsPath(t.TempDir() + "/preferences.json")
+	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, "nav", navRoomScript)}), "")
+	app.SetHomeRoom("nav")
 	platform := &navigationPlatform{app: app, device: device}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -119,13 +125,28 @@ func TestRunPlatformRendersAndNavigatesRealApp(t *testing.T) {
 	if platform.frames < 3 || !platform.sawPixels {
 		t.Fatalf("presentation frames=%d, pixels=%v", platform.frames, platform.sawPixels)
 	}
-	if got := platform.focused; len(got) < 3 || got[len(got)-3] != 0 || got[len(got)-2] != 1 || got[len(got)-1] != 0 {
+	if got := strings.Join(platform.focused, ","); got != "one,two,one" {
 		t.Fatalf("focus sequence = %v", got)
 	}
 }
 
+// navRoomScript publishes the focused one of two games; Left and Right move.
+const navRoomScript = `
+focus = "one"
+function publish()
+  destination.set({ kind = "game", label = focus, game_id = focus })
+end
+function load() publish() end
+function on_input(cmd)
+  if cmd == "right" then focus = "two" publish() return true end
+  if cmd == "left" then focus = "one" publish() return true end
+  return false
+end
+function draw() gfx.rect(0, 0, 10, 10, "#fff") end
+`
+
 func TestPresenterMatchesNativeRenderAndRetainsDevice(t *testing.T) {
-	app := libraryRenderApp(t, 640, 480, true)
+	app := renderApp(t, 640, 480)
 	native, _ := gfx.NewSoftware(640, 480)
 	defer native.Close()
 	embedded, _ := gfx.NewSoftware(640, 480)
@@ -172,7 +193,7 @@ func (invalidTimePlatform) Present(context.Context, Snapshot) error {
 func TestRunPlatformRejectsMissingTime(t *testing.T) {
 	device, _ := gfx.NewSoftware(640, 480)
 	defer device.Close()
-	app := newTestApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480)
 	if err := RunPlatform(t.Context(), app, device, invalidTimePlatform{}); err == nil {
 		t.Fatal("zero platform time was accepted")
 	}
@@ -220,7 +241,7 @@ func TestRunPlatformExitPathsStopAppAndKeepDevice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			device, _ := gfx.NewSoftware(640, 480)
 			defer device.Close()
-			app := newTestApp(platformFixtureClient(), 640, 480, 10)
+			app := newTestApp(platformFixtureClient(), 640, 480)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.cancel {
@@ -247,7 +268,7 @@ func TestRunPlatformExitPathsStopAppAndKeepDevice(t *testing.T) {
 func TestRunPlatformRejectsRegressingTimeBeforeSecondPresent(t *testing.T) {
 	device, _ := gfx.NewSoftware(640, 480)
 	defer device.Close()
-	app := newTestApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480)
 	stamp := time.Unix(10000, 0)
 	platform := &scriptedPlatform{inputs: []PlatformInput{{At: stamp}, {At: stamp.Add(-time.Millisecond)}}}
 	if err := RunPlatform(t.Context(), app, device, platform); err == nil {

@@ -132,7 +132,11 @@ public:
 	Error AttachPersistentShellDriver(CoreDriver* driver,
 		const CoreDescriptor& descriptor, std::uint64_t generation,
 		const std::string& package_id = {});
-	Error DetachPersistentShellDriver(std::uint64_t deadline_ms);
+	Error DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata = false);
+	Error RetirePersistentShellAtaDisk(std::uint64_t deadline_ms);
+	Error PreparePersistentShellAtaDisk(const std::string& core_id, const std::string& game_id,
+		const AtaDiskImage&, std::unique_ptr<PreparedAtaDisk>*);
+	Error LoadPersistentShellAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
 	Error Shutdown();
 	HardwareResult QuiesceIdleForPersistentShell();
 	void SetFaultSink(HardwareFaultSink*) override;
@@ -209,6 +213,8 @@ public:
 		std::uint32_t size) override;
     Error InsertLibraryComputerMedia(std::uint8_t, const std::string&, std::uint32_t,
         const std::string&, const MediaDataBinding&) override;
+	Error CoreOptions(std::vector<CoreOption>* options) override;
+	Error SetCoreOption(unsigned id, unsigned value) override;
 	Error EjectComputerMedia(std::uint8_t unit) override;
 	Error CaptureZx81Tape(const std::string& path) override;
 	Error AcknowledgeZx81Tape() override;
@@ -339,6 +345,8 @@ private:
     bool media_data_flushed_ = false;
     bool media_image_uncertain_ = false;
 	Error LoadAtaDisk(FesGpCoreDriver&, PreparedAtaDisk&);
+	Error PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+		const AtaDiskImage&, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>*);
 	Error ClearPc386GuestMemory();
 	Error FlushAtaDiskSave();
 	Error StopPagedAtaServer();

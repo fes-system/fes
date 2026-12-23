@@ -6,8 +6,6 @@
 module hdmi_pr_realcore_slot_pong (
     input  wire         clk,
     input  wire         reset,
-    input  wire         pixel_clk,
-    input  wire         pixel_reset_n,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
     output reg          pr_rsp_valid,
@@ -25,9 +23,8 @@ module hdmi_pr_realcore_slot_pong (
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
     input  wire         win_writeresponsevalid,
-    output reg  [27:0]  machine_video,
-    output reg          video_active,
-    output reg  [15:0]  audio_sample
+    output reg  [15:0]  audio_left,
+    output reg  [15:0]  audio_right
 );
     localparam [31:0]  PERSONA_ID = 32'hc0030004;
     localparam [127:0] PONG_BUILD_ID = 128'h000000000000000000000000c0030004;
@@ -258,7 +255,7 @@ module hdmi_pr_realcore_slot_pong (
     assign win_address = cap_win_address[27:0];
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_pong = ^{pixel_reset_n, cap_win_address[31:28], win_readdata, win_readdatavalid,
+    wire unused_pong = ^{cap_win_address[31:28], win_readdata, win_readdatavalid,
                          p0_drained, pal_beat, tone_unused, game_playing_unused};
     /* verilator lint_on UNUSEDSIGNAL */
 
@@ -277,7 +274,8 @@ module hdmi_pr_realcore_slot_pong (
             pr_rsp_valid   <= 1'b0;
             pr_rsp_data    <= 32'd0;
             gpi            <= 32'd0;
-            audio_sample   <= 16'd0;
+            audio_left     <= 16'd0;
+            audio_right    <= 16'd0;
         end else begin
             machine_clocks <= machine_clocks + 64'd1;
             pipe1_valid    <= req_q;
@@ -294,12 +292,8 @@ module hdmi_pr_realcore_slot_pong (
             // Force signature [31:24]=0xf5 and reserved [21:16]=0 because PR does not
             // initialize mailbox FFs (kResponseFixedMask = 0xff3f_0000).
             gpi          <= (mailbox_gpi & 32'h00c0_ffff) | `FES_GP_SIGNATURE;
-            audio_sample <= 16'd0;
+            audio_left   <= 16'd0;
+            audio_right  <= 16'd0;
         end
-    end
-
-    always @(posedge pixel_clk) begin
-        machine_video <= 28'd0;
-        video_active  <= 1'b0;
     end
 endmodule

@@ -11,7 +11,7 @@ import (
 var (
 	wbDesktopBG   = gfx.RGB(158, 164, 172) // classic steel grey
 	wbPanelBG     = gfx.RGB(174, 178, 184)
-	wbTitleActive = gfx.RGB(75, 110, 177)  // Workbench 2.0 cobalt blue
+	wbTitleActive = gfx.RGB(75, 110, 177) // Workbench 2.0 cobalt blue
 	wbTitleIdle   = gfx.RGB(140, 145, 154)
 	wbLight       = gfx.RGB(242, 242, 242) // top-left bevel highlight
 	wbShadow      = gfx.RGB(58, 61, 69)    // bottom-right bevel shadow
@@ -44,7 +44,7 @@ func drawOutlinedBevel(dev gfx.Device, x, y, w, h int, fill gfx.Color, raised bo
 	drawBevelRect(dev, x+1, y+1, w-2, h-2, fill, raised)
 }
 
-func drawDesktop(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, used map[string]struct{}) {
+func drawDesktop(dev gfx.Device, snap Snapshot, textures, labels map[string]gpuTexture, used map[string]struct{}) {
 	d := snap.Console.Desktop
 	if !d.Active {
 		return
@@ -70,7 +70,7 @@ func drawDesktop(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, us
 
 	// 3. Windows back-to-front.
 	for _, ws := range d.Windows {
-		drawDesktopWindow(dev, ws, d)
+		drawDesktopWindow(dev, ws, d, textures)
 	}
 
 	// 4. Inline modal prompt.
@@ -115,6 +115,28 @@ func drawDesktopIcon(dev gfx.Device, ic DesktopIconSnapshot) {
 	case "shell":
 		drawOutlinedBevel(dev, gx, gy+2, 40, 32, wbTermBG, false)
 		dev.DebugText(gx+6, gy+12, ">_", 2)
+	case "prefs":
+		drawOutlinedBevel(dev, gx+2, gy+2, 36, 32, wbPanelBG, true)
+		dev.FillRect(gfx.Rect{X: float32(gx + 8), Y: float32(gy + 10), W: 24, H: 3}, wbInk)
+		dev.FillRect(gfx.Rect{X: float32(gx + 22), Y: float32(gy + 7), W: 6, H: 9}, wbTitleActive)
+		dev.FillRect(gfx.Rect{X: float32(gx + 8), Y: float32(gy + 22), W: 24, H: 3}, wbInk)
+		dev.FillRect(gfx.Rect{X: float32(gx + 12), Y: float32(gy + 19), W: 6, H: 9}, wbWarn)
+	case "packages":
+		drawOutlinedBevel(dev, gx+2, gy+4, 36, 28, wbWarn, true)
+		dev.FillRect(gfx.Rect{X: float32(gx + 2), Y: float32(gy + 12), W: 36, H: 3}, wbInk)
+		dev.FillRect(gfx.Rect{X: float32(gx + 17), Y: float32(gy + 4), W: 6, H: 28}, wbLight)
+	case "logs":
+		drawOutlinedBevel(dev, gx+4, gy+2, 32, 32, wbPaper, true)
+		for row := 0; row < 4; row++ {
+			dev.FillRect(gfx.Rect{X: float32(gx + 10), Y: float32(gy + 8 + row*6), W: 20, H: 2}, wbInk)
+		}
+	case "hardware":
+		drawOutlinedBevel(dev, gx+2, gy+6, 36, 26, wbOK, true)
+		dev.FillRect(gfx.Rect{X: float32(gx + 10), Y: float32(gy + 12), W: 20, H: 14}, wbInk)
+		for pin := 0; pin < 4; pin++ {
+			dev.FillRect(gfx.Rect{X: float32(gx + 12 + pin*5), Y: float32(gy + 2), W: 2, H: 4}, wbLight)
+			dev.FillRect(gfx.Rect{X: float32(gx + 12 + pin*5), Y: float32(gy + 32), W: 2, H: 4}, wbLight)
+		}
 	case "system":
 		drawOutlinedBevel(dev, gx+2, gy+2, 36, 32, wbTitleActive, true)
 		drawBevelRect(dev, gx+8, gy+8, 24, 18, wbPaper, false)
@@ -130,13 +152,13 @@ func drawDesktopIcon(dev gfx.Device, ic DesktopIconSnapshot) {
 	if lx < ic.X+2 {
 		lx = ic.X + 2
 	}
-	dev.FillRect(gfx.Rect{X: float32(lx - 2), Y: float32(ic.Y + 48), W: float32(len(ic.Label)*8 + 4), H: 14}, func() gfx.Color {
+	dev.FillRect(gfx.Rect{X: float32(lx - 2), Y: float32(ic.Y + 46), W: float32(len(ic.Label)*8 + 4), H: 14}, func() gfx.Color {
 		if ic.Selected {
 			return wbTitleActive
 		}
 		return wbDesktopBG
 	}())
-	dev.DebugText(lx, ic.Y+51, ic.Label, 1)
+	dev.DebugText(lx, ic.Y+49, ic.Label, 1)
 }
 
 func drawDesktopMenuBar(dev gfx.Device, sw int, d DesktopSnapshot) {
@@ -154,6 +176,16 @@ func drawDesktopMenuBar(dev gfx.Device, sw int, d DesktopSnapshot) {
 			return wbLight
 		}())
 		dev.DebugText(m.Rect.X+8, 7, m.Label, 1)
+	}
+
+	// Open-window switcher pills in the menu bar.
+	for _, pill := range d.Taskbar {
+		bg := wbPanelBG
+		if pill.Active {
+			bg = wbTitleActive
+		}
+		drawOutlinedBevel(dev, pill.Rect.X, pill.Rect.Y, pill.Rect.W, pill.Rect.H, bg, !pill.Active)
+		dev.DebugText(pill.Rect.X+5, pill.Rect.Y+6, truncText(pill.Label, maxInt(2, (pill.Rect.W-8)/8)), 1)
 	}
 
 	mode := "RO"
@@ -194,9 +226,9 @@ func drawDesktopMenuBar(dev gfx.Device, sw int, d DesktopSnapshot) {
 	}
 }
 
-func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapshot) {
+func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapshot, textures map[string]gpuTexture) {
 	w := &desktopWindow{
-		ID: ws.ID, Kind: ws.Kind, Title: ws.Title,
+		ID: ws.ID, Kind: ws.Kind, Title: ws.Title, Tab: ws.Tab, TestPattern: ws.TestPattern,
 		X: ws.X, Y: ws.Y, W: ws.W, H: ws.H, Zoomed: ws.Zoomed,
 	}
 	// Drop shadow.
@@ -254,7 +286,11 @@ func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapsh
 
 	// Toolbar buttons.
 	for _, btn := range winToolbarButtons(w, d.Writable) {
-		active := (ws.Kind == winSystem && btn.ID == "sys-"+ws.Tab)
+		active := (ws.Kind == winSystem && btn.ID == "sys-"+ws.Tab) ||
+			(ws.Kind == winPrefs && btn.ID == "prefs-"+ws.Tab) ||
+			(ws.Kind == winHardware && btn.ID == "hw-"+ws.Tab) ||
+			(ws.Kind == winImage && ((btn.ID == "img-fit" && !ws.ImgNative) || (btn.ID == "img-1x" && ws.ImgNative))) ||
+			(ws.Kind == winFiles && btn.ID == "fm-sort" && ws.SortBySize)
 		bg := wbPanelBG
 		if active {
 			bg = wbTitleActive
@@ -275,6 +311,16 @@ func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapsh
 		drawTextOutputBody(dev, body, ws.Output, ws.Scroll, wbPaper)
 	case winFSCheck:
 		drawTextOutputBody(dev, body, ws.Output, ws.Scroll, wbPaper)
+	case winPrefs:
+		drawPrefsWindowBody(dev, body, w, ws, d.Writable)
+	case winPackages:
+		drawPackagesWindowBody(dev, body, ws)
+	case winLogs:
+		drawLogsWindowBody(dev, body, ws)
+	case winImage:
+		drawImageWindowBody(dev, body, ws, textures)
+	case winHardware:
+		drawHardwareWindowBody(dev, body, w, ws, d)
 	}
 
 	// Status bar.
@@ -295,6 +341,14 @@ func drawDesktopWindow(dev gfx.Device, ws DesktopWindowSnapshot, d DesktopSnapsh
 		msg = "[MOD] " + msg + " · Ctrl-S to save"
 	}
 	dev.DebugText(w.X+wbBorder+6, sbY+6, truncText(msg, maxInt(8, (w.W-20)/8)), 1)
+	if ws.Kind != winAbout && !ws.Zoomed {
+		rr := winResizeRect(w)
+		drawOutlinedBevel(dev, rr.X, rr.Y, rr.W, rr.H, wbPanelBG, true)
+		for g := 3; g < rr.W-2; g += 4 {
+			dev.FillRect(gfx.Rect{X: float32(rr.X + rr.W - g - 1), Y: float32(rr.Y + rr.H - 4), W: 2, H: 2}, wbInk)
+			dev.FillRect(gfx.Rect{X: float32(rr.X + rr.W - 4), Y: float32(rr.Y + rr.H - g - 1), W: 2, H: 2}, wbInk)
+		}
+	}
 }
 
 func drawShellWindowBody(dev gfx.Device, body wbRect, d DesktopSnapshot) {
@@ -311,17 +365,27 @@ func drawShellWindowBody(dev gfx.Device, body wbRect, d DesktopSnapshot) {
 	ty := body.Y + 6
 	maxRows := maxInt(1, (body.H-12)/lineH)
 	maxCols := maxInt(1, (body.W-16)/charW)
-	for i, ln := range d.ShellLines {
-		if i >= maxRows {
-			break
+	start := 0
+	if len(d.ShellLines) > maxRows {
+		if d.ShellScroll > 0 {
+			start = len(d.ShellLines) - maxRows
+		} else if d.ShellRow >= maxRows {
+			start = d.ShellRow - maxRows + 1
+			if start > len(d.ShellLines)-maxRows {
+				start = len(d.ShellLines) - maxRows
+			}
 		}
+	}
+	for i := 0; i < maxRows && start+i < len(d.ShellLines); i++ {
+		ln := d.ShellLines[start+i]
 		if ln != "" {
 			dev.DebugText(tx, ty+i*lineH, truncText(ln, maxCols), scale)
 		}
 	}
-	if d.ShellScroll == 0 && d.ShellRow >= 0 && d.ShellRow < maxRows {
+	cursorRow := d.ShellRow - start
+	if d.ShellScroll == 0 && cursorRow >= 0 && cursorRow < maxRows {
 		cx := tx + d.ShellCol*charW
-		cy := ty + d.ShellRow*lineH
+		cy := ty + cursorRow*lineH
 		if cx+charW <= body.X+body.W-4 {
 			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy), W: float32(charW), H: float32(8 * scale)}, wbTermCursor)
 		}
@@ -420,6 +484,231 @@ func drawTextOutputBody(dev gfx.Device, body wbRect, lines []string, scroll int,
 	}
 }
 
+func drawPrefsWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws DesktopWindowSnapshot, writable bool) {
+	buttons := prefsActionButtons(w, writable)
+	outBody := body
+	if len(buttons) > 0 {
+		barH := 26
+		dev.FillRect(gfx.Rect{X: float32(body.X), Y: float32(body.Y), W: float32(body.W), H: float32(barH)}, wbPanelBG)
+		for _, btn := range buttons {
+			bg := wbPanelBG
+			if btn.ID == "pa-reboot" || btn.ID == "pa-poweroff" || btn.ID == "pa-ssh-disable" {
+				bg = wbWarn
+			}
+			drawOutlinedBevel(dev, btn.Rect.X, btn.Rect.Y, btn.Rect.W, btn.Rect.H, bg, true)
+			dev.DebugText(btn.Rect.X+7, btn.Rect.Y+6, btn.Label, 1)
+		}
+		outBody.Y += barH
+		outBody.H = maxInt(20, outBody.H-barH)
+	}
+	drawTextOutputBody(dev, outBody, ws.Output, ws.Scroll, wbPaper)
+}
+
+func drawPackagesWindowBody(dev gfx.Device, body wbRect, ws DesktopWindowSnapshot) {
+	drawBevelRect(dev, body.X, body.Y, body.W, body.H, wbPaper, false)
+	dev.FillRect(gfx.Rect{X: float32(body.X + 1), Y: float32(body.Y + 1), W: float32(body.W - 2), H: 19}, wbPanelBG)
+	dev.DebugText(body.X+8, body.Y+6, "Sel Core                 Version      Package ID", 1)
+
+	rowH := 18
+	maxRows := maxInt(1, (body.H-22)/rowH)
+	maxCols := maxInt(8, (body.W-16)/8)
+	for i := 0; i < maxRows; i++ {
+		idx := ws.Scroll + i
+		if idx >= len(ws.Packages) {
+			break
+		}
+		pkg := ws.Packages[idx]
+		ry := body.Y + 21 + i*rowH
+		if idx == ws.Selected {
+			dev.FillRect(gfx.Rect{X: float32(body.X + 2), Y: float32(ry), W: float32(body.W - 4), H: float32(rowH)}, wbSelectBG)
+		}
+		mark := " "
+		if pkg.Selected {
+			mark = "*"
+		}
+		line := fmt.Sprintf(" %s  %-20s %-12s %s", mark, truncText(pkg.CoreID, 20), truncText(pkg.Version, 12), pkg.PackageID)
+		dev.DebugText(body.X+8, ry+5, truncText(line, maxCols), 1)
+	}
+	if len(ws.Packages) == 0 && !ws.Busy && ws.ErrorMsg == "" {
+		dev.DebugText(body.X+12, body.Y+30, "(no installed packages)", 1)
+	}
+}
+
+func drawLogsWindowBody(dev gfx.Device, body wbRect, ws DesktopWindowSnapshot) {
+	drawBevelRect(dev, body.X, body.Y, body.W, body.H, wbPaper, false)
+	rowH := 15
+	maxRows := maxInt(1, (body.H-10)/rowH)
+	maxCols := maxInt(8, (body.W-16)/8)
+	for i := 0; i < maxRows; i++ {
+		idx := ws.Scroll + i
+		if idx >= len(ws.Output) {
+			break
+		}
+		ly := body.Y + 6 + i*rowH
+		if ws.FindMode && idx == ws.Selected {
+			dev.FillRect(gfx.Rect{X: float32(body.X + 2), Y: float32(ly - 2), W: float32(body.W - 4), H: float32(rowH)}, wbSelectBG)
+		}
+		ln := ws.Output[idx]
+		if ln != "" {
+			dev.DebugText(body.X+8, ly, truncText(ln, maxCols), 1)
+		}
+	}
+	if len(ws.Output) == 0 && !ws.Busy && ws.ErrorMsg == "" {
+		msg := "(no log lines)"
+		if ws.FindMode {
+			msg = "(no matching files)"
+		} else if ws.Filter != "" {
+			msg = fmt.Sprintf("(no lines matching %q)", ws.Filter)
+		}
+		dev.DebugText(body.X+12, body.Y+18, msg, 1)
+	}
+}
+
+func drawImageWindowBody(dev gfx.Device, body wbRect, ws DesktopWindowSnapshot, textures map[string]gpuTexture) {
+	drawBevelRect(dev, body.X, body.Y, body.W, body.H, wbTermBG, false)
+	if ws.Image == nil {
+		msg := ws.Status
+		if ws.ErrorMsg != "" {
+			msg = ws.ErrorMsg
+		}
+		dev.DebugText(body.X+12, body.Y+16, truncText(msg, maxInt(8, (body.W-24)/8)), 1)
+		return
+	}
+	key := fmt.Sprintf("%s%d", desktopTexturePrefix, ws.ID)
+	tex, ok := textures[key]
+	if !ok {
+		dev.DebugText(body.X+12, body.Y+16, "Uploading image texture...", 1)
+		return
+	}
+	availW := float32(maxInt(1, body.W-8))
+	availH := float32(maxInt(1, body.H-8))
+	dw := float32(ws.ImgW)
+	dh := float32(ws.ImgH)
+	if dw <= 0 || dh <= 0 {
+		return
+	}
+	var src *gfx.Rect
+	if !ws.ImgNative {
+		scaleW := availW / dw
+		scaleH := availH / dh
+		scale := scaleW
+		if scaleH < scale {
+			scale = scaleH
+		}
+		dw *= scale
+		dh *= scale
+	} else {
+		if dw > availW {
+			dw = availW
+		}
+		if dh > availH {
+			dh = availH
+		}
+		if dw < float32(ws.ImgW) || dh < float32(ws.ImgH) {
+			src = &gfx.Rect{X: 0, Y: 0, W: dw, H: dh}
+		}
+	}
+	dx := float32(body.X) + (float32(body.W)-dw)/2
+	dy := float32(body.Y) + (float32(body.H)-dh)/2
+	dev.Draw(tex.tex, src, gfx.Rect{X: dx, Y: dy, W: dw, H: dh})
+}
+
+func drawHardwareWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws DesktopWindowSnapshot, d DesktopSnapshot) {
+	buttons := hardwareActionButtons(w, d.Writable)
+	outBody := body
+	if len(buttons) > 0 {
+		barH := 26
+		dev.FillRect(gfx.Rect{X: float32(body.X), Y: float32(body.Y), W: float32(body.W), H: float32(barH)}, wbPanelBG)
+		for _, btn := range buttons {
+			active := btn.ID == "hw-hdmi-pattern" && ws.TestPattern
+			bg := wbPanelBG
+			if active {
+				bg = wbTitleActive
+			} else if btn.ID == "hw-hdmi-reinit" {
+				bg = wbWarn
+			}
+			drawOutlinedBevel(dev, btn.Rect.X, btn.Rect.Y, btn.Rect.W, btn.Rect.H, bg, !active)
+			dev.DebugText(btn.Rect.X+7, btn.Rect.Y+6, btn.Label, 1)
+		}
+		outBody.Y += barH
+		outBody.H = maxInt(20, outBody.H-barH)
+	}
+	if ws.Tab == "hdmi" && ws.TestPattern {
+		drawBevelRect(dev, outBody.X, outBody.Y, outBody.W, outBody.H, wbTermBG, false)
+		bars := []gfx.Color{
+			gfx.RGB(235, 235, 235),
+			gfx.RGB(235, 235, 16),
+			gfx.RGB(16, 235, 235),
+			gfx.RGB(16, 235, 16),
+			gfx.RGB(235, 16, 235),
+			gfx.RGB(235, 16, 16),
+			gfx.RGB(16, 16, 235),
+			gfx.RGB(20, 20, 24),
+		}
+		pw := outBody.W - 4
+		ph := maxInt(20, (outBody.H-4)*3/4)
+		bw := maxInt(1, pw/len(bars))
+		for i, c := range bars {
+			bx := outBody.X + 2 + i*bw
+			wBar := bw
+			if i == len(bars)-1 {
+				wBar = outBody.X + outBody.W - 2 - bx
+			}
+			dev.FillRect(gfx.Rect{X: float32(bx), Y: float32(outBody.Y + 2), W: float32(wBar), H: float32(ph)}, c)
+		}
+		// Grayscale ramp along the bottom quarter.
+		ry := outBody.Y + 2 + ph
+		rh := maxInt(8, outBody.Y+outBody.H-2-ry)
+		steps := 16
+		sw := maxInt(1, pw/steps)
+		for i := 0; i < steps; i++ {
+			v := uint8(i * 17)
+			sx := outBody.X + 2 + i*sw
+			wStep := sw
+			if i == steps-1 {
+				wStep = outBody.X + outBody.W - 2 - sx
+			}
+			dev.FillRect(gfx.Rect{X: float32(sx), Y: float32(ry), W: float32(wStep), H: float32(rh)}, gfx.RGB(v, v, v))
+		}
+		// Center crosshair + resolution label.
+		cx := outBody.X + outBody.W/2
+		cy := outBody.Y + outBody.H/2
+		dev.FillRect(gfx.Rect{X: float32(cx - 20), Y: float32(cy), W: 40, H: 1}, wbInk)
+		dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(cy - 20), W: 1, H: 40}, wbInk)
+		label := fmt.Sprintf("Display Test Pattern · %dx%d", d.ScreenW, d.ScreenH)
+		lw := len(label)*8 + 16
+		lx := outBody.X + (outBody.W-lw)/2
+		dev.FillRect(gfx.Rect{X: float32(lx), Y: float32(outBody.Y + 12), W: float32(lw), H: 20}, wbInk)
+		dev.DebugText(lx+8, outBody.Y+18, label, 1)
+		return
+	}
+	if ws.Tab == "usb" {
+		testerH := 62
+		if outBody.H > testerH+30 {
+			drawBevelRect(dev, outBody.X, outBody.Y, outBody.W, testerH, wbPanelBG, false)
+			lastPad := d.LastPadCmd
+			if lastPad == "" {
+				lastPad = "(none)"
+			}
+			line1 := fmt.Sprintf("Input Tester  Cursor: (%d, %d)  LMB=%t  Last Pad: %s", d.CursorX, d.CursorY, d.LeftDown, lastPad)
+			dev.DebugText(outBody.X+8, outBody.Y+8, truncText(line1, maxInt(8, (outBody.W-16)/8)), 1)
+			if len(d.Pads) == 0 {
+				dev.DebugText(outBody.X+8, outBody.Y+28, "Pads: (none connected)", 1)
+			} else {
+				for i, pl := range d.Pads {
+					if i >= 2 {
+						break
+					}
+					dev.DebugText(outBody.X+8, outBody.Y+26+i*15, truncText(pl, maxInt(8, (outBody.W-16)/8)), 1)
+				}
+			}
+			outBody.Y += testerH + 2
+			outBody.H = maxInt(20, outBody.H-testerH-2)
+		}
+	}
+	drawTextOutputBody(dev, outBody, ws.Output, ws.Scroll, wbPaper)
+}
+
 func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {
 	box, okBtn, cancelBtn := desktopPromptRects(sw, sh)
 	dev.FillRect(gfx.Rect{X: float32(box.X + 5), Y: float32(box.Y + 5), W: float32(box.W), H: float32(box.H)}, gfx.RGBA(0, 0, 0, 100))
@@ -427,16 +716,21 @@ func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {
 	dev.FillRect(gfx.Rect{X: float32(box.X + 3), Y: float32(box.Y + 3), W: float32(box.W - 6), H: 20}, wbTitleActive)
 	dev.DebugText(box.X+10, box.Y+9, truncText(p.Title, (box.W-20)/8), 1)
 
-	inX, inY, inW, inH := box.X+14, box.Y+42, box.W-28, 28
-	drawBevelRect(dev, inX, inY, inW, inH, wbPaper, false)
-	dev.DebugText(inX+6, inY+10, truncText(p.Value, (inW-12)/8), 1)
-	cx := inX + 6 + p.Cursor*8
-	if cx < inX+inW-4 {
-		dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(inY + 7), W: 2, H: 14}, wbTitleActive)
+	if p.ConfirmOnly {
+		dev.DebugText(box.X+14, box.Y+48, truncText("Press Enter / Confirm to continue, or Esc / Cancel.", (box.W-28)/8), 1)
+		drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbWarn, true)
+		dev.DebugText(okBtn.X+10, okBtn.Y+8, "Confirm", 1)
+	} else {
+		inX, inY, inW, inH := box.X+14, box.Y+42, box.W-28, 28
+		drawBevelRect(dev, inX, inY, inW, inH, wbPaper, false)
+		dev.DebugText(inX+6, inY+10, truncText(p.Value, (inW-12)/8), 1)
+		cx := inX + 6 + p.Cursor*8
+		if cx < inX+inW-4 {
+			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(inY + 7), W: 2, H: 14}, wbTitleActive)
+		}
+		drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbPanelBG, true)
+		dev.DebugText(okBtn.X+30, okBtn.Y+8, "OK", 1)
 	}
-
-	drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbPanelBG, true)
-	dev.DebugText(okBtn.X+30, okBtn.Y+8, "OK", 1)
 	drawOutlinedBevel(dev, cancelBtn.X, cancelBtn.Y, cancelBtn.W, cancelBtn.H, wbPanelBG, true)
 	dev.DebugText(cancelBtn.X+14, cancelBtn.Y+8, "Cancel", 1)
 }

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path, PurePosixPath
 import argparse
 import hashlib
@@ -51,6 +52,8 @@ ASSIGNMENTS = ()
 # The core's SDRAM_* drive the board's SDRAM pins (1.1); the core drives DQ
 # and its output enable itself, through one inout. DDRAM is not offered.
 BOARD_SDRAM = True
+# AUDIO_L and AUDIO_R reach the board's PCM path as separate channels.
+STEREO_AUDIO = True
 SDRAM_PADS = "bidir"
 # The machine clock is the core's CLK_50M and its PLL's reference.
 MACHINE_HZ = 50000000
@@ -77,7 +80,7 @@ PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a
 # video_freak and the effects under them are not offered.
 SYS_HELPERS = ("iir_filter.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
+LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
                "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
@@ -96,7 +99,7 @@ IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_gp_crossing.v",
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
@@ -266,6 +269,8 @@ DDIO_REQUIRED = ("datain_h", "datain_l", "outclock", "dataout")
 EMU_MODULE = re.compile(r"\bmodule\s+emu\b")
 COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
+# emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
+OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -428,7 +433,11 @@ def _inspect(tree, *, reconfig_profiles=None):
     except port.PortError as error:
         problems.append(str(error))
     try:
-        port.vhdl_input_version(_emu_tie_offs(tree)[0])
+        top = _emu_tie_offs(tree)[0]
+        if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+            problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
+                            "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        port.vhdl_input_version(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
@@ -1279,8 +1288,8 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
-                 "BOARD_SDRAM", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS", "SDRAM_CLOCKS",
-                 "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
+                 "BOARD_SDRAM", "STEREO_AUDIO", "SDRAM_PADS", "MACHINE_HZ", "PLL_IP", "PLL_PARAMETERS",
+                 "SDRAM_CLOCKS", "PLL_COMMENT", "PARENT_SHA256", "SOURCES", "IP_FILES", "MACHINE_CLOCK_PIN"):
         setattr(spec, name, globals()[name])
     spec.CORE_ID = core_id
     # Where the core keeps its memory, as the build record names it: its own
@@ -1422,6 +1431,16 @@ def ip_clock_rates(data):
     return rates
 
 
+def same_ip_value(written, requested):
+    """Whether Quartus kept a requested parameter: it writes 75.000000 back as 75.0."""
+    if written == requested:
+        return True
+    try:
+        return Decimal(written) == Decimal(requested)
+    except (InvalidOperation, TypeError):
+        return False
+
+
 def generate_core_plls(spec, project, quartus):
     """Write every core PLL module's IOPLL IP into the project; return what each achieved, by module name."""
     return {clock.name: _generate_core_pll(clock, project, quartus) for clock in spec.clocks}
@@ -1442,7 +1461,7 @@ def _generate_core_pll(clock, project, quartus):
             raise ValueError("ip-deploy wrote no " + target.name)
         parameters = ip_parameters(target.read_bytes())
         for key, value in request_params.items():
-            if parameters.get(key) != value:
+            if not same_ip_value(parameters.get(key), value):
                 raise ValueError(f"generated core PLL {target.name} differs from its request: {key}={parameters.get(key)!r}")
         deployed[module_name] = {
             "sha256": sha(target.read_bytes()),

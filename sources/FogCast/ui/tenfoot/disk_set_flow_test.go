@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/protocol"
@@ -119,7 +118,7 @@ func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T)
 	_, id1 := d64(t, dir, "Copper Canyon (Disk 1 of 2).d64", 1)
 	extra, id3 := d64(t, dir, "Copper Canyon Extras.d64", 3)
 	capability := protocol.CoreMediaCapability{Role: "disk", MinBytes: protocol.C64DiskBytes, MaxBytes: protocol.C64DiskBytes, Extensions: []string{".d64"}}
-	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	a.ctx = context.Background()
 	a.coreLibrary = coreLibraryState{Open: true, Online: true, HardwareMode: "system-media", HardwareGameID: "copper", HardwarePackageID: pkg, ExpectedMediaID: prior, PickID: "media:disk",
 		Setup: &hostclient.CoreSetup{Capabilities: protocol.CoreMediaCapabilities{Media: []protocol.CoreMediaCapability{capability}}}}
@@ -166,12 +165,11 @@ func TestNextDiskPutsTheSetDiskInTheRunningMachine(t *testing.T) {
 	h := newTapeHost(t)
 	h.computerTape = true
 	h.mediaName = "CANYON1.P"
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
 	disk2 := strings.Repeat("d", 64)
 	app.mu.Lock()
@@ -195,12 +193,11 @@ func TestMediaPickerSetDiskRowPutsTheDiskIn(t *testing.T) {
 	h := newTapeHost(t)
 	h.computerTape = true
 	h.mediaName = "CANYON1.P"
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
 	disk2 := strings.Repeat("d", 64)
 	app.mu.Lock()
@@ -230,12 +227,11 @@ func TestMediaPickerListsTheRunningSetOnASpectrumDeck(t *testing.T) {
 		Unit: 0, Role: "cassette", MediaID: strings.Repeat("1", 64), Name: "Game (Tape 1 of 2).tap",
 		More: []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"}},
 	}}}
-	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitFor(t, app, "catalog", func(s Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
-	app.HandleCommand(CmdSelect, time.Now())
+	launchTitle(app, h.zx81())
 	waitFor(t, app, "running", func(s Snapshot) bool { return s.Session.State == "active" })
 	// The kit's in-play route ends here (openPlayingHardwareRoomLocked).
 	app.mu.Lock()

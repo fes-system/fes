@@ -188,7 +188,7 @@ func runtimeDependencies(nativeControl misterruntime.Control) (runDependencies, 
 					return nil, err
 				}
 				return obs.Binding, nil
-			}, func(ctx context.Context, packageID string, generation uint64, port, buttons uint8, keypad uint16) error {
+			}, func(ctx context.Context, packageID string, generation uint64, port uint8, buttons, keypad uint16) error {
 				if ctx == nil {
 					ctx = context.Background()
 				}
@@ -280,7 +280,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 	if err != nil {
 		return input.CoreObservation{}, err
 	}
-	var ports, keypad, keyboard, keyboardHID, mouse bool
+	var ports, shell, keypad, keyboard, keyboardHID, mouse bool
 	for _, contract := range status.Capabilities.ActiveInterfaces {
 		if contract.Major != 1 || contract.Minor != 0 {
 			continue
@@ -288,6 +288,10 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		switch contract.ID {
 		case "fes.gamepad.ports":
 			ports = true
+		case "fes.gamepad":
+			// The MiSTer shell takes a twelve-button pad on both ports.
+			shell = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
+			ports = ports || shell
 		case "fes.keypad.ports":
 			keypad = true
 		case "fes.keyboard":
@@ -336,6 +340,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		PackageID:  status.ActivePackage.PackageID,
 		Generation: *status.Generation,
 		Keypad:     keypad,
+		Shoulders:  shell,
 	}
 	return observation, nil
 }
@@ -352,6 +357,7 @@ func newNativeRuntime(control misterruntime.Control, rebootPath string) *misterr
 	return misterruntime.NewRuntime(control, bootIDFile, 25*time.Millisecond, 250*time.Millisecond,
 		misterruntime.WithDevelopmentRBFPath(developmentRBFPath),
 		misterruntime.WithCorePackageRoot(developmentCoreRoot),
+		misterruntime.WithCoreOptionsRoot(misterruntime.CoreOptionsRoot),
 		misterruntime.WithDiscStaging(func(ctx context.Context) (string, error) {
 			dir := filepath.Join(appliancedata.DefaultMountPoint, "disc-staging")
 			return dir, appliancedata.CheckPersistentContext(ctx, dir)

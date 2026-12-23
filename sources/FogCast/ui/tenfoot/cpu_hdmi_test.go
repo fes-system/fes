@@ -37,7 +37,7 @@ func cpuHdmiKitSession() hostclient.SessionResult {
 func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	prefsPath := filepath.Join(t.TempDir(), "tenfoot.json")
 	app.SetPrefsPath(prefsPath)
 
@@ -103,6 +103,7 @@ func TestCpuHdmiSessionDispatchKeepsSurroundAndRestartsOnChange(t *testing.T) {
 				"id":           sess.ID,
 				"state":        sess.State,
 				"game_id":      sess.GameID,
+				"flight_id":    sess.FlightID,
 				"target":       sess.Target,
 				"target_id":    sess.TargetID,
 				"core_package": sess.CorePackage,
@@ -267,6 +268,7 @@ func TestCpuHdmiKeepsRunningAcrossSurroundAndFocusedOverlay(t *testing.T) {
 				"id":           sess.ID,
 				"state":        sess.State,
 				"game_id":      sess.GameID,
+				"flight_id":    sess.FlightID,
 				"target":       sess.Target,
 				"target_id":    sess.TargetID,
 				"core_package": sess.CorePackage,

@@ -437,7 +437,6 @@ func (a *App) fetchSettingsFoldersExtrasLocked() {
 							a.startSettingsScanLocked()
 						} else {
 							a.settingsFoldersChanged = true
-							a.reloadLocked()
 						}
 					}
 				}
@@ -506,7 +505,6 @@ func (a *App) consumePatchScanOrStartLocked(prevStamp string) {
 			}
 			if curStamp := settingsScanStamp(status); (curStamp != "" && curStamp != prevStamp) || len(a.hostSettings.Libraries) == 0 {
 				a.settingsScanQueued = false
-				a.reloadLocked()
 				a.flushPendingScanResumeLocked()
 				return
 			}
@@ -573,7 +571,6 @@ func (a *App) startSettingsScanLocked() {
 				}
 				return
 			}
-			a.reloadLocked()
 			a.flushPendingScanResumeLocked()
 			return
 		}
@@ -629,7 +626,6 @@ func (a *App) pollSettingsScanLocked(now time.Time) {
 				if a.settingsOpen && gen == a.settingsGen {
 					a.settingsFoldersChanged = true
 				}
-				a.reloadLocked()
 			}
 		}
 	}()

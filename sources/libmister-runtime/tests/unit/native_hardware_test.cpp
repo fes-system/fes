@@ -714,6 +714,12 @@ public:
 	{ keyboard = rows; ++keyboard_calls; return control_error; }
 	mister::Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++media_calls; return control_error; }
+	void NameMedia(const std::string& name) override { extension = name; }
+	bool KeepsSave(const std::vector<std::uint8_t>&) override { return keeps_save; }
+	mister::Error LoadCartridge(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ media = bytes; backup = *save; ++cartridge_calls; return control_error; }
+	mister::Error ReadBackup(std::vector<std::uint8_t>* save, std::uint64_t) override
+	{ *save = backup; return control_error; }
 	mister::Error LoadMediaLive(const std::vector<std::uint8_t>& bytes, std::uint64_t) override
 	{ media = bytes; ++live_media_calls; return control_error; }
 	mister::Error ClearMedia(std::uint64_t) override
@@ -738,7 +744,10 @@ public:
 	unsigned unit_insert_calls = 0, unit_eject_calls = 0;
 	mister::KeyboardHidRows keyboard{};
 	std::vector<std::uint8_t> media;
-	unsigned keyboard_calls = 0, media_calls = 0, live_media_calls = 0, clear_calls = 0;
+	std::vector<std::uint8_t> backup;
+	bool keeps_save = false;
+	std::string extension;
+	unsigned keyboard_calls = 0, media_calls = 0, cartridge_calls = 0, live_media_calls = 0, clear_calls = 0;
 	mister::Error control_error;
 	std::vector<std::uint16_t> live_data{1, 0};
 	std::vector<std::vector<std::uint16_t>> restored_data;
@@ -7775,6 +7784,62 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	const MediaDataIdentity b_id{"fes.pc386", b1200.game_id, b1200.base_media_id, kPc386FloppyNamespaceUnit};
 	struct stat b_stat{};
 	assert(stat((media.path + "/" + MediaDataNamespace(b_id)).c_str(), &b_stat) != 0);
+
+	// PR shell activation reuses the paged server while the guest is held.
+	// Save a real sector and keep the server mapped until after Hold.
+	std::array<std::uint32_t, 4> words{};
+	assert(De25BuildWords(d.build.id, &words).ok());
+	assert(window.Open(words).ok());
+	bridge.endpoint.Reset();
+	driver.BeginSession();
+	CoreDescriptor pr_desc = d;
+	pr_desc.core.id = "fes.pc286";
+	CoreDriverContext pr_context;
+	pr_context.descriptor = &pr_desc;
+	pr_context.expected_core = "fes.pc286";
+	pr_context.generation = 100;
+	const auto pr_identified = driver.Identify(pr_context, base.clock.NowMs() + 10000);
+	if (!pr_identified.error.ok())
+		std::fprintf(stderr, "PR shell driver identify failed: %s (%s)\n", pr_identified.error.message.c_str(), pr_identified.error.phase.c_str());
+	assert(pr_identified.error.ok());
+	hardware.SetPrShellDriver(&driver);
+	CoreDescriptor attached_desc = pr_desc;
+	attached_desc.interfaces.erase(std::remove_if(attached_desc.interfaces.begin(), attached_desc.interfaces.end(),
+		[](const CoreInterface& i) { return i.id == FesComputerInterfaceVideoSessionDisplayID; }), attached_desc.interfaces.end());
+	assert(hardware.AttachPersistentShellDriver(&driver, attached_desc, 100, std::string(64, 'b')).ok());
+	std::unique_ptr<PreparedAtaDisk> shell_disk;
+	assert(hardware.PreparePersistentShellAtaDisk("fes.pc286", "dos", disk, &shell_disk).ok());
+	assert(hardware.LoadPersistentShellAtaDisk(driver, *shell_disk).ok());
+	assert(owner.mapped && driver.Start(pr_context, base.clock.NowMs() + 10000).error.ok());
+	assert(hardware.RetirePersistentShellAtaDisk(base.clock.NowMs() + 10000).code == ErrorCode::save_failed && owner.mapped);
+	std::fill(owner.ring.begin() + FesDe25AtaPagedDataOffset,
+		owner.ring.begin() + FesDe25AtaPagedDataOffset + 512, 0x37);
+	auto* req = reinterpret_cast<std::uint64_t*>(owner.ring.data() + FesDe25AtaPagedRequestOffset);
+	auto* rsp = reinterpret_cast<std::uint64_t*>(owner.ring.data() + FesDe25AtaPagedResponseOffset);
+	__atomic_store_n(req, (std::uint64_t(7) << 36) | (std::uint64_t(FesDe25AtaPagedOpWrite) << 32) | 1u, __ATOMIC_RELEASE);
+	bool acknowledged = false;
+	for (unsigned n = 0; n < 50000 && !acknowledged; ++n) {
+		acknowledged = std::uint32_t(__atomic_load_n(rsp, __ATOMIC_ACQUIRE)) == 1u;
+		if (!acknowledged) std::this_thread::sleep_for(std::chrono::microseconds(100));
+	}
+	assert(acknowledged);
+	assert(hardware.FlushSave().ok());
+	assert(hardware.DetachPersistentShellDriver(base.clock.NowMs() + 10000, true).ok() && owner.mapped);
+	std::uint16_t response = 0;
+	assert(gp.Exchange(FesComputerOpcodeExecution, FesComputerControlIndex, FesComputerExecutionHoldReset,
+		base.clock.NowMs() + 10000, &response).ok());
+	assert(hardware.RetirePersistentShellAtaDisk(base.clock.NowMs() + 10000).ok() && !owner.mapped);
+	assert(window.ReleaseAfterQuiesce(base.clock, base.clock.NowMs() + 10000).ok());
+	const MediaDataIdentity pr_id{"fes.pc286", "dos", disk.base_media_id, 0};
+	std::unique_ptr<AtaDeltaFile> pr_file;
+	assert(AtaDeltaFile::Open(media.path, pr_id, disk.size, &pr_file, FesDe25AtaPagedMaxBytes).ok());
+	AtaDiskDelta pr_delta;
+	assert(pr_file->Read(&pr_delta).ok() && pr_delta.chunks.size() == 1);
+	std::vector<unsigned char> chunk;
+	assert(pr_file->ReadChunk(pr_delta.chunks.front(), &chunk).ok());
+	assert(chunk.size() >= 8 * 512 && std::all_of(chunk.begin() + 7 * 512, chunk.begin() + 8 * 512,
+		[](unsigned char value) { return value == 0x37; }));
+	pr_file.reset();
 	const auto rm_dir = [](const std::string& path) {
 		if (DIR* dir = opendir(path.c_str())) {
 			while (const dirent* entry = readdir(dir))
@@ -7788,6 +7853,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	rm_dir(media.path + "/" + MediaDataNamespace(a720_id));
 	const MediaDataIdentity hd_id{"fes.pc386", "ultima-vi", disk.base_media_id, 0};
 	rm_dir(media.path + "/" + MediaDataNamespace(hd_id));
+	rm_dir(media.path + "/" + MediaDataNamespace(pr_id));
 	const std::string games = data.path + "/games/";
 	rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
 	(void)rmdir(games.c_str());
@@ -7908,6 +7974,38 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    if(files)
     assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
      capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
+   if(files&&!windowed) {
+    // A library cartridge: the file behind the user's boot ROM is the one its
+    // digest names, and its save is kept from one launch to the next.
+    TempDirectory saves,upload;
+    const std::string rom="cartridge";
+    std::string stream=std::string("FESBOOT1")+std::string("\1\0\0\0\0\0\0\0\4\0\0\0",12)+"BIOS"+rom;
+    upload.File("stream",stream);
+    Sha256 hash;hash.Update(rom.data(),rom.size());
+    MediaDataQuery binding{saves.path,"mister.nes","a-game",Sha256Hex(hash.Final()),0,{}};
+    const auto launch=[&](const MediaDataQuery& query) {
+     return runtime.LoadComputerMediaStream(upload.path+"/stream",port_package.package_id,
+      runtime.status().generation,std::uint32_t(stream.size()),query);
+    };
+    assert(launch(binding).ok()&&shell.media_calls==1&&shell.cartridge_calls==0);
+    assert(shell.extension.empty());
+    shell.keeps_save=true;binding.extension="fds";
+    auto other=binding;other.base_media_id=std::string(64,'a');
+    assert(launch(other).code==mister::ErrorCode::invalid_request&&shell.cartridge_calls==0);
+    assert(launch(binding).ok()&&shell.cartridge_calls==1&&shell.backup.empty()&&shell.extension=="fds");
+    assert(shell.media==std::vector<std::uint8_t>(stream.begin(),stream.end()));
+    const MediaDataIdentity identity{binding.core_id,binding.game_id,binding.base_media_id,0};
+    MediaDataInspection saved;
+    // Stop leaves no record for a game that never saved.
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="absent");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    shell.backup.assign(1536,0x5a);
+    assert(runtime.Stop().ok()&&InspectMediaData(saves.path,identity,&saved).ok()&&saved.state=="present");
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
+    assert(shell.backup==std::vector<std::uint8_t>(1536,0x5a));
+    assert(runtime.Stop().ok()&&DiscardMediaData(saves.path,identity,saved.revision,&saved).ok());
+    continue;
+   }
    assert(runtime.Stop().ok());
   }
  }

@@ -282,3 +282,71 @@ func TestCLIRollbackSubcommand(t *testing.T) {
 		t.Fatalf("unexpected rollback status: %+v", st)
 	}
 }
+
+func TestCLIFSCheckSubcommand(t *testing.T) {
+	dir := t.TempDir()
+	bootDir := filepath.Join(dir, "boot")
+	fesDir := filepath.Join(bootDir, "FES")
+	if err := os.MkdirAll(fesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bootDir, "u-boot.itb"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "LINUX.ITB"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fesDir, "UPLOAD.BIN"), buildMinimalFIT(t, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	noopEnv := func(string) string { return "" }
+	reboots := 0
+	rebootFn := func() error { reboots++; return nil }
+
+	if err := run([]string{"fsck", "status", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("fsck status failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "pending: none") {
+		t.Fatalf("expected pending: none, got %q", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"fsck", "--target", "all", "--return", "linux", "--reboot", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("fsck schedule failed: %v", err)
+	}
+	if reboots != 1 {
+		t.Fatalf("expected 1 reboot, got %d", reboots)
+	}
+	var res dualboot.FSCheckScheduleResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Target != "all" || res.Return != "linux" || res.Next != "fesos" {
+		t.Fatalf("unexpected schedule result: %+v", res)
+	}
+
+	if err := os.WriteFile(filepath.Join(fesDir, "FSCK.LOG"), []byte("result=CLEAN\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"fsck", "log", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("fsck log failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "result=CLEAN") {
+		t.Fatalf("expected log content, got %q", out.String())
+	}
+
+	out.Reset()
+	if err := run([]string{"fsck", "cancel", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("fsck cancel failed: %v", err)
+	}
+	var cancelled map[string]any
+	if err := json.Unmarshal(out.Bytes(), &cancelled); err != nil {
+		t.Fatal(err)
+	}
+	if cancelled["cancelled"] != true {
+		t.Fatalf("expected cancelled=true, got %+v", cancelled)
+	}
+}
