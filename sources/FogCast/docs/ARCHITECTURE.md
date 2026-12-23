@@ -2773,8 +2773,15 @@ continue to use FAT. Startup preparation (`fes-kit-data prepare` /
 partitions and does not run from the fixed bootstrap. The one automatic case is
 `fes-kit-data provision`, which the base image's `S22fes-provision` runs before
 kit software starts: on a card with no `agent.toml` it creates a missing p3
-through `ExpandDataPartition` and then writes `agent.toml` with a random token.
-An existing `agent.toml` ends it without a write. On-demand partition
+through `ExpandDataPartition`, then checks `FES/AGENT.JSN` beside `fogcast/`
+for a valid regular-file FesOS provisioning record (canonical UUID `target_id`,
+valid bearer `token`, and non-zero `port`, bounded to 8 KiB). When present and
+valid, it adopts that `token` and atomically writes `fogcast/target-id` (if
+absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
+last so a power loss before the final commit retries cleanly on the next boot.
+If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
+to generating a random token and writing `agent.toml`. An existing `agent.toml`
+ends it without a write. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
