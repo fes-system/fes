@@ -309,6 +309,36 @@ int main(int argc, char **argv) {
         read_word(0x1040);
         CHECK(win.read_bursts == bursts + 1, "a word read again did not come from the window");
     }
+    // A write to a kept word is what the next read of it gives, whether it
+    // comes after the line is in or while it is on its way, alone or in a burst.
+    auto write_words = [&](uint32_t word, int burst) {
+        uint64_t before = core.writes;
+        core.word = word;
+        core.burst = burst;
+        core.beat = 0;
+        core.writing = true;
+        for (int i = 0; i < 4000 && core.writes == before; ++i) step();
+        CHECK(core.writes == before + 1, "a write to 0x%x was never taken", word);
+    };
+    for (uint32_t w = 0x1100; w < 0x1200; w += 4) {
+        bool early = w & 4;
+        int burst = w & 8 ? 6 : 1;
+        if (early) {
+            uint64_t before = core.reads;
+            core.word = w;
+            core.burst = 1;
+            core.beat = 0;
+            core.reading = true;
+            while (core.reads == before) step();
+        } else {
+            read_word(w);
+            for (int i = 0; i < 20; ++i) step();
+        }
+        write_words(burst == 1 ? w + 1 : w - 4, burst);
+        for (int i = 0; i < 400 && !core.expected.empty(); ++i) step();
+        read_word(w + 1);
+        read_word(w + 2);
+    }
     // The HPS changes a word of the line: once the line is too old, it shows.
     read_word(0x1080);
     for (int b = 0; b < 8; ++b) window_bytes[0x1081 * 8 + b] = 0xa5;
