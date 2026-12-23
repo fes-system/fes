@@ -137,6 +137,9 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if strings.Contains(aRec.Body.String(), "innerHTML") {
 			t.Fatalf("asset %s must not use innerHTML", name)
 		}
+		if name == "monitor.css" && !strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") {
+			t.Fatalf("monitor.css must explicitly hide [hidden] canvas/img elements")
+		}
 	}
 
 	trav := httptest.NewRequest(http.MethodGet, "/monitor/assets/..%2Fmonitor.go", nil)

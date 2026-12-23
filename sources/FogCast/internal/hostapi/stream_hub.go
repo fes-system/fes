@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -235,6 +237,26 @@ func (s *StreamSubscription) enqueueLocked(chunk []byte) {
 	}
 }
 
+func resolveStreamTarget(svc any, rawTarget string) string {
+	if name := strings.TrimSpace(rawTarget); name != "" {
+		return name
+	}
+	var fallback string
+	if sel, ok := svc.(interface{ SelectedTargetConfig() fogcast.TargetConfig }); ok {
+		cfg := sel.SelectedTargetConfig()
+		if cfg.Name != "" && cfg.Enabled {
+			return strings.TrimSpace(cfg.Name)
+		}
+		fallback = strings.TrimSpace(cfg.Name)
+	}
+	if sess, ok := svc.(interface{ SessionTargetName() string }); ok {
+		if name := strings.TrimSpace(sess.SessionTargetName()); name != "" {
+			return name
+		}
+	}
+	return fallback
+}
+
 // SubscribeDisplay attaches to the shared display stream for (target, opts),
 // opening one upstream connection if none is currently active.
 func (h *StreamHub) SubscribeDisplay(
@@ -243,6 +265,7 @@ func (h *StreamHub) SubscribeDisplay(
 	target string,
 	opts protocol.DisplayStreamOptions,
 ) (*StreamSubscription, http.Header, error) {
+	target = resolveStreamTarget(svc, target)
 	key := displayStreamKey{
 		target:  target,
 		source:  opts.Source,
@@ -297,6 +320,7 @@ func (h *StreamHub) SubscribeAudio(
 	target string,
 	opts protocol.AudioStreamOptions,
 ) (*StreamSubscription, http.Header, error) {
+	target = resolveStreamTarget(svc, target)
 	key := audioStreamKey{
 		target: target,
 		format: opts.Format,
@@ -438,7 +462,11 @@ func (h *StreamHub) runAudio(sh *sharedStream, svc audioStreamHostService, targe
 				preamble := make([]byte, wavHeaderBytes)
 				copy(preamble, wavHdr[:])
 				sh.setPreambleAndBroadcast(preamble)
-				pumpRaw(sh, br, false)
+				blockAlign := int(binary.LittleEndian.Uint16(wavHdr[32:34]))
+				if blockAlign < 1 || blockAlign > 32 {
+					blockAlign = protocol.AudioBytesPerFrame
+				}
+				pumpAlignedPCM(sh, br, blockAlign)
 				return
 			}
 			if n > 0 {
@@ -449,7 +477,13 @@ func (h *StreamHub) runAudio(sh *sharedStream, svc audioStreamHostService, targe
 			return
 		}
 	}
-	pumpRaw(sh, br, false)
+	frameBytes := protocol.AudioBytesPerFrame
+	if rawCh := strings.TrimSpace(headers.Get(protocol.AudioStreamChannelsHeader)); rawCh != "" {
+		if ch, err := strconv.Atoi(rawCh); err == nil && ch >= 1 && ch <= 16 {
+			frameBytes = ch * 2
+		}
+	}
+	pumpAlignedPCM(sh, br, frameBytes)
 }
 
 func pumpFESF(sh *sharedStream, br *bufio.Reader) {
@@ -594,6 +628,46 @@ func encodeMJPEGPart(boundary string, hdr textproto.MIMEHeader, body []byte) []b
 	buf.Write(body)
 	buf.WriteString("\r\n")
 	return buf.Bytes()
+}
+
+func pumpAlignedPCM(sh *sharedStream, r io.Reader, frameBytes int) {
+	if frameBytes <= 1 {
+		pumpRaw(sh, r, false)
+		return
+	}
+	buf := make([]byte, streamHubReadBufBytes)
+	var rem []byte
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			var data []byte
+			if len(rem) > 0 {
+				data = make([]byte, len(rem)+n)
+				copy(data, rem)
+				copy(data[len(rem):], buf[:n])
+				rem = rem[:0]
+			} else {
+				data = buf[:n]
+			}
+			alignedLen := len(data) - (len(data) % frameBytes)
+			if alignedLen > 0 {
+				chunk := make([]byte, alignedLen)
+				copy(chunk, data[:alignedLen])
+				sh.broadcast(chunk, false)
+			}
+			if tail := len(data) - alignedLen; tail > 0 {
+				rem = append(rem[:0], data[alignedLen:]...)
+			}
+		}
+		if err != nil {
+			if len(rem) > 0 {
+				tail := make([]byte, len(rem))
+				copy(tail, rem)
+				sh.broadcast(tail, false)
+			}
+			return
+		}
+	}
 }
 
 func pumpRaw(sh *sharedStream, r io.Reader, saveLast bool) {

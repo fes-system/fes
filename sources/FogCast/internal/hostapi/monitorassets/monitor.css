@@ -227,6 +227,11 @@ button.is-listen {
   display: block;
 }
 
+.screen canvas[hidden],
+.screen img[hidden] {
+  display: none;
+}
+
 .screen.aspect-fill canvas,
 .screen.aspect-fill img {
   object-fit: fill;

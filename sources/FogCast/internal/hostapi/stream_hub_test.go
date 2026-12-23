@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -343,4 +344,170 @@ func TestStreamHubSlowSubscriberDropsOldest(t *testing.T) {
 		t.Fatalf("slow subscriber did not drop oldest frames cleanly")
 	}
 	_ = pw.Close()
+}
+
+type selectableHubDisplayMock struct {
+	hubDisplayMock
+	mu       sync.Mutex
+	selected fogcast.TargetConfig
+	targets  []string
+}
+
+func (m *selectableHubDisplayMock) SelectedTargetConfig() fogcast.TargetConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.selected
+}
+
+func (m *selectableHubDisplayMock) setSelected(name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.selected = fogcast.TargetConfig{Name: name, Enabled: true}
+}
+
+func (m *selectableHubDisplayMock) OpenDisplayStream(ctx context.Context, target string, opts protocol.DisplayStreamOptions) (*http.Response, error) {
+	m.mu.Lock()
+	m.targets = append(m.targets, target)
+	m.mu.Unlock()
+	return m.hubDisplayMock.OpenDisplayStream(ctx, target, opts)
+}
+
+func TestStreamHubDefaultTargetFollowsSelectedChange(t *testing.T) {
+	prA, pwA := io.Pipe()
+	prB, pwB := io.Pipe()
+	defer pwA.Close()
+	defer pwB.Close()
+
+	svc := &selectableHubDisplayMock{
+		selected: fogcast.TargetConfig{Name: "kit-a", Enabled: true},
+	}
+	svc.fn = func(_ context.Context, target string, _ protocol.DisplayStreamOptions) (*http.Response, error) {
+		body := prA
+		if target == "kit-b" {
+			body = prB
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/octet-stream"}},
+			Body:       body,
+		}, nil
+	}
+
+	hub := hostapi.NewStreamHub()
+	opts := protocol.DisplayStreamOptions{Source: "raw", Format: "raw", FPS: 15}.Normalize()
+
+	subA, _, err := hub.SubscribeDisplay(context.Background(), svc, "", opts)
+	if err != nil {
+		t.Fatalf("subA failed: %v", err)
+	}
+	defer subA.Close()
+
+	fA := makeFESFTestFrame(1, 0xAA)
+	if _, err := pwA.Write(fA); err != nil {
+		t.Fatalf("write fA: %v", err)
+	}
+	if got := <-subA.Ch(); !bytes.Equal(got, fA) {
+		t.Fatalf("subA got wrong frame")
+	}
+
+	// Switch selected target while subA is still streaming kit-a.
+	svc.setSelected("kit-b")
+
+	subB, _, err := hub.SubscribeDisplay(context.Background(), svc, "", opts)
+	if err != nil {
+		t.Fatalf("subB failed: %v", err)
+	}
+	defer subB.Close()
+
+	fB := makeFESFTestFrame(1, 0xBB)
+	if _, err := pwB.Write(fB); err != nil {
+		t.Fatalf("write fB: %v", err)
+	}
+	if got := <-subB.Ch(); !bytes.Equal(got, fB) {
+		t.Fatalf("subB did not receive kit-b frame")
+	}
+
+	svc.mu.Lock()
+	gotTargets := append([]string(nil), svc.targets...)
+	svc.mu.Unlock()
+	if len(gotTargets) != 2 || gotTargets[0] != "kit-a" || gotTargets[1] != "kit-b" {
+		t.Fatalf("expected opens [kit-a kit-b], got %v", gotTargets)
+	}
+}
+
+func TestStreamHubPCMChunksStayFrameAlignedAcrossDrops(t *testing.T) {
+	pr, pw := io.Pipe()
+	svc := &hubAudioMock{
+		fn: func(_ context.Context, _ string, _ protocol.AudioStreamOptions) (*http.Response, error) {
+			hdr := make(http.Header)
+			hdr.Set("Content-Type", "audio/L16; rate=48000; channels=2")
+			hdr.Set(protocol.AudioStreamChannelsHeader, "2")
+			return &http.Response{StatusCode: http.StatusOK, Header: hdr, Body: pr}, nil
+		},
+	}
+
+	hub := hostapi.NewStreamHub()
+	opts := protocol.AudioStreamOptions{Format: "pcm"}.Normalize()
+
+	slow, _, err := hub.SubscribeAudio(context.Background(), svc, "kit-a", opts)
+	if err != nil {
+		t.Fatalf("slow subscribe: %v", err)
+	}
+	defer slow.Close()
+	fast, _, err := hub.SubscribeAudio(context.Background(), svc, "kit-a", opts)
+	if err != nil {
+		t.Fatalf("fast subscribe: %v", err)
+	}
+	defer fast.Close()
+
+	// Build 40 tagged stereo s16le frames: [seq, seq, ~seq, ~seq].
+	var stream bytes.Buffer
+	for i := 0; i < 40; i++ {
+		b := byte(i + 1)
+		stream.Write([]byte{b, b, ^b, ^b})
+	}
+	raw := stream.Bytes()
+	splitSizes := []int{1, 3, 5, 7, 2, 6, 4, 1, 3, 8}
+	pos := 0
+	idx := 0
+	var fastAll []byte
+	go func() {
+		defer pw.Close()
+		for pos < len(raw) {
+			sz := splitSizes[idx%len(splitSizes)]
+			idx++
+			if pos+sz > len(raw) {
+				sz = len(raw) - pos
+			}
+			_, _ = pw.Write(raw[pos : pos+sz])
+			pos += sz
+		}
+	}()
+
+	for chunk := range fast.Ch() {
+		if len(chunk)%protocol.AudioBytesPerFrame != 0 {
+			t.Fatalf("fast chunk length %d not aligned to 4 bytes", len(chunk))
+		}
+		for i := 0; i < len(chunk); i += 4 {
+			if chunk[i] != chunk[i+1] || chunk[i+2] != ^chunk[i] || chunk[i+3] != ^chunk[i] {
+				t.Fatalf("fast chunk misaligned at offset %d: %x", i, chunk[i:i+4])
+			}
+		}
+		fastAll = append(fastAll, chunk...)
+	}
+	if !bytes.Equal(fastAll, raw) {
+		t.Fatalf("fast subscriber byte mismatch: got %d bytes, want %d", len(fastAll), len(raw))
+	}
+
+	// Drain slow subscriber and verify every surviving chunk remained 4-byte aligned.
+	for chunk := range slow.Ch() {
+		if len(chunk)%protocol.AudioBytesPerFrame != 0 {
+			t.Fatalf("slow chunk length %d not aligned to 4 bytes", len(chunk))
+		}
+		for i := 0; i < len(chunk); i += 4 {
+			if chunk[i] != chunk[i+1] || chunk[i+2] != ^chunk[i] || chunk[i+3] != ^chunk[i] {
+				t.Fatalf("slow chunk misaligned at offset %d: %x", i, chunk[i:i+4])
+			}
+		}
+	}
 }
