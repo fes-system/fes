@@ -699,6 +699,18 @@ flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
 Protected dispatch checks data and stack limits before the operand sequencer
 can start. Board configurations leave this path disabled.
 
+For ring 0 event delivery the execution unit reuses the table sequencer
+to read the IDT gate and its GDT code descriptor. The limit check covers
+the full eight-byte slot. Gate type, presence, target offset and space
+for the entire stack frame are checked before the first push. The handler
+receives FLAGS, CS, IP and, for faults that supply one, a final error word.
+The interrupted IP is kept separately from instruction retirement state
+so a fault can restart an instruction while a software interrupt resumes
+after it. Interrupt gates clear IF and trap gates preserve it. Both clear
+TF and NT. Same-level IRET reads all three words without advancing SP,
+validates the target descriptor and commits the return through the normal
+redirect path. An invalid return can therefore fault on the original stack.
+
 The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O
 sequence emitted by ESC with an empty 287 socket.

@@ -26,15 +26,34 @@ a word through SS. The test checks the accessed bits, sticky PE, reset,
 fetch and operand limits, and READY and HOLD throughout the transition.
 
 The supported descriptors are present ring 0 readable nonconforming code
-and writable expand-up data with GDT selectors at RPL 0. Protected
-execution currently admits direct far jumps, register SMSW and LMSW,
-immediate register moves, register transfers to and from segment registers,
-accumulator moves with direct offsets through loaded data segments,
-general-register PUSH and POP, CLI, NOP and HLT. Other operations,
-protected interrupts and invalid descriptors stop with `unsupported`.
-The core has no protected fault delivery, IDT gates, LDT, task switching
-or privilege transitions yet. Windows 3.1 Standard Mode remains a target.
-The new path has no silicon timing calibration.
+and writable expand-up data with GDT selectors at RPL 0. The instruction
+subset includes direct far jumps, register SMSW and LMSW, immediate
+register moves, segment register transfers, accumulator moves with direct
+offsets, general-register PUSH and POP, register DIV and IDIV, CLI, STI,
+NOP and HLT. Unsupported instructions stop explicitly.
+
+### Interrupts and exceptions
+
+The same test loads and stores the IDTR in both modes. In real mode,
+LIDT relocates the four-byte vector table. In protected mode, INT n, INT3,
+INTO, external INTR and CPU exceptions use 16-bit interrupt and trap gates.
+Handlers run at ring 0 on the current stack. IRET validates the return
+frame before restoring CS:IP, FLAGS and SP. The
+[Intel 80286 reference, chapter 9](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=172)
+describes the frame and error codes.
+
+The guest tests cover divide retry (#DE), single-step (#DB), invalid MOV
+to CS (#UD), unavailable coprocessor (#NM), descriptor presence (#NP),
+stack bounds (#SS), general protection (#GP) and double fault (#DF).
+They check nested handlers, the external error-code bit, interrupt wake
+from HLT, and an IRET fault with the original frame intact. A handler
+can pop the error code, adjust the saved IP and resume the program.
+
+The bootstrap requires a loaded protected SS before servicing faults.
+Failed double-fault delivery stops with `unsupported`. There is no shutdown
+bus cycle, LDT, task gate, task return or privilege-level change yet.
+The protected path has no silicon timing calibration. Windows 3.1 Standard
+Mode remains a target.
 
 ## First-party timing slice
 
@@ -851,8 +870,8 @@ as writable. A far transfer reloads CS. Unsupported tables stop execution.
 
 The real-mode state save used by HIMEM includes SMSW, SGDT and SIDT.
 SMSW returns FFF0h at reset. LOADALL can change the three low control
-bits above PE and the global table base and limit. The interrupt table
-stays at 000000h with limit 03FFh. The table stores write a limit, a
+bits above PE and the global table base and limit. On the default build
+the interrupt table stays at 000000h with limit 03FFh. The table stores write a limit, a
 24-bit base and FFh in three words. Directed tests check the results,
 lane order, odd addresses, HOLD, READY and segment limits. Their timing
 has no hardware replay yet. The [protected entry test](#experimental-protected-mode-entry)

@@ -1294,6 +1294,253 @@ void ProtectedEntry(Vfes_286 &dut) {
     std::cout << "PASS PC286 protected entry, GDT, segment limits, READY and HOLD\n";
 }
 
+void ProtectedInterrupts(Vfes_286 &dut) {
+    // All table bases, the stack and the handler use odd addresses above
+    // 1 MiB. Real-mode vector lookup or a selector << 4 cannot reach them.
+    constexpr unsigned gdt = 0x110001, idt = 0x120003, code = 0x130000;
+    constexpr unsigned stack = 0x140001, handler = 0x150003;
+    constexpr uint8_t boot[]{
+        0xfa,                             // CLI
+        0x0f,1,0x16,1,2,                 // LGDT [0201]
+        0x0f,1,0x1e,7,2,                 // LIDT [0207]
+        0x0f,1,0x0e,0x11,2,              // SIDT [0211]
+        0xb8,1,0,0x0f,1,0xf0,            // LMSW AX
+        0xea,0,0,8,0                     // JMP 0008:0000
+    };
+    constexpr uint8_t setup[]{
+        0xb8,0x10,0,0x8e,0xd8,0x8e,0xd0, // load DS and SS
+        0xbc,0,1,                        // MOV SP,0100h
+        0xfb,0x90                        // STI / NOP
+    };
+    constexpr unsigned at = sizeof(setup);
+    Memory mem;
+    mem.extended_write_end = 0x160000;
+    auto put = [&](unsigned a, unsigned v) {
+        mem.bytes[a] = uint8_t(v);
+        mem.bytes[a + 1] = uint8_t(v >> 8);
+    };
+    auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    auto descriptor = [&](unsigned a, unsigned base, unsigned limit, unsigned access) {
+        put(a, limit);
+        put(a + 2, base);
+        put(a + 4, (access << 8) | (base >> 16));
+    };
+    auto gate = [&](unsigned vector, unsigned access = 0x86, unsigned selector = 24) {
+        const unsigned a = idt + 8 * vector;
+        put(a, 0x41);
+        put(a + 2, selector);
+        put(a + 4, access << 8);
+    };
+    auto prepare = [&](std::initializer_list<uint8_t> instruction, unsigned vector,
+                       std::initializer_list<uint8_t> routine) {
+        std::copy(std::begin(boot), std::end(boot), mem.bytes.begin());
+        std::copy(std::begin(setup), std::end(setup), mem.bytes.begin() + code);
+        std::copy(instruction.begin(), instruction.end(), mem.bytes.begin() + code + at);
+        mem.bytes[code + at + instruction.size()] = 0xf4;
+        std::fill_n(mem.bytes.begin() + idt, 2048, 0);
+        std::fill_n(mem.bytes.begin() + stack, 0x110, 0xcc);
+        descriptor(0x201, gdt, 31, 0x55);
+        descriptor(0x207, idt, 0x107, 0xaa); // vector 20h is the last valid slot
+        descriptor(gdt + 8, code, 0x3f, 0x9a);
+        descriptor(gdt + 16, stack, 0xff, 0x92);
+        descriptor(gdt + 24, handler, 0xff, 0x9a);
+        gate(vector);
+        std::copy(routine.begin(), routine.end(), mem.bytes.begin() + handler + 0x41);
+        mem.tick = 0;
+        mem.operands.clear();
+        Begin(dut, true, 0, 0, 0);
+    };
+    auto run = [&](unsigned hold_at = 0, bool external = false) {
+        BusHold request{hold_at};
+        unsigned acknowledgements = 0;
+        while (mem.tick < 2000 && !dut.unsupported) {
+            if (dut.halted && external && !acknowledgements) dut.intr = 1;
+            else if (dut.halted && !request.Pending() && !dut.intr) break;
+            request.Drive(dut, mem.tick);
+            if (dut.phase == Ts && dut.status == Inta) {
+                Require(external && dut.lanes == acknowledgements, "protected INTA order");
+                ++acknowledgements;
+                dut.intr = 0;
+            }
+            if (dut.phase == Tc && dut.status == Inta) {
+                dut.ready = 1;
+                dut.rdata = dut.lanes ? 0x9320 : 0xffff;
+                Clock(dut);
+                ++mem.tick;
+            } else mem.Step(dut);
+        }
+        Require(mem.tick < 2000 && acknowledgements == (external ? 2 : 0), "event delivery stalled");
+    };
+    auto returned = [&](unsigned ip) {
+        Require(dut.halted && !dut.unsupported && dut.cs == 8 && dut.ip == ip &&
+                (dut.register_image[2] & 0xffff) == 0x100 && (dut.flags & 0x200),
+                "protected IRET did not restore CS:IP, SP and IF");
+    };
+    for (unsigned waits : {0u, 2u}) {
+        mem.code_waits = mem.data_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            prepare({0xcd,0x20}, 0x20, {0xbb,0x31,0x28,0xcf}); // MOV BX,2831h / IRET
+            run(offset);
+            returned(at + 3);
+            Require((dut.register_image[1] >> 16) == 0x2831 && word(stack + 0xfa) == at + 2 &&
+                    word(stack + 0xfc) == 8 && word(stack + 0xfe) == 0x202 &&
+                    word(0x211) == 0x107 && word(0x213) == 3 && word(0x215) == 0xff12 &&
+                    mem.bytes[gdt + 29] == 0x9b, "LIDT/SIDT, interrupt frame or accessed bit");
+            Require(std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr >= stack && b.addr < stack + 0x100;
+            }) == 6, "duplicate or missing split frame write");
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+
+    for (unsigned type : {0x86u, 0xe7u}) {
+        prepare({0xcc}, 3, {0xf4});
+        gate(3, type);
+        run();
+        Require(dut.halted && dut.cs == 24 && dut.ip == 0x42 && word(stack + 0xfa) == at + 1 &&
+                dut.flags == (type == 0x86 ? 2 : 0x202), "INT3 interrupt/trap gate flags");
+    }
+    prepare({0xf4,0xb0,0x77}, 0x20, {0xcf});
+    run(0, true);
+    returned(at + 4);
+    Require(dut.al == 0x77 && word(stack + 0xfa) == at + 1, "INTR wake from protected HLT");
+
+    // Before PE, LIDT moves the real-mode four-byte vector table too.
+    constexpr uint8_t real[]{
+        0xbc,0,4,0x0f,1,0x1e,7,2, // MOV SP,0400h / LIDT [0207]
+        0xcc,0xf4
+    };
+    prepare({}, 3, {});
+    std::copy(std::begin(real), std::end(real), mem.bytes.begin());
+    put(0x207, 15);
+    put(idt + 12, 0x80);
+    put(idt + 14, 0);
+    mem.bytes[0x80] = 0xb0;
+    mem.bytes[0x81] = 0x75;
+    mem.bytes[0x82] = 0xcf;
+    run();
+    Require(dut.halted && dut.cs == 0 && dut.ip == sizeof(real) && dut.al == 0x75 &&
+            word(0x3fa) == 9, "relocated real-mode interrupt vector");
+    constexpr uint8_t reset_idtr[]{0x0f,1,0x0e,0x11,2,0xf4};
+    prepare({}, 3, {});
+    std::copy(std::begin(reset_idtr), std::end(reset_idtr), mem.bytes.begin());
+    run();
+    Require(dut.halted && word(0x211) == 0x3ff && word(0x213) == 0 &&
+            word(0x215) == 0xff00, "IDTR did not reset");
+
+    // Reload IDTR through protected DS. Make the startup IDT unusable
+    // so the handler can only be reached through the newly loaded table.
+    prepare({0x0f,1,0x1e,0x21,0, 0x0f,1,0x0e,0x31,0, 0xcc}, 3, {0xcf});
+    descriptor(0x207, 0, 0, 0);
+    descriptor(stack + 0x21, idt, 31, 0);
+    run();
+    returned(at + 12);
+    Require(word(stack + 0x31) == 31 && word(stack + 0x33) == 3 && word(stack + 0x35) == 0xff12,
+            "protected IDTR readback");
+
+    // Nest a software interrupt in a trap handler, then unwind both frames.
+    prepare({0xcc}, 3, {0xcd,0x20,0xcf});
+    gate(3, 0x87);
+    gate(0x20);
+    put(idt + 0x100, 0x60);
+    mem.bytes[handler + 0x60] = 0xcf;
+    run();
+    returned(at + 2);
+    Require(word(stack + 0xf4) == 0x43 && word(stack + 0xf6) == 24 &&
+            word(stack + 0xf8) == 0x202 && word(stack + 0xfa) == at + 1,
+            "nested gate frame or return IP");
+
+    // IRET loads TF and IOPL, leaves IF clear and jumps to a single NOP.
+    // The debug trap saves the next IP and clears TF in the handler.
+    prepare({0xbc,0x80,0,0xcf,0x90}, 1, {0xf4});
+    put(stack + 0x80, at + 4);
+    put(stack + 0x82, 8);
+    put(stack + 0x84, 0x3103);
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 0x3003 &&
+            word(stack + 0x80) == at + 5 && word(stack + 0x84) == 0x3103,
+            "IRET flags or single-step boundary");
+
+    prepare({0xb8,5,0,0x0f,1,0xf0,0xd9,0xe3}, 7, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xfa) == at + 6, "#NM saved IP");
+
+    // Divide by zero faults at DIV, not the following HLT. Repair CL and retry.
+    prepare({0xb8,8,0,0xf6,0xf1}, 0, {0xb1,2,0xcf});
+    run();
+    returned(at + 6);
+    Require(dut.al == 4 && word(stack + 0xfa) == at + 3, "#DE did not restart DIV");
+
+    // Recover from a non-present gate. Pop the error and replace the saved
+    // fault IP with the address after the INT before executing IRET.
+    prepare({0xcd,0x20}, 11, {0x5a,0x5b,0xb8,at+2,0,0x50,0xcf});
+    gate(0x20, 6);
+    run();
+    returned(at + 3);
+    Require(dut.register_image[1] == (at << 16 | 0x102), "#NP error code or fault IP");
+
+    auto fault_frame = [&](unsigned error, unsigned ip) {
+        Require(dut.halted && dut.cs == 24 && (dut.register_image[2] & 0xffff) == 0xf8 &&
+                word(stack + 0xf8) == error && word(stack + 0xfa) == ip &&
+                word(stack + 0xfc) == 8 && word(stack + 0xfe) == 0x202, "fault frame");
+    };
+    prepare({0xf4}, 13, {0xf4});
+    put(0x207, 0xff); // IRQ 20h is outside the IDT, so #GP has EXT set
+    run(0, true);
+    fault_frame(0x103, at + 1);
+    prepare({0xcd,0x21}, 13, {0xf4});
+    run();
+    fault_frame(0x10a, at);
+    prepare({0xcd,0x20}, 13, {0xf4});
+    gate(0x20, 0x8e); // 386 gate is invalid on a 286
+    run();
+    fault_frame(0x102, at);
+    prepare({0xcd,0x20}, 13, {0xf4});
+    gate(0x20, 0x86, 16); // data segment as handler
+    run();
+    fault_frame(16, at);
+    prepare({0x36,0xa3,0xff,0}, 12, {0xf4});
+    run();
+    fault_frame(0, at);
+    Require(mem.bytes[stack + 0x100] == 0xcc, "faulting store reached memory");
+    prepare({0xa3,0xff,0}, 8, {0xf4}); // #GP during #GP
+    run();
+    fault_frame(0, at);
+    prepare({0x8e,0xc8}, 6, {0xf4}); // MOV CS,AX
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xfa) == at, "#UD saved IP");
+
+    // IRET must leave its entire frame in place on an invalid return CS.
+    prepare({0xbc,0x80,0,0xcf}, 13, {0xf4});
+    put(stack + 0x80, 5);
+    put(stack + 0x82, 16);
+    put(stack + 0x84, 2);
+    run();
+    Require(dut.halted && dut.cs == 24 && (dut.register_image[2] & 0xffff) == 0x78 &&
+            word(stack + 0x78) == 16 && word(stack + 0x7a) == at + 3 &&
+            word(stack + 0x7e) == 0x202 && word(stack + 0x80) == 5, "IRET partially committed");
+
+    // The top five bytes fit but the last flags byte is out of range.
+    // Deliver #SS before consuming even the first word of the return frame.
+    prepare({0xbc,0xfb,0,0xcf}, 12, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xf3) == 0 &&
+            word(stack + 0xf5) == at + 3 && word(stack + 0xfb) == 0xcccc &&
+            std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemRead && b.addr >= stack && b.addr < stack + 0x110;
+            }), "IRET read beyond stack limit");
+
+    prepare({0xbc,5,0,0xcc}, 3, {0xf4});
+    gate(12);
+    gate(8);
+    run();
+    Require(dut.unsupported && (dut.register_image[2] & 0xffff) == 5 &&
+            mem.bytes[gdt + 29] == 0x9a && word(stack + 3) == 0xcccc,
+            "unserviceable #DF changed the stack or target");
+    std::cout << "PASS PC286 protected gates, faults, INTR, IRET, READY and HOLD\n";
+}
+
 void RealModeLoadall(Vfes_286 &dut) {
     constexpr unsigned ds = 0x226820, es = 0x3394e0, ss = 0x37a600;
     constexpr uint8_t caller[] {
@@ -3590,6 +3837,7 @@ int main(int argc, char **argv) {
         Vfes_286 dut;
         if (protected_entry) {
             ProtectedEntry(dut);
+            ProtectedInterrupts(dut);
             dut.final();
             return 0;
         }
