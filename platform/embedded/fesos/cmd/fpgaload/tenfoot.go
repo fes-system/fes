@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/shell"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
+	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -108,6 +110,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var initialTrialErr error
 	var initialBackupAvail bool
 	var sshProv *sshd.Provisioning
+	var devMode storagepolicy.DevModeSettings
 	var wiredCfg *network.WiredConfig
 	if err == nil && programVolume != nil {
 		var sshErr error
@@ -115,12 +118,68 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if sshErr != nil {
 			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
 		}
+		var devErr error
+		devMode, devErr = storagepolicy.ReadDevMode(programVolume)
+		if devErr != nil {
+			fmt.Printf("FES_NATIVE_DEV_MODE_WARN err=%v\n", devErr)
+			devMode = storagepolicy.DevModeSettings{}
+		}
 		loadedCfg, cfgSrc, cfgErr := network.LoadWiredConfig(programVolume)
 		if cfgErr != nil {
 			fmt.Printf("FES_NATIVE_NETWORK_CFG_WARN src=%s err=%v\n", cfgSrc, cfgErr)
 		} else if cfgSrc != "default" {
 			fmt.Printf("FES_NATIVE_NETWORK_CFG_LOADED src=%s mode=%s\n", cfgSrc, loadedCfg.Mode)
 			wiredCfg = &loadedCfg
+		}
+	}
+	if err == nil && paired && startup.Agent == nil && !bootFSCheckRebootToLinux && programVolume != nil {
+		var rawTOML, rawTargetID []byte
+		var parseErr error
+		if data, readErr := fs.ReadFile(programVolume, agentapi.LinuxAgentConfigPath); readErr == nil {
+			rawTOML = data
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_PROVISION_WARN file=%s err=%v\n", agentapi.LinuxAgentConfigPath, readErr)
+		}
+		if data, readErr := fs.ReadFile(programVolume, agentapi.LinuxTargetIDPath); readErr == nil {
+			rawTargetID = data
+		} else if !errors.Is(readErr, fs.ErrNotExist) {
+			fmt.Printf("FES_NATIVE_PROVISION_WARN file=%s err=%v\n", agentapi.LinuxTargetIDPath, readErr)
+		}
+		linuxTargetID, linuxToken, parseErr := agentapi.ParseLinuxProvisioning(rawTOML, rawTargetID)
+		clear(rawTOML)
+		clear(rawTargetID)
+		if parseErr != nil {
+			fmt.Printf("FES_NATIVE_PROVISION_WARN err=%v\n", parseErr)
+			linuxTargetID, linuxToken = "", ""
+		}
+		needEntropy := linuxTargetID == "" || linuxToken == ""
+		if needEntropy && (!programWritableStorageSelected || !de25nano.RefreshEntropySource().IsHardware()) {
+			fmt.Println("FES_NATIVE_PROVISION_SKIP reason=hardware-entropy-or-rw-required")
+		} else if prov, genErr := agentapi.GenerateProvisioning(cryptorand.Reader, linuxTargetID, linuxToken); genErr != nil {
+			fmt.Printf("FES_NATIVE_PROVISION_WARN err=%v\n", genErr)
+		} else {
+			persisted := false
+			if programWritableStorageSelected {
+				if raw, encErr := agentapi.EncodeProvisioning(prov); encErr != nil {
+					fmt.Printf("FES_NATIVE_PROVISION_WARN err=%v\n", encErr)
+				} else if writeErr := store.WriteAgentProvisioning(ctx, raw); writeErr != nil {
+					clear(raw)
+					fmt.Printf("FES_NATIVE_PROVISION_WARN err=%v\n", writeErr)
+				} else {
+					clear(raw)
+					persisted = true
+				}
+			}
+			if persisted || !needEntropy {
+				source := "first-boot"
+				if linuxTargetID != "" && linuxToken != "" {
+					source = "linux-adopted"
+				} else if linuxToken != "" {
+					source = "linux-token-adopted"
+				}
+				startup.Agent = &prov
+				fmt.Printf("FES_NATIVE_PROVISION_READY source=%s target_id=%s\n", source, prov.TargetID)
+			}
 		}
 	}
 	if err == nil && programWritableVol != nil {
@@ -495,16 +554,50 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,
 	}
-	stopSSH, sshErr := startProgramSSH(
-		context.Background(),
-		sshProv,
-		shellDeps,
-	)
-	if sshErr != nil {
+	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
+	if sshErr := sshMgr.Sync(devMode.Enabled); sshErr != nil {
 		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
-		stopSSH = func() {}
 	}
-	defer stopSSH()
+	defer sshMgr.Stop()
+	if programWritableVol != nil {
+		var devModeMu sync.Mutex
+		cachedDevMode := devMode
+		nativeProgramBackend.SetDevModeHandlers(
+			func(context.Context) (nativefabric.ProgramDevModeState, error) {
+				devModeMu.Lock()
+				cur := cachedDevMode
+				devModeMu.Unlock()
+				return nativefabric.ProgramDevModeState{Enabled: cur.Enabled, Hold: cur.Hold}, nil
+			},
+			func(sCtx context.Context, enabled, hold bool) (nativefabric.ProgramDevModeState, error) {
+				devModeMu.Lock()
+				before := cachedDevMode
+				next := storagepolicy.DevModeSettings{Enabled: enabled, Hold: hold}
+				if _, err := storagepolicy.EncodeDevMode(next); err != nil {
+					devModeMu.Unlock()
+					return nativefabric.ProgramDevModeState{}, err
+				}
+				var saved storagepolicy.DevModeSettings
+				err := runWithShellStorage(sCtx, programService, lease, func(rCtx context.Context) error {
+					var wErr error
+					saved, wErr = programWritableVol.WriteDevMode(rCtx, next)
+					return wErr
+				})
+				if err != nil {
+					devModeMu.Unlock()
+					return nativefabric.ProgramDevModeState{}, err
+				}
+				cachedDevMode = saved
+				devModeMu.Unlock()
+				if before.Enabled != saved.Enabled {
+					if syncErr := sshMgr.Sync(saved.Enabled); syncErr != nil {
+						fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", syncErr)
+					}
+				}
+				return nativefabric.ProgramDevModeState{Enabled: saved.Enabled, Hold: saved.Hold}, nil
+			},
+		)
+	}
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}
@@ -524,6 +617,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		app.SetMenuAudio(prShellMenuAudioPlayer{session: firmwarePRSession})
 	}
 	app.SetDisplayRefreshSetter(setDisplayRefresh)
+	app.SetDisplayEDIDReader(func(context.Context) ([]byte, error) { return scanout.HDMIOutput.EDID() })
 	app.SetDisplayModesEnabled(expectedDisplayModes == "1")
 	if len(startup.Themes) > 0 {
 		app.SetInstalledThemes(startup.Themes)

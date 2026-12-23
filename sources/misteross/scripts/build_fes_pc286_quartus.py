@@ -55,10 +55,12 @@ def selected_recipe(root=ROOT):
 
 def source_roots(root):
     roots = {f"{PC}/rtl", f"{PC}/sim", f"{PC}/clocks.sdc", LOCK, TOOLCHAIN_LOCK, FIRMWARE,
-             f"{AT}/constraints-oss.qsf", f"{AT}/firmware/vgabios", f"{AT}/firmware/firmware.lock",
+             f"{AT}/constraints-oss.qsf", f"{AT}/firmware/fes_at",
+             f"{PC}/firmware/fes_at286/vga.lock",
              f"{AT}/sim/pc386.vlt", f"{AT}/sim/pc386_verilator_5054.vlt", *project.INCLUDES,
              "Makefile", "scripts/run_logged.sh", *source_closure.TOOLCHAIN_RECIPE_FILES}
-    for script in ("build_fes_pc286_quartus", "build_pc286_vgabios", "build_pc386_firmware"):
+    for script in ("build_fes_pc286_quartus", "build_pc286_vgabios", "build_pc386_firmware",
+                   "test_fes_i386_test386"):
         roots.update(source_closure.imports(script, root))
     roots.update(path for path in (*project.MACHINE, *project.SHELL)
                  if not source_closure.covered(path, roots))
@@ -117,10 +119,11 @@ def manifest(record, payload):
     fields = json.loads(record)
     if fields["parameters"]["core_id"] != "fes.pc286" or fields["parameters"].get("selection_only"):
         raise board.BuildError("expected an authenticated PC286 record")
+    source_url = f"https://github.com/fes-system/fes/tree/{fields['revision']}"
     return encode_manifest({
         "format": 2,
         "core": {"id": "fes.pc286", "name": "FES PC/AT 286", "version": "0.1.0",
-                 "description": "Experimental 12 MHz real-mode 286 with 4 MiB RAM, VGA and PC speaker. "
+                 "description": "Experimental 12 MHz real-mode 286 with 4 MiB RAM, FES VGA/286 and PC speaker. "
                                 "Mount a bootable ATA disk image to start DOS."},
         "target": {"platform": "de10_nano", "device": DEVICE, "programming_profile": "fes-gp-v1"},
         "payload": {"file": "core.rbf", "size": payload.stat().st_size, "sha256": sha(payload)},
@@ -129,6 +132,13 @@ def manifest(record, payload):
         "build": {"id": build_identity(record), "repository": fields["repository"],
                   "revision": fields["revision"], "recipe_sha256": fields["recipe_sha256"],
                   "toolchain": manifest_toolchain(record)},
+        "source": {"license": "GPL-3.0-only", "repository": "https://github.com/fes-system/fes",
+                   "revision": fields["revision"], "notice": "\n".join((
+                       "FES VGA/286 option ROM and font are GPL-3.0-only.",
+                       f"Exact corresponding source: {source_url}/sources/misteross/{AT}/firmware/fes_at",
+                       f"Full licence: {source_url}/sources/misteross/{AT}/firmware/fes_at/COPYING",
+                       f"Source archive: https://github.com/fes-system/fes/archive/{fields['revision']}.tar.gz",
+                   ))},
     })
 
 

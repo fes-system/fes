@@ -67,7 +67,8 @@ Reading `0c` returns the output mode: bit 31 set where the scanout has these
 commands, bit 0 the requested and bit 1 the running rate (set for 50 Hz). An
 older 1.3 scanout reads zero there and latches a command fault on both
 commands, so an owner must see bit 31 before writing one. The version stays 1.3
-because owners check it exactly and nothing else changed.
+because owners check it exactly and nothing else changed. Bit 30 is set by a
+guard that has the display EDID registers below.
 
 STOP (`2`) stops new fetches, holds presented requests stable through acceptance
 and drains all accepted responses. It clears uncompleted pending state but
@@ -190,12 +191,24 @@ peripheral reset, so its release does not wait for pixel PLL lock.
 | `88`, `8c` | Live status, sticky faults |
 | `90` | Nonzero 32-bit software epoch, write once until peripheral reset |
 | `94` | Timeout bound in system cycles (100,000) |
+| `98` | EDID status; a write selects the byte offset that `9c` reads |
+| `9c` | Four EDID bytes at the selected offset, first byte lowest |
+
+The EDID registers exist only where command readback bit 30 is set; any other
+guard takes the access as a fault. The FPGA reads the display's first 256 EDID
+bytes over the HDMI transmitter's I2C bus after configuration and after each
+hotplug. Status bits 7:0 are the result: `0` reading, `1` complete, `2` the
+display gave no EDID, `3` the transmitter did not acknowledge. Bit 31 is set
+only with a complete result. Bits 15:8 count readings, so equal status before
+and after copying means the bytes belong together. Nothing is checked here:
+the reader verifies the header, checksums and extension count.
 
 Status bits are Poisoned `1`, Pending downstream transaction `2`, Accepted
 by downstream `4`, EpochSet `8`. Fault bits are Timeout `1`, downstream
 Response error `2`, UnexpectedResponse `4`, invalid Access `8`. Reads/writes
 must be aligned full words; other accesses poison without forwarding. Only the
-epoch is writable locally, exactly once with a nonzero value; local fault/status
+EDID offset and the epoch are writable locally, the epoch exactly once with a
+nonzero value; local fault/status
 has no clear command. Epoch is an exclusive kernel owner's identity marker,
 not proof of endpoint reset, DMA drain, domain lifetime or allocation ownership.
 A new owner must refuse a nonzero preexisting epoch; reuse/wrap is forbidden.

@@ -389,18 +389,39 @@ int main(int argc, char** argv)
 	check(text == "SDRAM probe: match\n", "the probe printed \"" + text + "\"");
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	// AUDIO_L and AUDIO_R stay apart, blended as each AUDIO_MIX setting asks.
+	// The probe holds both levels and steps the setting, 0 to 3 and round. The
+	// low-pass filter smooths each step over some 60 us, and the DC blocker takes
+	// the levels out slowly, so levels are compared once the filter has settled:
+	// each step moves both channels by the difference between the two blends.
 	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
-	unsigned blends_seen = 0;
-	for (int i = 0; i < 40000 && blends_seen != 0xfu; ++i) {
-		b.step();
-		const std::pair<int, int> heard(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-		unsigned match = 0;
-		for (unsigned mix = 0; mix < 4; ++mix)
-			if (heard == blends[mix]) match = 1u << mix;
-		check(match != 0, "unexpected audio pair " + std::to_string(heard.first) + ", " + std::to_string(heard.second));
-		blends_seen |= match;
+	constexpr int kMoving = 500;     // well past the blocker's own drift
+	constexpr int kSettled = 7000;   // 70 us of clk_sys; the probe holds a setting for 100 us
+	constexpr int kTolerance = 250;  // the blocker's drift and the filter's last 1 %
+	// Nothing plays until 84 ms after the probe's first level.
+	for (int i = 0; i < 16000000 && !b.t.audio_left; ++i) b.sys_cycle();
+	check(b.t.audio_left, "the probe's sound never started");
+	int mix = -1, steps = 0;
+	auto heard = [&] { return std::pair<int, int>(int16_t(b.t.audio_left), int16_t(b.t.audio_right)); };
+	auto last = heard();
+	for (int i = 0; i < 400000 && steps < 8; ++i) {
+		b.sys_cycle();
+		const auto now = heard();
+		if (std::abs(now.first - last.first) <= kMoving && std::abs(now.second - last.second) <= kMoving) continue;
+		for (int wait = 0; wait < kSettled; ++wait) b.sys_cycle();
+		const auto level = heard();
+		const std::pair<int, int> moved(level.first - last.first, level.second - last.second);
+		last = level;
+		// Only the step from 3 to 0 raises the left channel; count from there.
+		if (mix < 0 && moved.first < kMoving) continue;
+		const int from = mix < 0 ? 3 : mix, to = (from + 1) % 4;
+		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kTolerance &&
+			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kTolerance,
+			"AUDIO_MIX " + std::to_string(from) + " to " + std::to_string(to) + " moved the audio pair by " +
+			std::to_string(moved.first) + ", " + std::to_string(moved.second));
+		mix = to;
+		++steps;
 	}
-	check(blends_seen == 0xfu, "not every AUDIO_MIX setting was heard");
+	check(steps == 8, "not every AUDIO_MIX setting was heard");
 	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
 	const uint32_t prev_reply = b.read(kReply);
 	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");

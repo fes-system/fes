@@ -56,6 +56,22 @@ class ScanoutBuildTests(unittest.TestCase):
                     self.assertEqual(json.loads(generation.read_text())["scanout"]["managed_fabric"],
                                      {"checked": True})
 
+    def test_edid_reader_is_built_only_where_selected(self):
+        reader = "VERILOG_FILE fes_mailbox/fes_de25_edid_reader.v"
+        with mock.patch.object(B, "capture", return_value={**B.capture(edid=True), **self.fixture.sources}):
+            for edid in (False, True):
+                with self.subTest(edid=edid):
+                    output, _, hps, _ = B.prepare(self.fixture.archive, self.root / f"edid-{edid}", edid=edid)
+                    project = output / "combined/hps/project"
+                    inputs = json.loads((project.parent / "inputs.json").read_text())
+                    texts = [(project / name).read_text() for name in ("golden_top.v", "golden_top.qsf", "integrate-mailbox.tcl")]
+                    for text, wanted in zip(texts, (".EDID(1'b1)", reader, "fes_scanout_guard EDID true")):
+                        self.assertEqual(text.count(wanted), int(edid))
+                    self.assertEqual("fes_scanout_edid" in texts[0] + texts[2], edid)
+                    self.assertEqual(inputs["scanout"].get("edid", False), edid)
+                    self.assertEqual("clocks_edid.sdc" in inputs["scanout"]["source_sha256"], edid)
+                    B.verify_hdmi_inputs(project, inputs, hps)
+
     def test_registered_hdmi_outputs_keep_the_adv7513_contract(self):
         sources = B.capture()
         prefix = "sources/misteross/boards/de25nano/scanout/"
@@ -319,7 +335,7 @@ class ScanoutBuildTests(unittest.TestCase):
         board = project / "fes_mailbox/fes_de25_scanout_board.v"
         original = board.read_text()
         for before, after in ((".I2C_SDAT_IN(hdmi_sda_sync[1])", ".I2C_SDAT_IN(HDMI_I2C_SDA)"),
-                (".HDMI_TX_INT(hdmi_int_sync[1])", ".HDMI_TX_INT(HDMI_TX_INT)"),
+                (".HDMI_TX_INT(hdmi_int_sync[1] || edid_busy)", ".HDMI_TX_INT(HDMI_TX_INT || edid_busy)"),
                 ("always @(posedge CLOCK0_50 or negedge config_reset_n) begin", "always @(posedge system_clk or negedge config_reset_n) begin")):
             board.write_text(original.replace(before, after, 1))
             with self.subTest(after=after), self.assertRaises(ValueError):
@@ -329,6 +345,24 @@ class ScanoutBuildTests(unittest.TestCase):
         controller.write_bytes(controller.read_bytes() + b"\n")
         with self.assertRaisesRegex(ValueError, "derived source changed"):
             B.verify_hdmi_inputs(project, inputs, hps)
+
+    def test_bram_computer_board_without_the_edid_reader_is_accepted(self):
+        output, _, hps, _ = self.prepare()
+        project = output / "combined/hps/project"
+        inputs = json.loads((project.parent / "inputs.json").read_text())
+        inputs["computer"] = inputs["scanout"]
+        zx81 = B.HERE.parent / "zx81-hps"
+        generated = B.load(zx81 / "managed_bram.py", "bram_board_test").hdmi_board(
+            (zx81 / "board.v").read_text(), (B.HERE / "fes_de25_scanout_board.v").read_text())
+        board = project / "fes_mailbox/board.v"
+        board.write_text(generated)
+        def check():
+            return B.verify_hdmi_inputs(project, inputs, hps, profile="computer", board_file="board.v")
+        self.assertEqual(check()["input_stages"], 2)
+        for changed in ("HDMI_TX_INT", "hdmi_int_sync[1] || edid_busy"):
+            board.write_text(generated.replace("hdmi_int_sync[1])", changed + ")", 1))
+            with self.subTest(changed=changed), self.assertRaisesRegex(ValueError, "bypassed synchronizer"):
+                check()
 
     def test_hdmi_derivation_refuses_unknown_raw_reads_and_incomplete_handshake(self):
         output, _, _, _ = self.prepare()

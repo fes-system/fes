@@ -61,7 +61,14 @@ records why ports are forks behind one versioned shell. The contract is
 - **Audio.** The core's left and right 16-bit samples play on the left and
   right HDMI channels, blended as the core's `AUDIO_MIX` asks (0 separate, 1
   and 2 an eighth or a quarter of the other channel, 3 mono), with the blend
-  upstream's `audio_out.v` uses.
+  upstream's `audio_out.v` uses. As there, a 20 kHz low-pass filter
+  (`fes_mister_audio_lowpass.v`) first averages an output that switches
+  faster than anyone can hear. A DC blocker (`fes_mister_dc_blocker.v`) then
+  takes out the level a core rests at, which is the bottom of the range for
+  one with unsigned samples (`AUDIO_S` = 0). It also hides the step a core
+  makes to its running level when its game starts: sound begins 84 ms after
+  the core's output first moves.
+  `sim.py --audio` runs their benches.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`
@@ -106,7 +113,15 @@ records why ports are forks behind one versioned shell. The contract is
                          # (2.5 = a falling-edge register)
   controller_clock = 0   # the core PLL output that clocks the controller
   chips = 2              # optional, 1 if absent (1.7): both board chips
+  forwarded_clock = 3    # optional: the core PLL output altddio_out forwards,
+                         # when it is not the controller's clock
   ```
+
+  `forwarded_clock` is for a core that gives the chip a phase of its own (N64:
+  62.5 MHz at 3.556 ns). It is an output at the controller clock's rate and
+  half duty, in a PLL that is not retuned, and the word is taken on a rising
+  edge. `DRAM_CLK` then follows that output, and the read's multicycle goes to
+  the controller's clock, found by its output index.
 
   With `chips = 2` the component's `SDRAM_CHIPS` parameter is 2 and the
   core's `SDRAM_nCS` picks one of the two chips, as on MiSTer's 128 MB
@@ -297,7 +312,8 @@ and 8-bit, with the core's clock at 21.48, 96 and 142.9 MHz against the
 transport's 100 MHz. Files of 1 to 40000 words go both ways a runtime sends
 them, a word a GP handshake and by burst, while the core's `ioctl_wait`
 stalls at random; every word must reach `ioctl_*` in order at the addresses
-`hps_io` counts. It also checks each burst refusal and that both banks wait
+`hps_io` counts. The runtime's keyboard commands must each make the right
+`ps2_key` change and leave whole on the PS/2 lines, a full FIFO included. It also checks each burst refusal and that both banks wait
 until the host selects the file target.
 
 `sim.py` runs `Template_MiSTer` behind the shell in Verilator (`sim/`). It

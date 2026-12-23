@@ -1323,6 +1323,87 @@ func runProgramRescueShell(reason string, panicReboot bool, lease *sdcontrol.Ses
 	return true
 }
 
+type programSSHManager struct {
+	mu      sync.Mutex
+	ctx     context.Context
+	deps    programShellDeps
+	prov    *sshd.Provisioning
+	stop    func()
+	running bool
+}
+
+func newProgramSSHManager(ctx context.Context, prov *sshd.Provisioning, deps programShellDeps) *programSSHManager {
+	return &programSSHManager{
+		ctx:  ctx,
+		deps: deps,
+		prov: prov,
+	}
+}
+
+func (m *programSSHManager) Sync(enabled bool) error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !enabled {
+		if m.running {
+			if m.stop != nil {
+				m.stop()
+				m.stop = nil
+			}
+			m.running = false
+			fmt.Println("FES_NATIVE_SSH_STOPPED reason=dev-mode-off")
+			return nil
+		}
+		if m.prov != nil {
+			fmt.Println("FES_NATIVE_SSH_DISABLED reason=dev-mode-off")
+		}
+		return nil
+	}
+	if m.running {
+		return nil
+	}
+	if m.prov == nil && programVolume != nil {
+		var reloaded *sshd.Provisioning
+		_ = runWithShellStorage(m.ctx, m.deps.service, m.deps.lease, func(context.Context) error {
+			p, err := loadProgramSSHProvisioning(programVolume)
+			if err != nil {
+				fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", err)
+				return nil
+			}
+			reloaded = p
+			return nil
+		})
+		m.prov = reloaded
+	}
+	if m.prov == nil {
+		return nil
+	}
+	stopFn, err := startProgramSSH(m.ctx, m.prov, m.deps)
+	if err != nil {
+		return err
+	}
+	if running, _ := m.deps.runtime.sshStatus(); running {
+		m.stop = stopFn
+		m.running = true
+	}
+	return nil
+}
+
+func (m *programSSHManager) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stop != nil {
+		m.stop()
+		m.stop = nil
+	}
+	m.running = false
+}
+
 func startProgramSSH(
 	ctx context.Context,
 	prov *sshd.Provisioning,
