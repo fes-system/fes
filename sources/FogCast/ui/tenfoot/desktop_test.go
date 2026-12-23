@@ -1256,6 +1256,23 @@ func TestWorkbenchPromptOSKAndShellCommandPrompt(t *testing.T) {
 		t.Fatalf("expected mouse click OSK value 'ls', got %q", got)
 	}
 
+	// Verify OSK keys never overlap OK/Cancel buttons, including on a short 320x200 display.
+	for _, dim := range [][2]int{{1280, 720}, {320, 200}} {
+		box, okBtn, cancelBtn := desktopPromptRects(dim[0], dim[1], false)
+		keys := desktopPromptOSKKeys(box, p.OSKRows)
+		if len(keys) == 0 {
+			t.Fatalf("expected OSK keys on %dx%d", dim[0], dim[1])
+		}
+		overlaps := func(a, b wbRect) bool {
+			return a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y
+		}
+		for _, kr := range keys {
+			if overlaps(kr.Rect, okBtn) || overlaps(kr.Rect, cancelBtn) {
+				t.Fatalf("OSK key %q (%+v) overlaps dialog button on %dx%d (ok=%+v cancel=%+v)", kr.Key.ID, kr.Rect, dim[0], dim[1], okBtn, cancelBtn)
+			}
+		}
+	}
+
 	// Render desktop with OSK prompt + Hardware USB legend open on Software gfx device.
 	dev, err := gfx.NewSoftware(1280, 720)
 	if err != nil {

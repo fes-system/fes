@@ -333,12 +333,26 @@ func desktopPromptOSKKeys(box wbRect, rows [][]shared.OSKKey) []DesktopOSKKeyRec
 		return nil
 	}
 	gridX := box.X + 14
-	gridY := box.Y + 66
+	gridY := box.Y + 62
 	gridW := box.W - 28
-	gridMaxH := (box.Y + box.H - 54) - gridY
+	bottomPad := 40
+	if box.H >= 230 {
+		bottomPad = 54
+	}
+	gridMaxH := (box.Y + box.H - bottomPad) - gridY
+	if gridMaxH <= 0 {
+		return nil
+	}
 	gap := 4
+	if gridMaxH < 90 {
+		gap = 2
+	}
 	rowCount := len(rows)
-	keyH := clampInt((gridMaxH-(rowCount-1)*gap)/maxInt(1, rowCount), 16, 28)
+	maxKeyH := (gridMaxH - (rowCount-1)*gap) / maxInt(1, rowCount)
+	if maxKeyH < 1 {
+		return nil
+	}
+	keyH := clampInt(maxKeyH, 1, 28)
 
 	maxSpan := 10
 	for _, row := range rows {

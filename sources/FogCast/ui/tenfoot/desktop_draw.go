@@ -730,7 +730,9 @@ func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {
 		if cx < inX+inW-4 {
 			dev.FillRect(gfx.Rect{X: float32(cx), Y: float32(inY + 6), W: 2, H: 14}, wbTitleActive)
 		}
-		for _, kr := range desktopPromptOSKKeys(box, p.OSKRows) {
+		keys := desktopPromptOSKKeys(box, p.OSKRows)
+		maxKeyBottom := inY + inH
+		for _, kr := range keys {
 			bg := wbPanelBG
 			if kr.Key.Focus {
 				bg = wbTitleActive
@@ -740,11 +742,14 @@ func drawDesktopPrompt(dev gfx.Device, sw, sh int, p *DesktopPromptSnapshot) {
 			drawOutlinedBevel(dev, kr.Rect.X, kr.Rect.Y, kr.Rect.W, kr.Rect.H, bg, !kr.Key.Focus)
 			lbl := truncText(kr.Key.Label, maxInt(1, (kr.Rect.W-4)/8))
 			tx := kr.Rect.X + maxInt(2, (kr.Rect.W-len(lbl)*8)/2)
-			ty := kr.Rect.Y + maxInt(2, (kr.Rect.H-8)/2)
+			ty := kr.Rect.Y + maxInt(1, (kr.Rect.H-8)/2)
 			dev.DebugText(tx, ty, lbl, 1)
+			if b := kr.Rect.Y + kr.Rect.H; b > maxKeyBottom {
+				maxKeyBottom = b
+			}
 		}
 		hintY := okBtn.Y - 14
-		if hintY > box.Y+66 {
+		if hintY > maxKeyBottom+2 {
 			dev.DebugText(box.X+14, hintY, truncText("D-Pad Key · A Type · X Bksp · LB/RB 123 · Y OK · B Cancel", (box.W-28)/8), 1)
 		}
 		drawOutlinedBevel(dev, okBtn.X, okBtn.Y, okBtn.W, okBtn.H, wbPanelBG, true)
