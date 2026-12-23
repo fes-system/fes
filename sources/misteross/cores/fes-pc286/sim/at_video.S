@@ -4,6 +4,65 @@
 .code16
 .arch i286
 start:
+.ifdef PC286_AT_SYSTEM
+    /* The fixed disk parameter table and all three descriptions of
+     * the empty drive must agree with the simulated devices. */
+    pushw %es
+    xorw %ax, %ax
+    movw %ax, %es
+    lesw %es:0x104, %di
+    cmpw $260, %es:(%di)
+    jne fail
+    cmpb $16, %es:2(%di)
+    jne fail
+    cmpb $63, %es:14(%di)
+    jne fail
+    int $0x11
+    testb $1, %al
+    jz fail
+    movb $0x10, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    cmpb $0x40, %al
+    jne fail
+    xorw %dx, %dx
+    movb $8, %ah
+    int $0x13
+    jc fail
+    cmpw $0x4f12, %cx
+    jne fail
+    cmpw $0x0101, %dx
+    jne fail
+    cmpb $4, %bl
+    jne fail
+    cmpb $18, %es:4(%di)
+    jne fail
+    /* Reset the controller and wait for IRQ6 via the real PIC and
+     * BIOS handler. Absent hardware returning FFh must not pass. */
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $0x3f2, %dx
+    outb %al, %dx
+    andb $0x7f, %es:0x43e
+    movb $0x0c, %al
+    outb %al, %dx
+    movw $1024, %cx
+    sti
+.Lwait_floppy:
+    testb $0x80, %es:0x43e
+    loope .Lwait_floppy
+    jz fail
+    movw $0x3f5, %dx
+    movb $8, %al
+    outb %al, %dx
+    inb %dx, %al
+    cmpb $0xc0, %al
+    jne fail
+    inb %dx, %al
+    testb %al, %al
+    jnz fail
+    popw %es
+.endif
     /* DOS calls these services even when the BDA lists no ports. */
     movw $0x00a3, %ax
     movw $3, %dx

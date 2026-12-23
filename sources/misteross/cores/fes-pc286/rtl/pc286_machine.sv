@@ -2,7 +2,9 @@
 
 // All device arbitration is synchronous to the 100 MHz fabric. The
 // backing store can stall any beat. A response completes it exactly once.
-module pc286_machine (
+module pc286_machine #(
+    parameter bit PROTECTED_ENTRY = 0
+) (
     input wire clk, reset,
     output wire cpu_tick, halted, unsupported,
     input wire stop_cpu, ram_done,
@@ -65,7 +67,7 @@ module pc286_machine (
     wire hold, hlda, ram_wait;
     wire [1:0] rom_waits;
     assign bus_held = hlda;
-    pc286_at_bus bus (
+    pc286_at_bus #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) bus (
         .hold(hold || stop_cpu), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .intr(intr), .a20m(a20m),
         .cpu_tick(cpu_tick), .halted(halted), .unsupported(unsupported),
@@ -78,7 +80,7 @@ module pc286_machine (
     );
 
     /* verilator lint_off PINCONNECTEMPTY */
-    pc286_at at (
+    pc286_at #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) at (
         .cpu_tick(cpu_tick), .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .a20m(a20m), .intr(intr), .speaker(speaker),
         .io_valid(io_valid), .io_write(io_write), .io_port(io_port),

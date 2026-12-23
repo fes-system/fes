@@ -851,6 +851,15 @@ same board. The drive 80h variant reads CMOS type 47 geometry, executes
 the MBR and boots the FAT16 partition from LBA 63. Keyboard events pass through the shared 8042 and IRQ1 to
 the guest BIOS keyboard ring.
 
+In the [protected AT simulation](../../cores/fes-pc286/README.md#protected-at-system-simulation),
+`pc286_system` passes `PROTECTED_ENTRY` through the machine to the bus and
+motherboard. The bus enables CPU-only reset on shutdown. The motherboard
+decodes the shared floppy controller at 3F2h, 3F4h, 3F5h and 3F7h and routes
+IRQ6 to the master PIC. ATA retains 3F6h. Both the RTC and controller report
+one empty 1.44 MB drive. The controller has no DMA or media connection.
+The simulator uses the existing cascaded PIC, RTC IRQ8, 8042 and ATA IRQ14
+without host I/O emulation. The board and scheduled CPU keep this option off.
+
 The native VGA bench has 4 MiB of memory with CMOS size reporting and
 8042 A20 control. Its BIOS reserves the last KiB of conventional memory
 and runs INT 15h block moves on the CPU using LOADALL and REP MOVSW.

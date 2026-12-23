@@ -59,3 +59,28 @@ class Timing(unittest.TestCase):
         for name, bad, error in FAILING_REPORTS:
             with self.subTest(case=name):
                 self.check(bad, error)
+
+
+class ProtectedSystem(unittest.TestCase):
+    def test_isolated_rom_and_controller(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'vgabios.bin').write_bytes(bytes(range(16)) * 2048)
+            (root / 'bios.bin').write_bytes(b'\x11' * 65536)
+            files = root / 'system.f'
+            subprocess.run([sys.executable, '-B', SCRIPT, '--protected-system',
+                            '--firmware', root, '--file-list', files], check=True, timeout=20)
+            rtl = files.read_text().splitlines()
+            self.assertEqual(rtl.count('cores/fes-pc386/rtl/pc386_fdc.sv'), 1)
+            rom = (root / 'build/firmware/pc286/pc286-rom.hex').read_text().splitlines()
+            self.assertEqual(len(rom), 6144)
+            self.assertEqual(rom[2047], bytes(reversed(range(16))).hex())
+            self.assertEqual(rom[2048], '11' * 16)
+
+    def test_reject_protected_production_elaboration(self):
+        with tempfile.TemporaryDirectory() as work:
+            result = subprocess.run([sys.executable, '-B', SCRIPT, '--protected-system',
+                                     '--firmware', work, '--project', Path(work) / 'project'],
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn('simulation only', result.stderr)

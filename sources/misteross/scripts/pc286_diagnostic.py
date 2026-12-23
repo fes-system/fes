@@ -39,13 +39,13 @@ SHELL = (
 )
 
 
-def firmware(directory: Path) -> None:
+def firmware(directory: Path, root: Path = ROOT) -> None:
     vga = (directory / "vgabios.bin").read_bytes()
     bios = (directory / "bios.bin").read_bytes()
     if len(vga) != 32768 or len(bios) != 65536:
         raise ValueError("expected 32 KiB VGA and 64 KiB AT firmware")
     data = vga + bios
-    target = ROOT / "build/firmware/pc286/pc286-rom.hex"
+    target = root / "build/firmware/pc286/pc286-rom.hex"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text("".join(data[i:i+16][::-1].hex() + "\n" for i in range(0, len(data), 16)))
 
@@ -149,6 +149,8 @@ def canonical_elaboration() -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--firmware", type=Path)
+    parser.add_argument("--protected-system", action="store_true",
+                        help="simulate the protected AT from the firmware directory")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--project", type=Path)
     mode.add_argument("--file-list", type=Path, help="write the Verilator file list for system simulation")
@@ -166,9 +168,13 @@ def main() -> None:
         return
     if not args.firmware:
         parser.error("--firmware is required for elaboration")
-    firmware(args.firmware)
+    if args.protected_system and not args.file_list:
+        parser.error("--protected-system is simulation only")
+    # Keep the diagnostic ROM separate from the board producer's input.
+    firmware(args.firmware, args.firmware if args.protected_system else ROOT)
     if args.file_list:
-        args.file_list.write_text("\n".join((*CPU, *MACHINE)) + "\n")
+        extra = (f"{AT}/rtl/pc386_fdc.sv",) if args.protected_system else ()
+        args.file_list.write_text("\n".join((*CPU, *MACHINE, *extra)) + "\n")
         return
     project = args.project.resolve()
     project.mkdir(parents=True, exist_ok=False)

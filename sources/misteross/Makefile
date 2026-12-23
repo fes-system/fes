@@ -3234,16 +3234,40 @@ pc286-de10-timing: pc286-de10-lockstep
 		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
-sim-fes-pc286-system: pc286-board-firmware pc286-at-image
-	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
+define pc286_system_model
 	$(VERILATOR) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' -Wall --top-module pc286_system_tb \
-		--Mdir $(PC286_NATIVE_BUILD)/system $(VERILATOR_WAIVERS) \
+		--Mdir $(1) $(VERILATOR_WAIVERS) \
 		$(PC286_AT)/sim/pc386.vlt $(PC286)/sim/pc286.vlt -Icores/fes-common/generated -I$(PC286_PIT) -I$(PC286_PIC) \
 		$(if $(VERILATOR_PROCASSINIT),$(PC286_AT)/sim/pc386_verilator_5054.vlt $(PC286)/sim/pc286_verilator_5054.vlt) \
-		$(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))) \
-		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(PC286_VIDEO_BUILD)/system.f \
+		$(3) \
+		-CFLAGS "-I$(abspath $(PC286_AT)/sim)" -f $(2) \
 		$(PC286)/sim/pc286_system_tb.sv $(abspath $(PC286)/sim/pc286_system_tb.cpp)
+endef
+
+sim-fes-pc286-system: pc286-board-firmware pc286-at-image
+	$(PYTHON) -B scripts/pc286_diagnostic.py --firmware $(PC286_BOARD_FW) --file-list $(PC286_VIDEO_BUILD)/system.f
+	$(call pc286_system_model,$(PC286_NATIVE_BUILD)/system,$(PC286_VIDEO_BUILD)/system.f,$(if $(PC286_SYSTEM_STEP),-j 4 -DPC286_PIPELINE $(PC286_PIPELINE_RTL) $(abspath $(PC286_SYSTEM_STEP))))
 	$(PC286_NATIVE_BUILD)/system/Vpc286_system_tb $(PC286_VIDEO_BUILD)/video.img
+
+# A separate working directory keeps the test ROM away from board builds.
+PC286_PM_SYSTEM := $(PC286_NATIVE_BUILD)/protected-system
+.PHONY: pc286-protected-system-build sim-fes-pc286-protected-system
+pc286-protected-system-build:
+	mkdir -p $(PC286_PM_SYSTEM)
+	$(PYTHON) scripts/build_pc286_vgabios.py --download --output $(PC286_PM_SYSTEM)/vgabios.bin
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_ATA_DOS=1 --defsym PC286_ATA_FIXED=1 --defsym PC286_XMS=1 \
+		--defsym PC286_ATA_WRITE=1 --defsym PC286_SCREEN=1 --defsym PC286_PROTECTED_RETURN=1 \
+		--defsym PC286_AT_SYSTEM=1 -o $(PC286_PM_SYSTEM)/bios.o $(PC286)/sim/bootstrap.S
+	objcopy -O binary -j .text $(PC286_PM_SYSTEM)/bios.o $(PC286_PM_SYSTEM)/bios.bin
+	$(PYTHON) -B scripts/pc286_diagnostic.py --protected-system --firmware $(PC286_PM_SYSTEM) --file-list $(PC286_PM_SYSTEM)/system.f
+	$(call pc286_system_model,$(PC286_PM_SYSTEM)/obj,$(PC286_PM_SYSTEM)/system.f,-GPROTECTED_ENTRY=1)
+
+sim-fes-pc286-protected-system: pc286-protected-system-build
+	$(PYTHON) $(PC286)/sim/build_fixed.py --download --output $(PC286_PM_SYSTEM)/video.img
+	$(AS) --32 -I$(PC286)/sim --defsym PC286_AT_SYSTEM=1 -o $(PC286_PM_SYSTEM)/at_video.o $(PC286)/sim/at_video.S
+	objcopy -O binary -j .text $(PC286_PM_SYSTEM)/at_video.o $(PC286_PM_SYSTEM)/atvga.com
+	mcopy -i $(PC286_PM_SYSTEM)/video.img@@32256 $(PC286_PM_SYSTEM)/atvga.com ::ATVGA.COM
+	cd $(PC286_PM_SYSTEM) && obj/Vpc286_system_tb video.img
 
 sim-fes-pc286-at-game: pc286-video-build
 	test -n "$(PC286_GAME_DISK)" && test -r "$(PC286_GAME_DISK)"

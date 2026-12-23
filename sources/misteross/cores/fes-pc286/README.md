@@ -153,6 +153,42 @@ For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
 The private media and probe are outside the regression suite. Protected
 mode remains unqualified for silicon timing and board use.
 
+### Protected AT system simulation
+
+Run `make -C sources/misteross sim-fes-pc286-protected-system` for the
+FreeDOS system regression. It builds a separate ROM with the CMOS 09h
+return path, drive 80h parameter table and IRQ6 service. ATVGA checks
+the BIOS and CMOS drive descriptions and resets the empty floppy
+controller through the ISA ports. It checks the interrupt flag in the
+BIOS data area and reads the controller's sense result. The ordinary
+system assertions still check VGA output, audio, keyboard, disk writes,
+save acknowledgement and DDR hold. This exercises the protected-capable
+machine in real mode. The CPU tests above exercise protected instructions.
+
+For a private boot, use an installed raw ATA disk of exactly 260 cylinders,
+16 heads and 63 sectors per track (134,184,960 bytes). The diagnostic BIOS
+table and mailbox use that geometry. From the repository root, set
+`DISK` to an absolute image path and `RUN` to a new private run directory.
+Use a fresh inbox for each run.
+
+```sh
+make -C sources/misteross pc286-protected-system-build
+cd sources/misteross/build/sim/fes-pc286-native/protected-system
+PC286_AT_INBOX="$INBOX" obj/Vpc286_system_tb "$DISK" "$RUN" 550000000
+```
+
+Set `INBOX` to the absolute path of an existing empty file before launch.
+To send Enter append `28` and a newline, for Down append `51` and a
+newline. Append `stop` on its own line to finish early. The program
+sends make and break events through the GP mailbox. Disk writes stay
+in simulated DDR. Do not set `PC286_AT_SAVE` for this test.
+
+The last argument limits CPU ticks. The bench writes PPM snapshots of
+the RTL VGA capture buffer every ten million ticks and at exit. Check
+the images before and after input. A successful process exit only checks
+frame delivery, some protected execution and keyboard queue drain.
+Production ROMs, package settings and hardware qualification are separate.
+
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.

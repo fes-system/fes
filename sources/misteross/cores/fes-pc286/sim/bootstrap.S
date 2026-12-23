@@ -79,6 +79,19 @@ tty:
 .org 0x200, 0xf4
 disk:
 .ifdef PC286_ATA_DOS
+.ifdef PC286_AT_SYSTEM
+    /* Drive A exists but has no medium. Only allow reset and drive
+     * queries. Never translate a floppy transfer into an ATA request. */
+    testb %dl, %dl
+    jnz .Lcheck_fixed
+    cmpb $8, %ah
+    je .Ldisk_function
+    cmpb $0x15, %ah
+    je .Ldisk_function
+    testb %ah, %ah
+    jz .Ldisk_function
+.Lcheck_fixed:
+.endif
     cmpb $ATA_DRIVE, %dl
     jne .Ldisk_absent
 .else
@@ -205,9 +218,15 @@ disk:
     pushw %cs
     popw %es
     movw $(floppy_parameters - rom_start), %di
+.ifdef PC286_AT_SYSTEM
+    movw $0x4f12, %cx  /* Last track 79, sectors 1..18. */
+    movw $0x0101, %dx
+    movb $4, %bl       /* 1.44 MB drive. */
+.else
     movw $0x2709, %cx  /* Last track 39, sectors 1..9. */
     movw $0x0101, %dx  /* Last head 1, one drive. */
     movb $1, %bl       /* 360 KiB drive type. */
+.endif
     jmp .Ldisk_geometry_success
 .Lfixed_geometry:
 .ifdef PC286_ATA_DOS
@@ -434,7 +453,33 @@ rtc:
 
 .org 0x700, 0xf4
 floppy_parameters:
+.ifdef PC286_AT_SYSTEM
+    .byte 0xdf, 0x02, 0x25, 0x02, 18, 0x2a, 0xff, 0x50, 0xf6, 0x0f, 0x02
+
+/* Diagnostic system fixture only. Match the fixed 260/16/63 geometry
+ * committed by pc286_system_tb through the storage mailbox. */
+fixed_parameters:
+    .word 260
+    .byte 16
+    .word 0, 0xffff
+    .byte 0, 8, 0, 0, 0
+    .word 260
+    .byte 63, 0
+
+floppy_irq:
+    pushw %ax
+    pushw %ds
+    xorw %ax, %ax
+    movw %ax, %ds
+    orb $0x80, 0x43e
+    movb $0x20, %al
+    outb %al, $0x20
+    popw %ds
+    popw %ax
+    iret
+.else
     .byte 0xdf, 0x02, 0x25, 0x02, 9, 0x2a, 0xff, 0x50, 0xf6, 0x0f, 0x02
+.endif
 
 .org 0x800, 0xf4
 boot:
@@ -471,7 +516,11 @@ boot:
     outb %al, $0x21
     outb %al, $0xa1
 .ifdef PC286_ATA_DOS
+.ifdef PC286_AT_SYSTEM
+    movb $0xbc, %al       /* PIT IRQ0, keyboard IRQ1 and floppy IRQ6. */
+.else
     movb $0xfc, %al       /* PIT IRQ0 and keyboard IRQ1. */
+.endif
 .else
     movb $0xfe, %al       /* Only IRQ0 is wired in the C++ fixture. */
 .endif
@@ -692,7 +741,13 @@ ata_bios_init:
     ata_vector 0x1a, rtc
     ata_vector 0x1e, floppy_parameters
 .ifdef PC286_ATA_FIXED
+.ifdef PC286_AT_SYSTEM
+    ata_vector 0x41, fixed_parameters
+    ata_vector 0x0e, floppy_irq
+    movw $0x21, 0x410
+.else
     movw $0x20, 0x410
+.endif
     movb $1, 0x475
 .else
     movw $0x21, 0x410
