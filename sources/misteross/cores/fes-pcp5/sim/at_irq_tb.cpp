@@ -2575,6 +2575,38 @@ void string_move_fault(bool store, bool split, unsigned lead) {
 }
 
 // VGA memory is a device: every element is one ordered word store.
+// A copy into video memory runs on into a page that maps its own source, at
+// a distance its loads would reach if they still ran ahead.
+void string_move_vga_end(int apart) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    // The element that lands at the page's start finds the source at apart.
+    constexpr unsigned start=0x3000, page=0xa1000, count=62, video=30;
+    const unsigned src=string_src+0x1000-4*video-apart, dst=page-4*video;
+    string_entry(m,start);
+    m.put_dword(0xa000+4*(page>>12),(string_src+0x1000)|3);
+    std::vector<uint8_t> code={0xfc};
+    // The first copy brings the source and the translation in: a walk would
+    // make the loads sent before it ask again.
+    for (unsigned pass=0;pass<2;++pass) {
+        const auto setup=string_setup(src,pass ? dst : page+0x400,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    fill_pattern(m,string_src,0x2000);
+    std::vector<uint8_t> expected=m.ram;
+    model_movsd(expected,src,string_src+0x1400,count);
+    model_movsd(expected,src+4*video,string_src+0x1000,count-video);
+    m.cpu.mmio_ready=1; m.cpu.mmio_rvalid=1;
+    do m.tick(); while (!m.cpu.stopped);
+    for (unsigned i=0;i<8;++i) m.tick();
+    check(m.string_clocks!=0 && m.cpu.pc==start+code.size()-1 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+          m.vga.size()==video && same_memory(m,expected),
+          "REP MOVSD out of video memory into its own source copied the wrong bytes");
+}
+
 // Each store leaves in order whatever the device does, and a port write
 // after the copy finds them all taken. busy: clocks the device refuses
 // before it takes each store.
@@ -2620,6 +2652,56 @@ void string_move_vga(unsigned vga, unsigned count, unsigned busy) {
         std::cout<<"REP MOVSD: "<<count<<" resident dwords to VGA memory in "<<measured<<" clocks\n";
         check(measured==2*count+10,"resident REP MOVSD to VGA memory did not cost two clocks an element");
     }
+}
+
+// The owner holds the CPU and other masters take the bus at any clock of a
+// copy: every element still moves once and in order, and a DMA read finds
+// memory as the copy has left it.
+void string_move_beside(bool video, unsigned period, unsigned length, bool dma) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, count=60;
+    const unsigned dst=video ? 0xa0f90 : string_dst+0xf90;
+    string_entry(m,start);
+    std::vector<uint8_t> code={0xfc};
+    for (unsigned pass=0;pass<2;++pass) {
+        const auto setup=string_setup(string_src+0x104,dst,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    fill_pattern(m,string_src,0x400);
+    std::vector<uint8_t> expected=m.ram;
+    if (!video) model_movsd(expected,string_src+0x104,dst,count);
+    const std::vector<uint8_t> initial=m.view();
+    m.cpu.mmio_ready=1; m.cpu.mmio_rvalid=1;
+    unsigned phase=0, probes=0;
+    while (!m.cpu.stopped) {
+        ++phase;
+        if (dma) {
+            if (!m.cpu.dma_valid && phase%period==0) {
+                m.cpu.dma_addr=video ? string_src+0x104+probes%64 : dst+probes*13%(4*count);
+                m.cpu.dma_write=0; m.cpu.dma_valid=1;
+                ++probes;
+            }
+        } else m.cpu.hold=phase%period<length;
+        m.tick();
+        if (m.dma_accepted) {
+            const unsigned address=m.cpu.dma_addr;
+            check(m.dma_data==initial[address] || m.dma_data==expected[address],"DMA beside a REP MOVSD read neither value");
+            m.cpu.dma_valid=0;
+        }
+    }
+    m.cpu.hold=0; m.cpu.dma_valid=0;
+    for (unsigned i=0;i<8;++i) m.tick();
+    check(m.string_clocks!=0 && m.cpu.pc==start+code.size()-1 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+          m.reg(6)==string_src+0x104+4*count && m.reg(7)==dst+4*count && same_memory(m,expected),
+          "REP MOVSD beside a hold or DMA copied the wrong bytes");
+    check(m.vga.size()==(video ? 2*count : 0),"REP MOVSD beside a hold or DMA did not store once an element");
+    for (unsigned n=0;n<m.vga.size();++n)
+        check(m.vga[n][0]==(dst>>2)+n%count && m.vga[n][1]==m.dword(string_src+0x104+4*(n%count)),
+              "REP MOVSD beside a hold or DMA stored the wrong word or order");
 }
 
 // The copy replaces the instructions after its own prefix. Whether the
@@ -4901,10 +4983,17 @@ int main() {
                           StringMove::Backward, StringMove::OtherSegment, StringMove::AfterSti}) string_move(kind);
         string_move_interrupt();
         for (bool split : {false,true}) for (unsigned lead : {0u,14u,15u,40u}) { string_move_fault(true,split,lead); string_move_fault(false,split,lead); }
+        for (int apart : {4,8,12,16,20,24,32}) string_move_vga_end(apart);
         for (unsigned busy : {0u,1u,2u,3u,5u,40u}) {
             string_move_vga(0xa0040,48,busy);
             string_move_vga(0xa0fd8,70,busy);
             string_move_vga(0xa0fd4,7,busy);
+        }
+        string_move_vga(0xa0040,7,400);
+        for (bool video : {false,true}) {
+            for (unsigned period=4;period<24;++period) string_move_beside(video,period,0,true);
+            for (unsigned period : {5u,7u,11u,16u,23u})
+                for (unsigned length : {1u,2u,3u}) string_move_beside(video,period,length,false);
         }
         string_move_over_code(false); string_move_over_code(true);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
