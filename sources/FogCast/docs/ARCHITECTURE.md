@@ -426,11 +426,14 @@ The entry points are `internal/hostapi`, `fogcast`, `internal/agent`,
 `internal/httpapi`, and `internal/misterruntime`. `internal/systems/table.go`
 retains library platform metadata; it does not describe raw-core launch recipes.
 
-For a `dc` library, a scanned GDI selects the single installed Dreamcast
+For a `dc` library, a GDI or GD-ROM CHD selects the single installed Dreamcast
 CPU HDMI package. A package entry boots the BIOS with the drive empty.
-`catalog.OpenDreamcast` resolves regular sibling tracks under the library
-root, validates their boundaries and streams one digest over firmware and
-media. The agent stages that image by digest before the library load.
+`catalog.OpenDreamcast` resolves regular sibling files for a GDI or opens
+a single CHD under the library root. For v5 CHGD tracks, `dreamcast.OpenCHD`
+keeps the gap after each track in the disc address space and excludes it
+from the staged bytes. Four-frame alignment applies only inside the CHD.
+The host validates the density break and streams the same `FESGDI1` image
+and digest for either representation, including firmware. The agent stages that image by digest before the library load.
 Only its digest and the game ID cross in the binding. The agent rechecks
 the cached bytes, resolves the local path and sends `load_dreamcast_core`
 to the idle daemon. See the [runtime image layout](../../libmister-runtime/ARCHITECTURE.md#de25-dreamcast-disc-transport).
