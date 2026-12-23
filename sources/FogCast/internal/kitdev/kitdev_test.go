@@ -80,3 +80,25 @@ func TestUserIsOnePrintableShortLine(t *testing.T) {
 		t.Fatalf("user %q", got.User)
 	}
 }
+
+func TestSwitchIsReportedOnlyWhenDeveloperModeChanges(t *testing.T) {
+	s, _, _ := newStore(t)
+	calls := 0
+	s.OnSwitch = func() { calls++ }
+	for _, step := range []struct {
+		settings Settings
+		calls    int
+	}{
+		{Settings{}, 0},
+		{Settings{Enabled: true}, 1},
+		{Settings{Enabled: true, Hold: true}, 1},
+		{Settings{}, 2},
+	} {
+		if _, err := s.Set(step.settings); err != nil {
+			t.Fatal(err)
+		}
+		if calls != step.calls {
+			t.Fatalf("%+v: %d calls, want %d", step.settings, calls, step.calls)
+		}
+	}
+}

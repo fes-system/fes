@@ -94,6 +94,10 @@ Holding keeps new test jobs off the kit until **Release kit**. It does not stop
 a job that already has the kit; the footer shows that job until it finishes.
 The hold survives a restart.
 
+SSH runs only in developer mode, because every image has the same root
+password. Turning the mode off stops new connections at once; an open session
+stays until it ends.
+
 The choice is `/media/fat/fogcast/dev-mode.json`, for example
 `{"enabled":true,"hold":false}`. A developer can also add that file to a new
 card. The pool must read it before each claim and write the job's name, one

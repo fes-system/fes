@@ -947,6 +947,7 @@
             "sources/FogCast/internal/kitcontent",
             "sources/FogCast/internal/kitdev",
             "sources/FogCast/internal/kithost",
+            "sources/FogCast/internal/kitinit",
             "sources/FogCast/internal/kitlease",
             "sources/FogCast/internal/kitmemory",
             "sources/FogCast/internal/kitnetwork",
