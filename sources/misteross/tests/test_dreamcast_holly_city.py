@@ -116,8 +116,11 @@ class HollyCityTest(unittest.TestCase):
                 path = holly_city.HOLLY + name
                 self.assertEqual(board[name], variant[path])
                 self.assertEqual(fitted["dreamcast/" + name], variant[path])
-                if variant[path] != sources[path]:
-                    for mixed in (sources | {path: variant[path]}, selected | {path: sources[path]}):
+                for other in holly_city.BURST_SOURCE_VARIANTS:
+                    mixed = selected | {path: other[path]}
+                    if not any(all(mixed[k] == v for k, v in candidate.items())
+                               for candidate in holly_city.BURST_SOURCE_VARIANTS):
+                        self.assertIsNone(holly_city.soul_combat_sources(mixed))
                         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
                             holly_city.record_fields(mixed, preserve_ta_reset=True)
         tampered = sources | {ta: "0" * 64}

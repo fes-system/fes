@@ -667,15 +667,18 @@ public:
 
 enum class FrameCaptureSource { auto_select, raw, display };
 
-// One 48 kHz stereo s16le chunk copied from the non-blocking audio tap.
+// Contiguous 48 kHz stereo s16le blocks of one source, copied from the
+// non-blocking audio tap. The capture follows the previous one without a gap
+// when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "silence"
+	std::string source;          // "pcm1", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
-	std::uint32_t sequence = 0;
-	std::uint64_t monotonic_ns = 0;
+	std::uint32_t first_sequence = 0; // first tap block in pcm
+	std::uint32_t sequence = 0;       // last tap block in pcm
+	std::uint64_t monotonic_ns = 0;   // when the first block was captured
 	std::string pcm;             // frames * channels * 2 bytes, little-endian
 };
 
