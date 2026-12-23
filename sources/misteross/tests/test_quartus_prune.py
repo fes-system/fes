@@ -195,6 +195,68 @@ class QuartusPruneTests(unittest.TestCase):
         self.assertEqual((package / "companion.bin").read_bytes(), b"companion")
         self.assertEqual((package / "core.rbf").read_bytes(), b"package rbf")
 
+    def test_slim_preserves_fcore_and_build_evidence_from_src(self):
+        run = self.run_dir("pkg-evidence", age=100)
+        src_mod = run / "src" / "sources" / "misteross"
+        pkg_dir = src_mod / "build" / "packages"
+        pkg_hash = "927ebde462d1f1d2854823361bd255ab212461687c5c124c68646522552e95f4"
+        (pkg_dir / pkg_hash).mkdir(parents=True)
+        (pkg_dir / f"{pkg_hash}.fcore").write_bytes(b"fcore-bytes")
+        (pkg_dir / f"{pkg_hash}.build-inputs.json").write_text('{"id":"1"}')
+        (pkg_dir / f"{pkg_hash}.cfg.build-inputs.json").write_text('{"cfg":"1"}')
+        (pkg_dir / pkg_hash / "manifest.toml").write_text("pkg-manifest")
+        (pkg_dir / pkg_hash / "core.rbf").write_bytes(b"pkg-rbf")
+        attempt = src_mod / "build" / "de25-pc386" / "bid" / "attempt-1"
+        attempt.mkdir(parents=True)
+        evidence_files = {
+            "signoff-timing.json": '{"unreviewed_failed_rules":0}',
+            "build-summary.json": '{"package_timing_admission":true}',
+            "build-inputs.json": '{"revision":"abc"}',
+            "execution.json": '{"env":"ok"}',
+            "rom-map.json": '{"roms":[]}',
+            "manifest.toml": "attempt-manifest",
+        }
+        for fname, content in evidence_files.items():
+            (attempt / fname).write_text(content)
+        (attempt / "core.rbf").write_bytes(b"attempt-rbf")
+        (attempt / "intermediate.qdb").write_text("drop-me")
+        # Tracked source files outside build/ must not be rescued into artifacts/src/.
+        (src_mod / "manifest.toml").write_text("source-manifest")
+        (src_mod / "other.json").write_text('{"drop":true}')
+        # Symlinked .fcore outside runs/ must never be followed or copied.
+        external = Path(self.temp.name) / "outside.fcore"
+        external.write_bytes(b"external-secret")
+        (pkg_dir / "linked.fcore").symlink_to(external)
+        # Direct run_dir outputs outside src/ also survive slimming.
+        direct_out = run / "out"
+        direct_out.mkdir()
+        (direct_out / "foo.fcore").write_bytes(b"direct-fcore")
+        (direct_out / "signoff-timing.json").write_text('{"direct":true}')
+        (direct_out / "scratch.tmp").write_text("drop-direct")
+
+        self.prune(keep_last=1, max_age=None, slim=True)
+
+        self.assertFalse((run / "src").exists())
+        art_mod = run / "artifacts" / "src" / "sources" / "misteross"
+        self.assertEqual((art_mod / "build" / "packages" / f"{pkg_hash}.fcore").read_bytes(), b"fcore-bytes")
+        self.assertEqual((art_mod / "build" / "packages" / f"{pkg_hash}.build-inputs.json").read_text(), '{"id":"1"}')
+        self.assertEqual((art_mod / "build" / "packages" / f"{pkg_hash}.cfg.build-inputs.json").read_text(), '{"cfg":"1"}')
+        self.assertEqual((art_mod / "build" / "packages" / pkg_hash / "manifest.toml").read_text(), "pkg-manifest")
+        self.assertEqual((art_mod / "build" / "packages" / pkg_hash / "core.rbf").read_bytes(), b"pkg-rbf")
+        art_attempt = art_mod / "build" / "de25-pc386" / "bid" / "attempt-1"
+        for fname, content in evidence_files.items():
+            self.assertEqual((art_attempt / fname).read_text(), content)
+        self.assertEqual((art_attempt / "core.rbf").read_bytes(), b"attempt-rbf")
+        self.assertFalse((art_attempt / "intermediate.qdb").exists())
+        self.assertFalse((art_mod / "manifest.toml").exists())
+        self.assertFalse((art_mod / "other.json").exists())
+        self.assertFalse((art_mod / "build" / "packages" / "linked.fcore").exists())
+        self.assertTrue(external.exists())
+        self.assertEqual(external.read_bytes(), b"external-secret")
+        self.assertEqual((direct_out / "foo.fcore").read_bytes(), b"direct-fcore")
+        self.assertEqual((direct_out / "signoff-timing.json").read_text(), '{"direct":true}')
+        self.assertFalse((direct_out / "scratch.tmp").exists())
+
     def test_slim_preserves_run_pid_for_injected_process_table(self):
         run = self.run_dir("pid-preserved", age=100, pid="4321 987\n")
         intermediate = run / "src" / "build" / "intermediate.qdb"

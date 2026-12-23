@@ -7,7 +7,8 @@ An existing .fcore stays in use until one of these holds:
   recipe entry);
 * an interface it declares is no longer offered at the same major version
   (ABI, its interfaces, fabric contracts, and the target programming profile
-  in sources/mister-packages/packages); a minor bump stays compatible;
+  in sources/mister-packages/packages, plus config/core-interfaces.toml); a
+  minor bump stays compatible;
 * someone asked for a rebuild.
 
 Shared RTL, generators and board infrastructure reach a core the next time it
@@ -24,6 +25,7 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 OWNERSHIP = ROOT / "config/core-ownership.toml"
 CONTRACTS = ROOT / "sources/mister-packages/packages"
+INTERFACES = ROOT / "config/core-interfaces.toml"
 MISTEROSS = "sources/misteross"
 try:
     import cores
@@ -89,6 +91,14 @@ def _yaml(path):
     return yaml.safe_load(path.read_text())
 
 
+def _described_interfaces(path=INTERFACES):
+    """Majors of the interfaces that have no mister-packages contract."""
+    data = tomllib.loads(path.read_text())
+    if data.get("version") != 1:
+        raise ValueError("unsupported core interfaces version")
+    return data["interfaces"]
+
+
 def contract_registry(root=CONTRACTS):
     """Offered contracts: majors by ABI, interface and fabric id; profiles by platform."""
     abis, interfaces, profiles = {}, {}, {}
@@ -100,6 +110,10 @@ def contract_registry(root=CONTRACTS):
     for path in sorted((root / "fabric").glob("*.yaml")):
         fabric = _yaml(path)
         interfaces.setdefault(fabric["id"], set()).add(fabric["major"])
+    for interface, major in _described_interfaces().items():
+        if interface in interfaces:
+            raise ValueError(f"{interface} already has a mister-packages contract; drop it from {INTERFACES.name}")
+        interfaces[interface] = {major}
     for path in sorted((root / "programming").glob("*.yaml")):
         registry = _yaml(path)
         for profile in registry.get("profiles") or ():

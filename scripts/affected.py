@@ -1119,6 +1119,10 @@ def plan(paths, producer=True):
             selected.update(('parent', 'fpga'))
             reasons.append(f'{path}: core recipe and producer tests; RTL unchanged')
             continue
+        if path in ('config/core-interfaces.toml', 'config/core-ownership.toml'):
+            selected.add('parent')
+            reasons.append(f'{path}: nightly rebuild rules; component sources unchanged')
+            continue
         if path == 'config/hil-go-consumers.json':
             selected.add('parent')
             reasons.append(f'{path}: generated HIL planner inventory; component sources unchanged')

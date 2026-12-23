@@ -577,11 +577,12 @@ class NightlyTest(unittest.TestCase):
     def test_incompatible_contract_major_or_request_rebuilds(self):
         self.seed()
         self.sha = "2" * 40
-        self.manifest = dict(COMPATIBLE, abi={"id": "fes.application", "major": 0, "minor": 9})
+        older = dict(COMPATIBLE, abi={"id": "fes.application", "major": 0, "minor": 9})
+        self.patch(nightly, "package_manifest", side_effect=lambda directory: older if nightly.read(
+            directory / "prepared.json")["sources"]["misteross"] == "1" * 40 else COMPATIBLE)
         self.run_batch()
         self.assertIn(("2" * 40, "fes.menu"), self.built)
         self.assertIn(("2" * 40, "fes.pong"), self.built)
-        self.manifest = dict(COMPATIBLE)
         self.sha = "3" * 40
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
@@ -590,6 +591,15 @@ class NightlyTest(unittest.TestCase):
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)
         self.assertNotIn(("3" * 40, "fes.pong"), self.built)
+
+    def test_new_package_declaring_an_unoffered_interface_fails_before_the_kit(self):
+        self.manifest = dict(COMPATIBLE, interfaces=[
+            {"id": "fes.expansion.unlisted", "major": 1, "minor": 0, "required": False}])
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.requests(), [])
+        cells = nightly.read(self.store / "state.json")["cells"]
+        self.assertTrue(all("fes.expansion.unlisted 1.x is no longer offered" in c["pending"]["error"]
+                            for c in cells.values()))
 
     def test_changed_hil_requires_new_kit_verdict_for_identical_archive(self):
         self.seed()
