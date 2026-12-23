@@ -178,7 +178,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
             self.assertEqual((argv[0], Path(argv[1]).name, argv[2]), ("bash", "hil-de25-watch.sh", "POOL"))
             kit = worker._de25_kit_maps()[0][serial]
             kit_index = 2
-            (Path(argv[6]) / "kit").write_text(kit + "\n")
+            (Path(argv[6]) / "claimed-kit").write_text(kit + "\n")
         else:
             self.assertEqual(Path(argv[0]).name, "hil-core.sh")
             kit = argv[1]
@@ -368,6 +368,7 @@ set -e
 mkdir -p "$5/out"
 printf '{"verdict":"PASS","kit":"%s","head":"%s","package_id":"%s"}' "$1" "$3" "$TEST_PACKAGE" > "$5/out/result.json"
 echo PASS > "$5/verdict"
+echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
 ''')
         for script in (lw_start, core):
             script.chmod(0o755)
@@ -378,7 +379,7 @@ echo PASS > "$5/verdict"
                     kwargs["env"], DE25_KIT_STATUS_DIR=str(root / "status"), DE25_LOCKS_DIR=str(root / "locks"),
                     DE25_BASELINES_DIR=str(root / "baselines"), DE25_QUEUE_DIR=str(root / "queue"),
                     DE25_KSSH="/bin/false", LW_START=str(lw_start), FES_NIGHTLY_HIL_DE25_CORE=str(core),
-                    TEST_PACKAGE=self.request["package_id"])
+                    TEST_PACKAGE=self.request["package_id"], TEST_LEDGER=str(ledger))
                 return REAL_RUN(argv, **kwargs)
             return self.subprocess_run(argv, **kwargs)
         with patch.object(worker.subprocess, "run", side_effect=run):
@@ -386,6 +387,8 @@ echo PASS > "$5/verdict"
         self.assertIsNone(error, stderr)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
         self.assertIn("requested_by=nightly-fes.pc386", ledger.read_text())
+        # The pool must accept the run's evidence and leave the kit released.
+        self.assertTrue(ledger.read_text().rstrip().endswith("FREE (baseline verified) — restored"), ledger.read_text())
         self.assertEqual(list((root / "queue").glob("*.json")), [])
 
     def test_result_is_kept_when_the_farm_hangs_up(self):
