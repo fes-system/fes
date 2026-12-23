@@ -907,6 +907,13 @@ class PortInterfacesTest(unittest.TestCase):
         with self.assertRaisesRegex(build.PortSpecError, "fes.keyboard.hid 1.0 only"):
             build.port_interfaces({"interfaces": [shell, {**keyboard, "minor": 1}]})
 
+    def test_an_arcade_port_leaves_its_rotation_to_the_mra_only_when_its_metadata_says_so(self):
+        rotation = {"id": "fes.arcade.rotation", "major": 1, "minor": 0}
+        self.assertEqual(build.port_interfaces({"interfaces": [rotation]}),
+                         (*build.port_interfaces(), ("fes.arcade.rotation", 1, 0)))
+        with self.assertRaisesRegex(build.PortSpecError, "fes.arcade.rotation 1.0 only"):
+            build.port_interfaces({"interfaces": [{**rotation, "major": 2}]})
+
     def test_a_declared_keyboard_must_be_connected(self):
         def problems(connection, interfaces='{ id = "fes.keyboard.hid", major = 1, minor = 0 }'):
             with tempfile.TemporaryDirectory() as directory:

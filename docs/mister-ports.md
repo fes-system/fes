@@ -41,6 +41,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
    such a port runs, a keyboard types into the core. Leave it out of a console
    port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   An arcade core whose own rotation is missing or wrong for some of its games
+   lists `{ id = "fes.arcade.rotation", major = 1, minor = 0 }`: each picture is
+   then turned as the game's MRA says in its `rotation` tag. The core still gives
+   the shape of the upright picture, and its menu should offer no turn of its
+   own. Kit software from before this interface refuses the package.
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
