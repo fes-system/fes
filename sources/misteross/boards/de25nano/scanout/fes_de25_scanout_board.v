@@ -1,6 +1,8 @@
 // Clock/configuration shell only. Actual pixels come from the allocated-buffer
 // endpoint in Qsys, not a local test-pattern or fake DDR responder.
-module fes_de25_scanout_board (
+module fes_de25_scanout_board #(
+    parameter [0:0] EDID = 1'b0               // read the TV's EDID for the scanout guard
+) (
     input wire CLOCK0_50, system_clk, top_reset_n, ninit_done, HDMI_TX_INT,
     input wire [23:0] video_rgb,
     input wire video_de, video_hs, video_vs,
@@ -10,7 +12,8 @@ module fes_de25_scanout_board (
     output reg [23:0] HDMI_TX_D,
     output wire HDMI_I2C_SCL,
     inout wire HDMI_I2C_SDA,
-    output wire HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S
+    output wire HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S,
+    output wire edid_serial
 );
     wire pixel_locked, config_reset_n;
     (* preserve, dont_merge *) reg first_lock_seen = 1'b0;
@@ -86,9 +89,13 @@ module fes_de25_scanout_board (
         end
     end
     wire hdmi_ready;
+    // The setup block sees the transmitter's interrupt once the EDID reader has
+    // finished its transaction, so only one of them ever drives the bus.
+    wire config_scl, edid_scl, edid_busy;
+    assign HDMI_I2C_SCL = config_scl && edid_scl;
     fes_de25_scanout_hdmi_config hdmi_config (.iCLK(CLOCK0_50), .iRST_N(config_reset_n),
-        .I2C_SCLK(HDMI_I2C_SCL), .I2C_SDAT(HDMI_I2C_SDA),
-        .I2C_SDAT_IN(hdmi_sda_sync[1]), .HDMI_TX_INT(hdmi_int_sync[1]), .READY(hdmi_ready));
+        .I2C_SCLK(config_scl), .I2C_SDAT(HDMI_I2C_SDA),
+        .I2C_SDAT_IN(hdmi_sda_sync[1]), .HDMI_TX_INT(hdmi_int_sync[1] || edid_busy), .READY(hdmi_ready));
     assign {HDMI_MCLK, HDMI_SCLK, HDMI_LRCLK, HDMI_I2S} = 4'b0000;
     // Register the configuration result in its source domain before crossing
     // into the independent system clock. No combinational I2C state drives
@@ -97,6 +104,17 @@ module fes_de25_scanout_board (
     always @(posedge CLOCK0_50 or negedge config_reset_n)
         if (!config_reset_n) hdmi_ready_source <= 1'b0;
         else hdmi_ready_source <= hdmi_ready;
+    generate if (EDID) begin : g_edid
+        wire sda_low;
+        assign HDMI_I2C_SDA = sda_low ? 1'b0 : 1'bz;
+        fes_de25_edid_reader reader (.clk(CLOCK0_50), .reset_n(config_reset_n),
+            .ready(hdmi_ready_source), .irq_n(hdmi_int_sync[1]), .sda_in(hdmi_sda_sync[1]),
+            .scl(edid_scl), .sda_low(sda_low), .busy(edid_busy), .serial(edid_serial));
+    end else begin : g_no_edid
+        assign edid_scl = 1'b1;
+        assign edid_busy = 1'b0;
+        assign edid_serial = 1'b1;
+    end endgenerate
     (* async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] hdmi_ready_sync = 2'b00;
     always @(posedge system_clk or negedge top_reset_n)

@@ -83,7 +83,7 @@ cell:
     call framebuffer
     jc .graphics
     movzx ax,bh
-    imul ax,[SIZE]
+    multiply ax,[SIZE]
     mov di,ax
     mov al,[CURSOR+si+1]
     mul byte [COLS]
@@ -272,7 +272,7 @@ scroll:
     sub dh,al
     movzx ax,al
     push ax
-    imul ax,bx
+    multiply ax,bx
     mov si,di
     add si,ax
     test dh,dh

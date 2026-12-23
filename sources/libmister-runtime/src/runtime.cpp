@@ -305,14 +305,28 @@ void NegotiateActiveInterfaces(const CoreDescriptor& descriptor, const std::stri
 		});
 }
 
-bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+bool RequiresInterface(const CoreDescriptor& descriptor, const char* id)
 {
-	if (descriptor.abi.id != native::generated::FesComputerABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == id && interface.required && interface.major == 1 &&
 			interface.minor == 0)
 			return true;
 	return false;
+}
+
+bool DeclaresComputerInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	return descriptor.abi.id == native::generated::FesComputerABIID && RequiresInterface(descriptor, id);
+}
+
+// A computer takes a USB keyboard's state as HID rows or key events; a MiSTer
+// port with a PS/2 keyboard takes the rows.
+bool TakesKeyboardHid(const CoreDescriptor& descriptor)
+{
+	using namespace native::generated;
+	return DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardHidID) ||
+		DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardEventsID) ||
+		(descriptor.abi.id == FesMisterShellABIID && RequiresInterface(descriptor, FesComputerInterfaceKeyboardHidID));
 }
 
 } // namespace
@@ -649,6 +663,24 @@ public:
   return hardware_.SetDisplayRefresh(hz);
  }
 
+ // Launcher focus releases the core's held keys. The keyboard thread sends the
+ // releases the core had no room for yet. The caller holds mutex_.
+ void ContinueKeyboard(std::uint64_t generation,bool pending)
+ {
+  if(!pending)return;
+  keyboard_generation_=generation;keyboard_steps_=0;
+ }
+
+ Error ReadDisplayEdid(DisplayEdid* result)
+ {
+  if (!result) return Invalid("display EDID needs a result");
+  {
+   std::lock_guard<std::mutex> lock(mutex_);
+   if (!started_ || stopping_) return Busy("runtime is not started");
+  }
+  return hardware_.ReadDisplayEdid(result);
+ }
+
  Error SetSessionDisplay(const std::string& package_id,std::uint64_t generation,bool visible,bool launcher_focus)
  {
   if(!ValidPackageId(package_id)||!generation||(!visible&&launcher_focus))return Invalid("invalid session display request");
@@ -682,6 +714,7 @@ public:
    // Hardware keeps the scanout plane open while CPU HDMI owns it; only
    // input focus and key/controller suppression change on the hardware side.
    const Error error=hardware_.SetSessionDisplay(true,launcher_focus);
+   const bool keys_pending=hardware_.KeyboardPending();
    if(!error.ok())Log("session_display","","",visible?"show":"close",error);
    if(error.ok())cpu_hdmi_.SetOverlayVisible(visible);
    {
@@ -706,6 +739,7 @@ public:
      status_.menu_display.available=cpu_hdmi_overlay_visible_;
      status_.menu_display.generation=cpu_hdmi_overlay_visible_?shown_generation:0;
     }
+    ContinueKeyboard(generation,keys_pending);
     busy_=false;
    }
    condition_.notify_all();return error;
@@ -726,6 +760,7 @@ public:
    }
   }
   const Error error=hardware_.SetSessionDisplay(visible,launcher_focus);
+  const bool keys_pending=hardware_.KeyboardPending();
   // A subsequent show can replace the status error from the first close.
   // Preserve that boundary failure in the existing log before another request.
   if(!error.ok())Log("session_display","","",visible?"show":"close",error);
@@ -739,6 +774,7 @@ public:
    status_.menu_display.package_id=package_id;status_.menu_display.generation=0;
    if(status_.menu_display.available)
     status_.menu_display.generation=shown?shown_generation:++next_menu_generation_;
+   ContinueKeyboard(generation,keys_pending);
    busy_=false;
   }
   condition_.notify_all();return error;
@@ -1457,12 +1493,9 @@ public:
 			if (instance_.empty() || instance != instance_ || generation != active_generation_ || generation != status_.generation ||
 				package_id != status_.active_package.package_id)
 				return Invalid("keyboard package or generation changed");
-			if (!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardHidID) &&
-				!DeclaresComputerInterface(status_.active_package.descriptor,
-					FesComputerInterfaceKeyboardEventsID))
+			if (!TakesKeyboardHid(status_.active_package.descriptor))
 				return {ErrorCode::unsupported_interface,
-					"keyboard HID requires fes.computer with fes.keyboard.hid", "compatibility"};
+					"the running core declares no fes.keyboard.hid", "compatibility"};
 			bool neutral = true;
 			for (const std::uint16_t row : rows) if (row != 0) neutral = false;
 			if (status_.menu_display.launcher_focus && !neutral) return {};
@@ -2159,7 +2192,7 @@ public:
 	{
 		if (!result) return Invalid("missing HDMI+PR shell status output");
 		if (request.action == HdmiPrShellAction::status) {
-			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty())
 				return Invalid("HDMI+PR shell status takes no parameters");
 			return hardware_.GetHdmiPrShellStatus(result);
 		}
@@ -2167,7 +2200,7 @@ public:
 		case HdmiPrShellAction::status:
 			break;
 		case HdmiPrShellAction::start:
-			if (!request.persona.empty() || request.requires_hps_window ||
+			if (!request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty() ||
 				(request.bundle_path.empty() && request.package_id.empty()) ||
 				(!request.bundle_path.empty() && !ValidAbsolutePath(request.bundle_path)) ||
 				(!request.package_id.empty() && !ValidPackageId(request.package_id)))
@@ -2176,10 +2209,14 @@ public:
 		case HdmiPrShellAction::switch_persona:
 			if (!request.bundle_path.empty() || !request.package_id.empty() || !ValidShellPersona(request.persona))
 				return Invalid("HDMI+PR shell switch requires a valid persona");
+			if (request.has_ata_disk != !request.game_id.empty() ||
+				(request.has_ata_disk && (!native::ValidLibraryGameID(request.game_id) ||
+					(request.persona != "pc286" && request.persona != "fes.pc286"))))
+				return Invalid("HDMI+PR shell hard disk requires a pc286 persona and valid game identity");
 			break;
 		case HdmiPrShellAction::stop_to_idle:
 		case HdmiPrShellAction::shutdown:
-			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window)
+			if (!request.bundle_path.empty() || !request.package_id.empty() || !request.persona.empty() || request.requires_hps_window || request.has_ata_disk || !request.game_id.empty())
 				return Invalid("HDMI+PR shell request carries unexpected parameters");
 			break;
 		}
@@ -2327,7 +2364,8 @@ public:
 				pending_fault_generation_ = 0;
 			}
 			const HardwareResult res = (request.action == HdmiPrShellAction::switch_persona)
-				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, 20000, result, next_gen, request.firmware_path)
+				? hardware_.SwitchHdmiPrShellPersona(request.persona, request.requires_hps_window, request.has_ata_disk ? 120000 : 20000, result, next_gen, request.firmware_path,
+					request.game_id, request.has_ata_disk ? &request.ata_disk : nullptr)
 				: hardware_.StopHdmiPrShellToIdle(20000, result);
 			const char* phase = request.action == HdmiPrShellAction::switch_persona ? "switch" : "stop_to_idle";
 			if (res.error.ok()) {
@@ -2357,6 +2395,7 @@ public:
 						} else {
 							status_.capabilities.media_units = observed.media_units;
 						}
+						RecomputeComputerPersistence();
 						hdmi_pr_shell_persona_running_ = true;
 						auto_start_cpu_hdmi = !cpu_hdmi_active_ && SupportsCpuHdmiLocked();
 					} else {
@@ -3243,6 +3282,7 @@ Error Runtime::SetSessionDisplay(const std::string& package_id,std::uint64_t gen
 Error Runtime::PresentMenuFrame(std::uint64_t generation,MenuFrame& frame,MenuDisplayInfo* output) {return impl_->PresentMenuFrame(generation,frame,output);}
 Error Runtime::PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo) {return impl_->PlayMenuAudio(pcm48k_stereo);}
 Error Runtime::SetDisplayRefresh(std::uint32_t hz) {return impl_->SetDisplayRefresh(hz);}
+Error Runtime::ReadDisplayEdid(DisplayEdid* result) {return impl_->ReadDisplayEdid(result);}
 
 Status Runtime::status() const { return impl_->status(); }
 Error Runtime::LoadDreamcastCore(const std::string& directory, const std::string& id,

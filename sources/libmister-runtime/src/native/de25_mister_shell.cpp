@@ -1064,6 +1064,7 @@ CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& co
 	std::lock_guard<std::mutex> lock(mutex_);
 	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
+	keyboard_.Reset();
 	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
 		return {{ErrorCode::unsupported_abi, "MiSTer shell driver selected for another contract", "compatibility"}, false, {}};
 	Error error = shell_.Identify(context.descriptor->abi.minor, deadline);
@@ -1126,6 +1127,25 @@ Error De25MisterShellCoreDriver::SetController(std::uint8_t port, std::uint16_t 
 	Error error = shell_.Exchange(kUserIoTarget, {std::uint16_t(0x02 + port), std::uint16_t(joystick),
 		std::uint16_t(joystick >> 16)}, nullptr, deadline);
 	if (!error.ok()) error.phase = "input";
+	return error;
+}
+
+Error De25MisterShellCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return Unidentified();
+	keyboard_.SetDesired(rows);
+	return {};
+}
+
+Error De25MisterShellCoreDriver::ServiceKeyboard(std::uint64_t deadline, bool* pending)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	*pending = false;
+	if (!identified_) return {};
+	Error error = keyboard_.Service(shell_, shell_.NowMs(), deadline);
+	if (!error.ok()) error.phase = "input";
+	*pending = error.ok() && keyboard_.pending();
 	return error;
 }
 

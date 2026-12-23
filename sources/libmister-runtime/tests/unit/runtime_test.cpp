@@ -2060,6 +2060,11 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.runtime.SetDisplayRefresh(50).ok());
 	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
 	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	mister::DisplayEdid edid;
+	f.hardware.display_edid.result = mister::DisplayEdid::Result::none;
+	assert(f.runtime.ReadDisplayEdid(&edid).ok() && edid.result == mister::DisplayEdid::Result::none);
+	f.hardware.display_edid_result = {ErrorCode::unsupported_interface, "not now", "menu"};
+	assert(f.runtime.ReadDisplayEdid(&edid).code == ErrorCode::unsupported_interface);
 	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
 	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
 	assert(f.runtime.status().state == State::running_development);
@@ -2074,6 +2079,15 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.hardware.menu_present_calls == 1);
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
 	assert(f.hardware.keyboard_hid_calls == 3);
+	// Launcher focus releases the held keys. The releases the core had no
+	// room for go on by themselves.
+	const int steps = f.hardware.keyboard_service_calls;
+	f.hardware.on_session_display = [&] { f.hardware.keyboard_steps_pending = 3; };
+	assert(f.runtime.SetSessionDisplay(id, generation, true, true).ok());
+	f.hardware.on_session_display = {};
+	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
 }
 
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
@@ -3264,6 +3278,19 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
+	// A port that declares no keyboard takes no keys; one that does, takes them.
+	const auto press = [&] {
+		const auto now = runtime.status();
+		mister::KeyboardHidRows rows{};
+		rows[0] = 1u << 4;
+		return runtime.SetKeyboardHid(now.runtime_instance, pkg, now.generation, rows);
+	};
+	assert(press().code == mister::ErrorCode::unsupported_interface);
+	assert(runtime.Stop().ok());
+	hardware.core_info.descriptor.interfaces.push_back({"fes.keyboard.hid", 1, 0, true});
+	hardware.supported.abis[0].interfaces.insert(hardware.supported.abis[0].interfaces.begin() + 5, {"fes.keyboard.hid", 1, 0});
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(press().ok());
 	assert(runtime.Stop().ok());
 }
 
@@ -3587,6 +3614,32 @@ int main(int argc, char** argv)
 	TestCpuHdmiRuntimeLifecycle();
 	TestHdmiPrShellCpuHdmiLifecycle();
 #endif
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		mister::MediaUnitCapability unit;
+		unit.unit = 0;
+		unit.interface = {"fes.media.ata-disk", 1, 0};
+		unit.persistence_mode = "persistent";
+		unit.game_id = "dos";
+		unit.base_media_id = std::string(64, 'a');
+		f.hardware.supported.media_units = {unit};
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pc286";
+		req.game_id = "dos";
+		req.has_ata_disk = true;
+		req.ata_disk.path = "/tmp/dos.img";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_last_has_ata && f.hardware.hdmi_pr_shell_last_game_id == "dos");
+		assert(f.hardware.hdmi_pr_shell_last_ata.path == "/tmp/dos.img");
+		assert(f.runtime.status().core_data.mode == "persistent");
+	}
 	{
 		Fixture f;
 		const std::string menu_id(64, 'a');

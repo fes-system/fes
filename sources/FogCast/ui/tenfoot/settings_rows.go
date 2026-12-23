@@ -65,7 +65,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		SafeAreaPct:         a.safeAreaPct,
 		Surround:            eff.Surround,
 		DisplayModesEnabled: a.displayModesEnabled,
-		DisplayRefresh:      eff.DisplayRefresh,
+		DisplayRefresh:      a.outputDisplayRefreshLocked(eff.DisplayRefresh),
 		CpuHdmiCRT:          eff.CpuHdmiCRT,
 		CpuHdmiScale:        eff.CpuHdmiScale,
 		CpuHdmiMode:         eff.CpuHdmiMode,
