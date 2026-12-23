@@ -167,6 +167,7 @@ help:
 		"  sim-fes-pcxt-com  Run a DOS executable on the XT machine" \
 		"  sim-fes-pcxt-game  Test Digger with PCXT_DIGGER_EXE=<local executable>" \
 		"  sim-fes-pc286  Run the first-party 286 silicon trace replay and SPK286 speaker control" \
+		"  sim-fes-pc286-protected-dos  Run protected-mode guests and launch PM.COM from FreeDOS" \
 		"  sim-fes-pc286-at-dos  Boot pinned FreeDOS through the native 286 AT fabric" \
 		"  sim-fes-pc286-at-slow-ata  Check a delayed ATA read on the native 286 AT fabric" \
 		"  sim-fes-pc286-at-timeout  Check the bounded BIOS error for an unresponsive ATA disk" \
@@ -3030,7 +3031,18 @@ sim-fes-pc286-protected:
 		$(PC286_NATIVE_RTL) $(abspath $(PC286)/sim/native_tb.cpp)
 	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-entry
 
-sim-fes-pc286-native: sim-fes-pc286-protected pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
+# Boot the same pinned FreeDOS kernel, then enter protected mode from a
+# relocated .COM program. Never write the source floppy.
+.PHONY: sim-fes-pc286-protected-dos
+sim-fes-pc286-protected-dos: sim-fes-pc286-protected pc286-test-rom
+	$(AS) --32 -o $(PC286_NATIVE_BUILD)/protected/pm.o $(PC286)/sim/pm286.S
+	$(LD) -m elf_i386 -Ttext=0x100 --oformat=binary -o $(PC286_NATIVE_BUILD)/protected/PM.COM $(PC286_NATIVE_BUILD)/protected/pm.o
+	cp $(PC286_FLOPPY) $(PC286_NATIVE_BUILD)/protected/pm.img
+	mcopy -o -i $(PC286_NATIVE_BUILD)/protected/pm.img $(PC286_NATIVE_BUILD)/protected/PM.COM ::PM.COM
+	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-dos $(PC286_NATIVE_BUILD)/protected/pm.img \
+		$(PC286_NATIVE_BUILD)/bootstrap.bin $(PC286_NATIVE_BUILD)/kernel.sys
+
+sim-fes-pc286-native: sim-fes-pc286-protected-dos sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \

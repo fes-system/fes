@@ -37,7 +37,7 @@ module fes_286 #(
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_DIVIDE_FAULT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
         EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC, EU_DESCRIPTOR, EU_GATE, EU_ENTER_HANDLER, EU_SWITCH,
-        EU_TASK_SAVE, EU_TASK_LOAD, EU_TASK_SEG, EU_TASK_NEXT, EU_TASK_START
+        EU_TASK_SAVE, EU_TASK_LOAD, EU_TASK_SEG, EU_TASK_NEXT, EU_TASK_START, EU_STRING
     } eu_state_t;
     typedef enum logic [6:0] {
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -54,7 +54,8 @@ module fes_286 #(
         MEM_DT_LIMIT, MEM_DT_BASE, MEM_DT_HIGH, MEM_LMSW, MEM_ACCESSED, INT_PUSH_ERROR,
         MEM_SELECTOR, MEM_BUSY, SWITCH_ACCESSED, SWITCH_SP, SWITCH_SS, PUSH_OLD_SS, PUSH_OLD_SP, PARAM_READ, PARAM_WRITE,
         TASK_BACKLINK, TASK_SAVE, TASK_CLEAR_READ, TASK_CLEAR_WRITE,
-        TASK_SET_BUSY, TASK_LINK, TASK_LOAD, TASK_ACCESSED, TASK_ERROR
+        TASK_SET_BUSY, TASK_LINK, TASK_LOAD, TASK_ACCESSED, TASK_ERROR,
+        QUERY_SELECTOR, QUERY_LIMIT, QUERY_RIGHTS, ARPL_READ
     } mem_op_t;
     typedef enum logic [1:0] {PTR_LOAD, PTR_JUMP, PTR_CALL} pointer_action_t;
     eu_state_t eu;
@@ -150,7 +151,10 @@ module fes_286 #(
     wire [23:0] base = seg_base[CS];
     logic [16:0] fetch_ip;
     logic [15:0] seg_limit [0:3];
-    logic [3:0] descriptor_loaded;
+    logic [3:0] descriptor_loaded, seg_writable;
+    logic descriptor_writable;
+    logic [1:0] string_segment;
+    logic [2:0] string_op;
     logic [1:0] cpl, seg_dpl [0:3];
     logic [15:0] ldtr, tr, ldt_limit, tss_limit;
     logic [23:0] ldt_base, tss_base;
@@ -181,7 +185,7 @@ module fes_286 #(
     typedef struct packed {
         logic [3:0] length;
         logic [1:0] repeat_kind;
-        logic [1:0] segment_index;
+        logic [1:0] segment_index, query_group;
         logic segment_override, system_group, selector_group;
         logic [47:0] body;
     } decoded_t;
@@ -207,6 +211,7 @@ module fes_286 #(
         .body(assembled.body), .repeat_kind(assembled.repeat_kind),
         .segment_index(assembled.segment_index), .segment_override(assembled.segment_override),
         .system_group(assembled.system_group), .selector_group(assembled.selector_group),
+        .query_group(assembled.query_group),
         .complete(decoded_bytes_ready), .halt(decode_halt), .transfer(decode_transfer)
     );
 
@@ -339,30 +344,44 @@ module fes_286 #(
     wire take_intr = intr_pending && !take_step && (!data_busy || repeat_boundary);
     // Keep unimplemented instructions distinct from architectural faults.
     // Reject them before any fast-path stack or string transfer can issue.
-    wire [15:0] stack_offset = op[3] ? gpr[SP] : push_offset;
-    wire pm_stack = op[7:4] == 4'h5;
-    wire pm_direct = op[7:2] == 6'h28;
+    wire pm_query = decoded[0].query_group[1] || (decoded[0].selector_group && reg_field inside {4,5});
     wire pm_selector = decoded[0].selector_group && reg_field < 4;
-    wire pm_table = (decoded[0].system_group || pm_selector) && mode != 3 && reg_field < 4;
+    wire pm_table = decoded[0].system_group && mode != 3 && reg_field < 4;
+    wire pm_system = pm_table || (decoded[0].system_group && reg_field inside {4,6});
     wire privileged = (cpl != 0 && (op == 8'hf4 || (pm_selector && reg_field[1]) ||
                        (decoded[0].system_group && reg_field inside {2,3,6}))) ||
                       (cpl > flags[13:12] && op inside {8'hfa,8'hfb});
-    wire pm_pointer = op == 8'hff && mode != 3 && reg_field inside {3,5};
-    wire clts = !decoded[0].selector_group && !decoded[0].system_group && insn[15:0] == 16'h060f;
-    wire pm_supported = clts || pm_pointer || pm_stack || pm_selector || pm_table || pm_direct || op[7:4] == 4'hb ||
-                        op inside {8'h90,8'h9a,8'hca,8'hcb,8'hea,8'hfa,8'hfb,8'hf4,8'hcc,8'hcd,8'hce,8'hcf,8'h9b} ||
-                        (mode == 3 && (op == 8'h8c || op == 8'h8e ||
-                         (op[7:1] == 7'h7b && reg_field >= 6) ||
-                         (decoded[0].system_group && reg_field inside {4,6})));
-    wire [1:0] checked_segment = (pm_table || pm_pointer) ? ea_index : source_index;
-    wire [16:0] checked_last = pm_pointer ? {1'b0, ea_offset} + 17'd3 :
-                               pm_table ? {1'b0, ea_offset} + (pm_selector ? 17'd1 : 17'd5) :
-                                           {1'b0, insn[23:8]} + 17'(word_op);
-    wire operand_fault = (pm_direct || pm_table || pm_pointer) &&
-                         (!descriptor_loaded[checked_segment] ||
-                          checked_last > {1'b0, seg_limit[checked_segment]} ||
-                          (!pm_pointer && checked_segment == CS && (pm_table ? !reg_field[1] : op[1])));
-    wire stack_operand_fault = pm_stack && (!descriptor_loaded[SS] || stack_offset >= seg_limit[SS]);
+    wire clts = !decoded[0].selector_group && !decoded[0].system_group &&
+                !pm_query && insn[15:0] == 16'h060f;
+    wire pm_direct = op[7:2] == 6'h28;
+    wire pm_pointer = mode != 3 && (op inside {8'hc4,8'hc5} || (op == 8'hff && reg_field inside {3,5}));
+    wire pm_alu = (op[7:6] == 0 && !op[2]) || alu_group || op inside {8'h84,8'h85};
+    wire pm_rm = pm_alu || pm_selector || pm_system || pm_query || pm_pointer || grouped_incdec ||
+                 op inside {8'h63,8'h69,8'h6b,8'h86,8'h87,8'h88,8'h89,8'h8a,8'h8b,8'h8c,8'h8e} ||
+                 (op inside {8'h8f,8'hc6,8'hc7} && reg_field == 0) ||
+                 (op == 8'hff && reg_field inside {2,4,6}) ||
+                 (op[7:1] == 7'h7b && reg_field != 1) ||
+                 (op inside {8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3} && reg_field != 6);
+    wire pm_near_call = op == 8'he8 || (op == 8'hff && reg_field == 2);
+    wire pm_push = op[7:3] == 5'b01010 || pm_near_call || (op == 8'hff && reg_field == 6) ||
+                   op inside {8'h06,8'h0e,8'h16,8'h1e,8'h68,8'h6a,8'h9c};
+    wire pm_pop = op[7:3] == 5'b01011 || op inside {8'h07,8'h17,8'h1f,8'h9d,8'hc2,8'hc3};
+    wire pm_string = op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf};
+    wire pm_supported = pm_string || pm_rm || clts || pm_push || pm_pop || pm_direct || compact_incdec ||
+                        (op[7:6] == 0 && op[2:1] == 2'b10) || op[7:4] inside {7,9,11} ||
+                        (op == 8'h8d && mode != 3) ||
+                        op inside {8'h60,8'h61,8'hc8,8'hc9,8'hd7,8'ha8,8'ha9,8'hca,8'hcb,8'hcc,8'hcd,8'hce,8'hcf,
+                                   8'he0,8'he1,8'he2,8'he3,8'he9,8'hea,8'heb,8'hf4,8'hf5,
+                                   8'hf8,8'hf9,8'hfa,8'hfb,8'hfc,8'hfd};
+    // Check the whole operand before the first bus cycle, including the
+    // read half of read-modify-write instructions and split odd words.
+    wire pm_memory = pm_direct || (pm_rm && mode != 3);
+    wire [1:0] checked_segment = pm_direct ? source_index : ea_index;
+    wire pm_word = word_op || op inside {8'h8c,8'h8e};
+    wire [16:0] checked_last = {1'b0, pm_direct ? insn[23:8] : ea_offset} +
+                               (pm_pointer ? 17'd3 : pm_table ? 17'd5 : 17'(pm_word));
+    wire stack_operand_fault = (pm_push || pm_pop || op == 8'h8f) &&
+                               (!descriptor_loaded[SS] || (pm_push ? push_offset : gpr[SP]) >= seg_limit[SS]);
     wire [16:0] stack_top = gpr[SP] == 0 ? 17'h10000 : {1'b0, gpr[SP]};
     wire frame_fits = descriptor_loaded[SS] && stack_top >= (calling ? 17'd4 : push_error ? 17'd8 : 17'd6) &&
                       stack_top - 17'd1 <= {1'b0, seg_limit[SS]};
@@ -374,6 +393,12 @@ module fes_286 #(
     wire dispatch = dispatch_ready && (!protected_mode || pm_supported);
     wire [15:0] dispatch_ip = out_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
+    wire [15:0] relative_target = next_ip + ((op == 8'he8 || op == 8'he9) ?
+                                 insn[23:8] : {{8{insn[15]}}, insn[15:8]});
+    wire relative_taken = (op[7:4] == 7 && (condition ^ op[0])) ||
+                          (op[7:2] == 6'h38 && loop_taken) || op inside {8'he8,8'he9,8'heb};
+    wire target_fault = (relative_taken && relative_target > seg_limit[CS]) ||
+                        (mode == 3 && op == 8'hff && reg_field inside {2,4} && gpr[rm] > seg_limit[CS]);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
                   !stop_decode && !unsupported && !halted;
     // Let the decoder retain the existing partial instruction before
@@ -428,9 +453,23 @@ module fes_286 #(
     wire blocked_cs_write = cs_read_only && code_override &&
                             (op inside {8'ha2,8'ha3} || (mode != 3 && modifies_rm));
 
+    wire operand_fault = pm_memory && (!descriptor_loaded[checked_segment] ||
+                         checked_last > {1'b0, seg_limit[checked_segment]} ||
+                         (!seg_writable[checked_segment] && (pm_direct ? op[1] : modifies_rm ||
+                          op == 8'h63 || (pm_selector && reg_field < 2))));
+
+    // String operands are rechecked on every iteration. Keep the source
+    // override after dispatch. The destination is always ES.
+    wire string_source = string_op inside {2,3,6};
+    wire string_dest = string_op != 6;
+    wire string_source_fault = string_source && (!descriptor_loaded[string_segment] ||
+                               {1'b0, gpr[SI]} + 17'(mem_word) > {1'b0, seg_limit[string_segment]});
+    wire string_dest_fault = string_dest && (!descriptor_loaded[ES] ||
+                             {1'b0, gpr[DI]} + 17'(mem_word) > {1'b0, seg_limit[ES]} ||
+                             (string_op inside {2,5} && !seg_writable[ES]));
     wire loadall = eu == EU_LOADALL;
     wire loadall_start = dispatch && !decoded[0].system_group && !decoded[0].selector_group &&
-                         insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
+                         !pm_query && insn[15:0] == 16'h050f && decoded[0].repeat_kind == 0;
     wire load_request, load_finish, load_invalid;
     wire [23:0] load_address;
     wire [15:0] load_flags, load_ip;
@@ -579,7 +618,7 @@ module fes_286 #(
     // at dispatch. A segment override or a still retiring store uses
     // the normal address latch. The offset wraps before adding DS.
     wire [15:0] xlat_offset = gpr[BX] + {8'd0, al};
-    wire xlat_start = dispatch && op == 8'hd7 && decoded[0].length == 1 && !data_busy;
+    wire xlat_start = dispatch && !protected_mode && op == 8'hd7 && decoded[0].length == 1 && !data_busy;
     // The Harris PUSHA trace writes DI through AX at increasing offsets.
     // POPA reads AX first, then DI through CX including the discarded SP
     // slot. Keep the original SP until the last word. Even offsets can
@@ -591,7 +630,7 @@ module fes_286 #(
     wire stack_leave = op == 8'hc9;
     wire [15:0] stack_first = stack_leave ? gpr[BP] : stack_flags ? (op[0] ? gpr[SP] : push_offset) :
                               gpr[SP] + (op[0] ? 16'd14 : 16'hfff0);
-    wire stack_start = dispatch && (op == 8'h60 || op == 8'h61 || stack_flags || stack_leave) &&
+    wire stack_start = dispatch && !protected_mode && (op == 8'h60 || op == 8'h61 || stack_flags || stack_leave) &&
                        decoded[0].length == 1 && !data_busy &&
                        (stack_flags || stack_leave ? stack_first != 16'hffff : !stack_fault);
     wire stack_chain = eu == EU_DATA_WAIT && (mem_op == STACK_PUSHA || mem_op == STACK_POPA) && !stack_last;
@@ -603,6 +642,18 @@ module fes_286 #(
     wire [15:0] frame_depth = {10'd0, insn[28:24], 1'b0};
     wire frame_fault = (gpr[SP][0] && gpr[SP] < frame_depth + 16'd2) ||
                        (frame_depth > 2 && gpr[BP][0] && gpr[BP] < frame_depth - 16'd2);
+    // Validate the entire stack operation before the first transfer.
+    // ENTER's display reads walk back from BP independently of SP.
+    wire [16:0] frame_size = 17'd2 + {1'b0, frame_depth} + {1'b0, insn[23:8]};
+    wire [16:0] frame_base = gpr[BP] == 0 ? 17'h10000 : {1'b0, gpr[BP]};
+    wire pm_frame_fault = (op inside {8'h60,8'h61,8'hc8,8'hc9}) &&
+        (!descriptor_loaded[SS] ||
+         (op == 8'h61 && {1'b0, gpr[SP]} + 17'd15 > {1'b0, seg_limit[SS]}) ||
+         (op == 8'hc9 && gpr[BP] >= seg_limit[SS]) ||
+         (op inside {8'h60,8'hc8} && (stack_top - 17'd1 > {1'b0, seg_limit[SS]} ||
+          stack_top < (op == 8'h60 ? 17'd16 : frame_size))) ||
+         (op == 8'hc8 && frame_depth > 2 && (frame_base < {1'b0, frame_depth} - 17'd2 ||
+          frame_base - 17'd1 > {1'b0, seg_limit[SS]})));
     // A split BP save fills the gap before the display. Between
     // copies the read and write cycles follow each other without Ti.
     wire frame_odd = gpr[SP][0] ^ seg_base[SS][0];
@@ -710,11 +761,50 @@ module fes_286 #(
                {sel[15:3], 3'b111} > (sel[2] ? ldt_limit : active_gdt_limit);
     endfunction
 
-    task automatic read_descriptor(input logic [1:0] target, input logic [15:0] selector, offset);
+    // Selector probes report invisibility through ZF. They do not set
+    // accessed bits, require presence or install a descriptor cache.
+    typedef enum logic [1:0] {VERIFY_READ, VERIFY_WRITE, LOAD_RIGHTS, LOAD_LIMIT} query_t;
+    query_t query_kind;
+    logic [2:0] query_dest;
+    logic [1:0] query_rpl;
+    wire [7:0] rights = data_rdata[15:8];
+    wire query_code = rights[4] && rights[3];
+    wire query_visible = (query_code && rights[2]) ||
+                         (rights[6:5] >= cpl && rights[6:5] >= query_rpl);
+    wire query_valid = query_kind == VERIFY_READ ? rights[4] && (!query_code || rights[1]) :
+                       query_kind == VERIFY_WRITE ? rights[4] && !query_code && rights[1] :
+                       rights[4] || rights[3:0] inside {1,2,3} ||
+                       (query_kind == LOAD_RIGHTS && rights[3:0] inside {4,5});
+    task automatic probe_selector(input logic [15:0] sel, resume_ip);
+        if (outside_table(sel[15:2])) begin
+            flags[ZF] <= 0;
+            ip <= resume_ip;
+            eu <= EU_IDLE;
+        end else begin
+            query_rpl <= sel[1:0];
+            saved_next_ip <= resume_ip;
+            continue_memory(QUERY_LIMIT, 0, 1, sel[2] ? ldt_base : active_gdt_base,
+                            {sel[15:3], 3'b000}, 0);
+        end
+    endtask
+
+    typedef enum logic [1:0] {SEG_MOV, SEG_POP, SEG_POINTER} seg_action_t;
+    seg_action_t seg_action;
+    logic [2:0] pointer_dest;
+    task automatic commit_segment_side_effect(input seg_action_t action);
+        if (action == SEG_POP) gpr[SP] <= pop_offset;
+        if (action == SEG_POINTER) write_reg(pointer_dest, 1, pointer_offset);
+    endtask
+
+    task automatic read_descriptor(input logic [1:0] target, input logic [15:0] selector, offset,
+                                   input seg_action_t action, input logic [15:0] resume_ip);
+        seg_action <= action;
         if (selector[15:2] == 0 && target inside {DS,ES}) begin
             descriptor_loaded[target] <= 0;
             segment[target] <= selector;
-            ip <= next_ip;
+            commit_segment_side_effect(action);
+            ip <= resume_ip;
+            eu <= EU_IDLE;
         end else if (outside_table(selector[15:2]) || (target == CS &&
                     ((event_kind == NORMAL && selector[1:0] > cpl) ||
                      (event_kind == RETURNING && selector[1:0] < cpl))))
@@ -723,8 +813,10 @@ module fes_286 #(
             descriptor_selector <= selector;
             descriptor_target <= target;
             descriptor_ip <= offset;
-            access_memory(MEM_DT_LIMIT, 0, 1, selector[2] ? ldt_base : active_gdt_base,
-                          {selector[15:3], 3'b000}, 0, 0);
+            saved_next_ip <= resume_ip;
+            mem_dest <= 0;
+            continue_memory(MEM_DT_LIMIT, 0, 1, selector[2] ? ldt_base : active_gdt_base,
+                            {selector[15:3], 3'b000}, 0);
         end
     endtask
 
@@ -764,6 +856,14 @@ module fes_286 #(
     wire [15:0] switch_error = {switch_ss[15:2], 1'b0, event_kind == EXTERNAL};
     wire [1:0] dpl = data_rdata[14:13];
     wire [1:0] rpl = descriptor_selector[1:0];
+    // Keep the segment subset identical for explicit and TSS loads.
+    function automatic logic valid_segment(input logic [1:0] target, input logic [3:0] kind);
+        case (target)
+            CS: return kind == 4'hd; // readable nonconforming code
+            SS: return kind == 4'h9; // writable expand-up data
+            default: return kind inside {4'h8, 4'h9, 4'hd};
+        endcase
+    endfunction
     wire code_target = descriptor_target == CS;
     wire valid_privilege = code_target ? (far_operand ? dpl == cpl && rpl <= cpl :
                             entering ? dpl <= cpl :
@@ -857,7 +957,7 @@ module fes_286 #(
                 ldt_limit <= table_limit;
                 eu <= EU_TASK_NEXT;
             end
-        end else if (data_rdata[12:9] != (task_seg == CS ? 4'hd : 4'h9) ||
+        end else if (!valid_segment(task_seg, data_rdata[12:9]) ||
                      (task_seg == CS || task_seg == SS ? dpl != cpl || task_sel[1:0] != cpl :
                       dpl < cpl || dpl < task_sel[1:0]))
             fault(INVALID_TSS, task_error_code);
@@ -866,6 +966,7 @@ module fes_286 #(
             seg_limit[task_seg] <= table_limit;
             seg_base[task_seg] <= {data_rdata[7:0], table_low};
             seg_dpl[task_seg] <= dpl;
+            seg_writable[task_seg] <= data_rdata[12:9] == 4'h9;
             descriptor_loaded[task_seg] <= 1;
             if (data_rdata[8]) eu <= EU_TASK_NEXT;
             else continue_memory(TASK_ACCESSED, 1, 0, mem_address, 1, {8'd0, data_rdata[15:9], 1'b1});
@@ -1029,6 +1130,7 @@ module fes_286 #(
             gdt_base <= 0;
             gdt_limit <= 0;
             descriptor_loaded <= 0;
+            seg_writable <= 0;
             cpl <= 0;
             ldtr <= 0;
             tr <= 0;
@@ -1191,6 +1293,17 @@ module fes_286 #(
                         redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
                     end
                 end
+                EU_STRING: begin
+                    if (string_source_fault || string_dest_fault)
+                        fault(string_source_fault && string_segment == SS ? STACK_FAULT : GP, 0);
+                    else case (string_op)
+                        2: continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI], 0);
+                        3: continue_memory(MEM_CMPS_SRC, 0, mem_word, string_base, gpr[SI], 0);
+                        5: continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI], gpr[AX]);
+                        7: continue_memory(MEM_SCAS, 0, mem_word, seg_base[ES], gpr[DI], 0);
+                        default: continue_memory(MEM_LODS, 0, mem_word, string_base, gpr[SI], 0);
+                    endcase
+                end
                 EU_TASK_SAVE: continue_memory(TASK_SAVE, 1, 1, tss_base, task_offset, task_save_data);
                 EU_TASK_LOAD: continue_memory(TASK_LOAD, 0, 1, tss_base, task_offset, 0);
                 EU_TASK_SEG: begin
@@ -1256,6 +1369,8 @@ module fes_286 #(
                     seg_limit[SS] <= table_limit;
                     seg_base[SS] <= descriptor_base;
                     seg_dpl[SS] <= target_ring;
+                    seg_writable[SS] <= 1;
+                    descriptor_loaded[SS] <= 1;
                     gpr[SP] <= switch_sp;
                     cpl <= target_ring;
                     if (entering) begin
@@ -1302,7 +1417,9 @@ module fes_286 #(
                         cs_read_only <= 1;
                         redirect_to(descriptor_ip, {descriptor_selector[15:2], cpl}, descriptor_base, 1);
                     end else begin
+                        commit_segment_side_effect(seg_action);
                         seg_dpl[descriptor_target] <= target_ring;
+                        seg_writable[descriptor_target] <= descriptor_writable;
                         segment[descriptor_target] <= descriptor_selector;
                         seg_base[descriptor_target] <= descriptor_base;
                         if (descriptor_target == SS) intr_shadow <= 1;
@@ -1441,7 +1558,7 @@ module fes_286 #(
                                 else if (data_rdata[12:8] == 5) lookup_task(table_low, 0);
                                 else begin
                                     interrupt_gate <= !data_rdata[8];
-                                    read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit);
+                                    read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit, SEG_MOV, next_ip);
                                 end
                             end else if (mem_dest inside {LOAD_LDT, LOAD_TR}) begin
                                 if (data_rdata[12:8] != (mem_dest == LOAD_TR ? 5'd1 : 5'd2))
@@ -1478,12 +1595,13 @@ module fes_286 #(
                                     // Ignore the operand offset and the embedded selector RPL.
                                     event_kind <= calling ? GATE_CALL : NORMAL;
                                     param_words <= data_rdata[4:0];
-                                    read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit);
+                                    read_descriptor(CS, {table_low[15:2], 2'b00}, table_limit, SEG_MOV, next_ip);
                                 end
                             end else begin
                                 descriptor_high <= data_rdata[7:0];
                                 target_ring <= dpl;
-                                if (data_rdata[12:9] != (code_target ? 4'hd : 4'h9) || !valid_privilege)
+                                descriptor_writable <= data_rdata[12:9] == 4'h9;
+                                if (!valid_segment(descriptor_target, data_rdata[12:9]) || !valid_privilege)
                                     fault(GP, selector_error);
                                 else if (!data_rdata[15])
                                     fault(descriptor_target == SS ? STACK_FAULT : NP, selector_error);
@@ -1601,7 +1719,26 @@ module fes_286 #(
                             write_reg(mem_dest, mem_word, data_rdata);
                             finish_memory();
                         end
-                        MEM_SEG: begin
+                        QUERY_SELECTOR: probe_selector(data_rdata, saved_next_ip);
+                        QUERY_LIMIT: begin
+                            table_limit <= data_rdata;
+                            continue_memory(QUERY_RIGHTS, 0, 1, mem_address, 4, 0);
+                        end
+                        QUERY_RIGHTS: begin
+                            flags[ZF] <= query_visible && query_valid;
+                            if (query_visible && query_valid && query_kind inside {LOAD_RIGHTS, LOAD_LIMIT})
+                                write_reg(query_dest, 1, query_kind == LOAD_LIMIT ? table_limit : {rights, 8'd0});
+                            finish_memory();
+                        end
+                        ARPL_READ: begin
+                            flags[ZF] <= data_rdata[1:0] < mem_wdata[1:0];
+                            if (data_rdata[1:0] < mem_wdata[1:0])
+                                continue_memory(MEM_STORE, 1, 1, mem_address, 0, {data_rdata[15:2], mem_wdata[1:0]});
+                            else finish_memory();
+                        end
+                        MEM_SEG: if (protected_mode)
+                            read_descriptor(mem_dest[1:0], data_rdata, 0, SEG_MOV, saved_next_ip);
+                        else begin
                             load_segment(mem_dest[1:0], data_rdata);
                             finish_memory();
                         end
@@ -1612,6 +1749,7 @@ module fes_286 #(
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (!repeat_more) finish_memory();
+                            else if (protected_mode && !take_intr) eu <= EU_STRING;
                             else if (!take_intr)
                                 continue_memory(MEM_MOVS_LOAD, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
                         end
@@ -1683,7 +1821,9 @@ module fes_286 #(
                             pointer_offset <= data_rdata;
                             continue_memory(MEM_PTR_SEG, 0, 1, pointer_base, pointer_next, 0);
                         end
-                        MEM_PTR_SEG: if (protected_mode)
+                        MEM_PTR_SEG: if (protected_mode && pointer_action == PTR_LOAD)
+                            read_descriptor(pointer_segment, data_rdata, 0, SEG_POINTER, saved_next_ip);
+                        else if (protected_mode)
                             far_transfer(pointer_action == PTR_CALL, data_rdata, pointer_offset, saved_next_ip);
                         else case (pointer_action)
                             PTR_JUMP: redirect_to(pointer_offset, data_rdata, linear(data_rdata, 0), 1);
@@ -1699,6 +1839,7 @@ module fes_286 #(
                             gpr[SI] <= gpr[SI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (!repeat_more) finish_memory();
+                            else if (protected_mode && !take_intr) eu <= EU_STRING;
                             else if (!take_intr)
                                 continue_memory(MEM_LODS, 0, mem_word, string_base, gpr[SI] + movs_step, 0);
                         end
@@ -1706,6 +1847,7 @@ module fes_286 #(
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (!repeat_more) finish_memory();
+                            else if (protected_mode && !take_intr) eu <= EU_STRING;
                             else if (!take_intr)
                                 continue_memory(MEM_STOS, 1, mem_word, seg_base[ES], gpr[DI] + movs_step, gpr[AX]);
                         end
@@ -1719,6 +1861,7 @@ module fes_286 #(
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
                             if (!repeat_more) finish_memory();
+                            else if (protected_mode && !take_intr) eu <= EU_STRING;
                             else if (!take_intr) begin
                                 if (mem_op == MEM_SCAS)
                                     continue_memory(MEM_SCAS, 0, mem_word, seg_base[ES], gpr[DI] + movs_step, 0);
@@ -1774,20 +1917,25 @@ module fes_286 #(
                                 finish_memory();
                             end else stack_multi_index <= stack_multi_index + 3'd1;
                         end
-                        STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS: begin
+                        STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS: if (protected_mode && mem_op == STACK_POP_SEG)
+                            read_descriptor(mem_dest[1:0], data_rdata, 0, SEG_POP, saved_next_ip);
+                        else begin
                             gpr[SP] <= pop_offset;
                             case (mem_op)
                                 STACK_POP_GPR: write_reg(mem_dest, 1, data_rdata);
                                 STACK_POP_SEG: load_segment(mem_dest[1:0], data_rdata);
                                 default: begin
-                                    flags <= loaded_flags(data_rdata);
+                                    flags <= protected_mode ? (data_rdata & flags_mask) | (flags & ~flags_mask) |
+                                                              16'h0002 : loaded_flags(data_rdata);
                                     clocks_left <= 2;
                                 end
                             endcase
                             finish_memory();
                         end
-                        NEAR_CALL_LOAD: start_call(0, data_rdata, segment[CS], base, saved_next_ip);
-                        NEAR_JUMP_LOAD: redirect_to(data_rdata, segment[CS], base, 1);
+                        NEAR_CALL_LOAD: if (protected_mode && data_rdata > seg_limit[CS]) fault(GP, 0);
+                        else start_call(0, data_rdata, segment[CS], base, saved_next_ip);
+                        NEAR_JUMP_LOAD: if (protected_mode && data_rdata > seg_limit[CS]) fault(GP, 0);
+                        else redirect_to(data_rdata, segment[CS], base, 1);
                         STACK_CALL_CS: begin
                             gpr[SP] <= push_offset;
                             continue_memory(STACK_CALL_IP, 1, 1, seg_base[SS], push_offset - 16'd2, saved_next_ip);
@@ -1796,7 +1944,8 @@ module fes_286 #(
                             gpr[SP] <= push_offset;
                             redirect_to(branch_ip, branch_cs, branch_base, 1);
                         end
-                        STACK_RET: begin
+                        STACK_RET: if (protected_mode && data_rdata > seg_limit[CS]) fault(GP, 0);
+                        else begin
                             gpr[SP] <= pop_offset + return_adjust;
                             redirect_to(data_rdata, segment[CS], base, 1);
                         end
@@ -1852,7 +2001,7 @@ module fes_286 #(
                             continue_memory(IRET_READ_CS, 0, 1, seg_base[SS], pop_offset, 0);
                         end
                         IRET_READ_CS: if (protected_mode && retf)
-                            read_descriptor(CS, data_rdata, branch_ip);
+                            read_descriptor(CS, data_rdata, branch_ip, SEG_MOV, next_ip);
                         else begin
                             if (!protected_mode) gpr[SP] <= pop_offset;
                             branch_cs <= data_rdata;
@@ -1862,7 +2011,7 @@ module fes_286 #(
                         end
                         IRET_READ_FLAGS: if (protected_mode) begin
                             return_flags <= data_rdata;
-                            read_descriptor(CS, branch_cs, branch_ip);
+                            read_descriptor(CS, branch_cs, branch_ip, SEG_MOV, next_ip);
                         end else begin
                             gpr[SP] <= pop_offset;
                             flags <= loaded_flags(data_rdata);
@@ -1988,12 +2137,17 @@ module fes_286 #(
                 clocks_left <= 1;
                 eu <= EU_INTA_REQ;
             end else if (dispatch) begin
-                step_pending <= protected_mode && flags[TF] && !(op == 8'h8e && reg_field == 2);
+                step_pending <= protected_mode && flags[TF] && op != 8'h17 && !(op == 8'h8e && reg_field == 2);
                 intr_shadow <= 0;
                 mem_direct_unary <= 0;
                 first_after_refill <= 0;
                 md_refill <= first_after_refill;
                 if (protected_mode && privileged) fault(GP, 0);
+                else if (protected_mode && target_fault) fault(GP, 0);
+                else if (protected_mode && pm_frame_fault) fault(STACK_FAULT, 0);
+                else if (protected_mode && op == 8'hd7 &&
+                         (!descriptor_loaded[source_index] || xlat_offset > seg_limit[source_index]))
+                    fault(source_index == SS ? STACK_FAULT : GP, 0);
                 else if (protected_mode && (stack_operand_fault || operand_fault))
                     fault(stack_operand_fault || checked_segment == SS ? STACK_FAULT : GP, 0);
                 else if (protected_mode && (op == 8'h8c || op == 8'h8e) &&
@@ -2004,7 +2158,14 @@ module fes_286 #(
                     unsupported <= 1;
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
-                    else if (protected_mode && clts) begin
+                    else if (protected_mode && pm_query) begin
+                        query_kind <= decoded[0].query_group[1] ?
+                                      (decoded[0].query_group[0] ? LOAD_LIMIT : LOAD_RIGHTS) :
+                                      (reg_field[0] ? VERIFY_WRITE : VERIFY_READ);
+                        query_dest <= reg_field;
+                        if (mode == 3) probe_selector(gpr[rm], next_ip);
+                        else access_memory(QUERY_SELECTOR, 0, 1, ea_seg, ea_offset, 0, 0);
+                    end else if (protected_mode && clts) begin
                         if (cpl != 0) fault(GP, 0);
                         else begin
                             control_bits[3] <= 0;
@@ -2037,6 +2198,12 @@ module fes_286 #(
                         access_memory(MEM_DT_LIMIT, 1, 1, ea_seg, ea_offset,
                                       reg_field[0] ? active_idt_limit : active_gdt_limit, reg_field);
                     end else unsupported <= 1;
+                    8'h63: if (!protected_mode) unsupported <= 1;
+                    else if (mode == 3) begin
+                        flags[ZF] <= gpr[rm][1:0] < gpr[reg_field][1:0];
+                        if (gpr[rm][1:0] < gpr[reg_field][1:0]) gpr[rm][1:0] <= gpr[reg_field][1:0];
+                        ip <= next_ip;
+                    end else access_memory(ARPL_READ, 0, 1, ea_seg, ea_offset, gpr[reg_field], 0);
                     8'h90: begin ip <= next_ip; clocks_left <= register_delay(3, 1); end
                     8'hb?: begin
                         write_reg(op[2:0], op[3], insn[23:8]);
@@ -2068,7 +2235,7 @@ module fes_286 #(
                             clocks_left <= first_after_refill ? 5 : 3;
                         end
                     end
-                    8'heb, 8'he9, 8'hea: if (protected_mode)
+                    8'heb, 8'he9, 8'hea: if (protected_mode && op == 8'hea)
                         far_transfer(0, insn[39:24], insn[23:8], next_ip);
                     else begin
                         if (op == 8'hea) cs_read_only <= 0;
@@ -2209,7 +2376,7 @@ module fes_286 #(
                         end
                     end
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
-                        if (protected_mode && op[1]) read_descriptor(reg_field[1:0], gpr[rm], 0);
+                        if (protected_mode && op[1] && mode == 3) read_descriptor(reg_field[1:0], gpr[rm], 0, SEG_MOV, next_ip);
                         else if (mode == 3) begin
                             if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
                             if (op[1]) load_segment(reg_field[1:0], gpr[rm]);
@@ -2271,7 +2438,13 @@ module fes_286 #(
                         else begin
                             string_repeat <= decoded[0].repeat_kind;
                             string_base <= source_segment;
-                            case (op[3:1])
+                            if (protected_mode) begin
+                                mem_word <= word_op;
+                                string_op <= op[3:1];
+                                string_segment <= source_index;
+                                saved_next_ip <= next_ip;
+                                eu <= EU_STRING;
+                            end else case (op[3:1])
                                 2: access_memory(MEM_MOVS_LOAD, 0, word_op, source_segment, gpr[SI], 0, 0);
                                 3: access_memory(MEM_CMPS_SRC, 0, word_op, source_segment, gpr[SI], 0, 0);
                                 5: access_memory(MEM_STOS, 1, word_op, seg_base[ES], gpr[DI], gpr[AX], 0);
@@ -2338,7 +2511,7 @@ module fes_286 #(
                     8'h9a: if (protected_mode) far_transfer(1, insn[39:24], insn[23:8], next_ip);
                     else start_call(1, insn[23:8], insn[39:24], linear(insn[39:24], 0), next_ip);
                     8'he8: start_call(0, next_ip + insn[23:8], segment[CS], base, next_ip);
-                    8'hc2, 8'hc3, 8'hca, 8'hcb: if (protected_mode) begin
+                    8'hc2, 8'hc3, 8'hca, 8'hcb: if (protected_mode && op[3]) begin
                         if (!descriptor_loaded[SS] || {1'b0, gpr[SP]} + 17'd3 > {1'b0, seg_limit[SS]})
                             fault(STACK_FAULT, 0);
                         else begin
@@ -2417,6 +2590,7 @@ module fes_286 #(
                     end else unsupported <= 1;
                     8'hc4, 8'hc5: if (mode != 3 && ea_offset <= 16'hfffc) begin
                         pointer_action <= PTR_LOAD;
+                        pointer_dest <= reg_field;
                         pointer_base <= ea_seg;
                         pointer_next <= ea_offset + 16'd2;
                         pointer_segment <= op[0] ? DS : ES;

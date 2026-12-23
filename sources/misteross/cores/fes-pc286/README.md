@@ -25,12 +25,33 @@ SS from registers, accesses data through DS and ES and pushes and pops
 a word through SS. The test checks the accessed bits, sticky PE, reset,
 fetch and operand limits, and READY and HOLD throughout the transition.
 
-The core accepts readable nonconforming code and writable expand-up data
-in the GDT or LDT at all four privilege levels. The instruction
-subset includes direct far jumps, register SMSW and LMSW, immediate
-register moves, segment register transfers, accumulator moves with direct
-offsets, general-register PUSH and POP, register DIV and IDIV, CLI, STI,
-NOP and HLT. Unsupported instructions stop explicitly.
+Run `make -C sources/misteross sim-fes-pc286-protected-dos` to follow the
+directed tests with a FreeDOS boot on the experimental CPU. The target
+assembles [PM.COM](sim/pm286.S) and copies it onto a build-local copy of
+the pinned floppy. FreeCOM reads the test file and launches PM.COM.
+The program computes its GDT base from its DOS load segment, enters
+protected mode, checks a selector with VERW and LSL, copies three words
+with REP MOVSW and calls a checksum routine. Success halts in selector
+0008h with AX=0286h and BX=3100h. The bench resets the guest on the next
+run. The test uses the diagnostic BIOS and does not require Windows media.
+
+### Protected instructions and memory
+
+The core accepts readable nonconforming code and expand-up data at all
+four privilege levels. DS and ES can also hold read-only data or readable
+code. SS must be writable. LAR, LSL, VERR, VERW and ARPL accept register
+and memory operands. The tests check privilege, descriptor types and
+destination preservation on failed queries. See the [Intel 286 reference,
+selector validation](https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=190).
+
+The instruction subset includes ModR/M moves and integer arithmetic,
+shifts, multiply and divide, LDS/LES, near calls and returns, conditional
+branches, loops, stack frames, PUSHA/POPA and flag transfers. The string
+tests include a REP MOVSW that faults on its second word. The handler
+reloads ES and returns to the REP prefix. The test counts memory writes
+to check that the first word was copied only once. Unsupported instructions
+still stop explicitly. Expand-down segments, conforming execution and
+protected I/O are outside this subset.
 
 ### Interrupts and exceptions
 

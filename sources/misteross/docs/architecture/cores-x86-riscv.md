@@ -699,6 +699,17 @@ flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
 Protected dispatch checks data and stack limits before the operand sequencer
 can start. Board configurations leave this path disabled.
 
+The protected dispatch checks the complete operand width against the
+cached limit and write permission. Segment loads defer POP's SP update
+and LDS/LES's register update until the selector validates. String
+instructions retain the source override and check each element before
+issuing either operand. A fault preserves the prefix IP and the indices
+and count of the next element. Taken near branches check CS.limit before
+changing CX or SP. LAR, LSL, VERR and VERW use a separate read-only
+descriptor lookup that reports visibility in ZF without filling caches.
+The [FreeDOS protected guest](../../cores/fes-pc286/sim/pm286.S) exercises
+the transition through normal DOS program loading in the native bench.
+
 For event delivery the execution unit reuses the table sequencer
 to read the IDT gate and its target code descriptor. The limit check covers
 the full eight-byte slot. Gate type, presence, target offset and space

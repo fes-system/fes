@@ -1262,7 +1262,7 @@ void ProtectedEntry(Vfes_286 &dut) {
     run(0);
     Require(dut.unsupported && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
             "word straddling data limit");
-    for (unsigned rights : {0x12u, 0x90u, 0x96u, 0x9au}) {
+    for (unsigned rights : {0x12u, 0x98u, 0x96u, 0x82u}) {
         prepare();
         descriptor(16, data, 0x21, rights);
         run(0);
@@ -1921,6 +1921,158 @@ void ProtectedInterrupts(Vfes_286 &dut) {
         }
     }
     std::cout << "PASS 128 call gate argument counts and stack alignments\n";
+
+    // A selector probe can see a non-present descriptor. It never sets
+    // the accessed bit. Invalid probes preserve their destination.
+    for (unsigned access : {0x92u, 0x10u, 0x9au, 0x98u, 0x9eu, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u}) {
+        for (unsigned query = 0; query < 4; ++query) {
+            prepare({0xb8,32,0,0xbb,0x55,0xaa,0x0f,0,0,0xf4}, 13, {0xf4});
+            put(0x201, 39);
+            descriptor(gdt + 32, data, 0x2345, access);
+            mem.bytes[code + at + 7] = query < 2 ? 0 : query;
+            mem.bytes[code + at + 8] = query < 2 ? 0xe0 + 8*query : 0xd8;
+            run();
+            returned(at + 10);
+            const bool valid = query == 0 ? (access & 0x10) && access != 0x98 :
+                               query == 1 ? access == 0x92 :
+                               (access & 0x10) || access <= (query == 2 ? 0x85u : 0x83u);
+            const unsigned expected = !valid || query < 2 ? 0xaa55 : query == 2 ? access << 8 : 0x2345;
+            Require(bool(dut.flags & 0x40) == valid && (dut.register_image[1] >> 16) == expected &&
+                    mem.bytes[gdt + 37] == access, "VERR/VERW/LAR/LSL type or destination");
+        }
+    }
+    prepare({0xb8,0,0,0x0f,2,0xc0,0x74,0x15,             // null LAR
+             0x0f,3,0x16,0x21,0,0x75,0x0e,               // LSL DX,[21h]
+             0xb9,3,0,0x63,0x0e,0x21,0,0x75,6,            // ARPL [21h],CX
+             0x0f,0,0x26,0x21,0}, 13, {0xf4});           // VERR now fails RPL
+    put(stack + 0x21, 16);
+    run();
+    returned(at + 30);
+    Require((dut.register_image[1] & 0xffff) == 0xff && word(stack + 0x21) == 19 &&
+            !(dut.flags & 0x40), "memory selector query or ARPL");
+    prepare({0xb8,16,0,0xbb,3,0,0x63,0xd8,0x75,2,0x63,0xd8}, 13, {0xf4});
+    run();
+    returned(at + 13);
+    Require(dut.al == 19 && !(dut.flags & 0x40), "ARPL must only raise RPL");
+    task(3);
+    emit(user, {0xb8,16,0,0x0f,2,0xd8,0x74,8,            // LAR BX,AX denied by CPL
+                0xb8,7,0,0x0f,3,0xd0,0x75,1,0xfa});
+    run();
+    Require(dut.halted && word(stack + 0xd6) == 16 && dut.register_image[1] == 0xff,
+            "ring 3 GDT denial or local LSL");
+    std::cout << "PASS PC286 selector queries and ARPL\n";
+
+    // Odd BP+SI accesses, RMW operations, a taken branch, a counted
+    // loop and a near procedure using a memory-indirect CALL.
+    prepare({0xbd,0x30,0,0xbe,3,0,0xc7,0x42,0xfe,5,0,   // [BP+SI-2] = 5
+             0xb9,3,0,0x83,0x42,0xfe,2,0xe2,0xfa,       // add 2 three times
+             0x8b,0x42,0xfe,0x3d,11,0,0x75,6,
+             0xff,0x16,0x20,0,0xeb,1,0xcc}, 3, {0xf4});
+    put(stack + 0x20, 0x32);
+    emit(code + 0x32, {0xd1,0xe0,0x40,0x50,0x5b,0xc3}); // SHL / INC / PUSH / POP / RET
+    run();
+    returned(at + 36);
+    Require(word(stack + 0x31) == 11 && dut.register_image[0] == 23 &&
+            (dut.register_image[1] >> 16) == 23, "protected ALU, CALL or loop");
+    prepare({0xe8,2,0,0xeb,6,0x6a,0xff,0x58,0xc2,0,0}, 13, {0xf4});
+    run();
+    returned(at + 12);
+    Require((dut.register_image[0] & 0xffff) == 0xffff, "near relative CALL and RET imm");
+    prepare({0xc5,0x1e,0x21,0,0x1e,0x07,0x26,0x89,0x1e,3,0,0x36,0x8e,0x1e,0x27,0}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xff, 0x92);
+    put(stack + 0x21, 0x1234);
+    put(stack + 0x23, 32);
+    put(stack + 0x27, 16);
+    run();
+    returned(at + 17);
+    Require(word(data + 3) == 0x1234 && mem.bytes[gdt + 37] == 0x93, "LDS, POP ES or segment override");
+
+    prepare({0x83,0x06,0xff,0,1}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    Require(word(stack + 0x100) == 0xcccc, "out-of-limit RMW wrote memory");
+    prepare({0x2e,0x89,0x06,0,0}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xe8,0x70,0}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xb9,2,0,0xe2,0x60}, 13, {0xf4});
+    run();
+    fault_frame(0, at + 3);
+    Require(dut.cx == 2, "faulting LOOP decremented CX");
+    prepare({0x68,0x80,0,0xc3}, 13, {0xf4});
+    run();
+    Require(dut.halted && word(stack + 0xf8) == at + 3 && word(stack + 0xfe) == 0x80,
+            "RET popped invalid target");
+    prepare({0xbb,0x34,0x12,0xc4,0x1e,0x20,0}, 13, {0xf4});
+    put(stack + 0x20, 0xdead);
+    put(stack + 0x22, 32);
+    run();
+    Require(dut.halted && word(stack + 0xf8) == 32 && (dut.register_image[1] >> 16) == 0x1234,
+            "LES exposed the offset before validating ES");
+    prepare({0x68,32,0,0x1f}, 13, {0xf4});
+    run();
+    Require(dut.halted && word(stack + 0xf6) == 32 && word(stack + 0xfe) == 32,
+            "POP DS committed an invalid selector");
+    prepare({0xb8,0x21,0,0xbb,0x10,0,0x60,0x31,0xc0,0x31,0xdb,0x61,
+             0xc8,6,0,0,0x89,0x46,0xfe,0xc9,0xd7}, 13, {0xf4});
+    mem.bytes[stack + 0x31] = 0x86;
+    run();
+    returned(at + 22);
+    Require(dut.al == 0x86 && word(stack + 0xfc) == 0x21 && (dut.register_image[2] >> 16) == 0,
+            "PUSHA, POPA, ENTER, LEAVE or XLAT");
+    prepare({0xc8,0xff,0,0}, 12, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xbc,0xf2,0,0x61}, 12, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xea) == 0 && word(stack + 0xec) == at + 3 &&
+            (dut.register_image[0] & 0xffff) == 16, "POPA partially restored registers");
+    std::cout << "PASS PC286 protected address, integer, stack and near control operations\n";
+
+    // A readable code alias and read-only data are both legal sources.
+    // The following ADD must fault before the read-modify-write.
+    for (unsigned access : {0x90u, 0x9au}) {
+        prepare({0xb8,32,0,0x8e,0xd8,0xa1,1,0,0x83,0x06,1,0,1}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, 0xff, access);
+        put(data + 1, 0x3128);
+        run();
+        fault_frame(0, at + 8);
+        Require((dut.register_image[0] & 0xffff) == 0x3128 && word(data + 1) == 0x3128,
+                "read-only alias load or write protection");
+    }
+    // ES is one word too short. Repair ES in #GP, discard the error
+    // word, retry the REP prefix and verify that word one ran only once.
+    prepare({0xb8,32,0,0x8e,0xc0,0xbe,0x20,0,0xbf,0x30,0,0xb9,2,0,0xf3,0xa5},
+            13, {0x5b,0xb8,40,0,0x8e,0xc0,0xcf});
+    put(0x201, 47);
+    descriptor(gdt + 32, data, 0x31, 0x92);
+    descriptor(gdt + 40, data, 0x33, 0x92);
+    put(stack + 0x20, 0x1234);
+    put(stack + 0x22, 0x5678);
+    put(data + 0x30, 0);
+    put(data + 0x32, 0);
+    run();
+    returned(at + 17);
+    Require(dut.cx == 0 && dut.register_image[3] == 0x00340024 &&
+            word(data + 0x30) == 0x1234 && word(data + 0x32) == 0x5678 &&
+            word(stack + 0xfa) == at + 14 &&
+            std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr >= data + 0x2f && b.addr <= data + 0x33;
+            }) == 4, "REP MOVSW did not restart at its first uncommitted word");
+    prepare({0xb9,0,0,0xf3,0xab}, 13, {0xf4}); // no access with CX=0 and ES invalid
+    run();
+    returned(at + 6);
+    prepare({0x1e,0x07,0xbf,0x23,0,0xb9,2,0,0xb8,0x21,0x43,0xfd,0xf3,0xab,
+             0xfc,0xbf,0x21,0,0xb9,2,0,0xf3,0xaf}, 13, {0xf4});
+    run();
+    returned(at + 24);
+    Require(word(stack + 0x21) == 0x4321 && word(stack + 0x23) == 0x4321 &&
+            dut.cx == 0 && (dut.flags & 0x40), "STD/STOSW or REPE SCASW");
+    std::cout << "PASS PC286 read-only aliases and restartable protected strings\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {
@@ -3716,7 +3868,8 @@ std::vector<GuestKey> ReadGuestKeys(const char *path, unsigned game_clocks) {
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path,
                       const char *fixed_path, const char *vga_path, const char *frame_path,
-                      const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys) {
+                      const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys,
+                      bool protected_dos = false) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
     const char *requested_program = fixed_path ? std::getenv("PC286_GAME_PROGRAM") : nullptr;
     const std::string program = requested_program && *requested_program ? requested_program : "ULTIMA6";
@@ -3951,6 +4104,18 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(returned_to_prompt && disk.requests > reads_at_prompt && disk.cursor == disk.transfer_size,
             "FreeCOM did not read and TYPE FESXT.TXT then return to the prompt at " + guest_pc());
     std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
+    if (protected_dos) {
+        const unsigned reads_before = disk.requests;
+        for (auto key : {0x1950, 0x324d, 0x1c0d}) mem.QueueBiosKey(key); // PM + Enter
+        for (unsigned i = 0; i < 5'000'000 && !dut.halted && !dut.unsupported; ++i)
+            mem.Step(dut);
+        Require(disk.requests > reads_before && dut.halted && !dut.unsupported && dut.cs == 8 &&
+                (dut.register_image[0] & 0xffff) == 0x286 && (dut.register_image[1] >> 16) == 0x3100,
+                "FreeDOS PM.COM failed at " + guest_pc() + " console " + disk.console);
+        std::cout << "PASS PC286 FreeDOS loaded PM.COM and completed protected checksum at "
+                  << guest_pc() << '\n';
+        return;
+    }
 #ifdef FES_PC286_VGA
     if (mem.use_at_timer) {
         Require(audio.interrupts > 0, "FreeDOS boot did not run with AT timer interrupts");
@@ -4205,6 +4370,7 @@ int main(int argc, char **argv) {
     const bool protected_entry = argc == 2 && std::string_view(argv[1]) == "--protected-entry";
     if (!protected_entry && argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
         std::cerr << "usage: Vfes_286 --protected-entry\n"
+                     "       Vfes_286 --protected-dos probe-floppy bootstrap-rom extracted-kernel\n"
                      "       Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
                      "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
@@ -4217,6 +4383,11 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
+        if (argc == 5 && std::string_view(argv[1]) == "--protected-dos") {
+            FreeDosBootstrap(dut, argv[2], argv[3], argv[4], nullptr, nullptr, nullptr, nullptr, 0, {}, true);
+            dut.final();
+            return 0;
+        }
         if (protected_entry) {
             ProtectedEntry(dut);
             ProtectedInterrupts(dut);
