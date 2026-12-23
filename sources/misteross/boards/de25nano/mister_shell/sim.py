@@ -17,7 +17,8 @@ elaborates the whole fixture behind the shell.
 --file runs sim/file_tb.cpp: the transport, GP crossing, file burst (1.6)
 and HPS link in front of the shell's hps_io, sending files word by word and
 by burst, WIDE and 8-bit, against a core whose ioctl_wait stalls at random,
-and the keyboard commands against ps2_key and the PS/2 lines.
+the keyboard commands against ps2_key and the PS/2 lines, and mounts and
+sectors on an SD slot.
 
 --ddram runs sim/ddram_tb.cpp: the shell's DDRAM path (fes_mister_ddram and
 fes_mister_window) between a randomised core and a model of the HPS window,
@@ -53,7 +54,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
 OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
 
 
 def load(path, name):

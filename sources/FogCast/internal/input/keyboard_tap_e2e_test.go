@@ -335,3 +335,72 @@ func TestTargetTapWaitingForLifecycleStopsOnLeaseRevocation(t *testing.T) {
 	}
 	endConnect()
 }
+
+func TestTargetTapWhileHomeFocusedRefusesAndKeepsStreamOpen(t *testing.T) {
+	posts := make(chan hidkeys.Rows, 8)
+	hid := &keyboardHIDSink{}
+	hid.setPoster(func(_ context.Context, _, _ string, _ uint64, rows hidkeys.Rows) error {
+		posts <- rows
+		return nil
+	})
+	ports := &controllerPortsSink{hid: hid}
+	controller := newTargetControllerWithSink("127.0.0.1:0", ports)
+	controller.ports = ports
+	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
+		return CoreObservation{Active: true, KeyboardHID: &KeyboardHIDBinding{PackageID: "test-package", Generation: 7}}, nil
+	})
+	t.Cleanup(func() { _ = controller.Close() })
+	starter := host.BridgeStarterFunc(func(ctx context.Context, spec host.BridgeSpec) (host.BridgeHandle, error) {
+		if err := controller.Attach(ctx, Spec{Session: spec.Session, Token: spec.Token, Core: spec.Core}); err != nil {
+			return nil, err
+		}
+		ready := make(chan struct{})
+		close(ready)
+		return &localTapBridge{controller: controller, session: spec.Session, ready: ready}, nil
+	})
+	remote, err := host.NewRemoteInput(host.RemoteInputConfig{Starter: starter, HeartbeatInterval: time.Hour, DialTimeout: time.Second, ReconnectGrace: time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	if err := remote.AttachWithCapabilities(context.Background(), "fes.spectrum", true); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := remote.Status().SessionID
+	event := remoteinput.Event{Device: remoteinput.DeviceKeyboard, Kind: remoteinput.KindKey, Action: remoteinput.ActionPress, Code: 0x1004}
+
+	if err := hid.setDisplayFocus(context.Background(), true, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TapKey(context.Background(), sessionID, 7, event, func() error { return nil }); !errors.Is(err, host.ErrRemoteInputRefused) {
+		t.Fatalf("focused tap = %v, want ErrRemoteInputRefused", err)
+	}
+	if _, err := remote.TapKeyChord(context.Background(), sessionID, 7, event, 2, func() error { return nil }); !errors.Is(err, host.ErrRemoteInputRefused) {
+		t.Fatalf("focused chord = %v, want ErrRemoteInputRefused", err)
+	}
+	if st := remote.Status(); st.State != host.RemoteInputAttached || st.SessionID != sessionID {
+		t.Fatalf("stream changed after focused refusal: %+v (want session %s)", st, sessionID)
+	}
+	select {
+	case rows := <-posts:
+		t.Fatalf("focused tap reached HID poster: %+v", rows)
+	default:
+	}
+
+	if err := hid.setDisplayFocus(context.Background(), false, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.TapKey(context.Background(), sessionID, 7, event, func() error { return nil }); err != nil {
+		t.Fatalf("tap after closing Home failed on same session: %v", err)
+	}
+	for i, want := range []hidkeys.Rows{{1 << 4}, {}} {
+		select {
+		case got := <-posts:
+			if got != want {
+				t.Fatalf("edge %d = %v, want %v", i, got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing edge %d", i)
+		}
+	}
+}

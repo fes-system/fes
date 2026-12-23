@@ -42,6 +42,12 @@ var misterBootROMs = map[string][]misterBootROM{
 	"mister.gba": {{ID: "gba_bios", Index: 0, Size: 16 << 10}},
 	// The NES core runs a Famicom disk only with the user's Disk System BIOS.
 	"mister.nes": {{ID: "nes_fds_bios", Index: 0, Size: 8 << 10, Required: true, Extension: "fds"}},
+	// The SVI-328 core has no BASIC of its own, and nothing starts without
+	// it. Its SV-806 card stays out until its character ROM (boot1.rom) comes.
+	"mister.svi328": {
+		{ID: "svi328_basic", Index: 0, Size: 32 << 10, Required: true},
+		{ID: "svi328_sv806_font", Index: 0x40, Size: 4 << 10},
+	},
 }
 
 // misterBootROMDeclared reports whether a [firmware.mister] key names a
@@ -73,7 +79,8 @@ func misterBootROMIDs() []string {
 // apart from its first one. Kit software that ignores a file's extension
 // would load them as that first type.
 var misterTypedFiles = map[string][]string{
-	"mister.nes": {"fds", "nsf"},
+	"mister.nes":    {"fds", "nsf"},
+	"mister.svi328": {"cas", "dsk"},
 }
 
 // misterTypedMedia reports whether a launch streams one of misterTypedFiles.

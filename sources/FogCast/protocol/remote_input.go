@@ -28,7 +28,11 @@ const (
 	InputFlagTapSupported      uint16 = 2
 	InputFlagTapChordProbe     uint16 = 4
 	InputFlagTapChordSupported uint16 = 4
-	InputTapHoldMS             int32  = 60
+	// InputFlagReceiptRefused on a tap or chord RECEIPT tells the host that the
+	// target sink refused the tap before any press reached the device and kept
+	// the input stream open.
+	InputFlagReceiptRefused uint16 = 8
+	InputTapHoldMS          int32  = 60
 	InputCodeButtonC           uint16 = 108
 	InputCodeButtonX           uint16 = 109
 	InputCodeButtonY           uint16 = 110
@@ -127,7 +131,7 @@ func validInputFrame(f InputFrame) bool {
 			return false
 		}
 	case InputTypeReceipt:
-		if f.Header.Flags != 0 && f.Header.Flags != InputFlagReceiptRejected && f.Header.Flags != InputFlagTapSupported && f.Header.Flags != InputFlagTapSupported|InputFlagReceiptRejected && f.Header.Flags != InputFlagTapChordSupported && f.Header.Flags != InputFlagTapChordSupported|InputFlagReceiptRejected {
+		if f.Header.Flags != 0 && f.Header.Flags != InputFlagReceiptRejected && f.Header.Flags != InputFlagReceiptRefused && f.Header.Flags != InputFlagTapSupported && f.Header.Flags != InputFlagTapSupported|InputFlagReceiptRejected && f.Header.Flags != InputFlagTapChordSupported && f.Header.Flags != InputFlagTapChordSupported|InputFlagReceiptRejected {
 			return false
 		}
 	default:
