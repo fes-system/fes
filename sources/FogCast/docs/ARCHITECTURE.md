@@ -498,8 +498,11 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
@@ -5863,7 +5866,17 @@ transition lock:
   and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
   `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
   meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
-  offset. Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only

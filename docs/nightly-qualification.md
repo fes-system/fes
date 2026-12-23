@@ -247,6 +247,9 @@ older invocation cannot rewind a newer checkpoint. Pending cells, including
 cells outside today's release scope, are visible in `state.json`. Retain the
 objects, verdict evidence and sets used by supported releases and rollback.
 
+Each build writes to `logs/<board>-<core>.log` in the store, replaced by that
+cell's next build. The job log shows only the last lines of a failed build.
+
 ### Nightly catalog
 
 Every cell's current qualified object is the official `nightly` channel

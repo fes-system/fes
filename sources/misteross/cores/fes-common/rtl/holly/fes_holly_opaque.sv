@@ -1,7 +1,8 @@
 // Tile commands and one triangle at a time.
 module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 1, parameter bit MODIFIER_VOLUMES = 0, parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0) (
     output logic perspective_dividing,
-    input  logic clk, reset, dither,
+    input  logic clk, reset, dither, argb1555,
+    input  logic [7:0] fb_alpha_threshold,
     input  logic cmd_valid,
     output logic cmd_ready,
     input  logic [1:0] cmd_op,
@@ -1042,7 +1043,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     end
 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) tile_buffer (
-        .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
+        .clk, .reset, .dither, .argb1555, .fb_alpha_threshold, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass || live_modifier) ? 2'd3 : TRIANGLE) : cmd_op),
         .prefetch_depth(winner_prefetch), .carried_depth(winner_carried), .prefetch_address({fragment_y,fragment_x}),
         .prefetch_grant(winner_grant),.prefetch_return(winner_return),
