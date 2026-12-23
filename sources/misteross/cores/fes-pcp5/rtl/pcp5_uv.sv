@@ -16,7 +16,7 @@ module pcp5_uv #(
     // the packet arrives.
     parameter int TRANSIT = 2,
     parameter int EARLY_CLOCKS = TRANSIT + 1,
-    parameter int FORWARD = 1 // experiment
+    parameter int FORWARD = 2 // experiment
 ) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
     input wire issue_hold,
