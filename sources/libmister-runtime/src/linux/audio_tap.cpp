@@ -28,6 +28,7 @@ constexpr std::size_t kPcm1ViewBytes = kPcm1Head + 4096;
 constexpr std::uint64_t kPcm1WindowOffset = 0x01005000ull;
 constexpr std::uint32_t kPcm1Magic = 0x314d4350u; // PCM1
 constexpr std::uint32_t kPcm2Magic = 0x324d4350u; // PCM2
+constexpr std::size_t kFifoFrames = 2048; // the whole capture FIFO
 constexpr std::uint64_t kLiveHoldNs = 80000000ull; // 80 ms
 
 std::uint64_t MonoNs()
@@ -99,6 +100,7 @@ void AudioTap::Start(Hardware* hardware)
 		pcm1_last_ = 0;
 		pcm_last_magic_ = 0;
 		fifo_attached_ = false;
+		fifo_gap_ = false;
 		fifo_accum_.clear();
 		fifo_accum_start_ns_ = 0;
 		last_live_ns_ = 0;
@@ -114,6 +116,7 @@ void AudioTap::Stop()
 	if (thread_.joinable()) thread_.join();
 	UnmapPcm1();
 	fifo_attached_ = false;
+	fifo_gap_ = false;
 	fifo_accum_.clear();
 	fifo_accum_start_ns_ = 0;
 	hardware_ = nullptr;
@@ -307,33 +310,38 @@ bool AudioTap::ReadPcm1(CapturedAudioChunk* chunk)
 bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
 {
 	if (!hardware_) return false;
-	std::int16_t scratch[kSilenceFrames * kChannels];
-	std::size_t got = 0;
-	const bool clear_first = !fifo_attached_;
-	const auto status = hardware_->ReadAudioCaptureFifo(scratch, kSilenceFrames, &got, clear_first);
-	if (status == Hardware::AudioCaptureFifoRead::busy) {
-		return false;
+	if (fifo_gap_ && fifo_accum_.empty()) {
+		// Everything from before the loss is published, so the next block has the gap.
+		lost_samples_ = true;
+		fifo_gap_ = false;
 	}
-	if (status != Hardware::AudioCaptureFifoRead::ok) {
-		// Reattaching clears the FIFO, so its samples until then are lost.
-		if (fifo_attached_) lost_samples_ = true;
-		fifo_attached_ = false;
-		fifo_accum_.clear();
-		fifo_accum_start_ns_ = 0;
-		return false;
-	}
-	fifo_attached_ = true;
 	const std::uint64_t now = MonoNs();
-	if (got > 0) {
-		last_live_ns_ = now;
-		if (fifo_accum_.empty()) fifo_accum_start_ns_ = now;
-		fifo_accum_.insert(fifo_accum_.end(), scratch, scratch + got * kChannels);
-	} else if (!fifo_accum_.empty()) {
-		last_live_ns_ = now;
+	if (!fifo_gap_) {
+		std::int16_t scratch[kFifoFrames * kChannels];
+		std::size_t got = 0;
+		const auto status = hardware_->ReadAudioCaptureFifo(scratch, kFifoFrames, &got, !fifo_attached_);
+		if (status == Hardware::AudioCaptureFifoRead::busy) return false;
+		if (status == Hardware::AudioCaptureFifoRead::unavailable) {
+			// Reattaching clears the FIFO, so its samples until then are lost.
+			if (fifo_attached_) lost_samples_ = true;
+			fifo_attached_ = false;
+			fifo_accum_.clear();
+			fifo_accum_start_ns_ = 0;
+			return false;
+		}
+		fifo_attached_ = true;
+		fifo_gap_ = status == Hardware::AudioCaptureFifoRead::overflowed;
+		if (got > 0) {
+			last_live_ns_ = now;
+			if (fifo_accum_.empty()) fifo_accum_start_ns_ = now;
+			fifo_accum_.insert(fifo_accum_.end(), scratch, scratch + got * kChannels);
+		} else if (!fifo_accum_.empty()) {
+			last_live_ns_ = now;
+		}
 	}
 	const std::size_t accum_frames = fifo_accum_.size() / kChannels;
-	const bool flush_partial = accum_frames > 0 && fifo_accum_start_ns_ != 0 &&
-		now - fifo_accum_start_ns_ >= 20000000ull;
+	const bool flush_partial = accum_frames > 0 && (fifo_gap_ ||
+		(fifo_accum_start_ns_ != 0 && now - fifo_accum_start_ns_ >= 20000000ull));
 	if (accum_frames >= kSilenceFrames || flush_partial) {
 		const std::size_t take_frames = accum_frames >= kSilenceFrames ? kSilenceFrames : accum_frames;
 		const std::size_t take_samples = take_frames * kChannels;
@@ -366,7 +374,8 @@ void AudioTap::Run()
 	while (running_) {
 		CapturedAudioChunk live;
 		if (ReadPcm1(&live)) {
-			if (!fifo_accum_.empty()) lost_samples_ = true;
+			if (!fifo_accum_.empty() || fifo_gap_) lost_samples_ = true;
+			fifo_gap_ = false;
 			fifo_accum_.clear();
 			fifo_accum_start_ns_ = 0;
 			Publish(std::move(live));

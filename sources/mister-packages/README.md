@@ -220,7 +220,8 @@ and [stream media](docs/media-stream.md). The running-machine
 layout and blends premultiplied RGBA over machine pixels while preserving
 machine execution. Its shared plane constants are the
 [`fes.fabric.video.display-plane`](packages/fabric/fes_fabric_video_display_plane.yaml)
-fabric definition.
+fabric definition. [MiSTer shell audio capture](docs/mister-shell-audio-capture.md)
+describes the registers the HPS reads a MiSTer port's sound from.
 
 Atari ST adds the read-only 720 KiB unit-0 media interface to the existing
 computer ABI and a separate internal [68000 expansion fabric contract](packages/fabric/fes_fabric_atari_st_bus.yaml).
