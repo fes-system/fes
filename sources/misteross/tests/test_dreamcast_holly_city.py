@@ -111,7 +111,8 @@ class HollyCityTest(unittest.TestCase):
             self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True), record)
             board = holly_city.board_source_hashes(selected, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selected)
-            for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv"):
+            for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
+                         "fes_holly_frame.sv", "fes_holly_opaque.sv"):
                 path = holly_city.HOLLY + name
                 self.assertEqual(board[name], variant[path])
                 self.assertEqual(fitted["dreamcast/" + name], variant[path])
@@ -126,6 +127,26 @@ class HollyCityTest(unittest.TestCase):
         self.assertIsNone(holly_city.soul_combat_sources(tampered))
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.record_fields(tampered, preserve_ta_reset=True)
+
+    def test_burst_clamp_sources_must_match_as_a_set(self):
+        sources = self.burst_sources()
+        prior = holly_city.BURST_PRIOR_CPU_HDMI_SOURCES
+        names = ("fes_holly_frame.sv", "fes_holly_opaque.sv", "fes_holly_region.sv")
+        previous = sources | prior
+        self.assertIs(holly_city.soul_combat_sources(previous), prior)
+        self.assertEqual(holly_city.record_fields(previous, preserve_ta_reset=True),
+                         holly_city.record_fields(sources, preserve_ta_reset=True))
+        for selection in (sources, previous):
+            board = holly_city.board_source_hashes(selection, hps_only_loader=True)
+            fitted = holly_city.fitted_source_hashes(selection)
+            for name in names:
+                path = holly_city.HOLLY + name
+                self.assertEqual(board[name], selection[path])
+                self.assertEqual(fitted["dreamcast/" + name], selection[path])
+                other = previous if selection is sources else sources
+                mixed = selection | {path: other[path]}
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
 
     def test_wet_row_beat_wrapper(self):
         with TemporaryDirectory() as work:

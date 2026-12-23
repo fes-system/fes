@@ -914,18 +914,56 @@ module fes_holly_texture_tb;
         check_punch_through(32'h94800008, 1);
         check_punch_through(32'h94800048); // MODULATE with fog disabled (Namco Museum).
 
-        // A full clamp range at STARTRENDER is an identity. A narrower
-        // range written later must fault only on the following render.
         configure_scene(1);
         reg_write('h2f, '1);
         reg_write('h30, 0);
         for (int mode = 0; mode < 8; mode++)
             check_untextured_cull(mode[2], mode[1], mode[0]);
+
+        // DECAL_ALPHA mixes red and cyan to (135,119,119). With TSP bit 21
+        // set, clamp to (96,64,32) before the half-alpha blend over black.
+        reg_write('h2f, 32'hff604020);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        check_shading(0, 0, 32'h94b02088, 16'h3102, 0, 32'h8000ffff);
+        // Restoring the full range after STARTRENDER cannot change this frame.
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h2f, '1);
+        wait (frame_done);
+        @(negedge clk);
+        assert (!fault && pixels[1][1] == 16'h3102);
+
+        // Limit red from above and green/blue from below before blending.
+        reg_write('h2f, 32'hff60ffff);
+        reg_write('h30, 32'h0020a0c0);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        check_shading(0, 0, 32'h94b02088, 16'h328c, 0, 32'h8000ffff);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h30, 0);
+        wait (frame_done);
+        @(negedge clk);
+        assert (!fault && pixels[1][1] == 16'h328c);
+
+        // Unsupported alpha bounds must leave unclamped polygons alone.
+        reg_write('h2f, '1);
+        reg_write('h30, 32'h01000000);
+        check_shading(0, 0, 32'h94902088, 16'h41c7, 0, 32'h8000ffff);
+        assert (!dut.active_clamp_supported);
+        reg_write('h30, 0);
+        reg_write('h2f, 32'hfeffffff);
+        render_frame();
+        assert (!dut.active_clamp_supported && pixels[1][1] == 16'h41c7);
+
+        // A single inverted channel faults only on the next clamped render.
+        reg_write('h2f, 32'hfffffeff);
         check_shading(0, 0, 32'h94a00048, 16'h8000);
         start = 1;
         @(negedge clk);
         start = 0;
-        reg_write('h30, 1);
+        reg_write('h30, 32'h0000ff00);
         wait (frame_done);
         @(negedge clk);
         assert (!fault && pixels[1][1] == 16'h8000);
