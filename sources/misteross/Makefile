@@ -3022,7 +3022,15 @@ sim-fes-pc286-memory-path:
 	printf '@17ff\n000000000000000000000000000100ea\n' >$(PC286_NATIVE_BUILD)/memory-path/test.hex
 	cd $(PC286_NATIVE_BUILD)/memory-path && ./Vpc286_memory_path_tb
 
-sim-fes-pc286-native: pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
+.PHONY: sim-fes-pc286-protected
+sim-fes-pc286-protected:
+	mkdir -p $(PC286_NATIVE_BUILD)/protected
+	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 "-GPROTECTED_ENTRY=1'b1" \
+		--Mdir $(PC286_NATIVE_BUILD)/protected $(VERILATOR_WAIVERS) \
+		$(PC286_NATIVE_RTL) $(abspath $(PC286)/sim/native_tb.cpp)
+	$(PC286_NATIVE_BUILD)/protected/Vfes_286 --protected-entry
+
+sim-fes-pc286-native: sim-fes-pc286-protected pc286-test-rom sim-fes-pc286-fabric sim-fes-pc286-at-slow-ata sim-fes-pc286-refresh sim-fes-pc286-memory
 	mkdir -p $(PC286_NATIVE_BUILD)/obj
 	$(VERILATOR) --cc --exe --build -Wall --top-module fes_286 \
 		--Mdir $(PC286_NATIVE_BUILD)/obj $(VERILATOR_WAIVERS) \

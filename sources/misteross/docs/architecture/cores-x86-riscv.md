@@ -690,6 +690,15 @@ The operand sequencer keeps address and byte lanes stable until READY and
 can follow the first half of an odd word directly with its second Ts.
 PUSHA, POPA, SGDT and SIDT can chain words on the last Tc. HOLD may
 separate words and the sequencer retains the next address until admission.
+The [experimental protected entry](../../cores/fes-pc286/README.md#experimental-protected-mode-entry)
+uses the same three-word bus sequence for LGDT and GDT descriptor reads.
+It validates the selector against the full eight-byte slot before any read.
+The execution unit checks the descriptor and waits for any accessed-bit
+store before installing the cache. A far jump uses the normal redirect to
+flush prefetch and decode. The fetch unit clips the final lane to CS.limit.
+Protected dispatch checks data and stack limits before the operand sequencer
+can start. Board configurations leave this path disabled.
+
 The [DOS instruction tests](../../cores/fes-pc286/README.md#stack-transfers-and-flags)
 also exercise XLAT, the byte arithmetic used in AAM and AAD, and the I/O
 sequence emitted by ESC with an empty 287 socket.

@@ -1125,13 +1125,13 @@ void DescriptorStores(Vfes_286 &dut) {
             if (!offset) baseline = mem.tick - 1;
         }
     }
-    for (unsigned modrm : {0x06, 0x0e, 0x26, 0xc0, 0xc8, 0xf0}) {
+    for (unsigned modrm : {0x06, 0x0e, 0x16, 0x26, 0xc0, 0xc8, 0xf0}) {
         // A table extending beyond FFFFh, SMSW at FFFFh, register
-        // table destinations and LMSW all stop before the first beat.
+        // table destinations and disabled system instructions stop before the first beat.
         mem.bytes[0] = 0x0f;
         mem.bytes[1] = 1;
         mem.bytes[2] = modrm;
-        mem.bytes[3] = modrm == 0x26 ? 0xff : 0xfb;
+        mem.bytes[3] = modrm == 0x26 ? 0xff : modrm == 0x16 ? 0 : 0xfb;
         mem.bytes[4] = 0xff;
         mem.bytes[5] = 0xf4;
         mem.operands.clear();
@@ -1139,6 +1139,159 @@ void DescriptorStores(Vfes_286 &dut) {
         for (unsigned i = 0; i < 64 && !dut.unsupported; ++i) mem.Step(dut);
         Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
     }
+}
+
+void ProtectedEntry(Vfes_286 &dut) {
+    // All three bases are above 1 MiB. Odd addresses exercise split
+    // pseudo-descriptor and descriptor reads, plus a split data word.
+    constexpr unsigned gdt = 0x110001, code = 0x120001, data = 0x130001;
+    constexpr uint8_t bootstrap[]{
+        0xfa,                              // CLI
+        0x0f,0x01,0x16,0x01,0x02,         // LGDT [0201]
+        0x0f,0x01,0x06,0x10,0x02,         // SGDT [0210]
+        0x0f,0x01,0xe0,0x0d,1,0,          // SMSW AX / OR AX,1
+        0x0f,0x01,0xf0,                   // LMSW AX
+        0xea,3,0,8,0,                     // JMP 0008:0003
+        0xf4                              // stale prefetch
+    };
+    constexpr uint8_t body[]{
+        0xb8,0x10,0,0x8e,0xd8,             // MOV AX,10h / MOV DS,AX
+        0x8e,0xc0,0x8e,0xd0,              // MOV ES,AX / MOV SS,AX
+        0xb8,0x31,0x28,0xa3,0x20,0,       // MOV [20h],AX
+        0xb8,0,0,0x0f,0x01,0xf0,          // LMSW cannot return to real mode
+        0x0f,0x01,0xe1,                   // SMSW CX
+        0x26,0xa1,0x20,0,                 // MOV AX,ES:[20h]
+        0xbc,0x20,0,0x50,0x5b,            // MOV SP,20h / PUSH AX / POP BX
+        0xf4
+    };
+    const unsigned limit = 3 + sizeof(body) - 1;
+    Memory mem;
+    mem.extended_write_end = 0x140000;
+    auto word = [&](unsigned a, unsigned v) {
+        mem.bytes[a] = uint8_t(v);
+        mem.bytes[a + 1] = uint8_t(v >> 8);
+    };
+    auto descriptor = [&](unsigned index, unsigned base, unsigned last, unsigned rights) {
+        word(gdt + index, last);
+        word(gdt + index + 2, base);
+        word(gdt + index + 4, (rights << 8) | (base >> 16));
+    };
+    auto prepare = [&] {
+        std::copy(std::begin(bootstrap), std::end(bootstrap), mem.bytes.begin());
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + code + 3);
+        word(0x201, 23);
+        word(0x203, gdt);
+        word(0x205, 0xab00 | (gdt >> 16)); // reserved byte ignored
+        descriptor(8, code, limit, 0x9a);
+        descriptor(16, data, 0x21, 0x92);
+        word(data + 0x20, 0);
+        word(data + 0x1e, 0);
+        mem.tick = 0;
+        mem.operands.clear();
+        Begin(dut, true, 0, 0, 0);
+    };
+    auto run = [&](unsigned offset) {
+        const unsigned last = mem.bytes[gdt + 8] | (unsigned(mem.bytes[gdt + 9]) << 8);
+        BusHold request{offset};
+        while (mem.tick < 1024 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+            request.Drive(dut, mem.tick);
+            if (dut.phase == Ts && dut.status == Code && dut.address >= code)
+                Require(dut.address + (dut.lanes == 3) <= code + last, "fetch beyond CS limit");
+            mem.Step(dut);
+        }
+        Require(mem.tick < 1024, "protected entry stalled");
+    };
+    for (unsigned waits : {0u, 2u}) {
+        mem.data_waits = waits;
+        mem.code_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            prepare();
+            run(offset);
+            Require(dut.halted && !dut.unsupported && dut.cs == 8 && dut.ip == limit + 1 &&
+                    dut.register_image[0] == 0xfff12831, "protected far jump or sticky PE");
+            Require((dut.register_image[1] >> 16) == 0x2831 && (dut.register_image[2] & 0xffff) == 0x20,
+                    "protected stack round trip");
+            Require(std::equal(&mem.bytes[0x201], &mem.bytes[0x206], &mem.bytes[0x210]) &&
+                    mem.bytes[0x215] == 0xff, "LGDT/SGDT round trip");
+            Require(mem.bytes[gdt + 13] == 0x9b && mem.bytes[gdt + 21] == 0x93 &&
+                    mem.bytes[data + 0x1e] == 0x31 && mem.bytes[data + 0x1f] == 0x28 &&
+                    mem.bytes[data + 0x20] == 0x31 && mem.bytes[data + 0x21] == 0x28,
+                    "descriptor access bits or segment bases");
+            Require(std::count_if(mem.operands.begin(), mem.operands.end(),
+                    [](const Beat &b) { return b.status == MemWrite; }) == 9,
+                    "missing or repeated write across HOLD");
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+
+    for (unsigned modrm : {0x16u, 0x36u, 0xd0u}) {
+        prepare();
+        mem.bytes[2] = modrm;
+        word(3, modrm == 0x36 ? 0xffff : 0xfffb);
+        // Skip CLI in this isolated operand test.
+        mem.bytes[0] = 0x0f;
+        mem.bytes[1] = 1;
+        run(0);
+        Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system load");
+    }
+    for (unsigned selector : {0u, 4u, 9u, 24u, 0xfff8u}) {
+        prepare();
+        word(sizeof(bootstrap) - 3, selector);
+        run(0);
+        Require(dut.unsupported && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
+                mem.operands.size() == 9, "bad selector issued a descriptor read");
+    }
+    for (unsigned rights : {0x1au, 0x92u, 0xbau, 0x82u}) {
+        prepare();
+        descriptor(8, code, limit, rights);
+        run(0);
+        Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == rights,
+                "invalid code descriptor installed");
+    }
+    prepare();
+    word(gdt + 8, 2);
+    run(0);
+    Require(dut.unsupported && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "far jump beyond limit");
+    prepare();
+    word(gdt + 16, 0x20);
+    run(0);
+    Require(dut.unsupported && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
+            "word straddling data limit");
+    for (unsigned rights : {0x12u, 0x90u, 0x96u, 0x9au}) {
+        prepare();
+        descriptor(16, data, 0x21, rights);
+        run(0);
+        Require(dut.unsupported && dut.cs == 8 && dut.ip == 6 && mem.bytes[gdt + 21] == rights,
+                "invalid or unsupported data descriptor installed");
+    }
+    prepare();
+    word(gdt + 8, 3); // MOV AX,imm16 straddles the CS limit
+    run(0);
+    Require(dut.unsupported && dut.cs == 8 && dut.ip == 3, "partial instruction at CS limit");
+    prepare();
+    word(code + limit - 4, 0x23); // PUSH would span 21h..22h
+    run(0);
+    Require(dut.unsupported && dut.ip == limit - 2 && mem.bytes[data + 0x22] == 0xcc,
+            "stack write beyond SS limit");
+    prepare();
+    mem.bytes[code + 3] = 0x60; // PUSHA must not issue its fast stack write
+    run(0);
+    Require(dut.unsupported && dut.ip == 3 && mem.operands.back().addr == gdt + 13,
+            "unchecked protected stack operation");
+
+    // Memory-form LMSW and reset after an unsupported protected opcode.
+    constexpr uint8_t memory_form[]{0x0f,1,0x36,0x01,0x02, 0x0f,1,0xe1, 0xf4};
+    prepare();
+    std::copy(std::begin(memory_form), std::end(memory_form), mem.bytes.begin());
+    word(0x201, 0x000b);
+    run(0);
+    Require(dut.halted && dut.cx == 0xfffb, "memory LMSW");
+    prepare();
+    mem.bytes[0] = 0x0f; mem.bytes[1] = 1; mem.bytes[2] = 0xe1; mem.bytes[3] = 0xf4;
+    run(0);
+    Require(dut.halted && dut.cx == 0xfff0, "reset did not clear PE");
+    std::cout << "PASS PC286 protected entry, GDT, segment limits, READY and HOLD\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {
@@ -3420,8 +3573,10 @@ int main(int argc, char **argv) {
                         mode == "--branch-sample" ? Suite::BranchSample :
                         mode == "--ports" ? Suite::Ports :
                         mode == "--port-sample" ? Suite::PortSample : Suite::Basic;
-    if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
-        std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
+    const bool protected_entry = argc == 2 && std::string_view(argv[1]) == "--protected-entry";
+    if (!protected_entry && argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
+        std::cerr << "usage: Vfes_286 --protected-entry\n"
+                     "       Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
                      "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
                      "       Vfes_286 --port-sample|--ports|--branch-sample|--branches capture-table\n"
@@ -3433,6 +3588,11 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
+        if (protected_entry) {
+            ProtectedEntry(dut);
+            dut.final();
+            return 0;
+        }
         if (topbench || suite != Suite::Basic) {
             if (topbench) Topbench(dut, argv[2]);
             else Replay(dut, argv[2], suite);

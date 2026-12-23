@@ -2,7 +2,10 @@
 
 // First real-mode 286 execution slice. An enabled rising edge advances one guest clock.
 // Not a board shell. Unsupported opcodes stop explicitly, never turn into NOP.
-module fes_286 (
+module fes_286 #(
+    // Experimental ring-zero bootstrap. Board builds keep the real-mode CPU.
+    parameter bit PROTECTED_ENTRY = 0
+) (
     input  wire        clk, reset, enable, intr, hold,
     output logic       hlda,
     output wire        grantable,
@@ -33,7 +36,7 @@ module fes_286 (
     typedef enum logic [4:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT,
         EU_MULDIV_START, EU_MULDIV_WAIT, EU_DIVIDE_FAULT, EU_SHIFT_START, EU_SHIFT_WAIT, EU_INTA_REQ, EU_INTA_WAIT,
-        EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC
+        EU_OPERAND_ADDRESS, EU_LOADALL, EU_ESC, EU_DESCRIPTOR
     } eu_state_t;
     typedef enum logic [5:0] {
         MEM_STORE, MEM_GPR, MEM_MOV_STORE, MEM_MOV_LOAD, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_CMP_IMMEDIATE,
@@ -47,7 +50,7 @@ module fes_286 (
         STACK_CALL_IP, STACK_CALL_CS, NEAR_CALL_LOAD, NEAR_JUMP_LOAD, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
         IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS,
-        MEM_DT_LIMIT, MEM_DT_BASE, MEM_DT_HIGH
+        MEM_DT_LIMIT, MEM_DT_BASE, MEM_DT_HIGH, MEM_LMSW, MEM_ACCESSED
     } mem_op_t;
     typedef enum logic [1:0] {PTR_LOAD, PTR_JUMP, PTR_CALL} pointer_action_t;
     eu_state_t eu;
@@ -122,6 +125,12 @@ module fes_286 (
     // detects the segment limit before the visible 16-bit IP rolls over.
     wire [23:0] base = seg_base[CS];
     logic [16:0] fetch_ip;
+    logic [15:0] seg_limit [0:3];
+    logic [3:0] descriptor_loaded;
+    logic [3:0] control_bits;
+    wire protected_mode = PROTECTED_ENTRY && control_bits[0];
+    wire [15:0] code_limit = protected_mode ? seg_limit[CS] : 16'hffff;
+    wire past_limit = fetch_ip > {1'b0, code_limit};
     logic [2:0] refill_clocks;
     wire [1:0] refill_slots = refill_clocks[2:1];
     logic [47:0] bytes_q;
@@ -271,7 +280,8 @@ module fes_286 (
             (update & mask);
     endtask
 
-    wire [23:0] source_segment = seg_base[decoded[0].segment_override ? decoded[0].segment_index : DS];
+    wire [1:0] source_index = decoded[0].segment_override ? decoded[0].segment_index : DS;
+    wire [23:0] source_segment = seg_base[source_index];
     wire cold_ready = refill_slots == 2'd3;
     wire instruction_boundary = clocks_left == 0 && (eu == EU_IDLE || out_finish);
     // REP checks INTR before the next iteration. Wait for the final
@@ -286,8 +296,19 @@ module fes_286 (
     wire intr_pending = (instruction_boundary || repeat_boundary) &&
                         intr_eligible && !intr_shadow && flags[IF_BIT] && !unsupported;
     wire take_intr = intr_pending && (!data_busy || repeat_boundary);
-    wire dispatch = instruction_boundary && !intr_pending && cold_ready &&
-                    decoded_count != 0 && !unsupported && !halted;
+    // Until protected exception entry exists, stop before even the fast
+    // stack/string bus paths can issue an unchecked access.
+    wire [15:0] stack_offset = op[3] ? gpr[SP] : push_offset;
+    wire pm_stack = op[7:4] == 4'h5 && descriptor_loaded[SS] && stack_offset < seg_limit[SS];
+    wire pm_supported = pm_stack || op inside {8'h90,8'hea,8'hfa,8'hf4} || op[7:4] == 4'hb ||
+                        (mode == 3 && (op == 8'h8c || op == 8'h8e ||
+                         (decoded[0].system_group && reg_field inside {4,6}))) ||
+                        (op[7:2] == 6'h28 && descriptor_loaded[source_index] &&
+                         source_index != CS &&
+                         {1'b0, insn[23:8]} + 17'(word_op) <= {1'b0, seg_limit[source_index]});
+    wire dispatch_ready = instruction_boundary && !intr_pending && cold_ready &&
+                          decoded_count != 0 && !unsupported && !halted;
+    wire dispatch = dispatch_ready && (!protected_mode || pm_supported);
     wire [15:0] dispatch_ip = out_finish ? io_next_ip : ip;
     wire [15:0] next_ip = dispatch_ip + 16'(decoded[0].length);
     wire decode = decoded_bytes_ready && (decoded_count < 3 || dispatch) &&
@@ -307,7 +328,7 @@ module fes_286 (
     // physical address while keeping the segment limit relative to IP.
     function automatic [1:0] code_lanes(input logic base_odd, input logic [15:0] offset);
         if (base_odd ^ offset[0]) return 2'b10;
-        return offset == 16'hffff ? 2'b01 : 2'b11;
+        return offset == code_limit ? 2'b01 : 2'b11;
     endfunction
     wire [1:0] fetch_lanes = code_lanes(base[0], fetch_ip[15:0]);
     wire [1:0] restart_lanes = code_lanes(branch_base[0], branch_ip);
@@ -336,7 +357,7 @@ module fes_286 (
     // access. A normal real-mode far transfer reloads writable CS.
     logic cs_read_only;
     wire code_override = decoded[0].segment_override && decoded[0].segment_index == CS;
-    wire modifies_rm = decoded[0].system_group ||
+    wire modifies_rm = (decoded[0].system_group && (reg_field < 2 || reg_field == 4)) ||
                        (op inside {8'h86, 8'h87, 8'h88, 8'h89, 8'h8c, 8'h8f, 8'hc6, 8'hc7}) ||
                        (op[7:1] == 7'h7b && reg_field inside {2,3}) || grouped_incdec ||
                        ((op inside {8'hc0,8'hc1,8'hd0,8'hd1,8'hd2,8'hd3}) && effective_shift_count != 0) ||
@@ -351,19 +372,28 @@ module fes_286 (
     wire [23:0] load_address;
     wire [15:0] load_flags, load_ip;
     // Intel 210498-005 section 10.1 specifies MSW=FFF0h and the
-    // real-mode IDT. LOADALL is the only supported way to change
-    // the GDT or low machine control bits in this real-mode core.
-    wire [3:1] msw;
-    wire [15:0] machine_status = {12'hfff, msw, 1'b0};
-    wire [23:0] gdt_base;
-    wire [15:0] gdt_limit;
+    // real-mode IDT. Commit LOADALL and LGDT only after the final read.
+    wire [3:1] load_msw;
+    wire [23:0] load_gdt_base;
+    wire [15:0] load_gdt_limit;
+    logic [23:0] gdt_base;
+    logic [15:0] gdt_limit;
+    // Keep the existing LOADALL registers on real-mode builds.
+    wire [3:1] msw = PROTECTED_ENTRY ? control_bits[3:1] : load_msw;
+    wire [15:0] machine_status = {12'hfff, msw, protected_mode};
+    wire [15:0] active_gdt_limit = PROTECTED_ENTRY ? gdt_limit : load_gdt_limit;
+    wire [23:0] active_gdt_base = PROTECTED_ENTRY ? gdt_base : load_gdt_base;
+    logic [15:0] table_limit, table_low, descriptor_selector, descriptor_ip;
+    logic [7:0] descriptor_high;
+    logic [1:0] descriptor_target;
+    wire [23:0] descriptor_base = {descriptor_high, table_low};
     wire load_code_read_only;
     wire [7:0][15:0] load_gpr;
     wire [3:0][15:0] load_selector;
     wire [3:0][23:0] load_base;
     fes_286_loadall state_load (
         .clk(clk), .reset(reset), .enable(enable), .start(loadall_start),
-        .msw(msw), .gdt_base(gdt_base), .gdt_limit(gdt_limit), .code_read_only(load_code_read_only),
+        .msw(load_msw), .gdt_base(load_gdt_base), .gdt_limit(load_gdt_limit), .code_read_only(load_code_read_only),
         .admitted(accept && load_request), .completed(complete && status == MEMR),
         .stretched((phase == 2 && !ready) || (hlda && load_request)), .rdata(rdata),
         .request(load_request), .address(load_address), .finish(load_finish), .invalid(load_invalid),
@@ -380,7 +410,7 @@ module fes_286 (
     wire fetch = !(transfer_queued && cold_ready) && !imul_disp8_hold &&
                  !loadall && !loadall_start && !halted && !unsupported && !take_intr &&
                  !cmp_prefetch_hold && !operand_fetch_hold &&
-                 eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !fetch_ip[16] &&
+                 eu != EU_INTA_REQ && eu != EU_INTA_WAIT && !past_limit &&
                  next_byte_count + (one_byte ? 4'd1 : 4'd2) <= 4'd6 &&
                  !(refill_after_branch && halt_queued &&
                    (cold_ready || (refill_slots == 2 && code_done)));
@@ -518,10 +548,11 @@ module fes_286 (
                         mem_op == ENTER_READ || (mem_op == ENTER_COPY && frame_left > 1));
     wire frame_store = mem_op == ENTER_READ || frame_left == 1;
     wire [15:0] frame_next = frame_store ? frame_target : frame_source;
+    // Reuse the three-word transfer for LGDT and GDT descriptor reads.
     // SGDT/SIDT store a 16-bit limit, 24-bit base and a reserved
     // byte. The 286 leaves that byte undefined. Drive FFh.
     wire table_chain = eu == EU_DATA_WAIT && (mem_op == MEM_DT_LIMIT || mem_op == MEM_DT_BASE);
-    wire [23:0] table_base = mem_dest[0] ? 24'd0 : gdt_base;
+    wire [23:0] table_base = mem_dest[0] ? 24'd0 : active_gdt_base;
     wire [15:0] table_next = mem_op == MEM_DT_LIMIT ? table_base[15:0] : {8'hff, table_base[23:16]};
     // A divide error chains the three stack writes and two IVT reads.
     wire [15:0] entry_next_push = push_offset - 16'd2;
@@ -587,6 +618,19 @@ module fes_286 (
         saved_next_ip <= ip;
         clocks_left <= 0;
         continue_memory(INT_PUSH_FLAGS, 1, 1, seg_base[SS], push_offset, flags);
+    endtask
+
+    // A selector names an eight-byte slot even though only its first
+    // six bytes carry 286 state. Restrict this path to GDT and RPL zero.
+    task automatic read_descriptor(input logic [1:0] target, input logic [15:0] selector, offset);
+        if (selector == 0 || selector[2:0] != 0 || {selector[15:3], 3'b111} > active_gdt_limit)
+            unsupported <= 1;
+        else begin
+            descriptor_selector <= selector;
+            descriptor_target <= target;
+            descriptor_ip <= offset;
+            access_memory(MEM_DT_LIMIT, 0, 1, active_gdt_base, selector, 0, 0);
+        end
     endtask
 
     task automatic delay_operand(input logic word_access);
@@ -721,6 +765,11 @@ module fes_286 (
             segment[CS] <= replay ? replay_cs : 16'hf000;
             seg_base[CS] <= replay ? {4'd0, replay_cs, 4'd0} : 24'hff0000;
             flags <= replay ? loaded_flags(replay_flags) : 16'h0002;
+            control_bits <= 0;
+            gdt_base <= 0;
+            gdt_limit <= 0;
+            descriptor_loaded <= 0;
+            for (int i = 0; i < 4; i++) seg_limit[i] <= 16'hffff;
             branch_cs <= 0;
             branch_base <= 0;
             mem_op <= MEM_STORE;
@@ -824,7 +873,7 @@ module fes_286 (
             if (!cold_ready) begin
                 if (code_done)
                     refill_clocks <= refill_clocks + 3'd2;
-                else if (fetch_ip[16] && phase == 0)
+                else if (past_limit && phase == 0)
                     refill_clocks <= refill_clocks + 3'd1;
             end
 
@@ -863,10 +912,28 @@ module fes_286 (
                             segment[i] <= load_selector[i];
                             seg_base[i] <= load_base[i];
                         end
+                        control_bits <= {load_msw, 1'b0};
+                        gdt_base <= load_gdt_base;
+                        gdt_limit <= load_gdt_limit;
                         ip <= load_ip;
                         cs_read_only <= load_code_read_only;
                         flags <= loaded_flags(load_flags);
                         redirect_to(load_ip, load_selector[CS], load_base[CS], 1);
+                    end
+                end
+                EU_DESCRIPTOR: begin
+                    // A fault or stalled accessed-bit write must never expose
+                    // a partially installed segment cache.
+                    descriptor_loaded[descriptor_target] <= 1;
+                    seg_limit[descriptor_target] <= table_limit;
+                    if (descriptor_target == CS) begin
+                        cs_read_only <= 1;
+                        redirect_to(descriptor_ip, descriptor_selector, descriptor_base, 1);
+                    end else begin
+                        segment[descriptor_target] <= descriptor_selector;
+                        seg_base[descriptor_target] <= descriptor_base;
+                        if (descriptor_target == SS) intr_shadow <= 1;
+                        finish_memory();
                     end
                 end
                 EU_REDIRECT:
@@ -971,11 +1038,36 @@ module fes_286 (
                             end
                         end
                         MEM_DT_LIMIT, MEM_DT_BASE: begin
+                            if (!mem_write) begin
+                                if (mem_op == MEM_DT_LIMIT) table_limit <= data_rdata;
+                                else table_low <= data_rdata;
+                            end
                             mem_address <= mem_address + 24'd2;
                             mem_op <= mem_op == MEM_DT_LIMIT ? MEM_DT_BASE : MEM_DT_HIGH;
                         end
                         MEM_DT_HIGH: begin
-                            clocks_left <= mem_dest[0] ? 3 : 2;
+                            if (!PROTECTED_ENTRY || mem_write) begin
+                                clocks_left <= mem_dest[0] ? 3 : 2;
+                                finish_memory();
+                            end else if (mem_dest == 2) begin // LGDT
+                                gdt_limit <= table_limit;
+                                gdt_base <= {data_rdata[7:0], table_low};
+                                finish_memory();
+                            end else begin
+                                // Present DPL0, readable nonconforming code or
+                                // writable expand-up data. Bit 0 is accessed.
+                                descriptor_high <= data_rdata[7:0];
+                                if (descriptor_target == CS ?
+                                    (data_rdata[15:9] != 7'h4d || descriptor_ip > table_limit) :
+                                    (data_rdata[15:9] != 7'h49)) unsupported <= 1;
+                                else if (data_rdata[8]) eu <= EU_DESCRIPTOR;
+                                else continue_memory(MEM_ACCESSED, 1, 0, mem_address, 1,
+                                                     {8'd0, data_rdata[15:9], 1'b1});
+                            end
+                        end
+                        MEM_ACCESSED: eu <= EU_DESCRIPTOR;
+                        MEM_LMSW: begin
+                            control_bits <= data_rdata[3:0] | {3'd0, protected_mode};
                             finish_memory();
                         end
                         MEM_GPR, MEM_MOV_LOAD: begin
@@ -1320,11 +1412,13 @@ module fes_286 (
             // limit. A pending transfer can still discard a speculative
             // partial instruction, so wait until the EU and FIFO are idle.
             if (eu == EU_IDLE && clocks_left == 0 && !take_intr && !halted &&
-                fetch_ip[16] && phase == 0 && decoded_count == 0 &&
-                candidate_count != 0 && !decoded_bytes_ready)
+                past_limit && phase == 0 && decoded_count == 0 &&
+                (candidate_count != 0 || protected_mode) && !decoded_bytes_ready)
                 unsupported <= 1;
 
-            if (take_intr) begin
+            if (protected_mode && (take_intr || (dispatch_ready && !pm_supported)))
+                unsupported <= 1;
+            else if (take_intr) begin
                 halted <= 0;
                 saved_next_ip <= dispatch_ip;
                 inta_second <= 0;
@@ -1343,6 +1437,14 @@ module fes_286 (
                 else casez (op)
                     8'h0f: if (loadall_start) eu <= EU_LOADALL;
                     else if (!decoded[0].system_group) unsupported <= 1;
+                    else if (PROTECTED_ENTRY && reg_field == 2 && mode != 3 && ea_offset <= 16'hfffa)
+                        access_memory(MEM_DT_LIMIT, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                    else if (PROTECTED_ENTRY && reg_field == 6) begin // LMSW cannot clear PE
+                        if (mode == 3) begin
+                            control_bits <= gpr[rm][3:0] | {3'd0, protected_mode};
+                            ip <= next_ip;
+                        end else access_memory(MEM_LMSW, 0, 1, ea_seg, ea_offset, 0, 0);
+                    end
                     else if (reg_field == 4) begin // SMSW
                         if (mode == 3) begin
                             write_reg(rm, 1, machine_status);
@@ -1351,7 +1453,7 @@ module fes_286 (
                         end else access_memory(MEM_MOV_STORE, 1, 1, ea_seg, ea_offset, machine_status, 0);
                     end else if (reg_field < 2 && mode != 3 && ea_offset <= 16'hfffa) begin // SGDT/SIDT
                         access_memory(MEM_DT_LIMIT, 1, 1, ea_seg, ea_offset,
-                                      reg_field[0] ? 16'h03ff : gdt_limit, reg_field);
+                                      reg_field[0] ? 16'h03ff : active_gdt_limit, reg_field);
                     end else unsupported <= 1;
                     8'h90: begin ip <= next_ip; clocks_left <= register_delay(3, 1); end
                     8'hb?: begin
@@ -1384,7 +1486,9 @@ module fes_286 (
                             clocks_left <= first_after_refill ? 5 : 3;
                         end
                     end
-                    8'heb, 8'he9, 8'hea: begin
+                    8'heb, 8'he9, 8'hea: if (protected_mode)
+                        read_descriptor(CS, insn[39:24], insn[23:8]);
+                    else begin
                         if (op == 8'hea) cs_read_only <= 0;
                         branch_ip <= op == 8'hea ? insn[23:8] :
                                      next_ip + (op == 8'he9 ? insn[23:8] : {{8{insn[15]}}, insn[15:8]});
@@ -1523,12 +1627,16 @@ module fes_286 (
                         end
                     end
                     8'h8c, 8'h8e: if (!reg_field[2] && !(op[1] && reg_field[1:0] == CS)) begin
-                        if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
-                        if (mode == 3) begin
+                        if (protected_mode && op[1]) read_descriptor(reg_field[1:0], gpr[rm], 0);
+                        else if (mode == 3) begin
+                            if (op[1] && reg_field[1:0] == SS) intr_shadow <= 1;
                             if (op[1]) load_segment(reg_field[1:0], gpr[rm]);
                             else write_reg(rm, 1, segment[reg_field[1:0]]);
                             ip <= next_ip;
-                        end else if (op[1]) access_memory(MEM_SEG, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                        end else if (op[1]) begin
+                            if (reg_field[1:0] == SS) intr_shadow <= 1;
+                            access_memory(MEM_SEG, 0, 1, ea_seg, ea_offset, 0, reg_field);
+                        end
                         else access_memory(MEM_STORE, 1, 1, ea_seg, ea_offset, segment[reg_field[1:0]], 0);
                     end else unsupported <= 1;
                     8'h8d: if (mode != 3) begin

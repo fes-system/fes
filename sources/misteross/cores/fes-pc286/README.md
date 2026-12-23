@@ -12,6 +12,30 @@ From the repo root, with Verilator, GNU binutils for x86, mtools and a C++ compi
 make -C sources/misteross sim-fes-pc286
 ```
 
+## Experimental protected-mode entry
+
+Run `make -C sources/misteross sim-fes-pc286-protected` for the ring 0
+bootstrap test. It sets the native CPU parameter `PROTECTED_ENTRY=1`.
+The normal native regression also runs this separate build. DE10 and
+DE25 keep the parameter off.
+
+The guest loads an odd-addressed GDT with LGDT, reads it back with SGDT,
+sets PE with LMSW and far-jumps to code above 1 MiB. It loads DS, ES and
+SS from registers, accesses data through DS and ES and pushes and pops
+a word through SS. The test checks the accessed bits, sticky PE, reset,
+fetch and operand limits, and READY and HOLD throughout the transition.
+
+The supported descriptors are present ring 0 readable nonconforming code
+and writable expand-up data with GDT selectors at RPL 0. Protected
+execution currently admits direct far jumps, register SMSW and LMSW,
+immediate register moves, register transfers to and from segment registers,
+accumulator moves with direct offsets through loaded data segments,
+general-register PUSH and POP, CLI, NOP and HLT. Other operations,
+protected interrupts and invalid descriptors stop with `unsupported`.
+The core has no protected fault delivery, IDT gates, LDT, task switching
+or privilege transitions yet. Windows 3.1 Standard Mode remains a target.
+The new path has no silicon timing calibration.
+
 ## First-party timing slice
 
 `sim-fes-pc286-native` advances the RTL by one guest clock per tick.
@@ -831,8 +855,8 @@ bits above PE and the global table base and limit. The interrupt table
 stays at 000000h with limit 03FFh. The table stores write a limit, a
 24-bit base and FFh in three words. Directed tests check the results,
 lane order, odd addresses, HOLD, READY and segment limits. Their timing
-has no hardware replay yet. LMSW, protected mode, task switching and
-descriptor lookups remain outside this subset.
+has no hardware replay yet. The [protected entry test](#experimental-protected-mode-entry)
+uses a separate CPU configuration.
 
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \
