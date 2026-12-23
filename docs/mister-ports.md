@@ -147,7 +147,9 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
 the fork PR that changes them and again in the pin PR that moves to it:
 `fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
-constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
+for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
+`fes/ddram.toml` (the shell's README says which cores may ask for it).
 Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
