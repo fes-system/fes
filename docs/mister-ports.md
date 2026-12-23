@@ -152,6 +152,12 @@ a table, and a controller clock faster than the chips allow at that CAS
 latency (100 MHz at CAS 2, 166.667 MHz at CAS 3). Board SDRAM notes:
 [DE25 board SDRAM](de25-sdram.md).
 
+Each basis in `fes/signoff.toml` gives the exact `count` of rows it covers.
+Quartus reports some bounded crossings in one fit and not in the next, the
+shell's own among them. Such a basis adds `minimum`, the fewest rows a fit
+reports, down to `0`; it never covers more than its count, and the port
+keeps the crossing's constraint in `fes/port.sdc` either way.
+
 ### Check, pin and sync
 
 Forks call the reusable workflows at tag `port-workflows-v4`:
