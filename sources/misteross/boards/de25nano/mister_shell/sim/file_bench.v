@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bench top for the shell's file and key paths (sim.py --file, sim/file_tb.cpp): the
+// Bench top for the shell's file, key and disk paths (sim.py --file, sim/file_tb.cpp): the
 // MMIO transport, the GP crossing, the file burst and the HPS link as
 // fes_de25_mister_shell connects them, in front of the shell's own hps_io
-// with the core's ioctl_* and PS/2 keyboard brought out to the bench.
+// with the core's ioctl_*, PS/2 keyboard and SD slot 2 brought out to the bench.
 module file_bench #(
     parameter WIDE = 1
 ) (
@@ -24,7 +24,19 @@ module file_bench #(
     output wire [15:0] ioctl_dout,
     output wire [10:0] ps2_key,
     output wire        ps2_kbd_clk,
-    output wire        ps2_kbd_data
+    output wire        ps2_kbd_data,
+    output wire [2:0]  img_mounted,
+    output wire        img_readonly,
+    output wire [63:0] img_size,
+    input  wire [31:0] sd_lba,
+    input  wire [5:0]  sd_blk_cnt,
+    input  wire        sd_rd,
+    input  wire        sd_wr,
+    output wire [2:0]  sd_ack,
+    output wire [13:0] sd_buff_addr,
+    output wire [15:0] sd_buff_dout,
+    input  wire [15:0] sd_buff_din,
+    output wire        sd_buff_wr
 );
     wire run, gpo_write, gpo_busy, file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     wire [31:0] gpo_data, gpi;
@@ -80,18 +92,33 @@ module file_bench #(
     assign hps_bus[31:16] = io_din;
 
     wire [15:0] dout;
+    wire [15:0] sd_dout;
+    wire [31:0] slot_lba [3];
+    wire [5:0] slot_blk_cnt [3];
+    wire [WIDE ? 15 : 7:0] slot_din [3];
+    assign slot_lba[0] = ~sd_lba, slot_lba[1] = ~sd_lba, slot_lba[2] = sd_lba;
+    assign slot_blk_cnt[0] = 6'd0, slot_blk_cnt[1] = 6'd0, slot_blk_cnt[2] = sd_blk_cnt;
+    assign slot_din[0] = '1, slot_din[1] = '1, slot_din[2] = sd_buff_din[WIDE ? 15 : 7:0];
     localparam CONF_STR = {"FILE;;", "F0,BIN,Load;"};
-    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE), .PS2DIV(20)) hps_io (
+    hps_io #(.CONF_STR(CONF_STR), .WIDE(WIDE), .PS2DIV(20), .VDNUM(3)) hps_io (
         .clk_sys(core_clk), .HPS_BUS(hps_bus), .EXT_BUS(),
         .ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(ioctl_wr),
         .ioctl_addr(ioctl_addr), .ioctl_dout(dout[WIDE ? 15 : 7:0]), .ioctl_wait(ioctl_wait),
+        .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
+        .sd_lba(slot_lba), .sd_blk_cnt(slot_blk_cnt), .sd_rd({sd_rd, 2'b00}), .sd_wr({sd_wr, 2'b00}),
+        .sd_ack(sd_ack), .sd_buff_addr(sd_buff_addr[WIDE ? 12 : 13:0]), .sd_buff_dout(sd_dout[WIDE ? 15 : 7:0]),
+        .sd_buff_din(slot_din), .sd_buff_wr(sd_buff_wr),
         .ps2_key(ps2_key), .ps2_kbd_clk_out(ps2_kbd_clk), .ps2_kbd_data_out(ps2_kbd_data),
         .ps2_kbd_clk_in(1'b1), .ps2_kbd_data_in(1'b1), .ps2_mouse_clk_in(1'b1), .ps2_mouse_data_in(1'b1),
         .ioctl_upload_req(1'b0), .ioctl_upload_index(8'd0), .ioctl_din({(WIDE ? 16 : 8){1'b0}})
     );
     generate if (!WIDE) begin : narrow
         assign dout[15:8] = 8'd0;
+        assign sd_dout[15:8] = 8'd0;
+    end else begin : words
+        assign sd_buff_addr[13] = 1'b0;
     end endgenerate
+    assign sd_buff_dout = sd_dout;
     assign ioctl_dout = dout;
     /* verilator lint_on PINCONNECTEMPTY */
 endmodule
