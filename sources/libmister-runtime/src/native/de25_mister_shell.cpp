@@ -54,7 +54,7 @@ bool CaseEqual(const std::string& a, const char* b)
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 {
-	if (!value || (offset & 3u) || offset > FesMisterShellAspectOffset)
+	if (!value || (offset & 3u) || offset > FesMisterShellAudioCapPopOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
@@ -66,7 +66,8 @@ Error De25MisterShellMmio::Write32(std::uint32_t offset, std::uint32_t value)
 {
 	if (offset != FesMisterShellControlOffset && offset != FesMisterShellGpoOffset &&
 		offset != FesMisterShellDisplayOffset && offset != FesMisterShellFaultOffset &&
-		offset != FesMisterShellFileDataOffset && offset != FesMisterShellFileCommitOffset)
+		offset != FesMisterShellFileDataOffset && offset != FesMisterShellFileCommitOffset &&
+		offset != FesMisterShellAudioCapCsrOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell write registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Write32(De25MisterShellCpuBase + offset, value);
@@ -324,6 +325,36 @@ Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary, s
 	*ary = static_cast<std::uint16_t>(shape & 0x1fffu);
 	*rotation = static_cast<std::uint8_t>((shape >> 29) & 3u);
 	return {};
+}
+
+Hardware::AudioCaptureFifoRead De25MisterShellSpi::ReadAudioCaptureFifo(
+	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
+{
+	if (frames_read) *frames_read = 0;
+	if (!stereo_out || max_frames == 0 || !frames_read || minor_ < 10u)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	std::uint32_t csr = 0;
+	if (!mmio_.Read32(FesMisterShellAudioCapCsrOffset, &csr).ok() ||
+		(csr >> 16) != FesMisterShellAudioCapMagic)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	if (clear_first) {
+		if (!mmio_.Write32(FesMisterShellAudioCapCsrOffset, FesMisterShellAudioCapClear).ok())
+			return Hardware::AudioCaptureFifoRead::unavailable;
+		if (!mmio_.Read32(FesMisterShellAudioCapCsrOffset, &csr).ok() ||
+			(csr >> 16) != FesMisterShellAudioCapMagic)
+			return Hardware::AudioCaptureFifoRead::unavailable;
+	}
+	const std::size_t level = static_cast<std::size_t>(csr & FesMisterShellAudioCapLevelMask);
+	const std::size_t count = std::min(level, max_frames);
+	std::size_t got = 0;
+	for (; got < count; ++got) {
+		std::uint32_t word = 0;
+		if (!mmio_.Read32(FesMisterShellAudioCapPopOffset, &word).ok()) break;
+		stereo_out[got * 2] = static_cast<std::int16_t>(word >> 16);
+		stereo_out[got * 2 + 1] = static_cast<std::int16_t>(word & 0xffffu);
+	}
+	*frames_read = got;
+	return Hardware::AudioCaptureFifoRead::ok;
 }
 
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
@@ -1007,7 +1038,7 @@ void De25MisterShellCoreDriver::BeginSession()
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
-	shell_seen_ = identified_ = wide_ = file_sent_ = false;
+	shell_seen_ = identified_ = audio_running_ = wide_ = file_sent_ = false;
 	status_.fill(0);
 	chosen_.fill(0);
 	config_.clear();
@@ -1156,6 +1187,7 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
+	audio_running_ = false;
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
 }
@@ -1653,9 +1685,23 @@ CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std:
 	if (!identified_) return {Unidentified(), false, {}};
 	Error error = shell_.SetRun(true, deadline);
 	if (error.ok()) error = Status(false, deadline);
+	if (error.ok()) audio_running_ = true;
 	CoreDriverResult result{error, true, {}};
 	result.execution_may_have_run = true;
 	return result;
+}
+
+Hardware::AudioCaptureFifoRead De25MisterShellCoreDriver::ReadAudioCaptureFifo(
+	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
+{
+	if (frames_read) *frames_read = 0;
+	if (!stereo_out || max_frames == 0 || !frames_read)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return Hardware::AudioCaptureFifoRead::busy;
+	if (!identified_ || !shell_seen_ || !audio_running_)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	return shell_.ReadAudioCaptureFifo(stereo_out, max_frames, frames_read, clear_first);
 }
 
 } } // namespace mister::native
