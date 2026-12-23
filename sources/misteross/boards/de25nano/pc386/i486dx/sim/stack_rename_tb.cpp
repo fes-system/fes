@@ -27,10 +27,15 @@ struct Instruction {
     bool wait = false;
 };
 constexpr Instruction fwait{0, 0, 0, false, true};
+constexpr Instruction fst_m32{0x115, 1, 0, true}; // FST m32real
 constexpr Instruction fstp{0x11d, 1, 0, true}; // FSTP m32real
+constexpr Instruction fistp_m32{0x31d, 5, 0, true}; // FISTP m32int
 constexpr Instruction fnstsw{0x73d, 4, 0, true}; // FNSTSW m16
 constexpr Instruction div_st1{0x0f1};
 Instruction fld(uint32_t bits) { return {0x105, 1, bits}; } // FLD m32real
+Instruction fild_m32(uint32_t bits) { return {0x305, 5, bits}; } // FILD m32int
+Instruction fcom_m32(uint32_t bits) { return {0x015, 1, bits}; } // FCOM m32real
+Instruction fcomp_m32(uint32_t bits) { return {0x01d, 1, bits}; } // FCOMP m32real
 Instruction fxch(unsigned i) { return {0x1c8u + i}; }
 Instruction pop_arithmetic(bool multiply, unsigned i) { return {(multiply ? 0x6c8u : 0x6c0u) + i}; }
 
@@ -360,6 +365,272 @@ void mixed(unsigned seed, bool pops) {
     }
     b.snapshot();
 }
+void overlap_directed() {
+    // II=1 back-to-back independent FMUL/FADD with FXCH renaming.
+    {
+        Bus b("ovl-ii1-indep");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32 (narrow-24: 1.5)
+        b.issue(fxch(1));
+        b.issue({0x005, 1, 0x40200000u}); // FADD m32 (2.5)
+        b.issue(fxch(2));
+        b.issue({0x00d, 1, 0x3f000000u}); // FMUL m32 (0.5)
+        b.issue(fxch(3));
+        b.issue({0x025, 1, 0x3f800000u}); // FSUB m32 (1.0)
+        b.issue(fxch(4));
+        b.issue({0x02d, 1, 0x40800000u}); // FSUBR m32 (4.0)
+        b.snapshot();
+    }
+    // RAW chain hitting p4 -> wb_reg -> p1 forwarding and stalled p1..p3 hazards.
+    {
+        Bus b("ovl-raw-chain");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // ST0 *= 1.5
+        b.issue({0x005, 1, 0x3f800000u}); // ST0 += 1.0 (depends on prior FMUL)
+        b.issue({0x00d, 1, 0x40000000u}); // ST0 *= 2.0
+        b.issue({0x0c0});                 // FADD ST0, ST0 (both operands depend)
+        b.issue({0x00d, 1, 0x3e800000u}); // ST0 *= 0.25
+        b.snapshot();
+    }
+    // Narrow-24 vs wide-64 FMUL (via repeated FDIV to create non-zero low 40 bits).
+    {
+        Bus b("ovl-wide64-fmul");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x3f800000u)); // 1.0
+        b.issue(div_st1);          // ST0 = 1/3 (non-zero low 40 bits)
+        b.drain();
+        b.issue({0x0c8});          // FMUL ST0, ST0 (wide-64)
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32 (mixed wide-64 * narrow-24 -> wide-64)
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40a00000u}); // FMUL m32 (narrow-24 * narrow-24)
+        b.issue({0x0c9});          // FMUL ST0, ST1 (wide-64 back-to-back)
+        b.snapshot();
+    }
+    // Masked underflow (tininess-after-rounding rnd_stall) and masked overflow.
+    {
+        Bus b("ovl-underflow-overflow");
+        // Build tiny normal near 2^-16382: 2^-120 * 2^-120... use repeated squaring of 2^-126.
+        b.issue(fld(0x00800000u)); // min normal f32 (2^-126)
+        b.drain();
+        for (int k = 0; k < 7; ++k) b.issue({0x0c8}); // 2^-126 -> 2^-252 -> ... -> 2^-16128
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16254
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16380
+        b.issue({0x00d, 1, 0x3d800000u}); // * 2^-4 = 2^-16384 (tiny denormal!)
+        b.issue({0x005, 1, 0x3f800000u}); // consume right after underflow
+        // Overflow: square max normal f32 repeatedly.
+        b.issue(fld(0x7f7fffffu));
+        b.issue({0x0c8}); // ~2^256
+        for (int k = 0; k < 6; ++k) b.issue({0x0c8}); // hits masked overflow (+Inf, OE, PE, C1)
+        b.snapshot();
+    }
+    // DC/DE FSUB/FSUBR polarity check (ST(i),ST(0) vs ST(0),ST(i)).
+    {
+        Bus b("ovl-dc-de-sub");
+        b.setup();
+        b.issue({0x4e1}); // DC E1: FSUBR ST(1), ST(0) = ST(0) - ST(1)
+        b.issue({0x4e9}); // DC E9: FSUB  ST(1), ST(0) = ST(1) - ST(0)
+        b.issue({0x6e2}); // DE E2: FSUBRP ST(2), ST(0) = ST(0) - ST(2), pop
+        b.issue({0x6ea}); // DE EA: FSUBP  ST(2), ST(0) = ST(2) - ST(0), pop
+        b.issue({0x6e0}); // DE E0: FSUBRP ST(0), ST(0), pop
+        b.issue({0x6e8}); // DE E8: FSUBP  ST(0), ST(0), pop
+        b.snapshot();
+    }
+    // FCHS/FABS/FLD ST(i)/FST(P) ST(i) overlap + empty-stack fallback.
+    {
+        Bus b("ovl-unary-ops");
+        b.setup();
+        b.issue({0x1e0}); // FCHS
+        b.issue({0x1e1}); // FABS
+        b.issue({0x1c2}); // FLD ST(2)
+        b.issue({0x5d1}); // FST ST(1)
+        b.issue({0x5d9}); // FSTP ST(1)
+        b.issue({0x5d8}); // FSTP ST(0)
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL ST0, 2.0
+        b.issue({0x1e0}); // FCHS consuming in-flight FMUL
+        b.snapshot();
+        // Empty-stack fallbacks through q_start decode.
+        Bus e("ovl-unary-empty");
+        e.issue({0x1e0}); // FCHS empty
+        e.issue({0x1e1}); // FABS empty
+        e.issue({0x1c1}); // FLD ST(1) empty
+        e.issue({0x5d1}); // FST ST(1) empty
+        e.issue({0x5d8}); // FSTP ST(0) empty
+        e.snapshot();
+    }
+    // Codex P1 regression: tiny underflow reaching p4 (rnd_stall) while an
+    // independent younger arithmetic op occupies p1.
+    {
+        Bus b("ovl-rnd-stall-indep-p1");
+        b.issue(fld(0x41200000u)); // ST(2) = 10.0
+        b.issue(fld(0x40400000u)); // ST(1) = 3.0
+        b.issue(fld(0x00800000u)); // ST(0) = 2^-126
+        b.drain();
+        for (int k = 0; k < 7; ++k) b.issue({0x0c8}); // 2^-16128
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16254
+        b.issue({0x00d, 1, 0x00800000u}); // 2^-16380
+        b.drain();
+        // Issue tiny multiply (hits rnd_stall 3 cycles later in p4), then
+        // immediately FXCH to unrelated registers and issue independent ops
+        // so one occupies p1 on the exact cycle rnd_stall asserts.
+        b.issue({0x00d, 1, 0x3d800000u}); // ST(0) = 2^-16384 (tiny -> rnd_stall)
+        b.issue(fxch(1));                  // bring 3.0 to ST(0)
+        b.issue({0x005, 1, 0x3fc00000u}); // ST(0) += 1.5 (p3)
+        b.issue(fxch(2));                  // bring 10.0 to ST(0)
+        b.issue({0x00d, 1, 0x40000000u}); // ST(0) *= 2.0 (p2)
+        b.issue(fxch(1));                  // swap back
+        b.issue({0x005, 1, 0x40a00000u}); // independent add (p1 during rnd_stall!)
+        b.snapshot();
+    }
+    // Codex P2 regression: DC arithmetic with occupied ST(0) and empty ST(i)
+    // must leave ST(i) occupied with real indefinite and IE|SF set.
+    {
+        Bus b("ovl-dc-empty-dst");
+        b.issue(fld(0x3f800000u)); // ST(0) = 1.0 only
+        b.drain();
+        b.issue({0x4c1}); // DC C1: FADD ST(1), ST(0) (ST(1) empty)
+        b.snapshot();
+        if (((b.top.tw_o >> (2 * ((b.top.sw_o >> 11) + 1 & 7))) & 3u) == 3u)
+            throw std::runtime_error("DC FADD into empty ST(1) left destination empty");
+        if ((b.top.sw_o & 0x41u) != 0x41u)
+            throw std::runtime_error("DC FADD into empty ST(1) did not set IE|SF");
+
+        Bus b2("ovl-dc-empty-dst-mul");
+        b2.issue(fld(0x40000000u)); // ST(0) = 2.0 only
+        b2.drain();
+        b2.issue({0x4ca}); // DC CA: FMUL ST(2), ST(0) (ST(2) empty)
+        b2.snapshot();
+        if (((b2.top.tw_o >> (2 * ((b2.top.sw_o >> 11) + 2 & 7))) & 3u) == 3u)
+            throw std::runtime_error("DC FMUL into empty ST(2) left destination empty");
+        if ((b2.top.sw_o & 0x41u) != 0x41u)
+            throw std::runtime_error("DC FMUL into empty ST(2) did not set IE|SF");
+    }
+    // Fast-path FILD m32, FISTP m32, FST/FSTP m32, FCOM/FCOMP/FCOMPP + FNSTSW.
+    {
+        Bus b("ls-fast-fild");
+        for (uint32_t v : {0u, 1u, 0xffffffffu, 0x7fffffffu, 0x80000000u, 12345u, 0xffffc001u, 2u})
+            b.issue(fild_m32(v));
+        b.issue(fild_m32(42u)); // stack overflow -> scalar fallback
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fild-overlap");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32
+        b.issue(fild_m32(7u));             // push during in-flight FMUL
+        b.issue({0x005, 1, 0x3f800000u}); // FADD m32 -> 8.0
+        b.issue(fistp_m32);                // 8
+        b.issue(fild_m32(0xfffffffau));    // -6
+        b.issue({0x00d, 1, 0x40000000u}); // * 2.0 = -12.0
+        b.issue(fst_m32);
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fistp-cases");
+        // All ranges: |x|<1, 1<=|x|<2^30, near +/-2^31 boundary, overflow, -0, NaN, empty.
+        for (uint32_t bits : {
+                 0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, // 0.25, -0.25, 0.5, -0.5
+                 0x3f400000u, 0xbf400000u, 0x3fc00000u, 0xbfc00000u, // 0.75, -0.75, 1.5, -1.5
+                 0x40200000u, 0xc0200000u, 0x4e7fffffu, 0xce7fffffu, // 2.5, -2.5, ~2^29
+                 0x4effffffu, 0xceffffffu, 0x4f000000u, 0xcf000000u, // near/at 2^31
+                 0x50000000u, 0x80000000u, 0x7f800000u, 0x7fc00000u, // overflow, -0, +Inf, QNaN
+             }) {
+            b.issue(fld(bits));
+            b.issue(fistp_m32);
+        }
+        b.issue(fistp_m32); // empty stack
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fst-m32-cases");
+        for (uint32_t bits : {
+                 0x3f800000u, 0xbf800000u, 0x00800000u, 0x00400000u, // 1, -1, min normal, denorm
+                 0x7f7fffffu, 0xff7fffffu, 0x7f800000u, 0x80000000u, // max normal, -max, +Inf, -0
+                 0x7fc00000u, 0x7f800001u, 0x3fc00000u, 0x41480000u, // QNaN, SNaN, 1.5, 12.5
+             }) {
+            b.issue(fld(bits));
+            b.issue(fst_m32);
+            b.issue(fstp);
+        }
+        // Build rounding carry-out inside normal range + overflow boundary via FMUL.
+        b.issue(fld(0x7f7fffffu));
+        b.issue({0x00d, 1, 0x40000000u}); // overflow f32
+        b.issue(fstp);
+        b.issue(fld(0x00800000u));
+        b.issue({0x00d, 1, 0x3f000000u}); // underflow f32 (denorm)
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fcom-cases");
+        b.issue(fld(0x40400000u)); // ST(2) = 3.0
+        b.issue(fld(0xc0000000u)); // ST(1) = -2.0
+        b.issue(fld(0x40000000u)); // ST(0) = 2.0
+        b.issue(fcom_m32(0x40000000u)); // ==
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0x40400000u)); // <
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0xc0000000u)); // >
+        b.issue(fnstsw);
+        b.issue({0x0d1}); // FCOM ST(1): 2.0 > -2.0
+        b.issue(fnstsw);
+        b.issue({0x0d2}); // FCOM ST(2): 2.0 < 3.0
+        b.issue(fnstsw);
+        b.issue({0x0d0}); // FCOM ST(0): 2.0 == 2.0
+        b.issue(fnstsw);
+        // -0.0 == +0.0
+        b.issue(fld(0x80000000u));
+        b.issue(fcomp_m32(0x00000000u));
+        b.issue(fnstsw);
+        // NaN fallback -> scalar
+        b.issue(fcom_m32(0x7fc00000u));
+        b.issue(fnstsw);
+        // D8 FCOMP m32(NaN) followed immediately by FLD/FILD must not let the load bypass and steal the pop.
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.issue(fcomp_m32(0x7fc00000u));
+        b.issue(fld(0x41000000u)); // 8.0 (must survive on top)
+        b.issue(fild_m32(42u));    // 42.0 (must be ST(0), 8.0 at ST(1), 5.0 popped)
+        b.issue(fnstsw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw);
+        // Overlap FMUL -> FCOM -> FNSTSW
+        b.issue({0x00d, 1, 0x40000000u}); // 4.0
+        b.issue({0x0d2}); // FCOM ST(2) (3.0): >
+        b.issue(fnstsw);
+        // FCOMP ST(1) and FCOMPP
+        b.issue({0x0d9}); // FCOMP ST(1)
+        b.issue(fnstsw);
+        b.issue({0x6d9}); // FCOMPP (pops ST0 and ST1)
+        b.issue(fnstsw);
+        // Empty fallback
+        b.issue({0x0d0});
+        b.issue(fnstsw);
+        b.snapshot();
+    }
+    // Check C1 ordering with FCOM after FMUL and FILD/FISTP rounding modes (all 4 RC).
+    {
+        Bus b("ls-fast-rc-all");
+        for (uint16_t rc : {0x037fu, 0x077fu, 0x0b7fu, 0x0f7fu}) {
+            b.issue({0x12d, 4, rc}); // FLDCW m16
+            for (uint32_t bits : {0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, 0x3fc00000u, 0xbfc00000u, 0x40200000u, 0xc0200000u}) {
+                b.issue(fld(bits));
+                b.issue(fistp_m32);
+            }
+            b.issue(fld(0x3f800000u));
+            b.issue(div_st1); // safe div with empty? use 1/3 below
+            b.issue(fild_m32(3u));
+            b.issue(fild_m32(1u));
+            b.issue(div_st1);
+            b.issue(fst_m32);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fnstsw);
+        }
+        b.snapshot();
+    }
+}
 }
 
 int main(int argc, char **argv) {
@@ -370,6 +641,7 @@ int main(int argc, char **argv) {
         popping_arithmetic();
         squashes();
         exceptions();
+        overlap_directed();
         for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());

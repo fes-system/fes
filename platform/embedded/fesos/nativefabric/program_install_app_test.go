@@ -45,10 +45,10 @@ func (p *stagedInstallAppPlatform) Next(ctx context.Context) (tenfoot.PlatformIn
 		if p.frames == 0 {
 			break
 		}
-		if !s.Loading {
-			if len(s.Games) != 0 {
-				return in, fmt.Errorf("installer boot unexpectedly contains playable entries")
-			}
+		if launcherReady(s) {
+			return in, fmt.Errorf("installer boot unexpectedly contains playable entries: %+v", s.Room.Destination)
+		}
+		if s.Room.Open && s.Room.Destination.Label == "No programs" {
 			command(tenfoot.CmdSettings)
 			p.stage++
 		}
@@ -94,7 +94,7 @@ func (p *stagedInstallAppPlatform) Next(ctx context.Context) (tenfoot.PlatformIn
 			break
 		}
 		if p.fault {
-			if v.Status == "" || p.fixture.s.Status().State != ProgramRebootRequired || len(s.Games) != 0 {
+			if v.Status == "" || p.fixture.s.Status().State != ProgramRebootRequired || launcherReady(s) {
 				return in, fmt.Errorf("installer failure hidden: %+v, %+v", v, p.fixture.s.Status())
 			}
 			p.sawError = true
@@ -113,9 +113,9 @@ func (p *stagedInstallAppPlatform) Next(ctx context.Context) (tenfoot.PlatformIn
 			command(tenfoot.CmdBack)
 			break
 		}
-		if !s.Loading && len(s.Games) == 1 {
-			if s.Games[0].ID != "staged" || s.Games[0].Title != "Staged core" {
-				return in, fmt.Errorf("installed catalogue changed: %+v", s.Games)
+		if launcherReady(s) {
+			if d := s.Room.Destination; d.GameID != "staged" || d.Label != "Staged core" {
+				return in, fmt.Errorf("installed catalogue changed: %+v", d)
 			}
 			command(tenfoot.CmdSelect)
 			p.stage++
@@ -164,7 +164,7 @@ func TestStagedFirstCoreThroughFullTenfootApp(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer device.Close()
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b}), 1280, 720, 400)
+			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: b}), 1280, 720)
 			if err = app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
@@ -178,6 +178,7 @@ func TestStagedFirstCoreThroughFullTenfootApp(t *testing.T) {
 				t.Fatal(err)
 			}
 			p.serial.EnableInstallerViews()
+			useLauncherRoom(t, app, p.serial, b)
 			platform, err := NewProgramMenuPlatform(f.s, p, device.Framebuffer)
 			if err != nil {
 				t.Fatal(err)

@@ -21,7 +21,7 @@ module fes_dreamcast_sq_stage (
     logic [1:0] committed;
     logic [2:0] write_lane, read_lane;
     logic [28:5] line_address [0:1];
-    logic [31:0] words [0:15];
+    (* ramstyle = "M20K" *) logic [31:0] words [0:15];
     wire partial = write_lane != 0;
     wire pending = committed != 0 || partial;
     assign order_block = pending && ordered_access;

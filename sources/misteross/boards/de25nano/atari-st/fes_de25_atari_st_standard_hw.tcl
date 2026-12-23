@@ -15,7 +15,7 @@ set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_atari_st_standard
 add_fileset_file fes_de25_atari_st_standard.v VERILOG PATH fes_de25_atari_st_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v sdram_addon_port_de25.v fes_gp_crossing.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v
-    fes_de25_raw_capture_dyn.v fes_st_med_high_capture.v
+    fes_de25_raw_capture_dyn.v fes_de25_pcm_capture.v fes_st_med_high_capture.v
     fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
 }

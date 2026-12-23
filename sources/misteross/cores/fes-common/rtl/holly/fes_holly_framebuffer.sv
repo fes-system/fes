@@ -70,7 +70,7 @@ module fes_holly_framebuffer (
     wire [15:0] even_word = current_lane[0] ? high_word : low_word;
     wire [15:0] odd_word = current_lane[0] ? low_word : high_word;
     for (genvar bank = 0; bank < 8; bank++) begin : row_lane_bank
-        (* ramstyle = "M20K, no_rw_check" *) logic [15:0] words [0:7];
+        (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] words [0:7];
         wire [4:1] target = bank % 2 == 0 ? next_lane[4:1] : current_lane[4:1];
         wire [15:0] data = bank % 2 == 0 ? even_word : odd_word;
         wire enable = active.rgb24 || current_lane[0] == 1'(bank);

@@ -247,11 +247,11 @@ module fes_de25_atari_st_standard #(
     assign dram_cs_n = {1'b1, sdram_ncs};
     assign dram_dqm = {sdram_dqmh, sdram_dqml};
 
-    wire [27:0] p0_address;
-    wire [7:0]  p0_burstcount;
-    wire        p0_write, p0_waitrequest;
-    wire [127:0] p0_writedata;
-    wire [15:0] p0_byteenable;
+    wire [27:0] raw_address, p0_address;
+    wire [7:0]  raw_burstcount, p0_burstcount;
+    wire        raw_write, raw_waitrequest, p0_write, p0_waitrequest;
+    wire [127:0] raw_writedata, p0_writedata;
+    wire [15:0] raw_byteenable, p0_byteenable;
 
     /* verilator lint_off PINCONNECTEMPTY */
     fes_de25_raw_capture_dyn #(
@@ -268,11 +268,25 @@ module fes_de25_atari_st_standard #(
         .active_meta(), .pal_beat(), .pal_data(128'd0),
         .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .clocks(machine_clocks),
-        .avm_address(p0_address), .avm_burstcount(p0_burstcount),
-        .avm_write(p0_write), .avm_writedata(p0_writedata),
-        .avm_byteenable(p0_byteenable), .avm_waitrequest(p0_waitrequest)
+        .avm_address(raw_address), .avm_burstcount(raw_burstcount),
+        .avm_write(raw_write), .avm_writedata(raw_writedata),
+        .avm_byteenable(raw_byteenable), .avm_waitrequest(raw_waitrequest)
     );
     /* verilator lint_on PINCONNECTEMPTY */
+
+    fes_de25_pcm_capture #(
+        .BASE_WORD(28'h00100500),
+        .SAMPLE_ACC_INC(16'd27), .SAMPLE_ACC_MOD(16'd29375)
+    ) pcm_capture (
+        .clk(machine_clk), .reset(p0_reset), .clocks(machine_clocks),
+        .left_sample(audio_sample), .right_sample(audio_sample),
+        .s_address(raw_address), .s_burstcount(raw_burstcount),
+        .s_write(raw_write), .s_writedata(raw_writedata),
+        .s_byteenable(raw_byteenable), .s_waitrequest(raw_waitrequest),
+        .m_address(p0_address), .m_burstcount(p0_burstcount),
+        .m_write(p0_write), .m_writedata(p0_writedata),
+        .m_byteenable(p0_byteenable), .m_waitrequest(p0_waitrequest)
+    );
 
     fes_de25_hps_window_capture window (
         .reset_n(machine_reset_n), .hold(window_hold),

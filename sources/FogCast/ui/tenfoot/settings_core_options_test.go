@@ -43,7 +43,7 @@ func TestCoreSettingsShowAndChangeTheRunningPortsMenu(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(protocol.CoreOptions{Options: options})
 	}))
 	t.Cleanup(server.Close)
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
 	listed := func() bool {

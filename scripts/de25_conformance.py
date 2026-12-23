@@ -973,26 +973,38 @@ def normalise(text: str) -> str:
     return "".join(ch for ch in text.upper() if ch.isalnum())
 
 
-def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int = 4) -> list[tuple[int, int]]:
+def text_rows(raw: bytes, width: int, min_edges: int = 6, pad: int | None = None) -> list[tuple[int, int]]:
     """Bands of scanlines that carry text, found by colour edges along each line.
 
     Borders and plain fields give a handful of edges per line; a line through
     characters gives many.  Bands are padded and clipped to the frame.
     """
+    if width <= 0 or len(raw) < 3 * width:
+        return []
     height = len(raw) // (3 * width)
+    small = height < 500
+    step = 3 if small else 6
+    min_height = 5 if small else 8
+    if pad is None:
+        pad = 0 if small else 4
     inked = []
     for y in range(height):
         row = raw[y * width * 3:(y + 1) * width * 3]
         edges = 0
-        for x in range(6, width * 3 - 2, 6):
-            edges += abs(row[x] - row[x - 6]) + abs(row[x + 1] - row[x - 5]) + abs(row[x + 2] - row[x - 4]) > 96
+        for x in range(step, width * 3 - 2, step):
+            edges += (
+                abs(row[x] - row[x - step])
+                + abs(row[x + 1] - row[x - step + 1])
+                + abs(row[x + 2] - row[x - step + 2])
+                > 96
+            )
         inked.append(edges >= min_edges)
     runs, start = [], None
     for y, ink in enumerate(inked + [False]):
         if ink and start is None:
             start = y
         elif not ink and start is not None:
-            if y - start >= 8:
+            if y - start >= min_height:
                 runs.append((start, y))
             start = None
     if not runs:
@@ -1013,35 +1025,58 @@ def tesseract(png: Path, psm: int) -> str:
     return subprocess.run(["tesseract", str(png), "-", "--psm", str(psm)], capture_output=True, text=True).stdout
 
 
+def _ffmpeg_filter(src: Path, dest: Path, filt: str) -> None:
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(src), "-vf", filt, str(dest)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+    )
+
+
 def ocr(path: Path) -> str:
     """Every reading of the frame, joined: the whole frame as captured,
-    inverted and at half size, then each text row on its own.  Tesseract
-    misreads blocky machine fonts in a full-screen layout (a reverse-video
-    line can swallow the line below it) but reads them reliably one row at
-    a time."""
+    inverted and scaled as appropriate for its resolution, then each text row
+    on its own.  Tesseract misreads blocky machine fonts in a full-screen
+    layout (a reverse-video line can swallow the line below it) but reads them
+    reliably one row at a time."""
     work = path.with_suffix(".ocr")
     work.mkdir(exist_ok=True)
     texts = []
     dims = png_dimensions(path)
-    filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
-    if dims is not None and dims[1] < 500:
-        filters.extend([
+    small = dims is not None and dims[1] < 500
+    if small:
+        scale = 4 if dims[1] < 360 else 2
+        filters = [
+            "format=gray",
+            "format=gray,negate",
             "scale=iw*2:ih*2:flags=neighbor,format=gray",
             "scale=iw*2:ih*2:flags=neighbor,format=gray,negate",
-        ])
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize",
+            f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize,negate",
+        ]
+    else:
+        filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
     for n, filt in enumerate(filters):
         png = work / f"frame-{n}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf", filt, str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
+        _ffmpeg_filter(path, png, filt)
         texts.append(tesseract(png, 6))
     raw = rgb(path)
     width = dims[0] if dims is not None else (1920 if len(raw) >= 1920 * 1080 * 3 else 1280)
     for top, bottom in text_rows(raw, width):
-        png = work / f"row-{top:04d}.png"
-        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", str(path), "-vf",
-                        f"crop=iw:{bottom - top}:0:{top},format=gray", str(png)],
-                       stdin=subprocess.DEVNULL, capture_output=True)
-        texts.append(tesseract(png, 7))
+        crop = f"crop=iw:{bottom - top}:0:{top}"
+        if not small:
+            png = work / f"row-{top:04d}.png"
+            _ffmpeg_filter(path, png, f"{crop},format=gray")
+            texts.append(tesseract(png, 7))
+            continue
+        row_filters = (
+            f"{crop},format=gray,normalize,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+            f"{crop},format=gray,normalize,negate,scale=iw*{scale}:ih*{scale}:flags=bicubic,eq=contrast=2,pad=iw+32:ih+32:16:16:white",
+        )
+        for k, filt in enumerate(row_filters):
+            png = work / f"row-{top:04d}-{k}.png"
+            _ffmpeg_filter(path, png, filt)
+            texts.append(tesseract(png, 7))
     return "\n".join(texts)
 
 
@@ -1202,6 +1237,14 @@ def _shutdown_response(resp) -> None:
         pass
 
 
+# Real time a network recording may miss: the fixed part covers buffering at
+# each end and one source change, the share covers clock and pacing differences.
+# The stream sends nothing while a core is launched, stopped or replaced, so a
+# recording must not span one.
+AUDIO_LOSS_ALLOWANCE_S = 0.5
+AUDIO_LOSS_SHARE = 0.05
+
+
 class NetworkAudioRecorder:
     """Record 48 kHz stereo s16le PCM from a streaming /v1/audio/stream?format=wav URL."""
 
@@ -1217,6 +1260,7 @@ class NetworkAudioRecorder:
             raise AudioError("network audio evidence already exists")
         self.source = ""
         self.frames = 0
+        self._first_audio: float | None = None
         self._resp = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -1274,6 +1318,8 @@ class NetworkAudioRecorder:
                     if aligned:
                         wf.writeframes(data[:aligned])
                         with self._lock:
+                            if self._first_audio is None:
+                                self._first_audio = time.monotonic()
                             self.frames += aligned // 4
                     remainder = data[aligned:]
         except BaseException as exc:  # noqa: BLE001
@@ -1289,6 +1335,7 @@ class NetworkAudioRecorder:
             raise AudioError("network audio stream ended unexpectedly")
 
     def stop(self, *, allow_empty: bool = False) -> None:
+        stopped = time.monotonic()
         self._stop.set()
         _shutdown_response(self._resp)
         if self._thread is not None:
@@ -1300,9 +1347,16 @@ class NetworkAudioRecorder:
         if self._error is not None:
             raise AudioError(f"network audio stream failed: {self._error}") from self._error
         with self._lock:
-            frames = self.frames
-        if frames <= 0 and not allow_empty:
+            frames, first_audio = self.frames, self._first_audio
+        if allow_empty:
+            return
+        if frames <= 0:
             raise AudioError("network audio stream captured zero frames")
+        # The stream is live, so a recording shorter than the time it took has
+        # lost sound. WAV carries no sequence numbers to show where.
+        elapsed, recorded = stopped - first_audio, frames / 48000
+        if elapsed - recorded > AUDIO_LOSS_ALLOWANCE_S + AUDIO_LOSS_SHARE * elapsed:
+            raise AudioError(f"network audio stream lost sound: {recorded:.1f} s recorded in {elapsed:.1f} s")
 
 
 # ---------------------------------------------------------------- run

@@ -23,7 +23,10 @@ module fes_holly_sprite_tb;
     logic perspective_dividing;
     wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
     logic [4:0] unused_trace_bin;
-    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (
+        .bin_unretired(1'b0),
+        .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
+        .opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
 
     int cycle = 0, pixels = 0, strips = 0, lists = 0, texture_reads = 0;
     bit textured_phase = 0;
@@ -68,6 +71,24 @@ module fes_holly_sprite_tb;
         @(negedge clk);
         ta_valid = 0;
         ta_last = 0;
+    endtask
+
+    task automatic quad();
+        packet('{32'hf0000000,32'h40800000,32'h40800000,32'h3f800000,
+                 32'h41e00000,32'h40800000,32'h3f800000,32'h41e00000});
+        packet('{32'h41a00000,32'h3f800000,32'h40800000,32'h41a00000,0,
+                 0,32'h3f800000,32'h3f803f80});
+    endtask
+
+    task automatic packed_sprite(input logic [31:0] pcw, input logic [31:0] offset_color);
+        packet('{pcw,32'h8b400000,32'h2091a0ed,32'h000cc200,32'hffffffff,offset_color,0,0});
+        quad();
+    endtask
+
+    task automatic triangle();
+        packet('{32'he0000000,0,0,32'h3f800000,0,0,32'hff123456,32'hdeadbeef});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'hff123456,32'hdeadbeef});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'hff123456,32'hdeadbeef});
     endtask
 
     initial begin
@@ -126,6 +147,60 @@ module fes_holly_sprite_tb;
                 scene_ram[7] == 32'h3f200000 && scene_ram[8] == 32'hffffffff);
         assert (scene_ram[32] == 32'h3f800000 && scene_ram[33] == 32'h3f800000 && scene_ram[34] == 0);
         $display("TA textured sprites reconstructed signed UV and depth on both windings PASS");
+
+        // Inspect the binned ISP parameters before rasterization. Switch
+        // the PCW offset bit without changing the incoming ISP word.
+        textured_phase = 0;
+        configure_scene(2);
+        packed_sprite(32'ha082000d,32'h7f123456);
+        packed_sprite(32'ha0820009,32'hdeadbeef); // No offset slot, ignore word 5.
+        packed_sprite(32'ha082000d,32'h00000000); // Mr. Driller demo header.
+        packet('{default:0});
+        wait (lists == 3);
+        @(negedge clk);
+        // Three header words followed by four vertices of 7, 6 and 7 words.
+        assert (strips == 7 && itp == 356);
+        assert (scene_ram[0] == 32'h8b400000 && scene_ram[31] == 32'h8a400000 &&
+                scene_ram[58] == 32'h8b400000);
+        for (int v = 0; v < 4; v++) begin
+            assert (scene_ram[8+7*v] == 32'hffffffff && scene_ram[9+7*v] == 32'h7f123456);
+            assert (scene_ram[31+8+6*v] == 32'hffffffff);
+            assert (scene_ram[58+8+7*v] == 32'hffffffff && scene_ram[58+9+7*v] == 0);
+        end
+        $display("TA packed sprite offset color, disabled stride and zero offset PASS");
+        // Interleave Mr. Driller's untextured offset flag with a
+        // textured ALWAYS strip. Only textured data carries UV/offset.
+        configure_scene(2);
+        packet('{32'ha0820005,32'h89400000,32'h2091a0c0,0,32'h00123456,'1,0,0});
+        quad();
+        packet('{32'h80820006,32'h89800000,32'h2091a0c0,0,0,0,0,0});
+        triangle();
+        packet('{32'h8088000a,32'he8000000,32'h2091a0ed,32'h0004d400,0,0,0,0});
+        triangle();
+        packet('{default:0});
+        wait (lists == 4);
+        @(negedge clk);
+        assert (strips == 10 && itp == 220);
+        assert (scene_ram[6] == 32'h00123456 && scene_ram[19+6] == 32'hff123456);
+        assert (scene_ram[34] == 32'hea800000 && scene_ram[34+8] == 32'hff123456);
+
+        // ONE/ZERO must replace even when the supplied alpha is zero.
+        // The following translucent sprite must retain its own alpha.
+        textured_phase = 1;
+        configure_scene(2);
+        packet('{32'ha2820005,32'h89400000,32'h2091a0c0,0,32'h00123456,'1,0,0});
+        quad();
+        packet('{32'ha082000d,32'h8b400000,32'h9491b0ed,32'h00055400,32'h80442211,0,0,0});
+        quad();
+        packet('{default:0});
+        wait (lists == 5);
+        @(negedge clk);
+        assert (strips == 12 && itp == 200);
+        for (int v = 0; v < 4; v++) begin
+            assert (scene_ram[6+4*v] == 32'hff123456);
+            assert (scene_ram[19+8+7*v] == 32'h80442211);
+        end
+        $display("TA flat replacement, packed strip depth and translucent sprite alpha PASS");
         $finish;
     end
 endmodule

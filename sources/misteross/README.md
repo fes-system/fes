@@ -233,9 +233,11 @@ change a runtime file it compiles (the set is declared in
 `scripts/test_policy.py`). The full run, which adds the AArch64 client in the
 DE25 SDK container, produces the committed receipt
 `tests/fixtures/de25-combined-proof.json`. `boards/de25nano/link-proof/build_test.py`
-checks that receipt against the ZX81 bench inputs on every FPGA-lane run, and
-against the runtime files only in the nightly and manual full runs
-(`FES_DE25_COMBINED_RECEIPT=strict`, the default outside pull requests).
+checks that receipt against the ZX81 bench inputs on every FPGA-lane run.
+`make check-fes-de25-combined-receipt` checks it against the runtime files too;
+the nightly and manual full runs run it as part of the `de25-combined`
+simulation family, so a stale receipt holds back only the DE25 ZX81-family
+cells until someone refreshes it.
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

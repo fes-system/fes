@@ -20,6 +20,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
 	"github.com/fes-system/fes/platform/embedded/fesos/fat"
+	"github.com/fes-system/fes/platform/embedded/fesos/internal/launchertest"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -204,6 +205,9 @@ func (h *spectrumTestHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games":
 		_ = encode.Encode(map[string]any{"games": []hostclient.Game{game}})
 		return
+	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games/window":
+		_ = encode.Encode(map[string]any{"games": []hostclient.Game{game}, "total": 1})
+		return
 	case r.Method == http.MethodPost && r.URL.Path == "/api/v1/session/launch":
 		var request struct {
 			ID string `json:"game_id"`
@@ -281,7 +285,8 @@ func testSpectrum48Tenfoot(t *testing.T, executable string, source spectrumSourc
 	// Bound each complete off-board scenario independently of the operations.
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	app := tenfoot.NewApp(tenfoot.NewClient(server.URL, server.Client()), 640, 480, 100)
+	app := tenfoot.NewApp(tenfoot.NewClient(server.URL, server.Client()), 640, 480)
+	launchertest.Use(t, app)
 	app.Start(ctx)
 	defer app.Stop()
 	wait := func(name string, ready func(tenfoot.Snapshot) bool) {
@@ -296,7 +301,7 @@ func testSpectrum48Tenfoot(t *testing.T, executable string, source spectrumSourc
 		}
 		t.Fatalf("%s: session=%+v launch=%+v", name, app.Snapshot().Session, app.Snapshot().Launch)
 	}
-	wait("catalogue", func(s tenfoot.Snapshot) bool { return len(s.Games) == 1 && !s.Loading })
+	wait("catalogue", func(s tenfoot.Snapshot) bool { return launchertest.Focus(s) == "spectrum48" })
 	launches := 2
 	if failReturn {
 		launches++

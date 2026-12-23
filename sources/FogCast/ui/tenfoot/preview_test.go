@@ -2,8 +2,6 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image/color"
 	"io"
 	"net/http"
@@ -13,6 +11,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 func TestAppSessionPreviewStartsAndTearsDown(t *testing.T) {
@@ -61,14 +62,11 @@ func TestAppSessionPreviewStartsAndTearsDown(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.GPUParked && snap.Session.State == "active" && snap.Preview.Image != nil && snap.Preview.Label == "Preview"
 	})
@@ -138,13 +136,10 @@ func TestAppPreviewUnavailableDoesNotBlockLaunchOrStop(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
-	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return len(snap.Games) == 1 && !snap.Loading
-	})
-	app.Press(CmdSelect, time.Now())
+	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
 		return snap.GPUParked && snap.Session.State == "active"
 	})
@@ -189,7 +184,7 @@ func TestAppPreviewMissingRouteIsGraceful(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -236,7 +231,7 @@ func TestGPUParkCancelsPreviewStream(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -291,7 +286,7 @@ func TestAppCloseTearsDownPreview(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 640, 480, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 640, 480)
 	app.Start(t.Context())
 	app.mu.Lock()
 	app.session.State = "active"
@@ -331,7 +326,7 @@ func TestPreviewStopsForGPUNeedingOverlayAndAttract(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -358,7 +353,7 @@ func TestPreviewStopsForGPUNeedingOverlayAndAttract(t *testing.T) {
 
 func TestPreviewNotStartedWithoutAppStart(t *testing.T) {
 	t.Parallel()
-	app := newTestApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600)
 	app.session.State = "active"
 	app.syncGPUParkLocked()
 	if app.previewLive || app.previewCancel != nil {

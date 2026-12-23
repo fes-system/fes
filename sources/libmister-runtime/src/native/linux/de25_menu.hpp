@@ -3,6 +3,7 @@
 #include "native/menu_display.hpp"
 #include "native/linux/menu_window.hpp"
 #include <array>
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -57,6 +58,15 @@ public:
  virtual Error Retirement(int,std::uint64_t,De25MenuRetirement*) {
   return {ErrorCode::unsupported_interface,"authenticated retirement receipt unavailable","menu"};
  }
+ // Asks the bound scanout for 50 or 60 Hz. unsupported_interface means the
+ // kernel or the bitstream offers only 60 Hz, and nothing was written.
+ virtual Error SetRefresh(int,std::uint64_t,std::uint32_t) {
+  return {ErrorCode::unsupported_interface,"this core outputs 60 Hz only","menu"};
+ }
+ // unsupported_interface: this kernel or bitstream does not read the EDID.
+ virtual Error Edid(int,std::uint64_t,DisplayEdid*) {
+  return {ErrorCode::unsupported_interface,"this core does not read the display's EDID","menu"};
+ }
  virtual Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t)=0;
  virtual Error RevokeGrant(int fd,bool* done) {
   (void)fd;
@@ -107,11 +117,19 @@ public:
  Error Quiesce(std::uint64_t,const CoreDescriptor* =nullptr,MenuDisplayInfo* =nullptr) override;
  Error SetPresenterSuppressed(bool,std::uint64_t) override;
  Error SetScanoutCrop(bool,std::uint64_t) override;
+ // Remembers the output rate for every later allocation and applies it to the
+ // live one. Each FPGA configuration starts at 60 Hz, so Bind applies it again.
+ Error SetRefresh(std::uint32_t hz,std::uint64_t deadline);
+ // What the bound scanout last read from the display.
+ Error ReadEdid(DisplayEdid*);
+ // The rate the bound scanout was last given; safe from any thread.
+ std::uint32_t RefreshHz() const {return refresh_hz_.load();}
  Error RunBlit(std::uint32_t,std::uint32_t,std::uint8_t,std::uint64_t) override;
  Error ReadBlit(std::uint64_t,MenuBlitState*) override;
  bool CanRecoverTransientUnderflow() const;
 private:
  Error BindLocked(const std::array<std::uint32_t,4>&,std::uint64_t,MenuDisplay*);
+ Error ApplyRefresh(std::uint64_t);
  Error SessionInfo(std::uint64_t,MenuDisplayInfo*);
  Error Deadline(std::uint64_t) const;
  Error Fault(Error);
@@ -129,6 +147,8 @@ private:
  std::uint32_t revoke_ms_;
  mutable std::mutex mutex_;
  int grant_=-1;
+ std::uint32_t wanted_refresh_hz_=60;
+ std::atomic<std::uint32_t> refresh_hz_{60};
  De25MenuGrant info_;
  std::array<std::uint32_t,4> expected_{};
  // Session GP control owns visibility; the kernel remains the sole publisher.

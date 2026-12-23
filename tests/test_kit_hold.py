@@ -57,11 +57,21 @@ class KitHoldTests(unittest.TestCase):
         last = self.last("J8G")
         self.assertTrue(last.startswith("## KIT D25 HELD (de25-j8g) — owner Antigravity-dualboot; reason bench card"))
         self.assertEqual(self.kh.heading_state(last), "HELD")
-        # Runner/hilq/pool marker check and the nightly worker's check both refuse it.
+        # The runner/hilq marker check and the pool, which nightly DE25 cells use, refuse it.
         self.assertNotIn("KIT D25 FREE (baseline verified)", last)
+        pool = load("de25_pool_hold", ROOT / "scripts/powerboat/de25_pool.py")
+        with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.home / "kit-status"),
+                                     "DE25_LOCKS_DIR": str(self.home / "fes-hil/locks"),
+                                     "DE25_BASELINES_DIR": str(self.home / "baselines")}):
+            self.assertNotIn("TRWU8J8G", pool.available_boards())
+            with self.ledger("J8G").open("a") as h:
+                h.write(f"\n{FREE_D25}\n")
+            self.assertIn("TRWU8J8G", pool.available_boards())
+        # The nightly worker reads the DE10 ledgers itself.
+        self.assertEqual(self.run_cli("hold", "A", "--owner", "bob", "--reason", "bench")[0], 0)
         worker = load("nightly_kit_worker_hold", ROOT / "scripts/powerboat/nightly-kit-worker.py")
         with patch.object(Path, "home", return_value=self.home):
-            self.assertEqual(worker.kit_is_free("D25"), (last, False))
+            self.assertEqual(worker.kit_is_free("A"), (self.last("A"), False))
 
     def test_status_shows_held_apart_from_restore_incomplete(self) -> None:
         self.run_cli("hold", "J8G", "--owner", "bob", "--reason", "card swap")

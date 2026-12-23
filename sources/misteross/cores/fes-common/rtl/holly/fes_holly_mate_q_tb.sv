@@ -19,10 +19,10 @@ module fes_holly_mate_q_tb;
         @(negedge clk);q=32'(z);u=x;v=y;mate_enable=mate;mate_parity=parity;in_valid=1;out_ready=0;
         do @(posedge clk); while(!in_ready);
         @(negedge clk);in_valid=0;
-        // Y is evaluated one clock after X. Both axes must be in range.
-        @(negedge clk);
+        // Each axis issues one cycle before its products are captured.
+        repeat(2) @(negedge clk);
         assert(dut.both_possible==expect_range) else $fatal(1,"mate range mismatch q=%0d",z);
-        for (int wait_cycle=0; wait_cycle<8 && !out_valid; wait_cycle++) @(negedge clk);
+        for (int wait_cycle=0; wait_cycle<12 && !out_valid; wait_cycle++) @(negedge clk);
         assert(out_valid && result==expect_result) else
             $fatal(1,"q=%0d parity=%b valid=%b got %0d expect %0d",z,parity,out_valid,result,expect_result);
         if(wide_enable)
@@ -61,7 +61,7 @@ module fes_holly_mate_q_tb;
         @(posedge clk);assert(in_ready);
         @(negedge clk); reset=1;in_valid=0;
         @(negedge clk);reset=0;
-        repeat(8) @(negedge clk);
+        repeat(12) @(negedge clk);
         assert(!out_valid);
         token(100316,18'h01d64,18'h00cdf,1,2'b01,1,1);
         // With normalized Q = 32768 and one U slope, 64 and 128

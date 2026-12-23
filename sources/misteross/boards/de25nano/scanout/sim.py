@@ -42,7 +42,7 @@ def run(case, top, rtl, bench, extra=(), shared=True, arguments=(), run_timeout=
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--case", choices=("frame-ack", "board", "guard", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
+parser.add_argument("--case", choices=("frame-ack", "board", "guard", "edid", "min-scanout", "min-session", "raw-capture", "raw-capture-dyn", "raw-capture-dyn-rgb565", "all"), default="all")
 parser.add_argument("--output-root", type=Path, default=ROOT,
                     help="private simulation build directory (default: normal ignored build/sim path)")
 args = parser.parse_args()
@@ -58,6 +58,10 @@ if args.case in ("board", "all"):
 if args.case in ("guard", "all"):
     run("guard", "fes_de25_scanout_guard", [HERE / "fes_de25_scanout_guard.v"],
         "guard_tb.cpp", ("-GTIMEOUT_CYCLES=16",), shared=False)
+
+if args.case in ("edid", "all"):
+    run("edid", "fes_de25_edid_tb", [HERE / "edid_tb.v", HERE / "fes_de25_edid_reader.v",
+        HERE / "fes_de25_scanout_guard.v"], "edid_tb.cpp", shared=False)
 
 if args.case in ("min-scanout", "all"):
     run("min-scanout", "fes_de25_min_scanout", [HERE / "fes_de25_min_scanout.v"], "min_scanout_tb.cpp",

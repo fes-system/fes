@@ -22,6 +22,10 @@ type RoomSnapshot struct {
 	Err    string
 	// Starting shows the launcher's startup screen while a fresh VM is pending.
 	Starting bool
+	// CachedGames counts the host library entries the room has read.
+	CachedGames int
+	// Setup is a first-run setup step, which shows no library.
+	Setup bool
 	// OffsetX/OffsetY translate room coordinates (0,0 = top-left of the
 	// safe content area) into window pixels.
 	OffsetX, OffsetY int

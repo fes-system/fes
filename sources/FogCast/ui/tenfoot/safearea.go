@@ -65,15 +65,15 @@ func insetsFromPct(width, height int, pct float64) SafeArea {
 	return SafeArea{Left: left, Top: top, Right: left, Bottom: top}
 }
 
-func (g Grid) contentLeft() int {
+func (g Screen) contentLeft() int {
 	return g.Safe.Left
 }
 
-func (g Grid) contentTop() int {
+func (g Screen) contentTop() int {
 	return g.Safe.Top
 }
 
-func (g Grid) contentWidth() int {
+func (g Screen) contentWidth() int {
 	w := g.Width - g.Safe.Left - g.Safe.Right
 	if w < 1 {
 		return 1
@@ -81,7 +81,7 @@ func (g Grid) contentWidth() int {
 	return w
 }
 
-func (g Grid) contentHeight() int {
+func (g Screen) contentHeight() int {
 	h := g.Height - g.Safe.Top - g.Safe.Bottom
 	if h < 1 {
 		return 1
@@ -89,11 +89,11 @@ func (g Grid) contentHeight() int {
 	return h
 }
 
-func (g Grid) headerY() int {
+func (g Screen) headerY() int {
 	return g.Safe.Top
 }
 
-func (g Grid) footerY() int {
+func (g Screen) footerY() int {
 	y := g.Height - g.Safe.Bottom - g.FooterHeight
 	if y < g.Safe.Top {
 		return g.Safe.Top
@@ -103,7 +103,6 @@ func (g Grid) footerY() int {
 
 type tenfootPrefs struct {
 	SafeAreaPct    float64 `json:"safe_area_pct"`
-	Layout         string  `json:"layout"`
 	AttractEnabled *bool   `json:"attract_enabled,omitempty"`
 	Theme          string  `json:"theme,omitempty"`
 	ThemesDir      string  `json:"themes_dir,omitempty"`
@@ -123,9 +122,7 @@ type tenfootPrefs struct {
 	// PcMidiSynth enables the pc386 MPU-401 General MIDI software synth.
 	// Unset is on.
 	PcMidiSynth *bool `json:"pc_midi_synth,omitempty"`
-	// DisplayResolution selects the preferred HDMI output resolution ("auto", "720p", "1080p", "1440p").
-	DisplayResolution string `json:"display_resolution,omitempty"`
-	// DisplayRefresh selects the preferred HDMI refresh rate ("auto", "50hz", "60hz", "70hz").
+	// DisplayRefresh selects the preferred HDMI refresh rate ("60hz", "50hz").
 	DisplayRefresh string `json:"display_refresh,omitempty"`
 	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame"; default "beam").
 	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`
@@ -346,13 +343,11 @@ func decodeTenfootPrefs(data []byte) (tenfootPrefs, error) {
 		return tenfootPrefs{}, err
 	}
 	prefs.SafeAreaPct = clampSafeAreaPct(prefs.SafeAreaPct)
-	prefs.Layout = parseLayout(prefs.Layout).String()
 	return prefs, nil
 }
 
 func encodeTenfootPrefs(prefs tenfootPrefs) ([]byte, error) {
 	prefs.SafeAreaPct = clampSafeAreaPct(prefs.SafeAreaPct)
-	prefs.Layout = parseLayout(prefs.Layout).String()
 	data, err := json.MarshalIndent(prefs, "", "  ")
 	if err != nil {
 		return nil, err

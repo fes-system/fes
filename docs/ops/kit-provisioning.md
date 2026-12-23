@@ -76,6 +76,12 @@ Claim and run:
 ~/lander-hilq/de25_pool.py --owner <name> --needs-video no --wait --run -- <command>
 ```
 
+Before it claims a FREE kit, the pool reads `fogcast/dev-mode.json` from the
+kit over SSH. If the person at the kit holds it, or has turned developer mode
+off, the kit takes no new job and a waiting job stays in the queue. A kit
+without that file, or one that does not answer, is claimed as before. While the
+job runs, the kit's Home screen shows the `--owner` name.
+
 `--needs-video` values, from `de25_pool.py`:
 
 | Value | Routing |
@@ -94,7 +100,7 @@ default to capture-capable unless listed in `DE25_NO_CAPTURE_KITS`.
 `DE25_CAPTURE_KITS` is the highest-precedence allowlist. Record a moved
 physical switch with `DE25_HDMI_SWITCH=<SHORT|SERIAL>`, or that token in
 the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
-`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw capture device.
 
 `--wait --run` holds both ledger locks, writes the enclosing
 `de25-pool-run` claim, and exports `DE25_POOL_HELD=1`, `DE25_SERIAL`,
@@ -251,11 +257,16 @@ in place.
 - DE25 Linux: `S38fes-network-id` preserves globally assigned MACs and
   replaces random locally administered vendor MACs with `02` plus 5 bytes
   of `SHA-256(sd_cid)` ([DE25 Linux](../de25-linux.md)). Dropbear
-  generates per-board SSH host keys at first boot. Serial console is
+  generates per-board SSH host keys at first use. Serial console is
   `ttyS0` at 115200 baud.
 - Keep the existing agent credential and the kit's FogCast `target_id`.
   Cloning one provisioned card onto two running kits makes discovery
   ambiguous.
+- SSH starts only in developer mode, on DE10 and DE25 Linux. Before a pool kit
+  first boots an image with that rule, and on every newly written card, put
+  `{"enabled":true,"hold":false}` in `fogcast/dev-mode.json` on the FAT.
+  Without it the kit is reachable only by serial console or its own screen
+  ([developer mode](../kit-sharing.md#developer-mode-and-holding-a-kit)).
 - Pin the SSH host key from that kit's own serial console before the
   first authenticated collect
   ([DE25 first-boot evidence](../de25-linux.md#first-boot-evidence-collection)).

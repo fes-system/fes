@@ -17,7 +17,7 @@
 
 namespace {
 constexpr uint32_t kId = 0x00, kVersion = 0x04, kControl = 0x08, kGpo = 0x0c, kGpi = 0x10,
-                   kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20, kPicture = 0x24;
+                   kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20, kPicture = 0x24, kAspect = 0x34;
 constexpr uint32_t kStrobe = 1u << 17, kUserSelect = 1u << 20, kFileSelect = 1u << 18,
                    kCoreIdStrobe = 1u << 31;
 constexpr uint32_t kWindowGrantBase = 0x80000000u;
@@ -286,7 +286,7 @@ int main(int argc, char** argv)
 	Verilated::commandArgs(argc, argv);
 	Bench b;
 	check(b.read(kId) == 0x44324d53, "wrong transport identity");
-	check(b.read(kVersion) == 0x00010006, "wrong fes.mister-shell version");
+	check(b.read(kVersion) == 0x00010008, "wrong fes.mister-shell version");
 
 	// Release the core, then read the core magic as Main's first handshake does.
 	b.write(kControl, 1);
@@ -375,6 +375,16 @@ int main(int argc, char** argv)
 	b.display_exchange(0x14, 1, 0);
 	for (int i = 0; i < 8; ++i) b.sys_cycle();
 	check(root.fes_de25_mister_shell__DOT__crop_960_sys == 0, "crop_960_sys did not clear");
+
+	// ASPECT (1.8) follows the core's VIDEO_ARX:VIDEO_ARY as its Aspect ratio
+	// option (status[122:121]) changes: 4:3, then 0:0 (full screen), then 1:0.
+	const uint32_t shapes[] = {4u << 16 | 3u, 0u, 1u << 16};
+	for (unsigned option = 0; option < 3; ++option) {
+		b.exchange(kUserSelect, {0x1e, 1u << 3, 0, 0, 0, 0, 0, 0, uint16_t(option << 9)});
+		for (int i = 0; i < 400; ++i) b.sys_cycle();
+		const uint32_t shape = b.read(kAspect);
+		check(shape == shapes[option], "ASPECT is " + std::to_string(shape) + " at option " + std::to_string(option));
+	}
 
 	const auto frame1 = b.exchange(kUserSelect, {0x42});
 	check((frame1.at(0) & 0xff) != (frame0.at(0) & 0xff), "UIO 0x42 frame counter did not move");

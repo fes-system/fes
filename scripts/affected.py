@@ -858,8 +858,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
-        if parts[1:4] in (('fes-pc386', 'firmware', 'vgabios'), ('fes-pc386', 'firmware', 'firmware.lock')):
-            return ('pc286', 'pc386', 'pcp5'), 'AT VGA firmware'
+        if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
+            return ('pc286', 'pc386', 'pcp5'), 'Shared FES AT and VGA firmware'
         if parts[1] == 'fes-pc386' and parts[2:] in (
                 ('rtl', 'pc386_vga.sv'), ('rtl', 'pc386_vga_scanout.sv'), ('rtl', 'pc386_presenter.sv'),
                 ('rtl', 'pc386_plane_bridge.sv'), ('rtl', 'pc386_port2.sv'), ('rtl', 'pc386_disk.sv'),
@@ -1021,10 +1021,11 @@ def de25_combined_proof_source(path):
 
     A pull request that changes one of the runtime files runs the proof itself
     (the `de25-combined` simulation, native client), not a hash check of the
-    committed receipt. `boards/de25nano/link-proof/build_test.py` compares the
-    receipt with the runtime files only in the nightly (a stale receipt fails
-    the nightly and is refreshed by rerunning the proof with both clients); on
-    pull requests it checks the ZX81 bench's own inputs. That keeps a runtime change from failing every
+    committed receipt. The nightly compares the receipt with the runtime files
+    (`make check-fes-de25-combined-receipt`; a stale receipt holds back the DE25
+    ZX81-family cells and is refreshed by rerunning the proof with both
+    clients); `boards/de25nano/link-proof/build_test.py` checks the ZX81
+    bench's own inputs. That keeps a runtime change from failing every
     later pull request's fpga lane (DeanoC/fes#1842, and fes#531, #529, #538).
 
     The set is not restated here. `scripts/test_policy.py` declares it once and
@@ -1118,6 +1119,10 @@ def plan(paths, producer=True):
         if path == 'config/core-recipes.toml':
             selected.update(('parent', 'fpga'))
             reasons.append(f'{path}: core recipe and producer tests; RTL unchanged')
+            continue
+        if path in ('config/core-interfaces.toml', 'config/core-ownership.toml'):
+            selected.add('parent')
+            reasons.append(f'{path}: nightly rebuild rules; component sources unchanged')
             continue
         if path == 'config/hil-go-consumers.json':
             selected.add('parent')

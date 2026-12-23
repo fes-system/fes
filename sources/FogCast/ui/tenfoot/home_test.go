@@ -9,7 +9,7 @@ import (
 
 func TestHomeRefusesInternalRoomsAndKeepsInstalledRooms(t *testing.T) {
 	const external = "community.favorite"
-	app := newTestApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720)
 	app.roomsIndex = rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, defaultHomeID, testRoomScript),
 		testRoomPack(t, systemRoomID, testRoomScript),
@@ -48,10 +48,9 @@ func TestHomeFallsBackToBuiltInHome(t *testing.T) {
 				testRoomPack(t, systemRoomID, testRoomScript),
 			})
 			client := NewClient(h.server.URL, h.server.Client())
-			app := newTestApp(client, 1280, 720, 50)
+			app := newTestApp(client, 1280, 720)
 			app.SetPrefsPath(t.TempDir() + "/tenfoot.json")
 			app.SetRooms(index, "")
-			app.SetHomeRooms(true)
 			app.SetHomeRoom(homeRoom)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)

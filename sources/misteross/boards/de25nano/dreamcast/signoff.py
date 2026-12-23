@@ -17,12 +17,15 @@ from boards.de25nano.dreamcast import (
 )
 from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
+from scripts.input_identity import DESIGN_V2, DREAMCAST_WET_REVIEW_ROLE_KEY, DREAMCAST_WET_REVIEW_ROLE_V1
 
 HERE = Path(__file__).resolve().parent
 POLICY = 'de25-dreamcast-sidecar-signoff-v11'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 WET_WIP_KEY = 'dreamcast_wet_wip_profile'
 WET_WIP_PROFILE = 'de25-wet-wip-v1'
+PLAYABLE_KEY = 'dreamcast_playable'
+PLAYABLE_PROFILE = 'de25-cpu-hdmi-gdi-v1'
 WET_OPTIMIZATION_TECHNIQUE = 'AREA'
 WET_WIP_SEED = 4
 LOADER_HOST_KEY = build.LOADER_HOST_KEY
@@ -1507,8 +1510,23 @@ def record_hps_only_loader(record):
     return True
 
 
+def record_playable_profile(record):
+    """Validate synthesis inputs. A package also needs its own fitted admission."""
+    require(record['parameters'].get(PLAYABLE_KEY) == PLAYABLE_PROFILE and record_audio(record),
+            'expected a playable Dreamcast build')
+    return True
+
+
 def record_wet_profile(record, *, diagnostic_only=False):
     p = record['parameters']
+    playable = PLAYABLE_KEY in p
+    if playable:
+        require(not diagnostic_only and p.get(WET_WIP_KEY) == WET_WIP_PROFILE and
+                p.get('identity_policy') == DESIGN_V2 and record.get('format') == 2 and
+                holly_city.soul_combat_sources(record['source_inputs']) in holly_city.BURST_SOURCE_VARIANTS,
+                'playable Dreamcast requires the fixed burst renderer and ordinary review')
+        # A marker added to an existing measurement is not a new design.
+        encode_build_record(record)
     city_keys = {holly_city.KEY, holly_city.TA_RESET_KEY, 'holly_city_sampler_sha256'}
     if WET_WIP_KEY not in p:
         require(not city_keys.intersection(p), 'City Escape requires the fixed wet WIP profile')
@@ -1531,9 +1549,9 @@ def record_wet_profile(record, *, diagnostic_only=False):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
-    if "dreamcast_cpu_capture" in p:
+    if playable or "dreamcast_cpu_capture" in p:
         from boards.de25nano.dreamcast import cpu_capture
-        require(diagnostic_only and p.get(cpu_capture.KEY) == cpu_capture.POLICY
+        require((playable or diagnostic_only) and p.get(cpu_capture.KEY) == cpu_capture.POLICY
                 and build.MMU_OFF_KEY in p, 'CPU HDMI requires the private MMU-off measurement')
         selected['dreamcast_hps_read_fifo'] = cpu_capture.FIFO_POLICY
         selected[cpu_capture.WRITE_FIFO_KEY] = cpu_capture.WRITE_FIFO_POLICY
@@ -1542,7 +1560,7 @@ def record_wet_profile(record, *, diagnostic_only=False):
     require(p.get('minimal_scanout') is True and 'dreamcast_response_fifo' not in p,
             'Dreamcast wet profile requires minimal_scanout without the CDC response FIFO')
     if build.MMU_OFF_KEY in p:
-        require(diagnostic_only and p.get(build.MMU_OFF_KEY) == build.MMU_OFF_POLICY and
+        require((playable or diagnostic_only) and p.get(build.MMU_OFF_KEY) == build.MMU_OFF_POLICY and
                 "sh4_mmu_cam_storage" not in p and holly_city.KEY in p and
                 p.get("dreamcast_lean_telemetry") == build.LEAN_TELEMETRY_POLICY and
                 record_hps_only_loader(record),
@@ -1560,6 +1578,26 @@ def record_wet_profile(record, *, diagnostic_only=False):
         selected[holly_city.SOUL_COMBAT_ROUTE_KEY] = holly_city.SOUL_COMBAT_ROUTE_VALUE
     if 'optimization_technique' in p:
         selected['optimization_technique'] = WET_OPTIMIZATION_TECHNIQUE
+    if playable:
+        selected.update({
+            PLAYABLE_KEY: PLAYABLE_PROFILE, cpu_capture.KEY: cpu_capture.POLICY,
+            DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
+            LOADER_HOST_KEY: LOADER_HOST_HPS_ONLY, build.LEAN_TELEMETRY_KEY: build.LEAN_TELEMETRY_POLICY,
+            'dreamcast_soul_hold_closure': True, 'optimization_technique': WET_OPTIMIZATION_TECHNIQUE,
+            'system_clock_hz': 100_000_000, 'pixel_clock_hz': 74_250_000, 'rtc_power_on_seconds': build.GDROM_RTC,
+            'f2sdram_master_profile': 'scanout-only', 'identity_policy': DESIGN_V2,
+            **holly_city.record_fields(record['source_inputs'], preserve_ta_reset=True),
+        })
+        # The launcher has one peripheral set. Even a disabled diagnostic
+        # selector or a new, unreviewed parameter changes this contract.
+        shell = {
+            'device', 'execution_sha256', 'fabric_initiator_policy', 'fifo_reset_sharing',
+            'fitter_density_packing_effort', 'hdmi_output_policy', 'hdmi_output_reset_review_policy',
+            'hdmi_video_timing_policy', 'optimization_mode', 'reset_release_timing', 'signoff_policy',
+            'source_closure_policy', 'threads', 'toolchain_pins',
+        }
+        selected.update(AUDIO_INPUTS)
+        require(p.keys() == selected.keys() | shell, 'unexpected playable Dreamcast options')
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
             'unknown fixed wet WIP profile inputs')
     return True
@@ -1650,6 +1688,14 @@ def verify_mvc(directory, review):
                              proof_policies={'mvc2': MVC_POLICY}))
 
 
+AUDIO_INPUTS = {
+    'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
+    'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
+    'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
+    'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
+}
+
+
 def record_audio(record):
     parameters = record['parameters']
     wet = record_wet_profile(record)
@@ -1669,14 +1715,8 @@ def record_audio(record):
             'experimental wet DSP cannot be packaged')
     if not wet and 'dreamcast_audio' not in parameters:
         return False
-    expected = {
-        'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
-        'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
-        'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
-        'dreamcast_video': 'bank-b-rgb565-rgb888-xrgb8888-720p-v3', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
-    }
     require(record.get('recipe') == RECIPE and parameters.get('standard_core', False) is False and
-            all(parameters.get(key) == value for key, value in expected.items()),
+            all(parameters.get(key) == value for key, value in AUDIO_INPUTS.items()),
             'unknown managed Dreamcast audio selection')
     return True
 

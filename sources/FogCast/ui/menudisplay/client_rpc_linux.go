@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -122,7 +123,7 @@ func receive(conn *net.UnixConn) (reply, []int, error) {
 				if result.Error == nil {
 					return bad(errors.New("menu request rejected without an error"))
 				}
-				return bad(fmt.Errorf("menu request rejected: %s %s", result.Error.Code, result.Error.Message))
+				return bad(rejection{result.Error.Code, result.Error.Message})
 			}
 			return result, fds, nil
 		}
@@ -241,6 +242,58 @@ func startupRuntimePeer(conn *net.UnixConn) (int, string, error) {
 		return 0, "", errors.New("runtime process is not live")
 	}
 	return int(cred.Pid), fields[19], nil
+}
+
+// SetDisplayRefresh gives the local runtime the HDMI refresh rate, 50 or
+// 60 Hz, for this and every later core. ErrUnsupported means what is loaded
+// now outputs 60 Hz only; the runtime still remembers the rate.
+func (c *Client) SetDisplayRefresh(ctx context.Context, hz int) error {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "display_refresh", "refresh_hz": hz}, -1); err != nil {
+		return err
+	}
+	_, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err == nil && len(fds) != 0 {
+		return errors.New("display_refresh returned a descriptor")
+	}
+	return err
+}
+
+// DisplayEDID is the raw EDID the FPGA read from the display, or nil when the
+// display gave none. ErrUnsupported means what is loaded now does not read it.
+func (c *Client) DisplayEDID(ctx context.Context) ([]byte, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "display_edid"}, -1); err != nil {
+		return nil, err
+	}
+	result, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(fds) != 0 || result.DisplayEDID == nil {
+		return nil, errors.New("invalid display_edid reply")
+	}
+	switch result.DisplayEDID.Result {
+	case "complete":
+		return hex.DecodeString(result.DisplayEDID.Hex)
+	case "none", "no_acknowledge":
+		return nil, nil
+	}
+	return nil, fmt.Errorf("display EDID is not ready: %s", result.DisplayEDID.Result)
 }
 
 // MaxMenuAudioFrames caps a single menu_audio PCM burst to the hardware FIFO depth.

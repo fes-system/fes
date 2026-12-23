@@ -364,9 +364,6 @@ func (a *App) openConsoleLocked(now time.Time) {
 	}
 	a.settingsOpen = false
 	a.closeRoomOverlaysLocked()
-	a.closeFiltersLocked()
-	a.closeCollectionOverlaysLocked()
-	a.searchOpen = false
 	a.noteActivityLocked(now)
 
 	screen := newTermScreen(consoleCols, consoleRows, consoleScrollback)

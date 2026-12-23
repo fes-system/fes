@@ -53,8 +53,9 @@ type TargetController struct {
 	mediaRetirer      func(context.Context, localhid.MatrixMediaRetirement) error
 	mediaNeutral      func(context.Context, localhid.MatrixMediaNeutral) error
 	matrixAdmission   func(context.Context, string, string, uint64, func(context.Context) error) error
-	needsRelease      bool
-	closed            bool
+	needsRelease        bool
+	unrecoveredCloseErr error
+	closed              bool
 	localMu           sync.Mutex
 	localLn           net.Listener
 	localStarting     bool

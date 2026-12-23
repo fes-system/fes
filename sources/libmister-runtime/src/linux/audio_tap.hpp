@@ -7,6 +7,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -16,14 +17,17 @@ namespace mister {
 class Hardware;
 
 // Bounded non-blocking 48 kHz stereo s16le tap. The producer never waits for
-// HTTP or IPC consumers: a full ring drops the oldest chunk.
+// HTTP or IPC consumers: a full ring drops the oldest blocks. Blocks carry
+// consecutive sequence numbers; a number is skipped where samples were lost.
 class AudioTap {
 public:
 	static constexpr std::uint32_t kSampleRate = 48000;
 	static constexpr std::uint16_t kChannels = 2;
 	static constexpr std::uint32_t kSilenceFrames = 960; // 20 ms
-	static constexpr std::size_t kRingChunks = 50;       // 1 s of 20 ms chunks
-	static constexpr std::uint32_t kMaxChunkFrames = 960;
+	// The ring is bounded by duration because block sizes differ by source
+	// (PCM1 256 frames, PCM2 128 frames, FIFO and silence up to 960). It also bounds one
+	// capture; protocol.MaxAudioChunkBytes in FogCast is the same 1 s.
+	static constexpr std::size_t kRingFrames = kSampleRate;
 
 	AudioTap() = default;
 	~AudioTap();
@@ -33,6 +37,8 @@ public:
 	void Start(Hardware* hardware);
 	void Stop();
 	bool Running() const { return running_.load(); }
+	// Returns every contiguous block of one source after after_seq, or only
+	// the newest block when after_seq is 0. Waits up to 100 ms for one.
 	Error Capture(std::uint32_t after_seq, CapturedAudioChunk* result);
 
 	// Test-only: publish a chunk without the producer thread.
@@ -42,10 +48,6 @@ public:
 	std::uint64_t DroppedChunks() const { return dropped_.load(); }
 
 private:
-	struct Slot {
-		CapturedAudioChunk chunk;
-	};
-
 	void Run();
 	void Publish(CapturedAudioChunk chunk);
 	bool ReadPcm1(CapturedAudioChunk* chunk);
@@ -59,15 +61,17 @@ private:
 	std::thread thread_;
 	mutable std::mutex mutex_;
 	std::condition_variable cv_;
-	std::vector<Slot> ring_;
+	std::deque<CapturedAudioChunk> ring_; // one block per entry, oldest first
+	std::size_t ring_frames_ = 0;
 	std::uint32_t next_seq_ = 1;
-	std::uint32_t newest_seq_ = 0;
 	std::atomic<std::uint64_t> dropped_{0};
 
 	int window_fd_ = -1;
 	int test_window_fd_ = -1;
 	void* pcm1_map_ = nullptr;
 	std::uint32_t pcm1_last_ = 0;
+	std::uint32_t pcm_last_magic_ = 0;
+	bool lost_samples_ = false; // the next published block follows a gap
 	bool fifo_attached_ = false;
 	std::vector<std::int16_t> fifo_accum_;
 	std::uint64_t fifo_accum_start_ns_ = 0;

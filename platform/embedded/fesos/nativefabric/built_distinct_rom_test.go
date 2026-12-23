@@ -221,7 +221,7 @@ func TestBuiltDistinctROMProgramsTenfootTapeLaunchReturn(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer device.Close()
-			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480, 100)
+			app := tenfoot.NewApp(tenfoot.NewClient("http://native.invalid", &http.Client{Transport: backend, Timeout: 10 * time.Second}), 640, 480)
 			if err := app.SetPreferenceStore(nativePreferences{}); err != nil {
 				t.Fatal(err)
 			}
