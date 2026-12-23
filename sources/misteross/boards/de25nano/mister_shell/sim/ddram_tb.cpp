@@ -14,7 +14,11 @@
 // faults without being issued, that a hold in the middle of traffic
 // leaves no stray data and a working port behind it, and (in the window
 // model) that a command the window stalls is never withdrawn or replaced,
-// across a capture request or a hold arriving during the stall.
+// across a capture request or a hold arriving during the stall. One-word reads
+// and writes stay near each other often enough to use the read-ahead line, and
+// the last part checks what the line is for (words read in a row take a quarter
+// of the window reads) and what it must not do (give a word the HPS has since
+// changed for longer than the line lasts, or give the same word twice).
 #include "Vddram_bench.h"
 #include "verilated.h"
 
@@ -80,7 +84,13 @@ void core_present(Vddram_bench *top) {
     if (!core.reading && !core.writing) {
         if (core.stopped || rnd(4) == 0) return;
         int burst = rnd(4) == 0 ? 1 + rnd(255) : 1 + rnd(16);
-        core.word = pick_word(burst);
+        // Half the time one word, near the last one.
+        if (rnd(2)) {
+            burst = 1;
+            core.word = (core.word & ~7u) + rnd(8);
+        } else {
+            core.word = pick_word(burst);
+        }
         core.burst = burst;
         core.beat = 0;
         if (rnd(2)) core.reading = true; else core.writing = true;
@@ -280,7 +290,64 @@ int main(int argc, char **argv) {
     }
     CHECK(bad == 0, "%zu capture beats overwritten", bad);
 
-    // 4. A read goes past a write that shares no beat with it, and only then.
+    // 4. The read-ahead line, one word at a time and with nothing else going on.
+    for (int i = 0; i < 2000; ++i) step();
+    auto read_word = [&](uint32_t word) {
+        size_t before = core.words_checked;
+        core.word = word;
+        core.burst = 1;
+        core.beat = 0;
+        core.reading = true;
+        for (int i = 0; i < 4000 && core.words_checked == before; ++i) step();
+        CHECK(core.words_checked == before + 1, "a one-word read of 0x%x got no answer", word);
+    };
+    uint64_t bursts = win.read_bursts;
+    for (uint32_t w = 0x1000; w < 0x1040; ++w) read_word(w);
+    CHECK(win.read_bursts == bursts + 16, "64 words in a row took %llu window reads",
+          (unsigned long long)(win.read_bursts - bursts));
+    for (int i = 0; i < 4; ++i) {
+        bursts = win.read_bursts;
+        read_word(0x1040);
+        CHECK(win.read_bursts == bursts + 1, "a word read again did not come from the window");
+    }
+    // A write to a kept word is what the next read of it gives, whether it
+    // comes after the line is in or while it is on its way, alone or in a burst.
+    auto write_words = [&](uint32_t word, int burst) {
+        uint64_t before = core.writes;
+        core.word = word;
+        core.burst = burst;
+        core.beat = 0;
+        core.writing = true;
+        for (int i = 0; i < 4000 && core.writes == before; ++i) step();
+        CHECK(core.writes == before + 1, "a write to 0x%x was never taken", word);
+    };
+    for (uint32_t w = 0x1100; w < 0x1200; w += 4) {
+        bool early = w & 4;
+        int burst = w & 8 ? 6 : 1;
+        if (early) {
+            uint64_t before = core.reads;
+            core.word = w;
+            core.burst = 1;
+            core.beat = 0;
+            core.reading = true;
+            while (core.reads == before) step();
+        } else {
+            read_word(w);
+            for (int i = 0; i < 20; ++i) step();
+        }
+        write_words(burst == 1 ? w + 1 : w - 4, burst);
+        for (int i = 0; i < 400 && !core.expected.empty(); ++i) step();
+        read_word(w + 1);
+        read_word(w + 2);
+    }
+    // The HPS changes a word of the line: once the line is too old, it shows.
+    read_word(0x1080);
+    for (int b = 0; b < 8; ++b) window_bytes[0x1081 * 8 + b] = 0xa5;
+    core_words[0x1081] = 0xa5a5a5a5a5a5a5a5ull;
+    for (int i = 0; i < 1200; ++i) step();
+    read_word(0x1081);
+
+    // 5. A read goes past a write that shares no beat with it, and only then.
     auto write_then_read = [&](uint32_t written, uint32_t read) {
         for (int i = 0; i < 400; ++i) step();
         const uint64_t before = win.reads_past, words = core.words_checked;
@@ -305,7 +372,7 @@ int main(int argc, char **argv) {
     }
     CHECK(past >= 128, "%llu of 256 reads went past a write elsewhere", (unsigned long long)past);
 
-    // 5. A refused command: past the span, where the capture slots' span went.
+    // 6. A refused command: past the span, where the capture slots' span went.
     for (int i = 0; i < 2000; ++i) step();
     CHECK(top->idle, "window not idle before the refused read");
     uint64_t reads_before = win.read_bursts;
