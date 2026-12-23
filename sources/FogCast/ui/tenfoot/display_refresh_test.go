@@ -267,6 +267,12 @@ func TestDisplayRefreshOffersOnlyWhatTheTVLists(t *testing.T) {
 
 	tv.show(t, app, now, testEDID(false), nil)
 	app.HandleCommand(CmdSettings, now)
+	// With no host the settings fetch fails, and its status must not land after the TV's.
+	for deadline := time.Now().Add(2 * time.Second); app.Snapshot().Settings.Loading; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the settings fetch never ended")
+		}
+	}
 	focusSettingsRow(t, app, "refresh-rate", now)
 	app.HandleCommand(CmdRight, now)
 	out.want(t, app, 60)
