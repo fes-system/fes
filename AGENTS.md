@@ -12,7 +12,7 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 
 ## PR workflow: lanes, merge gate, review, stacks, HIL, ops
 
-This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in fes-system/fes, nextpnr, yosys and mistral.
+This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in every fes-system repository, and in nextpnr, yosys and mistral. [Repositories](#repositories) says what differs outside fes.
 
 ### Lanes and labels
 - `lane:lander`: Lander's team drives the PR to merge (fixes, review, CI, HIL).
@@ -35,7 +35,32 @@ Merge only when all of these hold:
 - The base branch is live, and no open PR uses this head branch as its base.
 - Stacks merge top-down. After each merge, the next PR's tree must equal the reviewed tree, or it needs a fresh review.
 
-Merge authority: Lander may merge `lane:lander` PRs in fes, nextpnr, yosys and mistral itself, only after the full gate passes, with `gh pr merge N --squash --match-head-commit <sha>`, and sends Deano an FYI after each merge. Deano merges `lane:deano` PRs or tells Lander to. Other agents do not merge.
+Merge authority: Lander may merge `lane:lander` PRs in every fes-system repository, nextpnr, yosys and mistral itself, only after the full gate passes, with `gh pr merge N --squash --match-head-commit <sha>` (`--merge` for a MiSTer fork's upstream sync PR), and sends Deano an FYI after each merge. Deano merges `lane:deano` PRs or tells Lander to. Other agents do not merge.
+
+### Repositories
+Every fes-system repository has the `lane:lander`, `lane:deano` and `needs:design` labels and an `AGENTS.md` that points here and says what differs there. That file wins for its own repository.
+
+| Repository | PR base | What differs |
+| --- | --- | --- |
+| `fes` | `main` | Nothing: this file. |
+| `fes-distribution` | `main` | Pins and the catalog spec. A merged pin is built and published to nightly. HIL is N/A: the nightly runs it. |
+| MiSTer forks (`*_MiSTer`) | `fes`, never the upstream mirror | HIL is owed at the pin, not on the fork PR. Upstream sync PRs take a merge commit. |
+| Native core families (`fes-<family>`) | `main` | HIL is owed at the pin, not on the family PR. |
+| `website` | `main` | A merge deploys fes-system.org. HIL is N/A. |
+
+Whoever creates a repository sets it up for Lander before its first PR:
+
+1. Create the labels:
+
+   ```sh
+   R=fes-system/<name>
+   gh label create lane:lander -R $R --force --color 1D76DB --description "Lander's team drives it to merge"
+   gh label create lane:deano -R $R --force --color d380f5 --description "Deano and his side agents own this work."
+   gh label create needs:design -R $R --force --color d93f0b --description "Requires a design change before merge."
+   ```
+
+2. Add `AGENTS.md`, and a `CLAUDE.md` holding only `@AGENTS.md`, on the branch PRs merge into. `make port-init` writes both for a MiSTer fork. For another repository, copy the ones from the closest repository above and correct the base branch, the checks and the kit-test rule.
+3. Add a row to the table above if it is a new kind of repository.
 
 ### Review
 - Before handing a PR off to `lane:lander` for merge, run a `@codex review` cycle (comment `@codex review` and address findings) until Codex reports okay (no major issues) or only nitpicky (P3) findings.

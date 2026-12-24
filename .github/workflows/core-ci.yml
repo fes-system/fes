@@ -5,7 +5,7 @@
 #
 #   jobs:
 #     fes:
-#       uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1
+#       uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v2
 #
 # Every job assembles the family's commit into fes at the fes_ref its
 # fes/core.toml pins (scripts/native_core.py), so the family is checked against
@@ -20,7 +20,7 @@ on:
       tools_ref:
         description: fes-system/fes ref whose assembly tool runs; keep it equal to the tag the caller uses
         type: string
-        default: core-workflows-v1
+        default: core-workflows-v2
 
 permissions:
   contents: read
