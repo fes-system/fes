@@ -5820,7 +5820,8 @@ Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
 - **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
-  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`; for a
+  running core `auto` is the raw frame, turned the way up it is shown), receives
   a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
   over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
   count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).

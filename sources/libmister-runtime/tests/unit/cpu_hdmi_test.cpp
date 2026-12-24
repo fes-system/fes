@@ -1986,6 +1986,33 @@ void TestQueueFrameCaptureFormatsAndCoalescing()
 		assert(worker.Stop().state == "stopped");
 	}
 
+	// 1b. A turned picture: raw stays as the core drew it, auto is as shown.
+	for (const CpuHdmiRotation rotation : {CpuHdmiRotation::clockwise, CpuHdmiRotation::anticlockwise,
+			CpuHdmiRotation::upside_down}) {
+		FakeCaptureRig rig;
+		rig.rotation.store(rotation);
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, true);
+		for (unsigned y = 0; y < kH; ++y)
+			std::memcpy(rig.capture_mem.data() + y * CpuHdmiScaler::kCaptureStrideWords, src.data() + y * kW, kW * 4u);
+		rig.CommitCapture(0, 1, kW, kH, kCaptureMagic);
+		std::future<mister::CapturedFrame> raw, shown;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::auto_select, &shown).ok());
+		const auto r = raw.get();
+		const auto a = shown.get();
+		assert(r.error.ok() && r.width == kW && r.height == kH && r.rgb24 == expected_rgb24);
+		const bool quarter = rotation != CpuHdmiRotation::upside_down;
+		assert(a.error.ok() && a.width == (quarter ? kH : kW) && a.height == (quarter ? kW : kH));
+		assert(a.stride == a.width * 3u && a.rgb24.size() == expected_rgb24.size());
+		std::vector<std::uint32_t> turned;
+		CpuHdmiScaler().RotateFrame(src.data(), kW, kW, kH, CpuHdmiCaptureFormat::bgrx8888, nullptr, rotation, &turned);
+		for (std::size_t i = 0; i < turned.size(); ++i)
+			for (unsigned c = 0; c < 3; ++c)
+				assert(static_cast<unsigned char>(a.rgb24[i * 3u + c]) == ((turned[i] >> (16u - 8u * c)) & 0xFFu));
+		assert(worker.Stop().state == "stopped");
+	}
+
 	// 2. FV56 (rgb565)
 	{
 		FakeCaptureRig rig;
