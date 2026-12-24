@@ -21,12 +21,13 @@ import (
 var _ AudioStreamController = (*audiotap.Tap)(nil)
 
 type fakeAudioStreamCtrl struct {
-	mu      sync.Mutex
-	seq     uint32
-	monoNS  uint64
-	zeroTS  bool
-	hold    chan struct{}
-	started atomic.Int32
+	mu       sync.Mutex
+	seq      uint32
+	firstSeq uint32
+	monoNS   uint64
+	zeroTS   bool
+	hold     chan struct{}
+	started  atomic.Int32
 }
 
 func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32) (protocol.CapturedAudio, *protocol.APIError) {
@@ -47,6 +48,10 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 	} else {
 		f.seq = afterSeq + 1
 	}
+	first := f.firstSeq
+	if first == 0 {
+		first = f.seq
+	}
 	pcm := bytes.Repeat([]byte{0x01, 0x00, 0xff, 0x7f}, 4)
 	ts := f.monoNS
 	if ts == 0 && !f.zeroTS {
@@ -54,14 +59,15 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 	}
 	return protocol.CapturedAudio{
 		Meta: protocol.AudioChunkMetadata{
-			Source:       "fpga_fifo",
-			SampleRate:   48000,
-			Channels:     2,
-			SampleFormat: "s16le",
-			Frames:       4,
-			ByteCount:    uint32(len(pcm)),
-			Sequence:     f.seq,
-			MonotonicNS:  ts,
+			Source:        "fpga_fifo",
+			SampleRate:    48000,
+			Channels:      2,
+			SampleFormat:  "s16le",
+			Frames:        4,
+			ByteCount:     uint32(len(pcm)),
+			FirstSequence: first,
+			Sequence:      f.seq,
+			MonotonicNS:   ts,
 		},
 		Data: pcm,
 	}, nil
@@ -143,7 +149,11 @@ func TestAudioStreamHTTPFormatsAuthNoKitLeaseAndConcurrency(t *testing.T) {
 		}
 	}
 
-	// FESA carries capture-time monotonic MonoNS.
+	// FESA carries capture-time monotonic MonoNS and FirstSequence.
+	ctrl.mu.Lock()
+	ctrl.firstSeq = 4
+	ctrl.seq = 7
+	ctrl.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/audio/stream?format=fesa", nil)
 	req.Header.Set("Authorization", "Bearer secret-token")
@@ -160,9 +170,13 @@ func TestAudioStreamHTTPFormatsAuthNoKitLeaseAndConcurrency(t *testing.T) {
 		t.Fatalf("fesa header read failed: %v", err)
 	}
 	hdr, err := protocol.DecodeRawAudioStreamHeader(hdrBuf)
-	if err != nil || hdr.SampleRate != 48000 || hdr.Channels != 2 || hdr.MonoNS != 987654 || hdr.PayloadBytes != 16 {
+	if err != nil || hdr.SampleRate != 48000 || hdr.Channels != 2 || hdr.MonoNS != 987654 ||
+		hdr.PayloadBytes != 16 || hdr.FirstSequence != 4 || hdr.Sequence != 7 {
 		t.Fatalf("unexpected fesa header: %+v err=%v", hdr, err)
 	}
+	ctrl.mu.Lock()
+	ctrl.firstSeq = 0
+	ctrl.mu.Unlock()
 
 	// Zero Meta.MonotonicNS falls back to monotonic clock.
 	ctrl.mu.Lock()

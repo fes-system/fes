@@ -7975,7 +7975,8 @@ static void TestDe25MisterShellPortOffersItsFileStream()
    assert(cap==windowed);
    assert(capabilities.media_stream.interface.id==(files?"fes.media.blob-stream":""));
    if(files)
-    assert(capabilities.media_stream.max_bytes==generated::FesSimpleComputerMediaStreamMaxBytes&&
+    assert(capabilities.media_stream.max_bytes==
+     generated::FesSimpleComputerMediaStreamMaxBytes+mister::native::kMisterBootOverheadBytes&&
      capabilities.media_stream.min_bytes==generated::FesSimpleComputerMediaStreamMinBytes);
    if(files&&!windowed) {
     // A library cartridge: the file behind the user's boot ROM is the one its
@@ -8019,6 +8020,36 @@ static void TestDe25MisterShellPortOffersItsFileStream()
     assert(runtime.LoadCore(port.path,port_package.package_id).ok()&&launch(binding).ok());
     assert(shell.backup==std::vector<std::uint8_t>(1536,0x5a));
     assert(runtime.Stop().ok()&&DiscardMediaData(saves.path,identity,saved.revision,&saved).ok());
+    // Boot-ROM overhead is bounded separately from the 32 MiB game payload (#724).
+    assert(runtime.LoadCore(port.path,port_package.package_id).ok());
+    const std::size_t max_game=generated::FesSimpleComputerMediaStreamMaxBytes;
+    const std::string game_payload(max_game,'g');
+    Sha256 game_hash;game_hash.Update(game_payload.data(),game_payload.size());
+    const MediaDataQuery bound_query{saves.path,"mister.nes","full-game",Sha256Hex(game_hash.Final()),0,{}};
+    const std::string big_raw=upload.path+"/big-raw";
+    {
+     std::string raw_over(max_game+1,'r');
+     upload.File("big-raw",raw_over);
+     assert(runtime.LoadComputerMediaStream(big_raw,port_package.package_id,
+      runtime.status().generation,std::uint32_t(raw_over.size()),bound_query).code==mister::ErrorCode::invalid_request);
+    }
+    {
+     std::string boot(16u<<10,'b');
+     std::uint32_t bios_size=std::uint32_t(boot.size());
+     std::string header("FESBOOT1",8);
+     header.append("\1\0\0\0\0\0\0\0",8);
+     header.append(reinterpret_cast<const char*>(&bios_size),4);
+     std::string full=header+boot+game_payload;
+     upload.File("boot-full",full);
+     shell.keeps_save=false;
+     assert(runtime.LoadComputerMediaStream(upload.path+"/boot-full",port_package.package_id,
+      runtime.status().generation,std::uint32_t(full.size()),bound_query).ok());
+     full.push_back('x');
+     upload.File("boot-over",full);
+     assert(runtime.LoadComputerMediaStream(upload.path+"/boot-over",port_package.package_id,
+      runtime.status().generation,std::uint32_t(full.size()),bound_query).code==mister::ErrorCode::invalid_request);
+    }
+    assert(runtime.Stop().ok());
     continue;
    }
    assert(runtime.Stop().ok());

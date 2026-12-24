@@ -174,6 +174,7 @@ type Config struct {
 	Now              func() time.Time
 	PersistBonds     func(context.Context, []byte) error
 	OnDeviceEvent    func(DeviceEvent)
+	OnBusEvent       func(usb.HostEvent)
 	OnBluetoothTrace func(string)
 }
 
@@ -788,6 +789,9 @@ func (h *Hub) Service() error {
 		h.initialized = true
 		for _, dev := range h.bus.Devices() {
 			h.attachDevice(dev)
+			if h.cfg.OnBusEvent != nil {
+				h.cfg.OnBusEvent(usb.HostEvent{Kind: usb.DeviceAttached, Device: dev})
+			}
 		}
 	}
 	for {
@@ -799,9 +803,15 @@ func (h *Hub) Service() error {
 		case usb.DeviceAttached:
 			h.attachDevice(ev.Device)
 			h.bt.HandleBusEvent(ev)
+			if h.cfg.OnBusEvent != nil {
+				h.cfg.OnBusEvent(ev)
+			}
 		case usb.DeviceDetached:
 			h.detachDevice(ev.Device.Address)
 			h.bt.HandleBusEvent(ev)
+			if h.cfg.OnBusEvent != nil {
+				h.cfg.OnBusEvent(ev)
+			}
 		}
 	}
 	if err := h.serviceWiredPipes(); err != nil {

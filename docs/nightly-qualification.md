@@ -117,8 +117,9 @@ simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). A stale DE25 combined proof receipt fails the `de25-combined` family,
-which holds back only the DE25 ZX81-family cells. A held-back cell keeps its previous qualified object, and the
+family). The `de25-combined` family runs the DE25 ZX81 client proof with its
+native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
 is kept.
@@ -406,9 +407,16 @@ A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
-Builds run one after another. Each finished package goes to its board's kit
-line while the next one builds: one DE10 test at a time, two for DE25. The
-batch starts no build after 20 hours and stops waiting for kits after 22, so
+One DE10 core and two DE25 cores build at once. DE10 builds share the farm's
+checkout, so they take turns. A DE25 build runs through
+`sources/misteross/scripts/quartus_jobs.py remote`, which picks a local Quartus
+host with a free Pro slot, builds there in a checkout of its own and copies the
+package back. Two builds leave one of the three local Pro slots to pull
+requests, and the paid cloud host is never used. A DE25 build that has not
+finished 9 hours after it started waiting for a slot fails for the night.
+
+Each finished package goes to its board's kit line while other cores build:
+one DE10 test at a time, two for DE25. The batch starts no build after 20 hours and stops waiting for kits after 22, so
 releases are published before the job's 24-hour limit. Unfinished cells carry
 on the next night from their built package.
 
