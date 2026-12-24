@@ -35,23 +35,22 @@ module fes_sh4_integer (
     logic [15:0] high_left, high_right;
     logic [32:0] sum;
     logic divide_q;
-    // Select the low or high half of a 64-bit shift for a positive
-    // or negative count. The low three count bits place the operand in
-    // EXECUTE. INTEGER_RESULT only selects a byte-aligned window. The
-    // high word includes the SHAD sign fill even for a count of -32.
-    logic [39:0] shift_partial;
-    logic [2:0] shift_window;
-    wire [63:0] shift_lanes = {{24{shift_partial[39]}}, shift_partial};
+    // SHAD and SHLD shift by the low five count bits, selecting
+    // bits 63:32 for a negative count (including a shift by -32).
+    // Both halves use the same one-hot factor, so their shifted bits
+    // never overlap. Only SHAD sign-extends the upper half.
+    wire [15:0] shift_factor = 16'b1 << rhs[3:0];
+    wire signed [16:0] shift_input = {kind == SHAD && lhs[31], lhs[31:16]};
+    (* multstyle = "dsp" *) logic [31:0] shift_low;
+    (* multstyle = "dsp" *) logic signed [31:0] shift_high;
+    logic [1:0] shift_window;
+    wire [47:0] shift_partial = {16'b0, shift_low} | {shift_high, 16'b0};
     logic [31:0] shifted_value;
     always_comb case (shift_window)
-        3'd0: shifted_value = shift_lanes[31:0];
-        3'd1: shifted_value = {shift_lanes[23:0], 8'b0};
-        3'd2: shifted_value = {shift_lanes[15:0], 16'b0};
-        3'd3: shifted_value = {shift_lanes[7:0], 24'b0};
-        3'd4: shifted_value = shift_lanes[63:32];
-        3'd5: shifted_value = shift_lanes[55:24];
-        3'd6: shifted_value = shift_lanes[47:16];
-        default: shifted_value = shift_lanes[39:8];
+        2'd0: shifted_value = shift_partial[31:0];
+        2'd1: shifted_value = {shift_partial[15:0], 16'b0};
+        2'd2: shifted_value = {{16{shift_partial[47]}}, shift_partial[47:32]};
+        default: shifted_value = shift_partial[47:16];
     endcase
 
     always_comb begin
@@ -134,8 +133,9 @@ module fes_sh4_integer (
             low_saved <= low_add;
             high_left <= left_add[31:16];
             high_right <= right_add[31:16];
-            shift_partial <= {{8{kind == SHAD && lhs[31]}}, lhs} << rhs[2:0];
-            shift_window <= {rhs[31], rhs[4:3]};
+            shift_low <= lhs[15:0] * shift_factor;
+            shift_high <= shift_input * $signed({1'b0, shift_factor});
+            shift_window <= {rhs[31], rhs[4]};
         end
     end
     assign {high_add, unused_high_bit} = {1'b0, high_left, low_saved[16]} + {1'b0, high_right, 1'b1};

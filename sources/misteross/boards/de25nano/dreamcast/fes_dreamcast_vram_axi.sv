@@ -733,7 +733,6 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
 `else
     localparam bit LOOK_AHEAD = 0;
 `endif
-    (* ramstyle = "M20K" *) logic [269:0] ahead_lines [0:2047];
     logic [269:0] ahead_q;
 `ifndef FES_DC_WRAM_AHEAD
     wire unused_probe_data = ^ahead_q[255:0];
@@ -808,15 +807,21 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
             end
             if (take_fill) probe_clean <= clean_ready;
         end
-        if (ahead_read)
-            ahead_q <= ahead_lines[probe_index];
-        // An accepted head still delivers its data if calibration falls.
-        // Leave it invalid in that case, as for any cold scrub or store.
-        if (clean || use_slot)
-            ahead_lines[ahead_wr_index] <= reinstall ?
-                {1'b1,prefix_tag[23:11],scalar_payload,prefix_data} :
-                {publish,fill_tag[23:11],axi_rdata};
     end
+    // Keep AXI returns and verified writebacks on separate RAM inputs.
+    // The response that permits reinstall never shares a slot with a
+    // probe or a head read, so it can borrow their port for one edge.
+    wire fill_write = (clean || use_slot) && !reinstall;
+    wire [10:0] probe_or_victim = reinstall ? evicted : probe_index;
+    // If calibration falls, an accepted head still delivers its data
+    // but remains invalid, just like a cold scrub or a store.
+    fes_dreamcast_ahead_ram ahead (
+        .clk, .fill_write, .fill_address(ahead_wr_index),
+        .fill_data({publish,fill_tag[23:11],axi_rdata}),
+        .reinstall, .probe_or_victim,
+        .victim_data({1'b1,prefix_tag[23:11],scalar_payload,prefix_data}),
+        .ahead_read, .ahead_q
+    );
 `ifdef VERILATOR
     wire [10:0] store_slot = ahead_index(line_take ? sys_address[23:5] : word_address[23:5]);
     logic [2047:0] check_live;
@@ -838,7 +843,9 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
             if (physical_store) assert (ahead_wr_index == store_slot);
             if (local_word) assert (ahead_wr_index == local_slot);
             if (publish || new_head) assert (ahead_wr_index == target);
+            assert (!(fill_write && ahead_read && ahead_wr_index == probe_or_victim));
             if (reinstall) begin
+                assert (!ahead_read && !fill_write && probe_or_victim == ahead_wr_index);
                 assert (ahead_wr_index == evicted && !take_fill && !physical_store && !local_word &&
                         !publish && !line_active && !loader_started && !gather_pending);
                 assert (prefix_payload && axi_wdata=={scalar_payload,prefix_data} && (&axi_wstrb));
@@ -1798,4 +1805,32 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     assert property (@(posedge clk) disable iff (reset)
         row_retire |-> axi_bvalid && axi_bready && !row_push);
 `endif
+endmodule
+
+// A 256-bit line, its tag and its valid bit occupy one RAM word.
+// Both ports share a clock. A and B never write together. During a
+// tail fill B may read a different word while A installs that beat.
+/* verilator lint_off DECLFILENAME */
+module fes_dreamcast_ahead_ram (
+/* verilator lint_on DECLFILENAME */
+    input  logic         clk, fill_write,
+    input  logic [10:0]  fill_address,
+    input  logic [269:0] fill_data,
+    input  logic         reinstall,
+    input  logic [10:0]  probe_or_victim,
+    input  logic [269:0] victim_data,
+    input  logic         ahead_read,
+    output logic [269:0] ahead_q
+);
+    (* ramstyle = "M20K" *) logic [269:0] ahead_lines [0:2047];
+
+    always @(posedge clk)
+        if (fill_write)
+            ahead_lines[fill_address] <= fill_data;
+    always @(posedge clk) begin
+        if (reinstall)
+            ahead_lines[probe_or_victim] <= victim_data;
+        if (ahead_read)
+            ahead_q <= ahead_lines[probe_or_victim];
+    end
 endmodule
