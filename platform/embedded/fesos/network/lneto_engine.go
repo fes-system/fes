@@ -26,9 +26,10 @@ import (
 const (
 	lnetoARPRetryInterval = 250 * time.Millisecond
 	lnetoDialTimeout      = 4 * time.Second
-	lnetoEstablishedTO    = 4 * time.Second
-	lnetoClosingTO        = 2 * time.Second
-	lnetoRequeueInterval  = 400 * time.Millisecond
+	lnetoEstablishedTO     = 4 * time.Second
+	lnetoClosingTO         = 2 * time.Second
+	lnetoCloseDrainTimeout = 4 * time.Second
+	lnetoRequeueInterval   = 400 * time.Millisecond
 	lnetoMaxPortRetries   = 8
 	lnetoGatewayTimeout   = 4 * time.Second
 	lnetoGatewayRetries   = 3
@@ -64,6 +65,8 @@ type lnetoEngine struct {
 	tcpPeers     []tcpPeer
 	plcfg        xnet.TCPPoolConfig
 	ephemeralOff uint32
+	monoEpoch    time.Time
+	stopped      atomic.Bool
 	notify       atomic.Pointer[func([]byte)]
 	goroutineID  atomic.Uint32
 	totalSent    atomic.Uint64
@@ -135,6 +138,7 @@ func newLnetoEngine(cfg *gnet.LnetoConfig) *lnetoEngine {
 		tcpQueueSize:     tcpQueueSize,
 		rawBackoff:       stackBackoff,
 		tcpBackoff:       tcpBackoff,
+		monoEpoch:        time.Now(),
 		backoffIRQ:       make(chan struct{}, 1),
 	}
 }
@@ -180,6 +184,7 @@ func (e *lnetoEngine) Configure(mac net.HardwareAddr, ip netip.Prefix, gw netip.
 		QueueSize:          e.tcpQueueSize,
 		TxBufSize:          e.tcpBufSize,
 		RxBufSize:          e.tcpBufSize,
+		NanoTime:           e.nanotime,
 		EstablishedTimeout: lnetoEstablishedTO,
 		ClosingTimeout:     lnetoClosingTO,
 		NewBackoff:         e.tcpBackoff,
@@ -189,6 +194,7 @@ func (e *lnetoEngine) Configure(mac net.HardwareAddr, ip netip.Prefix, gw netip.
 		return fmt.Errorf("network: configure lneto stack: %w", err)
 	}
 
+	e.stopped.Store(false)
 	id := e.goroutineID.Add(1)
 	e.interruptBackoff()
 	go e.lifetimeGoroutine(id)
@@ -198,7 +204,12 @@ func (e *lnetoEngine) Configure(mac net.HardwareAddr, ip netip.Prefix, gw netip.
 	return nil
 }
 
+func (e *lnetoEngine) nanotime() int64 {
+	return int64(time.Since(e.monoEpoch)) + 1
+}
+
 func (e *lnetoEngine) stop() {
+	e.stopped.Store(true)
 	e.goroutineID.Add(1)
 	e.interruptBackoff()
 }
