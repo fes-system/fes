@@ -378,7 +378,8 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   titlebar drag, bottom-right resize corner (`320×180` minimum), and
   mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
-    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons
+    (including `Type...`, which opens the inline command prompt with OSK).
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
@@ -403,7 +404,7 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
     (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
     `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, and attached pad list alongside `usb`).
+    command, attached pad list, and gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -420,7 +421,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
   Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
   backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
-  zoom, and `Y` toggles the `Workbench` menu).
+  zoom, and `Y` toggles the `Workbench` menu). All inline text prompts
+  (including Shell `Type...`) embed an interactive On-Screen Keyboard
+  navigable by gamepad (`D-pad` focus, `A` type key, `X` backspace, `LB`/`RB`
+  letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
+  confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
+  `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
+  **Settings → Developer Mode** whenever SSH is configured but not running.
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
