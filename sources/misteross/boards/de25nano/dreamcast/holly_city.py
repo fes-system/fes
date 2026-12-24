@@ -479,7 +479,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_region.sv": "6b8896f5df97a57e83f91ad480f85f5d4121b7a2d995ad7e07ba0d9750276922",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "0c754b68b76e6bed8e78ae4d9bf80e1ae8092c8005e3a68e4e0dca7d6e3afe9a",
-    HOLLY + "fes_holly_shadow_bits.sv": "0c7f5422811f0f68820bab6c62064d3c50822a1987fe4dd2a183a46788184c82",
+    HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
     HOLLY + "fes_holly_tile.sv": "a80d86d37501c477b72277c54d0c1bc8044c5a131ff73d740bf653614e424c66",
     HOLLY + "fes_holly_triangle.sv": "e1c8b5c6e6cccc9a146b27386388cf1b3d707a8bab71884f8aebe88532eeee63",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",

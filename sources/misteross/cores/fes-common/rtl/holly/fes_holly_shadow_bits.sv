@@ -29,8 +29,11 @@ module fes_holly_shadow_bits #(parameter bit QUAD_CLEAR = 0) (
     assign out_valid = !reset && pending && pending_op == APPLY;
     assign out_address = pending_address;
     wire [LANES*3-1:0] row = use_bypass ? bypass_q : ram_q;
-    if (QUAD_CLEAR) assign old_state = row[3*pending_address[1:0] +: 3];
-    else assign old_state = row[2:0];
+    if (QUAD_CLEAR) begin : packed_state
+        assign old_state = row[3*pending_address[1:0] +: 3];
+    end else begin : scalar_state
+        assign old_state = row[2:0];
+    end
     assign out_shade = pending_hit && old_state[2] && old_state[0];
     assign advance = !out_valid || out_ready;
     assign in_ready = !reset && advance;
