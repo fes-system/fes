@@ -353,3 +353,102 @@ func TestSystemToolsFSCheckScreenshotNetHWCoreSSHAndPackages(t *testing.T) {
 		t.Fatalf("ssh disable rc=%d state=%+v", rc, sshState)
 	}
 }
+
+func TestPackagesInstallAndRefresh(t *testing.T) {
+	ctx := context.Background()
+	fs := newMemFS(true)
+	_ = fs.MkdirAll(ctx, "usb0")
+	_ = fs.ReplaceFile(ctx, "usb0/zx81.fcore", []byte("FAKE-FCORE-BYTES"))
+	_ = fs.ReplaceFile(ctx, "usb0/empty.fcore", nil)
+
+	var (
+		gotData    []byte
+		gotSelect  bool
+		installRes PackageInstallResult
+		installErr error
+		refreshed  int
+		refreshErr error
+	)
+	s := NewSession(Config{
+		FS: fs,
+		Tools: Tools{
+			Packages: &PackageOps{
+				Install: func(_ context.Context, data []byte, selectAfter bool) (PackageInstallResult, error) {
+					gotData = append([]byte(nil), data...)
+					gotSelect = selectAfter
+					return installRes, installErr
+				},
+				Refresh: func(_ context.Context) error {
+					refreshed++
+					return refreshErr
+				},
+			},
+		},
+	})
+	run := func(cmd string) (int, string, string) {
+		var o, e bytes.Buffer
+		rc := s.Exec(ctx, cmd, nil, &o, &e)
+		return rc, o.String(), e.String()
+	}
+
+	// Bad usage cases.
+	for _, bad := range []string{"packages install", "packages install --select", "packages install --bad /usb0/zx81.fcore", "packages install a b", "packages refresh extra"} {
+		if rc, _, _ := run(bad); rc == 0 {
+			t.Fatalf("expected non-zero exit for %q", bad)
+		}
+	}
+	// Missing file, directory, empty file.
+	if rc, _, e := run("packages install /usb0/missing.fcore"); rc == 0 || !strings.Contains(e, "missing.fcore") {
+		t.Fatalf("expected missing file error, rc=%d err=%q", rc, e)
+	}
+	if rc, _, e := run("packages install /usb0"); rc == 0 || !strings.Contains(e, "is a directory") {
+		t.Fatalf("expected directory error, rc=%d err=%q", rc, e)
+	}
+	if rc, _, e := run("packages install /usb0/empty.fcore"); rc == 0 || !strings.Contains(e, "empty") {
+		t.Fatalf("expected empty file error, rc=%d err=%q", rc, e)
+	}
+
+	// Fresh install without select.
+	installRes = PackageInstallResult{CoreID: "fes.zx81", Version: "1.0.0", PackageID: "pkg-123", Created: true, Selected: false}
+	if rc, o, e := run("packages install /usb0/zx81.fcore"); rc != 0 || string(gotData) != "FAKE-FCORE-BYTES" || gotSelect || !strings.Contains(o, "installed fes.zx81 1.0.0 pkg-123") || e != "" {
+		t.Fatalf("install rc=%d gotSelect=%t out=%q err=%q", rc, gotSelect, o, e)
+	}
+
+	// Repeat install with --select and refresh warning.
+	installRes = PackageInstallResult{CoreID: "fes.zx81", Version: "1.0.0", PackageID: "pkg-123", Created: false, Selected: true, RefreshWarning: "busy"}
+	if rc, o, e := run("packages install --select /usb0/zx81.fcore"); rc != 0 || !gotSelect || !strings.Contains(o, "already installed; selected fes.zx81 1.0.0 pkg-123") || !strings.Contains(e, "warning: library refresh failed: busy") {
+		t.Fatalf("install --select repeat rc=%d gotSelect=%t out=%q err=%q", rc, gotSelect, o, e)
+	}
+
+	// Install with -s after path.
+	installRes = PackageInstallResult{CoreID: "fes.zx81", Version: "2.0.0", PackageID: "pkg-456", Created: true, Selected: true}
+	if rc, o, e := run("packages install /usb0/zx81.fcore -s"); rc != 0 || !gotSelect || !strings.Contains(o, "installed and selected fes.zx81 2.0.0 pkg-456") || e != "" {
+		t.Fatalf("install -s rc=%d gotSelect=%t out=%q err=%q", rc, gotSelect, o, e)
+	}
+
+	// Callback error.
+	installErr = errors.New("corrupt archive")
+	if rc, _, e := run("packages install /usb0/zx81.fcore"); rc == 0 || !strings.Contains(e, "corrupt archive") {
+		t.Fatalf("expected callback error, rc=%d err=%q", rc, e)
+	}
+
+	// Refresh success and error.
+	if rc, o, e := run("packages refresh"); rc != 0 || refreshed != 1 || !strings.Contains(o, "refreshed core and game library") || e != "" {
+		t.Fatalf("refresh rc=%d refreshed=%d out=%q err=%q", rc, refreshed, o, e)
+	}
+	refreshErr = errors.New("sd busy")
+	if rc, _, e := run("packages refresh"); rc == 0 || !strings.Contains(e, "sd busy") {
+		t.Fatalf("expected refresh error, rc=%d err=%q", rc, e)
+	}
+
+	// Unavailable callbacks.
+	sUnavail := NewSession(Config{FS: fs})
+	var o, e bytes.Buffer
+	if rc := sUnavail.Exec(ctx, "packages install /usb0/zx81.fcore", nil, &o, &e); rc == 0 || !strings.Contains(e.String(), "install unavailable") {
+		t.Fatalf("expected install unavailable, rc=%d err=%q", rc, e.String())
+	}
+	e.Reset()
+	if rc := sUnavail.Exec(ctx, "packages refresh", nil, &o, &e); rc == 0 || !strings.Contains(e.String(), "refresh unavailable") {
+		t.Fatalf("expected refresh unavailable, rc=%d err=%q", rc, e.String())
+	}
+}

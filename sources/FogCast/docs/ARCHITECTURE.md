@@ -394,7 +394,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
-    `Copy`, confirmation-gated `Del`, and `Unzip`.
+    `Copy` (for recognized media extensions under `/usb0/`, defaults into the
+    corresponding scanned `/fesdata3/games/<system>/` directory and runs
+    `packages refresh` after copying into `/fesdata3/games/` or
+    `/fesdata3/disk-images/`), confirmation-gated `Del`, `Unzip`, and
+    confirmation-gated `Install` (plus double-clicking `.fcore` files when
+    writable) running `packages install --select "<path>"` and refreshing any
+    open Packages window.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
     files as read-only hex, gates editing/saving on successful load, and
     serializes saves with `EditRev` tracking.
@@ -407,7 +413,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
     gating destructive actions behind confirmation-only requesters.
   - **Packages & Cores:** parses `packages list` alongside `core status`, with
-    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+    `Select`, confirmation-gated `Remove`, confirmation-gated `Stop Core`,
+    `Install...` (prompts for a `.fcore` path pre-filled with `/usb0/` and
+    chains to confirmation-gated `packages install --select "<path>"`), and
+    `Rescan` (`packages refresh`). Async Workbench requests and quick tools use
+    a 90-second timeout to accommodate USB BOT archive reads.
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.

@@ -184,6 +184,10 @@ lite = [
 ]
 ```
 
+On Powerboat `/etc/fes/quartus-pool.toml` is a link to this file. Package
+producers run Quartus with a private `HOME`, so without the link they fall back
+to the in-repo table and refuse a job that holds a slot missing from it.
+
 Powerboat has run three Pro slots since 24 December 2026, set in this file only;
 the in-repo table above still lists two for a dispatcher on another host. DE25
 builds measured that day peaked at 17 to 20 GiB for about a minute of IP
