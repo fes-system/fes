@@ -89,6 +89,10 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 	}
 }
 
+// de25OnlyCores are native cores that exist only on the DE25, so their DE25
+// row has no DE10 row to match.
+var de25OnlyCores = map[string]bool{"fes.pcp5": true}
+
 // The paired rows share names, family, scope, licence and presentation across kits.
 func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 	spec := officialSpec(t)
@@ -109,6 +113,12 @@ func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {
 		}
 		de25++
 		base, ok := de10[c.CoreID]
+		if de25OnlyCores[c.CoreID] {
+			if ok {
+				t.Errorf("%s is listed as DE25-only but has a DE10 row", c.CoreID)
+			}
+			continue
+		}
 		if !ok {
 			t.Errorf("%s has a DE25 row but no DE10 row", c.CoreID)
 			continue

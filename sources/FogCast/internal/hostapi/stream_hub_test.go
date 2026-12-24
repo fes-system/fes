@@ -507,33 +507,32 @@ func TestStreamHubPCMChunksStayFrameAlignedAcrossDrops(t *testing.T) {
 	}
 	raw := stream.Bytes()
 	splitSizes := []int{1, 3, 5, 7, 2, 6, 4, 1, 3, 8}
-	pos := 0
-	idx := 0
+	// The fast subscriber takes every whole frame before the next write, so only
+	// the slow one ever has a full queue.
 	var fastAll []byte
-	go func() {
-		defer pw.Close()
-		for pos < len(raw) {
-			sz := splitSizes[idx%len(splitSizes)]
-			idx++
-			if pos+sz > len(raw) {
-				sz = len(raw) - pos
+	for pos, idx := 0, 0; pos < len(raw); idx++ {
+		sz := min(splitSizes[idx%len(splitSizes)], len(raw)-pos)
+		if _, err := pw.Write(raw[pos : pos+sz]); err != nil {
+			t.Fatalf("upstream write: %v", err)
+		}
+		pos += sz
+		for len(fastAll) < pos-pos%protocol.AudioBytesPerFrame {
+			chunk, ok := <-fast.Ch()
+			if !ok {
+				t.Fatalf("fast subscriber closed after %d of %d bytes", len(fastAll), len(raw))
 			}
-			_, _ = pw.Write(raw[pos : pos+sz])
-			pos += sz
-		}
-	}()
-
-	for chunk := range fast.Ch() {
-		if len(chunk)%protocol.AudioBytesPerFrame != 0 {
-			t.Fatalf("fast chunk length %d not aligned to 4 bytes", len(chunk))
-		}
-		for i := 0; i < len(chunk); i += 4 {
-			if chunk[i] != chunk[i+1] || chunk[i+2] != ^chunk[i] || chunk[i+3] != ^chunk[i] {
-				t.Fatalf("fast chunk misaligned at offset %d: %x", i, chunk[i:i+4])
+			if len(chunk)%protocol.AudioBytesPerFrame != 0 {
+				t.Fatalf("fast chunk length %d not aligned to 4 bytes", len(chunk))
 			}
+			for i := 0; i < len(chunk); i += 4 {
+				if chunk[i] != chunk[i+1] || chunk[i+2] != ^chunk[i] || chunk[i+3] != ^chunk[i] {
+					t.Fatalf("fast chunk misaligned at offset %d: %x", i, chunk[i:i+4])
+				}
+			}
+			fastAll = append(fastAll, chunk...)
 		}
-		fastAll = append(fastAll, chunk...)
 	}
+	pw.Close()
 	if !bytes.Equal(fastAll, raw) {
 		t.Fatalf("fast subscriber byte mismatch: got %d bytes, want %d", len(fastAll), len(raw))
 	}

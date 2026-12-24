@@ -294,12 +294,16 @@ read-only network frame capture and streaming endpoints:
      sequence+magic verification before and after row reads) or the presented
      display slot (`display`: `960x720` pillarboxed or `1280x720`). Static
      screens are served immediately from `last_frame` when its trailer sequence
-     still matches.
+     still matches. A `display` copy runs on its own ordinary thread, off the
+     presenter's core; it starts over if the presenter begins rewriting the
+     slot, and beam mode presents double-buffered while one is wanted.
    - When `fes.dreamcast` is active without CPU-HDMI, `auto`/`raw` fall back
      to `Hardware::QueueDreamcastFrame`.
    - When idle on `MENU`, `auto`/`display` capture the active `MENU` display
      slot via `Hardware::CaptureMenuFrame` (with `FES_DE25_DMA_POLL` bracketing);
-     `raw` returns `unsupported_target`.
+     `raw` returns `unsupported_target`. The launcher's grant, begin and commit
+     wait for a running capture instead of being refused, and go before the next
+     one.
    - Daemon Protocol 2 operation `"capture_frame"` writes RGB24 bytes into a
      sealed `memfd` (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`)
      transferred over `SCM_RIGHTS`, alongside `"frame_capture"` metadata.

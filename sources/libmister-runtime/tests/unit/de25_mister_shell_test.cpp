@@ -2082,7 +2082,9 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 		assert(driver.SetOption(32, 1, ~0ull).ok() == (minor == 8) && fake.status[2] == (minor == 8 ? 1u : 0u));
 		assert(!driver.SetOption(32, 2, ~0ull).ok());
 	}
-	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
+	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;",
+		"MegaDrive;;O[7:6],Region,JP,US,EU;", "MegaDrive;;O[9:8],Auto Region,Header,File Ext,Disabled;",
+		"MegaDrive;;O[28:27],Priority,US>EU>JP,EU>US>JP,US>JP>EU,JP>US>EU;"})
 		assert(MisterOptions(retunes, 0, true).at(0).retunes);
 	// The PSX retunes only its video clock.
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);

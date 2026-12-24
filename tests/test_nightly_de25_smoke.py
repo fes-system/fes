@@ -25,6 +25,19 @@ class NightlyDe25SmokeTest(unittest.TestCase):
                   self.assertRaisesRegex(SystemExit, "DE25 kit short name")):
                 runpy.run_path(str(ADAPTER))
 
+    def test_pcxt_runs_the_dos_program_on_the_unscaled_frame(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = dict(C_KIT="CBL", C_OUT=directory, FES_NIGHTLY_CORE="fes.pcxt-dos", C_API="http://127.0.0.1:1",
+                       C_VID="/dev/video", C_TARGET="de25", C_FOGCAST="fogcast")
+            done = subprocess.CompletedProcess([], 0, b"software", b"")
+            with patch.dict(os.environ, env, clear=True), patch("subprocess.run", return_value=done) as run:
+                runpy.run_path(str(ADAPTER))
+            (command,), options = run.call_args
+            self.assertEqual(command[1:], [ADAPTER.with_name("nightly-pcxt-dos-smoke.py"), "result.json"])
+            self.assertEqual(options["env"], dict(
+                env, C_VID="http://127.0.0.1:1/api/v1/session/frame?source=raw&format=png"))
+            self.assertTrue(options["check"])
+
     def check_kit(self, kit):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
