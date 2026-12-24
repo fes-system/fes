@@ -108,15 +108,17 @@ if str(ROOT) not in sys.path:
 from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
-# each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
+# each edition's QUARTUS_ROOTDIR there. Local hosts (no hourly charge, the rented
+# fes-hetzner included) are always tried before an
 # on-demand cloud burst host so free local slots never spend cloud credits.
-LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
 TOOLCHAIN_CACHES = {"powerboat": "/data/fes-out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
+                    "fes-hetzner": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 # DE25 producers authenticate the Terasic resource zip against both board
 # locks. sync-from-powerboat.sh installs that exact file here.

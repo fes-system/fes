@@ -1423,6 +1423,10 @@ class JobsTests(unittest.TestCase):
     def setUp(self):
         from scripts import quartus_jobs
         self.jobs = quartus_jobs
+        # The selection tests describe two local hosts, whatever the real list has.
+        hosts = mock.patch.object(quartus_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev"))
+        hosts.start()
+        self.addCleanup(hosts.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         root = Path(self.directory.name)

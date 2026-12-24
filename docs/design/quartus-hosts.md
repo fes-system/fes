@@ -89,6 +89,7 @@ slots to run an 8-thread DE25 fit concurrently.
 |---|---|---|---|---|
 | chip-30x0-ai-dev (fes-build-3090) | 23 GB | 8 GB | `/tmp/lander-quartus-3090.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/lander-quartus-3090.lock` |
 | powerboat | 62 GB | 20 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
+| fes-hetzner (rented) | 124 GB | 12 GB | `/tmp/fes-quartus-pro-1.lock` to `-4.lock` | `/tmp/fes-quartus-lite-1.lock` to `-4.lock` |
 | fes-gcp-burst (optional GCE `c3d-standard-16`) | 62 GB | 8 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/fes-quartus-pro-2.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/fes-quartus-lite-3.lock` |
 | any other host | | | refused. `FES_QUARTUS_ALLOW_UNLISTED=1` takes `/tmp/fes-quartus-pro-1.lock` | the same opt-in takes `/tmp/fes-quartus-lite-1.lock` |
 
