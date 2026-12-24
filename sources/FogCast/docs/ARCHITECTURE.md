@@ -4988,6 +4988,8 @@ download, when the core's own configuration string offers "Save Backup RAM", and
 a PSX disc gets its memory card. Stop collects the save before the core is
 unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
 that cannot be collected or stored is a reported failure, never a silent loss.
+A core that never finishes reading the save it was given has not run the game,
+so there is none to collect: Stop ends it and that save stays as it was.
 Nothing is written during play: a power loss loses progress since the last
 Stop. The record layout is `mister.save.image` in
 `sources/mister-packages/docs/media-data.md`. Unknown

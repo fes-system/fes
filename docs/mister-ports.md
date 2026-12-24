@@ -241,7 +241,8 @@ any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM
 entry, with nothing to declare: the runtime reads both from the core's
 configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
-are not supported.
+are not supported. A core that hangs while it reads its save can still be stopped: the game never ran, and its last
+save stays.
 
 On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the
