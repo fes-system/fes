@@ -461,9 +461,9 @@ void paged_packet_line_crossing() {
     const unsigned second=1+body, third=1+2*body;
     // Each pass after the first finds every line in the instruction cache.
     // The line after the next is read while pc is still a line short of it,
-    // and completes the packet after a single instruction as it arrives.
+    // and completes the packet after an instruction or a pair as it arrives.
     std::cout<<"warm line-crossing pass: "<<retired_at[third]-retired_at[second]<<" clocks\n";
-    check(retired_at[third]-retired_at[second]==11,
+    check(retired_at[third]-retired_at[second]==10,
           "a warm packet waited more than a clock for the line after the next");
 }
 
@@ -2852,6 +2852,50 @@ void string_move_random(unsigned seed) {
         }
 }
 
+// Clocks a warm loop takes per iteration, its first instruction at each
+// offset of a line in turn: one for each pair or lone instruction and one for
+// the taken branch, whichever line the bytes lie in. Offsets not named in
+// slower take that; those named take the clocks more given.
+void warm_loop_clocks() {
+    struct Shape { const char* name; unsigned clocks; std::vector<uint8_t> body; std::vector<std::array<unsigned,3>> slower; };
+    const std::vector<uint8_t> add6={0x81,0xc3,1,0,0,0};             // ADD EBX,1
+    std::vector<uint8_t> sevens, sixteens;
+    for (unsigned n=0;n<4;++n) { sevens.insert(sevens.end(),add6.begin(),add6.end()); sevens.push_back(0x42); }
+    for (unsigned n=0;n<3;++n) {                                     // CMP [5000h],1 and ADD EBX,1: a pair of sixteen bytes
+        sixteens.insert(sixteens.end(),{0x81,0x3d,0,0x50,0,0,1,0,0,0});
+        sixteens.insert(sixteens.end(),add6.begin(),add6.end());
+    }
+    const std::vector<Shape> shapes={
+        {"alone",2,{},{}},
+        {"four adds",4,{0x01,0xd8,0x01,0xda,0x01,0xd8,0x01,0xda},{}},
+        {"a load",4,{0xa1,0,0x50,0,0,0x01,0xc3},{}},
+        {"seven-byte pairs",6,sevens,{{10,15,1}}},
+        {"sixteen-byte pairs",6,sixteens,{{1,5,2},{6,6,1},{7,13,2},{14,15,3}}}};
+    for (const auto& shape : shapes) for (unsigned offset=0;offset<16;++offset) {
+        unsigned taken[2];
+        for (unsigned r=0;r<2;++r) {
+            Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+                     0x66,0xea,0,1,0,0,8,0});
+            constexpr unsigned start=0x3000;
+            string_entry(m,start);
+            std::vector<uint8_t> code={0xb9,uint8_t(r ? 30 : 10),0,0,0};
+            code.insert(code.end(),16+offset-code.size(),0x90);
+            code.insert(code.end(),shape.body.begin(),shape.body.end());
+            code.push_back(0x49);                                    // DEC ECX; JNZ; HLT
+            code.insert(code.end(),{0x75,uint8_t(16+offset-code.size()-2),0xf4});
+            put_code(m,start,code);
+            while (!m.cpu.stopped) m.tick();
+            taken[r]=m.clocks;
+        }
+        unsigned expected=shape.clocks;
+        for (const auto& s : shape.slower) if (offset>=s[0] && offset<=s[1]) expected+=s[2];
+        if (taken[1]-taken[0]!=20*expected) {
+            std::cerr<<"warm loop, "<<shape.name<<", offset "<<offset<<": "<<(taken[1]-taken[0])/20.0<<" clocks, not "<<expected<<"\n";
+            throw std::runtime_error("a warm loop waited for instruction bytes");
+        }
+    }
+}
+
 // A committed x87 store has no reply. The instruction after it runs into a
 // page not yet translated, which must still be asked for.
 void x87_commit_before_page_end(unsigned bytes) {
@@ -5220,6 +5264,7 @@ int main() {
         for (unsigned wait=0;wait<32;++wait) paged_irq_stream(wait);
         paged_straddling_transfers();
         paged_packet_line_crossing();
+        warm_loop_clocks();
         for (unsigned bytes=1;bytes<5;++bytes) x87_commit_before_page_end(bytes);
         for (unsigned seed=1;seed<=60;++seed) fetch_random(seed);
         x87_instruction_clocks();
