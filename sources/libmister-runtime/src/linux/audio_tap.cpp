@@ -329,6 +329,9 @@ bool AudioTap::ReadCaptureFifo(CapturedAudioChunk* chunk)
 			fifo_accum_start_ns_ = 0;
 			return false;
 		}
+		// Attaching empties the FIFO. Wait for its samples: a silence block first
+		// would name the whole stream's source.
+		if (!fifo_attached_) last_live_ns_ = now;
 		fifo_attached_ = true;
 		fifo_gap_ = status == Hardware::AudioCaptureFifoRead::overflowed;
 		if (got > 0) {
