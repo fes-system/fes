@@ -141,6 +141,19 @@ func TestAFamicomDiskNeedsTheUsersDiskSystemBios(t *testing.T) {
 	}
 }
 
+// The Game Boy core runs a .gb file as a Game Boy only when it is told the
+// type, so kit software that would drop it must not take one.
+func TestAPlainGameBoyFileNeedsItsType(t *testing.T) {
+	port := misterShellPort("p", "mister.gameboy", true).Descriptor
+	for extension, typed := range map[string]bool{"gb": true, "bin": true, "gbc": false, "": false} {
+		file := streamedFile([]byte("game"))
+		file.extension = extension
+		if misterTypedMedia(port, []*coreEntryMedia{file}) != typed {
+			t.Errorf("%q: typed is not %v", extension, typed)
+		}
+	}
+}
+
 func TestAnSVI328NeedsTheUsersBasicAndTakesTheCardsFont(t *testing.T) {
 	dir := t.TempDir()
 	basic, font := bytes.Repeat([]byte{0xba}, 32<<10), bytes.Repeat([]byte{0xf0}, 4<<10)

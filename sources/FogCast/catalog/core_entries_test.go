@@ -45,7 +45,7 @@ func TestCoreEntryCreateBrowseAndReopen(t *testing.T) {
 		platforms[0].GameCount != 1 || !platforms[0].Online || platforms[0].Launchable {
 		t.Fatalf("Platforms = %+v, %v", platforms, err)
 	}
-	page, err := store.QueryGames(ctx, catalog.Query{Platform: catalog.CorePlatform, Limit: 10})
+	page, err := store.QueryGames(ctx, catalog.Query{Platforms: []protocol.System{catalog.CorePlatform}, Limit: 10})
 	if err != nil || len(page.Games) != 1 || page.Games[0].ID != entry.GameID {
 		t.Fatalf("QueryGames(fpga) = %+v, %v", page, err)
 	}
@@ -95,9 +95,9 @@ func TestQueryGamesFiltersCoreEntriesBeforeApplyingPageLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := store.QueryGames(ctx, catalog.Query{
-		Platform: catalog.CorePlatform,
-		CoreIDs:  []string{" fes.zx81 ", "fes.c64", ""},
-		Limit:    2,
+		Platforms: []protocol.System{catalog.CorePlatform},
+		CoreIDs:   []string{" fes.zx81 ", "fes.c64", ""},
+		Limit:     2,
 	})
 	if err != nil || len(page.Games) != 2 || page.NextCursor != "" {
 		t.Fatalf("filtered page = %+v, %v", page, err)

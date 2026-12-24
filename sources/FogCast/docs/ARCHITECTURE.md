@@ -282,6 +282,14 @@ the hourly kit software and OS image checks wait until quiet mode ends; a scan
 or download that is already running is not interrupted. A person's own choices
 in Settings are not held back. FesOS does not have quiet mode.
 
+The agent also refuses both streams, with 503 `KIT_STARTING`, while the kit's
+software starts (`internal/kitstarting`): until the launcher has been ready for
+eight seconds in one piece, or for 200 seconds when it never is. The supervisor
+accepts a start after ten such seconds and gives up after 180, so an open
+monitor page cannot make a start or an install fail. The page shows "Waiting for
+the kit's software to start" and connects by itself. Single frames keep working,
+to see what a kit that does not start shows.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -378,7 +386,8 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   titlebar drag, bottom-right resize corner (`320×180` minimum), and
   mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
-    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons
+    (including `Type...`, which opens the inline command prompt with OSK).
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
@@ -403,7 +412,7 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
     (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
     `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, and attached pad list alongside `usb`).
+    command, attached pad list, and gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -420,7 +429,18 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
   Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
   backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
-  zoom, and `Y` toggles the `Workbench` menu).
+  zoom, and `Y` toggles the `Workbench` menu). All inline text prompts
+  (including Shell `Type...`) embed an interactive On-Screen Keyboard
+  navigable by gamepad (`D-pad` focus, `A` type key, `X` backspace, `LB`/`RB`
+  letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
+  confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
+  `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
+  **Settings → Developer Mode** whenever SSH is configured but not running, and
+  exposes live `Dev On`/`Dev Off` controls (`devmode on`/`off`). `Prefs -> Boot`
+  adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
+  `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
+  `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
+  (`restore "<path>"`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -558,10 +578,11 @@ under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). Format-6 `[[media.slots]]` declare those
 extensions directly (projected to `CoreMediaCapability` roles including
 `cartridge`, `cd`, `hard-disk`, and `romset`); pre-format-6 packages fall back
-to `misterTypedFiles`. Tenfoot records the name when a file is picked; from the
-command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name` names a
-selected file. A file without a known name goes as the core's first type. Kit
-software that reads the extension reports `media_extension` in
+to `misterTypedFiles`. Tenfoot records the name when a file is picked, and the
+kit host when it prepares a scanned game (a ZIP's with its member's extension);
+from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
+names a selected file. A file without a known name goes as the core's first
+type. Kit software that reads the extension reports `media_extension` in
 `GET /v1/capabilities`; before a launch of a typed slot (or a type listed in
 `misterTypedFiles`), the host checks it and refuses a kit without it, since that
 kit would load the file as the core's first type.
@@ -1890,6 +1911,9 @@ mtime changed. Unchanged rows bump `seen_generation` and do not rebuild the
 search index. A long scan waits a full interval before the next poll, so the
 watcher cannot run back-to-back.
 
+`platform` on `GET /api/v1/games` and `GET /api/v1/games/window` may be given
+more than once and keeps the games of any system named.
+
 The `core_ids` catalog filter resolves installed entries through their
 `core_entries` identities. Recents and continue apply it to play-history
 candidates and grouped editions before selecting a representative; recents
@@ -2078,8 +2102,8 @@ are its games; the drive row names the cartridge). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
-lists the family's models and then other installed cores of the same
-`system` from other families, ports after native cores, a `mister-port` model
+lists the family's models and then other installed cores of a `system` the
+family's models play from other families, ports after native cores, a `mister-port` model
 tagged PRT. The machine card on the left has the mark, label, an FES or PORT
 badge from the core's origin, the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
@@ -3743,15 +3767,19 @@ catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image (the kit inventory's
-`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
-matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
-`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+`cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
+system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. A core plays its catalog `system`, and also a system whose row in
+`internal/systems` names that one in `PlayedBy` when the core's catalog
+`media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
+core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
+same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
 `cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
-view of such a core lists its system's scanned games (library rows by
-`system`, not core entries) and starts the focused one on the chosen model
+view of such a core lists the scanned games of the systems it plays (library
+rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
@@ -5823,7 +5851,7 @@ it sets them before `load_media_stream` and again after it, for settings the cor
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
 it. One marked `next_launch` (the region of a
-core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is kept and
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
@@ -5834,7 +5862,8 @@ Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
 - **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
-  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`; for a
+  running core `auto` is the raw frame, turned the way up it is shown), receives
   a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
   over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
   count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).
@@ -5922,6 +5951,13 @@ transition lock:
   generation changes before it resolves). An unsupported video latch clears on
   any observed `state|core` change (even while paused, deferring reconnect until
   resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
+  status bar with live status polling and zero media streams) and Hide (`×`,
+  removing it from the grid and stopping both streams and status polling); kits
+  without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
+  is observed. Visibility preferences persist in `localStorage` under
+  `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
+  reduced or hidden kits to the grid.
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,

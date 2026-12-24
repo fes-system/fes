@@ -465,6 +465,12 @@ proc set_false_path {args} {lappend ::cuts $args}
             files, _ = build.component_files(spec, shell_sources())
         self.assertIn(b"module screen_rotate", files["port/sys/arcade_video.v"])
 
+    def test_the_audio_filter_takes_its_negative_coefficients_through_integers(self):
+        """Quartus Pro rounds a negative real that it turns into a vector, and simulation does not show it."""
+        source = (build.HERE / "sys/iir_filter.v").read_text()
+        for coefficient in ("y0", "y1", "y2"):
+            self.assertIn(f"localparam integer pcoeff_{coefficient} = coeff_{coefficient} * 2097152.0;", source)
+
     def test_passes_through_port_verilog_macros_and_records_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)
@@ -707,7 +713,7 @@ proc set_false_path {args} {lappend ::cuts $args}
             (root / "Core.sdc").write_text("set_false_path -from *\n")
             refused = subprocess.run(command, capture_output=True, text=True)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
-        self.assertIn("fes.mister-shell 1.11 accepts", accepted.stdout)
+        self.assertIn("fes.mister-shell 1.12 accepts", accepted.stdout)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("Core.sdc:1: a port's own timing constraints", refused.stderr)
 
@@ -2111,6 +2117,16 @@ def capture_table(read, latency=3, **more):
             **more}
 
 
+def capture_settings(*rates, common=True):
+    """The retune profiles of a capture_pll, one per rate."""
+    return build.ReconfigProfiles([{"k": k, "targets_hz": [hz, hz]} for k, hz in enumerate(rates)],
+                                  common_counters=common)
+
+
+# Mega Drive's controller: 107.386 MHz (NTSC, the fit's setting) and 106.407 MHz (PAL).
+NTSC, PAL = 107386350.0, 106406848.0
+
+
 class SdramCaptureTest(unittest.TestCase):
     """A read through the shell's capture (sys/fes_sdram_capture.v): a table's capture_clock."""
 
@@ -2144,8 +2160,6 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertEqual(problems(pll, capture_table(5)), [])
         self.assertIn("hands the word on before CAS latency 3 returns it", problems(pll, capture_table(3))[0])
         self.assertIn("no output 2", problems(pll, capture_table(5, capture_clock=2))[0])
-        self.assertIn("not retuned", problems(capture_pll(126.0, 6349, retuned=True), capture_table(5))[0])
-        self.assertIn("not retuned", problems(pll, capture_table(5), [{"k": 1, "targets_hz": [126e6, 126e6]}])[0])
         other = build.port.CorePll(50.0, (build.port.PllOutput(0, 126.0, 0, 50),
                                           build.port.PllOutput(1, 63.0, 6349, 50)), (), False, None, False)
         self.assertIn("outclk_1 is not outclk_0's rate", problems(other, capture_table(5))[0])
@@ -2158,6 +2172,107 @@ class SdramCaptureTest(unittest.TestCase):
                       problems(capture_pll(126.0, period / 2 - 100), capture_table(4.5))[0])
         # The chips' own limit still applies.
         self.assertIn("CAS latency 3 allows", problems(capture_pll(170.0, 4000), capture_table(5))[0])
+
+    def test_a_retuned_pll_keeps_the_captures_proportions(self):
+        pll, table = capture_pll(107.38635, 5500, retuned=True), capture_table(4.5)
+        profiles = capture_settings(NTSC, PAL)
+        self.assertEqual(build.sdram_controller_problems(pll, table, profiles, "t"), [])
+        plan = build.pll_plan(pll, reconfig_profiles=profiles, capture=1)
+        reconfig = plan["hvio_reconfig"]
+        for setting in reconfig["profiles"]:
+            self.assertEqual(setting["c_divs"], reconfig["base"]["c_divs"])
+            self.assertLess(setting["err_ppm"], 50.0)
+            # The bridge leaves the C words alone: the capture clock's high time is in one of them.
+            self.assertEqual(setting["c_mask"], 0)
+        stretch = build.retune_stretch(plan)
+        self.assertAlmostEqual(stretch, NTSC / PAL, places=3)
+        # The capture's phase grows with the period; the hold at the pins is timed for it.
+        timing = build.sdram_capture_timing(pll, table, "t", plan)
+        slow = build.sdram_capture_timing(
+            capture_pll(107.38635 / stretch, timing.phase_ps * stretch), table, "t")
+        self.assertEqual((slow.setup, slow.handoff_setup), (timing.setup, timing.handoff_setup))
+        lost = (slow.sample_ps - slow.period_ps) - (timing.sample_ps - timing.period_ps)
+        self.assertGreater(lost, 0)
+        text = build.sdram_read_sdc("mister.fast", table, pll, plan).decode()
+        written = float(re.search(r"set_input_delay -clock DRAM_CLK -min (\S+)", text).group(1))
+        self.assertLessEqual(written, 2.5 - lost / 1000 + 1e-9)
+        self.assertGreater(written, 2.5 - lost / 1000 - 0.0011)
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 5.500", text)
+        # A PLL that is not retuned keeps the chips' own figure.
+        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500",
+                      build.sdram_read_sdc("mister.fast", table, capture_pll(107.38635, 5500)).decode())
+
+        def refusal(profiles, table=table, pll=pll):
+            return build.sdram_controller_problems(pll, table, profiles, "t")[0]
+        self.assertIn("needs its settings in fes/pll_reconfig_profiles.json", refusal(()))
+        self.assertIn("do not share one set of C counters", refusal(capture_settings(NTSC, PAL, common=False)))
+        self.assertIn("faster than the PLL's own", refusal(capture_settings(NTSC, 108.0e6)))
+        # This hand-off, more than a clock after the capture edge, loses hold as the clocks stretch.
+        self.assertIn("half a clock earlier than read_clock 5", refusal(profiles, table=capture_table(5)))
+        # The controller's own output cannot have a phase either.
+        late = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.38635, 1000, 50), pll.outputs[1]), (), True,
+                                  None, False)
+        self.assertIn("outclk_0 has a phase, which the outputs of a retuned PLL do not keep", refusal(profiles, pll=late))
+
+    def test_a_retuned_plls_capture_clock_is_its_outputs_high_time(self):
+        profiles = capture_settings(NTSC, PAL)
+        for asked in (5500, 6000, 6000 - 1e12 / NTSC, 1, 9300):
+            with self.subTest(asked=asked):
+                pll, table = capture_pll(107.38635, asked, retuned=True), capture_table(4.5)
+                (clock,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles, sdram=(b"", table))
+                base = clock.plan["hvio_reconfig"]["base"]
+                vco_ps, divider = 1e12 / base["vco_hz"], base["c_divs"][1]
+                high = clock.plan["hvio_reconfig"]["capture"]["high"]
+                # The nearest whole VCO period to the phase asked for, both levels at least one.
+                self.assertIn(high, range(1, divider))
+                if high not in (1, divider - 1):
+                    self.assertLessEqual(abs(high * vco_ps - asked % (divider * vco_ps)), vco_ps / 2 + 1)
+                # The IOPLL gives the output that high time and no phase; the others stay as the port has them.
+                request = clock.requests["fes_mister_core_pll_hvio"]
+                self.assertEqual(request["gui_phase_shift1"], "0.0")
+                self.assertAlmostEqual(float(request["gui_duty_cycle1"]) * divider / 100, high, places=5)
+                self.assertEqual((request["gui_phase_shift0"], request["gui_duty_cycle0"]), ("0", "50.0"))
+                # The wrapper inverts it, so the core's clock rises where that output falls.
+                wrapper = build.render_core_pll_wrapper(pll, clock.plan).decode()
+                self.assertIn(".outclk_0(outclk_0), .outclk_1(capture_n)", wrapper)
+                self.assertIn("assign outclk_1 = ~capture_n;", wrapper)
+                self.assertEqual(late_nets(wrapper), [])
+        pll = capture_pll(107.38635, 6000, retuned=True)
+        (clock,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles, sdram=(b"", capture_table(4.5)))
+        timing = build.sdram_capture_timing(pll, capture_table(4.5), "t", clock.plan)
+        self.assertAlmostEqual(timing.phase_ps, build.retuned_capture_ps(clock.plan))
+        self.assertIn(f"outclk_1 is the SDRAM capture clock: 6000 ps asked for, {timing.phase_ps:.0f} ps built",
+                      "\n".join(build._clock_report(clock, profiles)))
+        # Without a capture clock in the port's table every output is as the port has it.
+        (plain,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles)
+        self.assertEqual(plain.requests["fes_mister_core_pll_hvio"]["gui_phase_shift1"], "6000")
+        self.assertNotIn("capture", build.render_core_pll_wrapper(pll, plain.plan).decode())
+
+    def test_a_tree_with_a_capture_plans_its_retunes_with_common_counters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            nes_profiles(root)
+            self.assertFalse(build.load_reconfig_profiles(root).common_counters)
+            (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
+            self.assertTrue(build.load_reconfig_profiles(root).common_counters)
+
+    def test_a_capture_leaves_a_retuned_pll2_its_own_counters(self):
+        import json
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            settings = root / build.RECONFIG_PROFILES_FILE
+            settings.write_text(json.dumps({"first_stage": False, "profiles": json.loads(settings.read_text())}))
+            (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
+            profiles = build.load_reconfig_profiles(root)
+            self.assertFalse(profiles.common_counters)
+            pll2 = build.port.core_plls(root)["pll2"]
+        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
+        self.assertNotEqual(reconfig["profiles"][1]["c_divs"], reconfig["base"]["c_divs"])
+        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
+        # Asked for one set on a PLL that cannot have it, the plan still writes the counters it chose.
+        profiles.common_counters = True
+        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
+        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
 
     def test_the_capture_fixture_is_a_port_the_shell_builds(self):
         self.assertEqual(build.check_port(CAPTURE), [])
@@ -2250,7 +2365,11 @@ class SdramCaptureTest(unittest.TestCase):
         import subprocess
         if shutil.which("tclsh") is None:
             self.skipTest("tclsh not installed")
-        sdc = build.sdram_read_sdc("mister.fast", capture_table(5), capture_pll(126.0, 6349)).decode()
+        fixed = build.sdram_read_sdc("mister.fast", capture_table(5), capture_pll(126.0, 6349)).decode()
+        pll, table = capture_pll(107.38635, 6000, retuned=True), capture_table(4.5)
+        plan = build.pll_plan(pll, reconfig_profiles=capture_settings(NTSC, PAL), capture=1)
+        retuned = build.sdram_read_sdc("mister.fast", table, pll, plan).decode()
+        fall = build.retuned_capture_ps(plan) / 1000
         harness = r"""
 set base {top}
 set sdram_reference {ref}
@@ -2263,7 +2382,7 @@ set ::size(cap_clock) 1
 set ::size(cap) 16
 set ::size(word) 16
 set ::loads(dq) {top|emu|sdram|capture|fes_sdram_dq_capture[0] top|emu|sdram|capture|fes_sdram_dq_capture[15]}
-set ::loads(cap) {top|emu|sdram|capture|rise.fes_sdram_dq_rise[3]}
+set ::loads(cap) {top|emu|sdram|capture|EDGE.fes_sdram_dq_EDGE[3]}
 proc get_collection_size {c} {return $::size($c)}
 proc get_clocks {args} {
     set name [lindex $args end]
@@ -2272,11 +2391,11 @@ proc get_clocks {args} {
     if {$name eq "outclk0"} {return ctl}
     error "unexpected clock $name"
 }
-proc get_clock_info {args} {return outclk0}
+proc get_clock_info {args} {return [expr {[lindex $args 0] eq "-waveform" ? $::wave : "outclk0"}]}
 proc get_registers {args} {
     set name [lindex $args end]
     if {$name eq {top|emu|*fes_sdram_dq_capture[*]}} {return cap}
-    if {$name eq {top|emu|*fes_sdram_dq_rise[*]}} {return word}
+    if {$name eq {top|emu|*fes_sdram_dq_EDGE[*]}} {return word}
     error "unexpected registers $name"
 }
 proc get_fanouts {c} {return $::loads($c)}
@@ -2285,11 +2404,12 @@ proc get_node_info {args} {return [lindex $args end]}
 proc set_input_delay {args} {lappend ::calls [concat set_input_delay $args]}
 proc set_output_delay {args} {lappend ::calls [concat set_output_delay $args]}
 proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $args]}
+proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty $args]}
 """
-        def run(prefix):
+        def run(prefix, sdc=fixed, edge="rise"):
             with tempfile.TemporaryDirectory() as directory:
                 path = Path(directory) / "read.tcl"
-                path.write_text(harness + prefix + sdc + "foreach call $::calls {puts $call}\n")
+                path.write_text(harness.replace("EDGE", edge) + prefix + sdc + "foreach call $::calls {puts $call}\n")
                 return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
@@ -2315,6 +2435,25 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
                 refused = run(prefix)
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertRegex(refused.stderr, message)
+        # A retuned PLL's capture clock is taken on its output's fall. The analysis has
+        # that a little off the counter's (a duty cycle in whole percents), which every
+        # check of both steps gives up.
+        ran = run(f"set ::wave {{0.000 {fall - 0.027:.3f}}}\n", retuned, "fall")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        calls = ran.stdout.splitlines()
+        self.assertEqual(calls[3:5], ["set_multicycle_path -setup -end 2 -from dq -fall_to cap_clock",
+                                      "set_multicycle_path -hold -end 0 -from dq -fall_to cap_clock"])
+        self.assertEqual([call.rsplit(" ", 1)[0] for call in calls[5:]], [
+            "set_clock_uncertainty -add -setup -from dram -to cap_clock",
+            "set_clock_uncertainty -add -setup -from cap_clock -to ctl",
+            "set_clock_uncertainty -add -hold -from dram -to cap_clock",
+            "set_clock_uncertainty -add -hold -from cap_clock -to ctl"])
+        for call in calls[5:]:
+            self.assertAlmostEqual(float(call.rsplit(" ", 1)[1]), 0.027, places=6)
+        refused = run("set ::wave {0.000 4.656}\n", retuned, "fall")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertRegex(refused.stderr, "SDRAM capture clock falls 1.\\d+ ns off its C counter's edge")
+        self.assertNotIn("set_clock_uncertainty", fixed)
 
 
 if __name__ == "__main__":

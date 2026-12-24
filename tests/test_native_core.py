@@ -65,6 +65,8 @@ class NativeCoreTest(unittest.TestCase):
             "fes/core.toml": contract if contract is not None else CONTRACT.format(ref=self.fes_ref),
             "fes/core.mk": "sim-fes-demo:\n\t@true\n",
             "README.md": "# demo\n",
+            "AGENTS.md": "# rules\n",
+            "CLAUDE.md": "@AGENTS.md\n",
             "cores/fes-demo/rtl/demo.sv": "module demo; endmodule\n",
             "boards/de25nano/demo/derive.py": "# derive\n",
             "boards/de25nano/producers/build_demo_package.py": "# producer\n",
@@ -87,7 +89,8 @@ class NativeCoreTest(unittest.TestCase):
         self.assertTrue((tree / "cores/fes-common/rtl/z80.sv").is_file())
         self.assertIn('fes_ref = "' + self.fes_ref, (tree / "cores/fes-demo/fes/core.toml").read_text())
         self.assertTrue((tree / "cores/fes-demo/core.mk").read_text().startswith("sim-fes-demo:"))
-        self.assertFalse((tree / "README.md").exists())
+        for name in ("README.md", "AGENTS.md", "CLAUDE.md"):
+            self.assertFalse((tree / name).exists())
         self.assertFalse((tree / "fes").exists())
         registry = tomllib.loads((out / "config/core-recipes.toml").read_text())
         self.assertEqual(registry["families"], ["sources/misteross/cores/fes-spectrum/fes/core.toml",
@@ -327,7 +330,7 @@ class CorePlanTest(unittest.TestCase):
         import yaml
         document = yaml.safe_load(workflow)
         self.assertEqual(set(document[True]), {"workflow_call"})
-        self.assertEqual(document[True]["workflow_call"]["inputs"]["tools_ref"]["default"], "core-workflows-v1")
+        self.assertEqual(document[True]["workflow_call"]["inputs"]["tools_ref"]["default"], "core-workflows-v2")
         self.assertEqual(document["permissions"], {"contents": "read"})
         self.assertEqual(set(document["jobs"]), {"plan", "tests", "simulation"})
         self.assertIn("native_core.py ci-plan --repo family", workflow)

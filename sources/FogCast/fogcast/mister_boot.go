@@ -47,8 +47,9 @@ var misterBootROMs = map[string][]misterBootROM{
 // misterTypedFiles is a legacy pre-format-6 fallback kept only for sealed
 // format-2 packages without [[media.slots]] (ADR 0016).
 var misterTypedFiles = map[string][]string{
-	"mister.nes":    {"fds", "nsf"},
-	"mister.svi328": {"cas", "dsk"},
+	"mister.gameboy": {"gb", "bin"}, // .gbc runs as a Game Boy Color
+	"mister.nes":     {"fds", "nsf"},
+	"mister.svi328":  {"cas", "dsk"},
 }
 
 // declaredMisterBootSlots returns the boot-ROM slots declared in a format-6

@@ -141,7 +141,7 @@ class NightlyTest(unittest.TestCase):
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families, pcxt_com="success",
+                                                 families=self.families,
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
@@ -514,7 +514,7 @@ class NightlyTest(unittest.TestCase):
         dist = "https://github.com/fes-system/fes-distribution/actions/runs/{}/attempts/1"
         def receipt(n, pins, status):
             path = self.store / f"receipt-{n}.json"
-            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, pcxt_com="success",
+            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
                                                   families=dict(self.families, demo=status), run_url=dist.format(n),
                                                   fes_run_url=fes, distribution=pins)))
             return path
@@ -541,18 +541,11 @@ class NightlyTest(unittest.TestCase):
 
     def test_de10_ramtest_gates_on_its_shared_unit_families(self):
         recipe = nightly.recipes.recipe_for("fes.ramtest", board="de10-nano")
-        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"),
-                       pcxt_com="success")
+        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"))
         self.assertIsNone(nightly.simulation_blocker(receipt, recipe))
         for family in ("application", "pong"):
             failing = dict(receipt, families=dict(receipt["families"], **{family: "failure"}))
             self.assertIn(family, nightly.simulation_blocker(failing, recipe))
-
-    def test_pcxt_com_gates_only_the_pcxt_cell(self):
-        receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
-                       pcxt_com="failure")
-        self.assertIsNone(nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.menu")))
-        self.assertIn("COM", nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.pcxt-dos")))
 
     def test_new_software_needs_its_own_admission_and_corruption_fails_closed(self):
         previous = self.seed()
@@ -646,7 +639,6 @@ class NightlyTest(unittest.TestCase):
         self.sha = "3" * 40
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
-                                                 pcxt_com="success",
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)

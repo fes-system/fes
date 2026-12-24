@@ -16,6 +16,11 @@
 // while it strobes a committed bank's words; the host keeps the file target,
 // or from 1.11 the user target, selected with its own strobe low meanwhile
 // (data_selected).
+//
+// From 1.12 the OSD target (io_ss1 without io_ss0) takes upstream osd.v's
+// command 0x4x, whose bit 0 opens and closes the menu, and OSD_STATUS follows
+// it. FES draws no menu here: an arcade core copies its high scores out of game
+// RAM when the menu opens.
 module fes_mister_hps_link (
     input  wire        clk,            // the core's clk_sys (HPS_BUS[36])
     input  wire [31:0] gp_out,         // whole words from fes_mister_gp_crossing
@@ -35,6 +40,7 @@ module fes_mister_hps_link (
     input  wire [15:0] io_dout,
     input  wire        io_wide,
     input  wire        io_wait,
+    output reg         osd_status = 1'b0,
     // Output-raster vertical sync (UIO 0x30 waits for its rising edge), and
     // the core's own vertical sync for the 0x42 frame counter.
     input  wire        out_vs,
@@ -50,6 +56,7 @@ module fes_mister_hps_link (
     assign io_din  = file_active ? file_din : gp_out[15:0];
     assign io_fpga = ~io_ss1 & io_ss0;
     assign io_uio  = ~io_ss1 & io_ss2;
+    wire io_osd = io_ss1 & ~io_ss0;
     assign data_selected = (io_fpga | io_uio) & ~gp_out[17];
 
     reg rack = 1'b0;
@@ -61,6 +68,15 @@ module fes_mister_hps_link (
         if (~(io_wait | vs_wait) | io_strobe) begin
             rack <= io_clk;
             io_ack <= rack;
+        end
+
+    // Bit 2 marks an info box and bit 3 a message, neither of them the menu.
+    reg osd_has_cmd = 1'b0;
+    always @(posedge clk)
+        if (~io_osd) osd_has_cmd <= 1'b0;
+        else if (io_strobe && !osd_has_cmd) begin
+            osd_has_cmd <= 1'b1;
+            if (io_din[7:4] == 4'h4) osd_status <= io_din[0] & ~io_din[2] & ~io_din[3];
         end
 
     // sys_top answers these user-I/O commands itself (OR-ed over the core's

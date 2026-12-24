@@ -1,6 +1,7 @@
 package systems
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,6 +54,25 @@ func TestSMSDisplayLabel(t *testing.T) {
 	row, ok := Lookup(protocol.SystemSMS)
 	if !ok || row.Label != "Sega Master System" || row.PlatformID != protocol.SystemSMS {
 		t.Fatalf("sms = %+v %v", row, ok)
+	}
+}
+
+func TestPlayedFollowsTheCoresFileTypes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		system     protocol.System
+		extensions []string
+		want       []protocol.System
+	}{
+		{"takes both types", protocol.SystemGameBoy, []string{".GBC", "gb", ".bin"}, []protocol.System{protocol.SystemGameBoy, protocol.SystemGameBoyColor}},
+		{"plain Game Boy only", protocol.SystemGameBoy, []string{".gb"}, []protocol.System{protocol.SystemGameBoy}},
+		{"no types listed", protocol.SystemGameBoy, nil, []protocol.System{protocol.SystemGameBoy}},
+		{"another machine", protocol.SystemNES, []string{".nes", ".gbc"}, []protocol.System{protocol.SystemNES}},
+		{"no system", "", []string{".gbc"}, nil},
+	} {
+		if got := Played(tc.system, tc.extensions); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: Played = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

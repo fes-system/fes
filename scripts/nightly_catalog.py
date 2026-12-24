@@ -6,10 +6,11 @@ ADR 0009: each board/core cell reaches nightly with every passing farm build.
 it, signs a nightly index with the farm's nightly key and checks the result
 against the pinned root key through the channel key certificate (ADR 0010).
 `upload` puts a staged feed live as a new generation on the catalog origin.
-`kit-software` keeps a copy of each promoted HIL baseline's kit software
-bundle, and `stage --kit-software` publishes the newest of them.
-`os-image` keeps a copy of each kit-tested OS image with its `fes.os-image`
-descriptor (ADR 0012), and `stage --os-images` publishes the newest of them.
+`kit-software` and `os-image` keep a copy of each kit-tested kit software
+bundle and OS image (with its `fes.os-image` descriptor, ADR 0012) in the
+history, and `stage` publishes the newest of them. `stage` first adds what
+the live channel lists to the history. `stage` and `upload` both refuse a
+feed without a row that the live channel lists.
 """
 import argparse
 import datetime
@@ -22,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
+import urllib.request
 
 import nightly_qualification as nq
 from core_dev_accept import candidate_arguments
@@ -37,9 +40,15 @@ CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
 PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
 ORIGIN_ROOT = "/srv/fes-catalog"
+LIVE = "https://catalog.fes-system.org/v2/nightly"
+# The kept bundles and images outlive every work folder.
+HISTORY = Path.home() / ".local/share/fes-catalog/nightly"
+KIT_SOFTWARE_HISTORY = "kit-software"
+OS_IMAGE_HISTORY = "os-images"
 KIT_SOFTWARE_ENTRIES = "entries.json"
+KIT_SOFTWARE_PLATFORMS = ("de10-nano", "de25-nano")
 # Kits move forward on their own only from an entry the index still lists,
-# so a run of recent releases stays published.
+# so a run of recent releases of each platform stays published.
 KIT_SOFTWARE_KEEP = 10
 OS_IMAGE_ENTRIES = "entries.json"
 # A kit follows its channel on its own only from an image the index still
@@ -56,8 +65,56 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def copy_checked(source, target, sha256):
+    """Copy a file or URL to target read-only, checking its SHA-256 on the way."""
+    source = str(source)
+    opened = urllib.request.urlopen(source, timeout=60) if "://" in source else open(source, "rb")
+    with opened as src, tempfile.NamedTemporaryFile(dir=Path(target).parent, prefix=".copy-", delete=False) as tmp:
+        try:
+            shutil.copyfileobj(src, tmp)
+            tmp.flush()
+            if file_sha256(tmp.name) != sha256:
+                raise ValueError(f"{source} does not match its SHA-256 {sha256}")
+            Path(tmp.name).chmod(0o444)
+            Path(tmp.name).replace(target)
+        except BaseException:
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def read_entries(history, name):
+    path = Path(history) / name
+    return nq.read(path) if path.exists() else []
+
+
+def write_entries(history, name, entries):
+    nq.write(Path(history) / name, (json.dumps(entries, indent=2) + "\n").encode())
+
+
+def keep_kit_software(source, entry, history):
+    """Copy one bundle into history, once per bundle ID."""
+    if entry["platform"] not in KIT_SOFTWARE_PLATFORMS:
+        raise ValueError("unknown kit software platform: " + str(entry["platform"]))
+    bundle_id, bundle_sha = nq.hex_digest(entry["id"]), nq.hex_digest(entry["sha256"])
+    history = Path(history)
+    history.mkdir(parents=True, exist_ok=True)
+    entries = read_entries(history, KIT_SOFTWARE_ENTRIES)
+    for kept in entries:
+        if kept["id"] == bundle_id:
+            if kept["sha256"] != bundle_sha:
+                raise ValueError(f"kit software {bundle_id} is already kept as another bundle")
+            return dict(added=False, id=bundle_id)
+    copy_checked(source, history / f"{bundle_id}.tar", bundle_sha)
+    write_entries(history, KIT_SOFTWARE_ENTRIES, [*entries, entry])
+    return dict(added=True, id=bundle_id, published_at=entry["published_at"])
+
+
 def add_kit_software(baseline, history):
-    """Copy the promoted HIL baseline's kit software bundle into history.
+    """Keep the promoted HIL baseline's kit software bundle (DE10).
 
     The baseline is promoted only after the bundle passed kit smoke on the
     kits, so it is the kit software the farm has qualified. Promotion builds
@@ -68,54 +125,43 @@ def add_kit_software(baseline, history):
     candidate = tx["candidate"]
     if tx.get("state") != "PROMOTED" or candidate["bundle"] != current["kit_sw"]:
         raise ValueError("baseline transaction is not the promotion of the current kit software")
-    bundle_id = nq.hex_digest(candidate["bundle"])
-    bundle_sha = nq.hex_digest(candidate["bundle_sha256"])
     promoted = datetime.datetime.fromisoformat(current["promoted_at"]).astimezone(datetime.timezone.utc)
-    history = Path(history)
-    history.mkdir(parents=True, exist_ok=True)
-    entries_path = history / KIT_SOFTWARE_ENTRIES
-    entries = nq.read(entries_path) if entries_path.exists() else []
-    if any(e["id"] == bundle_id for e in entries):
-        return dict(added=False, id=bundle_id)
-    target = history / f"{bundle_id}.tar"
-    source = Path(tx["build_dir"]) / "ks/bundle.tar"
-    with source.open("rb") as src, tempfile.NamedTemporaryFile(dir=history, prefix=".bundle-", delete=False) as tmp:
-        shutil.copyfileobj(src, tmp)
-    if file_sha256(tmp.name) != bundle_sha:
-        Path(tmp.name).unlink()
-        raise ValueError("promoted bundle does not match its recorded SHA-256: " + str(source))
-    Path(tmp.name).chmod(0o444)
-    Path(tmp.name).replace(target)
-    entries.append(dict(id=bundle_id, sha256=bundle_sha, revision=current["host_commit"],
-                        base_image=current["image_good"],
-                        published_at=promoted.strftime("%Y-%m-%dT%H:%M:%SZ")))
-    nq.write(entries_path, (json.dumps(entries, indent=2) + "\n").encode())
-    return dict(added=True, id=bundle_id, published_at=entries[-1]["published_at"])
+    return keep_kit_software(Path(tx["build_dir"]) / "ks/bundle.tar", dict(
+        id=candidate["bundle"], sha256=candidate["bundle_sha256"], platform="de10-nano",
+        revision=current["host_commit"], base_image=current["image_good"],
+        published_at=promoted.strftime("%Y-%m-%dT%H:%M:%SZ")), history)
+
+
+def add_tested_bundle(bundle, evidence, history, published_at=None):
+    """Keep a kit software bundle that passed a kit test outside the baseline (DE25).
+
+    The evidence is the kit test record for this exact bundle: a JSON object
+    with result "PASS", the platform, bundle_id and bundle_sha256. The
+    publisher checks the ID and platform against the bundle when it stages.
+    """
+    record = json.loads(Path(evidence).read_bytes())
+    if (not isinstance(record, dict) or record.get("result") != "PASS" or
+            record.get("bundle_sha256") != file_sha256(bundle)):
+        raise ValueError("evidence is not a passing kit test of this bundle")
+    return keep_kit_software(bundle, dict(
+        id=record["bundle_id"], sha256=record["bundle_sha256"], platform=record["platform"],
+        evidence_sha256=file_sha256(evidence), published_at=published_at or utc_now()), history)
 
 
 def kit_software_rows(history, keep=KIT_SOFTWARE_KEEP):
-    """The newest kit software bundles in history, checked against their record."""
+    """The newest kept kit software bundles of each platform, checked against their record."""
     history = Path(history)
-    entries = sorted(nq.read(history / KIT_SOFTWARE_ENTRIES), key=lambda e: (e["published_at"], e["id"]))
+    entries = sorted(read_entries(history, KIT_SOFTWARE_ENTRIES), key=lambda e: (e["published_at"], e["id"]))
     rows = []
-    for entry in entries[-keep:]:
-        bundle = history / f"{nq.hex_digest(entry['id'])}.tar"
-        if file_sha256(bundle) != nq.hex_digest(entry["sha256"]):
-            raise ValueError("kit software history copy is corrupt: " + str(bundle))
-        rows.append(dict(id=entry["id"], bundle=str(bundle), published_at=entry["published_at"]))
+    for platform in KIT_SOFTWARE_PLATFORMS:
+        for entry in [e for e in entries if e["platform"] == platform and not e.get("dropped")][-keep:]:
+            bundle = history / f"{nq.hex_digest(entry['id'])}.tar"
+            if file_sha256(bundle) != nq.hex_digest(entry["sha256"]):
+                raise ValueError("kit software history copy is corrupt: " + str(bundle))
+            rows.append(dict(id=entry["id"], platform=platform, bundle=str(bundle),
+                             published_at=entry["published_at"],
+                             **{k: entry[k] for k in ("release_notes", "added_profiles") if entry.get(k)}))
     return rows
-
-
-def copy_checked(source, target, sha256):
-    """Copy source to target read-only, checking its SHA-256 on the way."""
-    with Path(source).open("rb") as src, tempfile.NamedTemporaryFile(dir=Path(target).parent, prefix=".copy-",
-                                                                     delete=False) as tmp:
-        shutil.copyfileobj(src, tmp)
-    if file_sha256(tmp.name) != sha256:
-        Path(tmp.name).unlink()
-        raise ValueError(f"{source} does not match its SHA-256 {sha256}")
-    Path(tmp.name).chmod(0o444)
-    Path(tmp.name).replace(target)
 
 
 def add_os_image(descriptor, payload, evidence, history, published_at=None):
@@ -141,8 +187,7 @@ def add_os_image(descriptor, payload, evidence, history, published_at=None):
     evidence_sha = file_sha256(evidence)
     history = Path(history)
     history.mkdir(parents=True, exist_ok=True)
-    entries_path = history / OS_IMAGE_ENTRIES
-    entries = nq.read(entries_path) if entries_path.exists() else []
+    entries = read_entries(history, OS_IMAGE_ENTRIES)
     if any(e["image_sha256"] == image_sha and e["platform"] == d["platform"] for e in entries):
         return dict(added=False, platform=d["platform"], image_sha256=image_sha)
     # The catalog ID is platform-version, so a version names one image.
@@ -152,27 +197,119 @@ def add_os_image(descriptor, payload, evidence, history, published_at=None):
     copy_checked(payload, history / f"{image_sha}{ext}", image_sha)
     descriptor_sha = hashlib.sha256(raw).hexdigest()
     copy_checked(descriptor, history / f"{descriptor_sha}.json", descriptor_sha)
-    when = published_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     entries.append(dict(platform=d["platform"], version=d["version"], fes_revision=d["fes_revision"],
                         image_sha256=image_sha, payload=f"{image_sha}{ext}", descriptor=f"{descriptor_sha}.json",
-                        descriptor_sha256=descriptor_sha, evidence_sha256=evidence_sha, published_at=when))
-    nq.write(entries_path, (json.dumps(entries, indent=2) + "\n").encode())
+                        descriptor_sha256=descriptor_sha, evidence_sha256=evidence_sha, published_at=published_at or utc_now()))
+    write_entries(history, OS_IMAGE_ENTRIES, entries)
     return dict(added=True, platform=d["platform"], version=d["version"], image_sha256=image_sha)
 
 
 def os_image_rows(history, keep=OS_IMAGE_KEEP):
     """The newest kept images of each platform, checked against their record."""
     history = Path(history)
-    entries = sorted(nq.read(history / OS_IMAGE_ENTRIES), key=lambda e: (e["published_at"], e["image_sha256"]))
+    entries = sorted(read_entries(history, OS_IMAGE_ENTRIES), key=lambda e: (e["published_at"], e["image_sha256"]))
     rows = []
     for platform in OS_IMAGE_PLATFORMS:
-        for entry in [e for e in entries if e["platform"] == platform][-keep:]:
+        for entry in [e for e in entries if e["platform"] == platform and not e.get("dropped")][-keep:]:
             payload, descriptor = history / entry["payload"], history / entry["descriptor"]
             if file_sha256(payload) != entry["image_sha256"] or file_sha256(descriptor) != entry["descriptor_sha256"]:
                 raise ValueError("OS image history copy is corrupt: " + str(payload))
             rows.append(dict(id=f"{platform}-{entry['version']}", published_at=entry["published_at"],
-                             descriptor=str(descriptor), payload=str(payload)))
+                             descriptor=str(descriptor), payload=str(payload),
+                             **({"release_notes": entry["release_notes"]} if entry.get("release_notes") else {})))
     return rows
+
+
+def read_live(live, root_pubkey, publisher_bin=None):
+    """The live channel's index, verified against the pinned key."""
+    with tempfile.TemporaryDirectory(prefix="nightly-live-") as tmp:
+        for name in ("index.json", "index.json.sig", *CHANNEL_KEY_FILES):
+            with urllib.request.urlopen(f"{live}/{name}", timeout=60) as src:
+                (Path(tmp) / name).write_bytes(src.read())
+        return publisher(["verify", "--dir", tmp, "--pubkey", root_pubkey, "--delegated", "--channel", CHANNEL],
+                         publisher_bin)["index"]
+
+
+def keep_live(index, live, history):
+    """Add the kit software and OS images the live channel lists to history.
+
+    Some were published by hand, so the history may never have seen them.
+    """
+    base = live.rstrip("/") + "/"
+    for row in index.get("kit_software") or []:
+        keep_kit_software(urllib.parse.urljoin(base, row["url"]), {
+            k: row[k] for k in ("id", "sha256", "platform", "version", "published_at", "release_notes",
+                                "added_profiles") if k in row}, Path(history) / KIT_SOFTWARE_HISTORY)
+    images = Path(history) / OS_IMAGE_HISTORY
+    images.mkdir(parents=True, exist_ok=True)
+    for row in index.get("os_images") or []:
+        entries = read_entries(images, OS_IMAGE_ENTRIES)
+        kept = [e for e in entries if e["platform"] == row["platform"] and e["version"] == row["version"]]
+        descriptor = f"{nq.hex_digest(row['sha256'])}.json"
+        if kept and kept[0]["descriptor"] == descriptor:
+            continue
+        copy_checked(urllib.parse.urljoin(base, row["url"]), images / descriptor, row["sha256"])
+        d = nq.read(images / descriptor)
+        image_sha = nq.hex_digest(d["payload"]["sha256"])
+        if kept:
+            # Kept before it was published; its own descriptor has no payload URL.
+            (images / descriptor).unlink()
+            if kept[0]["image_sha256"] != image_sha:
+                raise ValueError(f"live {row['id']} is not the image kept under that version")
+            continue
+        payload = image_sha + (".itb" if d["payload"]["kind"] == "dualboot-fit" else ".img")
+        copy_checked(urllib.parse.urljoin(base, d["payload"]["url"]), images / payload, image_sha)
+        entries.append(dict(platform=row["platform"], version=row["version"], fes_revision=d["fes_revision"],
+                            image_sha256=image_sha, payload=payload, descriptor=descriptor,
+                            descriptor_sha256=row["sha256"], published_at=row["published_at"],
+                            **({"release_notes": row["release_notes"]} if row.get("release_notes") else {})))
+        write_entries(images, OS_IMAGE_ENTRIES, entries)
+
+
+def index_rows(index):
+    """Every row of an index by name: section/platform/id, or section/id where a row has no platform."""
+    rows = {}
+    for section, values in index.items():
+        if not isinstance(values, list):
+            continue
+        for row in values:
+            platform = row.get("platform") or row.get("compatibility", {}).get("platform")
+            identity = row.get("id") or row["core_id"]
+            rows["/".join(filter(None, (section, platform, identity)))] = row
+    return rows
+
+
+def check_drops(live, drop):
+    unknown = sorted(set(drop) - set(index_rows(live)))
+    if unknown:
+        raise ValueError("--drop names rows the live nightly does not list: " + ", ".join(unknown))
+
+
+def drop_kept(history, drop):
+    """Mark dropped rows in history, so a later feed does not bring them back."""
+    for section, directory, name, identity in (
+            ("kit_software", KIT_SOFTWARE_HISTORY, KIT_SOFTWARE_ENTRIES, lambda e: e["id"]),
+            ("os_images", OS_IMAGE_HISTORY, OS_IMAGE_ENTRIES, lambda e: f"{e['platform']}-{e['version']}")):
+        entries = read_entries(Path(history) / directory, name)
+        marked = [dict(e, dropped=True) if f"{section}/{e['platform']}/{identity(e)}" in drop else e for e in entries]
+        if marked != entries:
+            write_entries(Path(history) / directory, name, marked)
+
+
+def check_live_rows(live, staged, drop=()):
+    """Refuse a feed that lacks a live row, unless it aged out of a full history or drop names it."""
+    old, new = index_rows(live), index_rows(staged)
+    keep = {"kit_software": KIT_SOFTWARE_KEEP, "os_images": OS_IMAGE_KEEP}
+    lost = []
+    for name in sorted(set(old) - set(new) - set(drop)):
+        section, group = name.split("/")[0], name.rsplit("/", 1)[0] + "/"
+        newer = [n for n, row in new.items() if n.startswith(group) and section in keep
+                 and row["published_at"] >= old[name]["published_at"]]
+        if section not in keep or len(newer) < keep[section]:
+            lost.append(name)
+    if lost:
+        raise ValueError("the live nightly lists rows this feed lacks (--drop ROW removes one on purpose): "
+                         + ", ".join(lost))
 
 
 def qualified_cells(store):
@@ -298,20 +435,22 @@ def publisher(args, publisher_bin):
     return json.loads(result.stdout)
 
 
-def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, kit_software=None,
-          os_images=None, *, core_options=False):
+def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, *, live=LIVE,
+          history=HISTORY, drop=(), core_options=False):
     output = Path(output).absolute().parent.resolve() / Path(output).name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     for name in CHANNEL_KEY_FILES:
         if not (Path(channel_key_dir) / name).is_file():
             raise FileNotFoundError(Path(channel_key_dir) / name)
-    cells = qualified_cells(store)
+    live_index = read_live(live, root_pubkey, publisher_bin)
+    check_drops(live_index, drop)
+    cells = {(p, c): cell for (p, c), cell in qualified_cells(store).items() if f"cores/{p}/{c}" not in drop}
     spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), core_options=core_options)
-    if kit_software:
-        spec["kit_software"] = kit_software_rows(kit_software)
-    if os_images:
-        spec["os_images"] = os_image_rows(os_images)
+    keep_live(live_index, live, history)
+    drop_kept(history, drop)
+    spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)
+    spec["os_images"] = os_image_rows(Path(history) / OS_IMAGE_HISTORY)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         spec_file = Path(tmp) / "nightly-spec.json"
@@ -323,7 +462,19 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
         shutil.copyfile(Path(channel_key_dir) / name, feed / name)
     verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
                           "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+    try:
+        check_live_rows(live_index, verified["index"], drop)
+    except ValueError:
+        # Leave no signed feed behind that must not go live.
+        output.unlink()
+        shutil.rmtree(feed)
+        raise
     published = {(c["compatibility"]["platform"], c["core_id"]) for c in verified["index"]["cores"]}
+    before, after = index_rows(live_index), index_rows(verified["index"])
+    replaced = [dict(row=name, live=before[name]["artifact"].get("package_id"),
+                     staged=after[name]["artifact"].get("package_id"))
+                for name in sorted(set(before) & set(after)) if name.startswith("cores/")
+                and before[name]["artifact"]["sha256"] != after[name]["artifact"]["sha256"]]
     return dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
                 channel_key_serial=verified["channel_key"]["serial"],
                 channel_key=verified["channel_key"]["public_key_hex"],
@@ -334,7 +485,7 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
                                    published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
                 os_images=[dict(id=i["id"], platform=i["platform"], version=i["version"],
                                 published_at=i["published_at"]) for i in verified["index"].get("os_images", [])],
-                unlisted=unlisted)
+                replaced=replaced, unlisted=unlisted)
 
 
 def mirror(remote, local):
@@ -356,7 +507,7 @@ def mirror(remote, local):
                        check=True)
 
 
-def upload(feed, host, origin_root=ORIGIN_ROOT):
+def upload(feed, host, origin_root=ORIGIN_ROOT, drop=()):
     """Upload a staged feed as a new generation, then switch v2/nightly to it."""
     feed = Path(feed).resolve()
     index_sha = hashlib.sha256((feed / "index.json").read_bytes()).hexdigest()
@@ -366,6 +517,10 @@ def upload(feed, host, origin_root=ORIGIN_ROOT):
     generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
     live = f"{origin_root}/v2/{CHANNEL}"
     previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
+    if previous:
+        # The channel may have moved since the feed was staged.
+        current = subprocess.run(["ssh", host, "cat", f"{live}/index.json"], stdout=subprocess.PIPE, check=True).stdout
+        check_live_rows(json.loads(current), nq.read(feed / "index.json"), drop)
     # --checksum: link-dest must never reuse a previous index or signature
     # that only matches in size and mtime.
     link_dest = [f"--link-dest={origin_root}/generations/{Path(previous).name}"] if previous else []
@@ -406,41 +561,48 @@ def main():
     s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
     s.add_argument("--core-options", action="store_true",
                    help="publish core options after kits have catalog readers that understand them")
-    s.add_argument("--kit-software", type=Path, metavar="HISTORY",
-                   help="also publish the newest kit software bundles kept by `kit-software`")
-    s.add_argument("--os-images", type=Path, metavar="HISTORY",
-                   help="also publish the newest OS images kept by `os-image`")
+    s.add_argument("--live", default=LIVE, metavar="URL", help="the live channel to start from")
+    s.add_argument("--drop", action="append", default=[], metavar="ROW",
+                   help="leave out this live row on purpose, such as cores/de25_nano/mister.snes")
     o = commands.add_parser("os-image", help="keep a kit-tested OS image and its descriptor")
     o.add_argument("--descriptor", type=Path, required=True, help="written by `fes-catalog-publish os-image`")
     o.add_argument("--payload", type=Path, required=True, help="the image the descriptor names")
     o.add_argument("--evidence", type=Path, required=True, help="the passing kit test record for this image")
-    o.add_argument("--history", type=Path, required=True)
-    k = commands.add_parser("kit-software", help="keep the promoted HIL baseline's kit software bundle")
-    k.add_argument("--baseline", type=Path, required=True, help="the HIL baseline record (current.json)")
-    k.add_argument("--history", type=Path, required=True)
+    k = commands.add_parser("kit-software", help="keep a kit-tested kit software bundle")
+    source = k.add_mutually_exclusive_group(required=True)
+    source.add_argument("--baseline", type=Path, help="the DE10 HIL baseline record (current.json)")
+    source.add_argument("--bundle", type=Path, help="a bundle.tar tested outside the baseline, with --evidence")
+    k.add_argument("--evidence", type=Path, help="the passing kit test record for --bundle")
+    for command in (s, o, k):
+        command.add_argument("--history", type=Path, default=HISTORY,
+                             help="permanent copies of published kit software and OS images (default: %(default)s)")
     u = commands.add_parser("upload", help="make a staged feed the live nightly channel")
     u.add_argument("--feed", type=Path, required=True)
     u.add_argument("--host", required=True)
     u.add_argument("--origin-root", default=ORIGIN_ROOT)
+    u.add_argument("--drop", action="append", default=[], metavar="ROW", help="as for stage")
     args = parser.parse_args()
+    if args.command == "kit-software" and bool(args.bundle) != bool(args.evidence):
+        parser.error("--bundle and --evidence go together")
     if args.command == "mirror":
         mirror(args.remote_store, args.store)
         return 0
     if args.command == "kit-software":
-        result = add_kit_software(args.baseline, args.history)
+        history = args.history / KIT_SOFTWARE_HISTORY
+        result = (add_tested_bundle(args.bundle, args.evidence, history) if args.bundle
+                  else add_kit_software(args.baseline, history))
     elif args.command == "os-image":
-        result = add_os_image(args.descriptor, args.payload, args.evidence, args.history)
+        result = add_os_image(args.descriptor, args.payload, args.evidence, args.history / OS_IMAGE_HISTORY)
     elif args.command == "stage":
         root_pubkey = args.root_pubkey
         if Path(root_pubkey).exists():
             root_pubkey = str(Path(root_pubkey).resolve())
         publisher_bin = str(Path(args.publisher).resolve()) if args.publisher else None
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
-                       root_pubkey, args.output, publisher_bin,
-                       args.kit_software.resolve() if args.kit_software else None,
-                       args.os_images.resolve() if args.os_images else None, core_options=args.core_options)
+                       root_pubkey, args.output, publisher_bin, live=args.live.rstrip("/"),
+                       history=args.history.resolve(), drop=args.drop, core_options=args.core_options)
     else:
-        result = upload(args.feed, args.host, args.origin_root)
+        result = upload(args.feed, args.host, args.origin_root, args.drop)
     json.dump(result, sys.stdout, indent=2)
     print()
     return 0

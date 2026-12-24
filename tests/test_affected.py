@@ -978,7 +978,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 result = plan(['sources/misteross/cores/fes-pc286/' + path])
                 self.assertEqual(result['cores'], ['pc286'])
                 self.assertEqual(result['producer_tests'], {'families': ['pc286'], 'modules': []})
-        for script in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+        for script in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'pc286_guests.py', 'build_pc286_vgabios.py'):
             self.assertEqual(graph(['sources/misteross/scripts/' + script])['cores'], ['pc286'])
         for source in ('pc386_vga.sv', 'pc386_disk.sv', 'pc386_rate.sv', 'pc386_io.sv', 'pc386_sysctl.sv',
                        'pc386_ata.sv', 'pc386_kbc.sv', 'pc386_pic.sv', 'pc386_ram.sv', 'pc386_rtc.sv'):

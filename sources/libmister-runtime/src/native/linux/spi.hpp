@@ -15,6 +15,8 @@ namespace native {
 
 constexpr std::uint8_t kFileIoTarget = 0;
 constexpr std::uint8_t kUserIoTarget = 1;
+// The menu target (osd.v); only the DE25 MiSTer shell takes it, from 1.12.
+constexpr std::uint8_t kOsdTarget = 2;
 using generated::kSpiGpoAddress;
 using generated::kSpiGpiAddress;
 using generated::kSpiCoreIdStrobeMask;

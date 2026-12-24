@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
@@ -265,6 +266,24 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// A core that plays two systems gets a folder for each: its own under the
+// machine's name, the other under the system's.
+func TestSettingsFoldersOfferEachSystemACorePlays(t *testing.T) {
+	app := newTestApp(nil, 1280, 720)
+	defer app.Stop()
+	app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+		CoreID: "mister.gameboy", Label: "Game Boy", System: "gb", CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort,
+		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gbc", ".gb"}},
+		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Nintendo Game Boy", Media: "Cartridge"},
+	}}})
+	app.mu.Lock()
+	mono, color, advance := app.settingsFolderLabelLocked("gb"), app.settingsFolderLabelLocked("gbc"), app.settingsFolderLabelLocked("gba")
+	app.mu.Unlock()
+	if mono != "Nintendo Game Boy" || color != "Game Boy Color" || advance != "" {
+		t.Fatalf("folder labels: gb=%q gbc=%q gba=%q", mono, color, advance)
+	}
 }
 
 func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {

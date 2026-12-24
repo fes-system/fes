@@ -1678,6 +1678,50 @@ void TestMenuGenerationAndPreparationFencing()
  assert(f.runtime.ConfigureMenuPackage("relative",id).code==ErrorCode::invalid_request);
 }
 
+// A live monitor asks for one picture after another. The launcher's frames take
+// their turn between them: refused frames keep it from ever counting as ready.
+void TestMenuFramesTakeTurnsWithCaptures()
+{
+ Fixture f;const std::string id(64,'a');assert(f.runtime.Start().ok());assert(f.runtime.ConfigureMenuPackage("/menu",id).ok());
+ const auto generation=f.runtime.status().menu_display.generation;
+ std::atomic<unsigned> captures{0};std::atomic<bool> reading{false};
+ f.hardware.capture_menu_frame=[&](mister::CapturedFrame* frame)->mister::Error {
+  assert(!reading.exchange(true));
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  frame->source="menu";++captures;reading.store(false);return {};
+ };
+ // A present or a lifecycle change never meets a capture that is reading.
+ f.hardware.on_menu_present=[&]{assert(!reading.load());};
+ std::atomic<bool> closed{false};std::vector<std::thread> viewers;
+ for(int i=0;i<2;++i)viewers.emplace_back([&]{
+  mister::CapturedFrame shown;
+  while(!closed.load())(void)f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select,&shown);
+ });
+ while(!captures.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ std::unique_ptr<mister::MenuFrame> frame;mister::MenuDisplayInfo info;
+ for(int i=0;i<20;++i) {
+  int fd=-1;bool blitter=false;std::uint16_t minor=0;
+  assert(f.runtime.ShareMenuWindow(generation,&fd,&blitter,&minor).ok());close(fd);
+  assert(f.runtime.BeginMenuFrame(generation,&frame).ok());
+  // The picture on screen is captured while the client draws the next one.
+  const unsigned before=captures.load();
+  for(int waited=0;captures.load()<before+2&&waited<1000;++waited)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  assert(captures.load()>=before+2);
+  assert(f.runtime.PresentMenuFrame(generation,*frame,&info).ok());frame.reset();
+  assert(f.runtime.CheckIdleDisplayHealth().ok());
+ }
+ assert(f.runtime.Stop().ok()&&!f.runtime.status().menu_display.error.message.size());
+ closed.store(true);for(auto& viewer:viewers)viewer.join();
+
+ // A frame that arrives during a health read waits for it as well.
+ const auto fresh=f.runtime.status().menu_display.generation;
+ std::atomic<bool> read{false};
+ f.hardware.on_check_idle_display=[&]{read.store(true);std::this_thread::sleep_for(std::chrono::milliseconds(50));};
+ std::thread health([&]{assert(f.runtime.CheckIdleDisplayHealth().ok());});
+ while(!read.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ assert(f.runtime.BeginMenuFrame(fresh,&frame).ok());health.join();
+}
+
 void TestMenuIdleStopAndPreMutationFailurePreserveFences()
 {
  Fixture f;const std::string id(64,'a');assert(f.runtime.Start().ok());assert(f.runtime.ConfigureMenuPackage("/menu",id).ok());
@@ -3543,7 +3587,7 @@ int main(int argc, char** argv)
  TestStaleMenuErrorIsNotPromotedOntoIdleStatus();
  TestMenuFrameYieldsToCoreDataAndLaunch();
  TestMenuFrameWaitIsBounded();
- TestMenuGenerationAndPreparationFencing();
+ TestMenuGenerationAndPreparationFencing();TestMenuFramesTakeTurnsWithCaptures();
  TestIdleDisplayHealthReprogramsLostMenuScanout();
  TestPublishedScanoutVerdictDropsOnAPresent();
  TestMenuFrameMappingRequiresExplicitClientAgreement();
@@ -4024,6 +4068,24 @@ int main(int argc, char** argv)
 			}
 		}
 		assert(saw_silence);
+	}
+	{
+		// The read that attaches finds the FIFO just emptied. The first block
+		// still comes from the FIFO, because a stream reports its first source.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool clear_first) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			assert(clear_first == (n == 0));
+			*got = n == 0 ? 0 : std::min<std::size_t>(max_frames, 96);
+			std::fill(out, out + *got * 2, std::int16_t{7});
+			return mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk first;
+		assert(f.runtime.CaptureAudio(0xffffffffu, &first).ok());
+		assert(first.first_sequence == 1 && first.source == "fpga_fifo");
 	}
 	{
 		// Samples lost to a full FIFO show as a sequence gap, after the frames

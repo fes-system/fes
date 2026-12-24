@@ -1958,11 +1958,16 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 		status_.cpu = normalized.cpu;
 		status_.poll_us = normalized.poll_us;
 		*result = status_;
+		shown_ = {};
+		display_stop_ = false;
+		display_wanted_.store(0);
 	}
 
 	try {
+		display_thread_ = std::thread(&CpuHdmiWorker::CopyDisplayFrames, this, mapping, normalized.cpu);
 		thread_ = std::thread(&CpuHdmiWorker::Run, this, normalized, mapping, initial, helper_cpu);
 	} catch (...) {
+		StopDisplayCopies();
 		running_.store(false, std::memory_order_release);
 		std::unique_ptr<CpuHdmiBackend> owned;
 		{
@@ -2014,7 +2019,7 @@ Error CpuHdmiWorker::QueueFrameCapture(FrameCaptureSource source, std::future<Ca
 	if (!running_.load(std::memory_order_acquire) || stop_requested_.load(std::memory_order_acquire))
 		return {ErrorCode::io_failed, "CPU HDMI presenter is unavailable", "capture"};
 	constexpr std::size_t kMaxQueuedWaiters = 16u;
-	if (raw_waiters_.size() + display_waiters_.size() + auto_waiters_.size() >= kMaxQueuedWaiters)
+	if (raw_waiters_.size() + auto_waiters_.size() + display_wanted_.load() >= kMaxQueuedWaiters)
 		return {ErrorCode::busy, "too many concurrent frame capture requests", "capture"};
 	std::promise<CapturedFrame> promise;
 	*result = promise.get_future();
@@ -2024,6 +2029,8 @@ Error CpuHdmiWorker::QueueFrameCapture(FrameCaptureSource source, std::future<Ca
 		break;
 	case FrameCaptureSource::display:
 		display_waiters_.push_back(std::move(promise));
+		display_wanted_.fetch_add(1);
+		display_wake_.notify_one();
 		break;
 	case FrameCaptureSource::auto_select:
 	default:
@@ -2088,17 +2095,42 @@ std::string PresentedFramePpm(const std::uint32_t* pixels, bool cropped)
 	return ppm;
 }
 
-void CaptureDisplayFrameRgb24(const std::uint32_t* pixels, bool cropped, std::string* out)
+// Copies a scanout slot while the presenter may start rewriting it. The caller
+// gives up on the copy once `writes` has moved on.
+#if defined(__SANITIZE_THREAD__)
+__attribute__((no_sanitize("thread")))
+#endif
+bool CopyShownSlot(const std::uint32_t* pixels, unsigned stride,
+	const std::atomic<std::uint32_t>& writes, std::uint32_t expected, std::uint32_t* out)
+{
+	constexpr unsigned kRowsPerCheck = 16u;
+	for (unsigned y = 0; y < CpuHdmiScaler::kOutHeight; ++y) {
+		const std::uint32_t* src = pixels + static_cast<std::size_t>(y) * stride;
+		std::uint32_t* dst = out + static_cast<std::size_t>(y) * stride;
+#if defined(__SANITIZE_THREAD__)
+		for (unsigned x = 0; x < stride; ++x) dst[x] = src[x];
+#else
+		LoadCaptureRow(src, dst, stride);
+#endif
+		if ((y + 1u) % kRowsPerCheck == 0) {
+			WindowReadFence();
+			if (writes.load(std::memory_order_acquire) != expected) return false;
+		}
+	}
+	static_assert(CpuHdmiScaler::kOutHeight % kRowsPerCheck == 0, "the last row must be checked");
+	return true;
+}
+
+void DisplayFrameRgb24(const std::uint32_t* pixels, bool cropped, std::string* out)
 {
 	constexpr auto width = CpuHdmiScaler::kOutWidth;
 	constexpr auto height = CpuHdmiScaler::kOutHeight;
 	const auto stride = cropped ? CpuHdmiScaler::kPictureWidth : width;
 	const auto left = cropped ? CpuHdmiScaler::kPictureLeft : 0u;
-	alignas(64) std::uint32_t row[width];
 	out->assign(static_cast<std::size_t>(width) * height * 3u, '\0');
 	for (unsigned y = 0; y < height; ++y) {
 		char* dst = &(*out)[(static_cast<std::size_t>(y) * width + left) * 3u];
-		LoadCaptureRow(pixels + static_cast<std::size_t>(y) * stride, row, stride);
+		const std::uint32_t* row = pixels + static_cast<std::size_t>(y) * stride;
 		for (unsigned x = 0; x < stride; ++x) {
 			const auto pixel = row[x];
 			*dst++ = static_cast<char>(pixel >> 16);
@@ -2199,6 +2231,24 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 	return true;
 }
 
+// Turns a captured frame as CpuHdmiScaler::RotateFrame turns the shown one.
+void TurnFrameRgb24(CpuHdmiRotation rotation, CapturedFrame* frame)
+{
+	const std::size_t w = frame->width, h = frame->height;
+	std::string turned(frame->rgb24.size(), '\0');
+	for (std::size_t y = 0; y < h; ++y) {
+		for (std::size_t x = 0; x < w; ++x) {
+			const std::size_t at = rotation == CpuHdmiRotation::clockwise ? x * h + (h - 1u - y)
+				: rotation == CpuHdmiRotation::anticlockwise ? (w - 1u - x) * h + y
+				: (h - 1u - y) * w + (w - 1u - x);
+			std::memcpy(&turned[at * 3u], &frame->rgb24[(y * w + x) * 3u], 3u);
+		}
+	}
+	frame->rgb24 = std::move(turned);
+	if (rotation != CpuHdmiRotation::upside_down) std::swap(frame->width, frame->height);
+	frame->stride = frame->width * 3u;
+}
+
 void FulfillWaiters(std::vector<std::promise<CapturedFrame>>& waiters, const CapturedFrame& frame)
 {
 	for (auto& waiter : waiters) {
@@ -2234,6 +2284,99 @@ std::int32_t BeamSafetyMargin(std::uint32_t est_v, unsigned oy_begin, unsigned o
 }
 
 } // namespace
+
+void CpuHdmiWorker::BeginSlotWrite(std::uint8_t slot)
+{
+	slot_writes_[slot].fetch_add(1, std::memory_order_acq_rel);
+	WindowWriteFence();
+}
+
+void CpuHdmiWorker::PublishSlot(std::uint8_t slot, bool cropped)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	shown_.valid = true;
+	shown_.cropped = cropped;
+	shown_.slot = slot;
+	shown_.writes = slot_writes_[slot].load(std::memory_order_relaxed);
+	if (!display_waiters_.empty()) display_wake_.notify_one();
+}
+
+void CpuHdmiWorker::StopDisplayCopies()
+{
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		display_stop_ = true;
+	}
+	display_wake_.notify_all();
+	if (display_thread_.joinable()) display_thread_.join();
+}
+
+void CpuHdmiWorker::CopyDisplayFrames(CpuHdmiMapping mapping, int presenter_cpu)
+{
+#if defined(__linux__)
+	cpu_set_t mask;
+	CPU_ZERO(&mask);
+	if (presenter_cpu >= 0 && presenter_cpu < CPU_SETSIZE &&
+		pthread_getaffinity_np(pthread_self(), sizeof(mask), &mask) == 0) {
+		CPU_CLR(presenter_cpu, &mask);
+		if (CPU_COUNT(&mask) > 0) (void)pthread_setaffinity_np(pthread_self(), sizeof(mask), &mask);
+	}
+#else
+	(void)presenter_cpu;
+#endif
+	// Callers of Runtime::CaptureFrame give up after four seconds.
+	constexpr auto kGiveUp = std::chrono::seconds(2);
+	std::vector<std::uint32_t> pixels;
+	std::unique_lock<std::mutex> lock(mutex_);
+	for (;;) {
+		display_wake_.wait(lock, [&] {
+			return display_stop_ || (shown_.valid && !display_waiters_.empty());
+		});
+		if (display_stop_) return;
+		std::vector<std::promise<CapturedFrame>> batch;
+		batch.swap(display_waiters_);
+
+		CapturedFrame frame;
+		frame.error = {ErrorCode::io_failed, "display picture kept changing during capture", "capture"};
+		const auto deadline = std::chrono::steady_clock::now() + kGiveUp;
+		pixels.resize(static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight);
+		while (std::chrono::steady_clock::now() < deadline) {
+			if (display_stop_) {
+				frame.error = {ErrorCode::io_failed, "CPU HDMI stopped before capture", "capture"};
+				break;
+			}
+			const ShownSlot shown = shown_;
+			const std::uint32_t sequence = status_.last_displayed_sequence;
+			const std::atomic<std::uint32_t>& writes = slot_writes_[shown.slot];
+			lock.unlock();
+			const bool copied = writes.load(std::memory_order_acquire) == shown.writes &&
+				CopyShownSlot(mapping.scanout_slots[shown.slot],
+					shown.cropped ? CpuHdmiScaler::kPictureWidth : CpuHdmiScaler::kOutWidth,
+					writes, shown.writes, pixels.data());
+			if (copied) {
+				frame.error = {};
+				frame.source = "display";
+				frame.capture_format = "bgrx8888";
+				frame.width = CpuHdmiScaler::kOutWidth;
+				frame.height = CpuHdmiScaler::kOutHeight;
+				frame.stride = CpuHdmiScaler::kOutWidth * 3u;
+				frame.sequence = sequence;
+				frame.monotonic_ns = CaptureMonotonicNs();
+				DisplayFrameRgb24(pixels.data(), shown.cropped, &frame.rgb24);
+			} else {
+				// A beam-raced frame is being drawn into the shown slot.
+				std::this_thread::sleep_for(std::chrono::microseconds(500));
+			}
+			lock.lock();
+			if (copied) break;
+		}
+		lock.unlock();
+		const auto served = static_cast<unsigned>(batch.size());
+		display_wanted_.fetch_sub(served);
+		FulfillWaiters(batch, frame);
+		lock.lock();
+	}
+}
 
 void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::array<std::uint32_t, kCaptureSlotCount> initial, int helper_cpu)
@@ -2335,14 +2478,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t wait_start = NowNs();
 
 	unsigned raw_race_retries = 0;
-	auto service_frame_waiters = [&](bool allow_display) {
+	auto service_frame_waiters = [&]() {
 		std::vector<std::promise<CapturedFrame>> raw_batch;
-		std::vector<std::promise<CapturedFrame>> display_batch;
 		std::vector<std::promise<CapturedFrame>> auto_batch;
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			if (!raw_waiters_.empty()) raw_batch.swap(raw_waiters_);
-			if (allow_display && !display_waiters_.empty()) display_batch.swap(display_waiters_);
 			if (!auto_waiters_.empty()) auto_batch.swap(auto_waiters_);
 		}
 		if (!raw_batch.empty() || !auto_batch.empty()) {
@@ -2374,46 +2515,32 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					raw_frame.monotonic_ns = CaptureMonotonicNs();
 					raw_race_retries = 0;
 					FulfillWaiters(raw_batch, raw_frame);
+					// A viewer that does not ask for the core's own frame gets
+					// it the way up it is shown.
+					if (rotation != CpuHdmiRotation::none && !auto_batch.empty())
+						TurnFrameRgb24(rotation, &raw_frame);
 					FulfillWaiters(auto_batch, raw_frame);
 				} else if (++raw_race_retries >= 8u) {
 					raw_race_retries = 0;
 					CapturedFrame err_frame;
 					err_frame.error = {ErrorCode::io_failed, "capture slot raced", "capture"};
 					FulfillWaiters(raw_batch, err_frame);
-					if (allow_display) {
-						// Fall through below to satisfy auto_batch from display.
-					} else {
-						FulfillWaiters(auto_batch, err_frame);
-					}
+					// With a picture on screen, auto_batch takes that instead, below.
+					if (!has_active_slot) FulfillWaiters(auto_batch, err_frame);
 				}
 			}
 		}
-		if (!display_batch.empty() || (!auto_batch.empty() && allow_display)) {
-			CapturedFrame disp_frame;
-			disp_frame.source = "display";
-			disp_frame.capture_format = "bgrx8888";
-			disp_frame.width = CpuHdmiScaler::kOutWidth;
-			disp_frame.height = CpuHdmiScaler::kOutHeight;
-			disp_frame.stride = CpuHdmiScaler::kOutWidth * 3u;
-			{
-				std::lock_guard<std::mutex> lock(mutex_);
-				disp_frame.sequence = status_.last_displayed_sequence;
-			}
-			CaptureDisplayFrameRgb24(
-				mapping.scanout_slots[active_slot], active_slot_cropped, &disp_frame.rgb24);
-			disp_frame.monotonic_ns = CaptureMonotonicNs();
-			FulfillWaiters(display_batch, disp_frame);
-			FulfillWaiters(auto_batch, disp_frame);
-		}
-		if (!raw_batch.empty() || !display_batch.empty() || !auto_batch.empty()) {
+		if (!raw_batch.empty() || !auto_batch.empty()) {
 			std::lock_guard<std::mutex> lock(mutex_);
 			raw_waiters_.insert(raw_waiters_.end(),
 				std::make_move_iterator(raw_batch.begin()),
 				std::make_move_iterator(raw_batch.end()));
-			display_waiters_.insert(display_waiters_.end(),
-				std::make_move_iterator(display_batch.begin()),
-				std::make_move_iterator(display_batch.end()));
-			auto_waiters_.insert(auto_waiters_.end(),
+			auto& auto_next = has_active_slot ? display_waiters_ : auto_waiters_;
+			if (has_active_slot && !auto_batch.empty()) {
+				display_wanted_.fetch_add(static_cast<unsigned>(auto_batch.size()));
+				display_wake_.notify_one();
+			}
+			auto_next.insert(auto_next.end(),
 				std::make_move_iterator(auto_batch.begin()),
 				std::make_move_iterator(auto_batch.end()));
 		}
@@ -2431,7 +2558,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					mapping.scanout_slots[active_slot], active_slot_cropped)});
 			}
 		}
-		service_frame_waiters(screenshot_ready);
+		service_frame_waiters();
 		const std::uint64_t latest_ov_seq = overlay_seq_.load(std::memory_order_acquire);
 		if (latest_ov_seq != overlay_gen_seen) {
 			std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
@@ -2515,6 +2642,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					failure_message = "invalid scanout back slot";
 					break;
 				}
+				BeginSlotWrite(black_slot);
 				if (use_crop) {
 					CpuHdmiScaler::FillCroppedBlack(mapping.scanout_slots[black_slot]);
 				} else {
@@ -2534,6 +2662,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				has_active_slot = true;
 				screenshot_ready = true;
 				active_slot_cropped = use_crop;
+				PublishSlot(black_slot, use_crop);
 				last_scanout_poll_ns = NowNs();
 				slot_pillarbox_version[black_slot] = use_crop ? 0 : pillarbox_version;
 				last_rendered_overlay_gen = overlay_gen_seen;
@@ -2565,9 +2694,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		// Probe raster beacon on first beam frame if needed; force double-buffered
 		// Present whenever transitioning between packed 960x720 and full 1280x720 scanout.
+		// A display capture needs a slot that stays as shown for a frame.
 		const bool use_beam_direct =
 			!whole_frame && (request.mode == CpuHdmiDeliveryMode::beam) && has_active_slot && raster.active &&
-			(use_crop == active_slot_cropped);
+			(use_crop == active_slot_cropped) && display_wanted_.load() == 0;
 
 		std::uint8_t target_slot = 0;
 		if (use_beam_direct) {
@@ -2585,6 +2715,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				break;
 			}
 		}
+		BeginSlotWrite(target_slot);
 
 		const unsigned dst_stride =
 			use_crop ? CpuHdmiScaler::kPictureWidth : CpuHdmiScaler::kOutStrideWords;
@@ -2676,6 +2807,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_active_slot = true;
 			screenshot_ready = true;
 			active_slot_cropped = use_crop;
+			PublishSlot(target_slot, use_crop);
 			slot_pillarbox_version[target_slot] = drawn_pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
 			last_frame = frame;
@@ -2684,7 +2816,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_last_frame = true;
 			if (frame.format == CpuHdmiCaptureFormat::index8)
 				std::memcpy(last_frame_palette, frame_palette, sizeof(last_frame_palette));
-			service_frame_waiters(true);
+			service_frame_waiters();
 			if (active_overlay != nullptr) {
 				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
 				++overlay_frames_composited_;
@@ -3032,6 +3164,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_active_slot = true;
 			screenshot_ready = true;
 			active_slot_cropped = use_crop;
+			PublishSlot(target_slot, use_crop);
 			last_scanout_poll_ns = after_present_ns;
 			if (request.mode == CpuHdmiDeliveryMode::beam && !has_poll_underflow_base) {
 				MenuDisplayInfo init_poll;
@@ -3049,7 +3182,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			has_last_frame = true;
 			if (frame.format == CpuHdmiCaptureFormat::index8)
 				std::memcpy(last_frame_palette, frame_palette, sizeof(last_frame_palette));
-			service_frame_waiters(true);
+			service_frame_waiters();
 			if (active_overlay != nullptr) {
 				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
 				++overlay_frames_composited_;
@@ -3090,6 +3223,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			wait_start = after_present_ns;
 		} else {
 			active_slot_cropped = use_crop;
+			PublishSlot(target_slot, use_crop);
 			slot_pillarbox_version[target_slot] = drawn_pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
 			last_frame = frame;
@@ -3139,7 +3273,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 
 			screenshot_ready = true;
-			service_frame_waiters(true);
+			service_frame_waiters();
 			if (overlay_only_refresh) continue;
 
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
@@ -3174,6 +3308,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 #endif
 
 	helper.Stop();
+	StopDisplayCopies();
 	if (failure_message.empty()) {
 		for (unsigned s = 0; s < kScanoutSlotCount; ++s) {
 			if (mapping.scanout_slots[s]) {

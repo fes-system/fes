@@ -93,7 +93,9 @@ func unsupportedOption(core, label string) bool {
 func retunesMemory(core, label string) bool {
 	return strings.EqualFold(core, "NES") && strings.EqualFold(label, "System Type") ||
 		strings.EqualFold(core, "SNES") && strings.EqualFold(label, "Video Region") ||
-		strings.EqualFold(core, "NEOGEO") && strings.EqualFold(label, "Video Mode")
+		strings.EqualFold(core, "NEOGEO") && strings.EqualFold(label, "Video Mode") ||
+		strings.EqualFold(core, "MegaDrive") && (strings.EqualFold(label, "Region") ||
+			strings.EqualFold(label, "Auto Region") || strings.EqualFold(label, "Priority"))
 }
 
 func parseOptions(config string) []statusOption {
