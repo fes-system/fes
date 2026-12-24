@@ -97,6 +97,11 @@ class Runner {
         dut.clk = 1; dut.eval();
         dut.clk = 0; dut.eval();
     }
+    // The CPU never sees an enable on consecutive clocks.
+    void idle() {
+        dut.ce_p = 0; dut.ce_n = 0; dut.eval();
+        edge();
+    }
     void settle() {
         dut.eval();
         dut.din = (!dut.iorq_n && !dut.rd_n) ? uint8_t(dut.a >> 8) : memory[dut.a];
@@ -128,6 +133,7 @@ public:
         bool done = false;
         while (!done && time < 4096) {
             // High half of T state 'time': the classifier sees the presented cycle.
+            idle();
             settle();
             const bool io = dut.cycle_kind == 3 || dut.cycle_kind == 4;
             const bool contended = (dut.a & 0xc000) == 0x4000;
@@ -136,6 +142,7 @@ public:
             dut.ce_n = 1; dut.ce_p = 0; settle(); edge();
             settle();
             if (dut.iorq_n && !dut.mreq_n && !dut.wr_n) memory[dut.a] = dut.dout;
+            idle();
             dut.ce_n = 0; dut.ce_p = 1; settle(); edge();
             ++time;
             if (dut.illegal) return "instruction rejected";
