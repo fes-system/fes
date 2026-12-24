@@ -4,12 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import math
+import shutil
 import struct
 import subprocess
 import tarfile
 import tempfile
 import threading
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -949,6 +951,35 @@ class Frames(unittest.TestCase):
         self.assertEqual(conf.frame_delta(a, dark, threshold=24), 1.0)
         self.assertIsNone(conf.frame_delta(a, bytes(3)))
         self.assertIsNone(conf.frame_delta(b"", b""))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_picture_change_across_a_display_mode_change(self):
+        def png(path, width, height, colour):
+            rows = b"".join(b"\0" + b"".join(bytes(colour(x / width, y / height)) for x in range(width))
+                            for y in range(height))
+            chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                        + struct.pack(">I", zlib.crc32(kind + data)))
+            path.write_bytes(conf.PNG_MAGIC + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+            return path
+
+        def picture(x, y):  # a bright box with fine stripes in it, on black
+            inside = 0.25 < x < 0.75 and 0.25 < y < 0.75
+            return (255, 255, 0) if inside and int(x * 96) % 2 else (0, 0, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shell = png(tmp / "shell.png", 768, 280, picture)
+            same = png(tmp / "same.png", 720, 240, picture)
+            title = png(tmp / "title.png", 720, 240, lambda x, y: (0, 0, 255) if y < 0.5 else (0, 0, 0))
+            self.assertEqual(conf.picture_change(shell, same), (0.0, " (768x280 to 720x240)"))
+            delta, note = conf.picture_change(shell, title)
+            self.assertGreater(delta, 0.3)
+            self.assertEqual(note, " (768x280 to 720x240)")
+            self.assertEqual(conf.picture_change(same, same), (0.0, ""))
+            truncated = tmp / "truncated.png"
+            truncated.write_bytes(title.read_bytes()[:40])
+            self.assertIsNone(conf.picture_change(shell, truncated)[0])
 
     def test_normalise(self):
         self.assertIn(conf.normalise("blocks free"), conf.normalise("664 BLOCKS\nFREE."))
