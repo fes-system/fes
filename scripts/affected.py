@@ -894,7 +894,7 @@ def fpga_cores(path):
                        for suffix in ('', '_oss'))
         if producer or parts[1] in FPGA_PRODUCER_HELPERS:
             return (), 'FPGA producer/package software tests; RTL unchanged'
-        if parts[1] in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'build_pc286_vgabios.py'):
+        if parts[1] in ('build_fes_pc286_quartus.py', 'pc286_diagnostic.py', 'pc286_pipeline.py', 'pc286_guests.py', 'build_pc286_vgabios.py'):
             return ('pc286',), 'PC286 package, simulation and firmware'
         if parts[1] in ('build_pc386_firmware.py', 'build_pc386_freedos_image.py'):
             return ('pc286', 'pc386', 'pcp5'), 'AT firmware and DOS image'
