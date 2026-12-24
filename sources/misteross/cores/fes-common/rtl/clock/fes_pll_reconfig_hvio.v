@@ -77,7 +77,13 @@ module fes_pll_reconfig_hvio #(
     output reg  [15:0] cdiv_pulse_den,
     output reg  [15:0] reconfig_count,
     output reg         unmapped_k,
-    output reg         lock_timeout
+    output reg         lock_timeout,
+    // SCRATCH, for fes_pll_diag. Nothing here goes back into the sequencer.
+    output wire [25:0] diag_fsm,
+    output wire        diag_lock, diag_idle,
+    output reg         diag_last_ones = 1'b0,
+    output reg  [7:0]  diag_tries = 8'd0, diag_ones = 8'd0,
+    output reg  [5:0]  diag_found = 6'd0
 );
     localparam [8:0] BYTE_ENABLE_RW = 9'h010;
     // N and M share one word (813671 Table 21): N's high[7:0], bypass[8],
@@ -224,6 +230,30 @@ module fes_pll_reconfig_hvio #(
     reg [31:0] rd_latch     = 32'd0;
 
     wire       start_write_hit = mgmt_write && (mgmt_address == 6'h02);
+
+    // SCRATCH
+    genvar diag_i;
+    generate
+        for (diag_i = 0; diag_i < 26; diag_i = diag_i + 1) begin : diag_flags
+            assign diag_fsm[diag_i] = fsm_state == diag_i;
+        end
+    endgenerate
+    assign diag_lock = locked_s;
+    assign diag_idle = bus_state == BUS_IDLE;
+    always @(posedge mgmt_clk) begin
+        if ((fsm_state == FSM_CAL_REQ_WR) && bus_done && !(&diag_tries)) diag_tries <= diag_tries + 8'd1;
+        if ((bus_state == BUS_RD) && (bus_cyc == 3'd4)) begin
+            diag_last_ones <= rd_all_ones;
+            if (rd_all_ones && !(&diag_ones)) diag_ones <= diag_ones + 8'd1;
+        end
+        if (bus_done) begin
+            if (fsm_state == FSM_CAL_CLR_RD)   diag_found[5:4] <= {bus_rx_word[21], bus_rx_word[7]};
+            if (fsm_state == FSM_RST_RD)       diag_found[3]   <= bus_rx_word[2];
+            if (fsm_state == FSM_RECAL_EN_RD)  diag_found[2]   <= bus_rx_word[14];
+            if (fsm_state == FSM_CAL_REQ_RD)   diag_found[1]   <= bus_rx_word[11];
+            if (fsm_state == FSM_RECAL_DIS_RD) diag_found[0]   <= bus_rx_word[14];
+        end
+    end
     wire       status_ready    = init_done && (fsm_state == FSM_READY);
 
     assign reconfig_busy = !status_ready;

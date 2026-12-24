@@ -62,6 +62,12 @@ set uart_head [get_pins -nowarn -compatibility_mode -nocase "${base}|uart_rx|txd
 if {[get_collection_size $uart_head] > 1} {error "DE25 MiSTer shell UART synchronizer changed"}
 if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 
+# SCRATCH: fes_pll_diag looks at the top bit of a counter in each of three PLL
+# clocks, each through its own two-stage synchroniser.
+set diag_heads [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|pll|u_diag|diag_sync_*[0]|d"]
+if {[get_collection_size $diag_heads] != 3} {error "SCRATCH: the PLL diagnosis' synchronizers changed"}
+set_false_path -to $diag_heads
+
 # The output raster's vertical sync enters the core's I/O clock for UIO 0x30
 # (wait for vsync). It is the display's registered pixel-clock output; only
 # the first stage's D pin is asynchronous ingress.

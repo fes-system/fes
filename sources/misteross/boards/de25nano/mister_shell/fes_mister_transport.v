@@ -39,7 +39,9 @@
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
-module fes_mister_transport (
+module fes_mister_transport #(
+    parameter [25:0] DIAG_DEAD_CYCLES = 26'd50000000     // SCRATCH
+) (
     input  wire        clk,
     input  wire        reset_n,
     input  wire [5:0]  address,
@@ -94,7 +96,9 @@ module fes_mister_transport (
     input  wire [31:0] audio_cap_csr,
     input  wire [31:0] audio_cap_pop_data,
     output wire        audio_cap_clear,
-    output wire        audio_cap_pop
+    output wire        audio_cap_pop,
+    input  wire        diag_valid,              // SCRATCH
+    input  wire [7:0]  diag_data
 );
     // Register offsets, from the contract's 32-bit values.
     localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
@@ -153,6 +157,46 @@ module fes_mister_transport (
         if (picture_valid_sync[1]) picture_q <= {picture_width, picture_height};
     end
 
+    // SCRATCH: a core whose clock does not run never takes its first word, and
+    // the host only learns that. Half a second later the shell answers in its
+    // place: the core magic, then fes_pll_diag's lines in turn as GPI, which the
+    // runtime prints when its ten seconds are over: "GPI 0x...", [31:30] the line,
+    // [29:18] and [16:0] what it says, [17] the acknowledge, which stays low. The
+    // first line has half of the time. 0xc0000000: no line has come yet.
+    reg [30:0] diag_word0 = 31'h60000000, diag_word1 = 31'h60000000, diag_word2 = 31'h60000000;
+    reg [31:0] diag_shift = 32'd0;
+    reg [3:0]  diag_char = 4'd0;
+    wire diag_is_hex = (diag_data >= 8'h30 && diag_data <= 8'h39) || (diag_data >= 8'h61 && diag_data <= 8'h66);
+    wire [3:0] diag_nibble = diag_data[6] ? diag_data[3:0] + 4'd9 : diag_data[3:0];
+    reg [25:0] diag_busy = 26'd0;
+    reg [17:0] diag_turn = 18'd0;
+    reg diag_host_high = 1'b0;
+    wire diag_dead = diag_busy == DIAG_DEAD_CYCLES;
+    always @(posedge clk) begin
+        diag_turn <= diag_turn + 18'd1;
+        if (!gpo_busy) diag_busy <= 26'd0;
+        else if (!diag_dead) diag_busy <= diag_busy + 26'd1;
+        if (write && byteenable == 4'hf && address == A_GPO) diag_host_high <= writedata[31];
+        if (diag_valid) begin
+            if (diag_data == 8'h50) diag_char <= 4'd1;
+            else if (diag_char == 4'd1 && diag_data == 8'h3d) diag_char <= 4'd2;
+            else if (diag_char >= 4'd2 && diag_char <= 4'd9 && diag_is_hex) begin
+                diag_shift <= {diag_shift[27:0], diag_nibble};
+                diag_char <= diag_char + 4'd1;
+            end else begin
+                diag_char <= 4'd0;
+                if (diag_char == 4'd10 && diag_data == 8'h0a)
+                    case (diag_shift[30:29])
+                        2'd0: diag_word0 <= diag_shift[30:0];
+                        2'd1: diag_word1 <= diag_shift[30:0];
+                        default: diag_word2 <= diag_shift[30:0];
+                    endcase
+            end
+        end
+    end
+    wire [30:0] diag_now = !diag_turn[17] ? diag_word0 : diag_turn[16] ? diag_word2 : diag_word1;
+    wire [31:0] diag_gpi = diag_host_high ? {diag_now[30:17], 1'b0, diag_now[16:0]} : `FES_MISTER_SHELL_CORE_MAGIC;
+
     wire full = byteenable == 4'hf;
     wire gpo_accept = write && full && address == A_GPO && !gpo_busy;
     assign gpo_write = gpo_accept;
@@ -164,7 +208,7 @@ module fes_mister_transport (
     assign audio_cap_pop = read && address == A_AUDIO_CAP_POP;
     wire display_accept = write && full && address == A_DISPLAY && !display_busy;
     wire [31:0] status = {24'd0, sdram_two_chips, file_busy, file_ready, faults != 5'd0, picture_valid_sync[1],
-                          display_busy, video_ready_sync[1], gpo_busy};
+                          display_busy, video_ready_sync[1], gpo_busy && !diag_dead};
     reg [31:0] value;
     reg known;
     always @* begin
@@ -174,7 +218,7 @@ module fes_mister_transport (
             A_VERSION: value = `FES_MISTER_SHELL_VERSION;
             A_CONTROL: value = {31'd0, run};
             A_GPO:     value = gpo_shadow;
-            A_GPI:     value = gpi;
+            A_GPI:     value = diag_dead ? diag_gpi : gpi;
             A_STATUS:  value = status;
             A_DISPLAY: value = display_word;
             A_REPLY:   value = {display_busy, reply_toggle, 13'd0, reply_error, reply_data};

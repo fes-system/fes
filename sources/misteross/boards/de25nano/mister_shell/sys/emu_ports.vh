@@ -5,6 +5,9 @@ input         CLK_50M,
 //Can be used as initial reset.
 input         RESET,
 
+// SCRATCH: 1 until the chip is initialised and the board's reset is over (CLK_50M).
+input         FES_PLL_HOLD,
+
 //Must be passed to hps_io module
 inout  [45:0] HPS_BUS,
 

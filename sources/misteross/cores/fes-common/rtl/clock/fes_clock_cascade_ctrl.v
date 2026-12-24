@@ -18,7 +18,10 @@ module fes_clock_cascade_ctrl #(
     output reg        pll2_permit_cal,
     output reg        pll2_rst,
     output reg        cascade_locked,
-    output reg  [7:0] lock_loss_count
+    output reg  [7:0] lock_loss_count,
+    // SCRATCH: one flag per state, and the first PLL's lock in ref_clk.
+    output wire [4:0] diag_state,
+    output wire       diag_lock1
 );
     localparam integer SETTLE_MAX = (LOCK_SETTLE_CYCLES > CAL_SETTLE_CYCLES)
                                   ? LOCK_SETTLE_CYCLES : CAL_SETTLE_CYCLES;
@@ -58,6 +61,9 @@ module fes_clock_cascade_ctrl #(
     reg [2:0]       state = ST_RESET_PLL1;
     reg [CNT_W-1:0] wait_cnt = {CNT_W{1'b0}};
     reg             was_locked = 1'b0;
+    assign diag_state = {state == ST_LOCKED, state == ST_WAIT_PLL2_LOCK, state == ST_PERMIT_CAL,
+                         state == ST_WAIT_PLL1_LOCK, state == ST_RESET_PLL1};
+    assign diag_lock1 = lock1;
 
     localparam integer LOCK_MINUS1 = LOCK_SETTLE_CYCLES - 1;
     localparam integer CAL_MINUS1  = CAL_SETTLE_CYCLES - 1;

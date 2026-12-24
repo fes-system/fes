@@ -113,6 +113,8 @@ module fes_de25_mister_shell #(
     wire [1:0] aspect_rotation;
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
+    wire diag_valid;                             // SCRATCH
+    wire [7:0] diag_data;
     wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     // The audio capture FIFO's side of the transport. Declared before the
     // transport names it, for the same reason as the core's DDRAM below.
@@ -120,7 +122,8 @@ module fes_de25_mister_shell #(
     wire [31:0] audio_cap_csr, audio_cap_pop_data;
     fes_mister_uart_rx uart_rx (
         .clk(clk_sys), .reset_n(reset_n), .txd(uart_txd), .pop(uart_pop),
-        .valid(uart_valid), .data(uart_data), .overflow(uart_overflow)
+        .valid(uart_valid), .data(uart_data), .overflow(uart_overflow),
+        .diag_valid(diag_valid), .diag_data(diag_data)
     );
     fes_mister_transport transport (
         .clk(clk_sys), .reset_n(reset_n),
@@ -142,7 +145,8 @@ module fes_de25_mister_shell #(
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
         .sdram_two_chips(SDRAM_CHIPS == 2),
         .audio_cap_csr(audio_cap_csr), .audio_cap_pop_data(audio_cap_pop_data),
-        .audio_cap_clear(audio_cap_clear), .audio_cap_pop(audio_cap_pop)
+        .audio_cap_clear(audio_cap_clear), .audio_cap_pop(audio_cap_pop),
+        .diag_valid(diag_valid), .diag_data(diag_data)
     );
 
     // The core is held in RESET until the host sets RUN and the HPS DDR
@@ -169,6 +173,11 @@ module fes_de25_mister_shell #(
     (* preserve, dont_merge *) reg exec_reset_source = 1'b1;
     always @(posedge machine_clk) exec_reset_source <= core_exec_reset;
     assign exec_reset = exec_reset_source;
+    // SCRATCH: the board's reset for the core's PLL sequencers.
+    (* preserve, dont_merge *) reg core_pll_hold = 1'b1;
+    always @(posedge machine_clk or negedge machine_reset_n)
+        if (!machine_reset_n) core_pll_hold <= 1'b1;
+        else                  core_pll_hold <= 1'b0;
 
     // ---------------------------------------------------------- the emu bus
     wire [45:0] hps_bus;
@@ -248,7 +257,7 @@ module fes_de25_mister_shell #(
         .FB_EN(), .FB_FORMAT(), .FB_WIDTH(), .FB_HEIGHT(), .FB_BASE(fb_base), .FB_STRIDE(),
         .FB_VBL(1'b0), .FB_LL(1'b0), .FB_FORCE_BLANK(),
 `endif
-        .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
+        .CLK_50M(machine_clk), .RESET(exec_reset_source), .FES_PLL_HOLD(core_pll_hold), .HPS_BUS(hps_bus),
         .CLK_VIDEO(clk_video), .CE_PIXEL(ce_pixel), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
         .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
         .VGA_F1(vga_f1), .VGA_SL(), .VGA_SCALER(), .VGA_DISABLE(),

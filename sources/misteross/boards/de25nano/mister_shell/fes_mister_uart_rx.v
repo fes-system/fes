@@ -18,7 +18,9 @@ module fes_mister_uart_rx #(
     input  wire       pop,
     output wire       valid,
     output wire [7:0] data,
-    output reg        overflow = 1'b0
+    output reg        overflow = 1'b0,
+    output wire       diag_valid,               // SCRATCH: each byte as it comes
+    output wire [7:0] diag_data
 );
     localparam integer DIVISOR = (CLOCK_HZ + BAUD / 2) / BAUD;
     localparam integer HALF = DIVISOR / 2;
@@ -39,6 +41,8 @@ module fes_mister_uart_rx #(
     wire full = wr[7:0] == rd[7:0] && wr[8] != rd[8];
     assign valid = !empty;
     assign data = fifo[rd[7:0]];
+    assign diag_valid = got;
+    assign diag_data = shift;
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
