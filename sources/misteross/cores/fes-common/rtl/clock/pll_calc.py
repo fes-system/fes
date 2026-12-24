@@ -6,11 +6,12 @@ import argparse
 from fractions import Fraction
 import math
 
+# The limits of the DE25's part, A5EB013BB23BE4S: Agilex 5 data sheet 813918,
+# I/O PLL Specifications, speed grade -4S. Quartus refuses a VCO outside them.
 PFD_MIN_HZ = 10_000_000.0
 PFD_MAX_HZ = 325_000_000.0
 VCO_MIN_HZ = 600_000_000.0
-VCO_MAX_HZ = 2_400_000_000.0
-VCO_MAX_SG4_HZ = 1_600_000_000.0
+VCO_MAX_HZ = 3_200_000_000.0
 N_MAX = 110
 M_MIN, M_MAX = 4, 320
 C_MIN, C_MAX = 1, 510
@@ -31,8 +32,7 @@ def _eval_targets(vco_hz: float, targets_hz: list[float] | tuple[float, ...]):
 
 
 def best_single_multi(targets_hz: list[float] | tuple[float, ...],
-                      ref_hz: float = 50_000_000.0,
-                      vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
+                      ref_hz: float = 50_000_000.0) -> dict:
     """Return the lowest-error single integer Agilex 5 IOPLL for one or more outputs."""
     targets = tuple(float(t) for t in targets_hz)
     if not targets:
@@ -43,7 +43,7 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
         if not (PFD_MIN_HZ <= pfd <= PFD_MAX_HZ):
             continue
         m_lo = max(M_MIN, math.ceil(VCO_MIN_HZ / pfd))
-        m_hi = min(M_MAX, math.floor(vco_max_hz / pfd))
+        m_hi = min(M_MAX, math.floor(VCO_MAX_HZ / pfd))
         for m in range(m_lo, m_hi + 1):
             vco = pfd * m
             c_divs, outs, errs, max_err, mean_err = _eval_targets(vco, targets)
@@ -232,8 +232,7 @@ def hvio_cdiv_params(target_hz: int | float, vco_hz: int | float, c_base: int,
     }
 
 
-def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
-                   vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
+def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0) -> dict:
     """Search for the best single HVIO IOPLL + C <-> C+1 divider modulation configuration."""
     target_frac = Fraction(round(target_hz) if abs(target_hz - round(target_hz)) < 1e-6 else target_hz).limit_denominator(1_000_000)
     best = None
@@ -242,7 +241,7 @@ def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
         if not (PFD_MIN_HZ <= float(pfd) <= PFD_MAX_HZ):
             continue
         m_lo = max(M_MIN, math.ceil(VCO_MIN_HZ / float(pfd)))
-        m_hi = min(M_MAX, math.floor(vco_max_hz / float(pfd)))
+        m_hi = min(M_MAX, math.floor(VCO_MAX_HZ / float(pfd)))
         for m in range(m_lo, m_hi + 1):
             vco = pfd * m
             c_base = math.floor(vco / target_frac)
@@ -273,8 +272,7 @@ def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
 def choose_mister_pll_plan(targets_hz: list[float] | tuple[float, ...],
                            limit_ppm: float,
                            ref_hz: float = 50_000_000.0,
-                           mode: str = "auto",
-                           vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
+                           mode: str = "auto") -> dict:
     """One integer IOPLL from ref_hz for a MiSTer core's outputs, or HVIO C-div modulation.
 
     auto takes the modulation only for a single output that the integer IOPLL
@@ -287,10 +285,10 @@ def choose_mister_pll_plan(targets_hz: list[float] | tuple[float, ...],
     if mode == "hvio-cdiv" and len(targets) != 1:
         raise ValueError("hvio-cdiv mode supports a single output clock")
     if mode != "hvio-cdiv":
-        single = best_single_multi(targets, ref_hz, vco_max_hz)
+        single = best_single_multi(targets, ref_hz)
         if mode == "single" or single["max_err_ppm"] <= limit_ppm or len(targets) != 1:
             return {"mode": "single", "single": single}
-    return {"mode": "hvio-cdiv", "hvio_cdiv": best_hvio_cdiv(targets[0], ref_hz, vco_max_hz)}
+    return {"mode": "hvio-cdiv", "hvio_cdiv": best_hvio_cdiv(targets[0], ref_hz)}
 
 
 def main(argv: list[str] | None = None) -> int:

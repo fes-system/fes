@@ -384,10 +384,14 @@ proc set_false_path {args} {lappend ::cuts $args}
 
     def test_a_fractional_clock_gets_one_plain_iopll_within_the_limit(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core")
+            # Game Boy's clocks: a VCO of 3,020 MHz brings them closest.
+            path = tree(directory) / "rtl/pll/pll_0002.v"
+            path.write_text(path.read_text().replace("21.477272", "33.554432").replace("42.954545", "67.108864"))
+            spec = build.port_spec(directory, "mister.core")
             clock, = spec.clocks
             self.assertEqual(clock.mode, "single")
-            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 135.66, 2)
+            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 33.48, 2)
+            self.assertAlmostEqual(clock.plan["single"]["vco_hz"], 3020e6)
             self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
             # From the board's own clock, never from another IOPLL.
             self.assertEqual(clock.request["gui_reference_clock_frequency"], "50.0")
@@ -395,8 +399,8 @@ proc set_false_path {args} {lappend ::cuts $args}
             for name in ("fes_clock_cascade_ctrl.v", "fes_pll_reconfig_hvio.v", "fes_mister_core_pll.v"):
                 self.assertNotIn("port/sys/" + name, files)
             # Further off than the limit it is refused, unless the caller names the plan.
-            with mock.patch.object(build, "PLL_LIMIT_PPM", 135.0):
-                message = "one IOPLL is 135.7 ppm off the core's clocks; the shell refuses more than 135 ppm"
+            with mock.patch.object(build, "PLL_LIMIT_PPM", 33.0):
+                message = "one IOPLL is 33.5 ppm off the core's clocks; the shell refuses more than 33 ppm"
                 self.assertEqual(build.check_reviewed(directory, "mister.core"), [message])
                 with self.assertRaisesRegex(build.PortSpecError, message):
                     build.port_spec(directory, "mister.core")
@@ -826,7 +830,7 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(spec.clocks[0].pll.fractional_k, 2537933971)
         # One HVIO IOPLL on the board's 50 MHz makes every setting, with counters of its own for each.
         reconfig = spec.clocks[0].plan["hvio_reconfig"]
-        self.assertAlmostEqual(reconfig["base"]["err_ppm"], 135.6, 1)
+        self.assertEqual([round(p["err_ppm"], 1) for p in (reconfig["base"], *reconfig["profiles"])], [0.0, 0.0, 32.0])
         self.assertTrue(all(p["err_ppm"] < build.PLL_LIMIT_PPM for p in reconfig["profiles"]))
         self.assertNotEqual(reconfig["profiles"][1]["c_divs"], reconfig["base"]["c_divs"])
         self.assertTrue(all(p["c_mask"] == 0b111 for p in reconfig["profiles"]))
@@ -1234,13 +1238,13 @@ class FpgaDdrTest(unittest.TestCase):
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
 
     def test_one_iopll_only_within_the_reviewed_limit(self):
-        # Two of PSX's clocks: 432.06 ppm off from one IOPLL, more than the shell takes by itself.
+        # Two of PSX's clocks, 2 to 3: 432.06 ppm off from one IOPLL, more than the shell takes by itself.
         def port(directory, extra):
             root = self.port(directory, self.TABLE + extra)
             path = root / "rtl/pll/pll_0002.v"
-            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "101.606400"))
+            path.write_text(path.read_text().replace("21.477272", "67.737600").replace("42.954545", "101.606400"))
             return root
-        for extra, message in (("", "one IOPLL is 432.1 ppm off the core's clocks; the shell refuses more than 400 ppm"),
+        for extra, message in (("", "one IOPLL is 432.1 ppm off the core's clocks; the shell refuses more than 200 ppm"),
                                ("single_pll_ppm = 432\n", "single_pll_ppm is 432, but one IOPLL is 432.1 ppm off")):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
                 root = port(directory, extra)
@@ -2139,25 +2143,25 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertEqual(build.sdram_controller_problems(pll, table, profiles, "t"), [])
         plan = build.pll_plan(pll, reconfig_profiles=profiles, capture=1)
         base, settings = plan["hvio_reconfig"]["base"], plan["hvio_reconfig"]["profiles"]
-        # The nearest VCO period to 6 ns: 6.207 ns in NTSC and 5.783 ns in PAL.
+        # The nearest VCO period to 6 ns: 5.926 ns in NTSC and 5.783 ns in PAL.
         self.assertEqual([(setting["n"], setting["m"], setting["c_divs"], setting["capture_high"])
                           for setting in (base, *settings)],
-                         [(3, 58, [9, 9], 6), (3, 58, [9, 9], 6), (3, 83, [13, 13], 8)])
+                         [(4, 189, [22, 22], 14), (4, 189, [22, 22], 14), (3, 83, [13, 13], 8)])
         # The bridge writes each setting's high time into the output's C counter, and half duty into the other's.
         self.assertEqual([setting["c_mask"] for setting in settings], [0b11, 0b11])
         self.assertEqual([setting["c_bits"][:2] for setting in settings],
-                         [[build._cv_cnt_bits(9), 6 << 8 | 3], [build._cv_cnt_bits(13), 8 << 8 | 5]])
+                         [[build._cv_cnt_bits(22), 14 << 8 | 8], [build._cv_cnt_bits(13), 8 << 8 | 5]])
         timings = build.sdram_capture_timings(pll, table, "t", plan)
         self.assertEqual([(round(timing.period_ps), round(timing.sample_ps), round(timing.handoff_ps))
-                          for timing in timings], [(9310, 10862, 7759)] * 2 + [(9398, 10482, 8313)])
+                          for timing in timings], [(9312, 10582, 8042)] * 2 + [(9398, 10482, 8313)])
         self.assertEqual({(timing.setup, timing.handoff_setup) for timing in timings}, {(2, 1)})
-        # The fit times NTSC. PAL samples the pins 0.380 ns earlier, and the next word leaves the
-        # capture 1.085 ns after the hand-off edge instead of 1.552.
-        self.assertEqual([round(loss, 3) for loss in build.retune_losses(timings)], [0.380, 0.0, 0.0, 0.467])
+        # The fit times NTSC. PAL samples the pins 0.100 ns earlier, and the next word leaves the
+        # capture 1.084 ns after the hand-off edge instead of 1.270.
+        self.assertEqual([round(loss, 3) for loss in build.retune_losses(timings)], [0.100, 0.0, 0.0, 0.186])
         # A hand-off more than a clock after the capture edge loses hold as the clocks stretch.
         late = build.sdram_capture_timings(pll, capture_table(5), "t", plan)
         self.assertEqual({timing.handoff_setup for timing in late}, {2})
-        self.assertEqual([round(loss, 3) for loss in build.retune_losses(late)], [0.380, 0.0, 0.0, 0.511])
+        self.assertEqual([round(loss, 3) for loss in build.retune_losses(late)], [0.100, 0.0, 0.0, 0.228])
         # A PLL that is not retuned has one setting and loses nothing.
         fixed = build.sdram_capture_timings(capture_pll(107.38635, 6000), table, "t")
         self.assertEqual(build.retune_losses(fixed), (0.0, 0.0, 0.0, 0.0))
@@ -2166,9 +2170,9 @@ class SdramCaptureTest(unittest.TestCase):
             return build.sdram_controller_problems(pll, table, profiles, "t")[0]
         self.assertIn("needs its settings in fes/pll_reconfig_profiles.json", refusal(()))
         self.assertIn("K=1 is faster than the PLL's own setting", refusal(capture_settings(NTSC, 108.0e6)))
-        # Asked for 4.69 ns, NTSC has an edge after DRAM_CLK's and PAL one before it.
+        # Asked for 4.9 ns, NTSC has an edge after DRAM_CLK's and 90 MHz one before it.
         self.assertIn("K=1 takes the word on another edge than the PLL's own setting",
-                      refusal(profiles, pll=capture_pll(107.38635, 4690, retuned=True)))
+                      refusal(capture_settings(NTSC, 90.0e6), pll=capture_pll(107.38635, 4900, retuned=True)))
         # The controller's own output cannot have a phase either.
         late = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.38635, 1000, 50), pll.outputs[1]), (), True,
                                   None, False)
@@ -2200,7 +2204,7 @@ class SdramCaptureTest(unittest.TestCase):
         pll = capture_pll(107.38635, 6000, retuned=True)
         (clock,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles, sdram=(b"", capture_table(4.5)))
         self.assertIn("  outclk_1 is the SDRAM capture clock, 6000 ps asked for: "
-                      "setting 0 6207 ps, 6 of its 9 VCO periods; K=0 6207 ps, 6 of its 9 VCO periods; "
+                      "setting 0 5926 ps, 14 of its 22 VCO periods; K=0 5926 ps, 14 of its 22 VCO periods; "
                       "K=1 5783 ps, 8 of its 13 VCO periods", build._clock_report(clock, profiles))
         # Without a capture clock in the port's table the phase would be lost: refused.
         with self.assertRaisesRegex(build.PortSpecError, "outclk_1 asks for a phase of 6000 ps"):
@@ -2392,7 +2396,7 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
             "set_clock_uncertainty -add -setup -from cap_clock -to ctl",
             "set_clock_uncertainty -add -hold -from dram -to cap_clock",
             "set_clock_uncertainty -add -hold -from cap_clock -to ctl"])
-        for call, lost in zip(calls[5:], (0.380, 0.0, 0.0, 0.467)):
+        for call, lost in zip(calls[5:], (0.100, 0.0, 0.0, 0.186)):
             self.assertAlmostEqual(float(call.rsplit(" ", 1)[1]), 0.027 + lost, places=6)
         refused = run("set ::wave {0.000 4.656}\n", retuned, "fall")
         self.assertNotEqual(refused.returncode, 0)

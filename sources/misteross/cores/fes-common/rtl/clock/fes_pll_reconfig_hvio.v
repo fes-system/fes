@@ -5,12 +5,14 @@
 // 5-cycle core_avl_* read-modify-write transactions (production word addressing
 // byte_offset >> 2 with >=5 idle cycles between transfers):
 //   - Waitrequest mode (0x00 bit[0]=0) and polling mode (0x00 bit[0]=1, 0x01 status).
-//   - Direct integer writes: N (0x03), M (0x04), C0..C6 (0x05), plus MIF/BW no-ops (0x08/0x09).
+//   - Direct integer writes: N (0x03), M (0x04), C0..C6 (0x05). The core's bandwidth and
+//     charge pump words (0x08/0x09) are Cyclone V's and have no effect.
 //   - Fractional K (0x07) matched against parameterized Cyclone V K-profile LUTs
 //     to select pre-solved Agilex 5 (N, M, C0..C6) and optional C-divider modulation.
 //   - Glitch-free C-only updates skip reset (0x80) and recalibration (0x48/0x58/0x88);
 //   - N and M are fields of one word (0x40), written together in one
-//     read-modify-write.
+//     read-modify-write. The charge pump current that Altera gives for the new M
+//     (0x44[15:1]) goes with them: Quartus sets it only for the first setting.
 //   - N or M changes follow the order in Altera's Agilex 5 Clocking and PLL User
 //     Guide (813671, 6.2.2): clear the calibration statuses (0x58[21,7]), write the
 //     counters, pulse the PLL reset (0x80[2]), permit recalibration (0x48[14]),
@@ -76,6 +78,7 @@ module fes_pll_reconfig_hvio #(
     // low[16:9] and odd[17] beside M's total[28:20] and bypass[31]. J8G read
     // 0x00C00301 here for M 12 with N bypassed (PR 428).
     localparam [8:0] BYTE_MN_CNT    = 9'h040;
+    localparam [8:0] BYTE_CHARGE    = 9'h044;
     localparam [8:0] BYTE_RECAL_EN  = 9'h048;
     localparam [8:0] BYTE_CAL_STAT  = 9'h058;
     localparam [8:0] BYTE_C0_CNT    = 9'h05C;
@@ -136,6 +139,24 @@ module fes_pll_reconfig_hvio #(
         end
     endfunction
 
+    // The charge pump current for a feedback count M, as 0x44[15:1] (813671 Table 23).
+    function [14:0] hvio_charge;
+        input [8:0] m;
+        begin
+            if      (m <= 9'd2)   hvio_charge = {5'b00011, 5'b10101, 5'b11111};
+            else if (m <= 9'd7)   hvio_charge = {5'b00011, 5'b10001, 5'b11010};
+            else if (m <= 9'd10)  hvio_charge = {5'b00010, 5'b10000, 5'b11000};
+            else if (m <= 9'd15)  hvio_charge = {5'b00010, 5'b01100, 5'b10010};
+            else if (m <= 9'd23)  hvio_charge = {5'b00001, 5'b01001, 5'b01110};
+            else if (m <= 9'd43)  hvio_charge = {5'b00000, 5'b01000, 5'b01100};
+            else if (m <= 9'd64)  hvio_charge = {5'b00000, 5'b00110, 5'b01001};
+            else if (m <= 9'd85)  hvio_charge = {5'b00000, 5'b00110, 5'b00110};
+            else if (m <= 9'd124) hvio_charge = {5'b00000, 5'b00101, 5'b00101};
+            else if (m <= 9'd160) hvio_charge = {5'b00000, 5'b00011, 5'b00011};
+            else                  hvio_charge = {5'b00000, 5'b00010, 5'b00010};
+        end
+    endfunction
+
     localparam integer BUS_GAP_CYC = (IDLE_CYCLES < 1) ? 1 : IDLE_CYCLES;
     localparam integer EFF_OUTPUTS = (NUM_OUTPUTS < 1) ? 1 : ((NUM_OUTPUTS > 7) ? 7 : NUM_OUTPUTS);
 
@@ -167,10 +188,12 @@ module fes_pll_reconfig_hvio #(
     localparam [4:0] FSM_WAIT_INIT_LOCK = 5'd0,
                      FSM_INIT_EN_WR     = 5'd1,
                      FSM_INIT_MN_RD     = 5'd2,
+                     FSM_CHARGE_RD      = 5'd3,
                      FSM_INIT_C_RD      = 5'd4,
                      FSM_READY          = 5'd5,
                      FSM_APPLY_START    = 5'd6,
                      FSM_APPLY_MN_WR    = 5'd7,
+                     FSM_CHARGE_WR      = 5'd8,
                      FSM_APPLY_C_LOOP   = 5'd9,
                      FSM_RECAL_EN_RD    = 5'd10,
                      FSM_RECAL_EN_WR    = 5'd11,
@@ -567,6 +590,34 @@ module fes_pll_reconfig_hvio #(
                             c_idx     <= 3'd0;
                             fsm_state <= FSM_APPLY_C_LOOP;
                         end
+                    end else if (bus_done) begin
+                        fsm_state <= FSM_CHARGE_RD;
+                    end
+                end
+
+                FSM_CHARGE_RD: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(BYTE_CHARGE);
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        rmw_word  <= {bus_rx_word[31:16], hvio_charge(hvio_m_div(shadow_mn)), bus_rx_word[0]};
+                        fsm_state <= FSM_CHARGE_WR;
+                    end
+                end
+
+                FSM_CHARGE_WR: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address   <= hvio_addr(BYTE_CHARGE);
+                        core_avl_write     <= 1'b1;
+                        core_avl_read      <= 1'b0;
+                        core_avl_writedata <= rmw_word[7:0];
+                        bus_tx_word        <= rmw_word;
+                        bus_cyc            <= 3'd0;
+                        bus_state          <= BUS_WR;
                     end else if (bus_done) begin
                         c_idx     <= 3'd0;
                         fsm_state <= FSM_APPLY_C_LOOP;

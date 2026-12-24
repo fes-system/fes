@@ -252,7 +252,7 @@ records why ports are forks behind one versioned shell. The contract is
 
   Every setting of `fes/pll_reconfig_profiles.json` has N, M and C counters of
   its own, and with them its own nearest count of VCO periods: Mega Drive's
-  capture clock rises 6.21 ns after the controller's in NTSC (6 of 9 periods)
+  capture clock rises 5.93 ns after the controller's in NTSC (14 of 22 periods)
   and 5.78 ns in PAL (8 of 13). The bridge writes that high time with the
   setting's other counters. The fit times the PLL's own setting, which must be
   the fastest. Where another setting leaves a step of the read less time, in
@@ -310,7 +310,7 @@ records why ports are forks behind one versioned shell. The contract is
   ```
 
   Its optional `single_pll_ppm = N` lets every output of the core's `pll` be
-  up to N ppm off the core's setting, where the shell takes 400 by itself: a
+  up to N ppm off the core's setting, where the shell takes 200 by itself: a
   reviewed statement that the core runs right that far off (PSX, 433). A plan
   further off is refused. `build.py plan` prints the result.
 
@@ -368,8 +368,8 @@ A port must meet all of these:
   shell renames that one instance to `fes_mister_core_pll` and makes all its
   outputs with one integer-N IOPLL on `CLK_50M`, with the plan's own dividers
   so that clock ratios stay exact. The clocks can then be a little off the
-  core's own: NES runs 136 ppm slow (NTSC) and 361 ppm fast (PAL), at most
-  1.3 s in an hour. More than 400 ppm in any setting is refused, unless the
+  core's own: NES runs right on its NTSC clock and 76 ppm slow in PAL, 0.3 s in
+  an hour. More than 200 ppm in any setting is refused, unless the
   port's DDRAM table allows it (above). A PLL with one output that is further
   off than that gets HVIO `C <-> C+1` divider modulation instead
   (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`), which is exact on average.

@@ -30,23 +30,36 @@ class PllCalcTests(unittest.TestCase):
         self.assertAlmostEqual(dps["achieved_hz"], 12_450_000.0, places=6)
         self.assertAlmostEqual(dps["err_ppm"], 0.0, places=9)
 
-    def test_every_chained_core_comes_within_400_ppm_with_one_iopll(self):
+    def test_every_chained_core_comes_within_76_ppm_with_one_iopll(self):
         # The cores the MiSTer shell once gave two IOPLLs in a row, in every setting.
         mhz = 1e6
         for name, targets, worst in (
-                ("Game Boy", (67.108864, 33.554432), 53.7),
-                ("NES and SNES, NTSC", (85.909088, 42.954544, 21.477272), 135.6),
-                ("NES and SNES, PAL", (85.12548, 42.56274, 21.28137), 361.5),
-                ("Mega Drive, NTSC", (53.693175, 107.38635), 196.1),
+                ("Game Boy", (67.108864, 33.554432), 33.5),
+                ("NES and SNES, NTSC", (85.909088, 42.954544, 21.477272), 0.0),
+                ("NES and SNES, PAL", (85.12548, 42.56274, 21.28137), 75.6),
+                ("Mega Drive, NTSC", (53.693175, 107.38635), 0.1),
                 ("Mega Drive, PAL", (53.203424, 106.406848), 32.0),
-                ("Pac-Man", (48.648, 24.324), 239.2),
-                ("Time Pilot", (49.152,), 286.2),
-                ("SVI-328", (42.954545,), 135.7)):
+                ("N64 video, NTSC", (48.681818,), 49.1),
+                ("N64 video, PAL", (49.65653,), 27.3),
+                ("N64 video, MPAL", (48.628322,), 17.9),
+                ("Pac-Man", (48.648, 24.324), 13.3),
+                ("Time Pilot", (49.152,), 11.0),
+                ("SVI-328", (42.954545,), 0.0)):
             with self.subTest(core=name):
-                plan = CALC.choose_mister_pll_plan([target * mhz for target in targets], 400.0)
+                plan = CALC.choose_mister_pll_plan([target * mhz for target in targets], 200.0)
                 self.assertEqual(plan["mode"], "single")
                 self.assertAlmostEqual(plan["single"]["max_err_ppm"], worst, places=1)
-                self.assertLessEqual(plan["single"]["vco_hz"], CALC.VCO_MAX_SG4_HZ)
+
+    def test_the_search_covers_the_data_sheets_range_and_stops_there(self):
+        # Speed grade -4S: a VCO of 600 to 3,200 MHz, a phase detector of at least 10 MHz.
+        for target in (12_288_000.0, 49_152_000.0, 67_108_864.0, 85_125_480.0, 3_200_000_000.0):
+            with self.subTest(target=target):
+                sol = CALC.best_single_multi((target,))
+                self.assertLessEqual(600e6, sol["vco_hz"])
+                self.assertLessEqual(sol["vco_hz"], 3200e6)
+                self.assertGreaterEqual(sol["pfd_hz"], 10e6)
+        self.assertEqual(CALC.best_single_multi((3_200_000_000.0,))["vco_hz"], 3200e6)
+        self.assertEqual(CALC.best_single_multi((3_300_000_000.0,))["vco_hz"], 3200e6)
 
     def test_hvio_cdiv_exact_12_288_mhz_fraction(self):
         params = CALC.hvio_cdiv_params(12_288_000, 1_020_000_000, 83, 20)
@@ -59,20 +72,20 @@ class PllCalcTests(unittest.TestCase):
 
     def test_choose_mister_pll_plan_keeps_single_when_within_tolerance(self):
         # Integer-exact 50 MHz -> 25 MHz / 12.5 MHz stays in single mode.
-        plan = CALC.choose_mister_pll_plan((25_000_000.0, 12_500_000.0), 400.0)
+        plan = CALC.choose_mister_pll_plan((25_000_000.0, 12_500_000.0), 200.0)
         self.assertEqual(plan["mode"], "single")
         self.assertAlmostEqual(plan["single"]["max_err_ppm"], 0.0, places=9)
 
     def test_choose_mister_pll_plan_modulates_only_a_single_output_past_the_limit(self):
-        self.assertEqual(CALC.choose_mister_pll_plan((49_152_000.0,), 100.0)["mode"], "hvio-cdiv")
+        self.assertEqual(CALC.choose_mister_pll_plan((49_152_000.0,), 10.0)["mode"], "hvio-cdiv")
         # Two outputs keep their ratio on one IOPLL; the caller judges the error.
-        plan = CALC.choose_mister_pll_plan((48_648_000.0, 24_324_000.0), 100.0)
+        plan = CALC.choose_mister_pll_plan((48_648_000.0, 24_324_000.0), 10.0)
         self.assertEqual(plan["mode"], "single")
-        self.assertGreater(plan["single"]["max_err_ppm"], 100.0)
+        self.assertGreater(plan["single"]["max_err_ppm"], 10.0)
         for mode, targets, words in (("cascade", (49_152_000.0,), "unknown PLL mode"),
                                      ("hvio-cdiv", (48_648_000.0, 24_324_000.0), "single output")):
             with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, words):
-                CALC.choose_mister_pll_plan(targets, 400.0, mode=mode)
+                CALC.choose_mister_pll_plan(targets, 200.0, mode=mode)
 
     def test_cascade_reaches_sub_tenth_ppm_on_retro_clocks(self):
         for target in (12_288_000.0, 32_084_988.0, 28_375_160.0):

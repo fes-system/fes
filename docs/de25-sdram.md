@@ -206,8 +206,8 @@ is inverted on its way to the capture registers. With 9 of 14 periods, 5.99 ns
 at the NTSC rate, the kit read every word right in all 11 launches of seven test
 cartridges, NTSC and PAL, whose program compares the whole cartridge over and
 over. That build's PLL ran from another IOPLL. Now that the shell runs every PLL
-from the board's 50 MHz, each setting has its own count: 6 of 9 periods (6.21 ns)
-in NTSC and 8 of 13 (5.78 ns) in PAL.
+from the board's 50 MHz, each setting has its own count: 14 of 22 periods
+(5.93 ns) in NTSC and 8 of 13 (5.78 ns) in PAL.
 
 Worst slack over the four corners in that build, Quartus Pro 26.3, a 9.311 ns
 clock:

@@ -306,6 +306,7 @@ int main(int argc, char **argv) {
     mgmt_write(0x02, 0);
     require(rsim.top->reconf_c0_reg == 0x83C00C08u,
             "C0 update back from bypass=1 must clear HVIO bypass bit[8]");
+    require(rsim.top->reconf_charge_reg == 0xA5C30A5Du, "C-only update must leave the charge pump word alone");
 
     // 9b. Full N+M+C update in polling mode (mode=1) with recalibration & status=0->1
     mgmt_write(0x00, 1);
@@ -333,6 +334,8 @@ int main(int argc, char **argv) {
     // One 0x40 word: M total 40 at [28:20], N 3 (odd, high 2, low 1) at [17:0],
     // reserved [30:29] and [19:18] kept.
     require(rsim.top->reconf_mn_reg == 0x228A0202u, "N/M word update/shadow preserve mismatch");
+    // 0x44[15:1] for M 40, reserved [31:16] and [0] kept.
+    require(rsim.top->reconf_charge_reg == 0xA5C30219u, "The charge pump current must follow M, and only its bits");
     require(rsim.top->reconf_c1_reg == 0x05400C0Au, "C1 register update/shadow preserve mismatch");
 
     // 9c. K-profile LUT switch (Profile 0 -> Profile 1) in waitrequest mode
@@ -346,6 +349,7 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_reset_count == 2 && rsim.top->reconf_recal_count == 2,
             "Returning N/M from (3,40) back to (2,21) must recalibrate");
     require(rsim.top->reconf_mn_reg == 0x21580201u, "Profile 0 failed to restore N=2, M=21");
+    require(rsim.top->reconf_charge_reg == 0xA5C30A5Du, "Profile 0 failed to restore M 21's charge pump current");
     require(rsim.top->reconf_c2_reg == 0x0A400C14u, "Profile 0 C2=40 mismatch");
 
     mgmt_write(0x07, 2201376898u);
@@ -389,6 +393,18 @@ int main(int argc, char **argv) {
     mgmt_write(0x02, 0);
     require(rsim.top->reconf_reset_count == resets_before + 1,
             "A bypassed N = 1 in another encoding must not recalibrate");
+
+    // 9f. A retune to an M in every row of Altera's charge pump table: the model
+    // holds the current against M whenever recalibration is requested (error 14).
+    for (uint32_t m : {4u, 7u, 8u, 10u, 11u, 15u, 16u, 23u, 24u, 43u, 44u, 64u, 65u, 85u, 86u, 124u, 125u, 160u, 161u, 320u}) {
+        const uint32_t resets = rsim.top->reconf_reset_count;
+        mgmt_write(0x04, ((m & 1u) << 17) | (((m + 1u) / 2u) << 8) | (m / 2u));
+        mgmt_write(0x02, 0);
+        if (rsim.top->reconf_protocol_error) std::cerr << "M " << m << " error code " << unsigned(rsim.top->reconf_error_code) << "\n";
+        require(rsim.top->reconf_protocol_error == 0, "A retune left the wrong charge pump current for its M");
+        require(rsim.top->reconf_reset_count == resets + 1 && ((rsim.top->reconf_mn_reg >> 20) & 0x1FFu) == m,
+                "A retune to another M must recalibrate once and write it");
+    }
 
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;

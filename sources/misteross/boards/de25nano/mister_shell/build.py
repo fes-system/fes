@@ -184,12 +184,12 @@ CORE_PLL_MODULES = {"pll": "fes_mister_core_pll", "pll2": "fes_mister_core_pll2"
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
 # Every core PLL runs from the board's 50 MHz, so its clocks can be a little off
-# the core's own: at most this much in any setting, 1.4 s in an hour. A core
+# the core's own: at most this much in any setting, 0.7 s in an hour. A core
 # that needs more says so in its fork (fpga_ddr.SINGLE_PLL, PSX). No IOPLL runs
 # from another: Altera does not support an HVIO IOPLL behind one (Agilex 5
 # Clocking and PLL User Guide 813671, PLL Cascading), and cores built that way
 # did not always start on the DE25.
-PLL_LIMIT_PPM = 400.0
+PLL_LIMIT_PPM = 200.0
 
 
 def _pll_instance(name):
@@ -710,7 +710,7 @@ def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None):
         settings = []
         capture = capture if capture is not None and capture < len(targets) else None
         for target_set in target_sets:
-            sol = pll_calc.best_single_multi(target_set, ref_hz=50_000_000.0, vco_max_hz=pll_calc.VCO_MAX_SG4_HZ)
+            sol = pll_calc.best_single_multi(target_set, ref_hz=50_000_000.0)
             setting = {"err_ppm": sol["max_err_ppm"], "n": sol["n"], "m": sol["m"], "vco_hz": sol["vco_hz"],
                        "c_divs": list(sol["c_divs"])}
             if capture is not None:

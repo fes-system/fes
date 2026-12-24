@@ -17,16 +17,23 @@ before you choose or change a core's clocks.
    starts with two chained PLLs, and in 0 of 18 with one
    ([record](../../../../../../docs/validation/2026-12-24-de25-chained-pll/ARCHIVE.md)).
    In a failed start the second PLL reports a lock while its outputs stand still.
-2. **Take the small error.** A PLL's whole-number counters put most cores a
-   little off their own clock, every output by the same share. The MiSTer shell
-   allows 400 ppm in any setting: 1.4 s in an hour, and a pitch 0.7 cents off.
-   Don't add a PLL to come closer, and don't change the core's own numbers. A
-   core that has to be further off says so in its fork (PSX's `single_pll_ppm`).
-3. **Ask for no phase on a PLL that the core retunes.** A retune that changes N
+2. **Use the PLL's whole range, then take the small error that is left.** A
+   PLL's whole-number counters put most cores a little off their own clock, every
+   output by the same share. `pll_calc.py` finds the closest setting over all
+   that the DE25's part allows, a VCO of 600 to 3,200 MHz ([data
+   sheet](https://www.intel.com/content/www/us/en/docs/programmable/813918/current/i-o-pll-specifications.html),
+   speed grade -4S). The pinned ports are then within 76 ppm, 0.3 s in an hour,
+   except for PSX's CPU clocks (432 ppm). The MiSTer shell refuses more than
+   200 ppm in any setting. Don't add a PLL to come closer, and don't change the
+   core's own numbers. A core that has to be further off says so in its fork
+   (PSX's `single_pll_ppm`).
+3. **Ask for no phase on a PLL that the core retunes, and retune it through
+   [`fes_pll_reconfig_hvio.v`](fes_pll_reconfig_hvio.v).** A retune that changes N
    or M recalibrates the IOPLL, and then all its outputs rise together, while the
    timing analysis still counts on the phases ([what the kit
    showed](../../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)). A
-   clock edge at another time has to come from an output's high time. A PLL that
+   clock edge at another time has to come from an output's high time. A new M also
+   needs another charge pump current, which the bridge writes with it. A PLL that
    is never retuned keeps its phases.
 4. **Look at the plan before a fit.**
    [`mister_shell/build.py plan --port <fork>`](../../../../boards/de25nano/mister_shell/README.md)
@@ -34,9 +41,9 @@ before you choose or change a core's clocks.
    that breaks rule 2 or 3, and the shell has no way to build a chain.
 
 One chain is supported: two I/O bank IOPLLs, with the second's `permit_cal` wired
-to the first's `locked`. In a core's build the board's own system PLL holds the
-one place that can drive it, so only [`clktest`](../../../../boards/de25nano/clktest/README.md)
-has one.
+to the first's `locked`. The shell doesn't build it, because the HDMI clock and the
+memory controllers already sit on I/O bank IOPLLs. Only
+[`clktest`](../../../../boards/de25nano/clktest/README.md) has one.
 
 ## Modules
 
@@ -55,4 +62,4 @@ has one.
 
 - **Cascaded integer IOPLLs (`PLL1 -> PLL2`)**: `clktest` only, not for a core (rule 1). Two fabric-feeding (`IOPLL_X63_*`) IOPLLs give low deterministic jitter (~ps). Achieved `<= 0.061 ppm` across all common MiSTer targets from 50 MHz. On Agilex 5 (`A5EB013BB23BE4SCS`), `CAN_CASCADE` sits only on the `IOPLL_X63_*` spine IOPLLs (not the perimeter `HVIO_IOPLL` banks), requires `gui_enable_upstream_out_clk=true` on `PLL1`, `.permit_cal(pll1_locked)` wired directly (`Error 20181`), and `fes_clock_cascade_ctrl` holding `pll2_rst` until `PLL1.locked` settles.
 - **Single HVIO IOPLL + `C <-> C+1` Divider Modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl(C_DIV_MOD=1)`)**: best when only one `HVIO_IOPLL` is available or `0.0000 ppm` average rate/genlock trimming is needed. On Agilex 5, `gui_en_hvio_reconf=true` (`core_avl_*`) sits on perimeter `HVIO_IOPLL` banks (`!CAN_CASCADE`) and uses 5-cycle byte-serialized transfers + 5-cycle idle gaps. Silicon characterization on DE25-Nano (`A5EB013BB23BE4SCS`) established that live writes to `C_k[18:11]` (`counter_preset`) have zero effect and live writes to `C_k[21:19]` (`phase_mux`) inject PVT-dependent runt/glitch edges, whereas keeping `phase_mux = 0` and toggling `low_count` (`C_k[30:23]`, alternating `C <-> C+1`) over aligned VCO slots is completely glitch-free without asserting PLL reset (`0x80`) or recalibration (`0x88`).
-- **Dynamic Runtime PLL Reconfiguration Bridge (`fes_pll_reconfig_hvio`)**: drops into Cyclone V MiSTer cores that instantiate `altera_pll_reconfig` (`pll_cfg` + `reconfig_to_pll`/`reconfig_from_pll`, e.g. NTSC/PAL switching). Accepts `0x00..0x09` `mgmt_*` transfers, maps fractional `K` (`0x07`) writes via parameterized profile LUTs, keeps `C`-counter-only updates glitch-free without reset, and sequences full `0x48[14]`/`0x58`/`0x80[2]`/`0x88[11]` recalibration + relock on `N`/`M` changes. After that recalibration every output rises at the same moment: a phase set in the IP does not come back, though the timing analysis counts on it ([measured](../../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)). A clock edge at another time has to come from an output's high time.
+- **Dynamic Runtime PLL Reconfiguration Bridge (`fes_pll_reconfig_hvio`)**: drops into Cyclone V MiSTer cores that instantiate `altera_pll_reconfig` (`pll_cfg` + `reconfig_to_pll`/`reconfig_from_pll`, e.g. NTSC/PAL switching). Accepts `0x00..0x09` `mgmt_*` transfers, maps fractional `K` (`0x07`) writes via parameterized profile LUTs, keeps `C`-counter-only updates glitch-free without reset, and on `N`/`M` changes writes the charge pump current for the new `M` (`0x44[15:1]`, 813671 Table 23) and sequences full `0x48[14]`/`0x58`/`0x80[2]`/`0x88[11]` recalibration + relock. After that recalibration every output rises at the same moment: a phase set in the IP does not come back, though the timing analysis counts on it ([measured](../../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)). A clock edge at another time has to come from an output's high time.

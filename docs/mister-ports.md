@@ -145,8 +145,8 @@ of the shell rebuilds every port; a minor bump rebuilds none
 from that pin. An IOPLL in `CLOCK1_50`'s HVIO bank cannot feed another
 IOPLL through the core clock network, which is why the shell uses the
 pin. One integer-N IOPLL makes every output of the PLL, so the core's
-clocks can be a little off: NES is at 136 ppm (NTSC) and 361 ppm (PAL).
-More than 400 ppm is refused, or, for a PLL with one output, made exact on
+clocks can be a little off: NES is at 0 ppm (NTSC) and -76 ppm (PAL).
+More than 200 ppm is refused, or, for a PLL with one output, made exact on
 average with HVIO divider modulation. A port that exposes
 `reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`, one IOPLL
 that the core retunes, and the limit holds for each of its settings.
