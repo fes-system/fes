@@ -42,13 +42,13 @@ COMMON_LIBRARY_INPUTS = ['boards/de25nano/shared-rtl/' + name for name in (
     'fes_audio_output.v', 'fes_audio_i2s.v')]
 SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
-                      'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
-                      'cores/fes-zx81/rtl/zx81_model.vh',
+                      'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
                       'cores/fes-zx81/rtl/zx81_bus_pack.vh',
                       'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
                       'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
                       'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
                       'boards/de25nano/shared-rtl/fes_menu_control.v',
+                      'boards/de25nano/shared-rtl/zx81_machine.sv',
                       'boards/de25nano/shared-rtl/zx81_machine_clock.v',
                       'boards/de25nano/scanout/fes_de25_min_scanout.v',
                       'boards/de25nano/scanout/fes_de25_min_session_display.v',
@@ -88,8 +88,8 @@ class Model:
     key: str
     name: str
     description: str
-    # The model's stock internal RAM in KiB. cores/fes-zx81/rtl/zx81_machine.sv
-    # masks its RAM addresses to the same size; the tests check both agree.
+    # The model's stock internal RAM in KiB. boards/de25nano/shared-rtl/zx81_machine.sv
+    # sizes its builtin RAM from the same model define; the tests check both agree.
     ram_kib: int
     # The ZX80 cassette entry is $0207, where ZX81 SAVE completes; tape write
     # belongs to the models that run the ZX81 ROM SAVE path, as on DE10.

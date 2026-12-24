@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
-`include "zx81_model.vh"
 // Standard ZX81-family machine on Option 2 (clk_sys-only FVI1 raw capture for
 // CPU-HDMI scaling and minimal scanout). Expansion socket and pixel_clk video
 // are absent so ZX81 uses zero video M20Ks and zero cross-clock video CDCs.
@@ -108,8 +107,6 @@ module fes_zx81_min_core #(
         .CLOCK_NUMERATOR(CLOCK_NUMERATOR), .CLOCK_DENOMINATOR(CLOCK_DENOMINATOR)) machine (
         .clk_sys(clk_sys),
         .reset(machine_reset),
-        .model(`ZX81_MODEL_ID), .ram_16k(1'b0),
-        .rom_address(), .external_rom_data(8'd0),
         .keyboard(keyboard),
         .tape_ready(tape_ready),
         .tape_size(tape_size),

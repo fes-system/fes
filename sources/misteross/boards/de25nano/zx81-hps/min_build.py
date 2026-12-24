@@ -54,7 +54,7 @@ COMPONENT_SOURCES = (
     BOARD + "shared-rtl/fes_display_plane.v",
     BOARD + "shared-rtl/fes_menu_control.v",
     BOARD + "shared-rtl/fes_de25_raw_capture_dyn.v",
-    "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
+    BOARD + "shared-rtl/zx81_machine.sv",
     BOARD + "shared-rtl/zx81_machine_clock.v",
     "sources/misteross/cores/fes-common/rtl/fes_display_cdc.v",
     "sources/misteross/cores/fes-common/generated/fes_computer.vh",
@@ -146,7 +146,7 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
         files[name] = sources[BOARD + "shared-rtl/" + name]
 
     repairs = {}
-    if core_data("zx81_machine.sv").count(b".address_a({1'b0, rom_address}),") != 1:
+    if core_data("zx81_machine.sv").count(b".address_a({1'b0, rom_a[12], rom_a[11:0]}),") != 1:
         raise ValueError("standard ZX81 reachable firmware window changed")
     if core + "zx8x.mif" in sources:
         files["zx8x.mif"], repairs["zx8x.mif"] = retained.complete_standard_firmware(

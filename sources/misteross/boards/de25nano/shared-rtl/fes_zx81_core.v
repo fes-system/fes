@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
-`include "zx81_model.vh"
 // Standard ZX81 machine, control and capture. Board wrappers own clocks,
 // HPS transport, HDMI, audio serialization, expansion placement and the
 // session plane's memory adapter. No FPGA-family primitive belongs here.
@@ -105,8 +104,6 @@ module fes_zx81_core #(
         .CLOCK_NUMERATOR(CLOCK_NUMERATOR), .CLOCK_DENOMINATOR(CLOCK_DENOMINATOR)) machine (
         .clk_sys(clk_sys),
         .reset(machine_reset),
-        .model(`ZX81_MODEL_ID), .ram_16k(1'b0),
-        .rom_address(), .external_rom_data(8'd0),
         .keyboard(keyboard),
         .tape_ready(tape_ready),
         .tape_size(tape_size),

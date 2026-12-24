@@ -202,17 +202,19 @@ class ZX81ProducerTests(unittest.TestCase):
         stock={'zx81':1,'zx80':1,'ts1000':2,'ts1500':16}
         self.assertEqual({k:m.ram_kib for k,m in producer.MACHINES.items()},stock)
         self.assertEqual(fitted.STANDARD_RAM_KIB,{producer.MACHINES[k].core_id:v for k,v in stock.items()})
-        # sim-fes-zx81-variants checks the mirroring itself.
-        rtl=(ROOT/'cores/fes-zx81/rtl/zx81_machine.sv').read_text()
-        mask=re.search(r"ram_mask = ram_16k \|\| model == `ZX81_MODEL_ID_TS1500 \? 14'h([0-9a-f]+) :\s+"
-                       r"model == `ZX81_MODEL_ID_TS1000 \? 14'h([0-9a-f]+) : 14'h([0-9a-f]+);",rtl)
-        self.assertIsNotNone(mask)
-        # ZX81 and ZX80 take the last value.
-        self.assertEqual([(int(value,16)+1)//1024 for value in mask.groups()],
-                         [stock['ts1500'],stock['ts1000'],stock['zx81']])
+        rtl=(ROOT/'boards/de25nano/shared-rtl/zx81_machine.sv').read_text()
+        sizes=re.search(r"`ifdef ZX81_MODEL_TS1500\s+localparam integer INTERNAL_RAM_WORDS = (\d+);.*?"
+                        r"`elsif ZX81_MODEL_TS1000\s+localparam integer INTERNAL_RAM_WORDS = (\d+);.*?"
+                        r"`else\s+localparam integer INTERNAL_RAM_WORDS = (\d+);",rtl,re.S)
+        self.assertIsNotNone(sizes)
+        # ZX81 and ZX80 take the `else branch.
+        self.assertEqual([int(n)//1024 for n in sizes.groups()],[stock['ts1500'],stock['ts1000'],stock['zx81']])
         self.assertEqual(stock['zx80'],stock['zx81'])
-        core=(ROOT/'boards/de25nano/shared-rtl/fes_zx81_min_core.v').read_text()
-        self.assertIn(".model(`ZX81_MODEL_ID), .ram_16k(1'b0),",core)
+        builtin=re.search(r"begin : builtin_ram(?P<body>.*?)end endgenerate",rtl,re.S)
+        self.assertIsNotNone(builtin)
+        self.assertIn('.ADDRWIDTH(INTERNAL_RAM_WIDTH), .NUMWORDS(INTERNAL_RAM_WORDS)',builtin['body'])
+        self.assertNotIn('16384',builtin['body'])
+        self.assertNotRegex(builtin['body'],r'ADDRWIDTH\(14\)')
 
     def test_each_model_is_its_own_package_identity_and_contract(self):
 
