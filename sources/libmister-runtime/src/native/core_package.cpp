@@ -11,6 +11,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_display_plane.hpp"
 #include "native/sha256.hpp"
 
@@ -1166,6 +1167,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
    return CheckDe25DreamcastContract(descriptor);
   if (descriptor.target.programming_profile == "de25-mister-shell-v1")
    return CheckDe25MisterShellContract(descriptor);
+  if (descriptor.target.programming_profile == "de25-core-v2")
+   return CheckDe25CoreV2Contract(descriptor);
   if(descriptor.target.programming_profile=="de25-linux-computer-v1" ||
      descriptor.target.programming_profile=="de25-linux-static-computer-v1")
    return CheckDe25StandardComputerContract(descriptor);
@@ -1319,6 +1322,76 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 			return CompatibilityError(ErrorCode::unsupported_interface,
 				"application requires fixed video and stream requires blob media");
 		return {};
+	}
+	if (descriptor.abi.id == FesCoreABIID &&
+		descriptor.abi.major == FesCoreABIMajor) {
+		if (descriptor.abi.minor > FesCoreABIMinor || !descriptor.core.system.empty())
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"unsupported fes.core ABI minor or system declaration");
+		if (descriptor.format != 2 && descriptor.format != 6)
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"fes.core 2.0 requires format 2 or format 6");
+		bool scanout = false, overlay = false, blitter = false, hps_ddr = false;
+		bool audio = false, host_pcm = false, display_plane = false;
+		bool rom_load = false, removable = false, block = false;
+		for (std::size_t i = 0; i < descriptor.interfaces.size(); ++i)
+			for (std::size_t j = 0; j < i; ++j)
+				if (descriptor.interfaces[i].id == descriptor.interfaces[j].id)
+					return CompatibilityError(ErrorCode::unsupported_interface, "duplicate fes.core 2.0 interface");
+		for (const auto& iface : descriptor.interfaces) {
+			const bool exact10 = iface.major == 1 && iface.minor == 0;
+			if (iface.id == FesCoreInterfaceVideoScanoutID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.scanout must be required 1.0");
+				scanout = true;
+			} else if (iface.id == FesCoreInterfaceVideoOverlayID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.overlay must be required 1.0");
+				overlay = true;
+			} else if (iface.id == FesCoreInterfaceVideoBlitterID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.blitter must be required 1.0");
+				blitter = true;
+			} else if (iface.id == FesCoreInterfaceMemoryHpsDdrID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.memory.hps-ddr must be required 1.0");
+				hps_ddr = true;
+			} else if (iface.id == FesCoreInterfaceAudioPcmS16Stereo48kID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.pcm-s16-stereo-48k must be required 1.0");
+				audio = true;
+			} else if (iface.id == FesCoreInterfaceAudioHostPcmID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.host-pcm must be required 1.0");
+				host_pcm = true;
+			} else if (iface.id == kDisplayPlaneInterfaceID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "display-plane must be required 1.0");
+				display_plane = true;
+			} else if (iface.id == FesCoreInterfaceInputGamepadID ||
+				iface.id == FesCoreInterfaceInputKeypadID ||
+				iface.id == FesCoreInterfaceInputKeyboardID ||
+				iface.id == FesCoreInterfaceInputPointerID ||
+				iface.id == FesCoreInterfacePersistStateID ||
+				iface.id == FesCoreInterfaceRtcWallClockID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.core 2.0 operational interface must be required 1.0");
+			} else if (iface.id == FesCoreInterfaceStorageRomLoadID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.rom-load must be required 1.0");
+				rom_load = true;
+			} else if (iface.id == FesCoreInterfaceStorageRemovableID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.removable must be required 1.0");
+				removable = true;
+			} else if (iface.id == FesCoreInterfaceStorageBlockID) {
+				if (!iface.required || !exact10) return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.block must be required 1.0");
+				block = true;
+			} else if (iface.required) {
+				return CompatibilityError(ErrorCode::unsupported_interface, "required fes.core 2.0 interface is unsupported");
+			}
+		}
+		if (!scanout)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.core 2.0 requires fes.video.scanout");
+		if (overlay && (!hps_ddr || !display_plane))
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.overlay requires HPS DDR and display-plane");
+		if (blitter && !overlay)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.video.blitter requires fes.video.overlay");
+		if (host_pcm && !audio)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.audio.host-pcm requires fes.audio.pcm-s16-stereo-48k");
+		if (block && !hps_ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface, "fes.storage.block requires fes.memory.hps-ddr");
+		return CheckCoreV2Slots(descriptor, rom_load, removable, block);
 	}
 	if (descriptor.abi.id == FesComputerABIID &&
 		descriptor.abi.major == FesComputerABIMajor) {

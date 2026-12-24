@@ -184,10 +184,10 @@ func TestGenerateProgrammingProfilesPreservesDiagnosticWithoutABI(t *testing.T) 
 	}
 	source := `#include "programming.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 13, "registry rows");
-static_assert(!kDe10NanoProgrammingProfilePairs[7].diagnostic_only, "SNES pair");
-static_assert(!kDe10NanoProgrammingProfilePairs[10].diagnostic_only, "Sega CD pair");
-static_assert(kDe10NanoProgrammingProfilePairs[12].diagnostic_only, "diagnostic");
+static_assert(kDe10NanoProgrammingProfilePairCount == 14, "registry rows");
+static_assert(!kDe10NanoProgrammingProfilePairs[8].diagnostic_only, "SNES pair");
+static_assert(!kDe10NanoProgrammingProfilePairs[11].diagnostic_only, "Sega CD pair");
+static_assert(kDe10NanoProgrammingProfilePairs[13].diagnostic_only, "diagnostic");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -273,8 +273,8 @@ func TestRealProgrammingRegistriesCoexist(t *testing.T) {
 	source := `#include "de10_nano.hpp"
 #include "de25_nano.hpp"
 using namespace mister::native::generated;
-static_assert(kDe10NanoProgrammingProfilePairCount == 13, "DE10 profile rows");
-static_assert(kDe25NanoProgrammingProfilePairCount == 6, "DE25 BRAM, MENU, Dreamcast, standard and gated static computer, and MiSTer shell rows");
+static_assert(kDe10NanoProgrammingProfilePairCount == 14, "DE10 profile rows");
+static_assert(kDe25NanoProgrammingProfilePairCount == 7, "DE25 BRAM, MENU, Dreamcast, standard and gated static computer, MiSTer shell, and fes.core 2.0 rows");
 static_assert(kDe25NanoProgrammingProfilePairs[0].major == 1, "ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[0].diagnostic_only, "described core pair");
 static_assert(kDe25NanoProgrammingProfilePairs[1].major == 1, "MENU ABI major");
@@ -286,6 +286,8 @@ static_assert(kDe25NanoProgrammingProfilePairs[4].major == 1, "static computer A
 static_assert(!kDe25NanoProgrammingProfilePairs[4].diagnostic_only, "static computer pair; runtime feature gate owns enablement");
 static_assert(kDe25NanoProgrammingProfilePairs[5].major == 1, "MiSTer shell ABI major");
 static_assert(!kDe25NanoProgrammingProfilePairs[5].diagnostic_only, "MiSTer shell pair");
+static_assert(kDe25NanoProgrammingProfilePairs[6].major == 2, "fes.core 2.0 ABI major");
+static_assert(!kDe25NanoProgrammingProfilePairs[6].diagnostic_only, "fes.core 2.0 pair");
 `
 	if err := os.WriteFile(filepath.Join(dir, "test.cpp"), []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -296,5 +298,34 @@ static_assert(!kDe25NanoProgrammingProfilePairs[5].diagnostic_only, "MiSTer shel
 	}
 	if out, err := exec.Command(compiler, "-std=c++14", "-pedantic-errors", "-fsyntax-only", filepath.Join(dir, "test.cpp")).CombinedOutput(); err != nil {
 		t.Fatalf("real board registries: %v\n%s", err, out)
+	}
+}
+
+func TestGenerateABIMajor2ExtensibleCapabilities(t *testing.T) {
+	abi := &pack.ABIFile{
+		Schema: pack.SchemaV1,
+		Kind:   "abi",
+		ID:     "fes.core",
+		Major:  2,
+		Minor:  0,
+		Tag:    6,
+		Interfaces: []pack.ABIInterface{
+			{ID: "fes.video.scanout", Major: 1, Minor: 0, CapabilityBit: 0},
+			{ID: "fes.storage.ext", Major: 1, Minor: 0, CapabilityBit: 40},
+		},
+	}
+	text, err := GenerateABI(abi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"constexpr std::uint64_t FesCoreCapabilityVideoScanout = 0x1ull;",
+		"constexpr std::uint8_t FesCoreCapabilityVideoScanoutBit = 0u;",
+		"constexpr std::uint64_t FesCoreCapabilityStorageExt = 0x10000000000ull;",
+		"constexpr std::uint8_t FesCoreCapabilityStorageExtBit = 40u;",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
 	}
 }
