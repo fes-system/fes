@@ -414,7 +414,7 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
                     boards: Mapping[str, dict] | None = None, *, joined_kits: bool = False) -> tuple[str, ...]:
     """Return board order for a job; unspecified needs require physical HDMI capture.
 
-    ``joined_kits`` adds the kits that joined by themselves, after the others.
+    ``joined_kits`` adds the kits that joined by themselves, before the capture kit.
     """
     mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
@@ -426,11 +426,12 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
     else:
         needed = {"serial", "ssh"}
     names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
-    if mode != "hdmi":  # keep the HDMI capture kit free for scanout/HDMI-audio jobs
-        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
+    if mode != "hdmi":
         if joined_kits:
             names += [n for n in active if active[n].get("joined")
                       and needed - {"serial"} <= board_capabilities(n, sw, boards=active)]
+        # Keep the HDMI capture kit free for scanout/HDMI-audio jobs.
+        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
     return tuple(names)
 
 
