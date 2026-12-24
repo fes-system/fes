@@ -152,22 +152,13 @@ OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'
                    'software under GPL-2.0-or-later; its source is listed with it.')
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
-    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 ROM',
-         version='open ROM: no trig functions, string arrays or printer yet',
-         core_id='fes.zx81', rom_id='machine-rom', file='zx81-openrom.bin', size=8192,
-         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
-         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
-    dict(kind='firmware', id='fes-open-ts1000', name='FES Open ZX81 ROM',
-         version='open ROM: no trig functions, string arrays or printer yet',
-         core_id='fes.ts1000', rom_id='ts1000-firmware', file='zx81-openrom.bin', size=8192,
-         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
-         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
-    dict(kind='firmware', id='fes-open-zx80', name='FES Open ZX80 ROM',
-         version='open ROM, work in progress: SAVE does nothing yet',
-         core_id='fes.zx80', rom_id='zx80-rom', file='zx80-openrom.bin', size=4096,
-         open_rom='zx80', source_dirs=('sources/misteross/cores/fes-zx81/openrom-zx80',),
+    # fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also
+    # run, then the 4 KiB ZX80 ROM.
+    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 and ZX80 ROMs',
+         version='open ROMs: no trig functions, string arrays or printer yet; ZX80 SAVE does nothing yet',
+         core_id='fes.zx81', rom_id='machine-rom', file='zx81-family-openrom.bin', size=12288,
+         open_rom='zx81-family', source_dirs=('sources/misteross/cores/fes-zx81/openrom',
+                                              'sources/misteross/cores/fes-zx81/openrom-zx80'),
          licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
          notice=OPEN_ROM_NOTICE),
 )
@@ -269,7 +260,7 @@ def assemble_open_rom(model, root):
     import build_zx81_openrom
     with tempfile.TemporaryDirectory() as out:
         with contextlib.redirect_stdout(io.StringIO()):
-            return build_zx81_openrom.build(Path(out), model)
+            return b''.join(build_zx81_openrom.build(Path(out), part) for part in ('zx81', 'zx80'))
 
 
 def build_open_rom(entry, root, commit, images):

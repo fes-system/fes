@@ -249,7 +249,7 @@ class CatalogOpenROMTests(unittest.TestCase):
 
     def assemble(self, model, root):
         self.built.append(model)
-        return bytes([0x81]) * 8192 if model == 'zx81' else bytes([0x80]) * 4096
+        return bytes([0x81]) * 8192 + bytes([0x80]) * 4096
 
     def stage(self, out='out'):
         with patch.object(fw, 'assemble_open_rom', self.assemble):
@@ -258,32 +258,28 @@ class CatalogOpenROMTests(unittest.TestCase):
 
     def test_stages_each_open_rom_with_its_commit_sources(self):
         staged = {m['id']: m for m in self.stage()}
-        self.assertEqual(sorted(staged), ['fes-open-ts1000', 'fes-open-zx80', 'fes-open-zx81'])
-        self.assertEqual(sorted(self.built), ['zx80', 'zx81'])  # the ZX81 ROM is assembled once
+        self.assertEqual((list(staged), self.built), (['fes-open-zx81'], ['zx81-family']))
         zx81 = staged['fes-open-zx81']
         self.assertEqual(zx81['format'], 2)
         self.assertEqual((zx81['core_id'], zx81['rom_id']), ('fes.zx81', 'machine-rom'))
-        self.assertEqual(zx81['sha256'], sha(bytes([0x81]) * 8192))
-        self.assertEqual(staged['fes-open-ts1000']['sha256'], zx81['sha256'])
+        self.assertEqual(zx81['size'], 12288)
+        self.assertEqual(zx81['sha256'], sha(self.assemble('zx81-family', self.root)))
         self.assertEqual(zx81['licence'], 'GPL-2.0-or-later')
         raw = f'https://raw.githubusercontent.com/fes-system/fes/{self.commit}/'
         self.assertEqual([s['url'] for s in zx81['sources']], [
             raw + 'sources/misteross/cores/fes-zx81/openrom/openrom.asm',
             raw + 'sources/misteross/cores/fes-zx81/openrom/sysvars.inc',
+            raw + 'sources/misteross/cores/fes-zx81/openrom-zx80/openrom.asm',
             raw + 'sources/misteross/cores/fes-zx81/openrom/font.txt',
             raw + 'sources/misteross/scripts/build_zx81_openrom.py',
             raw + 'sources/misteross/scripts/z80asm.py',
         ])
         self.assertEqual(zx81['sources'][0]['sha256'], sha(b'zx81 main'))
         self.assertEqual(zx81['origins'], zx81['sources'][:1])
-        zx80 = staged['fes-open-zx80']
-        self.assertEqual((zx80['core_id'], zx80['rom_id'], zx80['size']), ('fes.zx80', 'zx80-rom', 4096))
-        self.assertNotIn(raw + 'sources/misteross/cores/fes-zx81/openrom-zx80/README.md',
-                         [s['url'] for s in zx80['sources']])
 
         directory = Path(self.tmp.name) / 'out' / 'fes-open-zx81'
         self.assertEqual(sorted(p.name for p in directory.iterdir()),
-                         ['LICENSE.txt', 'manifest.json', 'zx81-openrom.bin'])
+                         ['LICENSE.txt', 'manifest.json', 'zx81-family-openrom.bin'])
         self.assertEqual((directory / 'LICENSE.txt').read_bytes(), b'GPL-2.0 text')
         self.assertEqual(json.loads((directory / 'manifest.json').read_text()), zx81)
         self.assertEqual(zx81['licence_file'], 'LICENSE.txt')
