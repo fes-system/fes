@@ -81,7 +81,6 @@ export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
 ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
-D25_SW_IMAGE=/home/deano/hil-assets/de25-kit-software-base/managed-factory-a0ee3ad9
 mkdir -p "$D/logs" "$D/out"
 if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}" = 1 ]; then
   echo NOTSTARTED > "$D/verdict"
@@ -198,6 +197,10 @@ PY
 if ! resolve_menu_scripts; then
   echo NOTSTARTED > "$D/verdict"
   exit 3
+fi
+# A head builds only against a base with its own kernel source record; the bases lie side by side.
+if ! D25_SW_IMAGE=$(python3 "$POLICY_DIR/de25_sw_base.py" "$FES_SOURCE" 2>"$D/logs/kit-software-base.log"); then
+  echo NOTSTARTED > "$D/verdict"; echo "no DE25 kit-software base for this head: $(cat "$D/logs/kit-software-base.log")"; exit 3
 fi
 SW_OUT=$D/kit-software
 if ! python3 "$FES_SOURCE/scripts/kit_software.py" \
