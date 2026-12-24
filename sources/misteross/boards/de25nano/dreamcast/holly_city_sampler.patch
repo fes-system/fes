@@ -103,12 +103,14 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire full_dividing = divider_state == DIVIDING;
      logic signed [19:0] tex_u, tex_v;
      logic signed [14:0] sample_u, sample_v;
-@@ -83,12 +122,19 @@
+@@ -83,12 +122,21 @@
      typedef logic [4:0] mip_token_t;
      mip_token_t prepared_lod[3],head_lod;
      logic fetch_local;
 -    logic [3:0] fetch_width;
 +    logic [3:0] fetch_width, fetch_height;
++    logic fetch_x_major;
++    logic [3:0] fetch_minor;
      logic [22:0] fetch_vq_base;
 -    wire project_context = TOKEN_MIP && geom_enable &&
 -        vq && bilinear && mipmapped && !linear_texture && uv_half==0 &&
@@ -128,7 +130,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire need_fast = project_context && bilinear_stream && bilinear_valid[1];
      wire need_full = project_context && divider_state==COORDINATES;
      logic project_done;
-@@ -97,9 +143,79 @@
+@@ -97,9 +145,79 @@
      wire project_start=need_full&&!mip_pending;
      wire project_take=full_owned&&take_full;
      logic qfull,qempty;
@@ -209,7 +211,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
      // One early vote per qualified reciprocal output, even if the global
      // stream cannot advance for a texture hold. Q follows that early
-@@ -110,7 +226,7 @@
+@@ -110,7 +228,7 @@
      wire early_local=early_valid && project_context;
      wire early_offer=early_local && !early_launched && !mip_pending && !geom_wait && !qempty && !full_owned;
      logic early_ready,fast_valid;
@@ -218,7 +220,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire early_fire=early_offer && early_ready;
      wire early_wait=early_valid && (geom_wait || mip_pending ||
                                        (early_local && !early_launched && !early_fire));
-@@ -134,7 +250,7 @@
+@@ -134,7 +252,7 @@
              if(stream_advance) early_launched<=0;
              else if(early_fire) early_launched<=1;
              if(fast_push) begin
@@ -227,7 +229,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  fast_wr<=fast_wr+1'b1;
              end
              if(fast_pop) fast_rd<=fast_rd+1'b1;
-@@ -148,48 +264,106 @@
+@@ -148,48 +266,106 @@
  
      wire qpop=qtrack && ((take_full&&!full_owned)||full_fire||early_fire||
                          (bilinear_stream&&stream_advance&&bilinear_valid[1]&&!need_fast));
@@ -360,7 +362,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  `ifdef VERILATOR
      int unsigned cnt_early,cnt_late,cnt_serial,cnt_serial_block,cnt_late_block;
      int unsigned cnt_early_wait,cnt_qfull,cnt_fast_full,cnt_held_tail,cnt_context,peak_fast;
-@@ -258,20 +432,21 @@
+@@ -258,20 +434,21 @@
      wire prep_index_local = TOKEN_MIP && bilinear_stream && prepared_lod[1][4];
      wire head_local = TOKEN_MIP && head_lod[4];
      wire fetch_token_local = TOKEN_MIP && fetch_local;
@@ -386,7 +388,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [22:0] following_vq_base = fetch_token_local ? fetch_vq_base : vq_index_base;
  
      function automatic logic [9:0] mask_for(input logic [3:0] w);
-@@ -290,9 +465,10 @@
+@@ -290,9 +467,15 @@
          end
          if(reset) fetch_local<=0;
          else if(take_uv) begin
@@ -396,11 +398,16 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +            fetch_local<=filter_desc.local_mip;
 +            fetch_width<=filter_desc.w;
 +            fetch_height<=filter_desc.h;
++            // Keep the rectangular interleave split with the captured tap.
++            // A folded read can then check a simultaneous slot replacement
++            // without re-decoding the current material.
++            fetch_x_major<=filter_desc.w > filter_desc.h;
++            fetch_minor<=filter_desc.w < filter_desc.h ? filter_desc.w : filter_desc.h;
 +            fetch_vq_base<=filter_desc.vq_base;
          end
      end
      logic bilinear, flip_u, flip_v, clamp_u, clamp_v;
-@@ -308,17 +484,26 @@
+@@ -308,17 +491,26 @@
      wire packed_texture = indexed_texture || yuv;
      logic [23:0] word_address;
      logic [15:0] texel;
@@ -429,7 +436,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic footprint_valid, footprint_pending, footprint_fill;
      logic [3:0][15:0] footprint_data;
      wire footprint_hit = footprint_pending && footprint_valid && !write_valid && !invalidate_all;
-@@ -326,7 +511,7 @@
+@@ -326,7 +518,7 @@
      wire vq_second_half = vq && vq_pair && response_tap != 0;
      logic [3:1][1:0] vq_quad_lanes;
      logic [3:1][15:0] adjacent_texels;
@@ -438,7 +445,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic [3:1][3:0] quad_offsets;
      logic [1:0][31:0] quad_row1;
      logic [31:0] expanded_texel;
-@@ -343,7 +528,6 @@
+@@ -343,7 +535,6 @@
      logic [3:0] point_zero;
      logic [31:0] point_colors [4];
      logic [2:0] point_buffered;
@@ -446,7 +453,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic output_pending;
      logic stream_advance, stream_accept;
      logic [4:0] bilinear_valid;
-@@ -353,9 +537,9 @@
+@@ -353,9 +544,9 @@
      logic [2:0] bilinear_zero;
      logic [9:0] stream_u, stream_v, first_right, first_lower;
      logic [19:0] stream_index;
@@ -458,7 +465,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic [31:0] blend_face;
      logic [31:0] blend_offset, shade_offset;
      logic [63:0] filter_metadata [4];
-@@ -363,40 +547,181 @@
+@@ -363,40 +554,181 @@
      logic [31:0] vertical_row0, vertical_row1;
      logic [5:0] vertical_fraction, vertical_inverse;
      wire output_ready = !output_pending || color_ready;
@@ -656,7 +663,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          input logic signed [14:0] coordinate,
          input logic [9:0] mask,
          input logic [3:0] size_log,
-@@ -411,23 +736,51 @@
+@@ -411,23 +743,55 @@
          return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
      endfunction
  
@@ -698,22 +705,29 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        return {base + {2'b0,offset},single_texel ? 2'b11 : idx[1:0]};
      endfunction
  
-     function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
+-    function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
++    function automatic logic [19:0] twiddled_rect(input logic [9:0] x, y,
++        input logic x_major, input logic [3:0] minor_bits, input logic [9:0] low_mask);
          logic [19:0] interleaved;
          logic [9:0] major;
 +        (* multstyle = "dsp" *) logic [19:0] tail;
          for (int i = 0; i < 10; ++i)
-             interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
-         major = width_log > height_log ? x : y;
+-            interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
+-        major = width_log > height_log ? x : y;
++            interleaved[2*i+:2] = {x[i] & low_mask[i], y[i] & low_mask[i]};
++        major = x_major ? x : y;
          // The low bits are already interleaved. Place the upper
          // bits of the longer axis immediately above those pairs.
 -        return interleaved | ({10'd0, major & ~minor_mask} << minor_log);
-+        tail = {10'd0, major & ~minor_mask} * (20'd1 << minor_log);
++        tail = {10'd0, major & ~low_mask} * (20'd1 << minor_bits);
 +        return interleaved | tail;
++    endfunction
++    function automatic logic [19:0] twiddled_index(input logic [9:0] x, y);
++        return twiddled_rect(x, y, width_log > height_log, minor_log, minor_mask);
      endfunction
  
      // A linear row spans at least eight texels. Zero selects the natural
-@@ -441,7 +794,11 @@
+@@ -441,7 +805,11 @@
      endfunction
  
      function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log, input logic half_axis);
@@ -726,7 +740,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      endfunction
  
      function automatic logic [2:0] leading_empty(input logic [7:0] bits);
-@@ -457,113 +814,35 @@
+@@ -457,113 +825,35 @@
          endcase
      endfunction
  
@@ -857,7 +871,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic setup_advance;
      logic [2:0][58:0] weighted, coarse_input;
      logic [58:0] combined_weights, combined_coarse;
-@@ -574,20 +853,236 @@
+@@ -574,20 +864,236 @@
      logic [2:0][23:0] normalized_weights, product_weights, pair_weights, sum_weights;
      (* multstyle = "dsp" *) logic signed [42:0] u_product [3], v_product [3];
      uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
@@ -1107,7 +1121,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      always_ff @(posedge clk) begin
          if (reset) output_pending <= 0;
          else if (output_push || color_ready) output_pending <= output_push;
-@@ -601,17 +1096,41 @@
+@@ -601,17 +1107,41 @@
          assign occupied_groups[group] = |grouped_weights[8*group+:8];
      end
      for (genvar i = 0; i < 3; ++i) begin : perspective
@@ -1154,7 +1168,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
          if (setup_advance) begin
              coarse_input <= weighted;
-@@ -624,59 +1143,46 @@
+@@ -624,59 +1154,46 @@
              v_pair <= uv_sum_t'(v_product[0]) + uv_sum_t'(v_product[1]);
              u_tail <= uv_sum_t'(u_product[2]);
              v_tail <= uv_sum_t'(v_product[2]);
@@ -1235,7 +1249,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
      // Three two-cycle pairs and one tail digit leave four low Q14 bits.
      // The address and texture pipes can retire independently of the UV pairs.
-@@ -696,13 +1202,53 @@
+@@ -696,13 +1213,53 @@
      assign point_issue = point_mode && point_request && cache_ready;
      // LOD is constant until this span's fragments have retired. Leave the
      // UV stages running until the first token would use the texture size.
@@ -1292,7 +1306,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                                    (bilinear_stream && (point_tail_valid || bilinear_valid[0]))));
      always_ff @(posedge clk) begin
          if (reset) begin
-@@ -710,7 +1256,7 @@
+@@ -710,7 +1267,7 @@
              point_phase <= 0;
          end else if (stream_advance) begin
              point_phase <= !point_phase;
@@ -1301,7 +1315,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end
          if (reset || !bilinear_stream) bilinear_valid <= 0;
          else if (stream_advance) bilinear_valid <= {bilinear_valid[3:0], point_tail_valid};
-@@ -726,12 +1272,39 @@
+@@ -726,12 +1283,39 @@
      logic reciprocal_valid, reciprocal_zero;
      logic [1:0][17:0] reciprocal_uv, held_uv;
      logic held_zero;
@@ -1343,7 +1357,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Reciprocal output is ready one advance before the stock consumer
      // needs it, and unqualified data can replace it on the next edge.
      // Hold each qualified token through both original tail samples.
-@@ -755,7 +1328,7 @@
+@@ -755,7 +1339,7 @@
          point_wrapped_zero <= point_integer_zero;
          point_index_zero <= point_wrapped_zero;
          point_address_zero <= point_index_zero;
@@ -1352,7 +1366,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      end
      always_ff @(posedge clk) begin
          if (reset) begin
-@@ -764,8 +1337,8 @@
+@@ -764,8 +1348,8 @@
              point_request_read <= 0;
          end else begin
              if (point_enqueue) begin
@@ -1363,7 +1377,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  point_request_write <= !point_request_write;
              end
              if (point_issue)
-@@ -791,13 +1364,22 @@
+@@ -791,13 +1375,22 @@
          always_ff @(posedge clk) if (point_advance)
              point_integer[axis] <= held_uv[axis][17:4];
      end
@@ -1390,7 +1404,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          stream_index <= prep_index_local ? square_index(stream_u, stream_v) : texture_index(stream_u, stream_v);
      end
  
-@@ -856,33 +1438,59 @@
+@@ -856,33 +1449,59 @@
              bilinear_v[i] <= bilinear_v[i-1];
          end
          bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor_zero[1]};
@@ -1464,7 +1478,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Each level follows all smaller levels. Direct textures use four
      // halfwords per equivalent VQ block, apart from the padded 1x1 level.
      function automatic logic [16:0] mip_blocks(input logic [3:0] log_size);
-@@ -900,6 +1508,31 @@
+@@ -900,6 +1519,31 @@
              default: return 17'h15556;
          endcase
      endfunction
@@ -1496,7 +1510,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [16:0] mip_offset = mipmapped ? mip_blocks(width_log) : 17'd0;
      wire single_texel = width_log == 0;
      wire [18:0] mip_texels = single_texel ? 19'd3 : {mip_offset,2'b0};
-@@ -907,7 +1540,7 @@
+@@ -907,7 +1551,7 @@
                                       texture_format == 1 ? mip_texels >> 2 : mip_texels >> 1;
      always_ff @(posedge clk) begin
          direct_word_base <= {material[19:0],2'b0} + {3'b0,direct_mip_offset};
@@ -1505,7 +1519,24 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      end
  
      // One byte indexes a 2x2 codebook entry. Both reads use the same
-@@ -943,8 +1576,8 @@
+@@ -926,7 +1570,15 @@
+         !(decoded_vq_fill && decoded_slot(vq_next_index_byte) == decoded_write_slot);
+     wire same_vq_column = next_u[9:1] == right_u[9:1];
+     wire same_vq_row = next_v[9:1] == lower_v[9:1];
+-    wire [19:0] vq_index = fetch_token_local ? square_index(next_u,next_v) : twiddled_index(next_u, next_v);
++    wire [19:0] vq_index = fetch_token_local ? square_index(next_u,next_v) :
++        twiddled_rect(next_u, next_v, fetch_x_major, fetch_minor, fetch_um & fetch_vm);
++`ifdef VERILATOR
++    always_ff @(posedge clk) if (!reset && vq && sample_state == FETCH && !fetch_token_local) begin
++        assert(fetch_minor == minor_log && fetch_x_major == (width_log > height_log));
++        assert((fetch_um & fetch_vm) == minor_mask);
++        assert(vq_index == twiddled_index(next_u, next_v));
++    end
++`endif
+     wire [22:0] vq_next_index_byte = following_vq_base + {5'b0,vq_index[19:2]};
+     // The slot supplies the low address bits. Include the texture's
+     // codebook base in the tag because aliasing textures can use the same
+@@ -943,8 +1595,8 @@
      logic decoded_read_valid, decoded_fill_allowed;
      // The first stream index and its wrapped filter footprint are already
      // registered when the filter accepts a constant-color bilinear sample.
@@ -1516,7 +1547,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire decoded_vq_read = early_vq || fold_vq_address || (vq && sample_state == FETCH && vq_state == VQ_ADDRESS);
      // Given the stored high tag, this fold permutes the six low bits.
      function automatic logic [VQ_DECODED_BITS-1:0] decoded_slot(input logic [22:0] byte_addr);
-@@ -967,7 +1600,7 @@
+@@ -967,7 +1619,7 @@
      // in one register and drop them on any VRAM write or cache invalidation.
      always_ff @(posedge clk) begin
          if (reset || invalidate_all || write_valid) vq_memo_valid <= 0;
@@ -1525,7 +1556,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_memo_valid <= 1;
              vq_memo_address <= vq_index_byte[22:1];
              vq_memo_data <= cache_texel;
-@@ -1033,7 +1666,7 @@
+@@ -1033,7 +1685,7 @@
  
      always_ff @(posedge clk) begin
          if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
@@ -1534,7 +1565,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_block_valid[vq_block_replace] <= 1;
              vq_block_tag[vq_block_replace] <= vq_book_address;
              vq_block_data[vq_block_replace] <= vq_block_return;
-@@ -1041,18 +1674,59 @@
+@@ -1041,18 +1693,59 @@
          end else if (vq_block_reuse)
              vq_block_recent <= vq_block_way;
      end
@@ -1602,7 +1633,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_quad <= 0;
              vq_pair <= 0;
          end else if (fold_vq_address) begin
-@@ -1063,73 +1737,69 @@
+@@ -1063,73 +1756,69 @@
              vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
              vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
              vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
@@ -1720,7 +1751,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Expand to ARGB8888 before filtering so alpha follows the same taps as RGB.
      function automatic logic [31:0] expand_texel(input logic [15:0] pixel, input logic [1:0] format);
          case (format)
-@@ -1141,49 +1811,183 @@
+@@ -1141,49 +1830,183 @@
                               pixel[7:4], pixel[7:4], pixel[3:0], pixel[3:0]};
          endcase
      endfunction
@@ -1931,7 +1962,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      assign expanded_texel = indexed_texture ?
          (palette_format == 3 ? palette_color : expand_texel(palette_color[15:0], palette_format)) :
          yuv ? yuv_color : expand_texel(texel, texture_format);
-@@ -1191,107 +1995,243 @@
+@@ -1191,107 +2014,243 @@
      // A gathered quad feeds its first row on arrival, then its captured
      // second row. Release the fetch slot when both rows enter the vertical
      // stage, so filtering and shading can finish during the next lookup.
@@ -2223,7 +2254,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      for (genvar i = 0; i < 4; ++i) begin : channels
          // Quartus honours multstyle only on a net that a multiplier drives.
          // The registered sum of each pair then fits one sum-of-two DSP block.
-@@ -1301,31 +2241,28 @@
+@@ -1301,31 +2260,28 @@
          assign filter_term_b = filter_b[8*i+:8] * fraction;
          assign vertical_term_a = vertical_row0[8*i+:8] * vertical_inverse;
          assign vertical_term_b = vertical_row1[8*i+:8] * vertical_fraction;
@@ -2265,7 +2296,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  // Add both products before discarding the fractional byte.
                  // The existing next stage adds the offset and saturates.
                  if (i < 3)
-@@ -1333,8 +2270,6 @@
+@@ -1333,8 +2289,6 @@
                  else
                      shade_product[i] <= channel_a * channel_b;
              end
@@ -2274,7 +2305,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              if (point_product)
                  point_colors[point_write_slot][8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
          end
-@@ -1343,16 +2278,23 @@
+@@ -1343,16 +2297,23 @@
      // Run coordinate addressing, cache lookups and filtering while the
      // perspective stage works on the following fragment.
      always_ff @(posedge clk) begin
@@ -2303,7 +2334,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end else if (advance_address) begin
              address_valid <= {address_valid[1:0], request_count < tap_count};
              if (request_count < tap_count) begin
-@@ -1362,23 +2304,28 @@
+@@ -1362,23 +2323,28 @@
                  // Morton block. Compare wrapped coordinates so flips,
                  // clamping and edges retain the same address semantics.
                  if (request_count == 0) begin
@@ -2338,7 +2369,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          if (reset) begin
              sample_state <= WAIT_UV;
          end else begin
-@@ -1389,10 +2336,10 @@
+@@ -1389,10 +2355,10 @@
                      response_tap <= response_tap + 1'b1;
                      if (!bilinear) begin
                          sample_state <= SHADE;
@@ -2353,7 +2384,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                      end else if (quad_response) begin
                          quad_row1[0] <= expand_texel(quad_bl, texture_format);
                          quad_row1[1] <= expand_texel(quad_br, texture_format);
-@@ -1407,11 +2354,10 @@
+@@ -1407,11 +2373,10 @@
                  default: sample_state <= WAIT_UV;
              endcase
              if (take_uv) begin
@@ -2369,7 +2400,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  response_tap <= 0;
                  sample_state <= FETCH;
              end
-@@ -1419,6 +2365,8 @@
+@@ -1419,6 +2384,8 @@
      end
  endmodule
  
@@ -2378,7 +2409,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  // Private arithmetic prototype. A legal nonzero denominator has at
  // least one of bits 25:23 set, and each numerator magnitude <= den*2^17.
  /* verilator lint_off DECLFILENAME */
-@@ -1442,15 +2390,44 @@
+@@ -1442,15 +2409,44 @@
      (* multstyle = "dsp" *) logic [50:0] newton_product;
      wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
      logic [25:0] reciprocal;
@@ -2426,7 +2457,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              r0 <= seeds[normalized[24:16]];
              norm0 <= normalized;
              seed_product <= norm0 * r0;
-@@ -1458,39 +2435,38 @@
+@@ -1458,39 +2454,38 @@
              newton_product <= r0_product * missing;
              r0_delta <= r0_product;
              reciprocal <= {1'b0, r0_delta} + 26'(newton_product >> 25);

@@ -179,7 +179,7 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
             endcase
         end
     end
-    wire take_fill;
+    wire take_fill, take_demand;
     // One speculative aligned block, younger than a texture or scene demand.
     // The existing fixed-ID path accepts two reads, so a younger WRAM
     // refill can issue once the first of these two bursts retires.
@@ -580,7 +580,7 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     // a watchdog has discarded the issuing CPU transaction. A real hit
     // supplies the first pair immediately after the registered lookup.
     // On a miss wait for the full, checked burst exactly as before.
-    wire claim_pair = LOOK_AHEAD && take_fill && !start_preview && sys_read_line && !sys_narrow;
+    wire claim_pair = LOOK_AHEAD && take_demand && sys_read_line && !sys_narrow;
     wire paired_read = LOOK_AHEAD && !fill_scalar && !fill_narrow;
     wire pair_hit = paired_read && !preview && ahead_hit;
     wire read_ack = claim_pair || (!paired_read && fill_ack);
@@ -887,13 +887,26 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     assign start_preview = start_follow || (LOOK_AHEAD && preview_pending && line_active &&
         !reset && !loader_valid && !fault && memory_ready &&
         !slot_busy && !filling);
-    assign take_fill = start_preview || (!line_active &&
-        (LOOK_AHEAD || !slot_busy) && !reset && !fault && memory_ready && !loader_valid &&
-        !gather_pending && system_request && sys_ram && !sys_flash &&
-        sys_mask == 0 && sys_address[1:0] == 0 &&
+    // A follow requires an idle system input. A victim preview requires
+    // an active line transfer. Neither can coincide with system_request.
+    // Qualify a demand directly, without passing the speculative path
+    // through the processor's read acknowledgement.
+    wire demand_turn = bin_pending || ((!wave_request || last_wave) && (!valid || !last_system));
+    assign take_demand = system_request && (LOOK_AHEAD || !slot_busy) &&
+        !reset && !fault && memory_ready && !loader_valid && !gather_pending &&
+        sys_ram && !sys_flash && sys_mask == 0 && sys_address[1:0] == 0 &&
         (sys_read_line ? (sys_address[4:2] == 0 && !ram_line_hit) : LOOK_AHEAD) &&
-        (video_writing || (state == IDLE && (bin_pending || grant_system)) || (vram_owner &&
-          (state == READ_ADDR || state == READ_REPLY || state == READ_WORD || state == DONE || state == SIDE_DRAIN))));
+        (video_writing || (state == IDLE && demand_turn) || (vram_owner &&
+          (state == READ_ADDR || state == READ_REPLY || state == READ_WORD || state == DONE || state == SIDE_DRAIN)));
+    assign take_fill = start_preview || take_demand;
+`ifdef VERILATOR
+    always_ff @(posedge clk) if (!reset) begin
+        assert (!(take_demand && start_preview));
+        if (take_demand && state == IDLE && !video_writing)
+            assert (bin_pending || grant_system);
+        assert (claim_pair == (LOOK_AHEAD && take_fill && !start_preview && sys_read_line && !sys_narrow));
+    end
+`endif
     always_ff @(posedge clk) begin
         if (reset) begin
             fill <= FREE;
