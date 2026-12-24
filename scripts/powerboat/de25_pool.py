@@ -36,6 +36,10 @@ A FREE kit is also asked for its developer mode before it is claimed: a kit
 whose person holds it, or who left developer mode, takes no new job. The kit's
 screen shows ``--owner`` while the job runs.
 
+``kit_join.py`` adds kits in developer mode by itself. Such a joined kit has no
+serial console, no HDMI capture and no runner that knows it by name, so it takes
+only jobs that pass ``--joined-kits`` or name it with ``--kit``.
+
 Every job's conditions (kit CPU, network and open streams) are recorded by
 ``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
 ``/home/deano/fes-hil/conditions``) and as ``conditions.json`` in the job's run
@@ -154,19 +158,31 @@ def _restore_baseline_path(serial: str, bdir: Path) -> str:
     return str(candidate)
 
 
+def _joined_record(path: str) -> dict | None:
+    """What kit_join.py noted about a kit that joined by itself, else None."""
+    try:
+        record = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+    joined = record.get("joined") if isinstance(record, dict) else None
+    return joined if isinstance(joined, dict) else None
+
+
 def _build_board(serial: str, status_dir: Path,
                  ldir: Path | None = None,
                  bdir: Path | None = None) -> dict:
     short = short_name(serial)
     kit_id = f"de25-{short.lower()}"
     resolved_ldir = ldir if ldir is not None else locks_dir()
-    resolved_bdir = bdir if bdir is not None else baselines_dir()
+    restore_baseline = _restore_baseline_path(serial, bdir if bdir is not None else baselines_dir())
+    joined = _joined_record(restore_baseline)
     return {
         "kit_id": kit_id,
         "short": short,
         "serial": serial,
-        "capture_capable": _capture_capable_for(serial, short, kit_id),
-        "capabilities": frozenset({"serial", "ssh", "network_video"}),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "joined": joined,
+        "capture_capable": joined is None and _capture_capable_for(serial, short, kit_id),
+        "capabilities": frozenset({"ssh", "network_video"} | ({"serial"} if joined is None else set())),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
         "status": status_dir / f"de25-{serial}-STATUS.md",
         "locks": (
             status_dir / f"de25-{serial}-STATUS.lock",
@@ -176,7 +192,7 @@ def _build_board(serial: str, status_dir: Path,
         ),
         "free_marker": "KIT D25 FREE (baseline verified)",
         "free_markers": ("KIT D25 FREE (baseline verified)", "KIT D25 FREE (Linux image verified)"),
-        "restore_baseline": _restore_baseline_path(serial, resolved_bdir),
+        "restore_baseline": restore_baseline,
     }
 
 
@@ -317,6 +333,8 @@ def is_capture_capable(name: str, boards: Mapping[str, dict] | None = None) -> b
     """Return True if board ``name`` is physically capable of HDMI capture."""
     active = boards if boards is not None else _boards()
     board = active.get(name, {})
+    if board.get("joined"):
+        return False
     short = _short_for(name, active)
     kit_id = str(board.get("kit_id") or f"de25-{short.lower()}")
     return _capture_capable_for(name, short, kit_id, board.get("capture_capable"))
@@ -392,8 +410,11 @@ def _normalize_video_need(needs_video: bool | str | None) -> str:
 
 
 def eligible_boards(needs_video: bool | str | None = None, switch: str | None = None,
-                    boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
-    """Return board order for a job; unspecified needs require physical HDMI capture."""
+                    boards: Mapping[str, dict] | None = None, *, joined_kits: bool = False) -> tuple[str, ...]:
+    """Return board order for a job; unspecified needs require physical HDMI capture.
+
+    ``joined_kits`` adds the kits that joined by themselves, after the others.
+    """
     mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
     sw = switch or hdmi_switch(active)
@@ -406,6 +427,9 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
     names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
     if mode != "hdmi":  # keep the HDMI capture kit free for scanout/HDMI-audio jobs
         names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
+        if joined_kits:
+            names += [n for n in active if active[n].get("joined")
+                      and needed - {"serial"} <= board_capabilities(n, sw, boards=active)]
     return tuple(names)
 
 
@@ -525,7 +549,7 @@ _KEEP_OUT_SEEN: dict[str, str] = {}
 
 
 def _on_kit(board: dict, command: str) -> str | None:
-    """Run one short command on the kit; None when the kit does not answer."""
+    """Run one short command on the kit; None when that did not succeed."""
     kssh = Path(os.environ.get("DE25_KSSH") or DEFAULT_KSSH)
     if not kssh.is_file():
         return None
@@ -543,10 +567,19 @@ def _keep_out(board: dict) -> str:
     The person at the kit sets this on its screen (docs/kit-sharing.md). A kit
     without the file predates developer mode and stays in the pool. A kit that
     does not answer is left to the job's own identity check.
+
+    A joined kit is in the pool only because of its developer mode, so it must
+    answer, from the recorded board: another one may have its address now.
     """
-    answer = _on_kit(board, f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi")
+    read = f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi"
+    joined = board.get("joined")
+    if joined:
+        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(str(joined.get("mac")))} ] && {read}'
+    answer = _on_kit(board, read)
     if not answer or not answer.strip():
-        return ""
+        if not joined:
+            return ""
+        return "it does not answer" if answer is None else "developer mode is off"
     try:
         mode = json.loads(answer)
     except ValueError:
@@ -1460,9 +1493,11 @@ def _matches_only(serial: str, only: str, boards: Mapping[str, dict]) -> bool:
 
 def _ticket_candidates(needs_video: bool | None, only: str | None,
                        switch: str | None = None,
-                       boards: Mapping[str, dict] | None = None) -> tuple[str, ...]:
+                       boards: Mapping[str, dict] | None = None, *, joined_kits: bool = False) -> tuple[str, ...]:
     active = boards if boards is not None else _boards()
-    names = tuple(n for n in eligible_boards(needs_video, switch, boards=active) if n not in OUT_OF_DISPATCH)
+    names = tuple(n for n in eligible_boards(needs_video, switch, boards=active,
+                                             joined_kits=joined_kits or only is not None)
+                  if n not in OUT_OF_DISPATCH)
     if only is not None:
         names = tuple(n for n in names if _matches_only(n, only, active))
     return names
@@ -1476,13 +1511,14 @@ def _board_reserved_by_earlier(board_name: str, my_id: str | None, tickets: list
         tid = ticket.get("id", "")
         if my_id is not None and tid >= my_id:
             break
-        if board_name in _ticket_candidates(ticket.get("needs_video"), ticket.get("only"), sw):
+        if board_name in _ticket_candidates(ticket.get("needs_video"), ticket.get("only"), sw,
+                                            joined_kits=ticket.get("joined_kits") is True):
             return True
     return False
 
 
 def _create_ticket(qdir: Path, needs_video: bool | None, only: str | None,
-                   owner: str | None, command: list[str]) -> tuple[str, Path, int]:
+                   owner: str | None, command: list[str], joined_kits: bool = False) -> tuple[str, Path, int]:
     """Create and exclusively flock a monotonic FIFO ticket under queue.lock."""
     pid = os.getpid()
     while True:
@@ -1501,6 +1537,7 @@ def _create_ticket(qdir: Path, needs_video: bool | None, only: str | None,
                 "owner": owner,
                 "needs_video": needs_video,
                 "only": only,
+                "joined_kits": joined_kits,
                 "created_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                 "command": command[:8],
             }
@@ -1614,11 +1651,11 @@ def _sigterm_as_system_exit():
 def run_job(needs_video: bool | None, command: list[str], only: str | None = None, *,
             wait: bool = False, wait_timeout: float = 0.0, owner: str | None = None,
             queue_dir_override: str | os.PathLike | None = None,
-            poll_seconds: float | None = None, quiet: bool = False) -> int:
+            poll_seconds: float | None = None, quiet: bool = False, joined_kits: bool = False) -> int:
     """Claim the first eligible free board (or wait in FIFO queue when ``wait=True``) and run ``command``."""
     if not command:
         raise ValueError("--run requires a command after --")
-    initial_names = _ticket_candidates(needs_video, only)
+    initial_names = _ticket_candidates(needs_video, only, joined_kits=joined_kits)
     if only is not None and not initial_names:
         active = _boards()
         matched = [s for s in active if _matches_only(s, only, active)]
@@ -1666,9 +1703,10 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
     with _sigterm_as_system_exit():
         try:
             with _queue_mutex(qdir):
-                ticket_id, ticket_path, ticket_fd = _create_ticket(qdir, needs_video, only, owner, command)
+                ticket_id, ticket_path, ticket_fd = _create_ticket(
+                    qdir, needs_video, only, owner, command, joined_kits)
             while True:
-                names = _ticket_candidates(needs_video, only)
+                names = _ticket_candidates(needs_video, only, joined_kits=joined_kits)
                 with _queue_mutex(qdir):
                     live_tickets = _prune_dead_tickets(qdir, own_id=ticket_id)
                     claim = _try_acquire_board(names, ticket_id, live_tickets)
@@ -1798,6 +1836,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="optional owner label recorded in the queue ticket and claim line")
     parser.add_argument("--quiet", action="store_true",
                         help="for performance tests: the kit pauses monitor streams and background work until the job ends")
+    parser.add_argument("--joined-kits", action="store_true",
+                        help="the job may also use a kit that joined by itself: no serial console, no HDMI capture")
     parser.add_argument("--run", nargs=argparse.REMAINDER,
                         help="claim a board and run the command after --")
     args = parser.parse_args(raw_argv)
@@ -1820,13 +1860,14 @@ def main(argv: list[str] | None = None) -> int:
         return run_job(
             need, run_cmd, args.kit,
             wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner, quiet=args.quiet,
+            joined_kits=args.joined_kits,
         )
     free = available_boards()
     out = {
         "needs_video": need,
         "hdmi_switch": _short_for(hdmi_switch()),
         "available": free,
-        "selected": choose_board(need, free),
+        "selected": next(iter(n for n in _ticket_candidates(need, args.kit, joined_kits=args.joined_kits) if n in free), None),
     }
     note = refusal(need, free)
     if note:
