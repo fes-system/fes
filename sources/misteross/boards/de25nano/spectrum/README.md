@@ -3,12 +3,12 @@
 This lane brings the FES ZX Spectrum to the DE25-Nano on the managed
 MENU/ZX81 board recipe: the same GHRD, HDMI shell, kernel-owned allocated
 display and atomic computer transport at peripheral offset `0x10300`. It
-builds the 48K, the 128K/+2, the +2A/+3 and the Pentagon 128. Its producer is
+builds one core that is the 48K, the 128K/+2, the +2A/+3 or the Pentagon 128 by
+setting. Its producer is
 `../producers/build_spectrum_package.py`, selected by the `de25-nano`
-`fes.spectrum` recipe. All four models sign off and package, and the runtime
-and FogCast admit them. Kit D25 has shown the 48K BASIC screen and the 128K
-menu (#1937), and the +2A/+3 and Pentagon booting a disk from media unit 1
-(#2046). The work toward tier 1 on DE25 is tracked in #2042.
+`fes.spectrum` recipe. The one-core package has simulation evidence only; the
+four one-model packages it replaces signed off, showed the 48K BASIC screen and
+the 128K menu on kit D25 (#1937) and booted +3 and TR-DOS disks (#2046). The work toward tier 1 on DE25 is tracked in #2042.
 
 ## What differs from the DE10 core
 
@@ -45,8 +45,8 @@ release cross as single levels. `spectrum-clocks.sdc` names each crossing; no
 clock group is cut.
 
 The tape is the first 16 MiB of the SDRAM, through the ramtest lane's
-`fes_de25_sdram` controller on the machine clock, one halfword a command. On
-the +2A/+3 and the Pentagon the disk (media unit 1) is the next 16 MiB. One
+`fes_de25_sdram` controller on the machine clock, one halfword a command. The
+disk (media unit 1), which the +2A/+3 and the Pentagon read, is the next 16 MiB. One
 `fes_media_sdram` holds both: the unit number is its top address bit, the deck
 streams the tape from byte 0, and the disk controller reads track bytes
 through the fetch port. Fetches go before the stream, so the two never issue
@@ -82,22 +82,15 @@ timing review, no reviewed input/output reference and no package identity.
 
 ## Open
 
-- Both models [pass signoff and package](../../../docs/validation/2026-11-18-de25-machine-signoff/README.md).
-  Each package is a
-  candidate with no hardware acceptance, and the audio-clock review uses the
-  new `de25-machine-pll-audio-clocks-v1` policy, which is unreviewed.
+- The one-core build has not been fitted. The 48K and 128K builds before it
+  [passed signoff](../../../docs/validation/2026-11-18-de25-machine-signoff/README.md).
 - The frame-bank load at frame end assumes a machine frame (about 20 ms) is
   longer than a pixel frame (16.7 ms).
 - SDRAM pad timing at the machine clock. The controller was qualified on the
   board at 50 MHz; the half-period sample is 4% shorter here.
-- The edge sockets. Each package declares the tape, and, as on DE10, the
-  optional snapshot classes its cassette unit runs
-  (`fes.media.spectrum-snapshot` on every model, `-128` on the paged models
-  and `-plus3` on the +2A/+3). The disk models also declare the disk with its
-  optional controller (`fes.media.spectrum-disk-plus3` on the +2A/+3,
-  `fes.media.spectrum-disk-trdos` on the Pentagon), which FogCast reads to
-  choose the disk format. Kit D25 conformance (`config/de25-conformance.json`)
-  loads a `.pzx` and a `.tzx` tape and restores a snapshot of each declared
-  class on every model, and loads the `.tap` on the 48K, 128K and Pentagon (the
-  +3 only mounts and ejects it before its disk steps). On hardware all four
-  models pass these checks.
+- The edge sockets. The package declares the tape and the disk and, optional as
+  on DE10, the three snapshot classes and both disk controllers
+  (`fes.media.spectrum-disk-plus3` and `fes.media.spectrum-disk-trdos`), from
+  which FogCast chooses the disk format and the model. Kit conformance
+  (`config/de25-conformance.json`) runs one title through all four models with
+  tapes, snapshots and disks; the one-core package has not run it yet.

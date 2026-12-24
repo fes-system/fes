@@ -63,7 +63,7 @@ standing = "experimental"
 
 [[cores]]
 core_id = "fes.spectrum"
-label = "ZX Spectrum"
+label = "ZX Spectrum 48K"
 system = "spectrum"
 standing = "experimental"
 
