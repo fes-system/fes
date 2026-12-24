@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.11)
+# DE25 MiSTer shell (`fes.mister-shell` 1.12)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -456,7 +456,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.11 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.12 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
@@ -528,5 +528,8 @@ Start sets RUN and clears that bit. Quiesce clears RUN. While the core
 runs, the runtime drains the UART register every 20 ms and emits each line
 as an `fpga` `core.uart` diagnostic event (`/run/mister-runtime.events.json`).
 On an image of 1.6 or later, the data words of each `0x54` file command
-go through the file burst; on an older image, a word a GP handshake. The
-shell's OSD menus are not driven yet.
+go through the file burst; on an older image, a word a GP handshake. FES draws
+no OSD menu. On an image of 1.12 or later the runtime opens and closes it
+(the OSD target's `0x41` and `0x40`, which drive `OSD_STATUS`) to read an
+arcade game's high scores: MiSTer's `hiscore.v` copies them out of game RAM
+when the menu opens.

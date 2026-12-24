@@ -89,6 +89,8 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
     // A write of the page would need no walk and be permitted, whatever
     // data_write says of the access now looked up.
     output logic [1:0] data_writable,
+    // A read of the page would need no walk and be permitted, likewise.
+    output logic [1:0] data_readable,
     output logic [1:0][31:0] fetch_physical, data_physical,
     input logic walk_request, walk_fetch,
     input logic [31:0] walk_linear,
@@ -175,6 +177,9 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
             ((data_user && !data_entry.u) || (data_write && (data_user || write_protect) && !data_entry.w));
         assign data_writable[n] = !flush && (!enabled || (data_cached[n] && data_entry.d &&
             !(data_user && !data_entry.u) && !((data_user || write_protect) && !data_entry.w)));
+        // Whether a read would be answered, whatever access the lookup's own
+        // request asks for.
+        assign data_readable[n] = !flush && (!enabled || (data_cached[n] && !(data_user && !data_entry.u)));
         assign fetch_hit[n] = !enabled || (!flush && fetch_cached[n]);
         assign data_hit[n] = !enabled || (!flush && data_cached[n] &&
                              (!data_write || data_entry.d || data_denied[n]));
