@@ -2,7 +2,8 @@
 // 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE_OR_RESOLVE = 0) (
     input  logic clk, reset, visibility_rows, discard_rows,
-    input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
+    input  logic [1:0] drop_rows,
+    input  logic tri_valid, clip_rows, skip_depth, wide_coordinates, repeat_span,
     input logic [1:0] cull_mode,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
@@ -142,6 +143,32 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     // The textured FP32 caller starts clipped triangles at tile origin.
     // Only a resolve has a supplied start pixel, and ends on the same row.
     localparam bit DIRECT_SPANS = EXTERNAL_DEPTH && TILE_OR_RESOLVE;
+    // While walking a resolve, use the idle setup DSPs to evaluate the
+    // pending span. The origin must be stable through all three arithmetic
+    // stages, and the renderer must still own this exact primitive.
+    wire prepare = DIRECT_SPANS && skip_depth && (state == WALK || state == IDLE);
+    logic [2:0] prepared;
+    logic reversed, resident;
+    always_ff @(posedge clk) begin
+        if (state == ORIENT) reversed <= area[46];
+        if (reset || (state == IDLE && tri_valid && !reuse_span)) resident <= 0;
+        else if (state == ORIENT && keep_triangle && skip_depth) resident <= 1;
+        if (reset || !prepare || span_first != first_pixel) prepared <= 0;
+        else prepared <= {prepared[1:0],1'b1};
+    end
+    wire reuse_span = tri_valid && tri_ready && prepare && resident && repeat_span &&
+                      (&prepared) && span_first == first_pixel;
+`ifdef VERILATOR
+    int fast_spans, slow_spans;
+    always_ff @(posedge clk) if (!reset && tri_valid && tri_ready && repeat_span) begin
+        if (reuse_span) begin
+            fast_spans <= fast_spans + 1;
+            assert(wide_coordinates==wide && tri_x==vx && tri_y==vy && cull_mode==cull && !mip_mul);
+            assert(span_first[4:0]<=span_last_x);
+        end else slow_spans <= slow_spans + 1;
+    end
+    final $display("RESIDENT fast=%0d slow=%0d",fast_spans,slow_spans);
+`endif
     wire span_mode = DIRECT_SPANS ? !skip_depth :
                      EXTERNAL_DEPTH && clip_rows && !skip_depth && first_pixel == 0;
 `ifdef VERILATOR
@@ -359,7 +386,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     (* ramstyle = "M20K" *) logic [14:0] spans [32];
     wire [4:0] span_y, span_x, span_last;
     assign {span_y,span_x,span_last} = spans[consumed[4:0]];
-    wire publish_span = scanning && span_mode && row_found && left_x < end_x;
+    // Walk every row so each edge advances exactly once. Omit only the
+    // downstream span when this Y coordinate cannot reach the framebuffer.
+    wire omit_this_span = DIRECT_SPANS && drop_rows[scan_y[0]];
+    wire publish_span = scanning && span_mode && row_found && left_x < end_x && !omit_this_span;
     wire span_pending = produced != consumed;
     wire take_span = span_mode && span_pending &&
         (state == ROW_BOUNDS || (advance && end_row));
@@ -380,6 +410,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         publish_span |-> produced < 32 && end_x <= 32);
     assert property (@(posedge clk) disable iff (reset)
         take_span |-> span_x <= span_last && consumed < produced);
+    assert property (@(posedge clk) disable iff (reset)
+        DIRECT_SPANS && take_span |-> !drop_rows[span_y[0]]);
+    assert property (@(posedge clk) disable iff (reset)
+        DIRECT_SPANS && scanning && span_mode |-> drop_rows != 2'b11);
 `endif
 
     for (genvar i = 0; i < 3; ++i) begin : edges
@@ -416,6 +450,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         // zero. The origin and wide-coordinate path keep their existing scale.
         assign depth_origin_fits[i] = edge_row[i][46:34] == {13{edge_row[i][34]}};
         assign oriented_origin_fits[i] = origin_fits_after_orient(edge_row[i], area[46]);
+        // ORIENT sets all origins together. A resident span uses the
+        // saved winding after setup has already normalized the area.
+        wire orient_negative = state == ORIENT ? area[46] : reversed;
+        wire edge_t oriented = orient_negative ? -edge_row[i] : edge_row[i];
         wire edge_t setup_weight = coefficient == 0 ? edge_row[i] :
                                     coefficient == 1 ? edge_dx[i] : edge_dy[i];
         assign weight[i] = (precise_depth || full_gradient) ?
@@ -494,7 +532,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
         edge_t span_seed [32];
         wire signed [31:0] x_term = edge_dx_narrow[i] * $signed({1'b0,left_x[4:0]});
         always_ff @(posedge clk) begin
-            if (state == ORIENT) span_origin <= area[46] ? -edge_row[i] : edge_row[i];
+            if (state == ORIENT) span_origin <= oriented;
             else if (scanning && row_found) span_origin <= span_origin + edge_dy[i];
             if (publish_span) span_seed[produced[4:0]] <= span_origin + edge_t'(x_term);
         end
@@ -549,19 +587,23 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             if (state == EDGE_DELTA) begin
                 dx[i] <= 27'($signed(vx[NEXT])) - 27'($signed(vx[i]));
                 dy[i] <= 27'($signed(vy[NEXT])) - 27'($signed(vy[i]));
+            end
+            if (state == EDGE_DELTA || prepare) begin
                 ox[i] <= center_x - 27'($signed(vx[i]));
                 oy[i] <= center_y - 27'($signed(vy[i]));
             end
-            if (state == EDGE_PRODUCTS) begin
+            if (state == EDGE_PRODUCTS || prepare) begin
                 products_x[i] <= dx[i] * oy[i];
                 products_y[i] <= dy[i] * ox[i];
             end
-            if (state == EDGE_COEFFICIENTS) begin
+            if (state == EDGE_COEFFICIENTS || prepare) begin
                 setup_edge_t unscaled_origin;
                 unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
                 // Row storage is idle until ORIENT and also carries the
                 // oriented origin to the first DEPTH_PRODUCTS edge.
                 edge_row[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
+            end
+            if (state == EDGE_COEFFICIENTS) begin
                 edge_dy_narrow[i] <= dx[i];
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
@@ -571,9 +613,19 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                     edge_dy_narrow[i] <= 27'(-edge_dy[i]);
                     top_left[i] <= !top_left[i];
                 end
-                edge_row[i] <= area[46] ? -edge_row[i] : edge_row[i];
-                edge_value[i] <= area[46] ? -edge_row[i] : edge_row[i];
+                edge_row[i] <= oriented;
             end
+            if (state == ORIENT || reuse_span) begin
+                edge_value[i] <= oriented;
+            end
+`ifdef VERILATOR
+            if (reuse_span) begin
+                setup_edge_t exact_origin;
+                exact_origin = setup_edge_t'(dx[i]) * setup_edge_t'(27'(center_y - 27'($signed(vy[i])))) -
+                    setup_edge_t'(dy[i]) * setup_edge_t'(27'(center_x - 27'($signed(vx[i]))));
+                assert(edge_row[i] == (wide ? exact_origin[54:8] : edge_t'(exact_origin >>> 14)));
+            end
+`endif
             if (step_y) edge_row[i] <= walked;
             if (take_span) edge_value[i] <= span_seed[consumed[4:0]];
             else if (start_row_value || advance || empty_row) edge_value[i] <= walked;
@@ -688,6 +740,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             coefficient <= 0;
             row_pair_enabled <= 0;
         end else begin
+            if (prepare) first_pixel <= span_first;
             case (state)
                 IDLE: if (tri_valid) begin
                     wide <= wide_coordinates;
@@ -698,7 +751,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                     vy <= tri_y;
                     vz <= tri_depth;
                     row_pair_enabled <= 0;
-                    state <= EDGE_DELTA;
+                    if (reuse_span) begin
+                        state <= WALK;
+                        {fragment_y,fragment_x} <= first_pixel;
+                    end else state <= EDGE_DELTA;
                 end
                 EDGE_DELTA: state <= EDGE_PRODUCTS;
                 EDGE_PRODUCTS: state <= EDGE_COEFFICIENTS;

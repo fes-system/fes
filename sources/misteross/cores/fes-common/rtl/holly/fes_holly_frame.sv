@@ -9,7 +9,8 @@ module fes_holly_frame #(
 ) (
     output logic perspective_dividing,
     input  logic clk, reset, ta_reset, isp_reset, list_init, start,
-    input  logic row_pending, bin_unretired,
+    input  logic row_pending, single_word_grant, bin_unretired,
+    input  logic [1:0] discard_parity,
     input  logic [3:0] render_context,
     input  logic ta_valid, ta_last,
     output logic ta_ready,
@@ -40,7 +41,8 @@ module fes_holly_frame #(
     input logic [7:0] opb_external_write_pages,
     input logic scene_ready,
     input logic [31:0] scene_rdata,
-    input logic region_line_available, region_snoop,
+    input logic region_line_available, region_snoop, region_offer, texture_offer,
+    input logic [22:4] region_line_tag,
     input logic [17:0] region_snoop_line,
     output logic [19:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
@@ -69,6 +71,7 @@ module fes_holly_frame #(
     logic [22:0] submit_isp_base, submit_ol_base;
     logic ta_idle, decoder_ready, decoder_valid;
     logic [268:0] stored;
+    logic depth_narrow, depth_nonzero;
     logic [2:0][23:0] texture_depth;
     logic [2:1][31:0] stored_argb;
     logic [2:0][31:0] stored_offset;
@@ -125,7 +128,19 @@ module fes_holly_frame #(
     logic [5:0] user_xmin, user_xmax;
     logic [3:0] user_ymin, user_ymax;
     logic [31:0] isp,tsp,tcw,vertex_word;
-    logic [22:0] bin_address,region_address;
+    logic [22:0] bin_address,region_address,walk_address;
+    logic [1:0] omitted_rows;
+    // A terminating header at a known step proves that all traversed
+    // headers and pointers fit within the base page. Repeated and skipped
+    // tiles still step by exactly five or six words. Keep both page bits
+    // until this read succeeds. A missing terminator proves nothing.
+    localparam int GRID_ENTRIES = TILES_X*TILES_Y;
+    wire [20:0] region_span = pending_six ? 21'(24*GRID_ENTRIES) : 21'(20*GRID_ENTRIES);
+    wire [20:0] region_end = {1'b0,pending_region[19:0]} + region_span;
+    logic [22:0] probe_address;
+    logic probe_check, probe_tail, probe_fits;
+    logic tail_seen;
+    assign region_address = probe_tail ? probe_address : walk_address;
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
     logic [2:0] x_below, x_above, y_below, y_above;
     logic stored_wide, tile_wide;
@@ -238,7 +253,7 @@ module fes_holly_frame #(
     // while the external word crosses the register, without reissuing it.
     logic region_return;
     logic [31:0] region_return_word;
-    wire region_active = region_valid && !aborting && !region_return;
+    wire region_active = (region_valid || probe_tail) && !probe_check && !aborting && !region_return;
     wire local_region = region_active && region_line_available && region_hit && !gathering &&
                         (!scene_valid || bin_owner) && !bin_writing_line;
     wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
@@ -252,11 +267,32 @@ module fes_holly_frame #(
     end
     wire deliver_region = region_return && !aborting;
     wire [31:0] region_word = region_return ? region_return_word : cached_word;
+    always_ff @(posedge clk) begin
+        if (reset || aborting) begin
+            probe_check <= 0;
+            probe_tail <= 0;
+        end else if (frame_begin) begin
+            probe_check <= MODIFIER_VOLUMES && region_line_available && pending_shadow_scale[8] &&
+                           pending_region[1:0] == 0 && pending_region[22:20] != 7;
+            probe_fits <= region_end <= 21'h100000;
+            probe_address <= pending_region + (pending_six ? 23'(24*(GRID_ENTRIES-1)) :
+                                                            23'(20*(GRID_ENTRIES-1)));
+            probe_tail <= 0;
+        end else begin
+            probe_check <= 0;
+            if (probe_check)
+                probe_tail <= probe_fits && shadow_frame;
+            else if (deliver_region || local_region)
+                probe_tail <= 0;
+        end
+    end
+    assign tail_seen = probe_tail && (deliver_region || local_region) && region_word[31];
     fes_holly_region_line region_line (
         .clk, .reset(reset || isp_reset || !region_line_available),
-        .fill(external_region && region_line_available), .fill_line(scene_address[21:4]),
+        .fill((external_region || region_offer) && region_line_available),
+        .fill_line(region_offer ? region_line_tag : scene_address[22:4]),
         .fill_data(texture_data), .snoop(region_snoop), .snoop_line(region_snoop_line),
-        .read_address(region_address[22:2]), .hit(region_hit), .known(lookup_known), .data(cached_word)
+        .read_address(region_address[22:2]), .advance(local_region || deliver_region), .hit(region_hit), .known(lookup_known), .data(cached_word)
     );
     wire choose_bin = bin_valid && !ta_reset && (gathering || !request_region || !bin_owner);
     // APPEND always advances to a single adjacent terminator. Keep the
@@ -382,19 +418,29 @@ module fes_holly_frame #(
         // next page. Wider unbounded lists are not this diagnostic gate.
         wire [7:0] region_pages = (8'd1 << pending_region[22:20]) |
             (pending_region[22:20]!=7 ? (8'd2 << pending_region[22:20]) : 8'd0);
+        // Only a non-posted scene can retire a saved write. A posted
+        // line can drain while the binner supplies the next word. Use
+        // the registered scene state for payload selection and keep
+        // the actual acceptance pulse as the sole write qualifier.
+        wire bin_from_scene = scene_valid && !posted_line;
         fes_holly_modifier_roster roster (
             .clk,.reset,.producer_reset(ta_reset),
             .producer_context(reset_lists ? init_context : submit_context),.producer_fresh(fresh_submission),
             .producer_continue(continued_submission),.producer_fault(ta_fault || bin_fault || list_queue_fault),
             .producer_dep_pages(producer_pages),.external_write_pages(opb_external_write_pages),
+            // Only a word-port grant can designate a spare word. A short
+            // framebuffer row still invalidates its whole page.
+            .external_single_word(texture_write && texture_write_word[24] && single_word_grant &&
+                                  texture_write_span == 0),
+            .external_word(texture_write_word[22:2]),
             .bin_write_valid(bin_buffered || (bin_completed && scene_write)),
-            .bin_write_context(bin_buffered ? submit_context : bin_write_context),
-            .bin_write_address(bin_buffered ? bin_address : scene_address),
-            .bin_write_parameter(bin_buffered ? bin_parameter_write : bin_write_parameter),
+            .bin_write_context(bin_from_scene ? bin_write_context : submit_context),
+            .bin_write_address(bin_from_scene ? scene_address : bin_address),
+            .bin_write_parameter(bin_from_scene ? bin_write_parameter : bin_parameter_write),
             .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
             .modifier_record_valid,.modifier_record_address,
             .render_start(frame_begin),.render_stop(isp_reset || raster_flush || raster_done),
-            .render_context(pending_render_context[2:0]),.render_dep_pages(region_pages),
+            .render_context(pending_render_context[2:0]),.render_dep_pages(region_pages),.tail_seen,
             .lookup_en(shadow_lookup_en),.lookup_index(shadow_lookup_index),.render_valid(shadow_roster_valid),
             .render_scope_count(shadow_scope_count),.lookup_valid(shadow_lookup_valid),
             .lookup_start(shadow_lookup_start),.lookup_end(shadow_lookup_end),.lookup_exclude(shadow_lookup_exclude)
@@ -432,15 +478,17 @@ module fes_holly_frame #(
         stored_material[70:66]==5'b01010 &&
         stored_material[62:58]=={3'b000,cap_preflight_vq_clamp_u,1'b1} &&
         stored_material[57:52]==6'b010010;
-    // POSITION holds the region draw until BOUNDS accepts or rejects it.
-    // Sample the colour equality there, before the tile and hazard tests.
-    logic cap_same_color;
-    always_ff @(posedge clk) if (state == POSITION) cap_same_color <= cap_constant;
-    // A sorted draw excludes both modifier states. Reuse requires resolve.
-    // Keep the live shadow roster out of the caption cancellation path.
-    wire cap_bound_safe=cap_same_color && sorted_translucent && !visibility && !resolve &&
-        stored_material[63] &&
+    // POSITION holds these qualifiers until ISSUE. Check the tile and
+    // live hazards later so a cancellation still wins on its own edge.
+    wire cap_material_ok=stored_material[63] &&
         (cap_preflight_vq ? cap_bound_vq : cap_bound_linear);
+    logic cap_same_color, cap_sorted_draw, cap_material_match;
+    always_ff @(posedge clk) if (state == POSITION) begin
+        cap_same_color <= cap_constant;
+        cap_sorted_draw <= sorted_translucent && !visibility && !resolve;
+        cap_material_match <= cap_material_ok;
+    end
+    wire cap_bound_safe=cap_same_color && cap_sorted_draw && cap_material_match;
     wire cap_start=cap_probe_valid && cap_begin_ready;
     wire cap_cancel=cap_preflight && (aborting || cap_hazard ||
         (state==BOUNDS && (outside_tile || !cap_bound_safe)) || (state==CAPTION_WAIT && !cap_bound_safe));
@@ -497,6 +545,12 @@ module fes_holly_frame #(
     assert property (@(posedge clk) disable iff (reset || isp_reset)
         cap_preflight && (state inside {BOUNDS, CAPTION_WAIT, ISSUE}) |->
         cap_same_color == cap_constant);
+    assert property (@(posedge clk) disable iff (reset || isp_reset)
+        cap_preflight && cap_sorted_draw && (state inside {BOUNDS, CAPTION_WAIT, ISSUE}) |->
+        cap_material_match == cap_material_ok);
+    assert property (@(posedge clk) disable iff (reset || isp_reset)
+        (state inside {BOUNDS, CAPTION_WAIT, ISSUE}) |->
+        cap_sorted_draw == (sorted_translucent && !visibility && !resolve));
     assert property (@(posedge clk) disable iff(reset || raster_flush)
         cap_word_valid && !cap_cancel |-> cap_word_ready);
     assert property (@(posedge clk) disable iff(reset || raster_flush)
@@ -538,11 +592,13 @@ module fes_holly_frame #(
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .clamp_supported(active_clamp_supported), .color_clamp,
+        .discard_parity, .omitted_rows,
+        .full_color_range(active_clamp_supported && !(|active_clamp_min_rgb) && &active_clamp_max_rgb),
         .stride_32(pending_texture_stride),
-        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(deliver_region || local_region),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(walk_address),.ready(!probe_tail && (deliver_region || local_region)),
         .rdata(region_word),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
-        .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
+        .batch_snoop_line(region_snoop_line),
         .shadow_roster_valid(shadow_frame),.shadow_scope_count,.shadow_lookup_en,.shadow_lookup_index,
         .shadow_lookup_valid,.shadow_lookup_start,.shadow_lookup_end,.shadow_lookup_exclude,
         .modifier_draw,.modifier_or,.shadow_receiver,.shadow_command_valid,.shadow_command,
@@ -552,7 +608,7 @@ module fes_holly_frame #(
         .depth_offer,.depth_present,
 `endif
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_argb(stored_offset),
+        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.depth_narrow,.depth_nonzero,.texture_depth, .material(stored_material),.argb(stored_argb),.offset_argb(stored_offset),
         .caption_enable(cap_enable),.caption_allow_vq(CAPTION_VQ_ENABLE),.caption_begin_ready(cap_begin_ready),
         .caption_begin_valid(cap_probe_valid),.caption_anchor_second(cap_anchor),.caption_point_vq(cap_probe_vq),
         .caption_vq_clamp_u(cap_probe_vq_clamp_u),
@@ -635,6 +691,7 @@ module fes_holly_frame #(
         .clk, .reset(reset || raster_flush), .dither(active_format.dither),
         .argb1555(active_format.argb1555), .fb_alpha_threshold(active_format.alpha_threshold),
         .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .omitted_rows,
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .repeat_decoded, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
         .shadow_enable(shadow_frame),.modifier_draw,.modifier_or,.shadow_receiver,.shadow_scale(active_shadow_scale[7:0]),
@@ -651,14 +708,15 @@ module fes_holly_frame #(
         .depth_drop(state == BOUNDS && outside_tile),
         .depth_tile_x(tile_x),.depth_tile_y(tile_y),
 `endif
-        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
+        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .depth_narrow, .depth_nonzero,
+        .wide_coordinates(tile_wide),
         .road_geometry_ok(local_x[0]==28'($signed(tile_vertex_x[0])) && local_x[1]==28'($signed(tile_vertex_x[1])) &&
                           local_x[2]==28'($signed(tile_vertex_x[2])) && local_y[0]==28'($signed(tile_vertex_y[0])) &&
                           local_y[1]==28'($signed(tile_vertex_y[1])) && local_y[2]==28'($signed(tile_vertex_y[2]))),
         .tri_uv_half(stored_uv_half), .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
         .dual_enable(dual_enable && !aborting),.second_ready,.second_valid,.second_address,
-        .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
+        .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data, .texture_offer, .offer_tag(region_line_tag[21:4]),
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
         .pixel_rgb(frame_rgb), .pixel_color(frame_color), .pixel_depth(unused_pixel_depth),
@@ -841,7 +899,7 @@ module fes_holly_frame #(
     assert property (@(posedge clk) disable iff (reset)
         external_region |=> region_return && region_word == $past(scene_rdata));
     assert property (@(posedge clk) disable iff (reset)
-        deliver_region |-> region_valid && $stable(region_address));
+        deliver_region |-> (region_valid || probe_tail) && $stable(region_address));
     // Soft reset cancels the consumer. An already published VRAM transaction
     // retains its owner, address and payload until the ordinary acknowledgement.
     assert property (@(posedge clk) disable iff (reset)

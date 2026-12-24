@@ -7,6 +7,9 @@ module fes_sh4_fpu_regs (
     input  logic        read_pair,
     input  logic        read_other_bank,
     output logic [63:0] read_value,
+    input  logic [3:0]  decode_number,
+    input  logic        decode_pair,
+    output logic [63:0] decode_value,
     input  logic        write_register,
     input  logic [3:0]  write_number,
     input  logic        write_pair,
@@ -25,10 +28,15 @@ module fes_sh4_fpu_regs (
     // The CPU captures operands and commits register writes in separate stages.
     (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] fr_even [0:15];
     (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] fr_odd [0:15];
-    logic [3:0] read_index, write_index;
+    logic [3:0] read_index, decode_index, write_index;
     logic bank;
 
     assign bank = fpscr[21];
+    // Replicate only the read path. All register writes still share
+    // the same bank, word enables, address and data.
+    assign decode_index = {bank ^ (decode_pair && decode_number[0]), decode_number[3:1]};
+    assign decode_value[63:32] = decode_pair ? fr_even[decode_index] : 32'b0;
+    assign decode_value[31:0] = decode_pair || decode_number[0] ? fr_odd[decode_index] : fr_even[decode_index];
     assign read_index = {bank ^ (read_other_bank || (read_pair && read_number[0])), read_number[3:1]};
     assign write_index = {bank ^ (write_pair && write_number[0]), write_number[3:1]};
     assign read_value[63:32] = read_pair ? fr_even[read_index] : 32'b0;

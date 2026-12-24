@@ -9,16 +9,18 @@ module wram_writeback_tb;
     logic [3:0] cpu_mask, dma_mask, sys_mask;
     logic sys_valid, sys_line, sys_ready, sys_rvalid, sys_last;
     logic [31:0] sys_rdata;
-    logic running, memory_reset, cpu_owner;
+    logic running, memory_reset, cpu_owner, cpu_bundle;
+    logic [223:0] cpu_victim;
     logic [6:0] wram_events;
     fes_sh7091_bus #(.POST_TA_SQ(1'b1)) arbiter (
-        .abort(1'b0), .sq_posted(),
+        .abort(1'b0), .sq_posted(), .sq_tap_index(), .sq_tap_data('0),
+        .dma_line(1'b0), .mem_dma_line(),
         .clk, .reset(reset || memory_reset || !running), .cpu_valid, .cpu_lock(1'b0), .cpu_sq(1'b0), .cpu_read_line(cpu_line),
         .cpu_addr, .cpu_wdata(cpu_data), .cpu_rmask(4'hf), .cpu_wstrb(cpu_mask), .cpu_ready, .cpu_rvalid,
         .dma_valid, .dma_burst(1'b0), .dma_addr, .dma_wdata(dma_data), .dma_rmask(4'hf),
         .dma_wstrb(dma_mask), .dma_ready, .dma_rvalid, .mem_valid(sys_valid), .mem_lock(), .mem_sq(),
         .mem_read_line(sys_line), .mem_addr(sys_addr), .mem_rmask(), .mem_wstrb(sys_mask),
-        .mem_wdata(sys_data), .mem_ready(sys_ready), .mem_rvalid(sys_rvalid), .mem_r_last(sys_last),
+        .mem_wdata(sys_data), .mem_ready(sys_ready), .mem_post_ready(sys_ready), .mem_rvalid(sys_rvalid), .mem_r_last(sys_last),
         .trace_cpu_owner(cpu_owner)
     );
     logic loader_valid, loader_write, loader_started, loader_ready, idle, fault;
@@ -55,7 +57,8 @@ module wram_writeback_tb;
     wire [7:0] unused_arlen;
     wire [3:0] unused_mvc_bus;
     fes_dreamcast_vram_axi adapter (
-        .mvc_bus(unused_mvc_bus),
+        .mvc_bus(unused_mvc_bus), .row_inflight(), .row_retire(),
+        .texture_offer(), .region_offer(), .region_line_tag(),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
@@ -67,6 +70,8 @@ module wram_writeback_tb;
         .trace_gather_b(commits),
 `endif
         .sys_valid, .sys_ram(sys_addr[28:26]==3'b011), .sys_flash(1'b0), .sys_read_line(sys_line),
+        .sys_narrow(1'b0), .sys_pair(), .sys_first(), .sys_preview('0),
+        .sys_bundle(cpu_owner && cpu_bundle), .sys_victim(cpu_victim),
         .sys_cpu_owner(cpu_owner), .trace_vram_read(), .trace_wram_events(wram_events), .trace_wram_phase(), .trace_wram_write(),
         .sys_address(sys_addr[23:0]), .sys_mask, .sys_wdata(sys_data), .sys_ready, .sys_rvalid,
         .sys_r_last(sys_last), .sys_rdata, .wave_valid(1'b0), .wave_write(1'b0),
@@ -176,7 +181,8 @@ module wram_writeback_tb;
     endtask
     task automatic fresh;
         @(negedge clk); reset=1; bad_lane=-1; reject_mode=0; injected_response=0;
-        cpu_valid=0; dma_valid=0; probe_write=0; cpu_line=0;
+        cpu_valid=0; dma_valid=0; probe_write=0; cpu_line=0; cpu_bundle=0;
+        for (int n=0;n<7;n++) cpu_victim[32*n+:32]=victim(n);
         memory_reset=0; host_read=0; host_write=0;
         repeat(3) @(negedge clk);
         reset=0;
@@ -209,10 +215,10 @@ module wram_writeback_tb;
     endtask
     // Keep the failed word offered and DMA waiting. A fault must neither
     // complete the eviction nor grant another request to the SH7091.
-    task automatic fail_word(int lane);
+    task automatic fail_word(int lane, bit bundle=0);
         @(negedge clk);
         cpu_addr=CPU_LINE+4*lane; cpu_data=victim(lane); cpu_mask=4'hf;
-        cpu_line=1; cpu_valid=1;
+        cpu_line=1; cpu_valid=1; cpu_bundle=bundle;
         wait (bready);
         @(negedge clk); dma_valid=1; dma_addr=DMA_ALIAS; dma_mask=0;
         do begin
@@ -234,7 +240,7 @@ module wram_writeback_tb;
         command(START);
         read_host(4,5);
         assert(!running && fault && idle);
-        cpu_valid=0; dma_valid=0; bad_lane=-1;
+        cpu_valid=0; dma_valid=0; bad_lane=-1; cpu_bundle=0; cpu_line=0;
         memory_reset=1;
         repeat(3) @(negedge clk);
         memory_reset=0;
@@ -251,6 +257,42 @@ module wram_writeback_tb;
         for (int i=0;i<8;i++) assert(backing[i]==victim(i));
         assert(observed_full==int'(GATHER) && observed_prefix==0);
         $display("isolated transactions=%0d full-beats=%0d", handshakes, full_writes);
+        // A capacity victim arrives with all seven preceding lanes.
+        // Hold both owners against a delayed B. Only the successful
+        // response releases the CPU and the alias observer behind it.
+        if (GATHER) begin
+            fresh();
+            @(negedge clk);
+            cpu_addr=CPU_LINE+28; cpu_data=victim(7); cpu_mask=15;
+            cpu_valid=1; cpu_line=1; cpu_bundle=1;
+            wait (bready);
+            @(negedge clk); dma_valid=1; dma_addr=DMA_ALIAS; dma_mask=0;
+            do begin
+                @(posedge clk);
+                assert(!cpu_ready && !dma_ready && !arvalid && !dma_rvalid);
+            end while (!(bready && bvalid));
+            @(posedge clk);
+            assert(cpu_ready && !dma_ready && write_replies==1 && full_writes==1 && observed_full==1);
+            @(negedge clk); cpu_valid=0; cpu_line=0; cpu_bundle=0;
+            do @(posedge clk); while (!dma_ready);
+            @(negedge clk); dma_valid=0;
+            do @(posedge clk); while (!dma_rvalid);
+            assert(sys_rdata==victim(0) && !fault);
+            for (int n=0;n<8;n++) assert(backing[n]==victim(n));
+            for(int mode=0;mode<3;mode++) begin
+                for(int response=1;response<=3;response++) begin
+                    for(int lane=0;lane<8;lane++) begin
+                        fresh(); bad_lane=lane; reject_mode=mode; injected_response=2'(response);
+                        fail_word(7,1);
+                        assert(fault && handshakes==1 && full_writes==1 && write_replies==1 && observed_full==0);
+                        for (int n=0;n<8;n++)
+                            assert(backing[n]==((mode==1 || (mode==2 && n==lane)) ? original(n) : victim(n)));
+                    end
+                end
+            end
+            check_stop();
+            $display("PASS bundled victim, ordered alias read and 72 full-line B errors");
+        end
         // The row port is synchronous. Do not fetch a beat while the AXI
         // port still belongs to the interrupted victim, even for one cycle.
         if (GATHER) begin

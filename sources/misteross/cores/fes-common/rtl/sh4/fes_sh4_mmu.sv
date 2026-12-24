@@ -36,6 +36,13 @@ module fes_sh4_mmu (
     logic [31:0] pteh, ptel, ttb, tea, mmucr;
     logic [3:0] ptea;
     logic response_pending;
+    logic [31:0] tea_candidate, tea_retained;
+    logic tea_pending;
+
+    // As in the full MMU, sample the candidate unconditionally. Only
+    // the pending bit needs the late alignment decision. The new TEA
+    // is visible immediately and survives a fault-preserving reset.
+    assign tea = tea_pending ? tea_candidate : tea_retained;
 
     assign enabled = 1'b0;
     assign active_asid = pteh[7:0];
@@ -62,11 +69,15 @@ module fes_sh4_mmu (
     end
 
     always_ff @(posedge clk) begin
+        tea_candidate <= fault_address;
+        tea_pending <= !reset && address_exception;
+        if (tea_pending)
+            tea_retained <= tea_candidate;
         if (reset) begin
             response_pending <= 1'b0;
             if (!preserve_fault) begin
                 pteh <= '0;
-                tea <= '0;
+                tea_retained <= '0;
             end
             ptel <= '0;
             ttb <= '0;
@@ -74,14 +85,15 @@ module fes_sh4_mmu (
             ptea <= '0;
         end else begin
             response_pending <= ready && request && array_access;
-            if (address_exception)
-                tea <= fault_address;
             if (ready && reg_write) begin
                 case (reg_select)
                     0: pteh <= reg_wdata & 32'hffff_fcff;
                     1: ptel <= reg_wdata & 32'h1fff_fdff;
                     2: ttb <= reg_wdata;
-                    3: tea <= reg_wdata;
+                    3: begin
+                        tea_pending <= 1'b0;
+                        tea_retained <= reg_wdata;
+                    end
                     4: mmucr <= reg_wdata & 32'hfcfc_ff00;
                     13: ptea <= reg_wdata[3:0];
                     default: ;

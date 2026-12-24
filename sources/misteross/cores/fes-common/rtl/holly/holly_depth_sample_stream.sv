@@ -14,12 +14,19 @@ module holly_depth_sample_stream (
     // Only the sample coordinates and tag vary between transactions.
     logic [31:0] dx,dy,term_x,term_y,sum;
     wire run=!(reset || cancel);
-    wire advance=out_ready || !valid[3];
+    // Keep the fragment, tile and caption ready chain off the DSP enables.
+    // The first stalled result moves to a spare slot. Hold all four DSP
+    // stages together until that result has been consumed or cancelled.
+    logic parked;
+    logic [15:0] held_tag;
+    logic [31:0] held_depth, pipeline_depth;
+    wire advance=!parked;
     wire [2:0] ena={3{advance}};
     assign in_ready=run && advance;
-    assign out_valid=run && valid[3];
-    assign out_tag=tags[3];
-    assign busy=run && (|valid);
+    assign out_valid=run && (parked || valid[3]);
+    assign out_tag=parked ? held_tag : tags[3];
+    assign depth=parked ? held_depth : pipeline_depth;
+    assign busy=run && (parked || (|valid));
 
     dsp_add delta_x(.clk,.ena,.fp32_adder_a(pixel_x),.fp32_adder_b({!x0[31],x0[30:0]}),.fp32_result(dx),
                     .fp32_adder_inexact(),.fp32_adder_invalid(),.fp32_adder_overflow(),.fp32_adder_underflow());
@@ -31,9 +38,15 @@ module holly_depth_sample_stream (
                     .fp32_mult_inexact(),.fp32_mult_invalid(),.fp32_mult_overflow(),.fp32_mult_underflow());
     dsp_add sum_xy(.clk,.ena,.fp32_adder_a(term_x),.fp32_adder_b(term_y),.fp32_result(sum),
                     .fp32_adder_inexact(),.fp32_adder_invalid(),.fp32_adder_overflow(),.fp32_adder_underflow());
-    dsp_add add_origin(.clk,.ena,.fp32_adder_a(sum),.fp32_adder_b(q0),.fp32_result(depth),
+    dsp_add add_origin(.clk,.ena,.fp32_adder_a(sum),.fp32_adder_b(q0),.fp32_result(pipeline_depth),
                     .fp32_adder_inexact(),.fp32_adder_invalid(),.fp32_adder_overflow(),.fp32_adder_underflow());
     always_ff @(posedge clk) begin
+        if (!run || out_ready) parked<=0;
+        else if (valid[3]) parked<=1;
+        if (advance && valid[3]) begin
+            held_tag<=tags[3];
+            held_depth<=pipeline_depth;
+        end
         if(!run) valid<='0;
         else if(advance) valid<={valid[2:0],in_valid};
         if(advance) begin

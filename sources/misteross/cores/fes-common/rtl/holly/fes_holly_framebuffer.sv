@@ -7,6 +7,7 @@ module fes_holly_framebuffer (
     input  logic [18:0] scaler_control,
     input  logic frame_begin, frame_end,
     output logic frame_done,
+    output logic [1:0] discard_parity,
     input  logic pixel_valid,
     output logic pixel_ready,
     input  logic [9:0] pixel_x,
@@ -37,6 +38,9 @@ module fes_holly_framebuffer (
     // STARTRENDER and apply clipping in the original raster coordinates.
     wire field_mode = scaler_control[17:0] == 18'h20800;
     wire selected_row = !active_fields || pixel_y[0] == active_odd;
+    // The writer selects its row parity from the latched render, never
+    // from a register write during the current render.
+    assign discard_parity = {active_fields && !active_odd, active_fields && active_odd};
     wire [8:0] row_index = active_fields ? {1'b0, pixel_y[8:1]} : pixel_y;
     typedef enum logic [2:0] {EMPTY, OFFSET, FIRST_PIXEL, COLLECT, QUEUE_ROW} state_t;
     state_t state;

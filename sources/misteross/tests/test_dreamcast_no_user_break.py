@@ -31,10 +31,10 @@ FITTED = ["--wet-wip-profile", managed.WET_WIP_PROFILE, "--holly-city", "--city-
 KEY, POLICY, MACRO = build.NO_USER_BREAK_KEY, build.NO_USER_BREAK_POLICY, build.NO_USER_BREAK_MACRO
 SH4 = build.HERE.parents[2] / "cores/fes-common/rtl/sh4"
 NAME = MACRO.partition("VERILOG_MACRO ")[2].partition("=")[0]
-# Resolve only the break selector on the burst CPU. The UBC module is unchanged.
+# Resolve only the break selector on the burst CPU and its UBC module.
 REVIEWED = {
-    "fes_sh4.sv": "b56b60b3cc6586113a074595d3e24bb5d3ffabd2654f75abc779ff1d87e268b7",
-    "fes_sh7091_ubc.sv": "3c3223918b5e407c115a085276271d4d357e5004b8f83b948313f58f67689a5f",
+    "fes_sh4.sv": "3892c88deca1758f502655b4f17ae1f5ba5b28c63d11e06618606e1361920503",
+    "fes_sh7091_ubc.sv": "907bbb1f8ec518e7b600fddea4df880219ce5e69595162e9b1f0953e6f7d49e4",
 }
 
 
@@ -272,7 +272,7 @@ class DreamcastNoUserBreakTests(unittest.TestCase):
                          managed.holly_city.BURST_CPU_HDMI_SOURCES[managed.holly_city.SH4 + "fes_sh4.sv"])
         disabled = select((SH4 / "fes_sh4.sv").read_text(), defined=True)
         self.assertEqual(sha256(disabled.encode()).hexdigest(),
-                         "6953f97c988b19b6f26568ddcb414fedafbf58ab40b7b405654877250576311d")
+                         "662789f5c016fd47766853c35f07026e1cb631ebbc2fe082a7395276e6151685")
 
     def test_variant_has_registers_and_no_break_logic(self):
         cpu, ubc = (select((SH4 / name).read_text(), defined=True) for name in REVIEWED)

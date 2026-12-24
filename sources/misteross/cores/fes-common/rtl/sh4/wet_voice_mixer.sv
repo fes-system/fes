@@ -89,14 +89,25 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     wire reached_end = incremented >= end_sample;
     wire stop_voice = reached_end && ({1'b0, lsa} > end_sample ?
                                       incremented >= {1'b0, lsa} : !control[9] || end_sample == 0);
-    // DECODE selects the look-ahead before the synchronous cache lookup.
-    // Keep the loop comparison off the sample address and reply-capture paths.
-    logic [15:0] lookahead_position;
-    wire [15:0] fetch_position = peek_next ? lookahead_position : voice.position;
+    // PREPARE, DECODE and STEP each select a sample before LOOKUP.
+    // Compute its address on that edge. Keep it through every FETCH
+    // stall, including a write snoop or a delayed wave RAM response.
+    wire [15:0] step_position = reached_end && {1'b0, lsa} <= end_sample ?
+                                lsa : incremented[15:0];
+    wire [15:0] probe_position = state == PREPARE ? voice.position :
+                                 state == STEP ? step_position : next_position;
     wire [20:0] base = {control[4:0], sa_low};
-    wire [20:0] byte_offset = adpcm ? {6'b0, fetch_position[15:1]} :
-                               control[7] ? {5'b0, fetch_position} : {4'b0, fetch_position, 1'b0};
-    wire [20:0] read_byte = base + byte_offset;
+    wire [20:0] byte_offset = adpcm ? {6'b0, probe_position[15:1]} :
+                               control[7] ? {5'b0, probe_position} : {4'b0, probe_position, 1'b0};
+    logic [20:0] read_byte;
+    logic sample_lsb, sample_loop;
+    always_ff @(posedge clk) begin
+        if (state == PREPARE || state == STEP || state == DECODE) begin
+            read_byte <= base + byte_offset;
+            sample_lsb <= probe_position[0];
+            sample_loop <= probe_position == lsa;
+        end
+    end
     function automatic logic [5:0] wave_index(input logic [20:2] word_address);
         return word_address[7:2] ^ word_address[13:8] ^ {word_address[18:14], word_address[19]} ^
                {2'b0, word_address[20], 3'b0};
@@ -118,7 +129,6 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
     assign cfg_read = state == CONFIG && config_count < 11;
     assign cfg_word = {slot, 1'b0, config_count};
 
-    wire sample_loop = fetch_position == lsa;
     // Select the restored decoder state before decoding the first nibble of
     // a normal ADPCM loop. A look-ahead read must never consume that state.
     wire restore_loop = adpcm && !streaming && sample_loop && voice.loop_seen;
@@ -640,7 +650,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                 LOOKUP: state <= FETCH;
                 FETCH: if (cache_hit || wave_ready) begin
                     latched_data <= cache_hit ? cache_q[31:0] : wave_data;
-                    latched_lane <= {read_byte[1:0], fetch_position[0]};
+                    latched_lane <= {read_byte[1:0], sample_lsb};
                     state <= DECODE;
                 end
                 DECODE: if (peek_next) begin
@@ -656,7 +666,6 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                     end
                     if (advancing) state <= STEP;
                     else begin
-                        lookahead_position <= next_position;
                         peek_next <= 1;
                         state <= LOOKUP;
                     end
@@ -707,7 +716,7 @@ module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
                         voice.aeg_state <= 1;
                     // For PCM the intermediate positions need no fetch.
                     // ADPCM must consume every packed nibble traversed.
-                    voice.position <= reached_end && {1'b0, lsa} <= end_sample ? lsa : incremented[15:0];
+                    voice.position <= step_position;
                     if (adpcm) begin
                         voice.previous <= first_sample;
                         voice.quant <= first_quant;

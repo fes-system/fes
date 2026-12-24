@@ -11,7 +11,7 @@ module fes_holly_modifier_clip_memo #(
     input logic [2:0] cache_slot,
     output logic out_valid,
     input logic out_ready,
-    output logic out_last, done, unsupported,
+    output logic out_last, finishing, unsupported,
     output logic [2:0][25:0] out_x, out_y,
     output logic [2:0][31:0] out_q
 );
@@ -148,8 +148,10 @@ module fes_holly_modifier_clip_memo #(
     assign out_x = state == HIT_EMIT ? value_q.x : child_x;
     assign out_y = state == HIT_EMIT ? value_q.y : child_y;
     assign out_q = state == HIT_EMIT ? value_q.q : child_q;
-    assign done = !reset && state == FINISH;
-    assign unsupported = done && failed;
+    // FINISH describes the registered result. The region controller
+    // discards it on cancellation before advancing to the next object.
+    assign finishing = state == FINISH;
+    assign unsupported = finishing && failed;
 
     // The existing child spends two clocks on each raw word: CONVERT
     // then CONVERT_STORE, which still reads its sign. Read the next input

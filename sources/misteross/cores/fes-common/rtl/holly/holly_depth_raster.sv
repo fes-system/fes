@@ -149,7 +149,21 @@ module holly_depth_raster (
         .pixel_x(pair_x),.pixel_y(sample_y),.x0(active_x0),.y0(active_y0),.q0(active_q0),
         .gradient_x(active_gradient_x),.gradient_y(active_gradient_y),
         .tag('0),.out_valid(),.out_ready,.depth(second_value),.out_tag(),.busy());
-    assign busy = lane_busy;
+    // Resolve and background fragments bypass the depth arithmetic.
+    // Accept one fragment into a holding register when shading stalls,
+    // keeping the downstream ready chain off the walker and its spans.
+    logic held;
+    logic [10:0] held_position;
+    logic [2:0][34:0] held_weights;
+    always_ff @(posedge clk) begin
+        if (reset || out_ready) held <= 0;
+        else if (bypass && walk_valid) held <= 1;
+        if (!held && bypass && walk_valid) begin
+            held_position <= {walk_pair,walk_y,walk_x};
+            held_weights <= walk_weights;
+        end
+    end
+    assign busy = lane_busy || (held && !reset);
 
     (* ramstyle="M20K, no_rw_check" *) logic [2:0][34:0] weight_data [8];
     logic [2:0] reader, writer;
@@ -168,12 +182,12 @@ module holly_depth_raster (
         if (&value[30:23]) return (|value[22:0]) ? 0 : 32'h7f7fffff;
         return value;
     endfunction
-    assign walk_ready = bypass ? out_ready : active_failed || (active_valid && lane_ready);
-    assign out_valid = bypass ? walk_valid : lane_valid;
-    assign {pair,y,x} = bypass ? {walk_pair,walk_y,walk_x} : tag[10:0];
+    assign walk_ready = bypass ? (!held && !reset) : active_failed || (active_valid && lane_ready);
+    assign out_valid = bypass ? (!reset && (held || walk_valid)) : lane_valid;
+    assign {pair,y,x} = held ? held_position : bypass ? {walk_pair,walk_y,walk_x} : tag[10:0];
     assign depth = bypass ? constant_depth : positive_depth(first_value);
     assign second_depth = bypass ? constant_depth : positive_depth(second_value);
-    assign weights = bypass ? walk_weights : weight_head;
+    assign weights = held ? held_weights : bypass ? walk_weights : weight_head;
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset) start && !lookahead && !speculate |-> !lane_busy && !enqueue);
     assert property (@(posedge clk) disable iff (reset) lane_busy |-> active_valid);
@@ -190,5 +204,9 @@ module holly_depth_raster (
     assert property (@(posedge clk) disable iff (reset) discard |-> !submit && use_saved);
     assert property (@(posedge clk) disable iff (reset) dequeue |-> weight_head==weight_data[reader]);
     assert property (@(posedge clk) disable iff (reset) bypass |-> !lane_busy);
+    assert property (@(posedge clk) disable iff (reset) held |-> bypass && busy && !submit);
+    assert property (@(posedge clk) disable iff (reset)
+        bypass && out_valid && !out_ready |=> held && out_valid &&
+        $stable({weights,pair,y,x,depth,second_depth}));
 `endif
 endmodule

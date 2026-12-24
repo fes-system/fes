@@ -7,6 +7,8 @@ module fes_holly_modifier_roster (
     input logic [2:0] producer_context,
     input logic producer_fresh, producer_continue, producer_fault,
     input logic [7:0] producer_dep_pages, external_write_pages,
+    input logic external_single_word,
+    input logic [22:2] external_word,
     input logic bin_write_valid, bin_write_parameter,
     input logic [2:0] bin_write_context,
     input logic [22:0] bin_write_address,
@@ -18,6 +20,7 @@ module fes_holly_modifier_roster (
     input logic render_start, render_stop,
     input logic [2:0] render_context,
     input logic [7:0] render_dep_pages,
+    input logic tail_seen,
     input logic lookup_en,
     input logic [4:0] lookup_index,
     output logic render_valid,
@@ -42,6 +45,7 @@ module fes_holly_modifier_roster (
     logic have_last_record, have_parameter_write;
     logic [3:0] consecutive_parameter_words;
     wire unused_header_low = &{1'b0, modifier_header_isp[26:0]};
+    logic [17:0] first_parameter_word;
     wire new_parameter_word = bin_write_address[1:0] == 0 &&
                               (!have_parameter_write ||
                                bin_write_address[19:2] > last_parameter_word);
@@ -80,12 +84,21 @@ module fes_holly_modifier_roster (
     wire [7:0] producer_kill = (producer_fault ? producer_bit : '0) |
         (has_event ? (context_frozen & producer_bit) : '0);
     wire [7:0] poisoned = context_present & (physical_kill | producer_kill);
+    logic [7:0] provisional;
+    logic render_live;
+    logic [2:0] render_owner;
+    wire [7:0] owner_bit = 8'b1 << render_owner;
+    // A checked terminator can only release the previously unowned
+    // second page. Claim, reset and restart take precedence.
+    wire trim_tail = tail_seen && render_live && !producer_reset &&
+                     !accept_render && !restart && !render_stop;
     for (genvar p=0; p<8; p++) begin : page_owners
         // A producer start is last in the old dependency update order.
         // It overrides only that context's bit, not another simultaneous
         // render claim or a different context's physical page dependency.
         wire [7:0] add_mask = render_claim && render_dep_pages[p] ? render_bit : '0;
-        wire [7:0] clear_mask = restart && !producer_dep_pages[p] ? producer_bit : '0;
+        wire [7:0] clear_mask = restart && !producer_dep_pages[p] ? producer_bit :
+                                 trim_tail && provisional[p] ? owner_bit : '0;
         wire [7:0] set_mask = restart && producer_dep_pages[p] ? producer_bit : '0;
         always_ff @(posedge clk) if (!reset && !producer_reset)
             page_users[p] <= ((page_users[p] | add_mask) & ~clear_mask) | set_mask;
@@ -124,10 +137,20 @@ module fes_holly_modifier_roster (
 
     (* ramstyle = "M20K, no_rw_check" *) logic [36:0] scopes[256];
     logic [36:0] lookup_payload;
-    logic read_pending, render_live, render_detached;
-    logic [2:0] render_owner;
+    logic read_pending, render_detached;
     logic [5:0] render_count;
     logic [7:0] render_pages;
+    // A CPU can append background data to the completed scene. Ignore a
+    // single linear write for this one sealed build only if it cannot
+    // alias any of its ISP words or descending object pointer blocks.
+    // Every other page user and every live render sees the full snoop.
+    wire in_free_space = {1'b0,external_word[19:10]} < opb_floor &&
+        (external_word[19:2] < first_parameter_word || external_word[19:2] > last_parameter_word);
+    wire spare_write = external_single_word && external_write_pages == build_bit &&
+        external_word[22:20] == build_context && in_free_space &&
+        build_active && have_parameter_write && context_sealed[build_context] &&
+        !context_frozen[build_context] && !(render_live && render_owner == build_context) &&
+        !restart && !has_event && !producer_fault && !accept_render && !bin_write_valid;
     wire start_extra_collision = |(render_dep_pages & external_write_pages) ||
                                  (bin_write_valid && render_dep_pages[write_page]);
     // A live render owns its original pages until retirement. The claim
@@ -186,7 +209,7 @@ module fes_holly_modifier_roster (
             header_has_record<=0;
             in_scope<=0;
         end else begin
-            for (int n=0; n<8; n++) if (poisoned[n]) begin
+            for (int n=0; n<8; n++) if (poisoned[n] && !(spare_write && build_bit[n])) begin
                 context_present[n]<=0;
                 context_sealed[n]<=0;
             end
@@ -216,6 +239,7 @@ module fes_holly_modifier_roster (
                     write_page == build_context && write_block < opb_floor)
                     opb_floor<=write_block;
                 if (bin_write_valid && bin_write_parameter && bin_write_context == build_context) begin
+                    if (!have_parameter_write) first_parameter_word<=bin_write_address[19:2];
                     last_parameter_word<=bin_write_address[19:2];
                     have_parameter_write<=1;
                     if (!have_parameter_write ||
@@ -269,14 +293,18 @@ module fes_holly_modifier_roster (
             // Same-address seal and render-start cannot expose this read.
             // That producer boundary prevents the render from becoming live.
             render_count<=sealed_scope_count[render_context];
-            for (int p=0; p<8; p++)
+            for (int p=0; p<8; p++) begin
                 render_pages[p] <= page_users[p][render_context] || render_dep_pages[p];
+                provisional[p] <= p!=0 && render_dep_pages[p] && render_dep_pages[(p+7)%8] &&
+                                  !page_users[p][render_context];
+            end
             render_live<=context_present[render_context] && context_sealed[render_context] &&
                          !poisoned[render_context] && !start_extra_collision &&
                          !((producer_fresh || producer_continue) && producer_context == render_context) &&
                          !(boundary && build_context == render_context);
             read_pending<=0;
         end else begin
+            if (trim_tail) render_pages <= render_pages & ~provisional;
             if (render_live && selected_lost) begin
                 render_live<=0;
                 render_detached<=0;

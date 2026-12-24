@@ -34,6 +34,7 @@ module fes_holly_framebuffer_tb;
         write_read = 0;
     endtask
 
+    wire [1:0] discard_parity;
     fes_holly_framebuffer dut (.isp_reset(1'b0), .*);
 
     task automatic config_write(logic [6:0] word_index, logic [25:0] value);
@@ -188,6 +189,7 @@ module fes_holly_framebuffer_tb;
         frame_begin = 1;
         @(negedge clk);
         frame_begin = 0;
+        assert (discard_parity == 2'b10);
         skipped_row(8);
         field_row(10, 29'h05200000 + 5*1920);
         skipped_row(11);
@@ -204,6 +206,7 @@ module fes_holly_framebuffer_tb;
         frame_begin = 1;
         @(negedge clk);
         frame_begin = 0;
+        assert (discard_parity == 2'b01);
         skipped_row(9);
         skipped_row(10);
         field_row(11, 29'h05600000 + 5*1920);
@@ -217,6 +220,7 @@ module fes_holly_framebuffer_tb;
         field_row(11, 29'h05300000 + 5*1920);
         scaler_control = 19'h401;
         begin_frame();
+        assert (discard_parity == 2'b00);
         field_row(10, 29'h05300000 + 10*1920);
         field_row(11, 29'h05300000 + 11*1920);
         $display("Holly RGB565/RGB888 clip, fields, stride, lanes, snapshot and write drain passed");

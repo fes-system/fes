@@ -499,9 +499,9 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         if [line for line in qsf.splitlines() if rtl in line] != [expected]:
             raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
     sampler_sha = hashlib.sha256(read(local / rtl)).hexdigest()
-    city_sha = (holly_city.BURST_SAMPLER_SHA256 if params.get(holly_city.BURST_KEY) == holly_city.BURST_POLICY
-                else holly_city.SAMPLER_SHA256)
     sources = fields["source_inputs"]
+    city_sha = (holly_city.burst_sampler(sources)[1] if params.get(holly_city.BURST_KEY) == holly_city.BURST_POLICY
+                else holly_city.SAMPLER_SHA256)
     stock_sha = sources.get(source_prefix + rtl)
     derived_key = "holly_stream_reciprocal_sampler_sha256"
     derive = dreamcast.holly_reciprocal

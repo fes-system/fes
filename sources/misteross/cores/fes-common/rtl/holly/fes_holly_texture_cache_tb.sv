@@ -20,6 +20,8 @@ module fes_holly_texture_cache_tb;
     logic [28:0] second_address;
     logic [3:0][3:0] stream_offsets = 16'h7654;
     logic [3:0][7:0] stream_chroma;
+    logic texture_offer = 0;
+    logic [17:0] offer_tag = 0;
     fes_holly_texture_cache dut (
         .dual_enable(1'b1), .second_ready(1'b1), .*);
 
@@ -31,6 +33,7 @@ module fes_holly_texture_cache_tb;
         @(negedge clk);
         request_valid = 0;
         while (!response_valid && !read_valid) @(negedge clk);
+        $display("FETCH t=%t word=%h color=%h miss=%b expected=%b", $time,word_addr,color,read_valid,expect_miss);
         assert (read_valid == expect_miss) else $fatal(1, "Expected miss %b at word %h", expect_miss, word_addr);
         if (read_valid) begin
             assert (read_address == {6'h08, word_addr[22:5], 5'b0});
@@ -136,7 +139,12 @@ module fes_holly_texture_cache_tb;
     initial begin
         repeat (2) @(negedge clk);
         reset = 0;
-        // Lines zero, one and two share a mask. Line 32 has another mask.
+        // Reads remain available during the validity sweep. A refill that
+        // completes during that sweep cannot make a later lookup hit.
+        gather(1);
+        assert(dut.clearing);
+        repeat (64) @(negedge clk);
+        assert(!dut.clearing);
         gather(1);
         gather(0);
         consecutive_gathers();
@@ -145,11 +153,11 @@ module fes_holly_texture_cache_tb;
         fetch('h100, 'h1111, 1);
         fetch(7, 'h1234, 0);
         fetch(8, 'h5678, 0);
-        // A concurrent write to word zero discards the old mask as line two fills.
+        // The invalidate on lane zero preserves lines one and two.
         fetch(16, 'h3333, 1, 1);
         fetch(16, 'h3333, 0);
         fetch('h100, 'h1111, 0);
-        fetch(8, 'haaaa, 1);
+        fetch(8, 'h5678, 0);
         fetch(0, 'hbbbb, 1);
         // Write a sibling in line one through the interleaved aperture,
         // then through each bank of the linear aperture. All must evict it.
@@ -169,6 +177,7 @@ module fes_holly_texture_cache_tb;
         invalidate_all = 1;
         @(negedge clk);
         invalidate_all = 0;
+        repeat (64) @(negedge clk);
         fetch(8, 'hcccc, 1);
         fetch(0, 'hdddd, 1);
         fetch('h100, 'heeee, 1);
@@ -184,8 +193,8 @@ module fes_holly_texture_cache_tb;
         write_valid = 0;
         write_span = 0;
         fetch('h100, 'heeee, 0);
-        fetch(0, 'hdddd, 1);
-        fetch('h30, 'hb006, 1);
+        fetch(0, 'hdddd, 0);
+        fetch('h30, 'hb006, 0);
         for (int line = 1; line < 6; ++line)
             fetch(21'(8*line), 16'hc000 + 16'(line), 1);
 
@@ -262,6 +271,7 @@ module fes_holly_texture_cache_tb;
         invalidate_all = 1;
         @(negedge clk);
         invalidate_all = 0;
+        repeat (64) @(negedge clk);
         fetch(21'(8*15), 16'hd00f, 1);
         fetch(21'(8*48), 16'hd030, 1);
         for (int line = 29; line <= 35; ++line)
@@ -274,7 +284,9 @@ module fes_holly_texture_cache_tb;
         write_span = 0;
         fetch(21'(8*15), 16'hd00f, 0);
         fetch(21'(8*48), 16'hd030, 0);
-        for (int line = 29; line <= 35; ++line)
+        fetch(21'(8*29), 16'hd01d, 0);
+        fetch(21'(8*35), 16'hd023, 0);
+        for (int line = 30; line <= 34; ++line)
             fetch(21'(8*line), 16'he000 + 16'(line), 1);
 
         // A word write during LOOKUP forces the active line to retry.
@@ -296,12 +308,14 @@ module fes_holly_texture_cache_tb;
         fetch(8, 'h7777, 0);
         fetch(0, 'h5555, 0);
 
-        // Clear the group, leaving the old mask in RAM. A second write
-        // during REFILL must not bring line one back with that old mask.
-        write_word = 8;
+        // Clear both lines. A new invalidation during refill of lane
+        // zero must leave the neighboring lane invalid.
+        write_span = 1;
+        write_word = 0;
         write_valid = 1;
         @(negedge clk);
         write_valid = 0;
+        write_span = 0;
         request_address = 0;
         request_valid = 1;
         @(negedge clk);
@@ -333,9 +347,9 @@ module fes_holly_texture_cache_tb;
         write_valid = 0;
         write_span = 0;
         retry_zero(16'hefed);
-        // The wrapped row clears line one's group but spares the higher
-        // indices of physical lines 0x108 and 0x218.
-        fetch(8, 'haaaa, 1);
+        // Only the wrapped lines were invalidated. Their neighbors and
+        // the higher indices of 0x108 and 0x218 must remain hits.
+        fetch(8, 'hbbbb, 0);
         fetch('h840, 'h8888, 0);
         fetch('h10c0, 'h9999, 0);
         // In the 512-entry cache line 0x210 folds onto line zero. While
@@ -369,7 +383,32 @@ module fes_holly_texture_cache_tb;
         @(negedge clk);
         fetch('h1080, 'hbaba, 0);
         fetch(0, 'hefed, 1);
-        $display("Texture cache group refill, probes, concurrent snoop and global flush PASS");
+        // A returned sibling is only an offer. Check accepted siblings,
+        // lookup priority, snoop priority and a subsequent true miss.
+        texture_offer = 1;
+        offer_tag = 18'd6;
+        for (int j=0; j<16; j++) read_data[16*j+:16] = 16'he000 + 16'(j);
+        @(negedge clk);
+        texture_offer = 0;
+        fetch(48, 'he000, 0);
+        fetch(55, 'he000, 0);
+        request_address = 22'd96;
+        request_valid = 1;
+        texture_offer = 1;
+        read_data = '0;
+        @(negedge clk);
+        texture_offer = 0;
+        request_valid = 0;
+        assert (response_valid && response_data == 16'he000);
+        @(negedge clk);
+        texture_offer = 1;
+        write_valid = 1;
+        write_word = 48;
+        @(negedge clk);
+        texture_offer = 0;
+        write_valid = 0;
+        fetch(48, 'h1234, 1);
+        $display("Texture cache lane refill, probes, snoops, sibling offers and global flush PASS");
         $finish;
     end
 endmodule

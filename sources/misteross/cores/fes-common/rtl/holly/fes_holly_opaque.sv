@@ -1,5 +1,6 @@
 // Tile commands and one triangle at a time.
 module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 1, parameter bit MODIFIER_VOLUMES = 0, parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0) (
+    input logic [1:0] omitted_rows,
     output logic perspective_dividing,
     input  logic clk, reset, dither, argb1555,
     input  logic [7:0] fb_alpha_threshold,
@@ -38,6 +39,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input logic [5:0] depth_tile_x,depth_tile_y,
 `endif
     input  logic [2:0][31:0] tri_depth,
+    input  logic depth_narrow, depth_nonzero,
     input  logic [2:0][23:0] texture_depth,
     input  logic [1:0] tri_uv_half,
     input  logic signed [2:0][17:0] tri_u, tri_v,
@@ -54,6 +56,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic texture_ready,
     output logic [28:0] texture_address,
     input  logic [255:0] texture_data,
+    input logic texture_offer,
+    input logic [17:0] offer_tag,
     input  logic draw_bank, drain_bank, drain_read,
     input  logic [9:0] drain_address,
     output logic pixel_valid,
@@ -106,7 +110,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     // commands use MOD_DISPATCH or MOD_CLIP_NEXT. Neither overlap case
     // needs the live roster result from same-cycle bin arbitration.
     wire resident_repeat = cmd_valid && cmd_op == TRIANGLE && repeat_decoded && resolve && resolve_pass &&
-                           tri_ready && texture_busy && textured && context_valid && active_tag == primitive_tag &&
+                           tri_ready && !depth_busy && texture_busy && textured && context_valid && active_tag == primitive_tag &&
                            active_bank == draw_bank && repeat_context_ready;
     // The walker can replace its context once per outstanding retirement bank.
     logic swap_ready, retiring;
@@ -184,11 +188,31 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     wire depth_admit = 1;
 `endif
     assign draw = (!tri_ready || texture_busy || depth_busy) && !reset;
+    wire draw_ready;
+    wire draw_fast = visibility_pass || resolve_pass || live_modifier;
+    wire [9:0] draw_address = textured && !visibility_pass && !live_modifier ?
+                              {shaded_y, shaded_x} : {fragment_y, fragment_x};
+`ifndef SYNTHESIS
+    always_ff @(posedge clk) if (draw && TEXTURES)
+        assert (draw_ready == tile_ready);
+`endif
     // A clipped span can retire before LOD, but the shared setup still owns its inputs.
     assign cmd_ready = (((!draw || resident_repeat) && tile_ready) || swap_offer) &&
                        (cmd_op != TRIANGLE || mip_metric_ready) && depth_admit;
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
-    wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
+    // Mipped spans still produce both rows for the shared quad LOD.
+    // The tile never reads a discarded color before the next clear.
+    logic [1:0] color_omit;
+    always_ff @(posedge clk) if (load_context)
+        color_omit <= TEXTURES ? omitted_rows : 2'b00;
+    wire color_kept = !color_omit[shaded_y[0]];
+    wire alpha_pass = (!punch_pass || shaded_color[31:24] >= alpha_ref) && color_kept;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        swap |-> color_omit == omitted_rows);
+    assert property (@(posedge clk) disable iff (reset)
+        draw && shaded_valid && !color_kept |-> !tile_valid && !resolve_pass);
+`endif
     assign tile_valid = draw ? ((visibility_pass || live_modifier) ? fragment_valid : textured ? shaded_valid && alpha_pass :
                         shade_valid && (!gouraud || rgb_valid)) : cmd_valid && cmd_op != TRIANGLE;
     assign fragment_ready = (visibility_pass || live_modifier) ? tile_ready : !shade ? 1'b1 : textured ? texture_input_ready : tile_ready && (!gouraud || rgb_valid);
@@ -212,6 +236,18 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             triangle_depth_equal <= cmd_depth_equal;
         end
 
+    // Visibility and modifier depth tests are local to a single pixel.
+    // Sample the row mask with the context so the row scan can finish
+    // independently of the region walker. Leave span setup untouched.
+    logic [1:0] drop_rows;
+    always_ff @(posedge clk) if (load_context)
+        // An odd row can consume but never supply a quad-level vote.
+        // On a discarded even row keep the possible even/even anchors
+        // whenever the sorted mip vote is permitted.
+        drop_rows <= !TEXTURES ? 2'b00 : (visibility || incoming_modifier) ? omitted_rows :
+                     resolve ? 2'b00 :
+                     omitted_rows & {1'b1,!(sorted_translucent && !punch_through && material[70] && material[63])};
+
     logic mip_setup_valid, mip_mul, mip_y;
     logic signed [18:0] mip_left,mip_right;
     logic signed [46:0] mip_difference;
@@ -223,9 +259,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     // old bounds before testing the sprite or any later geometry.
     wire discard_rows = cmd_valid && cmd_ready && (cmd_op != TRIANGLE || (TEXTURES && !incoming_modifier && material[80]));
     fes_holly_triangle #(.VIS_PAIR(VIS_PAIR),.EXTERNAL_DEPTH(EXTERNAL_DEPTH),.TILE_OR_RESOLVE(TEXTURES)) triangle (
-        .clk, .reset, .visibility_rows(visibility_pass),
+        .clk, .reset, .visibility_rows(visibility_pass), .drop_rows,
         .cull_mode(TEXTURES && !incoming_modifier ? material[86:85] : 2'b0),
-        .discard_rows, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve && !incoming_modifier ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
+        .discard_rows, .tri_valid(submit_triangle), .repeat_span(resident_repeat), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve && !incoming_modifier ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
         .wide_coordinates, .mip_mul,.mip_y,.mip_left,.mip_right,.mip_difference,.mip_setup_valid, .mip_area, .mip_dx, .mip_dy, .triangle_area,
 `ifdef FES_DE25_HOLLY_FP_DEPTH
         .fragment_valid(walk_valid), .fragment_ready(walk_ready), .fragment_x(walk_x), .fragment_y(walk_y),
@@ -391,6 +427,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             endcase
         end
 `ifdef VERILATOR
+        always_ff @(posedge clk) if (!reset && load_context) begin
+            assert(depth_narrow == !(|{tri_depth[0][31:18],tri_depth[1][31:18],tri_depth[2][31:18]}));
+            assert(depth_nonzero == (tri_depth[0]!=0 && tri_depth[1]!=0 && tri_depth[2]!=0));
+        end
         int join_count,packed_reuse;
         always_ff @(posedge clk) if (!reset) begin
             if (joined_launch) join_count<=join_count+1;
@@ -436,6 +476,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign repeat_context_ready = !mip_pending && half_offset == texture_half_offset;
         wire winner_q_mode = geom_winner && geom_vote;
         wire geom_sorted = geom_requested && !geom_winner;
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            shade_valid && textured && geom_sorted |-> !drop_rows[0]);
+`endif
         wire geom_wait_verdict = geom_requested && !(geom_voted || winner_bypass);
         wire winner_q_ready = winner_return || winner_parked;
         logic winner_parked, winner_bypass;
@@ -587,7 +631,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire [63:0] changed_color = (shared_channels[0]^shared_channels[1]) |
                                     (shared_channels[0]^shared_channels[2]);
         wire [3:0] pairs_used;
-        for (genvar n=0;n<4;n++) begin : color_pair
+        for (genvar n=0;n<4;n++) begin : color_pairs
             assign pairs_used[n]=|changed_color[16*n+:16];
         end
         // Preserve the original last-pair return edge. Both colour
@@ -767,8 +811,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                         material[70:69]==2'b11 && material[67:66]==1 && !material[65] &&
                         material[64] && material[63] && material[62] &&
                         material[57:52]==6'b011011 && tri_uv_half==0 && !small_uv_out &&
-                        !(|{tri_depth[0][31:18],tri_depth[1][31:18],tri_depth[2][31:18]}) &&
-                        tri_depth[0]!=0 && tri_depth[1]!=0 && tri_depth[2]!=0;
+                        depth_narrow && depth_nonzero;
         // Projected opaque RGB565 uses the winning depth. Sorted ARGB4444
         // and VQ ARGB1555 use the fragment's own depth. Centered 64-wide
         // textures also admit rebased UVs with up to three bits of shift.
@@ -835,8 +878,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                     regular_bilinear && (mip_d_adjust==4 || lod_d1) &&
                     material[70:69]==2'b11 && !material[65] &&
                     material[64] && material[63] && material[62] &&
-                    tri_uv_half==0 && (lod_extended || (!wide_coordinates &&
-                    !(|tri_depth[0][31:18]) && !(|tri_depth[1][31:18]) && !(|tri_depth[2][31:18]))));
+                    tri_uv_half==0 && (lod_extended || (!wide_coordinates && depth_narrow)));
                 // Legacy setup is requested only if all three high Q words are zero.
                 geom_q<=tri_depth;
             end else if(geom_uv_phase==1) begin
@@ -984,10 +1026,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             .shade_response_ready,.shade_response_valid,.shade_response_color,
         .dual_enable,.second_ready,.second_valid,.second_address,
             .read_valid(texture_valid), .read_ready(texture_ready),
-            .read_address(texture_address), .read_data(texture_data),
+            .read_address(texture_address), .read_data(texture_data), .texture_offer, .offer_tag,
             .caption_direct,.caption_req_ready,.caption_req_fire,.caption_req_x,.caption_req_y,
             .caption_result_valid,.caption_result_u,.caption_result_v,.caption_result_ready,
-            .color_valid(raw_valid), .color_ready(draw && tile_ready), .color(raw_color), .fog_alpha(raw_fog)
+            .color_valid(raw_valid), .color_ready(draw && draw_ready), .color(raw_color), .fog_alpha(raw_fog)
         );
     end else begin : opaque_only
         assign {winner_prefetch,winner_carried} = 2'b0;
@@ -1000,7 +1042,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign repeat_context_ready = 1'b0;
         assign perspective_dividing = 0;
         logic unused;
-        assign unused = &{1'b0, extended_blend, palette_wstrb, palette_word, palette_data, palette_format,
+        assign unused = &{1'b0, depth_narrow, depth_nonzero, extended_blend, palette_wstrb, palette_word, palette_data, palette_format,
                             texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, tri_uv_half, material, texture_half_offset,
                           regular_bilinear, mip_d_adjust, mip_setup_valid, mip_area, mip_dx, mip_dy, mip_difference,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
@@ -1044,13 +1086,14 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) tile_buffer (
         .clk, .reset, .dither, .argb1555, .fb_alpha_threshold, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
-        .cmd_op(draw ? ((visibility_pass || resolve_pass || live_modifier) ? 2'd3 : TRIANGLE) : cmd_op),
+        .draw_fast, .draw_address, .draw_ready,
+        .cmd_op(draw ? (draw_fast ? 2'd3 : TRIANGLE) : cmd_op),
         .prefetch_depth(winner_prefetch), .carried_depth(winner_carried), .prefetch_address({fragment_y,fragment_x}),
         .prefetch_grant(winner_grant),.prefetch_return(winner_return),
         .visibility(visibility_pass), .primitive_tag(tile_out.tag), .tag_read, .tag_address, .tag_data,
         .cmd_visibility_pair(draw && visibility_pass && fragment_pair), .cmd_depth_pair(fragment_depth_pair),
-        .cmd_x(draw ? (textured && !visibility_pass && !live_modifier ? shaded_x : fragment_x) : cmd_x),
-        .cmd_y(draw ? (textured && !visibility_pass && !live_modifier ? shaded_y : fragment_y) : cmd_y),
+        .cmd_x(draw ? draw_address[4:0] : cmd_x),
+        .cmd_y(draw ? draw_address[9:5] : cmd_y),
         .cmd_color(draw ? tile_out.rgb : cmd_color),
         .cmd_depth_equal(draw && (tile_out.equal || sorted_pass || punch_pass)),
         .cmd_keep_depth(draw && (sorted_pass || tile_out.keep)),

@@ -47,10 +47,13 @@ module fes_holly_isp_reset_tb;
         .fb_read_address(), .border_color(), .video_start_x(), .video_start_y()
     );
     logic [23:0] rgb;
+    wire [1:0] discard_parity;
     fes_holly_frame frame (
+        .discard_parity,
+        .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
-        .clk, .reset, .ta_reset(soft_reset[0]), .isp_reset(soft_reset[1]), .row_pending(row_valid),
+        .clk, .reset, .ta_reset(soft_reset[0]), .isp_reset(soft_reset[1]), .row_pending(row_valid), .single_word_grant(1'b0),
         .reg_valid, .reg_word, .reg_data, .list_init(reg_valid && reg_word == 'h51),
         .start(reg_valid && reg_word == 'h05), .render_context(4'd0),
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
@@ -66,6 +69,7 @@ module fes_holly_isp_reset_tb;
         .next_opb(), .primitive_count(), .perspective_dividing(), .parameter_progress()
     );
     fes_holly_framebuffer fb (
+        .discard_parity,
         .scaler_control(19'h400),
         .clk, .reset, .isp_reset(soft_reset[1]), .reg_valid, .reg_word, .reg_data(reg_data[25:0]),
         .frame_begin, .frame_end, .frame_done, .pixel_valid, .pixel_ready,

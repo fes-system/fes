@@ -153,12 +153,14 @@ module fes_dreamcast_pvr_dma (
                     state <= IDLE;
                 end else
                     state <= REQUEST;
-                REQUEST: if (accepted) begin
-                    beat <= 0;
+                REQUEST: if (accepted)
                     state <= TRANSFER;
-                end else if (cancelled)
+                else if (cancelled)
                     state <= IDLE;
                 TRANSFER: if (device_done) begin
+                    // Start every unit at beat zero. Retire the index with
+                    // the unit so it no longer depends on the next grant.
+                    beat <= 0;
                     pvr_current <= pvr_current + 24'd1;
                     root_current <= root_current + 24'd1;
                     remaining <= remaining - 19'd1;

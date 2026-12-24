@@ -40,7 +40,16 @@ module fes_dreamcast_wram_clear_tb;
     wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
     wire [7:0] unused_arlen;
     wire [3:0] unused_mvc_bus;
+    wire row_inflight, row_retire;
+    wire unused_region_offer, unused_texture_offer, unused_pair;
+    wire [22:4] unused_region_tag;
+    wire [31:0] unused_first;
+    always @(posedge clk) assert (!row_inflight && !row_retire);
     fes_dreamcast_vram_axi adapter (
+        .row_inflight, .row_retire, .region_offer(unused_region_offer),
+        .texture_offer(unused_texture_offer), .region_line_tag(unused_region_tag),
+        .sys_bundle(1'b0), .sys_victim('0), .sys_preview('0),
+        .sys_narrow(1'b1), .sys_first(unused_first), .sys_pair(unused_pair),
         .mvc_bus(unused_mvc_bus),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),

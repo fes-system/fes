@@ -19,7 +19,7 @@ module fes_dreamcast_g1 #(
     input  logic [31:0] device_data,
     output logic [31:0] device_rdata,
     output logic        dma_active, dma_read,
-    input  logic        dmarq, rx_valid, tx_ready,
+    input  logic        dmarq, rx_valid, tx_ready, drive_abort, dbreq_mask,
     output logic        rx_ready, tx_valid,
     input  logic [31:0] rx_data,
     output logic [31:0] tx_data,
@@ -32,7 +32,7 @@ module fes_dreamcast_g1 #(
                            G1RRC = 32, G1RWC = 33, G1FRC = 34, G1FWC = 35, G1CRC = 36, G1CWC = 37,
                            G1GDRC = 40, G1GDWC = 41, G1SYSM = 44, G1CRDYC = 45, GDAPRO = 46,
                            G1RESET = 57, G1ROMSTATUS = 59, GDSTARD = 61, GDLEND = 62;
-    typedef enum logic [1:0] {IDLE, REQUEST, TRANSFER} state_t;
+    typedef enum logic [1:0] {IDLE, REQUEST, BUFFERED, TRANSFER} state_t;
     state_t state;
     logic [23:0] start_address, current_address;
     logic [19:0] length, active_length, transferred, next_transferred;
@@ -40,6 +40,12 @@ module fes_dreamcast_g1 #(
     logic [5:0] reg_word;
     logic register_bank, config_selected, rom_blocked, write_long, stop_request;
     logic enabled, direction, address_valid, start_address_valid;
+
+    // A drive word can take hundreds of cycles. Fill all eight slots
+    // before SH7091 enters DEVICE_READ. No unit can read a stale slot.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] read_unit [0:7];
+    logic [2:0] beat;
+    logic partial_unit, read_sent, stop_pending, abort_read;
 
     function automatic logic allowed_address(input logic [28:20] address,
                                              input logic [6:0] first, last);
@@ -65,16 +71,25 @@ module fes_dreamcast_g1 #(
     assign address_valid = allowed_address(current_address[23:15], active_first, active_last);
     assign start_address_valid = allowed_address(reg_wdata[28:20], protection_first, protection_last);
     assign dma_active = state != IDLE;
-    // Arm the transfer at GDST, but acquire channel 0 only when the
-    // drive requests a burst. A failed media command never asserts DMARQ.
-    assign ddt_valid = state == REQUEST && enabled && !stop_request && address_valid && dmarq;
+    // Commit one read unit at the first accepted word. A GDEN stop
+    // drains that unit only. A drive abort can discard a partial unit,
+    // but cannot retract a complete one from the DMA engine.
+    assign abort_read = drive_abort && dma_read;
+    assign partial_unit = beat != 0;
+    assign rx_ready = !reset && state == REQUEST && dma_read && address_valid && !drive_abort &&
+                      (partial_unit || (enabled && !stop_request && !dbreq_mask && dmarq));
+    assign ddt_valid = state == BUFFERED ||
+                       (state == REQUEST && !dma_read && enabled && !stop_request && address_valid && dmarq);
     assign ddt_command = {3'd4, dma_read, 2'b00, 2'b11, 8'd1, 16'b0, 3'b0, current_address, 5'b0};
     assign next_transferred = transferred + 20'd1;
 
-    assign rx_ready = device_valid && !device_write;
+    always_ff @(posedge clk)
+        if (rx_valid && rx_ready)
+            read_unit[beat] <= rx_data;
+
     assign tx_valid = device_valid && device_write;
-    assign device_ready = device_write ? tx_ready : rx_valid;
-    assign device_rdata = rx_data;
+    assign device_ready = device_write ? tx_ready : state == TRANSFER && dma_read && !read_sent;
+    assign device_rdata = read_unit[beat];
     assign tx_data = device_data;
 
     // The drive reactivation sequence streams the programmed BIOS extent
@@ -126,6 +141,9 @@ module fes_dreamcast_g1 #(
         rom_access_error <= !reset && reg_valid && rom_blocked;
         if (reset) begin
             state <= IDLE;
+            beat <= 0;
+            read_sent <= 0;
+            stop_pending <= 0;
             enabled <= 0;
             direction <= 0;
             dma_read <= 0;
@@ -161,26 +179,55 @@ module fes_dreamcast_g1 #(
                     dma_read <= direction;
                     state <= REQUEST;
                 end
-                REQUEST: if (ddt_valid && ddt_ready)
-                    state <= TRANSFER;
-                else if (!enabled || stop_request)
-                    state <= IDLE;
-                else if (!address_valid) begin
-                    illegal_address <= transferred == 0;
-                    overrun <= transferred != 0;
-                    enabled <= 0;
-                    state <= IDLE;
+                REQUEST: begin
+                    if (abort_read || (!partial_unit && (!enabled || stop_request))) begin
+                        state <= IDLE;
+                        beat <= 0;
+                        stop_pending <= 0;
+                    end else if (!address_valid) begin
+                        illegal_address <= transferred == 0;
+                        overrun <= transferred != 0;
+                        enabled <= 0;
+                        state <= IDLE;
+                    end else if (dma_read) begin
+                        if (stop_request)
+                            stop_pending <= 1;
+                        if (rx_valid && rx_ready) begin
+                            beat <= beat + 1'b1;
+                            if (beat == 7)
+                                state <= BUFFERED;
+                        end
+                    end else if (ddt_valid && ddt_ready)
+                        state <= TRANSFER;
                 end
-                TRANSFER: if (device_done) begin
-                    current_address <= current_address + 24'd1;
-                    transferred <= next_transferred;
-                    if (!enabled || stop_request)
-                        state <= IDLE;
-                    else if (next_transferred == active_length) begin
-                        complete <= 1;
-                        state <= IDLE;
-                    end else
-                        state <= REQUEST;
+                BUFFERED: begin
+                    if (stop_request || abort_read)
+                        stop_pending <= 1;
+                    if (ddt_ready)
+                        state <= TRANSFER;
+                end
+                TRANSFER: begin
+                    // Writes retain the original enable check at retirement.
+                    if (dma_read && (stop_request || drive_abort))
+                        stop_pending <= 1;
+                    if (device_valid && !device_write && device_ready) begin
+                        beat <= beat + 1'b1;
+                        if (beat == 7)
+                            read_sent <= 1;
+                    end
+                    if (device_done) begin
+                        read_sent <= 0;
+                        stop_pending <= 0;
+                        current_address <= current_address + 24'd1;
+                        transferred <= next_transferred;
+                        if (!enabled || stop_request || stop_pending || abort_read)
+                            state <= IDLE;
+                        else if (next_transferred == active_length) begin
+                            complete <= 1;
+                            state <= IDLE;
+                        end else
+                            state <= REQUEST;
+                    end
                 end
                 default: state <= IDLE;
             endcase

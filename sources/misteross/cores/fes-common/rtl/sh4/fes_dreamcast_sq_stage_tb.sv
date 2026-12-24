@@ -4,7 +4,8 @@ module fes_dreamcast_sq_stage_tb;
     logic existing_owned=0, sort_offer=0, out_ready=0;
     logic [1:0] existing_owner=C2, selected_source;
     logic [28:5] in_line=24'h800012;
-    logic [31:0] in_data=0, out_data;
+    logic [31:0] in_data=0, read_data;
+    logic read_next=0;
     logic in_ready, order_block, out_valid, out_last;
     logic [28:0] out_address;
     int accepted=0, discarded=0;
@@ -24,7 +25,7 @@ module fes_dreamcast_sq_stage_tb;
     task automatic read_word(input int i,input int salt);
         #1;
         check_ok(out_valid && selected_source==SQ);
-        check_ok(out_data==32'(salt+i) && out_address=={in_line,5'(4*i)} && out_last==(i==7));
+        check_ok(read_data==32'(salt+i) && out_address=={in_line,5'(4*i)} && out_last==(i==7));
         step(); ++accepted;
     endtask
     initial begin
@@ -49,9 +50,9 @@ module fes_dreamcast_sq_stage_tb;
         for(int i=1;i<8;i++) input_word(i,100);
         // A real command is held by order_block, not translated into raw
         // ta_reset. Verify payload and last are stable under backpressure.
-        #1; check_ok(out_valid && order_block && out_data==100 && !out_last);
+        #1; check_ok(out_valid && order_block && read_data==100 && !out_last);
         repeat (5) begin
-            step(); check_ok(out_valid && order_block && out_data==100 && !out_last);
+            step(); check_ok(out_valid && order_block && read_data==100 && !out_last);
         end
         out_ready=1;
         for(int i=0;i<8;i++) begin
@@ -124,6 +125,63 @@ module fes_dreamcast_sq_stage_tb;
         check_ok(in_ready && selected_source==SQ && !order_block);
         check_ok(accepted==33 && discarded==10);
         $display("PASS SQ stage arbitration, 33 ordered downstream beats, 10 reset-cancelled words, ordered command fence");
+        // During an in-packet stall the reader can prepare lane i+1.
+        // Neither the retirement cursor nor the output address advances
+        // until the held word is accepted, even with a pending Sort.
+        in_valid=0;
+        for (int i=0;i<8;i++) input_word(i,900);
+        existing_owned=1; existing_owner=SQ; sort_offer=1;
+        for (int i=0;i<8;i++) begin
+            out_ready=0; read_next=(i!=7);
+            repeat(3) begin
+                #1;
+                check_ok(order_block && out_valid && selected_source==SQ);
+                check_ok(out_address=={in_line,5'(4*i)} && out_last==(i==7));
+                check_ok(read_data==32'(900+i+(i==7?0:1)));
+                step();
+            end
+            read_next=0; #1; check_ok(read_data==32'(900+i));
+            out_ready=1; read_next=(i!=7); step();
+        end
+        existing_owned=0; read_next=0; #1;
+        check_ok(!order_block && !out_valid && selected_source==SORT);
+        $display("PASS SQ slot read-ahead, stalls and last-word fence");
+        // Make backpressure span the entire packet queue. A CPU abort
+        // discards only the tail, even as the read cursor crosses slot zero.
+        reset=1; step(); reset=0; ordered_access=1; sort_offer=0;
+        out_ready=0; in_valid=1;
+        for (int pass_num=0;pass_num<3;pass_num++) begin
+            for (int packet=0;packet<dut.CAPACITY;packet++) begin
+                in_line=24'h800000+24'(packet+pass_num*512);
+                for (int lane=0;lane<8;lane++) begin
+                    in_data=(pass_num<<16)+(packet<<4)+lane;
+                    #1; check_ok(in_ready && selected_source==SQ);
+                    if (packet==0) check_ok(!out_valid);
+                    else check_ok(out_valid && order_block);
+                    step();
+                end
+            end
+            repeat (3) begin
+                #1; check_ok(!in_ready && out_valid && order_block);
+                step();
+            end
+            out_ready=1;
+            for (int packet=0;packet<dut.CAPACITY;packet++) begin
+                for (int lane=0;lane<8;lane++) begin
+                    in_valid=(packet<2 && lane<7);
+                    abort_partial=(packet==1 && lane==7);
+                    #1;
+                    check_ok(order_block && out_valid && out_last==(lane==7));
+                    check_ok(in_ready==(packet!=0 && !abort_partial));
+                    check_ok(out_address=={24'h800000+24'(packet+pass_num*512),5'(lane*4)});
+                    check_ok(read_data==((pass_num<<16)+(packet<<4)+lane));
+                    step();
+                end
+            end
+            out_ready=0; in_valid=1; #1;
+            check_ok(!order_block && !out_valid && in_ready);
+        end
+        $display("PASS SQ capacity, packet wrap, simultaneous drain and partial abort");
         $finish;
     end
 endmodule

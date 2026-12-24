@@ -86,7 +86,14 @@ module fes_sh7091_serial_stub_tb;
     logic [31:0] image [0:127];
 
     /* verilator lint_off PINCONNECTEMPTY */
+    logic unused_narrow, unused_bundle;
+    logic [223:0] unused_victim;
+    logic [14:0] unused_preview;
     fes_sh4_bram_system system (
+        .ext_mem_narrow(unused_narrow), .ext_mem_pair(1'b0), .ext_mem_first('0),
+        .ext_mem_preview(unused_preview), .ext_mem_victim(unused_victim), .ext_mem_bundle(unused_bundle),
+        .pvr_row_inflight(1'b0), .pvr_row_retire(1'b0), .pvr_region_offer(1'b0),
+        .pvr_texture_offer(1'b0), .pvr_region_line_tag('0),
         .clk(clk), .cpu_clk(clk), .reset(system_reset), .rtc_tick('0), .bus_tick(1'b0), .watchdog_tick(1'b0),
         .peripheral_tick(1'b0), .ext_mem_valid(), .ext_mem_read_line(), .ext_mem_ready('0), .ext_mem_rvalid('0),
         .ext_mem_r_last(1'b1), .ext_mem_rmask(), .ext_mem_wstrb(), .ext_mem_addr(), .ext_mem_wdata(),

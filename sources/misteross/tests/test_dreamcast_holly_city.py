@@ -108,9 +108,16 @@ class HollyCityTest(unittest.TestCase):
         for variant in holly_city.BURST_SOURCE_VARIANTS:
             selected = sources | variant
             self.assertIs(holly_city.soul_combat_sources(selected), variant)
-            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True), record)
+            current = variant is holly_city.BURST_CPU_HDMI_SOURCES
+            sampler = holly_city.BURST_SAMPLER_SHA256 if current else holly_city.PREVIOUS_BURST_SAMPLER_SHA256
+            wrapper = holly_city.BURST_SYSTEM_SHA256 if current else holly_city.PREVIOUS_BURST_SYSTEM_SHA256
+            self.assertEqual(holly_city.record_fields(selected, preserve_ta_reset=True),
+                             record | {"holly_city_sampler_sha256": sampler})
             board = holly_city.board_source_hashes(selected, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selected)
+            self.assertEqual(board[holly_city.SYSTEM_RTL], wrapper)
+            self.assertEqual(board[holly_city.SAMPLER_RTL], sampler)
+            self.assertEqual(fitted["dreamcast/" + holly_city.SAMPLER_RTL], sampler)
             for name in ("fes_holly_ta.sv", "fes_holly_region.sv", "fes_holly_bin.sv",
                          "fes_holly_frame.sv", "fes_holly_opaque.sv", "fes_holly_tile.sv"):
                 path = holly_city.HOLLY + name
@@ -128,6 +135,21 @@ class HollyCityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.record_fields(tampered, preserve_ta_reset=True)
 
+    def test_buffered_machine_rejects_cross_generation_inputs(self):
+        sources = self.burst_sources()
+        previous = sources | holly_city.BURST_YUV_CPU_HDMI_SOURCES
+        for path in holly_city.BURST_YUV_CPU_HDMI_SOURCES:
+            if sources[path] == previous[path]:
+                continue
+            for selection, other in ((sources, previous), (previous, sources)):
+                with self.subTest(path=path, current=selection is sources):
+                    mixed = selection | {path: other[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.record_fields(mixed, preserve_ta_reset=True)
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
+
     def test_burst_clamp_sources_must_match_as_a_set(self):
         sources = self.burst_sources()
         prior = holly_city.BURST_PRIOR_CPU_HDMI_SOURCES
@@ -135,7 +157,8 @@ class HollyCityTest(unittest.TestCase):
         previous = sources | prior
         self.assertIs(holly_city.soul_combat_sources(previous), prior)
         self.assertEqual(holly_city.record_fields(previous, preserve_ta_reset=True),
-                         holly_city.record_fields(sources, preserve_ta_reset=True))
+                         holly_city.record_fields(sources, preserve_ta_reset=True) |
+                         {"holly_city_sampler_sha256": holly_city.PREVIOUS_BURST_SAMPLER_SHA256})
         for selection in (sources, previous):
             board = holly_city.board_source_hashes(selection, hps_only_loader=True)
             fitted = holly_city.fitted_source_hashes(selection)
@@ -162,7 +185,7 @@ class HollyCityTest(unittest.TestCase):
             wrapper = cpu_capture.system_with_running(original, cpu_capture.replace_once)
             self.assertEqual(cpu_capture.original_system(wrapper, cpu_capture.replace_once), original)
             self.assertEqual(sha256(wrapper.encode()).hexdigest(),
-                             "55b259cc4c45f9c152974ceff009afa45907920147174065bd12419b19f3d572")
+                             "b8e44c8500bcce64ea4dc9de949fb273cbd5daab7deacc97c86c1f067d4155f3")
             for port in ("framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat"):
                 self.assertEqual(wrapper.count(f".{port}({port})"), 2)
 

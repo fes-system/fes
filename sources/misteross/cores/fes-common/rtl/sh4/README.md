@@ -1,11 +1,10 @@
 # FES SH-4 RTL
 
-The first slice is an independently written, single-issue SH-4 integer core
-targeting the DE25-Nano's Agilex 5. It separates fetch, decode and operand
-capture, execution, and retirement with registers. Only one instruction is in
-flight in the execution pipeline. A separate fetch stage looks up the next
-halfword while the current instruction executes. Sequential register instructions
-with warm cache hits and direct addressing retire every three clocks.
+The single-issue SH-4 targets the DE25-Nano's Agilex 5. Fetch and operand
+read can overlap the execution and retirement of older instructions.
+Eligible warm register operations retire on consecutive clocks. Forwarding
+covers both destinations of a post-increment load. Exceptions, changes of
+register bank and control hazards serialize the affected operations.
 When a delayed branch consumes its slot at retirement, fetch can look up
 the branch destination while the slot executes. This requires an aligned
 target in the same direct, cacheable region and excludes RTE. The slot
@@ -34,9 +33,10 @@ M20K data and tags and separate valid and dirty bits. A 32-entry presence RAM
 records which lines contain current metadata. Reset and CCR.OCI clear only its
 group-live mask. The first update of an invalidated group starts with all its
 other lines absent. The cache reads the word, tag and metadata during address
-translation. Only the next request can use that lookup. A cacheable load
-that matches the physical tag returns the registered word in one DATA_WAIT
-clock. A warm, direct MOV.L retires in six clocks. Loads allocate on a miss.
+translation. Only the next request can use that lookup. A dependent chain of
+warm direct MOV.L loads can retire one load every two clocks. For sequential
+MOV.L and FMOV loads, a prepared address within the current line can supply
+one word per clock. Crossing a line requires a new lookup. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
@@ -53,12 +53,12 @@ parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
 single-outstanding bus. Where the external board enables `STREAM_WRAM_REFILL`,
 a cacheable instruction or operand miss in physical work RAM requests the
-aligned 32-byte line once.
-The bus and its arbiter retain their owner through the terminal reply,
-and the cache collects the returned words into its existing M20K line.
-An early terminal reply falls back to scalar requests for the remaining
-words. Other refills, uncached accesses, TAS, writes and DMA use scalar
-requests.
+aligned 32-byte line once. The bridge can supply a pair of words per
+bus clock. The CPU consumes them on successive core edges in address
+order. An early terminal reply falls back to scalar requests for the
+remaining words. On a dirty capacity eviction the two data banks supply
+the victim in pairs. A read preview can hide some refill latency while
+the write completes. The write response still gates completion.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,
@@ -267,15 +267,15 @@ With translation enabled, the UTLB supplies the destination and checks
 store permission for a queue write and read permission for queue PREF.
 MMUCR.SQMD can restrict queue access to supervisor mode.
 
-The core retires a queue PREF after the SH7091 accepts the eighth word. In the
-external-memory system with internal Holly, the SH7091 buffers one TA
-packet for the windows at `0x10000000` and `0x12000000`. It can start
-draining as soon as the first word arrives. Computation can overlap the
-drain, but later CPU bus and local peripheral requests and competing DMA
-bus requests wait for the last bridge acknowledgement. A watchdog reset
-discards a partial packet and preserves a complete one. A system reset
-discards both. Other destinations, including WRAM, acknowledge each word
-only when the bus accepts it.
+With posted TA transfers enabled, the SH7091 reserves the selected queue
+on the first grant for `0x10000000` or `0x12000000`. PREF can retire then.
+The bus reads the other seven words from the reserved half, blocking writes
+to that half while allowing the other queue to fill. The downstream stage
+holds up to 64 complete packets. Only word seven publishes a packet.
+Ordered device accesses wait for the drain. A watchdog abort discards the
+partial tail and leaves committed packets in order. Other destinations
+keep their final acknowledgement, including the write response for a
+combined WRAM store.
 
 The shared-bus interface marks the eight ordered longword writes with
 `mem_sq`, sampled with an accepted request. No CPU instruction read
@@ -551,12 +551,17 @@ G1 exposes the GD-ROM DMA registers and moves data through channel 0 in
 32-byte units in either direction. SB_GDAPRO controls main RAM access.
 The DMA address and length counters advance when each unit retires, and
 Holly reports completion, invalid addresses, overruns and ROM accesses that
-occur during DMA. GDST arms the transfer. G1 requests each unit from channel 0
-when the drive asserts DMARQ. Clearing GDEN cancels an outstanding wait for
-DMARQ or drains a unit already accepted by channel 0. The G1 endpoint
-carries 32-bit data and receives setup and reset writes with their byte
-strobes. The board implements physical G1 wait states and the GD-ROM
-command and media interface.
+occur during DMA. GDST arms the transfer. On a disc read, G1
+accepts eight words from the drive before requesting channel 0. No words
+of the next unit can enter until the current unit retires. DMARQ starts
+each unit. The reverse direction still streams directly to the drive.
+Clearing GDEN before the first word cancels the request. After the first
+word it drains the current unit only. ATA NOP, DEVICE RESET and software
+reset discard a partial read. A full unit drains even through a drive
+abort. Only normal retirement of the final unit raises completion.
+The G1 endpoint carries 32-bit data and receives setup and reset writes
+with their byte strobes. The board implements physical G1 wait states and
+the GD-ROM command and media interface.
 
 G2 implements four independently programmed DMA channels for AICA, the two
 external devices, and the development device. A shared 32-byte buffer keeps
@@ -757,6 +762,8 @@ a VBlank-out timeout with swapped byte order, response visibility at
 completion and rejection of a command table outside the protected range.
 G1 guests check both DMA directions with a stalled endpoint, the Area-0
 mirror, the post-transfer counters, and Holly's address and overrun errors.
+`make g1-test` checks read buffering, backpressure, next-unit ordering,
+stops, partial resets and aborts, and same-address restart.
 G2 guests cover all four channels, three trigger modes, data in both
 directions, suspend and resume, counters, and errors from either bus.
 A focused test checks stopping before and during SH7091 DMA acceptance.

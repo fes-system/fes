@@ -7,7 +7,7 @@ module fes_aica_wave_store_queue (
     input logic [20:2] word_address,
     input logic [3:0] mask,
     input logic [31:0] wdata,
-    output logic done,
+    output logic done,write_done,
     output logic [31:0] rdata,
     input logic look_hit,look_wait,
     input logic [31:0] look_data,
@@ -95,6 +95,9 @@ module fes_aica_wave_store_queue (
     assign bridge_mask=choose_drain ? byte_en[head] : mask;
     assign bridge_wdata=choose_drain ? payload[head] : wdata;
     assign done=!reset&&!soft_reset&&(accept_post||forward||accept_look||(commit_direct&&!drop_direct));
+    // A read forward or a lookup hit can never complete a write.
+    // Keep those comparisons off the voice cache invalidation path.
+    assign write_done=!reset&&!soft_reset&&write&&(accept_post||(commit_direct&&!drop_direct));
     assign rdata=forward?forward_data:accept_look?look_data:bridge_rdata & direct_response_lanes;
     // Independent speculation is poisoned both at architectural acceptance
     // and after pin commit. The latter handles speculative reads racing the
@@ -108,6 +111,7 @@ module fes_aica_wave_store_queue (
             favour_drain<=0;direct_response_lanes<=0;drop_direct<=0;direct_write<=0;posts<=0;drains<=0;forwards<=0;barriers<=0;max_occupancy<=0;
         end else begin
             assert(occupancy<=N);
+            assert(write_done==(done&&write));
             assert(!(commit_drain&&accept_post));
             assert(!commit_drain || occupancy!=0);
             if(bridge_started)begin

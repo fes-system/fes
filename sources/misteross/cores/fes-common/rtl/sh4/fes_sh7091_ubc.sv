@@ -232,8 +232,16 @@ module fes_sh7091_ubc (
                 endcase
             end
 
-            if (request && selected && wstrb == lanes) case (index)
+            // Each 32-bit comparator register requires all four lanes.
+            // Decode it locally, keeping the ASID page priority at offset 6.
+            if (request && register_page && &wstrb) case (register_offset)
                 0: break_address[0] <= wdata;
+                3: break_address[1] <= wdata;
+                6: if (!asid_page) break_data <= wdata;
+                7: data_mask <= wdata;
+                default: ;
+            endcase
+            if (request && selected && wstrb == lanes) case (index)
                 1: break_mask[0] <= wdata[3:0];
                 // Publish the aggregate on the BBR write edge. Fetch and
                 // interrupt arbitration do not have to combine channels.
@@ -242,15 +250,12 @@ module fes_sh7091_ubc (
                     channel_enabled[0] <= write_channel_enabled;
                     enabled <= write_channel_enabled || channel_enabled[1];
                 end
-                3: break_address[1] <= wdata;
                 4: break_mask[1] <= wdata[3:0];
                 5: begin
                     break_bus[1] <= wdata[6:0];
                     channel_enabled[1] <= write_channel_enabled;
                     enabled <= write_channel_enabled || channel_enabled[0];
                 end
-                6: break_data <= wdata;
-                7: data_mask <= wdata;
                 BASRA: break_asid[0] <= wdata[7:0];
                 BASRB: break_asid[1] <= wdata[7:0];
                 default: ;

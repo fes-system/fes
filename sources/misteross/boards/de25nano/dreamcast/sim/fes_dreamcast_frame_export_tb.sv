@@ -1,5 +1,8 @@
 module fes_dreamcast_frame_export_tb (
     input logic clk, reset, hold, grant_valid, frame_start, fb_enable, scanout_239_enable,
+    input logic field_number, vblank, start_render, frame_done, writing, writer, linear,
+    input logic [18:0] scaler,
+    input logic [22:2] address,
     input logic [31:0] grant_base,
     input logic fault_clear,
     output logic window_idle,
@@ -34,10 +37,19 @@ module fes_dreamcast_frame_export_tb (
     // The test observes the rebased byte address as 128-bit beat indices.
     assign avm_address = win_address[31:4];
     always @(posedge clk) if (!reset) assert (!win_read && win_address[3:0] == 0);
+    logic skip_repeat, defer_capture, retry_capture;
+    fes_dreamcast_field_history field_history (
+        .clk, .reset(reset || hold), .interrupted(capture_fault || (capture_busy && frame_start)),
+        .fb_address, .fb_size, .fb_depth, .fb_enable, .field_number, .scanout_latch, .scaler,
+        .start_render, .frame_done, .writing, .writer, .linear, .address,
+        .field_start(frame_start), .vblank, .defer_capture, .retry_capture, .skip_repeat
+    );
     fes_dreamcast_frame_capture_window capture (
         .clk, .reset_n(!reset), .hold, .grant_valid, .grant_base,
         .fault_clear, .window_idle, .fault_port, .fault_no_grant, .fault_outside,
-        .frame_start, .fb_enable, .scanout_239_enable, .fb_depth, .fb_size, .fb_address,
+        .frame_start(frame_start || retry_capture),
+        .fb_enable(fb_enable && !(defer_capture || skip_repeat)),
+        .scanout_239_enable, .fb_depth, .fb_size, .fb_address,
         .scanout_latch, .capture_busy, .capture_drop, .capture_fault,
         .memory_read, .memory_address, .memory_beats_after_first, .memory_ready, .memory_fault, .memory_pixels,
         .win_write(avm_write), .win_read, .win_address, .win_burstcount(avm_burstcount),

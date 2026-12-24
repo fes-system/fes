@@ -44,6 +44,7 @@ module fes_dreamcast_frame_export (
     logic [3:0] burst_length;
     logic [2:0] beat;
     logic padding, source_expired;
+    logic wait_for_write;
     (* ramstyle = "MLAB, no_rw_check" *) logic [127:0] burst_data[8];
     logic [127:0] write_data;
 
@@ -66,9 +67,9 @@ module fes_dreamcast_frame_export (
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
                      fb_address[3:0] == 0 &&
                      fb_address <= (woven ? woven_limit : field_mode ? field_limit : linear_limit);
-    assign scanout_latch = !reset && !hold && state == IDLE && frame_start && supported;
-    assign window_idle = state == HELD;
-    assign capture_busy = state != IDLE;
+    assign scanout_latch = !reset && !hold && state == IDLE && !wait_for_write && frame_start && supported;
+    assign window_idle = state == HELD && !wait_for_write;
+    assign capture_busy = state != IDLE || wait_for_write;
     assign capture_drop = !reset && frame_start && !scanout_latch;
 
     wire [27:0] slot_base = CAPTURE_BASE + {9'd0, slot, 17'd0};
@@ -88,6 +89,13 @@ module fes_dreamcast_frame_export (
     wire write_accepted = avm_write && !avm_waitrequest;
     wire write_last = write_accepted && (!writing_pixels || data_last);
     wire response_expected = state == ACK || write_last;
+
+    // After the host accepts an entire pixel burst the buffer is free.
+    // Read the next group in this row while awaiting its write response.
+    // Only the confirmed response can release the next group to Avalon.
+    wire prepare_early = write_last && writing_pixels && !write_response_valid &&
+                         !source_stale && !hold && !padding &&
+                         {4'd0, burst_length} < row_remaining;
 
     assign memory_read = !reset && !hold && state == READ;
     assign memory_address = source_cursor;
@@ -139,6 +147,7 @@ module fes_dreamcast_frame_export (
         if (reset) begin
             state <= HELD;
             operation <= INITIALIZE;
+            wait_for_write <= 0;
             slot <= 0;
             init_beat <= 0;
             sequence_number <= 1;
@@ -148,7 +157,7 @@ module fes_dreamcast_frame_export (
             capture_fault <= 0;
             if (field_ended) source_expired <= 1;
             case (state)
-                HELD: if (!hold) begin
+                HELD: if (!hold && !wait_for_write) begin
                     operation <= INITIALIZE;
                     slot <= 0;
                     init_beat <= 0;
@@ -188,7 +197,8 @@ module fes_dreamcast_frame_export (
                         state <= source_stale ? IDLE : LOAD;
                     end else beat <= beat + 3'd1;
                 end
-                LOAD: state <= WRITE;
+                LOAD: if (!wait_for_write || write_response_valid)
+                    state <= wait_for_write && source_stale ? IDLE : WRITE;
                 WRITE: if (write_accepted) begin
                     if (write_last) state <= ACK;
                     else beat <= beat + 3'd1;
@@ -198,6 +208,21 @@ module fes_dreamcast_frame_export (
 
             if (hold && state != WRITE && state != ACK)
                 state <= HELD;
+
+            if (prepare_early) begin
+                column <= column + {4'd0, burst_length};
+                source_cursor <= source_cursor + {15'd0, burst_length};
+                destination_cursor <= destination_cursor + {13'd0, burst_length};
+                wait_for_write <= 1;
+                state <= PREPARE;
+            end
+            if (wait_for_write && write_response_valid) begin
+                wait_for_write <= 0;
+                if (write_response_error) begin
+                    capture_fault <= 1;
+                    state <= hold || state == HELD ? HELD : IDLE;
+                end
+            end
 
             // The slot sequence is cleared before reuse and committed only
             // after every pixel and metadata burst has completed successfully.
@@ -267,4 +292,14 @@ module fes_dreamcast_frame_export (
             end
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write |-> operation == PIXELS && !avm_write && !window_idle &&
+                          !scanout_latch && !(state inside {WRITE, ACK}));
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write && !write_response_valid |=> wait_for_write);
+    assert property (@(posedge clk) disable iff (reset)
+        wait_for_write && write_response_valid && write_response_error
+        |=> capture_fault && !wait_for_write && !avm_write);
+`endif
 endmodule
