@@ -418,7 +418,7 @@ class Machine:
         parser.add_argument('--compile-only', action='store_true')
         parser.add_argument('--seed', type=int, default=1,
                             help='the fitter seed, recorded in the build record (default 1, the shipped seed)')
-        if self.directory in ('pc386', 'pcp5'):
+        if self.directory == 'pc386':
             parser.add_argument('--fes-bios', action='store_true',
                                 help='link the experimental GPLv3 FES AT and Super VGA ROM pair')
         args = parser.parse_args(argv)
