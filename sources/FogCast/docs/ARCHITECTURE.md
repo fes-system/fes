@@ -1579,7 +1579,7 @@ display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
 Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home or Select/View opens **Change media** directly over the running
+On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -5964,6 +5964,14 @@ transition lock:
   `fogcast.monitor.settings.v1`, and per-tile aspect overrides and
   `0°`/`90°`/`270°` rotation toggles (WebGL2 `uRot` shader, Canvas 2D fallback,
   and transformed MJPEG `<img>`) persist under `fogcast.monitor.tileDisplay.v1`.
+  `Aspect` defaults to `auto` (`monitorassets/aspect.js`), resolving composited
+  `menu`/`display` frames to square pixels, DOS/PC non-square VGA/EGA/CGA raw
+  modes such as `320x400` and `720x400` to `4:3`, handheld LCDs such as Game Boy
+  (`160x144` → `10:9`) and GBA (`240x160` → `3:2`), vertical arcade portrait
+  raw frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
+  `object-fit: fill` sized to the resolved display aspect ratio inside `.screen`
+  (`syncDisplayGeometry` + `ResizeObserver`) so non-square pixel buffers stretch
+  cleanly across grid, focused, fullscreen, and rotated views.
   Each tile header and `#dock` pill displays kit lease/busy state from
   `GET /api/v1/status` `connection` (`busy`, `held`, `leased`, `recovery`).
   Tiles support fullscreen mode (double-click screen, `FS` button, or `F` when

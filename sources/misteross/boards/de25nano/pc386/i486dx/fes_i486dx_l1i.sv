@@ -129,8 +129,8 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
         else if (mem_load) req <= 1'b1;
     end
     // The block's physical page, registered with the arrays' read: the next
-    // block's when F1 loads one, else F2's kept. Eight copies, one per hit set
-    // (kept apart: DeanoC/yosys#51).
+    // block's when F1 loads one, else F2's kept. One copy (no 8x replication)
+    // feeds both ways' tag compares.
     // With paging on, the ITLB's entry for the block's page, or a hole and
     // the mark when it has none.
     logic [PA:0]   p_new;
@@ -148,10 +148,10 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
     assign itlb_use = itlb_hit && !itlb_off;
     assign page_new = pg ? itlb_q.pp[TW-1:0] : p_new[PA-1:12];
     assign at_new = !pg ? attr(p_new, attr_upper, ram_top, lfb) : itlb_use ? itlb_q.at : ATTR_HOLE;
-    (* keep *) logic [7:0][TW-1:0] page;
+    logic [TW-1:0] page;
     always_ff @(posedge clk) begin
         if (mem_load) begin
-            page <= {8{page_new}};
+            page <= page_new;
             at <= at_new;
             mem_tag.tm <= pg && !itlb_use;
             mem_tag.ts <= pg && itlb_use && !itlb_q.u;
@@ -182,16 +182,14 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
     assign vf2 = valid[blk[7:1]];
     logic cached;
     assign cached = at == ATTR_RAM || at == ATTR_ROM;
-    logic [7:0][1:0] hit;  // hit[s][w] selects way w for bytes 2s and 2s + 1
-    for (genvar s = 0; s < 8; s++) begin : g_set
-        for (genvar w = 0; w < 2; w++) begin : g_way
-            assign hit[s][w] = vf2[w] && tag[w] == page[s];
-        end
-        for (genvar i = 16 * s; i < 16 * s + 16; i++) begin : g_bit
-            assign mem_data[i / 8][i % 8] = (way[0][i] & hit[s][0]) | (way[1][i] & hit[s][1]) | !cached;
-        end
+    logic [1:0] hit;
+    for (genvar w = 0; w < 2; w++) begin : g_way_hit
+        assign hit[w] = vf2[w] && tag[w] == page;
     end
-    assign mem_valid = !req || !cached || hit[0] != 2'd0;
+    for (genvar i = 0; i < 128; i++) begin : g_bit
+        assign mem_data[i / 8][i % 8] = (way[0][i] & hit[0]) | (way[1][i] & hit[1]) | !cached;
+    end
+    assign mem_valid = !req || !cached || hit != 2'd0;
 
     // ---- Snoop ----------------------------------------------------------------------
     logic [1:0][TW-1:0] snoop;
@@ -212,7 +210,7 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
 
     // ---- Fills and valid bits -------------------------------------------------------------
     logic miss;
-    assign miss = req && cached && hit[0] == 2'd0;
+    assign miss = req && cached && hit == 2'd0;
     logic free;
     always_comb begin
         free = rr;
@@ -241,12 +239,15 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
     // ends; DMA, FLUSH and stores clear. A store or DMA write of another line
     // of the set that ends a fill leaves the fill's bit set.
     for (genvar k = 0; k < 128; k++) begin : g_valid
+        logic clear_both;
+        assign clear_both = inv_all || (inv_valid && inv_line[6:0] == 7'(k))
+                         || (pw_clr && pw_line[6:0] == 7'(k))
+                         || (si_valid && si_cross && si_set1 == 7'(k));
         for (genvar w = 0; w < 2; w++) begin : g_way
             logic clear;
-            assign clear = inv_all || inv_valid && inv_line[6:0] == 7'(k) || pw_clr && pw_line[6:0] == 7'(k)
-                        || si_valid && si_set0 == 7'(k) && si_hit[w]
-                        || si_valid && si_cross && si_set1 == 7'(k)
-                        || start && blk[7:1] == 7'(k) && free == 1'(w);
+            assign clear = clear_both
+                        || (si_valid && si_set0 == 7'(k) && si_hit[w])
+                        || (start && blk[7:1] == 7'(k) && free == 1'(w));
             always_ff @(posedge clk) begin
                 if (reset) valid[k][w] <= 1'b0;
                 else if (set_valid && f_line[6:0] == 7'(k) && victim == 1'(w)) valid[k][w] <= 1'b1;
@@ -263,7 +264,7 @@ module fes_i486dx_l1i import fes_i386_pkg::*; (
             case (fill)
                 F_IDLE: if (miss) begin
                     fill <= F_BEATS;
-                    f_line <= {page[0], blk[7:1]};
+                    f_line <= {page, blk[7:1]};
                     victim <= free;
                     rr <= !rr;
                     beat_n <= 1'b0;
