@@ -245,14 +245,19 @@ func (v *CoreV2) InsertMedia(ctx context.Context, unit uint8, data []byte, deadl
 		o.finish(nil)
 		return ErrArgument
 	}
-	defer func() { o.finish(err) }()
 	crc := crc32.ChecksumIEEE(data)
 	headerBase := uint32(unit) * g.FesCoreMediaHeaderStride
 	for i, word := range [...]uint16{uint16(len(data)), uint16(len(data) >> 16), uint16(crc), uint16(crc >> 16)} {
-		if err := o.mutate(g.FesCoreOpcodeMediaBegin, headerBase+uint32(i), word); err != nil {
+		if err = o.mutate(g.FesCoreOpcodeMediaBegin, headerBase+uint32(i), word); err != nil {
+			if i == 0 && IsInvalidState(err) {
+				o.finish(nil)
+				return err
+			}
+			o.finish(err)
 			return err
 		}
 	}
+	defer func() { o.finish(err) }()
 	for offset := 0; offset < len(data); {
 		length := min(int(g.FesCoreMediaChunkMaxBytes), len(data)-offset)
 		for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(length)} {

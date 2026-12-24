@@ -255,6 +255,12 @@ func TestOpenCoreV2AndCartridgePlusRemovable(t *testing.T) {
 	if err := v.GamepadButtons(context.Background(), 0, 0x0190); err != nil {
 		t.Fatalf("GamepadButtons: %v", err)
 	}
+	if err := v.InsertMedia(context.Background(), 0, []byte("CART99"), time.Time{}); !IsInvalidState(err) {
+		t.Fatalf("live insert cartridge unit 0 expected InvalidState, got: %v", err)
+	}
+	if err := v.EjectMedia(context.Background(), 0); !IsInvalidState(err) {
+		t.Fatalf("live eject cartridge unit 0 expected InvalidState, got: %v", err)
+	}
 	if err := v.InsertMedia(context.Background(), 1, []byte("DISKA"), time.Time{}); err != nil {
 		t.Fatalf("hot-swap disk unit 1 while running: %v", err)
 	}
