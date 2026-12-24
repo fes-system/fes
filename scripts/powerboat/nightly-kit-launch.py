@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 """Run the worker, receipt validator and smoke adapters from the requested main."""
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -41,7 +42,11 @@ def launch(binding):
     if binding != "--check" and not re.fullmatch("[0-9a-f]{64}", binding):
         raise ValueError("invalid request digest")
     git = ["git", "-C", REPO]
-    subprocess.run([*git, "fetch", "-q", "origin", "main"], check=True)
+    # The nightly tests several cores at once, and git fails a fetch whose
+    # remote ref another fetch moves meanwhile.
+    with (BASE / "fetch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        subprocess.run([*git, "fetch", "-q", "origin", "main"], check=True)
     head = subprocess.check_output([*git, "rev-parse", "origin/main"], text=True).strip()
     policy_head = head
     if binding != "--check":

@@ -28,6 +28,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/coreoptions"
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
@@ -49,14 +50,21 @@ type fakeMisterShellPort struct {
 	curCmd       []uint16
 	strobeHigh   bool
 
-	joyWords []uint32
-	fileCmds [][]uint16
+	statusWords [8]uint16
+	joyWords    []uint32
+	fileCmds    [][]uint16
+	fileStatus  [8]uint16
 
 	reply          uint32
 	displayLayout  uint16
 	displayEnabled bool
 	displaySuppr   bool
 	displayCrop960 bool
+
+	audioCapMagic    uint32
+	audioCapOverflow bool
+	audioCapFIFO     []uint32
+	audioCapClears   int
 }
 
 func newFakeMisterShellPort(config string, wide bool) *fakeMisterShellPort {
@@ -95,6 +103,19 @@ func (f *fakeMisterShellPort) Read32(offset uint32) (uint32, error) {
 		return f.reply, nil
 	case cg.FesMisterShellUartOffset:
 		return 0, nil
+	case cg.FesMisterShellAudioCapCsrOffset:
+		csr := (f.audioCapMagic << 16) | uint32(len(f.audioCapFIFO))&cg.FesMisterShellAudioCapLevelMask
+		if f.audioCapOverflow {
+			csr |= cg.FesMisterShellAudioCapOverflow
+		}
+		return csr, nil
+	case cg.FesMisterShellAudioCapPopOffset:
+		if len(f.audioCapFIFO) == 0 {
+			return 0, nil
+		}
+		v := f.audioCapFIFO[0]
+		f.audioCapFIFO = f.audioCapFIFO[1:]
+		return v, nil
 	default:
 		return 0, computer.ErrArgument
 	}
@@ -109,6 +130,13 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 		return nil
 	case cg.FesMisterShellFaultOffset:
 		f.fault &^= value
+		return nil
+	case cg.FesMisterShellAudioCapCsrOffset:
+		if value&cg.FesMisterShellAudioCapClear != 0 {
+			f.audioCapClears++
+			f.audioCapFIFO = nil
+			f.audioCapOverflow = false
+		}
 		return nil
 	case cg.FesMisterShellGpoOffset:
 		f.gpo = value
@@ -130,10 +158,16 @@ func (f *fakeMisterShellPort) Write32(offset, value uint32) error {
 			if f.activeTarget != "" && len(f.curCmd) > 0 {
 				cp := append([]uint16(nil), f.curCmd...)
 				if f.activeTarget == "user" {
+					if cp[0] == 0x1e && len(cp) == 9 {
+						copy(f.statusWords[:], cp[1:])
+					}
 					if cp[0] == 0x02 && len(cp) >= 3 {
 						f.joyWords = append(f.joyWords, uint32(cp[1])|(uint32(cp[2])<<16))
 					}
 				} else {
+					if cp[0] == 0x55 {
+						f.fileStatus = f.statusWords
+					}
 					f.fileCmds = append(f.fileCmds, cp)
 				}
 				f.curCmd = nil
@@ -421,7 +455,7 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msPort := newFakeMisterShellPort("NES;;F,NES,Load *.NES;jn,A,B,Select,Start,X,Y,L,R;", true)
+	msPort := newFakeMisterShellPort("NES;;F,NESFDSNSF,Load *.NES;O[72:70],System Type,Auto,NTSC,PAL;H8O[73],DIP 1,Off,On;jn,A,B,Select,Start,X,Y,L,R;", true)
 	msCPU := &misterShellCPU{
 		reloadCPU: r.f.cpu,
 		msPort:    msPort,
@@ -476,6 +510,10 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	if err := r.f.s.AttachNetwork(controller); err != nil {
 		t.Fatal(err)
 	}
+	prefs := &ProgramPreferences{}
+	if err := r.f.s.AttachPreferences(prefs); err != nil {
+		t.Fatal(err)
+	}
 	backend, err := NewProgramBackend(r.f.s, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -502,6 +540,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	var caps protocol.TargetCapabilities
 	_ = json.NewDecoder(capResp.Body).Decode(&caps)
 	_ = capResp.Body.Close()
+	if !caps.MediaExtension {
+		t.Fatal("typed cartridge streams unavailable to the launcher")
+	}
 	if !slices.Contains(caps.ProgrammingProfiles, runtimeadmission.DE25MisterShellProfile) {
 		t.Fatalf("missing %s in capabilities profiles: %+v", runtimeadmission.DE25MisterShellProfile, caps.ProgrammingProfiles)
 	}
@@ -594,6 +635,9 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	msReq.Header.Set("Authorization", "Bearer "+cfg.Token)
 	msReq.Header.Set("Content-Type", "application/octet-stream")
 	msReq.Header.Set(agentapi.KitLeaseHeader, lease.CurrentToken())
+	// Even a bound stream cannot opt a volatile developer session into
+	// library preferences or add it to the editor.
+	mediaBind.GameID, mediaBind.BaseMediaID, mediaBind.Extension = "nes-demo", sha256HexBytes(rom), "nes"
 	mediaBind.SetHeaders(msReq.Header)
 	msResp, err := httpCli.Do(msReq)
 	if err != nil || msResp.StatusCode != http.StatusOK {
@@ -670,6 +714,137 @@ func TestDE25MisterShellLifecycleMediaStreamCpuHdmiGamepad(t *testing.T) {
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return after initial-media session: %v", err)
+	}
+
+	// 8. Only the library path discovers options. On the next launch the
+	// same port must see a region at reset release and a DIP after FileIO.
+	if len(backend.CoreOptionTargets()) != 0 {
+		t.Fatal("volatile developer launch changed library settings")
+	}
+	opts := LibraryLaunchOptions{Persistent: true, GameID: "nes-demo"}
+	launch := func() ProgramSession {
+		t.Helper()
+		session, err := r.f.s.LaunchUploadedWithOptions(ctx, r.f.s.Status().Generation, uploaded, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	first := launch()
+	targets := backend.CoreOptionTargets()
+	if len(targets) != 1 || len(targets[0].Schema.Options) != 2 || targets[0].GameID != opts.GameID {
+		t.Fatalf("no cartridge options: %+v", targets)
+	}
+	entry := targets[0]
+	var picks coreoptions.Profiles
+	pinOption(t, &picks, entry, coreoptions.Core, entry.Schema.Options[0].Key, "v2")
+	pinOption(t, &picks, entry, coreoptions.Game, entry.Schema.Options[1].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	if msPort.statusWords[4] != 0 {
+		t.Fatal("edit changed the running cartridge")
+	}
+	if _, err := r.f.s.Return(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	second := launch()
+	if got := msPort.statusWords[4]; got != 2<<6|1<<9 {
+		t.Fatalf("wrong region and DIP on relaunch: %x", got)
+	}
+	if _, err := r.f.s.Return(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	opts.GameID = "other"
+	third := launch()
+	if got := msPort.statusWords[4]; got != 2<<6 {
+		t.Fatalf("DIP leaked into sibling: %x", got)
+	}
+	if _, err := r.f.s.Return(ctx, third); err != nil {
+		t.Fatal(err)
+	}
+
+	// 9. An anonymous upload and the same bytes streamed over FileIO share
+	// a profile. Switching to another cartridge clears its predecessor's DIP.
+	opts.GameID = ""
+	// FDS launches carry the user's BIOS ahead of the game. The library
+	// digest covers the game, and the boot file must use its own index.
+	envelope := append([]byte("FESBOOT1"), 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0xaa, 0xbb)
+	envelope = append(envelope, rom...)
+	uploaded.Tape = envelope
+	anon := launch()
+	anonymous := backend.CoreOptionTargets()
+	if len(anonymous) != 1 || anonymous[0].GameID != "media-"+sha256HexBytes(rom) {
+		t.Fatalf("anonymous identity: %+v", anonymous)
+	}
+	pinOption(t, &picks, anonymous[0], coreoptions.Game, entry.Schema.Options[1].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	if _, err := r.f.s.Return(ctx, anon); err != nil {
+		t.Fatal(err)
+	}
+	uploaded.Tape = nil
+	stream := launch()
+	for i, data := range [][]byte{rom, {0, 1, 2}} {
+		if err := r.f.s.LoadMisterShellMedia(ctx, stream, data); err != nil {
+			t.Fatal(err)
+		}
+		if got := msPort.statusWords[4]; got != []uint16{2<<6 | 1<<9, 2<<6}[i] {
+			t.Fatalf("wrong selection on stream %d: %x", i, got)
+		}
+		if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != "media-"+sha256HexBytes(data) {
+			t.Fatalf("stale streamed cartridge: %+v", got)
+		}
+	}
+	if _, err := r.f.s.Return(ctx, stream); err != nil {
+		t.Fatal(err)
+	}
+
+	// 10. Run the same protocol as a FogCast library launch. The bound
+	// game overrides the core before FileIO. A digest mismatch or a hot
+	// swap that needs another SDRAM clock cannot change the active title.
+	pinOption(t, &picks, entry, coreoptions.Game, entry.Schema.Options[0].Key, "v1")
+	writeOptionProfiles(t, prefs, picks)
+	st, err = client.LoadLibraryCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes), pkgID)
+	if err != nil || st.CorePackage == nil {
+		t.Fatalf("load port for library stream: %v", err)
+	}
+	mediaBind.Generation = st.CorePackage.Generation
+	mediaBind.Extension = "fds"
+	upload := func(b protocol.DevelopmentMediaBinding) error {
+		_, err := client.LoadDevelopmentMedia(ctx, int64(len(envelope)), bytes.NewReader(envelope), b)
+		return err
+	}
+	msPort.fileCmds = nil
+	bad := mediaBind
+	bad.BaseMediaID = strings.Repeat("a", 64)
+	if err := upload(bad); err == nil || len(msPort.fileCmds) != 0 || msPort.statusWords[4] != 2<<6 {
+		t.Fatalf("bad digest changed hardware: err=%v status=%x", err, msPort.statusWords)
+	}
+	if err := upload(mediaBind); err != nil {
+		t.Fatal(err)
+	}
+	if len(msPort.fileCmds) < 6 || !slices.Equal(msPort.fileCmds[0], []uint16{0x55, 0}) ||
+		!slices.Equal(msPort.fileCmds[2], []uint16{0x54, 0xbbaa}) ||
+		!slices.Equal(msPort.fileCmds[4], []uint16{0x55, 1 | 1<<6}) ||
+		!slices.Equal(msPort.fileCmds[5], []uint16{0x56, 0x2e46, 0x4453}) {
+		t.Fatal("bound extension did not select NES core's FDS file type")
+	}
+	if msPort.fileStatus[4] != 1<<6 || msPort.statusWords[4] != 1<<6|1<<9 {
+		t.Fatalf("wrong region before transfer or DIP after it: pre=%x post=%x", msPort.fileStatus, msPort.statusWords)
+	}
+	other := mediaBind
+	other.GameID = "another-title"
+	msPort.fileCmds = nil
+	if err := upload(other); err == nil || !strings.Contains(err.Error(), "relaunch") || len(msPort.fileCmds) != 0 ||
+		msPort.statusWords[4] != 1<<6|1<<9 || target.Status().State != protocol.StateActive {
+		t.Fatalf("unsafe region swap: err=%v status=%x", err, msPort.statusWords)
+	}
+	if got := backend.CoreOptionTargets(); len(got) != 1 || got[0].GameID != mediaBind.GameID {
+		t.Fatalf("lost the active game after rejecting swap: %+v", got)
+	}
+	if err := upload(mediaBind); err != nil {
+		t.Fatalf("previous session no longer usable: %v", err)
+	}
+	if _, err := client.Stop(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
 

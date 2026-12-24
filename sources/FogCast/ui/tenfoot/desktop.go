@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // SetDesktopServices registers filesystem and command execution callbacks used
@@ -143,6 +145,8 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 			Items: []desktopMenuItem{
 				{ID: "tool-screenshot", Label: "Screenshot (/FES/SCREEN.PNG)", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-sync", Label: "Sync Storage", Disabled: a.desktopSvc.Exec == nil},
+				{ID: "tool-backup", Label: "Backup User Data", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
+				{ID: "tool-restore", Label: "Restore Backup...", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
 				{Sep: true},
 				{ID: "tool-boot-linux", Label: "Boot -> Linux", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-reboot", Label: "Reboot Console", Disabled: a.desktopSvc.Exec == nil},
@@ -1136,6 +1140,22 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runQuickToolLocked("unzip "+qsrc+" -d "+qdst, "Unzip", now)
+	case "restore-path":
+		if val == "" {
+			return
+		}
+		qPath, ok := shellQuoteArg(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid backup path", now)
+			return
+		}
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:        "confirm",
+			Title:       "Restore backup " + path.Base(val) + "?",
+			Path:        "Restore",
+			ExecCmd:     "restore " + qPath,
+			ConfirmOnly: true,
+		}
 	case "find":
 		if val == "" {
 			return
@@ -1164,6 +1184,11 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "shell-cmd":
+		if val == "" {
+			return
+		}
+		a.sendShellCommandLocked(val + "\r")
 	case "hw-exec":
 		if val == "" || p.ExecCmd == "" {
 			return
@@ -1268,7 +1293,10 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 				}
 				outLines = append(outLines, "", hint)
 			}
-			outLines = append(outLines, "", "Changes take effect on next reboot.")
+			if parseKVLine(sshTxt, "Configured:") == "true" && parseKVLine(sshTxt, "Running:") == "false" {
+				outLines = append(outLines, "", "Note: SSH starts when Developer Mode is enabled in Settings -> Developer Mode.")
+			}
+			outLines = append(outLines, "", "SSH config changes apply on reboot; Dev On/Off toggles live.")
 		case "boot":
 			outLines = append(outLines, "$ boot status")
 			txt, _ := execFn(ctx, "boot status")
@@ -1786,6 +1814,11 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 			Value:       d.prompt.Value,
 			Cursor:      d.prompt.Cursor,
 			ConfirmOnly: d.prompt.ConfirmOnly,
+		}
+		if !d.prompt.ConfirmOnly {
+			oskSnap := (&shared.TextField{Buffer: d.prompt.Value, OSK: d.prompt.OSK}).Snapshot()
+			promptSnap.OSKPage = oskSnap.Page
+			promptSnap.OSKRows = oskSnap.Rows
 		}
 	}
 	toast := ""

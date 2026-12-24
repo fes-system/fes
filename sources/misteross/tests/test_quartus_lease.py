@@ -231,10 +231,6 @@ PINNED = {
     # BUILD_ID). It hands quartus_sta to a helper, in its producer's process,
     # which imported quartus_tools and holds the lease from locate_quartus.
     "sources/misteross/boards/de25nano/scanout/audio_reference.py": "registered",
-    # Its sha256 is bound by the committed DE25 combined-proof receipt
-    # (tests/fixtures/de25-combined-proof.json); editing it voids that proof.
-    # Run it under quartus_jobs.py run --edition pro.
-    "sources/misteross/boards/de25nano/link-proof/build.py": "receipt",
     # Names quartus_sh and the rest only to hash them; the only program it
     # starts is quartus_pfg, which takes no slot.
     "sources/misteross/prototypes/de25_board_control/seal.py": "hash-only",
@@ -242,7 +238,6 @@ PINNED = {
     # and record their libraries (execution identity); it never runs them.
     "sources/misteross/cores/fes-pc386/tools/pc386_execution.py": "hash-only",
 }
-RECEIPT = "sources/misteross/tests/fixtures/de25-combined-proof.json"
 
 
 SHELL_SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&", "{", "}", "!"}
@@ -928,14 +923,11 @@ def registered_closure() -> set[Path]:
 class PinnedTests(unittest.TestCase):
     def test_each_pinned_entry_is_still_pinned_and_still_needs_the_entry(self):
         closure = registered_closure()
-        receipt = (REPO / RECEIPT).read_text()
         files = subprocess.check_output(["git", "-C", str(REPO), "ls-files"], text=True).split()
         for name, pin in PINNED.items():
             path = REPO / name
             if pin == "registered":
                 self.assertIn(path.resolve(), closure, f"{name} is no longer in a registered closure")
-            elif pin == "receipt":
-                self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), receipt, name)
             elif pin == "link-proof":
                 self.assertTrue(name.startswith("sources/misteross/boards/de25nano/link-proof/"), name)
                 self.assertNotIn(path.resolve(), closure, f"{name} is now in a registered closure")
@@ -2220,6 +2212,14 @@ class JobsTests(unittest.TestCase):
                       f"(36 GiB available, 30 GiB reserved), {need_boat} GiB needed", line)
         self.assertNotIn("slot", line)
 
+    def test_a_host_with_a_full_data_disk_is_not_ready(self):
+        gib = 1024 ** 2
+        probes = self.probes(1, 40 * gib, 0, 36 * gib)
+        probes["chip-30x0-ai-dev"]["free_disk_gib"] = self.jobs.MIN_FREE_GIB - 1
+        self.assertIn("chip-30x0-ai-dev: /data/projects/fes-quartus has 29 GiB free, under 30 GiB",
+                      self.wait_message("pro", probes))
+        self.assertGreaterEqual(self.jobs.probe(self.jobs.local_host(), "lite")["free_disk_gib"], 0)
+
     def test_the_wait_message_names_a_probe_error(self):
         gib = 1024 ** 2
         probes = self.probes(0, 40 * gib, 0, 36 * gib)
@@ -2440,6 +2440,41 @@ class JobsTests(unittest.TestCase):
             with mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(0)):
                 self.assertEqual(self.jobs.remote("lite", "powerboat", "HEAD", "", ["true"]), 0)
         self.assertIn('"status": "finished"', sink.read_text())
+
+    def remote_with_package(self, code, package=True):
+        """A finished remote job on this machine, fetched; (exit code, destination)."""
+        ready = {"host": "powerboat", "free": 1, "available_kib": 500 * 1024 ** 2, "home": "/h", "slots": {}}
+        root = Path(self.directory.name)
+        run_dir, destination = root / "run", root / "copy"
+        if package:
+            (run_dir / "package/parts").mkdir(parents=True)
+            (run_dir / "package/core.fcore").write_bytes(b"sealed")
+            (run_dir / "package/core.fcore").chmod(0o444)
+            (run_dir / "package/parts").chmod(0o555)
+        with mock.patch.object(self.jobs, "probe", return_value=ready), \
+                mock.patch.object(self.jobs, "resolve_pushed", return_value="e" * 40), \
+                mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs, "remote_script", return_value=("", str(run_dir))), \
+                mock.patch.object(self.jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
+                mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(code)):
+            return self.jobs.remote("lite", "powerboat", "HEAD", "", ["true"], fetch=destination), destination
+
+    def test_remote_copies_the_package_back_with_its_modes(self):
+        code, copy = self.remote_with_package(0)
+        self.assertEqual(code, 0)
+        self.assertEqual((copy / "core.fcore").read_bytes(), b"sealed")
+        self.assertEqual((copy / "core.fcore").stat().st_mode & 0o777, 0o444)
+        self.assertEqual((copy / "parts").stat().st_mode & 0o777, 0o555)
+
+    def test_a_failed_remote_still_copies_what_it_left(self):
+        code, copy = self.remote_with_package(3)
+        self.assertEqual(code, 3)
+        self.assertTrue((copy / "core.fcore").is_file())
+
+    def test_a_remote_without_a_package_to_copy_fails(self):
+        code, copy = self.remote_with_package(0, package=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(copy.exists())
 
     def test_no_host_answering_is_a_notified_failure(self):
         # Codex P2 at 827ccac13: pick raised before any notification.

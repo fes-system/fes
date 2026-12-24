@@ -49,7 +49,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
     output logic wide_coordinates,
     output logic [268:0] triangle,
-    output logic [88:0] material,
+    output logic [89:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][31:0] offset_argb,
@@ -160,6 +160,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // At exponent 130 the low six fraction bits truncate before negation.
     wire over_uv = vertex_exponent > 8'd130 ||
         (vertex_exponent == 8'd130 && (!batch_vertex_data[31] || |batch_vertex_data[22:6]));
+    // Without mipmaps either trilinear pass samples the one level bilinearly.
+    wire bilinear = |tsp[14:13];
     wire repeat_u = !tsp[16] && (|over_u);
     wire repeat_v = !tsp[15] && (|over_v);
     wire signed [25:0] axis_uv = $signed(uv_axis ? wide_v[uv_point] : wide_u[uv_point]);
@@ -168,8 +170,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // and both ordinary wrapping and two-period mirrored wrapping.
     wire signed [10:0] centered_uv = 11'((27'(minimum_uv) + 27'(maximum_uv) + 27'sd32768) >>> 16);
     wire [2:0] u_over_q14, v_over_q14, u_over_q13, v_over_q13;
-    assign uv_half[0] = !bg && isp[25] && tsp[13] && !tsp[16] && (|u_over_q14) && !(|u_over_q13);
-    assign uv_half[1] = !bg && isp[25] && tsp[13] && !tsp[15] && (|v_over_q14) && !(|v_over_q13);
+    assign uv_half[0] = !bg && isp[25] && bilinear && !tsp[16] && (|u_over_q14) && !(|u_over_q13);
+    assign uv_half[1] = !bg && isp[25] && bilinear && !tsp[15] && (|v_over_q14) && !(|v_over_q13);
     for (genvar i = 0; i < 3; i++) begin : narrow_uv
         assign u_over_q14[i] = wide_u[i][25:18] != {8{wide_u[i][17]}};
         assign v_over_q14[i] = wide_v[i][25:18] != {8{wide_v[i][17]}};
@@ -328,14 +330,33 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                          : clip_draw ? {1'b0,16'b0,clip_q,clip_y,clip_x}
                          : {isp[31:29]==6,flat_rgb,draw_z,raster_y,raster_x};
     // Bits 70:69 carry mip chain and VQ, and bit 80 is ALWAYS depth.
-    // The blend mode in {79,71} selects SRCALPHA/INVSRCALPHA (00),
-    // SRCALPHA/ONE (01), ZERO/INVSRCCOLOR (10) or ONE/SRCALPHA (11).
-    wire zero_zero = list_word == 3 && tsp[31:24] == 8'h00;
-    wire dst_src_alpha = list_word == 3 && tsp[31:24] == 8'h30;
+    // Material bits {89,87,79,71} travel with each fragment to the tile.
+    logic [3:0] blend_op;
+    always_comb begin
+        blend_op = 0;
+        if (list_word == 3)
+            case (tsp[31:24])
+                8'h04, 8'h24, 8'h84: blend_op = 1;
+                8'h0c: blend_op = 2;
+                8'h30: blend_op = 3;
+                8'h08: blend_op = 4;
+                8'h00: blend_op = 5;
+                8'h38, 8'h98: blend_op = 6; // TA admits 98 only with unity source alpha
+                8'h6c: blend_op = 7;
+                8'h21: blend_op = 8;
+                8'h25: blend_op = 9;
+                8'h96: blend_op = 10;
+                default: blend_op = 0;
+            endcase
+    end
     // Use SRCALPHA/ONE with a constant alpha for ONE/ONE and ZERO/ONE.
     // Textured ONE/ONE is limited to modulation, where substituting
     // unity texture alpha leaves RGB unchanged.
     wire unity_add = list_word == 3 && tsp[31:24] == 8'h24;
+    // ONE/ZERO on an untextured strip skips the blend arithmetic.
+    // UseAlpha still controls the alpha stored for later destination reads.
+    wire replace_color = list_word == 3 && tsp[31:24] == 8'h20;
+    wire force_alpha = unity_add || (replace_color && !tsp[20]);
     wire keep_color = list_word == 3 && tsp[31:24] == 8'h04;
     // Bits 78:72 retain the palette enable and bank. Linear textures
     // reuse bits 76:72 for the selected pitch in units of 32 texels.
@@ -343,15 +364,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // even if the tile mask or the sort skipped intervening triangles.
     // 84:83 retains the TSP shading instruction. 82 and 81 select
     // unity texture and vertex alpha respectively.
-    // Preserve ZWriteDis on presorted translucent lists. Bit 87
-    // selects ZERO/SRCCOLOR (100) and ZERO/ZERO (101).
-    assign material = bg ? {26'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
-                       {list_word == 3 && isp[26],zero_zero || (list_word == 3 && tsp[31:24] == 8'h08),
+    // Preserve ZWriteDis on presorted translucent lists.
+    assign material = bg ? {27'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {blend_op[3],list_word == 3 && isp[26],blend_op[2],
                        isp[28],isp[27] ^ tri_index[0],tsp[7:6],tsp[19] || unity_add,!tsp[20] || !tsp[7],
-                       (list_word inside {1,3}) && isp[31:29] == 7,dst_src_alpha || (list_word == 3 && tsp[31:24] == 8'h0c),
-                       tcw[29],tcw[26:21],zero_zero || dst_src_alpha || (list_word == 3 && tsp[28:26] == 1),tcw[31:30],
-                       list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : list_word == 3,
-                       isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
+                       (list_word inside {1,3}) && isp[31:29] == 7,blend_op[1],
+                       tcw[29],tcw[26:21],blend_op[0],tcw[31:30],
+                       list_word == 1 && isp[25],tcw[28:27],!tcw[29] && tcw[26],isp[25] ? isp[23] : (list_word == 3 && !replace_color),
+                       isp[25],isp[25] ? bilinear : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][31:0] offsets;
     for (genvar n = 0; n < 3; n++) begin : offset_color
@@ -538,7 +558,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire direct_modifier = state == MOD_DISPATCH && !mod_clip_required;
     assign draw = state == DRAW || bg || direct_modifier || clip_draw;
     assign mip_d_adjust = tsp[11:8];
-    assign regular_bilinear = !bg && tsp[14:13]==2'b01 &&
+    assign regular_bilinear = !bg && bilinear &&
         (resolve || sorted_translucent) &&
         (tcw[29:27]==3'd1 || tcw[29:27]==3'd0 || (sorted_translucent && tcw[29:27]==3'd2));
     assign color_clamp = !bg && tsp[21];
@@ -1103,7 +1123,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     end else begin
                         // Override every untextured vertex before Gouraud
                         // interpolation. The original depth and TSP survive.
-                        colors[vertex_index] <= {keep_color ? 8'd0 : unity_add ? 8'hff : batch_vertex_data[31:24],
+                        colors[vertex_index] <= {keep_color ? 8'd0 : force_alpha ? 8'hff : batch_vertex_data[31:24],
                                                  batch_vertex_data[23:0]};
                     end
                     4: begin

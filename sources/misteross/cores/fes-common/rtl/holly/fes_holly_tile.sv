@@ -1,6 +1,7 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
 module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1, parameter bit VIS_PAIR = 0, parameter bit MODIFIER_VOLUMES = 0) (
-    input  logic               clk, reset, dither,
+    input  logic               clk, reset, dither, argb1555,
+    input  logic [7:0] fb_alpha_threshold,
     input  logic               cmd_valid,
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
@@ -18,7 +19,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
     input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth, cmd_depth_always,
-    input  logic [2:0]         cmd_blend_mode,
+    input  logic [3:0]         cmd_blend_mode,
     input  logic [31:0]        cmd_argb,
     input  logic [1:0]         cmd_fog_mode, fog_table_wstrb,
     input  logic [23:0]        fog_rgb, vertex_fog_rgb,
@@ -143,7 +144,32 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign fog_resolve = fog_valid && fog_metadata[10];
         assign fog_done = fog_valid && !fog_metadata[10];
         wire [9:0] color_address = shadow_color_write ? shadow_address : fog_resolve ? fog_metadata[9:0] : address;
-        wire color_write = write_enable || shadow_color_write;
+        logic [3:0] blend_mode;
+        localparam logic [3:0] SRC_ALPHA_ONE = 1, ZERO_INV_SRC_COLOR = 2, ONE_SRC_ALPHA = 3,
+            ZERO_SRC_COLOR = 4, ZERO_ZERO = 5, ONE_DST_ALPHA = 6, INV_DST_INV_SRC = 7,
+            SECONDARY_LOAD = 8, SECONDARY_ADD = 9, SECONDARY_SOURCE = 10;
+        // Only the primary accumulator drains. The secondary belongs
+        // to the current tile and follows the same depth and clear rules.
+        wire secondary_write = state == BLEND_WRITE &&
+                               blend_mode inside {SECONDARY_LOAD, SECONDARY_ADD};
+        logic [31:0] secondary;
+        localparam int LANES = QUAD ? 4 : 1;
+        logic [LANES-1:0][31:0] secondary_q;
+        for (genvar n = 0; n < LANES; ++n) begin : accumulation
+            (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024/LANES];
+            always_ff @(posedge clk) begin
+                if (read_enable)
+                    secondary_q[n] <= pixels[command_address[9:$clog2(LANES)]];
+                if (!reset && (state == CLEAR || (secondary_write && (!QUAD || address[1:0] == 2'(n)))))
+                    pixels[address[9:$clog2(LANES)]] <= state == CLEAR ? 0 : write_color;
+            end
+        end
+        if (QUAD) begin : quad_secondary
+            assign secondary = secondary_q[address[1:0]];
+        end else begin : scalar_secondary
+            assign secondary = secondary_q[0];
+        end
+        wire color_write = (write_enable && !secondary_write) || shadow_color_write;
         wire [31:0] color_data = shadow_color_write ? shadow_color : write_color;
         // Resolve reads the visibility winner's stored reciprocal depth.
         // Keep its depth and owner intact while the fog pipe retires color.
@@ -410,8 +436,6 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
-        logic [2:0] blend_mode;
-        localparam logic [2:0] SRC_ALPHA_ONE = 1, ZERO_INV_SRC_COLOR = 2, ONE_SRC_ALPHA = 3, ZERO_SRC_COLOR = 4, ZERO_ZERO = 5;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
         localparam logic [3:0] THRESHOLD [16] = '{
             5, 13, 7, 15, 9, 1, 11, 3, 6, 14, 4, 12, 10, 2, 8, 0
@@ -422,18 +446,27 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign pixel_rgb = drain_rgb;
         assign threshold = dither ? THRESHOLD[drain_dither] : 0;
         assign red   = {1'b0,drain_rgb[23:16]} + 9'(threshold[3:1]);
-        assign green = {1'b0,drain_rgb[15:8]}  + 9'(threshold[3:2]);
+        assign green = {1'b0,drain_rgb[15:8]}  + (argb1555 ? 9'(threshold[3:1]) : 9'(threshold[3:2]));
         assign blue  = {1'b0,drain_rgb[7:0]}   + 9'(threshold[3:1]);
-        assign pixel_color = {red[8] ? 5'h1f : red[7:3], green[8] ? 6'h3f : green[7:2],
-                              blue[8] ? 5'h1f : blue[7:3]};
+        wire [4:0] r5 = red[8] ? 5'h1f : red[7:3];
+        wire [5:0] g6 = green[8] ? 6'h3f : green[7:2];
+        wire [4:0] b5 = blue[8] ? 5'h1f : blue[7:3];
+        wire alpha_bit = read_color[drain_bank][31:24] >= fb_alpha_threshold;
+        assign pixel_color = argb1555 ? {alpha_bit, r5, g6[5:1], b5} : {r5, g6, b5};
         logic unused_bits;
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
         assign write_color = fog_resolve || (state == FOG_WAIT && fog_done) ? fogged :
                              state == BLEND_WRITE ? blended : source_argb;
-        wire [8:0] alpha = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
-        assign source_factor = blend_mode == ONE_SRC_ALPHA ? 9'd256 : alpha;
+        wire [31:0] source = blend_mode == SECONDARY_SOURCE ? secondary : source_argb;
+        wire [31:0] destination = blend_mode == SECONDARY_ADD ? secondary : read_color[draw_bank];
+        wire [8:0] alpha = {1'b0, source[31:24]} + 9'(&source[31:24]);
+        wire [8:0] dst_alpha = {1'b0, destination[31:24]} + 9'(&destination[31:24]);
+        assign source_factor = (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, SECONDARY_LOAD,
+                                                   SECONDARY_ADD}) ? 9'd256 : alpha;
         assign destination_factor = blend_mode == ONE_SRC_ALPHA ? alpha :
-                                    blend_mode == SRC_ALPHA_ONE ? 9'd256 : 9'd256 - alpha;
+                                    blend_mode == ONE_DST_ALPHA ? dst_alpha :
+                                    blend_mode == SECONDARY_LOAD ? 9'd0 :
+                                    (blend_mode inside {SRC_ALPHA_ONE, SECONDARY_ADD}) ? 9'd256 : 9'd256 - alpha;
 
         always_ff @(posedge clk) begin
             if (accepted) begin
@@ -448,16 +481,19 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         for (genvar i = 0; i < 4; ++i) begin : channels
             // Each product truncates before the two terms are added.
             (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
-            wire [7:0] src = source_argb[i*8+:8];
+            wire [7:0] src = source[i*8+:8];
+            wire [7:0] dst = destination[i*8+:8];
+            wire [8:0] src_factor = blend_mode == INV_DST_INV_SRC ?
+                                    9'd256 - ({1'b0,dst} + 9'(&dst)) : source_factor;
             wire [8:0] color_factor = {1'b0,src} + 9'(&src);
-            wire [8:0] dst_factor = blend_mode == ZERO_INV_SRC_COLOR ? 9'd256 - color_factor :
+            wire [8:0] dst_factor = (blend_mode inside {ZERO_INV_SRC_COLOR, INV_DST_INV_SRC}) ? 9'd256 - color_factor :
                                     blend_mode == ZERO_SRC_COLOR ? color_factor :
                                     blend_mode == ZERO_ZERO ? 9'd0 : destination_factor;
             wire [8:0] sum = 9'(source_product >> 8) + 9'(destination_product >> 8);
             assign blended[i*8+:8] = sum[8] ? 8'hff : sum[7:0];
             always_ff @(posedge clk) if (state == BLEND_PRODUCTS) begin
-                source_product <= (blend_mode inside {ZERO_INV_SRC_COLOR, ZERO_SRC_COLOR, ZERO_ZERO}) ? 0 : src * source_factor;
-                destination_product <= read_color[draw_bank][i*8+:8] * dst_factor;
+                source_product <= (blend_mode inside {ZERO_INV_SRC_COLOR, ZERO_SRC_COLOR, ZERO_ZERO}) ? 0 : src * src_factor;
+                destination_product <= dst * dst_factor;
             end
         end
     end else begin : opaque_only
@@ -476,7 +512,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign tag_data = 0;
         assign {prefetch_grant,prefetch_return} = 0;
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
-                          dither, draw_bank, drain_bank, drain_read, drain_address, cmd_blend_mode,
+                          dither, argb1555, fb_alpha_threshold, draw_bank, drain_bank, drain_read, drain_address, cmd_blend_mode,
                           cmd_fog_mode, cmd_fog_alpha, fog_table_wstrb, fog_rgb, vertex_fog_rgb, fog_density, fog_table_data,
                           fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read,
                           modifier_owns_tile, modifier_union, seed_receiver, receiver_value,

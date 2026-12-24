@@ -158,6 +158,45 @@ struct CoreStaticExpansion {
 	std::string root_qdb_sha256, interface_sha256, clock_reset_sha256, pof0_hash;
 };
 
+struct CoreMediaSlot {
+	std::string id;
+	std::string kind;
+	std::string transport;
+	std::uint8_t target_index = 0;
+	bool required = false;
+	bool hot_swap = false;
+	bool writable = false;
+	std::vector<std::string> extensions;
+	std::uint64_t min_bytes = 0;
+	std::uint64_t max_bytes = 0;
+	std::string format;
+	std::string icon;
+};
+
+struct CoreMediaDeclaration {
+	std::vector<CoreMediaSlot> slots;
+};
+
+struct CoreFirmwareFile {
+	std::string role;
+	std::uint8_t target_index = 0;
+	std::vector<std::string> candidates;
+	std::vector<std::uint64_t> sizes;
+};
+
+struct CoreFirmwareSlot {
+	std::string id;
+	bool required = false;
+	std::string delivery;
+	std::vector<std::string> when_extensions;
+	bool region_keyed = false;
+	std::vector<CoreFirmwareFile> files;
+};
+
+struct CoreFirmwareDeclaration {
+	std::vector<CoreFirmwareSlot> slots;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -172,6 +211,10 @@ struct CoreDescriptor {
 	CoreStaticExpansion static_expansion;
 	bool has_source = false;
 	CoreSource source;
+	bool has_media = false;
+	CoreMediaDeclaration media;
+	bool has_firmware = false;
+	CoreFirmwareDeclaration firmware;
 };
 
 struct SupportedInterface {
@@ -672,7 +715,7 @@ enum class FrameCaptureSource { auto_select, raw, display };
 // when its first_sequence is the previous sequence + 1.
 struct CapturedAudioChunk {
 	Error error;
-	std::string source;          // "pcm1", "fpga_fifo", "silence"
+	std::string source;          // "pcm1", "pcm2", "fpga_fifo", "silence"
 	std::uint32_t sample_rate = 48000;
 	std::uint16_t channels = 2;
 	std::uint32_t frames = 0;    // stereo frames in pcm
@@ -717,6 +760,9 @@ struct HdmiPrShellRequest {
 	std::string persona;
 	std::string firmware_path;
 	bool requires_hps_window = false;
+	std::string game_id;
+	bool has_ata_disk = false;
+	AtaDiskImage ata_disk;
 };
 
 struct HdmiPrShellStatus {
@@ -739,6 +785,13 @@ struct HdmiPrShellStatus {
 	// Internal runtime metadata (omitted from wire serialization).
 	bool has_active_descriptor = false;
 	CoreDescriptor active_descriptor;
+};
+
+// The first two EDID blocks, unchecked; the bytes are zero unless complete.
+struct DisplayEdid {
+ enum class Result { reading, complete, none, no_acknowledge };
+ Result result = Result::reading;
+ std::array<std::uint8_t, 256> bytes{};
 };
 
 class Hardware {
@@ -810,6 +863,14 @@ public:
   (void)crop_960;
   return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
  }
+ // The picture shape the active core asks for, as upstream's VIDEO_ARX and
+ // VIDEO_ARY (fes.mister-shell 1.8). Unsupported for a core that has none.
+ virtual Error CpuHdmiPictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation) {
+  (void)arx;
+  (void)ary;
+  (void)rotation;
+  return {ErrorCode::unsupported_interface, "picture shape unavailable", "menu"};
+ }
  // Remembers the HDMI refresh rate (50 or 60 Hz) and applies it to this and
  // every later core. unsupported_interface: what is loaded now outputs 60 Hz
  // only; a later core that offers the rate still gets it.
@@ -819,6 +880,11 @@ public:
  }
  // The refresh rate the 720p raster was last given.
  virtual std::uint32_t DisplayRefreshHz() const { return 60u; }
+ // The display's EDID as the loaded design last read it. unsupported_interface:
+ // what is loaded now does not read it, which says nothing about the display.
+ virtual Error ReadDisplayEdid(DisplayEdid*) {
+  return {ErrorCode::unsupported_interface, "the display's EDID is not readable now", "menu"};
+ }
  virtual Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames) {
   (void)pcm48k_stereo;
   (void)frames;
@@ -828,12 +894,14 @@ public:
   unavailable,
   busy,
   ok,
+  overflowed,
  };
  // Non-blocking drain of up to `max_frames` 48 kHz stereo s16le frames from
  // the DE25 FPGA audio capture FIFO (magic 0x4143 at bridge offset 0x28/0x2c).
  // Returns `ok` when the capture FIFO is present and healthy (even if 0 frames
  // were currently queued), `busy` when the shell mutex is temporarily contended
- // (callers preserve attachment and buffered samples and retry), or
+ // (callers preserve attachment and buffered samples and retry), `overflowed`
+ // when samples were lost after the returned frames because the FIFO filled, or
  // `unavailable` when no capture FIFO is available.
  virtual AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out, std::size_t max_frames,
   std::size_t* frames_read, bool clear_first = false) {
@@ -1043,13 +1111,16 @@ public:
 	}
 	virtual HardwareResult SwitchHdmiPrShellPersona(const std::string& persona_or_core_id,
 		bool requires_hps_window, std::uint64_t timeout_ms, HdmiPrShellStatus* output,
-		std::uint64_t generation = 0, const std::string& firmware_path = "")
+		std::uint64_t generation = 0, const std::string& firmware_path = "",
+		const std::string& game_id = "", const AtaDiskImage* ata_disk = nullptr)
 	{
 		(void)persona_or_core_id;
 		(void)requires_hps_window;
 		(void)timeout_ms;
 		(void)generation;
 		(void)firmware_path;
+		(void)game_id;
+		(void)ata_disk;
 		if (output) *output = {};
 		return {{ErrorCode::unsupported_target, "persistent HDMI+PR shell is unavailable", "admission"}, false, ""};
 	}
@@ -1154,6 +1225,7 @@ public:
  Error PresentMenuFrame(std::uint64_t,MenuFrame&,MenuDisplayInfo*);
  Error PlayMenuAudio(const std::vector<std::int16_t>& pcm48k_stereo);
  Error SetDisplayRefresh(std::uint32_t hz);
+ Error ReadDisplayEdid(DisplayEdid* result);
 	Status status() const;
     Error CaptureFrame(FrameCaptureSource source, CapturedFrame* result);
     // Copies the next tap chunk after `after_seq` (0 = wait for the next live
@@ -1225,7 +1297,7 @@ public:
 	// Relative motion is transient; an unconfirmed delivery must not be retried.
 	Error SendMouseRelative(const std::string& package_id, std::uint64_t generation,
 		std::int16_t dx, std::int16_t dy, std::uint8_t buttons);
-	// fes.computer: complete HID snapshot. The driver clears all nine rows if
+	// fes.computer or a MiSTer port: complete HID snapshot. The driver clears all nine rows if
 	// prior state is unknown, then applies releases before makes; a mixed row may
 	// be written twice.
 	Error SetKeyboardHid(const std::string& instance, const std::string& package_id, std::uint64_t generation,

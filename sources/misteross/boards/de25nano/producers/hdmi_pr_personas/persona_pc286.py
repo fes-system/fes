@@ -67,6 +67,9 @@ def _sha256(path: Path) -> str:
 
 
 def source_roots() -> set[str]:
+    _common.ensure_misteross_on_path()
+    from scripts import source_closure
+
     return {
         f"{_PC286_DIR}/rtl",
         f"{_PC286_DIR}/firmware",
@@ -74,8 +77,8 @@ def source_roots() -> set[str]:
         f"{_PC286_DIR}/sim/bootstrap.S",
         f"{_PC286_DIR}/sim/ata_pio_read.inc",
         f"{_PC286_DIR}/sim/int15_loadall.inc",
-        f"{_PC386_DIR}/firmware/vgabios",
-        f"{_PC386_DIR}/firmware/firmware.lock",
+        f"{_PC386_DIR}/firmware/fes_at",
+        *source_closure.imports("test_fes_i386_test386", _common.MISTEROSS),
         f"{_PC386_DIR}/toolchain.lock",
         f"{_PC386_DIR}/rtl",
         "boards/de25nano/pc386/derive.py",
@@ -151,6 +154,27 @@ def retarget_pr_computer_mailbox(source: bytes) -> bytes:
     return b"`define FES_MAILBOX_SYNC_RESET\n" + source + b"\n`undef FES_MAILBOX_SYNC_RESET\n"
 
 
+def retarget_pc286_storage(source: bytes) -> bytes:
+    """Reset the paged ATA endpoint on PR slot entry, independent of CPU reset."""
+    port = b"    input  wire         exec_reset,"
+    process = b"    always @(posedge clk) begin\n        response_valid <= 1'b0;"
+    if source.count(port) != 1 or source.count(process) != 1:
+        raise ValueError("pc286 paged storage reset boundary changed")
+    source = source.replace(port, b"    input  wire         slot_reset, exec_reset,")
+    # PR can retain the previous session's flops. Cancel any pending reply
+    # and invalidate all staged words before the host reads DiskInfo.
+    return source.replace(process, b"""    always @(posedge clk)
+    if (slot_reset) begin
+        response_valid <= 0; response_error <= 0; response_data <= 0;
+        waiting <= W_NONE; replied <= 0; step <= 0;
+        disk_state <= EMPTY; disk_frozen <= 0; frozen_saved <= 0;
+        disk_dirty <= 0; disk_error <= 0; disk_epoch <= 0; disk_clear <= 0;
+        disk_sectors <= 0; disk_cylinders <= 0; disk_heads <= 0; disk_spt <= 0;
+        disk_translation <= 0; disk_crc <= 0; staged_count <= 0;
+    end else begin
+        response_valid <= 1'b0;""")
+
+
 def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     """Drop DE10 display plane, swap demand-paged ATA, and bind ROM_HEX on pc286_system."""
     out = source
@@ -163,6 +187,8 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
     out = out[:start] + _SYSTEM_PLANE_REPLACEMENT + out[end:]
 
     replacements = (
+        (b"    parameter bit PROTECTED_ENTRY = 0\n",
+         b"    parameter bit PROTECTED_ENTRY = 1\n", 1),
         (b"    input wire clk, pixel_clk, pixel_locked,\n",
          b"    input wire clk, slot_reset, pixel_clk, pixel_locked,\n", 1),
         (b"    fes_computer_mailbox_core #(\n",
@@ -183,6 +209,8 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
          b"    wire [6:0] display_opcode;\n"
          b"    wire [7:0] display_index;\n"
          b"    wire [15:0] display_argument, display_response_data;\n", b"", 1),
+        (b"    fes_computer_storage #(.ENABLE_ATA_DISK(1)) storage (\n",
+         b"    fes_computer_storage #(.ENABLE_ATA_DISK(1)) storage (\n        .slot_reset(slot_reset),\n", 1),
         (b"    wire [5:0] disk_spt;\n",
          b"    wire [5:0] disk_spt;\n    wire [1:0] disk_translation;\n", 1),
         (b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_crc(disk_crc),\n",
@@ -195,6 +223,31 @@ def retarget_pc286_system(source: bytes, *, rom_hex: str) -> bytes:
          b"        .disk_heads(disk_heads), .disk_spt(disk_spt), .disk_translation(disk_translation),\n", 1),
         (b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_rdata(disk_rdata),\n",
          b"        .disk_ready(disk_ready), .disk_rvalid(disk_rvalid), .disk_error(disk_error), .disk_rdata(disk_rdata),\n", 2),
+        (b"    always @(posedge clk) begin\n"
+         b"        drained <= exec_reset && (drained || (bus_held && memory_idle && !disk_writer_busy));\n"
+         b"        machine_held <= drained && (machine_held || p0_reset);\n"
+         b"        ddr_hold <= drained && !verifying;\n"
+         b"        memory_reset <= machine_held || p0_reset || p1_reset || p2_reset;\n"
+         b"        reset <= machine_held || p0_reset || p1_reset || p2_reset || !memory_ready;\n"
+         b"    end\n",
+         b"    // PR can retain the previous persona's registers. Seed the held\n"
+         b"    // state while the slot is reset; otherwise drained=0 and the\n"
+         b"    // reset CPU's low HLDA can keep the DDR ports held forever.\n"
+         b"    always @(posedge clk) begin\n"
+         b"        if (slot_reset) begin\n"
+         b"            drained <= 1'b1;\n"
+         b"            machine_held <= 1'b1;\n"
+         b"            ddr_hold <= 1'b1;\n"
+         b"            memory_reset <= 1'b1;\n"
+         b"            reset <= 1'b1;\n"
+         b"        end else begin\n"
+         b"            drained <= exec_reset && (drained || (bus_held && memory_idle && !disk_writer_busy));\n"
+         b"            machine_held <= drained && (machine_held || p0_reset);\n"
+         b"            ddr_hold <= drained && !verifying;\n"
+         b"            memory_reset <= machine_held || p0_reset || p1_reset || p2_reset;\n"
+         b"            reset <= machine_held || p0_reset || p1_reset || p2_reset || !memory_ready;\n"
+         b"        end\n"
+         b"    end\n", 1),
         (b"    pc286_memory memory (\n",
          f'    pc286_memory #(.ROM_HEX("{rom_hex}")) memory (\n'.encode(), 1),
         (b"    pc386_disk disk (\n",
@@ -230,6 +283,9 @@ def build_pc286_firmware(fw_dir: Path) -> Path:
             "--defsym", "PC286_XMS=1",
             "--defsym", "PC286_ATA_WRITE=1",
             "--defsym", "PC286_SCREEN=1",
+            "--defsym", "PC286_FES_BIOS=1",
+            "--defsym", "PC286_AT_SYSTEM=1",
+            "--defsym", "PC286_PROTECTED_RETURN=1",
             "-o", str(bios_o),
             f"{_PC286_DIR}/sim/bootstrap.S",
         ],
@@ -326,7 +382,7 @@ def stage_sources(project: Path, output: Path) -> str:
     rom_hex = build_pc286_firmware(output / "firmware-pc286")
     shutil.copyfile(rom_hex, work / "pc286-rom.hex")
 
-    pc286_pipeline.build(yosys.path, misteross_root, work, diag.STEP_SOURCES)
+    pc286_pipeline.build(yosys.path, misteross_root, work, diag.STEP_SOURCES, protected=True)
     # Place step.json and pc286-rom.hex in work and reference both from work or misteross_root.
     derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
     storage_derived, _ = derive.retarget_storage((misteross_root / _COMMON_DIR / "rtl/fes_computer_storage.v").read_bytes())
@@ -341,7 +397,7 @@ def stage_sources(project: Path, output: Path) -> str:
         f"{_COMMON_DIR}/rtl/fes_computer_mailbox.v": retarget_pr_computer_mailbox(
             (BOARD / "shared-rtl/fes_computer_mailbox.v").read_bytes()
         ),
-        f"{_COMMON_DIR}/rtl/fes_computer_storage.v": storage_derived,
+        f"{_COMMON_DIR}/rtl/fes_computer_storage.v": retarget_pc286_storage(storage_derived),
         f"{_PC386_DIR}/rtl/pc386_ata.sv": ata_derived,
         f"{_PC386_DIR}/rtl/pc386_rtc.sv": rtc_derived,
         f"{_PC386_DIR}/rtl/pc386_vga.sv": vga_derived,
@@ -366,7 +422,7 @@ def stage_sources(project: Path, output: Path) -> str:
         "cores/fes-menu/rtl/fes_menu_reader.v",
     }
     machine_srcs: list[str] = []
-    for path in diag.MACHINE:
+    for path in diag.DE10_MACHINE:
         if path in drop:
             continue
         if path in derived_map:

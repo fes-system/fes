@@ -851,6 +851,9 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 		}
 		fmt.Fprintf(stdout, "%-14s %t\n", "Configured:", st.Configured)
 		fmt.Fprintf(stdout, "%-14s %t\n", "Running:", st.Running)
+		if st.DevModeKnown {
+			fmt.Fprintf(stdout, "%-14s %t\n", "DevMode:", st.DevMode)
+		}
 		if st.ListenAddr != "" {
 			fmt.Fprintf(stdout, "%-14s %s\n", "Listen:", st.ListenAddr)
 		}
@@ -933,6 +936,107 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 		return 0
 	default:
 		fmt.Fprintln(stderr, "usage: ssh [status|enable <user> <password> [port]|password <pw>|port <p>|disable]")
+		return 1
+	}
+}
+
+func printDevModeStatus(stdout io.Writer, st DevModeStatus) {
+	fmt.Fprintf(stdout, "%-14s %t\n", "Enabled:", st.Enabled)
+	fmt.Fprintf(stdout, "%-14s %t\n", "Hold:", st.Hold)
+}
+
+func (s *Session) cmdDevMode(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	ops := s.cfg.Tools.DevMode
+	if ops == nil {
+		fmt.Fprintln(stderr, "devmode: Developer Mode unavailable")
+		return 1
+	}
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "status":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "usage: devmode [status|on|off|hold on|hold off]")
+			return 1
+		}
+		if ops.Get == nil {
+			fmt.Fprintln(stderr, "devmode: status unavailable")
+			return 1
+		}
+		st, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "on":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: devmode on")
+			return 1
+		}
+		if ops.Get == nil || ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		cur, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		st, err := ops.Set(ctx, true, cur.Hold)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode on: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "off":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: devmode off")
+			return 1
+		}
+		if ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		st, err := ops.Set(ctx, false, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode off: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "hold":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintln(stderr, "usage: devmode hold <on|off>")
+			return 1
+		}
+		if ops.Get == nil || ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		cur, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		wantHold := args[1] == "on"
+		if wantHold && !cur.Enabled {
+			fmt.Fprintln(stderr, "devmode hold on: Developer Mode is disabled (run 'devmode on' first)")
+			return 1
+		}
+		st, err := ops.Set(ctx, cur.Enabled, wantHold)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode hold: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: devmode [status|on|off|hold on|hold off]")
 		return 1
 	}
 }

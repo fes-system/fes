@@ -139,6 +139,81 @@ What failed at 120 and 126 MHz, so that ports don't repeat it:
 The model's constraints are the sweep models', which do not time the DQ pins
 into the capture registers, so a port must still time its own read path.
 
+### With the read timed
+
+A capture register in the fabric cannot pass the real read check at 126 MHz.
+The word is valid at the chip for tCK + tOH − tAC = 4.9 ns, and the pins'
+spread between corners is wider than that. Registers in the DQ pins' own
+input cells can: their path from the pad moves far less between corners.
+The MiSTer shell offers that capture to ports as
+[`sys/fes_sdram_capture.v`](../sources/misteross/boards/de25nano/mister_shell/README.md)
+(a `capture_clock` in the port's `fes/sdram.toml`), and its fixture
+`mister.sdram-capture` is the measured case:
+
+- The 16 capture registers run on a second output of the controller's PLL,
+  the same 126 MHz set 6349 ps after the controller's clock in the IP. They
+  sample 10.32 ns after the `DRAM_CLK` edge that launches the word.
+- A register on the controller's clock takes the captured word 9.52 ns
+  later (a setup multicycle of 2, hold multicycle 0). The word reaches the
+  controller five clocks after the edge that puts READ on the pins, one
+  clock later than a MiSTer controller's own register at CAS 3, so the
+  controller's state machine waits one clock more.
+- `DRAM_CLK` leaves through the pin's DDIO cell, as above.
+- Quartus solved the IOPLL as N = 1, M = 63, VCO 3150 MHz, which gives the
+  read paths 0.060 ns of clock uncertainty.
+- The outputs have half a clock, 3.97 ns, to reach the chips. Against the
+  2.0 ns setup of the worst grade they missed by up to 0.14 ns; against the
+  fitted -6's 1.5 ns they pass, and the shell times a capture port's outputs
+  with that figure. Every other port keeps 2.0 ns.
+
+Worst slack over the four corners, Quartus Pro 26.3, in the build that was
+admitted with no unreviewed finding (23 December 2026):
+
+| Path | Setup | Hold |
+| --- | --- | --- |
+| `DRAM_DQ` to the capture registers (tAC 5.5 ns, tOH 2.5 ns) | +0.239 ns | +1.745 ns |
+| Capture registers to the controller's register | +3.614 ns | +0.254 ns |
+| Address and bank (1.5 ns / 1.0 ns) | +0.366 ns | +2.612 ns |
+| Commands and masks | +0.427 ns | +2.571 ns |
+| Write data | +0.430 ns | +0.656 ns |
+
+The read's worst setup was +0.696 ns in two earlier fits of the same design,
+so it moves by about 0.5 ns with placement. On kit J8G the fixture, which
+writes and reads back the whole first chip for ever in bursts of four, a
+scan about every two seconds, stayed green (every scan matching) for
+139 s or more, the whole of each run, in each of four runs.
+
+### On a PLL the core retunes
+
+An output of a retuned PLL cannot be such a clock. The HVIO IOPLL recalibrates
+when a retune changes N or M, and behind a first stage once after start-up, and
+then all its outputs rise together, whatever phases its IP set. The timing
+analysis does not know that: it signs off a phase that is not there.
+
+The Mega Drive showed it on kit J8G (24 December 2026). Its controller runs at
+107.386 MHz (NTSC) or 106.407 MHz (PAL), and its capture clock was a fourth
+output, 5.5 ns after the controller's in the IP. Timing closed, but every word
+read was the word of the read before it, in every launch: what a simulation of
+the core shows with the capture clock moved to 0 ns. Another PLL reset after the
+recalibration changed nothing, nor did writing every C counter word back,
+preset and VCO tap included, before that reset.
+
+What survives is an output's high time, a count of VCO periods. The shell
+therefore gives the capture clock no phase: it rises with the controller's
+clock, stays high for the phase asked for, to the nearest whole VCO period, and
+is inverted on its way to the capture registers. With 9 of 14 periods, 5.99 ns
+at the NTSC rate, the kit read every word right in all 11 launches of seven test
+cartridges, NTSC and PAL, whose program compares the whole cartridge over and
+over.
+
+Worst slack over the four corners in that build, Quartus Pro 26.3, a 9.311 ns
+clock:
+
+| Path | Setup | Hold |
+| --- | --- | --- |
+| `DRAM_DQ` to the capture registers | +0.940 ns | +2.292 ns |
+| Capture registers to the controller's falling edge, 7.98 ns later | +1.482 ns | +3.321 ns |
+
 ## Where the figures live
 
 - [`parts.toml`](../sources/misteross/cores/fes-common/rtl/sdram/parts.toml):
@@ -151,7 +226,10 @@ into the capture registers, so a port must still time its own read path.
   and the MiSTer shell (`mister_shell/build.py`, `SDRAM_CAS` and
   `SDRAM_TOH_NS`) constrain `DRAM_DQ` with the -6 tAC and tOH. Their tests
   keep them equal to `parts.toml`. The shell refuses a port controller clock
-  above 100 MHz at CAS 2 or 166.667 MHz at CAS 3.
+  above 100 MHz at CAS 2 or 166.667 MHz at CAS 3. The outputs' setup is 1.5 ns
+  in the RAM tester's SDC and, for a port read through the shell's capture,
+  in `mister_shell/build.py` (`SDRAM_CAPTURE_SETUP_NS`); the shell's SDC
+  keeps the worst grade's 2.0 ns for its other ports.
 - MiSTer ports describe their controller's read in
   their fork's `fes/sdram.toml` ([MiSTer ports](mister-ports.md), the
   [shell README](../sources/misteross/boards/de25nano/mister_shell/README.md));

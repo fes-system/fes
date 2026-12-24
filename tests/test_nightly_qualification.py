@@ -1,14 +1,17 @@
 from dataclasses import replace
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import nightly_qualification as nightly
@@ -20,6 +23,99 @@ COMPATIBLE = {"abi": {"id": "fes.application", "major": 1, "minor": 0}, "interfa
 
 def SOURCE_KEY(source, recipe):
     return nightly.acceptance_key("a fixed package build", recipe)
+
+
+class BuildLogTest(unittest.TestCase):
+    """Each build runs the tree's own core_dev and writes to its own log."""
+
+    def build(self, script):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "tree/scripts").mkdir(parents=True)
+        (root / "tree/scripts/core_dev.py").write_text(
+            "import json, pathlib, sys\nout = pathlib.Path(sys.argv[-1])\nout.mkdir()\n" + script)
+        self.log = root / "logs/de10-nano-fes.pong.log"
+        self.stderr = io.StringIO()
+        with redirect_stderr(self.stderr):
+            return nightly.build_package("1" * 40, nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
+                                         60, {"tree": root / "tree"})
+
+    def test_output_goes_to_the_log_and_not_the_job(self):
+        result = self.build("print('route ok', sys.argv[1:6])\n"
+                            "(out / 'prepared.json').write_text(json.dumps({'core_id': 'fes.pong'}))\n")
+        self.assertEqual(result, {"core_id": "fes.pong"})
+        self.assertIn("route ok ['prepare', '--board', 'de10-nano', '--core', 'fes.pong']", self.log.read_text())
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_failure_names_its_reason_and_repeats_the_end_of_the_log(self):
+        with self.assertRaisesRegex(ValueError, "recipe failed; build log .*de10-nano-fes.pong.log"):
+            self.build("for n in range(200): print('line', n)\nprint('setup slack -0.561', file=sys.stderr)\n"
+                       "(out / 'failure.json').write_text(json.dumps({'error': 'selected fes.pong recipe failed'}))\n"
+                       "sys.exit(1)\n")
+        shown = self.stderr.getvalue()
+        self.assertIn("de10-nano/fes.pong build| setup slack -0.561", shown)
+        self.assertIn("build| line 199", shown)
+        self.assertNotIn("build| line 5\n", shown)
+        self.assertIn("line 5\n", self.log.read_text())
+
+    def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
+        with self.assertRaisesRegex(ValueError, "build ended with 3"):
+            self.build("sys.exit(3)\n")
+
+
+class RemoteBuildTest(unittest.TestCase):
+    """A DE25 cell is prepared on a Quartus host through quartus_jobs remote."""
+
+    def command(self, core="fes.zx81", native=None):
+        recipe = nightly.recipes.recipe_for(core, board="de25-nano")
+        argv = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200, native)
+        split = argv.index("--")
+        self.assertEqual(argv[split + 1:-1], ["bash", "-c"])
+        # Without the producer's own line, which the Quartus lease guard refuses to start here.
+        self.assertEqual(subprocess.run(["bash", "-n", "-c", argv[-1].rpartition("\n")[0]]).returncode, 0)
+        return argv[:split], argv[-1]
+
+    def test_it_uses_a_local_host_and_copies_the_package_back(self):
+        options, script = self.command()
+        self.assertIn("--no-burst", options)  # Cloud time needs Deano's word.
+        for name, value in (("--host", "auto"), ("--commit", "1" * 40), ("--cap-minutes", "120"),
+                            ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
+            self.assertEqual(options[options.index(name) + 1], value)
+        self.assertNotIn("--needs-toolchain", options)
+        self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
+        # The toolchains quartus_jobs authenticated, and no cache shared with pull requests.
+        run = "/data/projects/fes-quartus/runs/one"
+        shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
+                                         + 'echo "$FES_CORE_TOOLCHAIN_ROOT $FES_CACHE_ROOT"'], text=True,
+                                        env=dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                                                 FES_CACHE_ROOT="/shared"))
+        self.assertEqual(shown.split(), ["/tools", "/data/projects/fes-quartus/nightly-cache"])
+        self.assertNotIn("FES_DISTRIBUTION", script)
+
+    def test_a_yosys_front_end_needs_a_host_with_that_toolchain(self):
+        options, _ = self.command("fes.pc386")
+        self.assertEqual(options[options.index("--needs-toolchain") + 1], "pc386")
+
+    def test_a_native_cell_is_assembled_on_the_host(self):
+        _, script = self.command(native=dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40))
+        self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
+                      + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
+
+    def test_a_distribution_is_checked_out_at_its_own_commit(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(nightly.cores, "DISTRIBUTION", Path(directory)):
+            for args in (["init", "-q"], ["remote", "add", "origin", "https://example.invalid/distribution"],
+                         ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                          "--allow-empty", "-m", "pins"]):
+                subprocess.run(["git", "-C", directory, *args], check=True)
+            head = subprocess.check_output(["git", "-C", directory, "rev-parse", "HEAD"], text=True).strip()
+            _, script = self.command()
+            self.assertIn("https://example.invalid/distribution " + head, script)
+            self.assertIn("export FES_DISTRIBUTION={run}/distribution", script)
+            (Path(directory) / "cores.toml").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "clean distribution"):
+                self.command()
 
 
 class NightlyTest(unittest.TestCase):
@@ -51,7 +147,8 @@ class NightlyTest(unittest.TestCase):
             "owned@" + change for change in self.changes.get(recipe.core_id, ()) if built < change <= head])
         self.manifest = dict(COMPATIBLE)
         self.patch(nightly, "package_manifest", side_effect=self.package_manifest)
-        self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
+        self.build = self.prepare
+        self.patch(nightly, "build_package", side_effect=self.build_package)
         self.natives = []
         self.patch(nightly.cores, "natives", side_effect=lambda: self.natives)
 
@@ -63,6 +160,15 @@ class NightlyTest(unittest.TestCase):
         p = patch.object(obj, name, **kwargs)
         self.addCleanup(p.stop)
         return p.start()
+
+    def build_package(self, sha, recipe, output, log, seconds, native=None):
+        main = self.sha
+        if native:
+            self.sha = native["assembled"]
+        try:
+            return self.build(recipe.core_id, output, recipe.board)
+        finally:
+            self.sha = main
 
     def prepare(self, core, folder, board):
         self.built.append((self.sha, core))
@@ -91,7 +197,7 @@ class NightlyTest(unittest.TestCase):
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families, pcxt_com="success",
+                                                 families=self.families,
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
@@ -110,18 +216,18 @@ class NightlyTest(unittest.TestCase):
         self.run_batch()
         binding, original = next((b, r) for b, r in self.requests() if r["core"] == "fes.menu")
         recipe = nightly.recipes.recipe_for("fes.menu")
-        args = self.store, self.sha, recipe, None, original["build"], original["inputs"], None
+        args = self.store, self.sha, recipe, original["build"], original["inputs"], None
         builds = list(self.built)
         self.sha = "2" * 40  # Later corrected policy, same staged artifact.
-        replacement = nightly.qualify(*args, replaces=binding, spool_only=True)
+        replacement = nightly.spool(self.store, nightly.stage(*args, replaces=binding))
         request = nightly.read(self.store / "requests" / replacement)["request"]
         self.assertEqual(request, dict(original, replaces=binding, policy_main=self.sha))
         self.assertNotEqual(binding, replacement)
         self.answer(replacement)
-        obj = nightly.qualify(*args, replaces=binding)
+        obj = nightly.accept_staged(self.store, nightly.stage(*args, replaces=binding), None)
         self.assertEqual(nightly.read(self.store / "objects" / obj / "qualification.json")["request"], request)
         with self.assertRaisesRegex(ValueError, "candidate missing"):
-            nightly.qualify(*args[:4], "missing", "missing", None, replaces=binding)
+            nightly.stage(*args[:3], "missing", "missing", None, replaces=binding)
         self.assertEqual(self.built, builds)
 
     def test_superseded_gate_replaces_a_retained_package_request(self):
@@ -132,9 +238,9 @@ class NightlyTest(unittest.TestCase):
         binding = nightly.digest(nightly.encoded(retained))
         nightly.write(self.store / "requests" / binding, nightly.encoded(dict(request=retained, locations={})))
         recipe = nightly.recipes.recipe_for("fes.menu")
-        args = self.store, original["main"], recipe, None, original["build"], original["inputs"], None
+        args = self.store, original["main"], recipe, original["build"], original["inputs"], None
         self.sha = "2" * 40  # Corrected policy.
-        replacement = nightly.qualify(*args, replaces=binding, spool_only=True)
+        replacement = nightly.spool(self.store, nightly.stage(*args, replaces=binding))
         request = nightly.read(self.store / "requests" / replacement)["request"]
         self.assertEqual(request, dict(original, replaces=binding, policy_main=self.sha))
 
@@ -174,14 +280,6 @@ class NightlyTest(unittest.TestCase):
             "fes.demo": demo} if board == "de10-nano" else {})
         self.patch(nightly.cores.core_family, "load", return_value=dict(
             cores=("fes.demo",), simulations={"demo": {"full": ("sim-fes-demo",)}}))
-
-        def prepare_native(native, recipe, output):
-            main, self.sha = self.sha, native["assembled"]
-            try:
-                return self.prepare(recipe.core_id, output, recipe.board)
-            finally:
-                self.sha = main
-        self.patch(nightly, "prepare_native", side_effect=prepare_native)
         self.families["demo"] = "success"
         return demo
 
@@ -294,10 +392,152 @@ class NightlyTest(unittest.TestCase):
         runner.side_effect = lambda argv, **kwargs: subprocess.CompletedProcess(argv, 4)
         with self.assertRaises(nightly.AwaitingEvidence):
             nightly.gate(self.store, "/worker", request)
+        runner.side_effect = subprocess.TimeoutExpired("/worker", nightly.GATE_SECONDS)
+        with self.assertRaises(nightly.AwaitingEvidence):
+            nightly.gate(self.store, "/worker", request)
         self.answer(nightly.digest(nightly.encoded(request)))
         runner.reset_mock()
         self.assertEqual(nightly.gate(self.store, "/worker", request)["verdict"], "PASS")
         runner.assert_not_called()
+
+    def farm(self, on_request=lambda request, timeout: None):
+        """Configure a kit worker that passes every request after on_request."""
+        worker = self.store / "worker"
+        worker.write_text("#!/bin/true\n")
+        worker.chmod(0o755)
+        self.config["accept"] = str(worker)
+
+        def run(argv, **kwargs):
+            if argv[0] == "git":
+                return subprocess.CompletedProcess(argv, 0)
+            self.assertEqual(argv, [str(worker)])
+            request = nightly.json.loads(kwargs["input"])
+            on_request(request, kwargs["timeout"])
+            evidence = ("evidence for " + request["core"]).encode()
+            identity = nightly.digest(evidence)
+            (self.store / "evidence" / identity).write_bytes(evidence)
+            return subprocess.CompletedProcess(argv, 0, stdout=nightly.encoded(dict(
+                request_sha256=nightly.digest(kwargs["input"]), verdict="PASS", kit="B", restored=True,
+                evidence_sha256=identity)))
+        nightly.subprocess.run.side_effect = run
+
+    def cells(self):
+        return nightly.read(self.store / "state.json")["cells"]
+
+    def test_next_core_builds_while_the_last_one_is_on_a_kit(self):
+        second_built, tested, running = threading.Event(), [], []
+
+        def on_request(request, timeout):
+            running.append(request["core"])
+            self.assertEqual(len(running), 1)  # DE10 cells take one kit at a time.
+            self.assertTrue(second_built.wait(10), "the build waited for the kit")
+            tested.append(request["core"])
+            running.pop()
+        self.farm(on_request)
+
+        def prepare(core, folder, board):
+            result = self.prepare(core, folder, board)
+            if len(self.built) == 2:
+                # The next build starts while the main thread records the first.
+                name, deadline = board + "/" + self.built[0][1], time.monotonic() + 10
+                while "pending" not in self.cells()[name] and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(self.cells()[name]["pending"]["error"], "kit test in progress")
+                second_built.set()
+            return result
+        self.build = prepare
+        self.run_batch()
+        self.assertEqual(tested, [core for _, core in self.built])
+        self.assertEqual(len(tested), 2)
+        for cell in self.cells().values():
+            self.assertIn("object", cell)
+            self.assertNotIn("pending", cell)
+
+    def test_boards_build_side_by_side_within_their_own_limits(self):
+        pong = nightly.recipes.recipe_for("fes.pong")
+        self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
+            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.riscv")})
+        self.patch(nightly, "simulation_blocker", return_value=None)
+        self.patch(nightly, "stage", side_effect=ValueError("built"))
+        lock, running, peak = threading.Lock(), dict.fromkeys(nightly.BUILDS, 0), dict.fromkeys(nightly.BUILDS, 0)
+        together = threading.Barrier(sum(nightly.BUILDS.values()))
+
+        def stage(store, sha, recipe, *args, **kwargs):
+            with lock:
+                running[recipe.board] += 1
+                peak[recipe.board] = max(peak[recipe.board], running[recipe.board])
+            # One DE10 and two DE25 builds must be running at the same time.
+            if (recipe.board, recipe.core_id) in (("de10-nano", "fes.pong"), ("de25-nano", "fes.pong"),
+                                                  ("de25-nano", "fes.menu")):
+                together.wait(10)
+            with lock:
+                running[recipe.board] -= 1
+            raise ValueError("built")
+        nightly.stage.side_effect = stage
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(peak, nightly.BUILDS)
+        self.assertEqual(nightly.stage.call_count, 6)
+        self.assertEqual({cell["pending"]["error"] for cell in self.cells().values()}, {"built"})
+        self.assertTrue(all("base" in cell["pending"] for cell in self.cells().values()))
+
+    def test_one_failed_kit_test_does_not_hold_the_others(self):
+        def on_request(request, timeout):
+            if request["core"] == "fes.menu":
+                raise subprocess.CalledProcessError(1, "worker")
+        self.farm(on_request)
+        self.assertEqual(self.run_batch(), 1)
+        cells = self.cells()
+        self.assertIn("non-zero exit", cells["de10-nano/fes.menu"]["pending"]["error"])
+        self.assertIn("base", cells["de10-nano/fes.menu"]["pending"])
+        self.assertIn("object", cells["de10-nano/fes.pong"])
+
+    def test_needs_image_skips_the_cell_without_failing_or_qualifying_it(self):
+        self.farm()
+        passing = nightly.subprocess.run.side_effect
+
+        def run(argv, **kwargs):
+            if argv[0] != "git" and nightly.json.loads(kwargs["input"])["core"] == "fes.menu":
+                return subprocess.CompletedProcess(argv, 5, stdout=b"needs image: the kit image boots another MENU\n")
+            return passing(argv, **kwargs)
+        nightly.subprocess.run.side_effect = run
+        self.patch(nightly, "publish_releases", return_value=False)
+        self.assertEqual(self.run_batch(), 0)
+        cells = self.cells()
+        menu = cells["de10-nano/fes.menu"]
+        self.assertNotIn("object", menu)
+        self.assertTrue(menu["pending"]["needs_image"])
+        self.assertEqual(menu["pending"]["error"], "needs image: the kit image boots another MENU")
+        self.assertIn("base", menu["pending"])
+        self.assertIn("object", cells["de10-nano/fes.pong"])
+        self.assertFalse(list((self.store / "verdicts").glob("*")))
+
+    def test_late_batch_starts_no_build_and_still_publishes(self):
+        clock = self.patch(nightly.time, "monotonic", return_value=0.0)
+        self.farm()
+
+        def prepare(core, folder, board):
+            clock.return_value = nightly.LAST_BUILD_SECONDS + 1.0
+            return self.prepare(core, folder, board)
+        self.build = prepare
+        publish = self.patch(nightly, "publish_releases", return_value=False)
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(len(self.built), 1)
+        late = next(cell for cell in self.cells().values() if "object" not in cell)
+        self.assertIn("no time left tonight to rebuild", late["pending"]["error"])
+        publish.assert_called_once()
+
+    def test_kit_test_stops_at_the_batch_deadline(self):
+        clock = self.patch(nightly.time, "monotonic", return_value=0.0)
+        timeouts = []
+        self.farm(lambda request, timeout: timeouts.append(timeout))
+        self.run_batch()
+        self.assertEqual(timeouts, [nightly.GATE_SECONDS] * 2)
+        request = dict(core="fes.pong")
+        clock.return_value = 100.0
+        nightly.gate(self.store, self.config["accept"], request, deadline=130.0)
+        self.assertEqual(timeouts[-1], 30.0)
+        with self.assertRaisesRegex(nightly.AwaitingEvidence, "no time left tonight"):
+            nightly.gate(self.store, self.config["accept"], request, deadline=100.0)
 
     def test_batch_failure_retry_and_compatible_fallback(self):
         previous = self.seed()
@@ -360,7 +600,7 @@ class NightlyTest(unittest.TestCase):
         dist = "https://github.com/fes-system/fes-distribution/actions/runs/{}/attempts/1"
         def receipt(n, pins, status):
             path = self.store / f"receipt-{n}.json"
-            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, pcxt_com="success",
+            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
                                                   families=dict(self.families, demo=status), run_url=dist.format(n),
                                                   fes_run_url=fes, distribution=pins)))
             return path
@@ -387,18 +627,11 @@ class NightlyTest(unittest.TestCase):
 
     def test_de10_ramtest_gates_on_its_shared_unit_families(self):
         recipe = nightly.recipes.recipe_for("fes.ramtest", board="de10-nano")
-        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"),
-                       pcxt_com="success")
+        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"))
         self.assertIsNone(nightly.simulation_blocker(receipt, recipe))
         for family in ("application", "pong"):
             failing = dict(receipt, families=dict(receipt["families"], **{family: "failure"}))
             self.assertIn(family, nightly.simulation_blocker(failing, recipe))
-
-    def test_pcxt_com_gates_only_the_pcxt_cell(self):
-        receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
-                       pcxt_com="failure")
-        self.assertIsNone(nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.menu")))
-        self.assertIn("COM", nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.pcxt-dos")))
 
     def test_new_software_needs_its_own_admission_and_corruption_fails_closed(self):
         previous = self.seed()
@@ -471,12 +704,11 @@ class NightlyTest(unittest.TestCase):
         self.sha = "2" * 40
         self.changes["fes.pong"] = [self.sha]
         self.keys["fes.pong"] = "new pong"
-        prepare = nightly.core_dev.prepare.side_effect
-        nightly.core_dev.prepare.side_effect = RuntimeError("route failed")
+        self.build = Mock(side_effect=ValueError("route failed"))
         self.assertEqual(self.run_batch(), 1)
         cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]
         self.assertIn("route failed", cell["pending"]["error"])
-        nightly.core_dev.prepare.side_effect = prepare
+        self.build = self.prepare
         self.sha = "3" * 40
         self.assertEqual(self.run_batch(), 1)  # Prepared again, now awaiting its kit verdict.
         self.assertEqual(self.built[-1], ("3" * 40, "fes.pong"))
@@ -484,19 +716,28 @@ class NightlyTest(unittest.TestCase):
     def test_incompatible_contract_major_or_request_rebuilds(self):
         self.seed()
         self.sha = "2" * 40
-        self.manifest = dict(COMPATIBLE, abi={"id": "fes.application", "major": 0, "minor": 9})
+        older = dict(COMPATIBLE, abi={"id": "fes.application", "major": 0, "minor": 9})
+        self.patch(nightly, "package_manifest", side_effect=lambda directory: older if nightly.read(
+            directory / "prepared.json")["sources"]["misteross"] == "1" * 40 else COMPATIBLE)
         self.run_batch()
         self.assertIn(("2" * 40, "fes.menu"), self.built)
         self.assertIn(("2" * 40, "fes.pong"), self.built)
-        self.manifest = dict(COMPATIBLE)
         self.sha = "3" * 40
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
-                                                 pcxt_com="success",
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)
         self.assertNotIn(("3" * 40, "fes.pong"), self.built)
+
+    def test_new_package_declaring_an_unoffered_interface_fails_before_the_kit(self):
+        self.manifest = dict(COMPATIBLE, interfaces=[
+            {"id": "fes.expansion.unlisted", "major": 1, "minor": 0, "required": False}])
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.requests(), [])
+        cells = nightly.read(self.store / "state.json")["cells"]
+        self.assertTrue(all("fes.expansion.unlisted 1.x is no longer offered" in c["pending"]["error"]
+                            for c in cells.values()))
 
     def test_changed_hil_requires_new_kit_verdict_for_identical_archive(self):
         self.seed()

@@ -42,6 +42,22 @@ class RuntimeChecks(unittest.TestCase):
         self.assertIsNotNone(target)
         self.assertIn('run-tests', target.group(1).split())
 
+    def test_runtime_test_targets_run_archive_audit_without_hardcoded_count(self):
+        makefile = (ROOT / 'sources/libmister-runtime/Makefile').read_text()
+        for name in ('test-routine', 'test'):
+            with self.subTest(target=name):
+                match = re.search(rf'(?m)^{name}:[^\n]*\n((?:\t[^\n]*\n)+)', makefile)
+                self.assertIsNotNone(match)
+                recipe = match.group(1).splitlines()
+                active_idx = next((i for i, line in enumerate(recipe) if '$(MAKE) active-tree-test' in line), None)
+                audit_idx = next((i for i, line in enumerate(recipe) if '$(MAKE) archive-audit' in line), None)
+                self.assertIsNotNone(active_idx)
+                self.assertIsNotNone(audit_idx)
+                self.assertGreater(audit_idx, active_idx)
+        audit = re.search(r'(?m)^archive-audit:[^\n]*\n((?:\t[^\n]*\n)+)', makefile)
+        self.assertIsNotNone(audit)
+        self.assertIsNone(re.search(r'member_count["\']?\s*(?:==|=|-eq)\s*["\']?\d+', audit.group(1)))
+
     def fixture(self, root, dependent=True, stale=False):
         for header in HEADERS:
             path = root / header

@@ -170,7 +170,7 @@ type prAudioCapturePort struct {
 	active  bool
 	csrRead int
 	popRead int
-	cleared bool
+	clears  int
 }
 
 func (p *prAudioCapturePort) Read32(off uint32) (uint32, error) {
@@ -189,10 +189,10 @@ func (p *prAudioCapturePort) Read32(off uint32) (uint32, error) {
 }
 
 func (p *prAudioCapturePort) Write32(off, value uint32) error {
-	if !p.active || off != 0x28 || value != 0x01 || p.cleared {
+	if !p.active || off != 0x28 || value != 0x01 || p.clears >= 2 {
 		return errors.New("DE25: invalid PR audio capture batch write")
 	}
-	p.cleared = true
+	p.clears++
 	store32(uintptr(prShellBridgeBase)+0x28, 0x01)
 	return nil
 }
@@ -476,6 +476,21 @@ func (b *PRShellHPSWindowBackend) CpuHdmiCaptureSlice(offset, length uint64) ([]
 		return nil, errors.New("de25-pr-shell: HPS window is not open")
 	}
 	return win.GrantSlice(offset, length)
+}
+
+// PagedAtaWindow returns the current grant for the persona's ATA server. The
+// session stops that server before it revokes or replaces the grant.
+func (b *PRShellHPSWindowBackend) PagedAtaWindow() (*hpswindow.Window, error) {
+	b.mu.Lock()
+	win := b.win
+	b.mu.Unlock()
+	if win == nil || !win.Ready() {
+		return nil, errors.New("de25-pr-shell: HPS window is not open")
+	}
+	if err := win.Check(); err != nil {
+		return nil, err
+	}
+	return win, nil
 }
 
 // ReleaseAfterQuiesce revokes the bounded HPS window after persona stop/quiesce.

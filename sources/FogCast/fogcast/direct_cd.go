@@ -16,6 +16,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+	case protocol.N64Platform:
+		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64Boot, "cartridge"
 	case protocol.DreamcastPlatform:
 		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
 	case protocol.PsxPlatform:
@@ -51,7 +53,7 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 	for _, p := range packages {
 		d := p.Descriptor
 		if d.Core.ID == entry.CoreID && d.Target.ProgrammingProfile == profile &&
-			d.Format == 2 && directCDPackageTakesDisc(d) {
+			(d.Format == 2 || d.Format == 6) && directCDPackageTakesDisc(d) {
 			if entry.PackageID != "" {
 				return catalog.CoreEntry{}, directCDPackageError("install only one " + name + " package")
 			}
@@ -71,6 +73,8 @@ func directMediaFile(game catalog.Game) bool {
 		return catalog.IsDreamcastImage(game.RelativePath)
 	case protocol.NeoGeoPlatform:
 		return catalog.IsNeoGeoCartridge(game.RelativePath)
+	case protocol.N64Platform:
+		return catalog.IsN64Cartridge(game.RelativePath)
 	case protocol.ArcadePlatform:
 		return catalog.IsArcadeGame(game.RelativePath)
 	}
@@ -78,7 +82,7 @@ func directMediaFile(game catalog.Game) bool {
 }
 
 // directCDPackageTakesDisc accepts an application that requires its media,
-// or a MiSTer shell port that streams its files, as the PSX and Neo Geo ports do.
+// or a MiSTer shell port that streams its files, as the PSX, Neo Geo and N64 ports do.
 func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
 	if d.Core.ID == protocol.DreamcastCore {
 		return protocol.DeclaresDreamcast(d)
@@ -121,7 +125,7 @@ func (s *Service) readDreamcast(ctx context.Context, id string, disc bool) (*cat
 	return image, nil
 }
 
-func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia, string, error) {
+func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.Descriptor) (*coreEntryMedia, string, error) {
 	game, err := s.Game(ctx, id)
 	if err != nil {
 		return nil, "", err
@@ -137,13 +141,45 @@ func (s *Service) readDirectCD(ctx context.Context, id string) (*coreEntryMedia,
 	case protocol.MegaCDPlatform:
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
-		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge and BIOS"
+		bios := s.neoGeoBIOS
+		var fwSlot *corepackage.FirmwareSlotDescriptor
+		if core.Format == 6 && core.Firmware != nil {
+			for i := range core.Firmware.Slots {
+				if core.Firmware.Slots[i].Delivery == "mister-neogeo-pack" {
+					fwSlot = &core.Firmware.Slots[i]
+					if p := s.misterBootROMs[fwSlot.ID]; p != "" {
+						bios = p
+					}
+					break
+				}
+			}
+		}
+		if fwSlot != nil {
+			slot := *fwSlot
+			open = func(ctx context.Context, root, cart, biosDir string) (*catalog.PceCDImage, error) {
+				return catalog.OpenNeoGeoWithSlot(ctx, root, cart, biosDir, slot)
+			}
+		} else {
+			open = catalog.OpenNeoGeo
+		}
+		what = "Neo Geo cartridge and BIOS"
+		image, err := open(ctx, root.Path, game.RelativePath, bios)
+		if err != nil {
+			return nil, "", &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+				Message: "could not prepare " + what + ": " + err.Error(), Cause: err}
+		}
+		return &coreEntryMedia{ReadCloser: image, size: image.Size, stream: true}, image.Digest, nil
+	case protocol.N64Platform:
+		open, bios, what = catalog.OpenN64, s.n64Boot, "N64 cartridge and boot ROM"
 	case protocol.DreamcastPlatform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
 		open, bios = catalog.OpenPsxCD, s.psxBIOS
 	case protocol.ArcadePlatform:
-		open, bios, what = catalog.OpenArcade, "", "arcade game"
+		open = func(ctx context.Context, root, mra, _ string) (*catalog.PceCDImage, error) {
+			return catalog.OpenArcade(ctx, root, mra, protocol.DeclaresArcadeRotation(core))
+		}
+		bios, what = "", "arcade game"
 	}
 	image, err := open(ctx, root.Path, game.RelativePath, bios)
 	if err != nil {

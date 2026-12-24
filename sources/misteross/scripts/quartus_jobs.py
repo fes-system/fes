@@ -15,7 +15,7 @@ a free slot.
         nothing. --needs-vendor de25 (or FES_QUARTUS_NEEDS_VENDOR=de25) requires
         the Terasic resource zip on a burst host before that host is chosen.
 
-    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] -- COMMAND...
+    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] [--fetch DIR] -- COMMAND...
         Check a pushed commit out, clean, into a new run directory under
         /data/projects/fes-quartus on the chosen host and run COMMAND there
         from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
@@ -28,6 +28,8 @@ a free slot.
         The current run stays intact
         until returned to its caller; later automatic pruning preserves
         `package/`, final bitstreams, logs and reports while slimming it.
+        --fetch DIR copies the job's `{run}/package` to the new directory DIR
+        here once the job has ended, also when it failed and left one.
 
     quartus_jobs.py prune [--slim] [--dry-run] [--json]
         Delete completed runs outside the host retention window and slim the
@@ -94,6 +96,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
@@ -137,7 +140,7 @@ SSH = ("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAli
 # Run on the probed host, with the slot paths as arguments: which are held and
 # how much memory is available. Standard library only, no source tree needed.
 PROBE = r"""
-import json, os, sys
+import json, os, shutil, sys
 def key(path):
     try: s = os.stat(path)
     except OSError: return None
@@ -255,6 +258,10 @@ for holder, peak in held_peaks.items():
 reserved = sum(max(0, peak - tree_rss(top)) for top, peak in groups.items())
 committed = sum(groups.values())
 
+def free_disk(path):
+    while not os.path.isdir(path): path = os.path.dirname(path)
+    return shutil.disk_usage(path).free // 1024 ** 3
+
 def command(pid):
     try: return open("/proc/%d/cmdline" % pid, "rb").read(4096).replace(b"\0", b" ").decode(errors="replace").strip()[:120]
     except OSError: return ""
@@ -265,6 +272,7 @@ print(json.dumps({"slots": {p: key(p) in held for p in config["slots"]},
                   "available_kib": mem["MemAvailable"], "reserved_kib": reserved,
                   "committed_kib": committed, "pool_cap_kib": config.get("pool_cap_kib"),
                   "host_reserve_kib": config.get("host_reserve_kib", 0),
+                  "free_disk_gib": free_disk(config["projects"]),
                   "home": os.path.expanduser("~")}))
 """.replace("__HOLDER_CLASSES__", repr(quartus_workloads.HOLDER_CLASSES))
 
@@ -285,7 +293,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
             if prior is None or peak_gib > prior["full_peak_gib"]:
                 peaks[path] = {"edition": name, "full_peak_gib": peak_gib, "fit_peak_gib": fit_gib}
     cap = None if pool.ram_gib is None else pool.ram_gib - (pool.reserve_gib or 0)
-    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS,
+    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS, "projects": PROJECTS,
                          "pool_cap_kib": None if cap is None else cap * 1024 * 1024,
                          "host_reserve_kib": (pool.reserve_gib or 0) * 1024 * 1024},
                         separators=(",", ":"))
@@ -336,6 +344,9 @@ def not_ready_reason(p: dict, edition: str, workload: dict | None = None) -> str
     if cap is not None and committed_after > cap:
         reasons.append(f"committed peaks would be {committed_after // gib} GiB, "
                        f"above the {cap // gib} GiB pool cap")
+    # A run there would refuse to start (exit 75); wait or use another host.
+    if p.get("free_disk_gib", MIN_FREE_GIB) < MIN_FREE_GIB:
+        reasons.append(f"{PROJECTS} has {p['free_disk_gib']} GiB free, under {MIN_FREE_GIB} GiB")
     return " and ".join(reasons) or None
 
 
@@ -1405,7 +1416,40 @@ def notify(summary: dict) -> None:
 
 
 _FINAL_BITSTREAM_SUFFIXES = {".rbf", ".sof", ".pof", ".jic", ".svf"}
-_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | {".log", ".rpt", ".summary"}
+_FINAL_PACKAGE_SUFFIXES = {".fcore"}
+_PRESERVED_SUFFIXES = _FINAL_BITSTREAM_SUFFIXES | _FINAL_PACKAGE_SUFFIXES | {".log", ".rpt", ".summary"}
+_PRESERVED_BUILD_EVIDENCE_NAMES = frozenset({
+    "manifest.toml",
+    "build-summary.json",
+    "build-inputs.json",
+    "signoff-timing.json",
+    "rom-map.json",
+    "execution.json",
+})
+_PRESERVED_BUILD_EVIDENCE_SUFFIXES = (".build-inputs.json",)
+
+
+def _is_preserved_artifact(path: Path, *, source_tree: Path | None = None,
+                           run_dir: Path | None = None) -> bool:
+    """Whether slimming keeps this file (bitstreams, packages, reports, build evidence).
+
+    When rescuing from ``src/``, evidence filenames are only kept inside a
+    ``build/`` directory so tracked source files are never copied into
+    ``artifacts/src/``. When cleaning ``run_dir``, evidence filenames are kept
+    only under ``artifacts/`` (rescued from ``src/``) or ``out/`` so staging
+    directories such as ``result/package-out/`` are still removed.
+    """
+    if path.suffix.lower() in _PRESERVED_SUFFIXES:
+        return True
+    name = path.name.lower()
+    if name not in _PRESERVED_BUILD_EVIDENCE_NAMES and not name.endswith(_PRESERVED_BUILD_EVIDENCE_SUFFIXES):
+        return False
+    if source_tree is not None:
+        return "build" in path.relative_to(source_tree).parts
+    if run_dir is not None:
+        parts = path.relative_to(run_dir).parts
+        return bool(parts) and parts[0] in {"artifacts", "out"}
+    return True
 
 
 def _pid_is_live(pid: int, start: str) -> bool | None:
@@ -1579,7 +1623,7 @@ def _slim_run(run_dir: Path) -> int:
                     removed += 1
             for name in files:
                 original = here / name
-                if original.is_symlink() or original.suffix.lower() not in _PRESERVED_SUFFIXES:
+                if original.is_symlink() or not _is_preserved_artifact(original, source_tree=source_tree):
                     continue
                 relative = original.relative_to(source_tree)
                 destination = run_dir / "artifacts" / "src" / relative
@@ -1599,7 +1643,7 @@ def _slim_run(run_dir: Path) -> int:
         for name in files:
             path = here / name
             if (path == run_dir / "result.json" or path == run_dir / "run.pid"
-                    or path.suffix.lower() in _PRESERVED_SUFFIXES):
+                    or _is_preserved_artifact(path, run_dir=run_dir)):
                 continue
             # A symlink is unlinked as a link and is never followed.
             try:
@@ -2649,6 +2693,27 @@ CAPABILITY_REFUSAL = re.compile(r"no ready\b.*\bslot\b|toolchain not ready|insta
                                re.IGNORECASE)
 
 
+def fetch_package(host: str, run_dir: str, destination: Path, timeout: float = 900) -> bool:
+    """Copy a finished job's package/ to the new directory destination here,
+    keeping its file modes. False when the job left none or the copy failed."""
+    pack = f"test -d {shlex.quote(run_dir)}/package && tar -C {shlex.quote(run_dir)}/package -cf - ."
+    source = ["sh", "-c", pack] if host == local_host() else [*SSH, host, pack]
+    destination.mkdir()
+    with tempfile.TemporaryFile() as archive:
+        try:
+            if subprocess.run(source, stdin=subprocess.DEVNULL, stdout=archive, timeout=timeout,
+                              check=False).returncode == 0:
+                archive.seek(0)
+                if subprocess.run(["tar", "-C", str(destination), "-xpf", "-"], stdin=archive,
+                                  timeout=timeout, check=False).returncode == 0:
+                    return True
+        except (OSError, subprocess.TimeoutExpired) as error:
+            print(f"quartus_jobs: could not copy {host}:{run_dir}/package: {error}", file=sys.stderr)
+    _make_tree_writable(destination)
+    shutil.rmtree(destination)
+    return False
+
+
 def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> bool:
     """Whether the finished run on *host* refused for a missing toolchain slot."""
     q = shlex.quote
@@ -2666,9 +2731,11 @@ def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> b
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
            cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True,
            needs_vendor: str | None = None, needs_toolchain: str | None = None,
-           _excluded: frozenset[str] = frozenset()) -> int:
+           fetch: Path | None = None, _excluded: frozenset[str] = frozenset()) -> int:
     if not command:
         raise SystemExit("remote needs a command after --")
+    if fetch is not None and (fetch.exists() or not fetch.parent.is_dir()):
+        raise SystemExit(f"--fetch needs a new directory in an existing one, not {fetch}")
     commit = resolve_pushed(revision)
     origin = subprocess.check_output(["git", "-C", str(REPO), "remote", "get-url", "origin"], text=True).strip()
     if url_has_credentials(origin):
@@ -2764,6 +2831,9 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # FES_QUARTUS_NOTIFY (not forwarded over SSH) hears every outcome here,
     # including a remote that failed before the wrapper started.
     code = result.returncode
+    if fetch is not None and not cancelled and not fetch_package(host, run_dir, fetch) and code == 0:
+        print(f"quartus_jobs: the job left no package to copy at {host}:{run_dir}/package", file=sys.stderr)
+        code = 1
     # Cancelled only when this dispatcher cancelled; any other nonzero exit
     # (a crash on the host, ssh's own 255, a failed setup) is a failure.
     status = "cancelled" if cancelled else {0: "finished", 75: "refused", 124: "capped"}.get(code, "remote-failed")
@@ -2778,8 +2848,8 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
         if remaining_minutes > 0 and set(HOSTS) - excluded:
             return remote(edition, "auto", revision, label, command, remaining_minutes,
                           allow_burst=allow_burst, needs_vendor=needs_vendor,
-                          needs_toolchain=needs_toolchain, _excluded=frozenset(excluded))
-    return result.returncode
+                          needs_toolchain=needs_toolchain, fetch=fetch, _excluded=frozenset(excluded))
+    return code
 
 
 def cap_minutes(text: str) -> float:
@@ -2844,6 +2914,8 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--needs-toolchain", choices=("pc386",), default=None)
             sub.add_argument("--host", default="auto")
             sub.add_argument("--commit", default="HEAD")
+            sub.add_argument("--fetch", type=Path, default=None, metavar="DIR",
+                             help="copy the job's {run}/package to this new local directory when it ends")
             sub.add_argument("--no-burst", action="store_true",
                              help="wait for local build hosts instead of spilling to a cloud burst host")
             sub.add_argument("--needs-vendor", choices=("de25",), default=None,
@@ -2902,7 +2974,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
                   allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None),
-                  needs_toolchain=getattr(args, "needs_toolchain", None))
+                  needs_toolchain=getattr(args, "needs_toolchain", None), fetch=getattr(args, "fetch", None))
 
 
 if __name__ == "__main__":

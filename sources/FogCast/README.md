@@ -146,7 +146,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   single-pad cores retain their existing uinput path. See
   [shared controller ports](docs/ARCHITECTURE.md#shared-controller-ports).
 
-- [Dreamcast GDI](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
+- [Dreamcast GDI and GD-ROM CHD](docs/core-package-library.md#dreamcast-gdi) on DE25-Nano
   uses the package library, private firmware, CPU HDMI and a read-only disc.
   A standalone entry boots the BIOS with an empty drive.
 
@@ -330,8 +330,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   Explicit `-api`, `-token`, and `-target-id` flags override matching
   environment variables, which override launcher configuration. On this
   backend tenfoot shows "Starting {title}…" and pauses presents after that
-  loading frame is presented so the core owns HDMI. A failed or unpresented
-  frame aborts the host-session launch. A session already owning the display
+  loading frame is presented so the core owns HDMI. A frame that is refused or
+  not presented is sent again; if none is taken within two seconds, the
+  host-session launch is given up. A session already owning the display
   keeps presents parked; they resume after Stop.
   See
   [docs/native-tenfoot-launcher/README.md](docs/native-tenfoot-launcher/README.md).

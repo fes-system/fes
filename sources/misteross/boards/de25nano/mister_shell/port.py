@@ -116,6 +116,85 @@ def vhdl_input_version(top: Path) -> str | None:
     return version
 
 
+# Upstream MiSTer sys/-only VERILOG_MACRO switches replaced by the shell's sys/.
+SYS_ONLY_MACROS = frozenset({
+    "MISTER_DEBUG_NOHDMI",
+    "MISTER_DISABLE_ADAPTIVE",
+    "MISTER_DISABLE_ALSA",
+    "MISTER_DISABLE_HQ2X",
+    "MISTER_DISABLE_YC",
+    "MISTER_DOWNSCALE_NN",
+    "MISTER_ENABLE_YC",
+    "MISTER_SMALL_VBUF",
+})
+# Macros that alter sys/emu_ports.vh in ways fes_de25_mister_shell.v does not wire.
+UNSUPPORTED_SHELL_MACROS = frozenset({
+    "MISTER_DUAL_SDRAM",
+    "MISTER_FB_PALETTE",
+})
+VERILOG_MACRO_LINE = re.compile(
+    r"^\s*set_global_assignment\s+-name\s+VERILOG_MACRO(?:\s+(.*?))?\s*$", re.M)
+VERILOG_MACRO_SPEC = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)(?:=([^\"\s{}\[\]$\\;#]+))?$")
+SCREEN_ROTATE = re.compile(r"^\s*screen_rotate\b[^;]*?\(", re.M)
+
+
+def _project_macros(top: Path) -> dict[str, str | None]:
+    project = top.with_suffix(".qsf")
+    if not project.is_file():
+        return {}
+    macros: dict[str, str | None] = {}
+    for match in VERILOG_MACRO_LINE.finditer(project.read_text(errors="replace")):
+        raw = (match.group(1) or "").strip()
+        value_word = raw
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"' and '"' not in raw[1:-1]:
+            value_word = raw[1:-1]
+        elif len(raw) >= 2 and raw[0] == "{" and raw[-1] == "}" and "{" not in raw[1:-1] and "}" not in raw[1:-1]:
+            value_word = raw[1:-1]
+        parsed = VERILOG_MACRO_SPEC.fullmatch(value_word)
+        if not parsed:
+            raise PortError(f"{project.name} has unsupported VERILOG_MACRO assignment: {raw or '<empty>'}")
+        name, value = parsed.groups()
+        if name in macros and macros[name] != value:
+            previous = name if macros[name] is None else f"{name}={macros[name]}"
+            current = name if value is None else f"{name}={value}"
+            raise PortError(f"{project.name} sets VERILOG_MACRO {name} to conflicting values: {previous} and {current}")
+        macros[name] = value
+    return macros
+
+
+def verilog_macros(top: Path) -> tuple[str, ...]:
+    """Active port-specific VERILOG_MACRO assignments from the project file beside emu's top.
+
+    MISTER_FB is handled by screen_rotate, QUARTUS=1 is defined by the shell, and
+    upstream sys/-only switches are ignored. Unsupported shell-interface macros,
+    conflicting definitions and malformed assignments raise PortError."""
+    project = top.with_suffix(".qsf")
+    macros = []
+    for name, value in _project_macros(top).items():
+        if name in UNSUPPORTED_SHELL_MACROS:
+            raise PortError(f"{project.name} sets VERILOG_MACRO {name}; fes.mister-shell does not support {name}")
+        if name == "MISTER_FB":
+            if value not in (None, "1"):
+                raise PortError(f"{project.name} sets VERILOG_MACRO {name}={value}; only MISTER_FB or MISTER_FB=1 is supported")
+            continue
+        if name == "QUARTUS":
+            if value not in (None, "1"):
+                raise PortError(f"{project.name} sets VERILOG_MACRO {name}={value}; the shell defines QUARTUS=1")
+            continue
+        if name in SYS_ONLY_MACROS:
+            continue
+        macros.append(f"{name}={value}" if value is not None else name)
+    return tuple(sorted(macros))
+
+
+def screen_rotate(top: Path) -> bool:
+    """Whether the core turns its picture with upstream's screen_rotate, and so
+    has the framebuffer ports its project's MISTER_FB macro gives emu."""
+    macros = _project_macros(top)
+    return ("MISTER_FB" in macros and macros["MISTER_FB"] in (None, "1")
+            and bool(SCREEN_ROTATE.search(top.read_text(errors="replace"))))
+
+
 def core_constraints(tree: Path) -> list[Path]:
     return [path for kind, path in listed_files(tree) if kind == "SDC_FILE"]
 

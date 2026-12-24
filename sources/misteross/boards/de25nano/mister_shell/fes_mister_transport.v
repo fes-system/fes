@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 `include "generated/fes_mister_shell.vh"
-// fes.mister-shell 1.7 MMIO: the HPS side of the shell, on the board's
+// fes.mister-shell 1.12 MMIO: the HPS side of the shell, on the board's
 // peripheral clock (clk_sys, 100 MHz), at the board's computer offset.
 //
 // Offsets and values are fes.mister-shell's (packages/abi/fes_mister_shell.yaml):
@@ -28,7 +28,14 @@
 //                      filled; refused unless FILE_READY and the bank has room
 //   0x30 FILE_COMMIT wo the filled bank's word count, 1 to the words written;
 //                      the shell strobes them into hps_io (fes_mister_file_burst)
-//                      while the host holds the file target selected (1.6)
+//                      while the host holds the file target selected (1.6),
+//                      or the user target (1.11)
+//   0x34 ASPECT    ro  [30:29] the rotation the core asks for (1.9),
+//                      [28:16] its VIDEO_ARX, [12:0] its VIDEO_ARY (1.8)
+//   0x38 AUDIO_CAP_CSR rw read {16'h4143, 1'b0, overflow, full, empty, level[11:0]};
+//                         write bit 0 clears FIFO and overflow flag (1.10)
+//   0x3c AUDIO_CAP_POP ro pop one packed 48 kHz stereo signed-16 frame
+//                         {L[15:0], R[15:0]}, or 0 when empty (1.10)
 //
 // Every access completes in one clock; nothing here can hold the bus. The
 // host polls GPO_BUSY before each GPO write, as Main polls the strobe ack.
@@ -40,7 +47,7 @@ module fes_mister_transport (
     input  wire        write,
     input  wire [3:0]  byteenable,
     input  wire [31:0] writedata,
-    output reg  [31:0] readdata = 32'd0,
+    output wire [31:0] readdata,
     output reg         readdatavalid = 1'b0,
     output wire        waitrequest,
     output reg         writeresponsevalid = 1'b0,
@@ -65,6 +72,11 @@ module fes_mister_transport (
     input  wire        picture_valid,
     input  wire [11:0] picture_width,
     input  wire [11:0] picture_height,
+    // The core's VIDEO_ARX and VIDEO_ARY (1.8) and rotation (1.9), from
+    // fes_mister_aspect, in this clock.
+    input  wire [12:0] aspect_x,
+    input  wire [12:0] aspect_y,
+    input  wire [1:0]  aspect_rotation,
     // The core's UART_TXD, received (fes_mister_uart_rx).
     input  wire        uart_valid,
     input  wire        uart_overflow,
@@ -77,7 +89,12 @@ module fes_mister_transport (
     input  wire        file_busy,
     input  wire        file_fault,
     // The build's SDRAM_CHIPS is 2 (1.7): a constant of the image.
-    input  wire        sdram_two_chips
+    input  wire        sdram_two_chips,
+    // 48 kHz stereo audio capture FIFO (1.10), this clock.
+    input  wire [31:0] audio_cap_csr,
+    input  wire [31:0] audio_cap_pop_data,
+    output wire        audio_cap_clear,
+    output wire        audio_cap_pop
 );
     // Register offsets, from the contract's 32-bit values.
     localparam [31:0] O_ID = `FES_MISTER_SHELL_ID_OFFSET,
@@ -92,7 +109,10 @@ module fes_mister_transport (
                       O_PICTURE = `FES_MISTER_SHELL_PICTURE_OFFSET,
                       O_UART = `FES_MISTER_SHELL_UART_OFFSET,
                       O_FILE_DATA = `FES_MISTER_SHELL_FILE_DATA_OFFSET,
-                      O_FILE_COMMIT = `FES_MISTER_SHELL_FILE_COMMIT_OFFSET;
+                      O_FILE_COMMIT = `FES_MISTER_SHELL_FILE_COMMIT_OFFSET,
+                      O_ASPECT = `FES_MISTER_SHELL_ASPECT_OFFSET,
+                      O_AUDIO_CAP_CSR = `FES_MISTER_SHELL_AUDIO_CAP_CSR_OFFSET,
+                      O_AUDIO_CAP_POP = `FES_MISTER_SHELL_AUDIO_CAP_POP_OFFSET;
     localparam [5:0] A_ID = O_ID[5:0],
                      A_VERSION = O_VERSION[5:0],
                      A_CONTROL = O_CONTROL[5:0],
@@ -105,8 +125,15 @@ module fes_mister_transport (
                      A_PICTURE = O_PICTURE[5:0],
                      A_UART = O_UART[5:0],
                      A_FILE_DATA = O_FILE_DATA[5:0],
-                     A_FILE_COMMIT = O_FILE_COMMIT[5:0];
+                     A_FILE_COMMIT = O_FILE_COMMIT[5:0],
+                     A_ASPECT = O_ASPECT[5:0],
+                     A_AUDIO_CAP_CSR = O_AUDIO_CAP_CSR[5:0],
+                     A_AUDIO_CAP_POP = O_AUDIO_CAP_POP[5:0];
     assign waitrequest = 1'b0;
+
+    reg [31:0] readdata_reg = 32'd0;
+    reg audio_cap_rd_d1 = 1'b0;
+    assign readdata = audio_cap_rd_d1 ? audio_cap_pop_data : readdata_reg;
 
     reg [31:0] gpo_shadow = 32'd0;
     reg [31:0] display_word = 32'd0;
@@ -133,6 +160,8 @@ module fes_mister_transport (
     assign uart_pop = read && address == A_UART;
     assign file_data_write = write && full && address == A_FILE_DATA;
     assign file_commit_write = write && full && address == A_FILE_COMMIT;
+    assign audio_cap_clear = write && full && address == A_AUDIO_CAP_CSR && writedata[0];
+    assign audio_cap_pop = read && address == A_AUDIO_CAP_POP;
     wire display_accept = write && full && address == A_DISPLAY && !display_busy;
     wire [31:0] status = {24'd0, sdram_two_chips, file_busy, file_ready, faults != 5'd0, picture_valid_sync[1],
                           display_busy, video_ready_sync[1], gpo_busy};
@@ -152,14 +181,18 @@ module fes_mister_transport (
             A_FAULT:   value = {27'd0, faults};
             A_PICTURE: value = {4'd0, picture_q[23:12], 4'd0, picture_q[11:0]};
             A_UART:    value = {uart_valid, uart_overflow, 22'd0, uart_data};
+            A_ASPECT:  value = {1'd0, aspect_rotation, aspect_x, 3'd0, aspect_y};
             A_FILE_DATA, A_FILE_COMMIT: value = 32'd0;
+            A_AUDIO_CAP_CSR: value = audio_cap_csr;
+            A_AUDIO_CAP_POP: value = 32'd0;
             default: begin value = 32'd0; known = 1'b0; end
         endcase
     end
 
     always @(posedge clk or negedge reset_n) begin
         if (!reset_n) begin
-            readdata <= 32'd0;
+            readdata_reg <= 32'd0;
+            audio_cap_rd_d1 <= 1'b0;
             readdatavalid <= 1'b0;
             writeresponsevalid <= 1'b0;
             response <= 2'b00;
@@ -169,10 +202,11 @@ module fes_mister_transport (
             faults <= 5'd0;
         end else begin
             readdatavalid <= read;
+            audio_cap_rd_d1 <= audio_cap_pop;
             writeresponsevalid <= write;
             response <= 2'b00;
             display_request <= 1'b0;
-            if (read) readdata <= value;
+            if (read) readdata_reg <= value;
             if (write) begin
                 if (!full) faults[1] <= 1'b1;
                 else if (!known) faults[2] <= 1'b1;

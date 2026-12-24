@@ -16,6 +16,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
@@ -246,7 +247,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 			return nil, errors.New("native fabric: DE25 uploaded firmware differs from retained receipt")
 		}
 	} else {
-		if d.Format != 2 || selection.Linked() != nil {
+		if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil {
 			return nil, errors.New("native fabric: DE25 format-2 standard package cannot carry linked ROMs")
 		}
 	}
@@ -363,7 +364,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 	} else if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
 		return nil, err
 	}
-	if d.Format != 2 || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
+	if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
 		return nil, errors.New("native fabric: DE25 direct package cannot carry linked ROMs or disks")
 	}
 	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
@@ -461,7 +462,11 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		if !declaresBlob || int64(len(tape)) > protocol.MaxMediaStreamBytes {
 			return nil, errors.New("native fabric: MiSTer shell initial media requires declared fes.media.blob within 32 MiB")
 		}
-		media0BaseSHA = sha256HexBytes(tape)
+		cartridge, err := mistershell.ParseCartridge(tape)
+		if err != nil {
+			return nil, err
+		}
+		media0BaseSHA = sha256HexBytes(cartridge.Game())
 	}
 
 	id := fabricmodel.PackageIdentity{

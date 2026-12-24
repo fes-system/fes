@@ -68,6 +68,10 @@ const (
 	CodeKitLeaseBusy         ErrorCode = "KIT_LEASE_BUSY"
 	CodeVersionMismatch      ErrorCode = "VERSION_MISMATCH"
 	CodeTargetNotFound       ErrorCode = "TARGET_NOT_FOUND"
+	// CodeKitQuiet refuses a monitor stream while a performance test has the kit.
+	CodeKitQuiet ErrorCode = "KIT_QUIET"
+	// CodeKitStarting refuses a monitor stream while the kit's software starts.
+	CodeKitStarting ErrorCode = "KIT_STARTING"
 )
 
 // DreamcastMemoryNotice gives the same safe guidance on status and session
@@ -215,4 +219,6 @@ type Status struct {
 	// means that no restart-safe input identity is available.
 	RuntimeInput       *RuntimeInputIdentity `json:"runtime_input,omitempty"`
 	InputAgentInstance string                `json:"input_agent_instance,omitempty"`
+	// QuietJob names the performance test that has paused the kit's streams.
+	QuietJob string `json:"quiet_job,omitempty"`
 }

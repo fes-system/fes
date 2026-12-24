@@ -69,7 +69,8 @@ Error MisterSdServe(Spi& spi, bool wide, MisterSdBackend& backend, bool* served,
 	std::vector<std::uint16_t> words{std::uint16_t(kSectorRead | ack)};
 	const auto payload = MisterIoWords(data.data(), data.size(), wide);
 	words.insert(words.end(), payload.begin(), payload.end());
-	return spi.Exchange(kUserIoTarget, words, nullptr, deadline);
+	return backend.TakesBurst(slot) ? spi.WriteSectorBurst(words, deadline) :
+		spi.Exchange(kUserIoTarget, words, nullptr, deadline);
 }
 
 void MisterSaveImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
@@ -91,6 +92,24 @@ Error MisterSaveImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t blo
 		return {ErrorCode::save_failed, "MiSTer core saves past the largest battery image", "media_data"};
 	if (image_.size() < offset + data.size()) image_.resize(std::size_t(offset) + data.size(), 0xff);
 	std::copy(data.begin(), data.end(), image_.begin() + std::ptrdiff_t(offset));
+	++writes_;
+	return {};
+}
+
+void MisterDiskImage::ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data)
+{
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot == slot_ && offset < image_.size())
+		std::copy_n(image_.begin() + std::ptrdiff_t(offset),
+			std::min<std::uint64_t>(data->size(), image_.size() - offset), data->begin());
+}
+
+Error MisterDiskImage::WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data)
+{
+	const std::uint64_t offset = std::uint64_t(lba) * block;
+	if (slot != slot_ || read_only_ || offset >= image_.size()) return {};
+	std::copy_n(data.begin(), std::min<std::uint64_t>(data.size(), image_.size() - offset),
+		image_.begin() + std::ptrdiff_t(offset));
 	++writes_;
 	return {};
 }

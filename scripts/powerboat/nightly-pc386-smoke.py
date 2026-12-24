@@ -41,6 +41,13 @@ def package_contract(package, head):
                   "pc386 package target or revision differs from the request")
 
 
+def private_host(env):
+    """Point the FogCast client at the run's private host home, as hilcore.py does."""
+    home = env["C_HOST_HOME"]
+    return dict(HOME=home, XDG_CONFIG_HOME=home + "/.config", XDG_DATA_HOME=home + "/.local/share",
+                XDG_CACHE_HOME=home + "/.cache", XDG_RUNTIME_DIR=home + "/.run", TMPDIR=home + "/tmp")
+
+
 def live_identity(live, target, game, package, expected=None):
     core = live.get("core_package") or {}
     identity = {"session": live.get("id"), "generation": core.get("generation")}
@@ -80,7 +87,7 @@ def run(env):
         pc386.require(kit in ("A", "B") and target, "a claimed DE10 kit is required")
         package_contract(package, head)
         preflight(drives())
-        args = SimpleNamespace(api="http://127.0.0.1:8787", fogcast=env["C_FOGCAST"],
+        args = SimpleNamespace(api=env["C_API"], fogcast=env["C_FOGCAST"],
                                package=package, out=output, drives=drives(), video=env["C_VID"])
         smoke = pc386.Smoke(args, receipt)
         installed = smoke.cli("core-install", str(package))
@@ -124,6 +131,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--preflight"]:
         preflight(drives())
     elif len(sys.argv) == 1:
+        os.environ.update(private_host(os.environ))
         sys.exit(run(os.environ))
     else:
         sys.exit("usage: nightly-pc386-smoke.py [--preflight]")

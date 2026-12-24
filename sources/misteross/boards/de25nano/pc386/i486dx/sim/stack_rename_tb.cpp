@@ -27,10 +27,15 @@ struct Instruction {
     bool wait = false;
 };
 constexpr Instruction fwait{0, 0, 0, false, true};
+constexpr Instruction fst_m32{0x115, 1, 0, true}; // FST m32real
 constexpr Instruction fstp{0x11d, 1, 0, true}; // FSTP m32real
+constexpr Instruction fistp_m32{0x31d, 5, 0, true}; // FISTP m32int
 constexpr Instruction fnstsw{0x73d, 4, 0, true}; // FNSTSW m16
 constexpr Instruction div_st1{0x0f1};
 Instruction fld(uint32_t bits) { return {0x105, 1, bits}; } // FLD m32real
+Instruction fild_m32(uint32_t bits) { return {0x305, 5, bits}; } // FILD m32int
+Instruction fcom_m32(uint32_t bits) { return {0x015, 1, bits}; } // FCOM m32real
+Instruction fcomp_m32(uint32_t bits) { return {0x01d, 1, bits}; } // FCOMP m32real
 Instruction fxch(unsigned i) { return {0x1c8u + i}; }
 Instruction pop_arithmetic(bool multiply, unsigned i) { return {(multiply ? 0x6c8u : 0x6c0u) + i}; }
 
@@ -499,6 +504,424 @@ void overlap_directed() {
         if ((b2.top.sw_o & 0x41u) != 0x41u)
             throw std::runtime_error("DC FMUL into empty ST(2) did not set IE|SF");
     }
+    // Fast-path FILD m32, FISTP m32, FST/FSTP m32, FCOM/FCOMP/FCOMPP + FNSTSW.
+    {
+        Bus b("ls-fast-fild");
+        for (uint32_t v : {0u, 1u, 0xffffffffu, 0x7fffffffu, 0x80000000u, 12345u, 0xffffc001u, 2u})
+            b.issue(fild_m32(v));
+        b.issue(fild_m32(42u)); // stack overflow -> scalar fallback
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fild-overlap");
+        b.setup();
+        b.issue({0x00d, 1, 0x3fc00000u}); // FMUL m32
+        b.issue(fild_m32(7u));             // push during in-flight FMUL
+        b.issue({0x005, 1, 0x3f800000u}); // FADD m32 -> 8.0
+        b.issue(fistp_m32);                // 8
+        b.issue(fild_m32(0xfffffffau));    // -6
+        b.issue({0x00d, 1, 0x40000000u}); // * 2.0 = -12.0
+        b.issue(fst_m32);
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fistp-cases");
+        // All ranges: |x|<1, 1<=|x|<2^30, near +/-2^31 boundary, overflow, -0, NaN, empty.
+        for (uint32_t bits : {
+                 0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, // 0.25, -0.25, 0.5, -0.5
+                 0x3f400000u, 0xbf400000u, 0x3fc00000u, 0xbfc00000u, // 0.75, -0.75, 1.5, -1.5
+                 0x40200000u, 0xc0200000u, 0x4e7fffffu, 0xce7fffffu, // 2.5, -2.5, ~2^29
+                 0x4effffffu, 0xceffffffu, 0x4f000000u, 0xcf000000u, // near/at 2^31
+                 0x50000000u, 0x80000000u, 0x7f800000u, 0x7fc00000u, // overflow, -0, +Inf, QNaN
+             }) {
+            b.issue(fld(bits));
+            b.issue(fistp_m32);
+        }
+        b.issue(fistp_m32); // empty stack
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fst-m32-cases");
+        for (uint32_t bits : {
+                 0x3f800000u, 0xbf800000u, 0x00800000u, 0x00400000u, // 1, -1, min normal, denorm
+                 0x7f7fffffu, 0xff7fffffu, 0x7f800000u, 0x80000000u, // max normal, -max, +Inf, -0
+                 0x7fc00000u, 0x7f800001u, 0x3fc00000u, 0x41480000u, // QNaN, SNaN, 1.5, 12.5
+             }) {
+            b.issue(fld(bits));
+            b.issue(fst_m32);
+            b.issue(fstp);
+        }
+        // Build rounding carry-out inside normal range + overflow boundary via FMUL.
+        b.issue(fld(0x7f7fffffu));
+        b.issue({0x00d, 1, 0x40000000u}); // overflow f32
+        b.issue(fstp);
+        b.issue(fld(0x00800000u));
+        b.issue({0x00d, 1, 0x3f000000u}); // underflow f32 (denorm)
+        b.issue(fstp);
+        b.snapshot();
+    }
+    {
+        Bus b("ls-fast-fcom-cases");
+        b.issue(fld(0x40400000u)); // ST(2) = 3.0
+        b.issue(fld(0xc0000000u)); // ST(1) = -2.0
+        b.issue(fld(0x40000000u)); // ST(0) = 2.0
+        b.issue(fcom_m32(0x40000000u)); // ==
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0x40400000u)); // <
+        b.issue(fnstsw);
+        b.issue(fcom_m32(0xc0000000u)); // >
+        b.issue(fnstsw);
+        b.issue({0x0d1}); // FCOM ST(1): 2.0 > -2.0
+        b.issue(fnstsw);
+        b.issue({0x0d2}); // FCOM ST(2): 2.0 < 3.0
+        b.issue(fnstsw);
+        b.issue({0x0d0}); // FCOM ST(0): 2.0 == 2.0
+        b.issue(fnstsw);
+        // -0.0 == +0.0
+        b.issue(fld(0x80000000u));
+        b.issue(fcomp_m32(0x00000000u));
+        b.issue(fnstsw);
+        // NaN fallback -> scalar
+        b.issue(fcom_m32(0x7fc00000u));
+        b.issue(fnstsw);
+        // D8 FCOMP m32(NaN) followed immediately by FLD/FILD must not let the load bypass and steal the pop.
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.issue(fcomp_m32(0x7fc00000u));
+        b.issue(fld(0x41000000u)); // 8.0 (must survive on top)
+        b.issue(fild_m32(42u));    // 42.0 (must be ST(0), 8.0 at ST(1), 5.0 popped)
+        b.issue(fnstsw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw);
+        // Overlap FMUL -> FCOM -> FNSTSW
+        b.issue({0x00d, 1, 0x40000000u}); // 4.0
+        b.issue({0x0d2}); // FCOM ST(2) (3.0): >
+        b.issue(fnstsw);
+        // FCOMP ST(1) and FCOMPP
+        b.issue({0x0d9}); // FCOMP ST(1)
+        b.issue(fnstsw);
+        b.issue({0x6d9}); // FCOMPP (pops ST0 and ST1)
+        b.issue(fnstsw);
+        // Empty fallback
+        b.issue({0x0d0});
+        b.issue(fnstsw);
+        b.snapshot();
+    }
+    // Check C1 ordering with FCOM after FMUL and FILD/FISTP rounding modes (all 4 RC).
+    {
+        Bus b("ls-fast-rc-all");
+        for (uint16_t rc : {0x037fu, 0x077fu, 0x0b7fu, 0x0f7fu}) {
+            b.issue({0x12d, 4, rc}); // FLDCW m16
+            for (uint32_t bits : {0x3e800000u, 0xbe800000u, 0x3f000000u, 0xbf000000u, 0x3fc00000u, 0xbfc00000u, 0x40200000u, 0xc0200000u}) {
+                b.issue(fld(bits));
+                b.issue(fistp_m32);
+            }
+            b.issue(fld(0x3f800000u));
+            b.issue(div_st1); // safe div with empty? use 1/3 below
+            b.issue(fild_m32(3u));
+            b.issue(fild_m32(1u));
+            b.issue(div_st1);
+            b.issue(fst_m32);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fstp);
+            b.issue(fnstsw);
+        }
+        b.snapshot();
+    }
+}
+
+void store_and_unary_directed() {
+    constexpr Instruction fnstsw_ax{0x7e0, 0, 0, true};  // FNSTSW AX (DF E0)
+    constexpr Instruction fnstsw_m16{0x53d, 4, 0, true}; // FNSTSW m16 (DD /7)
+    constexpr Instruction fnstcw{0x13d, 4, 0, true};     // FNSTCW m16 (D9 /7)
+    constexpr Instruction fchs{0x1e0};
+    constexpr Instruction fabs_op{0x1e1};
+    constexpr Instruction fstp_st0{0x5d8};
+    // 1. stsw-nonblock: FCOM -> FNSTSW AX -> immediate FMUL/FLD/FXCH + FNSTSW m16 + FNSTCW + opcode invariance + flush
+    {
+        Bus b("stsw-nonblock");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.issue({0x0d1});          // FCOM ST(1)
+        const unsigned c0 = b.cycle;
+        b.issue(fnstsw_ax);
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL m32 4.0 (issues immediately behind QK_NOP)
+        b.issue(fld(0x3f800000u)); // 1.0
+        b.issue(fxch(1));
+        b.issue(fnstcw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_m16);
+        b.snapshot();
+        std::printf("STSW-NONBLOCK cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("stsw-flush");
+        b.issue(fld(0x40800000u));
+        b.drain();
+        const unsigned op_before = b.top.opcode_o;
+        b.issue(fnstsw_ax);
+        for (unsigned k = 0; k < 2; ++k) b.tick();
+        b.squash(fnstcw);
+        b.snapshot();
+        if (b.top.opcode_o != op_before)
+            throw std::runtime_error("FNSTSW/flush altered opcode");
+    }
+    {
+        Bus b("stsw-opcode-invariance");
+        b.issue(fld(0x40000000u));
+        b.issue(fnstsw_ax);
+        b.issue(fnstcw);
+        b.issue(fnstsw_m16);
+        b.snapshot();
+        // opcode must stay FLD m32 (0x105), never FNSTSW/FNSTCW
+        if (b.top.opcode_o != 0x105)
+            throw std::runtime_error("FNSTSW/FNSTCW overwrote opcode");
+    }
+    // 2. store-back2back: back-to-back FISTP, FSTP, FST+FXCH+FMUL, 5x FSTP, empty, flushes, unmasked fallback
+    {
+        Bus b("store-back2back-fistp");
+        for (uint32_t v : {0x40a00000u, 0xc0400000u, 0x3fc00000u, 0x41200000u, 0x41c80000u})
+            b.issue(fld(v));
+        b.drain();
+        const unsigned c0 = b.cycle;
+        for (int i = 0; i < 5; ++i) b.issue(fistp_m32); // fills QUEUE_DEPTH=4 + 5th
+        b.snapshot();
+        std::printf("STORE-B2B-FISTP cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("store-back2back-fstp");
+        for (uint32_t v : {0x3f800000u, 0x40000000u, 0x40400000u, 0x40800000u, 0x40a00000u})
+            b.issue(fld(v));
+        b.drain();
+        const unsigned c0 = b.cycle;
+        for (int i = 0; i < 5; ++i) b.issue(fstp);
+        b.snapshot();
+        std::printf("STORE-B2B-FSTP cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("store-fst-fxch-fmul");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.drain();
+        b.issue(fst_m32);
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL 2.0
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        Bus b("store-empty-b2b");
+        b.issue(fld(0x40000000u));
+        b.drain();
+        b.issue(fstp);
+        b.issue(fstp); // empty stack
+        b.issue(fstp); // empty stack
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // Flush speculative 2nd store while 1st store commits at WB (sweep delay)
+        for (unsigned delay = 0; delay < 6; ++delay) {
+            Bus b("store-flush-mid-" + std::to_string(delay));
+            b.issue(fld(0x41200000u)); // 10.0
+            b.issue(fld(0x40400000u)); // 3.0
+            b.drain();
+            b.issue(fstp);
+            for (unsigned k = 0; k < delay; ++k) b.tick();
+            b.tick(&fstp);
+            b.squash(fistp_m32, delay == Bus::wb_delay - 1);
+            b.issue(fnstsw_ax);
+            b.snapshot();
+        }
+    }
+    {
+        // Unmasked CW store fallback (IM=0, PE=0)
+        Bus b("store-unmasked-cw");
+        b.issue(fld(0x3fc00000u)); // 1.5 (inexact as int)
+        b.issue({0x12d, 4, 0x035eu}); // FLDCW IM=0, PE=0
+        b.drain();
+        b.issue(fistp_m32);
+        b.snapshot();
+    }
+    // 3. store-pretake: FMUL->FISTP, FILD->FST, FXCH->FISTP, FSTP ST0->FSTP, FLD ST0->FST, FCOMP->FST
+    {
+        Bus b("store-pretake");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.drain();
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL 4.0 -> 8.0
+        b.issue(fistp_m32);
+        b.issue(fild_m32(7u));
+        b.issue(fst_m32);
+        b.issue(fxch(1));
+        b.issue(fistp_m32);
+        b.issue(fld(0x41100000u)); // 9.0
+        b.issue(fld(0x41300000u)); // 11.0
+        b.issue(fstp_st0);
+        b.issue(fstp);
+        b.issue({0x1c0}); // FLD ST(0)
+        b.issue(fst_m32);
+        b.issue(fcomp_m32(0x41100000u));
+        b.issue(fst_m32);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    // 4. unary-p1-and-div: FLD ST(i)->FMUL (NORM/ZERO/NaN/Inf/Denorm), FCHS/FABS->FADD, p4_rf_wr collision, FSTP ST0, DC/DE FDIV/FDIVR
+    {
+        Bus b("unary-p1-normal-zero");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x00000000u)); // +0.0
+        b.issue({0x1c1});          // FLD ST(1) (3.0)
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL 2.0
+        b.issue(fchs);
+        b.issue({0x005, 1, 0x3f800000u}); // FADD 1.0
+        b.issue(fabs_op);
+        b.issue({0x005, 1, 0x40000000u}); // FADD 2.0
+        b.issue({0x1c1});          // FLD ST(1) (+0.0)
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL 4.0 -> +0.0
+        b.issue(fchs);             // -0.0
+        b.issue({0x005, 1, 0x00000000u}); // FADD +0.0
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        Bus b("unary-p1-specials");
+        for (uint32_t bits : {0x7fc00000u, 0x7f800000u, 0x00000001u, 0xff800000u}) {
+            b.issue(fld(bits));
+            b.issue(fchs);
+            b.issue({0x005, 1, 0x3f800000u}); // FADD 1.0
+            b.issue(fabs_op);
+            b.issue({0x1c0}); // FLD ST(0)
+            b.issue(fstp);
+            b.issue(fstp);
+        }
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // Trigger p4_rf_wr colliding with p1.is_pass (FMUL/FADD in flight when FCHS enters p1)
+        Bus b("unary-p1-p4-collision");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40800000u)); // 4.0
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.drain();
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL m32 -> enters p1..p4
+        b.tick();
+        b.tick();
+        b.issue(fchs); // p1.is_pass collides with p4_rf_wr
+        b.issue(fabs_op);
+        b.issue({0x0c1}); // FADD ST(0), ST(1)
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // FSTP ST(0) after FMUL and during FDIV
+        Bus b("unary-fstp0-overlap");
+        b.setup();
+        b.issue(div_st1);
+        b.issue(fstp_st0);
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40000000u});
+        b.issue(fstp_st0);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // DC F8..FF (FDIVR/FDIV ST(i), ST) and DE F8..FF (FDIVRP/FDIVP ST(i), ST) overlap + FXCH bypass
+        Bus b("dc-de-div-overlap");
+        b.setup();
+        b.issue({0x4f1}); // DC F1: FDIVR ST(1), ST
+        b.issue(fxch(2));
+        b.issue(fld(0x40400000u));
+        b.issue({0x00d, 1, 0x40000000u});
+        b.issue({0x6f9}); // DE F9: FDIVRP ST(1), ST
+        b.issue(fxch(1));
+        b.issue(fstp);
+        b.issue({0x4f9}); // DC F9: FDIV ST(1), ST
+        b.issue(fxch(2));
+        b.issue({0x6f1}); // DE F1: FDIVP ST(1), ST
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+}
+
+void radix4_div_sqrt_directed() {
+    // Exercise FDIV/FDIVR/FDIVP/FSQRT across all 3 PC precisions (00=24b, 10=53b, 11=64b)
+    // and all 4 rounding modes, plus special values and odd/even remaining counts.
+    constexpr uint16_t pc_cws[3] = {0x007fu, 0x027fu, 0x037fu};
+    const char *pc_names[3] = {"pc24", "pc53", "pc64"};
+    for (int p = 0; p < 3; ++p) {
+        for (uint16_t rc = 0; rc < 4; ++rc) {
+            const uint16_t cw = static_cast<uint16_t>(pc_cws[p] | (rc << 10));
+            Bus b(std::string("r4-div-") + pc_names[p] + "-rc" + std::to_string(rc));
+            b.issue({0x12d, 4, cw}); b.drain();
+            // 1.0 / 3.0, 7.0 / 22.0, 355.0 / 113.0, FDIVR, FDIVP, FSQRT(2), FSQRT(3)
+            b.issue(fld(0x40400000u)); // 3.0
+            b.issue(fld(0x3f800000u)); // 1.0
+            b.issue(div_st1);          // 1/3
+            b.issue(fld(0x41b00000u)); // 22.0
+            b.issue(fld(0x40e00000u)); // 7.0
+            b.issue({0x4f1});          // FDIVR ST(1), ST
+            b.issue(fld(0x42e20000u)); // 113.0
+            b.issue(fld(0x43b18000u)); // 355.0
+            b.issue({0x6f9});          // FDIVRP ST(1), ST
+            b.issue(fld(0x40000000u)); // 2.0
+            b.issue({0x1fa});          // FSQRT
+            b.issue(fld(0x40400000u)); // 3.0
+            b.issue({0x1fa});          // FSQRT
+            b.issue(fnstsw);
+            b.snapshot();
+        }
+    }
+    // Check PC=11 FDIV cycle latency (should be ~2x faster than 1-bit restoring ~75 cyc).
+    {
+        Bus b("r4-div-latency");
+        b.issue({0x12d, 4, 0x037fu}); b.drain();
+        b.issue(fld(0x40e00000u)); // 7.0
+        b.issue(fld(0x40400000u)); // 3.0
+        b.drain();
+        const uint64_t t0 = b.cycle;
+        b.issue(div_st1);
+        b.drain();
+        const uint64_t lat = b.cycle - t0;
+#if QUEUE_DEPTH > 0
+        if (lat > 52) {
+            throw std::runtime_error("radix-4 PC=11 FDIV latency too high: " + std::to_string(lat));
+        }
+#endif
+        b.snapshot();
+    }
+    // Boundary numerators (exact powers, 1-ULP apart, a<b, a==b, a>b, subnormal/zero/inf/nan)
+    {
+        Bus b("r4-div-edges");
+        b.issue({0x12d, 4, 0x037fu}); b.drain();
+        constexpr std::array<uint32_t, 8> vals = {
+            0x3f800000u, 0x3f800001u, 0x3fffffffu, 0x40000000u,
+            0x00000001u, 0x7f7fffffu, 0x7f800000u, 0x00000000u,
+        };
+        for (size_t i = 0; i < vals.size(); ++i) {
+            b.issue(fld(vals[(i + 1) % vals.size()]));
+            b.issue(fld(vals[i]));
+            b.issue(div_st1);
+            b.issue(fstp);
+            b.issue(fstp);
+        }
+        b.issue(fld(0x00000001u)); b.issue({0x1fa}); b.issue(fstp);
+        b.issue(fld(0x7f7fffffu)); b.issue({0x1fa}); b.issue(fstp);
+        b.issue(fnstsw);
+        b.snapshot();
+    }
 }
 }
 
@@ -511,6 +934,8 @@ int main(int argc, char **argv) {
         squashes();
         exceptions();
         overlap_directed();
+        store_and_unary_directed();
+        radix4_div_sqrt_directed();
         for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());

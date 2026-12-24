@@ -38,6 +38,10 @@ FORKS = {
                                "b82ff2f84f0dd8ea2a35b084e3a900e899114480c49ded5516181a1e19307957"),
     I386 + "fes_i386_x87.sv": (BOARD + "fes_i486dx_x87.sv",
                               "c9b17cbd482eff442e32bf33b3e109151924109cba053e48599a6d99db2623ca"),
+    I386 + "fes_x87_trans.sv": (BOARD + "fes_i486dx_x87_trans.sv",
+                                "47b63e16fc7403b54cb1bddff15da04ff86381680fe5cb8c90918ae0e927089a"),
+    I386 + "fes_x87_slow.sv": (BOARD + "fes_i486dx_x87_slow.sv",
+                               "9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31"),
 }
 
 LDFWD_BEFORE = (b"        d_out.ldfwd = u.cls == fes_i386_pkg::UOP_ALU && (u.op == 5'(fes_i386_pkg::ALU_MOV)"

@@ -519,9 +519,10 @@ func (item AttractItem) StillHandles() []string {
 // An empty Availability keeps the ready-only shelf. Rooms pass "all" so a
 // saved title stays visible when its files are offline.
 type GameListQuery struct {
-	Cursor        string
-	Limit         int
-	Platform      string
+	Cursor string
+	Limit  int
+	// Platforms keeps the games of any of these systems; none keeps all.
+	Platforms     []string
 	CoreIDs       []string
 	CoreEntryKind string
 	// HomeFamily is a room-local request for bounded machine and title reads.

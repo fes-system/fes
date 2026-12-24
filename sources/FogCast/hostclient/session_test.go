@@ -154,6 +154,9 @@ func TestDecodeSessionRecognizesExactComputerKeyboardHID(t *testing.T) {
 	if err != nil || !result.CoreKeyboardHID || result.CoreKeyboard {
 		t.Fatalf("computer HID = %+v %v", result, err)
 	}
+	if result, err := DecodeSession(http.StatusOK, body("fes.mister-shell", hid)); err != nil || !result.CoreKeyboardHID || result.CoreKeyboard {
+		t.Fatalf("MiSTer port HID = %+v %v", result, err)
+	}
 	for name, raw := range map[string][]byte{
 		"other abi":       body("fes.simple-computer", hid),
 		"future hid":      body("fes.computer", `{"id":"fes.keyboard.hid","major":2,"minor":0}`),

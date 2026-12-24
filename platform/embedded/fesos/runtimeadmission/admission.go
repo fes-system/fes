@@ -149,7 +149,7 @@ func (g *Gate) check(inspection corepackage.Inspection, expectedID string, linke
 	if driver == nil {
 		return reject("unsupported_abi", "model has no driver for ABI version")
 	}
-	if d.Format != 2 && !linked {
+	if d.Format != 2 && d.Format != 6 && !linked {
 		return reject("unsupported_abi", "raw ROM packages require a retained activation receipt")
 	}
 	for _, required := range d.Interfaces {

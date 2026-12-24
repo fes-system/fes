@@ -210,7 +210,9 @@ The framebuffer packer discards its unfinished row and the aborted render
 produces no completion interrupt.
 
 The tile store retains eight bits per channel through opaque shading and translucent blending.
-At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
+FB_W_CTRL modes 1 and 3 write RGB565 and ARGB1555. Bit 3 enables 4×4
+ordered dithering at the selected channel widths. Mode 3 sets the high
+bit when the stored alpha meets or exceeds the threshold in bits 23–16.
 FB_W_CTRL mode 4 writes packed B, G, R bytes from the full tile color.
 STARTRENDER latches the write mode and palette format for the frame. The TA accepts packed and
 intensity color for the supported opaque and translucent polygons, including
@@ -377,7 +379,13 @@ keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering. The translucent
 pass supports source-alpha/inverse-source-alpha and saturating
-source-alpha/one blending.
+source-alpha/one blending. It can also replace untextured color directly,
+combine a textured source with the destination scaled by source or destination
+alpha, and weight each color by the inverse of the other. MODULATE with
+IgnoreTexA gives a source alpha of one. Single-level MODULATE passes with
+fog disabled can load or add to a second ARGB accumulator per pixel, then
+blend that accumulator over the primary color by its own alpha. Only the
+primary color drains to the framebuffer.
 In type-one mode the walker normally uses five words per region. A first
 header with PreSort and NoWriteout set and LastRegion and KeepZ clear
 selects a six-word stride for the whole array, as seen in Bust-A-Move 4.
@@ -428,7 +436,8 @@ vertices and rasterizes the completed strips.
 
 `frame-replay-model` builds a separate capture replay. It feeds raw 32-bit
 TA words and packet boundaries to the RTL ingress and captures the native
-frame stream as RGB565. No decoded triangle attributes travel across its
+frame stream as raw 16-bit words (ARGB1555 for FB_W_CTRL mode 3, RGB565
+otherwise). No decoded triangle attributes travel across its
 host interface. For textured captures, pass a second argument containing
 the 8 MiB VRAM image in 64-bit aperture order. The replay reports render
 cycles and accepted external texture read beats. After the VRAM path, seven

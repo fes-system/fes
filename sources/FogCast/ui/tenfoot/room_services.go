@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"slices"
 	"strings"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
@@ -38,8 +39,9 @@ type RoomSnapshot struct {
 	// ReducedMotion is the launcher preference currently exposed to the script.
 	ReducedMotion bool
 	// DuringPlay means the room owns local navigation while the core runs.
-	DuringPlay bool
-	Notice     string
+	DuringPlay   bool
+	CoreSettings bool
+	Notice       string
 	// NoPanel is a room that draws its own copy and actions, with no FES
 	// destination panel.
 	NoPanel bool
@@ -119,7 +121,7 @@ func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery
 		if max <= 0 {
 			return nil, false, errors.New("Home family query requires a positive limit")
 		}
-		if q.Platform != "fpga" || len(q.CoreIDs) == 0 || q.Collection != "" {
+		if !slices.Equal(q.Platforms, []string{"fpga"}) || len(q.CoreIDs) == 0 || q.Collection != "" {
 			return nil, false, errors.New("Home family query requires FPGA core IDs and no collection")
 		}
 		q.HomeFamily = false

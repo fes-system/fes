@@ -11,7 +11,9 @@ import (
 	"sort"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/atapicd"
+	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
@@ -94,7 +96,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		cps.MediaStream = &protocol.MediaStreamCapability{
 			Interface:  protocol.MediaStreamInterface(),
 			MinBytes:   1,
-			MaxBytes:   uint32(protocol.MaxMediaStreamBytes),
+			MaxBytes:   uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes),
 			ChunkBytes: 512,
 		}
 	}
@@ -139,6 +141,33 @@ func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, ge
 		Gamepad:            gamepad,
 		PersistenceMode:    "volatile",
 	}
+}
+
+func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bool) {
+	if s == nil || s.state == nil {
+		return nil, false
+	}
+	p := s.state
+	p.viewMu.Lock()
+	if !p.prShellActive || !p.prShellRunning {
+		p.viewMu.Unlock()
+		return nil, false
+	}
+	desc, pkgID, gen, disk := p.prShellDesc, p.prShellPackageID, p.prShellGen, p.prShellAtaState
+	p.viewMu.Unlock()
+	cps := buildPRShellCorePackageStatus(desc, pkgID, gen)
+	var states [4]programMediaUnitState
+	states[protocol.AtaDiskUnit] = disk
+	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
+	for _, iface := range cps.ActiveInterfaces {
+		if iface.ID == cg.FesComputerInterfaceMediaAtaDiskID {
+			cps.MediaUnits = append(cps.MediaUnits, buildMediaUnitStatuses(iface, cps.ABI, false, hasAtaPaged, states)...)
+		}
+	}
+	if disk.persistent && protocol.PersistentMediaStatusValid(cps) {
+		cps.PersistenceMode = "persistent"
+	}
+	return cps, true
 }
 
 func hasPongPersistence(desc corepackage.Descriptor) bool {
@@ -443,6 +472,7 @@ func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	return protocol.TargetCapabilities{
 		Platform:            "de25_nano",
 		ProgrammingProfiles: profiles,
+		MediaExtension:      true,
 		ABIs:                abis,
 	}
 }
@@ -940,7 +970,7 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if t.backend == nil || t.service == nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "native backend is unavailable"}
 	}
-	if !binding.Valid() || binding.GameID != "" || size < 1 {
+	if !binding.Valid() || (binding.GameID != "" && !binding.Stream) || size < 1 {
 		return t.Status(), protocol.DevelopmentMediaRequestError()
 	}
 	if size > maxDevAtapiCdRAMBytes {
@@ -954,12 +984,26 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 	if !binding.Matches(st) {
 		return st, protocol.DevelopmentMediaIdentityError()
 	}
+	if (binding.GameID != "" || binding.Extension != "") && !protocol.MisterShellActive(st.CorePackage) {
+		return st, protocol.DevelopmentMediaRequestError()
+	}
 	if !binding.AcceptsSize(st, size) {
 		return st, protocol.DevelopmentMediaRequestError()
 	}
 	data, err := readExactMedia(ctx, size, r)
 	if err != nil {
 		return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+	}
+	// Verify the binding before pausing input or touching status or FileIO.
+	var cartridge mistershell.Cartridge
+	if binding.Stream {
+		cartridge, err = mistershell.ParseCartridge(data)
+		if err != nil {
+			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
+		if binding.GameID != "" && sha256HexBytes(cartridge.Game()) != binding.BaseMediaID {
+			return st, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "cartridge does not match the supplied base media digest", Phase: "request"}
+		}
 	}
 	if err := t.backend.lockOperation(ctx); err != nil {
 		return t.Status(), apiBusyOrLockError(err)
@@ -974,8 +1018,14 @@ func (t controllableProgramTarget) LoadDevelopmentMedia(ctx context.Context, siz
 		return st, protocol.DevelopmentMediaRequestError()
 	}
 	if err := t.backend.withInputPaused(ctx, func() error {
-		return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)
+		if !binding.Stream {
+			return t.service.LoadMisterShellMedia(ctx, t.backend.session, data)
+		}
+		return t.service.loadMisterShellMedia(ctx, t.backend.session, cartridge, binding)
 	}); err != nil {
+		if errors.Is(err, computer.ErrArgument) {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error(), Phase: "request"}
+		}
 		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error(), Phase: "activation"}
 	}
 	return t.Status(), nil

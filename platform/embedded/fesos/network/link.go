@@ -359,6 +359,7 @@ func (c *lnetoConn) Close() error {
 		defer c.lease.endOp()
 	}
 	if c.engine != nil {
+		c.engine.waitTxDrained(c.Conn, c.connID, lnetoCloseDrainTimeout)
 		if !c.engine.canCloseConn(c.Conn, c.connID) {
 			return nil
 		}

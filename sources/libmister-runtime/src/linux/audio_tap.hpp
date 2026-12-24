@@ -25,7 +25,7 @@ public:
 	static constexpr std::uint16_t kChannels = 2;
 	static constexpr std::uint32_t kSilenceFrames = 960; // 20 ms
 	// The ring is bounded by duration because block sizes differ by source
-	// (PCM1 256 frames, FIFO and silence up to 960). It also bounds one
+	// (PCM1 256 frames, PCM2 128 frames, FIFO and silence up to 960). It also bounds one
 	// capture; protocol.MaxAudioChunkBytes in FogCast is the same 1 s.
 	static constexpr std::size_t kRingFrames = kSampleRate;
 
@@ -70,8 +70,10 @@ private:
 	int test_window_fd_ = -1;
 	void* pcm1_map_ = nullptr;
 	std::uint32_t pcm1_last_ = 0;
+	std::uint32_t pcm_last_magic_ = 0;
 	bool lost_samples_ = false; // the next published block follows a gap
 	bool fifo_attached_ = false;
+	bool fifo_gap_ = false; // samples were lost after the accumulated ones
 	std::vector<std::int16_t> fifo_accum_;
 	std::uint64_t fifo_accum_start_ns_ = 0;
 	std::uint64_t last_live_ns_ = 0;

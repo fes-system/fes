@@ -14,6 +14,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
@@ -641,14 +642,14 @@ Error NativeHardware::AttachPersistentShellDriver(CoreDriver* driver,
 	return {};
 }
 
-Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
+Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms, bool retain_ata)
 {
 	const Error input_err = StopInput(deadline_ms);
 	const Error floppy_err = FlushPc386FloppySaves();
 	ForgetPc386Floppies();
 	ForgetPc386Cd();
 	ForgetMediaData();
-	ForgetAtaDisk();
+	if (!retain_ata) ForgetAtaDisk();
 	if (active_driver_ == pr_shell_driver_) {
 		active_driver_ = nullptr;
 		active_context_ = {};
@@ -661,6 +662,24 @@ Error NativeHardware::DetachPersistentShellDriver(std::uint64_t deadline_ms)
 	has_active_input_recipe_ = false;
 	if (!input_err.ok()) return WithPhase(input_err, "input");
 	return floppy_err;
+}
+
+Error NativeHardware::RetirePersistentShellAtaDisk(std::uint64_t deadline_ms)
+{
+	// Freeze only fences writes; reads can still be outstanding until the
+	// machine is held. Do not stop their server or release unsaved changes.
+	if (ata_delta_file_ && !ata_flushed_)
+		return {ErrorCode::save_failed, "persistent shell ATA disk has not been saved", "media_data"};
+	if (ata_paged_server_) {
+		if (!hps_window_)
+			return {ErrorCode::io_failed, "persistent shell ATA window is unavailable", "quiesce"};
+		const Error drained = hps_window_->WaitForQuiesce(clock_, deadline_ms);
+		if (!drained.ok()) return drained;
+	}
+	const Error stopped = StopPagedAtaServer();
+	if (!stopped.ok()) return stopped;
+	ForgetAtaDisk();
+	return {};
 }
 
 void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
@@ -1348,11 +1367,12 @@ Capabilities NativeHardware::capabilities() const
    SupportedABI shell;
    shell.id = generated::FesMisterShellABIID; shell.major = generated::FesMisterShellABIMajor;
    shell.minor = HpsDdrAvailable() ? generated::FesMisterShellABIMinor : 2;
-   shell.interfaces = {{"fes.audio.pcm-s16-stereo-48k",1,0}};
+   shell.interfaces = {{kArcadeRotationInterfaceID,1,0},{"fes.audio.pcm-s16-stereo-48k",1,0}};
    if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.fabric.de25-hps-window",1,0});
    shell.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
    shell.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
    shell.interfaces.push_back({"fes.gamepad",1,0});
+   shell.interfaces.push_back({generated::FesComputerInterfaceKeyboardHidID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobID,1,0});
    shell.interfaces.push_back({generated::FesSimpleComputerInterfaceMediaBlobStreamID,1,0});
    if (HpsDdrAvailable()) shell.interfaces.push_back({"fes.memory.hps-ddr",1,0});
@@ -1472,10 +1492,14 @@ Capabilities NativeHardware::capabilities() const
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
      // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
-     // its FESNEO1 container.
+     // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
+     // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
+     // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
      result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
-      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
+      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
+      core == kMisterN64CoreId ? kMisterN64MaximumBytes :
+      generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1822,6 +1846,17 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 {
 	if (active_package_ && active_package_->info().descriptor.core.id == kMisterPsxCoreId)
 		return LoadMisterPsx(path, size, cartridge);
+	// Put the running game's save away first: this may be the same game again.
+	// Its save stays bound until the core is known to take the new file.
+	if (cartridge_backup_) {
+		const Error flushed = FlushSave();
+		if (!flushed.ok()) return flushed;
+	}
+	const auto release_save = [this] {
+		cartridge_backup_.reset();
+		cartridge_record_ = {};
+		cartridge_sync_pending_ = false;
+	};
 	active_driver_->NameMedia(cartridge.extension);
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	// A Neo Geo cartridge is bound to its library game only for its size:
@@ -1833,25 +1868,56 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		if (!error.ok()) return error;
 		return active_driver_->LoadMedia(container, deadline);
 	}
-	ComputerMediaSnapshot snapshot;
-	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
-	if (snapshot.size() != size)
-		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	std::vector<std::uint8_t> bytes(size);
-	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
-	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes))
-		return active_driver_->LoadMedia(bytes, deadline);
-	// The game's digest is its own file's, without the user's boot ROMs.
+	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterN64CoreId;
+	std::vector<std::uint8_t> bytes;
 	MisterBootLoad boot;
-	error = MisterBootPlan(bytes, &boot);
-	if (!error.ok()) return error;
-	Sha256 digest;
-	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
-	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
-		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	Error error;
+	// The game's digest is its own file's, without the user's boot ROMs.
+	const auto game_is_the_librarys = [&]() -> Error {
+		Sha256 digest;
+		digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		return {};
+	};
+	if (n64) {
+		// An N64 cartridge can pass the 32 MiB the stream snapshot holds, so
+		// the staged file is read whole and always checked against its digest.
+		error = MisterN64ReadBound(path, size, clock_, deadline, &bytes);
+		if (error.ok()) error = MisterBootPlan(bytes, &boot);
+		if (error.ok()) error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	} else {
+		ComputerMediaSnapshot snapshot;
+		error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
+			generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		if (snapshot.size() != size)
+			return {ErrorCode::invalid_request, "media size does not match request", "request"};
+		bytes.resize(size);
+		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		// Validate the optional FESBOOT1 envelope separately from the 32 MiB game
+		// payload so a 32 MiB game launches with its boot ROMs while raw streams
+		// and game payloads past 32 MiB stay rejected (#724).
+		error = MisterBootPlan(bytes, &boot);
+		if (!error.ok()) return error;
+		if (boot.file_offset > kMisterBootOverheadBytes)
+			return {ErrorCode::invalid_request, "boot ROM envelope exceeds overhead limit", "request"};
+		if (bytes.size() - boot.file_offset > generated::FesSimpleComputerMediaStreamMaxBytes)
+			return {ErrorCode::invalid_request, "game payload exceeds media stream limit", "request"};
+	}
+	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
+		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
+		if (!error.ok()) return error;
+		release_save();
+		return active_driver_->LoadMedia(bytes, deadline);
+	}
+	if (!n64) {
+		error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	}
 	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
 	std::unique_ptr<MediaDataFile> file;
 	MediaDiskRecord record;
@@ -1859,7 +1925,9 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	if (error.ok()) error = file->Read(&record);
 	if (error.ok()) error = file->CheckWritable();
 	if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::mister_save);
+	if (error.ok()) error = active_driver_->AdmitMedia(bytes, &record.bytes, deadline);
 	if (!error.ok()) return error;
+	release_save();
 	error = active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
 	if (error.ok()) {
 		cartridge_backup_ = std::move(file);
@@ -2274,12 +2342,27 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
 	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
 		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	return PrepareAtaDiskBinding(descriptor.core.id, game_id, image, max_bytes, &admitted->ata_disk_);
+}
+
+Error NativeHardware::PreparePersistentShellAtaDisk(const std::string& core_id,
+	const std::string& game_id, const AtaDiskImage& image, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (core_id != "fes.pc286")
+		return {ErrorCode::unsupported_interface, "PR persona does not support a PC286 hard disk", "admission"};
+	return PrepareAtaDiskBinding(core_id, game_id, image, generated::FesDe25AtaPagedMaxBytes, output);
+}
+
+Error NativeHardware::PrepareAtaDiskBinding(const std::string& core_id, const std::string& game_id,
+	const AtaDiskImage& image, std::uint32_t max_bytes, std::unique_ptr<PreparedAtaDisk>* output)
+{
+	if (!output) return {ErrorCode::invalid_request, "missing prepared ATA disk output", "admission"};
 	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
 		max_bytes, image.translation))
 		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
 	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
 	prepared->image = image;
-	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
+	prepared->identity = {core_id, game_id, image.base_media_id, 0};
 	if (!ValidMediaDataIdentity(prepared->identity))
 		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
 	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
@@ -2288,7 +2371,21 @@ Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::st
 	if (error.ok()) error = prepared->file->Read(&delta);
 	if (error.ok()) error = prepared->file->CheckWritable();
 	if (!error.ok()) return error;
-	admitted->ata_disk_ = std::move(prepared);
+	*output = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::LoadPersistentShellAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
+{
+	if (!driver.AtaDiskPagedCapable())
+		return {ErrorCode::unsupported_interface, "PR persona lacks paged ATA", "admission"};
+	Error error = LoadAtaDisk(driver, disk);
+	if (!error.ok()) return error;
+	ata_delta_file_ = std::move(disk.file);
+	ata_identity_ = disk.identity;
+	ata_size_ = disk.image.size;
+	ata_ready_ = true;
+	ata_flushed_ = false;
 	return {};
 }
 
@@ -3911,7 +4008,7 @@ Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
     input_.SetButtonDeliveryEnabled(false);
     error=input_.Neutralize(deadline);
    }
-   if(error.ok()&&abi==generated::FesComputerABIID){
+   if(error.ok()&&(abi==generated::FesComputerABIID||abi==generated::FesMisterShellABIID)){
     error=SetKeyboardHid({});
     if(error.code==ErrorCode::unsupported_interface)error={};
    }else if(error.ok()&&abi==generated::FesSimpleComputerABIID){
@@ -4474,8 +4571,11 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
    return {ErrorCode::io_failed,"cannot map DE25 MENU for readback","capture"};
   const auto* base=static_cast<const unsigned char*>(mapping)+slot_offset;
   std::string rgb24(std::size_t(info.width)*std::size_t(info.height)*3u,'\0');
+  // The mapping is uncached: every load from it goes to DRAM, so take whole rows.
+  std::vector<unsigned char> row(std::size_t(info.width)*4u);
   for(std::uint32_t y=0;y<info.height;++y) {
-   const unsigned char* src=base+std::size_t(y)*info.stride;
+   std::memcpy(row.data(),base+std::size_t(y)*info.stride,row.size());
+   const unsigned char* src=row.data();
    char* dst=&rgb24[std::size_t(y)*info.width*3u];
    for(std::uint32_t x=0;x<info.width;++x) {
     dst[0]=static_cast<char>(src[2]);
@@ -4545,6 +4645,13 @@ Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
  if(!menu_status_.session||!menu_display_)
   return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
  return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
+Error NativeHardware::CpuHdmiPictureShape(std::uint16_t* arx,std::uint16_t* ary,std::uint8_t* rotation)
+{
+ auto* driver=ResolveDriver(ProgrammingProfile::de25_mister_shell_v1);
+ if(!driver||active_driver_!=driver)
+  return {ErrorCode::unsupported_interface,"picture shape unavailable","menu"};
+ return static_cast<De25MisterShellCoreDriver*>(driver)->PictureShape(arx,ary,rotation);
 }
 Error NativeHardware::PlayMenuAudio(const std::int16_t* pcm48k_stereo,std::size_t frames)
 {

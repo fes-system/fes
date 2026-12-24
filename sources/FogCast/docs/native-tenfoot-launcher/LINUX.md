@@ -262,7 +262,8 @@ runtime menu socket; the tenfoot app keeps its existing host session client
 and existing status reads (for example the kit-lease status read). The kit
 base-image supervisor starts `fogcast-tenfoot` on this socket. On this backend tenfoot
 shows "Starting {title}…" and pauses presents after that loading frame is
-presented so the core owns HDMI. A failed or unpresented frame aborts the
-host-session launch. A session already owning the display keeps presents
+presented so the core owns HDMI. A frame that is refused or not presented is
+sent again; if none is taken within two seconds, the host-session launch is
+given up. A session already owning the display keeps presents
 parked; they resume after Stop. Host tests cover the backend without
 a runtime: `go test ./ui/gfx/ ./ui/tenfoot/ ./cmd/fogcast-tenfoot/`.

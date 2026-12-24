@@ -1,7 +1,8 @@
 // Tile commands and one triangle at a time.
 module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 1, parameter bit MODIFIER_VOLUMES = 0, parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0) (
     output logic perspective_dividing,
-    input  logic clk, reset, dither,
+    input  logic clk, reset, dither, argb1555,
+    input  logic [7:0] fb_alpha_threshold,
     input  logic cmd_valid,
     output logic cmd_ready,
     input  logic [1:0] cmd_op,
@@ -40,7 +41,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic [2:0][23:0] texture_depth,
     input  logic [1:0] tri_uv_half,
     input  logic signed [2:0][17:0] tri_u, tri_v,
-    input  logic [88:0] material,
+    input  logic [89:0] material,
     input  logic [2:1][31:0] tri_argb,
     input  logic [2:0][31:0] tri_offset,
     input  logic texture_half_offset, texture_invalidate, texture_write,
@@ -81,9 +82,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     logic [2:0][34:0] fragment_weights;
     logic [31:0] shaded_color, untextured_argb;
     logic blend_fragment, always_depth;
-    logic [2:0] blend_mode;
+    logic [3:0] blend_mode;
     logic [7:0] shaded_fog_alpha;
-    logic keep_depth, extended_blend;
+    logic keep_depth;
+    logic [1:0] extended_blend;
     logic [34:0] triangle_area;
     logic gouraud, rgb_valid;
     logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
@@ -205,7 +207,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             active_fog_mode <= fog_mode;
             active_clamp <= color_clamp;
             keep_depth <= TEXTURES && material[88];
-            extended_blend <= TEXTURES && material[87];
+            extended_blend <= TEXTURES ? {material[89],material[87]} : 0;
             active_tag <= primitive_tag;
             triangle_color <= cmd_color;
             triangle_depth_equal <= cmd_depth_equal;
@@ -491,7 +493,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             resident_repeat && cmd_ready |-> !visibility && !punch_through && !sorted_translucent && mip_metric_ready &&
-                keep_depth == material[88] && extended_blend == material[87] &&
+                keep_depth == material[88] && extended_blend == {material[89],material[87]} &&
                 active_material == material[84:0] && u == tri_u && v == tri_v && uv_half == tri_uv_half && depth == texture_depth &&
                 active_bias == mip_d_adjust && active_fog_mode == fog_mode && active_clamp == color_clamp);
         assert property (@(posedge clk) disable iff (reset)
@@ -1013,7 +1015,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         logic [26:0] tag;
         logic [15:0] rgb;
         logic equal, keep, blend, force_depth;
-        logic [2:0] blend_op;
+        logic [3:0] blend_op;
         logic [1:0] fog;
         logic clamp_rgb, seed, receiver;
     } output_context_t;
@@ -1042,7 +1044,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     end
 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) tile_buffer (
-        .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
+        .clk, .reset, .dither, .argb1555, .fb_alpha_threshold, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass || live_modifier) ? 2'd3 : TRIANGLE) : cmd_op),
         .prefetch_depth(winner_prefetch), .carried_depth(winner_carried), .prefetch_address({fragment_y,fragment_x}),
         .prefetch_grant(winner_grant),.prefetch_return(winner_return),

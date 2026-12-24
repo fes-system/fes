@@ -72,6 +72,10 @@ func canonicalError(code protocol.ErrorCode, cause error) error {
 		message = "catalog game was not found"
 	case protocol.CodeBusy:
 		message = "another launch or stop transition is running"
+	case protocol.CodeKitQuiet:
+		message = "streams are paused for a performance test"
+	case protocol.CodeKitStarting:
+		message = "streams wait until the kit's software has started"
 	case protocol.CodeUnavailable:
 		message = "configured software emulator core is unavailable"
 	case protocol.CodeKitLeaseDenied:

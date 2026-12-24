@@ -758,3 +758,132 @@ func TestKitLeaseGuardCarriesLifetimePastAttachRequest(t *testing.T) {
 		t.Fatal("lease revocation did not cancel the admitted lifetime")
 	}
 }
+
+func TestClaimEndpointWaitsForRevokingCleanupToSettle(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		path  string
+		body  string
+		local bool
+	}{
+		{
+			name: "remote",
+			path: "/v1/kit/claim",
+			body: `{"request_id":"` + strings.Repeat("c", 32) + `","owner":"next","purpose":"test"}`,
+		},
+		{
+			name:  "local",
+			path:  "/v1/kit/local/claim",
+			local: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			startup := true
+			manager := kitlease.New(time.Minute, func(context.Context) error {
+				if startup {
+					startup = false
+					return nil
+				}
+				time.Sleep(25 * time.Millisecond)
+				return nil
+			})
+			defer manager.Close()
+			if _, err := manager.Settled(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			grant := claimKit(t, manager)
+			handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager))
+
+			relReq := httptest.NewRequest(http.MethodPost, "/v1/kit/release", nil)
+			relReq.Header.Set("Authorization", "Bearer bearer")
+			relReq.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+			relResp := httptest.NewRecorder()
+			handler.ServeHTTP(relResp, relReq)
+			if relResp.Code != http.StatusOK {
+				t.Fatalf("release status=%d body=%s", relResp.Code, relResp.Body.String())
+			}
+			var st kitlease.Status
+			if err := json.Unmarshal(relResp.Body.Bytes(), &st); err != nil || st.State != "revoking" {
+				t.Fatalf("release state=%+v err=%v, want revoking", st, err)
+			}
+
+			claimReq := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+			claimReq.Header.Set("Authorization", "Bearer bearer")
+			if tc.local {
+				claimReq.RemoteAddr = "127.0.0.1:12345"
+			}
+			claimResp := httptest.NewRecorder()
+			handler.ServeHTTP(claimResp, claimReq)
+			if claimResp.Code != http.StatusOK {
+				t.Fatalf("immediate claim after release status=%d body=%s", claimResp.Code, claimResp.Body.String())
+			}
+		})
+	}
+}
+
+func TestClaimEndpointDoesNotWaitWhenHeldByAnotherSession(t *testing.T) {
+	manager := kitlease.New(time.Minute, func(context.Context) error { return nil })
+	defer manager.Close()
+	if _, err := manager.Settled(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_ = claimKit(t, manager)
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager))
+
+	start := time.Now()
+	claimBody := `{"request_id":"` + strings.Repeat("d", 32) + `","owner":"other","purpose":"test"}`
+	claimReq := httptest.NewRequest(http.MethodPost, "/v1/kit/claim", strings.NewReader(claimBody))
+	claimReq.Header.Set("Authorization", "Bearer bearer")
+	claimResp := httptest.NewRecorder()
+	handler.ServeHTTP(claimResp, claimReq)
+	if elapsed := time.Since(start); claimResp.Code != http.StatusConflict || elapsed > 100*time.Millisecond {
+		t.Fatalf("held claim status=%d elapsed=%v body=%s", claimResp.Code, elapsed, claimResp.Body.String())
+	}
+}
+
+func TestClaimEndpointRespectsContextDuringRevoking(t *testing.T) {
+	startup := true
+	block := make(chan struct{})
+	started := make(chan struct{})
+	manager := kitlease.New(time.Minute, func(context.Context) error {
+		if startup {
+			startup = false
+			return nil
+		}
+		close(started)
+		<-block
+		return nil
+	})
+	defer manager.Close()
+	if _, err := manager.Settled(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	grant := claimKit(t, manager)
+	handler := httpapi.New(&fakeController{}, "bearer", "test", nil, httpapi.WithKitLease(manager))
+
+	relReq := httptest.NewRequest(http.MethodPost, "/v1/kit/release", nil)
+	relReq.Header.Set("Authorization", "Bearer bearer")
+	relReq.Header.Set(httpapi.KitLeaseHeader, grant.Token)
+	relResp := httptest.NewRecorder()
+	handler.ServeHTTP(relResp, relReq)
+	if relResp.Code != http.StatusOK {
+		t.Fatalf("release status=%d body=%s", relResp.Code, relResp.Body.String())
+	}
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	claimBody := `{"request_id":"` + strings.Repeat("e", 32) + `","owner":"next","purpose":"test"}`
+	claimReq := httptest.NewRequest(http.MethodPost, "/v1/kit/claim", strings.NewReader(claimBody)).WithContext(ctx)
+	claimReq.Header.Set("Authorization", "Bearer bearer")
+	claimResp := httptest.NewRecorder()
+	handler.ServeHTTP(claimResp, claimReq)
+	if claimResp.Code != http.StatusConflict {
+		t.Fatalf("claim with expired ctx status=%d body=%s, want 409", claimResp.Code, claimResp.Body.String())
+	}
+	close(block)
+	settled, err := manager.Settled(context.Background())
+	if err != nil || settled.State != "free" {
+		t.Fatalf("settled=%+v err=%v, want free", settled, err)
+	}
+}

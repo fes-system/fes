@@ -36,7 +36,7 @@ TARGETS = {
     'pcxt': ('sim-fes-pcxt', 'sim-fes-pcxt-fdc', 'sim-fes-pcxt-write',
              'sim-fes-pcxt-media', 'sim-fes-pcxt-mailbox', 'sim-fes-pcxt-dos',
              'sim-fes-pcxt-video', 'sim-fes-pcxt-fes-bios-services'),
-    'pc286': ('sim-fes-pc286-native', 'sim-fes-pc286-speaker'),
+    'pc286': ('sim-fes-pc286-native', 'sim-fes-pc286-speaker', 'sim-fes-pc286-fes-vga'),
     'pc386': ('sim-fes-pc386', 'sim-fes-pc386-fesenv', 'sim-fes-pc386-mem', 'sim-fes-pc386-a20',
               'sim-fes-pc386-c2xx', 'sim-fes-pc386-wait', 'sim-fes-pc386-scroll',
               'sim-fes-pc386-speaker', 'sim-fes-pc386-cpu-profile', 'sim-fes-pc386-vbe'),
@@ -48,12 +48,14 @@ TARGETS = {
     'm68070': ('sim-fes-m68070',),
     'cdi': ('sim-fes-cdi', 'sim-fes-de25-cdi'),
     'sdram': ('sim-fes-sdram',),
-    'de25-combined': ('sim-fes-de25-combined',),
+    'de25-combined': ('sim-fes-de25-combined-full',),
 }
 
 # Slow families' PR-tier targets (each about 2.5 minutes or less on a runner).
 # Families not listed are already fast and run the same target in both tiers.
 SMOKE_TARGETS = {
+    # The native client; the full tier adds the AArch64 client.
+    'de25-combined': ('sim-fes-de25-combined',),
     'sdram': ('sim-fes-sdram-smoke',),
     'zx81': ('sim-fes-zx81-smoke',),
     'c64': ('sim-fes-c64-smoke',),

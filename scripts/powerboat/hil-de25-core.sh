@@ -73,13 +73,15 @@ PY
     ;;
 esac
 STATUS=$KS/de25-$SERIAL-STATUS.md
+# A kit that joined the pool by itself (kit_join.py) has its ledger under another name.
+[ -f "$STATUS" ] || STATUS=$KS/joined-de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
 TARGET=de25
 export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
 ROOT=/home/deano/codex-jobs/de25-kit-parity-p3-20261116
 SOURCE_BASE=$ROOT/wt
 D25_SW_BASE=/home/deano/hil-assets/de25-kit-software-base/native-probe-rootfs.img
-D25_SW_IMAGE=/data/fes-de25-main-integration-20261105/partial-start-investigation-20261108/first-fault-integration-53009e4ab/hdmi-hotplug-9c/release-13/kernel-93131814a2a2-v2/base
+D25_SW_IMAGE=/home/deano/hil-assets/de25-kit-software-base/managed-factory-a0ee3ad9
 mkdir -p "$D/logs" "$D/out"
 if [ "${FES_DE25_QUAKE_PAIR:-0}" = 1 ] || [ "${FES_DE25_QUAKE_CONSOLE_TIMING:-0}" = 1 ]; then
   echo NOTSTARTED > "$D/verdict"
@@ -242,6 +244,9 @@ N_PKGS=${#PKGS[@]}
 [ "$N_PKGS" -ge 1 ] || { echo NOTSTARTED > "$D/verdict"; echo "exact-head sealed package missing"; exit 3; }
 # Preflight the disk fixtures and prepare any generic package smoke before the claim.
 PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
+# This script passes the smoke tools its own options. A nightly can test a
+# package whose head is older than this script, so it uses this checkout's tools.
+SMOKE_TOOLS="$FES_SOURCE/scripts"; [ -z "${FES_NIGHTLY_CORE:-}" ] || SMOKE_TOOLS="$POLICY_DIR/.."
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
 NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
@@ -1036,7 +1041,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$FES_SOURCE/scripts/de25_boot_screen.py" C_CONFORMANCE_TOOL="$FES_SOURCE/scripts/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi
@@ -1086,7 +1091,7 @@ PY
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
     if ! C_KIT="$KIT" C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
-      C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
+      C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" C_TARGET=de25 C_FOGCAST="$PRIVATE_FOGCAST" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then
       fail "$SLUG nightly evidence adapter failed"

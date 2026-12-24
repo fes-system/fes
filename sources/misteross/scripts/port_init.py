@@ -9,7 +9,8 @@ Run in a checkout of the fork's `fes` branch. It writes:
 * fes/README.md, where the porter records what changed from upstream;
 * .github/workflows/fes-port-ci.yml, fes-port-sync.yml and fes-port-pin.yml,
   callers of the reusable port CI, upstream sync and pin workflows in
-  fes-system/fes.
+  fes-system/fes;
+* AGENTS.md and CLAUDE.md, how PRs in the fork are reviewed and merged.
 
 Existing files are never overwritten. The porter then fills every "todo"
 (system, family_id) and checks label, core_class, presentation and credits,
@@ -39,16 +40,20 @@ def conf_str(text):
 
 
 def media_extensions(entries):
-    """Extensions of the first always-visible file-load entry (F or FS), lower case with dots."""
+    """Extensions a launch can load: the first always-visible file-load entry's (F or FS) and every
+    such drive's (S). Lower case with dots, each once."""
+    found, files = [], False
     for entry in entries[1:]:
         if re.match(r"^[Hh]", entry):
             continue
         body = _PREFIX.sub("", entry)
-        match = re.match(r"^F(S)?[0-9]?,([A-Za-z0-9 ]+)(?:,|$)", body)
-        if match and len(match.group(2)) % 3 == 0:
-            ext = match.group(2)
-            return ["." + ext[i:i + 3].strip().lower() for i in range(0, len(ext), 3) if ext[i:i + 3].strip()]
-    return []
+        match = re.match(r"^(FS?|SC?)[0-9]?,([A-Za-z0-9 ]+)(?:,|$)", body)
+        if not match or len(match.group(2)) % 3 or (files and body[0] == "F"):
+            continue
+        files = files or body[0] == "F"
+        ext = match.group(2)
+        found += ["." + ext[i:i + 3].strip().lower() for i in range(0, len(ext), 3) if ext[i:i + 3].strip()]
+    return list(dict.fromkeys(found))
 
 
 def project_name(tree, project=None):
@@ -85,6 +90,7 @@ upstream_repo = {toml_string(upstream_repo)}
 mirror_branch = "master"
 credits = []               # upstream authors, one short line each
 interfaces = [{{ id = "{mister_port.SHELL_INTERFACE}", major = 1, minor = 0 }}]
+# A core used with a keyboard also lists {{ id = "fes.keyboard.hid", major = 1, minor = 0 }}.
 
 [media_profile]
 extensions = [{exts}]
@@ -160,6 +166,50 @@ an upstream file is marked `FES:` with its reason.
 """
 
 
+AGENTS = """# Working in this fork
+
+This is a MiSTer core's fork for FES. The shared rulebook is
+[AGENTS.md in fes-system/fes](https://github.com/fes-system/fes/blob/main/AGENTS.md#pr-workflow-lanes-merge-gate-review-stacks-hil-ops):
+lanes, merge gate, review, stacks and merge authority. It applies here, with
+the differences below. How a port is built and pinned:
+[MiSTer ports](https://github.com/fes-system/fes/blob/main/docs/mister-ports.md).
+
+## Branches
+
+- PRs go into `fes`. `{mirror}` is a pure mirror of upstream: never commit to it
+  or open a PR into it.
+- Never force-push or rebase `fes`: published pins name its commits.
+
+## Handing a PR to Lander
+
+Finish the `@codex review` cycle, mark the PR ready, add `lane:lander`, and
+comment what was tested and what is left. `lane:deano` keeps Lander off a PR.
+
+## Merge gate here
+
+- **CI:** `FES port CI` is green on the exact head. It checks `fes/port.toml`,
+  the licence record and the shell's port check. It runs no Quartus.
+- **Trial build:** a PR that changes what is compiled (RTL, `.qip`, `.sdc`,
+  `fes/signoff.toml`, `fes/sdram.toml`, `fes/ddram.toml`) links a DE25 build of
+  its head that passes timing and signoff. Never relax a timing, signoff or
+  licence check to pass.
+- **HIL:** not owed on the fork PR. It is owed at the pin, where the nightly
+  runs the core on a kit. If the PR already has a kit result, it links it.
+- **Merge method:** squash, except an upstream sync PR (head `{mirror}`), which
+  takes a merge commit (`gh pr merge N --merge --match-head-commit <sha>`).
+  Pins need the merge base with `{mirror}`.
+- **A PR that changes no built file** (this file, READMEs) merges with
+  `[skip ci]` in the merge commit's subject (`--subject "... [skip ci]"`), so
+  it opens no pin PR and causes no rebuild.
+
+## After the merge
+
+A push to `fes` opens the PR that moves this port's pin, if the port is pinned.
+That PR is reviewed on its own. Merging here publishes nothing. Showing a
+held-back port to users, and promoting it to stable, need Deano's OK.
+"""
+
+
 def write_new(path, text, written):
     path = Path(path)
     if path.exists():
@@ -186,6 +236,8 @@ def init(tree, core_id, upstream_repo, *, default_licence=None, ref=DEFAULT_WORK
               port_toml(core_id, project, upstream_repo, name, media_extensions(entries), default_licence), written)
     write_new(tree / "fes/README.md", README.format(name=name or project, upstream=upstream_repo,
                                                      mirror=mirror_branch), written)
+    write_new(tree / "AGENTS.md", AGENTS.format(mirror=mirror_branch), written)
+    write_new(tree / "CLAUDE.md", "@AGENTS.md\n", written)
     write_new(tree / ".github/workflows/fes-port-ci.yml", ci_workflow(ref), written)
     write_new(tree / ".github/workflows/fes-port-sync.yml", sync_workflow(ref, upstream_repo, mirror_branch), written)
     write_new(tree / ".github/workflows/fes-port-pin.yml", pin_workflow(ref), written)

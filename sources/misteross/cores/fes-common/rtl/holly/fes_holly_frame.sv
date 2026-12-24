@@ -75,7 +75,7 @@ module fes_holly_frame #(
     logic [107:0] stored_uv;
     logic [1:0] stored_uv_half;
     logic regular_bilinear;
-    logic [88:0] stored_material;
+    logic [89:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -96,7 +96,11 @@ module fes_holly_frame #(
     logic [26:0] background_tag, pending_background_tag;
     logic [31:0] background_depth, pending_background_depth;
     logic [2:0] submit_context, active_context;
-    logic dither, pending_dither, active_dither;
+    typedef struct packed {
+        logic dither, argb1555;
+        logic [7:0] alpha_threshold;
+    } output_format_t;
+    output_format_t output_format, pending_format, active_format;
     logic feed_presort, pending_feed_presort;
     logic [4:0] texture_stride, pending_texture_stride;
     logic six_words,pending_six,continuation,continue_pending;
@@ -628,7 +632,9 @@ module fes_holly_frame #(
 
     fes_holly_opaque #(.TEXTURES(1), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES),.DIRECT_PROJECTED_MIP(DIRECT_PROJECTED_MIP),.PROJECTED_VQ64_MIP(PROJECTED_VQ64_MIP)) raster (
         .perspective_dividing,
-        .clk, .reset(reset || raster_flush), .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .clk, .reset(reset || raster_flush), .dither(active_format.dither),
+        .argb1555(active_format.argb1555), .fb_alpha_threshold(active_format.alpha_threshold),
+        .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .repeat_decoded, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
         .shadow_enable(shadow_frame),.modifier_draw,.modifier_or,.shadow_receiver,.shadow_scale(active_shadow_scale[7:0]),
@@ -674,7 +680,7 @@ module fes_holly_frame #(
             six_words <= 0;
             feed_presort <= 0;
             texture_stride <= 0;
-            dither <= 0;
+            output_format <= '0;
             background_tag <= 0;
             background_depth <= 0;
             alpha_ref <= 8'hff;
@@ -694,7 +700,11 @@ module fes_holly_frame #(
         end else begin
             if (reg_valid) case (reg_word)
                 7'h0b: region_base <= reg_data[22:0];
-                7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
+                7'h12: begin
+                    output_format.dither <= reg_data[3] && (reg_data[2:0] == 1 || reg_data[2:0] == 3);
+                    output_format.argb1555 <= reg_data[2:0] == 3;
+                    output_format.alpha_threshold <= reg_data[23:16];
+                end
                 7'h1d: shadow_scale <= reg_data[8:0];
                 7'h1f: six_words <= reg_data[21];
 `ifdef FES_DE25_HOLLY_FP_DEPTH
@@ -736,7 +746,7 @@ module fes_holly_frame #(
                 pending_six <= six_words;
                 pending_feed_presort <= feed_presort;
                 pending_texture_stride <= texture_stride;
-                pending_dither <= dither;
+                pending_format <= output_format;
                 pending_alpha_ref <= alpha_ref;
                 pending_shadow_scale <= shadow_scale;
                 pending_fog_rgb <= fog_rgb;
@@ -785,7 +795,7 @@ module fes_holly_frame #(
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
                     active_context <= pending_render_context[2:0];
-                    active_dither <= pending_dither;
+                    active_format <= pending_format;
                     active_alpha_ref <= pending_alpha_ref;
                     active_shadow_scale <= pending_shadow_scale;
                     active_fog_rgb <= pending_fog_rgb;

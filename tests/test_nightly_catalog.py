@@ -66,6 +66,48 @@ class NightlySpecTest(unittest.TestCase):
         spec, _ = nightly_catalog.nightly_spec(path, {("de10_nano", "fes.pong"): {"archive": "/x"}})
         self.assertEqual(spec["cores"][0]["icon"], str(path.resolve().parent / "../icons/pong.png"))
 
+    def test_core_option_files_follow_the_family_or_an_explicit_spec_path(self):
+        path = self.spec()
+        root = path.parent
+        source = root / "sources/misteross/cores/fes-example/fes/options.json"
+        source.parent.mkdir(parents=True)
+        source.write_text("{}")
+        (root / "config").mkdir()
+        (root / "config/core-ownership.toml").write_text('[cores]\n"fes.pong" = ["cores/fes-example"]\n')
+        cells = {("de10_nano", "fes.pong"): {"archive": "/x"}}
+        with patch.object(nightly_catalog, "ROOT", root):
+            spec, _ = nightly_catalog.nightly_spec(path, cells, core_options=True)
+            self.assertEqual(spec["cores"][0]["options_file"], str(source))
+            other = self.spec(SPEC.replace('core_id = "fes.pong"', 'core_id = "fes.pong"\noptions_file = "family/options.json"'))
+            spec, _ = nightly_catalog.nightly_spec(other, cells, core_options=True)
+            self.assertEqual(spec["cores"][0]["options_file"], str(other.resolve().parent / "family/options.json"))
+            for source_spec in (path, other):
+                spec, _ = nightly_catalog.nightly_spec(source_spec, cells)
+                self.assertNotIn("options_file", spec["cores"][0])
+
+    def test_stage_core_options_requires_explicit_opt_in(self):
+        path = self.spec(SPEC.replace('core_id = "fes.pong"', 'core_id = "fes.pong"\noptions_file = "family/options.json"'))
+        for filename in nightly_catalog.CHANNEL_KEY_FILES:
+            (path.parent / filename).touch()
+        cells = {("de10_nano", "fes.pong"): {"archive": "/fixture"}}
+
+        def inspect_spec(args, publisher_bin):
+            self.assertEqual(args[0], "publish")
+            spec = json.loads(Path(args[args.index("--spec") + 1]).read_text())
+            self.assertEqual("options_file" in spec["cores"][0], enabled)
+            raise StopIteration  # inspected the actual staged spec, no signing or upload
+
+        args = ["nightly_catalog.py", "stage", "--store", ".", "--key", "fixture", "--spec", str(path),
+                "--channel-key", str(path.parent), "--root-pubkey", "fixture", "--output", str(path.parent / "feed"),
+                "--history", str(path.parent / "history")]
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), patch.object(sys, "argv", args + (["--core-options"] if enabled else [])), \
+                 patch.object(nightly_catalog, "qualified_cells", return_value=cells), \
+                 patch.object(nightly_catalog, "port_rows", return_value=[]), \
+                 patch.object(nightly_catalog, "read_live", return_value={"cores": []}), \
+                 patch.object(nightly_catalog, "publisher", side_effect=inspect_spec), self.assertRaises(StopIteration):
+                nightly_catalog.main()
+
     def test_refuses_other_publishers_and_empty_feeds(self):
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(SPEC.replace("org.fes.official", "org.example")), {})
@@ -141,7 +183,7 @@ class KitSoftwareHistoryTest(unittest.TestCase):
         self.assertEqual((self.history / f"{bundle_id}.tar").read_bytes(), b"bundle-one")
         self.assertFalse(nightly_catalog.add_kit_software(current, self.history)["added"])
         rows = nightly_catalog.kit_software_rows(self.history)
-        self.assertEqual(rows, [dict(id=bundle_id, bundle=str(self.history / f"{bundle_id}.tar"),
+        self.assertEqual(rows, [dict(id=bundle_id, platform="de10-nano", bundle=str(self.history / f"{bundle_id}.tar"),
                                      published_at="2026-12-08T14:46:19Z")])
 
     def test_refuses_an_unpromoted_or_altered_bundle(self):
@@ -167,6 +209,149 @@ class KitSoftwareHistoryTest(unittest.TestCase):
         bundle.write_bytes(b"corrupt")
         with self.assertRaises(ValueError):
             nightly_catalog.kit_software_rows(self.history)
+
+
+    def test_a_tested_de25_bundle_needs_its_own_passing_record(self):
+        bundle, evidence = self.work / "bundle.tar", self.work / "evidence.json"
+        bundle.write_bytes(b"de25")
+        record = dict(result="PASS", platform="de25-nano", bundle_id="d" * 64,
+                      bundle_sha256=hashlib.sha256(b"de25").hexdigest())
+        for change in (dict(result="FAIL"), dict(bundle_sha256="0" * 64), dict(platform="pc")):
+            evidence.write_text(json.dumps(record | change))
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                nightly_catalog.add_tested_bundle(bundle, evidence, self.history)
+        evidence.write_text(json.dumps(record))
+        nightly_catalog.add_tested_bundle(bundle, evidence, self.history, "2026-12-01T00:00:00Z")
+        # DE10 promotions do not push the DE25 bundle out.
+        for day in range(2, 14):
+            current, _ = self.promote(f"b{day}", f"b{day}".encode(), f"2026-12-{day:02d}T10:00:00+00:00")
+            nightly_catalog.add_kit_software(current, self.history)
+        rows = nightly_catalog.kit_software_rows(self.history)
+        self.assertEqual(len(rows), nightly_catalog.KIT_SOFTWARE_KEEP + 1)
+        self.assertEqual((rows[-1]["platform"], rows[-1]["id"]), ("de25-nano", "d" * 64))
+
+
+class LiveChannelTest(unittest.TestCase):
+    """stage starts from the live channel and refuses to lose one of its rows."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.history = self.work / "history"
+        self.live = self.work / "live"
+        self.url = self.live.as_uri()
+        image = self.blob(b"image")
+        descriptor = self.blob(json.dumps(dict(fes_revision="c" * 40, payload=dict(
+            kind="appliance-rootfs", url=image["url"], sha256=image["sha256"], size=5))).encode())
+        self.index = dict(
+            schema_version=2,
+            cores=[self.core("de10_nano", "fes.zx81", "old"), self.core("de25_nano", "mister.snes", "hand")],
+            kit_software=[dict(self.blob(b"de25 bundle"), id="d" * 64, platform="de25-nano", version="0.2.0",
+                               published_at="2026-12-24T00:00:00Z", release_notes="notes")],
+            os_images=[dict(descriptor, id="de25-nano.linux-0.2.0", platform="de25-nano.linux", version="0.2.0",
+                            published_at="2026-12-21T00:00:00Z")])
+
+    def blob(self, data):
+        sha = hashlib.sha256(data).hexdigest()
+        path = self.live / "blobs" / sha
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return dict(url=f"blobs/{sha}", sha256=sha, size=len(data))
+
+    @staticmethod
+    def core(platform, core_id, package):
+        return dict(core_id=core_id, compatibility=dict(platform=platform),
+                    artifact=dict(sha256=package, package_id=package))
+
+    def stage(self, cells, drop=()):
+        """Run stage with a stand-in for the Go publisher."""
+        for name in nightly_catalog.CHANNEL_KEY_FILES:
+            (self.work / name).touch()
+        spec_file = self.work / "official.toml"
+        spec_file.write_text('publisher_id = "org.fes.official"\n' + "".join(
+            f'[[cores]]\ncore_id = "{c}"\n[cores.compatibility]\nplatform = "{p}"\n' for p, c in cells))
+        staged = {}
+
+        def publisher(args, _bin):
+            if args[0] == "publish":
+                spec = json.loads(Path(args[args.index("--spec") + 1]).read_text())
+                staged.update(
+                    cores=[self.core(r["compatibility"]["platform"], r["core_id"], "new") for r in spec["cores"]],
+                    kit_software=[dict(r, version="v") for r in spec["kit_software"]],
+                    os_images=[dict(r, platform=r["id"].rsplit("-", 1)[0], version="v") for r in spec["os_images"]])
+                output = Path(args[args.index("--output") + 1])
+                (self.work / "generation").mkdir()
+                output.symlink_to(self.work / "generation")
+                return {}
+            return dict(index=staged, index_sha256="i", channel_key=dict(serial=1, public_key_hex="k"),
+                        blobs_checked=1)
+
+        with patch.object(nightly_catalog, "qualified_cells", return_value={
+                cell: dict(archive="/x", main="m", object="o") for cell in cells}), \
+             patch.object(nightly_catalog, "port_rows", return_value=[]), \
+             patch.object(nightly_catalog, "read_live", return_value=self.index), \
+             patch.object(nightly_catalog, "publisher", side_effect=publisher):
+            return nightly_catalog.stage(self.work, spec_file, self.work / "key", self.work, "pub",
+                                         self.work / "feed", live=self.url, history=self.history, drop=drop)
+
+    def test_live_kit_software_and_images_are_kept_and_staged(self):
+        result = self.stage([("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")])
+        self.assertEqual([k["id"] for k in result["kit_software"]], ["d" * 64])
+        self.assertEqual([i["id"] for i in result["os_images"]], ["de25-nano.linux-0.2.0"])
+        self.assertEqual((self.history / "kit-software" / f"{'d' * 64}.tar").read_bytes(), b"de25 bundle")
+        self.assertEqual(nightly_catalog.kit_software_rows(self.history / "kit-software")[0]["release_notes"], "notes")
+        self.assertEqual(result["replaced"], [
+            dict(row="cores/de10_nano/fes.zx81", live="old", staged="new"),
+            dict(row="cores/de25_nano/mister.snes", live="hand", staged="new")])
+        # A second run finds both already kept.
+        before = (self.history / "os-images/entries.json").read_bytes()
+        nightly_catalog.keep_live(self.index, self.url, self.history)
+        self.assertEqual((self.history / "os-images/entries.json").read_bytes(), before)
+
+    def test_refuses_to_lose_a_live_core_and_leaves_no_feed(self):
+        with self.assertRaisesRegex(ValueError, "cores/de25_nano/mister.snes"):
+            self.stage([("de10_nano", "fes.zx81")])
+        self.assertFalse((self.work / "feed").is_symlink())
+        self.assertFalse((self.work / "generation").exists())
+
+    def test_drop_removes_a_row_for_good(self):
+        with self.assertRaisesRegex(ValueError, "does not list"):
+            self.stage([("de10_nano", "fes.zx81")], drop=["cores/de25_nano/typo"])
+        bundle = "kit_software/de25-nano/" + "d" * 64
+        # The dropped core has a qualified cell, and is left out all the same.
+        result = self.stage([("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")],
+                            drop=["cores/de25_nano/mister.snes", bundle])
+        self.assertEqual([c["core_id"] for c in result["cores"]], ["fes.zx81"])
+        self.assertEqual(result["kit_software"], [])
+        # Later feeds do not bring it back from history.
+        self.assertEqual(nightly_catalog.kit_software_rows(self.history / "kit-software"), [])
+
+    def test_a_corrupt_live_blob_is_not_kept(self):
+        (self.live / self.index["kit_software"][0]["url"]).write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            nightly_catalog.keep_live(self.index, self.url, self.history)
+        self.assertEqual(list((self.history / "kit-software").iterdir()), [])
+
+    def test_an_image_kept_before_publication_is_not_kept_twice(self):
+        images = self.history / "os-images"
+        images.mkdir(parents=True)
+        entry = dict(platform="de25-nano.linux", version="0.2.0", descriptor="mine.json",
+                     image_sha256=hashlib.sha256(b"image").hexdigest())
+        nightly_catalog.write_entries(images, "entries.json", [entry])
+        nightly_catalog.keep_live(self.index, self.url, self.history)
+        self.assertEqual(nightly_catalog.read_entries(images, "entries.json"), [entry])
+        nightly_catalog.write_entries(images, "entries.json", [dict(entry, image_sha256="0" * 64)])
+        with self.assertRaisesRegex(ValueError, "not the image kept"):
+            nightly_catalog.keep_live(self.index, self.url, self.history)
+
+    def test_only_a_full_history_ages_a_row_out(self):
+        def index(days):
+            return dict(kit_software=[dict(id=f"b{d}", platform="de10-nano", published_at=f"2026-12-{d:02d}T00:00:00Z")
+                                      for d in days])
+        nightly_catalog.check_live_rows(index(range(1, 11)), index(range(2, 12)))
+        with self.assertRaisesRegex(ValueError, "kit_software/de10-nano/b1"):
+            nightly_catalog.check_live_rows(index(range(1, 11)), index(range(2, 11)))
 
 
 class OSImageHistoryTest(unittest.TestCase):
@@ -266,13 +451,13 @@ class UploadTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def feed(self, name, blobs):
+    def feed(self, name, blobs, cores=("fes.pong",)):
         feed = self.work / name
         (feed / "blobs").mkdir(parents=True)
         for blob, data in blobs.items():
             (feed / "blobs" / blob).write_text(data)
         for file in ("index.json", "index.json.sig", "channel-key.json", "channel-key.json.sig"):
-            (feed / file).write_text(name + file)
+            (feed / file).write_text(json.dumps(dict(cores=[dict(core_id=c) for c in cores], feed=name)))
             # As if staged under umask 077.
             (feed / file).chmod(0o600)
         return feed
@@ -283,7 +468,7 @@ class UploadTest(unittest.TestCase):
         self.assertIsNone(first["previous"])
         live = (self.origin / "v2" / "nightly").resolve()
         self.assertEqual(live.name, second["generation"])
-        self.assertEqual((live / "index.json").read_text(), "twoindex.json")
+        self.assertEqual(json.loads((live / "index.json").read_text())["feed"], "two")
         blobs = {p.name: p.read_text() for p in (live / "blobs").iterdir()}
         # b survives for kits still on the first index; the new a is not overwritten.
         self.assertEqual(blobs, {"a": "A2", "b": "B", "c": "C"})
@@ -291,6 +476,16 @@ class UploadTest(unittest.TestCase):
         self.assertEqual((old / "a").read_text(), "A1")
         # Every upload, not only the first, leaves the certificate world-readable.
         self.assertEqual((live / "channel-key.json").stat().st_mode & 0o777, 0o644)
+
+    def test_refuses_a_feed_the_channel_has_moved_past(self):
+        first = nightly_catalog.upload(self.feed("one", {}, ("fes.pong", "mister.snes")), "origin-host",
+                                       str(self.origin))
+        feed = self.feed("two", {})
+        with self.assertRaisesRegex(ValueError, "cores/mister.snes"):
+            nightly_catalog.upload(feed, "origin-host", str(self.origin))
+        self.assertEqual((self.origin / "v2/nightly").resolve().name, first["generation"])
+        nightly_catalog.upload(feed, "origin-host", str(self.origin), ["cores/mister.snes"])
+        self.assertNotEqual((self.origin / "v2/nightly").resolve().name, first["generation"])
 
 
 if __name__ == "__main__":

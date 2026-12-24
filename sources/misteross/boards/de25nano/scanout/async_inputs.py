@@ -19,6 +19,10 @@ from scripts.fes_build_common import BuildError
 
 POLICY = 'de25-menu-reviewed-async-inputs-v1'
 PORTS = {'HDMI_I2C_SDA': 'hdmi_sda_sync', 'HDMI_TX_INT': 'hdmi_int_sync'}
+# Approved by Deano on 2026-12-22 for builds with the EDID reader, and only
+# there: the registers of fes_de25_edid_reader that each synchronizer feeds.
+EDID_CONSUMERS = {'HDMI_I2C_SDA': {'fes_video_inst|g_edid.reader|sda_sample'},
+                  'HDMI_TX_INT': {'fes_video_inst|g_edid.reader|irq_n_seen', 'fes_video_inst|g_edid.reader|busy'}}
 CLOCK = 'fes_video_inst|video_clock|iopll_0_refclk'
 HERE = Path(__file__).resolve().parent
 REPORTS = ('inventory.tsv', 'metastability.rpt', *(
@@ -79,7 +83,12 @@ def number(text, name):
         raise BuildError('DE25 asynchronous-input review: invalid ' + name) from error
 
 
-def review_reports(directory):
+def edid_build(directory):
+    record = json.loads((Path(directory).parent / 'build-inputs.json').read_bytes())
+    return record['parameters'].get('edid') is True
+
+
+def review_reports(directory, *, edid=False):
     directory = Path(directory)
     topology = {}
     for line in (directory / 'inventory.tsv').read_text().splitlines():
@@ -98,14 +107,17 @@ def review_reports(directory):
             require(topology[port, field] == expected, port + ' unreviewed ' + field)
         consumers = topology[port, 'stage1-fanout'].split(',')
         require(len(set(consumers)) == len(consumers), port + ' duplicate consumer')
+        if edid:
+            require(EDID_CONSUMERS[port] <= set(consumers), port + ' lacks the EDID reader')
+        setup = [c for c in consumers if not (edid and c in EDID_CONSUMERS[port])]
         if port == 'HDMI_I2C_SDA':
             matched = [re.fullmatch(r'fes_video_inst\|hdmi_config\|u0\|ACK([1-3])(?:~DUPLICATE)?', c)
-                       for c in consumers]
+                       for c in setup]
             require(all(matched) and {m[1] for m in matched} == set('123'),
                     port + ' unreviewed controller consumer')
         else:
             matched = [re.fullmatch(r'fes_video_inst\|hdmi_config\|LUT_INDEX\[([0-5])\](?:~DUPLICATE)?', c)
-                       for c in consumers]
+                       for c in setup]
             require(all(matched) and {m[1] for m in matched} == set('012345'),
                     port + ' unreviewed controller consumer')
         locations = [re.fullmatch(r'(FF_X\d+_Y\d+)_N\d+', topology[port, f'stage{i}-location']) for i in range(2)]
@@ -289,7 +301,7 @@ def collect(directory, quartus_sta, *, vendor_archive=None):
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=240)
     require(bindings(directory) == before and sha(tool) == tool_identity['sha256'],
             'original fit or STA tool changed during review')
-    review_reports(reports)
+    review_reports(reports, edid=edid_build(directory))
     receipt = {'bindings': before, 'tool': tool_identity, 'command': command,
                'reports_sha256': {name: sha(reports / name) for name in REPORTS}}
     if vendor_archive is not None:
@@ -317,7 +329,7 @@ def verify(directory, review, *, dreamcast_reset_rows=(), retained_source_inputs
     reports = Path(review) / 'reports'
     require(receipt['reports_sha256'] == {n: sha(reports / n) for n in REPORTS}, 'report binding changed')
     result = {'policy': POLICY, 'receipt_sha256': sha(Path(review) / 'receipt.json'),
-              'fitted_inputs': review_reports(reports)}
+              'fitted_inputs': review_reports(reports, edid=edid_build(directory))}
     if 'vendor_hdmi_reference' in receipt:
         reference = vendor_reference.verify(directory, Path(review) / 'vendor-reference')
         require(reference == receipt['vendor_hdmi_reference'], 'vendor HDMI reference binding changed')

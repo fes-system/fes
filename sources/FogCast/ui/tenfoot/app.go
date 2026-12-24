@@ -375,7 +375,13 @@ type App struct {
 	displayRefreshApplied    string
 	displayRefreshFailed     string
 	displayRefreshRetryAt    time.Time
+	displayEDIDRead          DisplayEDIDReader
+	displayEDIDBusy          bool
+	displayEDIDAt            time.Time
+	displayLacks50           bool
+	displayEDIDSeen          string
 	settingsOverrides        SettingsOverrides
+	coreProfiles             coreOptionsPanel
 	settingsScopeKind        SettingsScopeKind
 	settingsScopeSystem      string
 	settingsScopeGame        string

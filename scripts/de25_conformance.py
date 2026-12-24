@@ -925,6 +925,7 @@ def pending_interfaces(steps: list[dict], interfaces: list[str], not_applicable:
 # ---------------------------------------------------------------- frames
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+RESIZED_GRID = (64, 48)
 
 
 def png_dimensions(path: Path) -> tuple[int, int] | None:
@@ -970,8 +971,10 @@ def grab(video: str, dest: Path) -> bool:
     return False
 
 
-def rgb(path: Path) -> bytes:
-    return subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-f", "rawvideo",
+def rgb(path: Path, grid: tuple[int, int] | None = None) -> bytes:
+    """The frame's pixels, or the mean colour of each cell of a `grid` (columns, rows) laid over it."""
+    scale = ["-vf", f"scale={grid[0]}:{grid[1]}:flags=area"] if grid else []
+    return subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), *scale, "-f", "rawvideo",
                            "-pix_fmt", "rgb24", "-"], stdin=subprocess.DEVNULL, capture_output=True).stdout
 
 
@@ -984,6 +987,20 @@ def frame_delta(a: bytes, b: bytes, threshold: int = 96) -> float | None:
         n += 1
         d += abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > threshold
     return d / n
+
+
+def picture_change(before: Path, after: Path) -> tuple[float | None, str]:
+    """frame_delta of two captures, and a note when their sizes differ.
+
+    A core may change its display mode between them, and a network capture then
+    changes size.  Such a pair is compared cell by cell on one coarse grid, so
+    the picture has to change: the same picture at another size gives 0.
+    """
+    old, new = png_dimensions(before), png_dimensions(after)
+    if old == new or old is None or new is None:
+        return frame_delta(rgb(before), rgb(after)), ""
+    note = f" ({old[0]}x{old[1]} to {new[0]}x{new[1]})"
+    return frame_delta(rgb(before, RESIZED_GRID), rgb(after, RESIZED_GRID)), note
 
 
 def normalise(text: str) -> str:
@@ -1071,6 +1088,13 @@ def ocr(path: Path) -> str:
             f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize",
             f"scale=iw*{scale}:ih*{scale}:flags=neighbor,format=gray,normalize,negate",
         ]
+        if dims[0] > 2 * dims[1]:
+            # Double-width pixels (SNES, 512x224) flatten the letters until K
+            # reads as F: also read the frame at its displayed height.
+            filters += [
+                "scale=iw:ih*2:flags=neighbor,format=gray",
+                "scale=iw:ih*2:flags=neighbor,format=gray,negate",
+            ]
     else:
         filters = ["format=gray", "format=gray,negate", "format=gray,scale=iw/2:-1:flags=area"]
     for n, filt in enumerate(filters):
@@ -1584,9 +1608,9 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     ok = ok and idle_delta is not None and idle_delta <= expect["idle_max"]
                     detail.append(f"idle_delta={idle_delta}")
                 if "change" in expect:
-                    delta = frame_delta(rgb(before), rgb(after)) if grabbed else None
+                    delta, resized = picture_change(before, after) if grabbed else (None, "")
                     ok = ok and delta is not None and delta >= expect["change"]
-                    detail.append(f"delta={delta}")
+                    detail.append(f"delta={delta}{resized}")
                 if "ocr" in expect:
                     text = ocr(after) if grabbed else ""
                     (out / f"f{index:02d}-{name}.txt").write_text(text)

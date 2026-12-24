@@ -53,12 +53,12 @@ module fes_holly_visibility_pair_tb;
   fes_holly_triangle #(.VIS_PAIR(1)) g1 (`TPORT(1),.fragment_pair(pair),.fragment_depth_pair(z2));
 `undef TPORT
   wire [1:0] unused_prefetch_grant, unused_prefetch_return;
-`define MPORT(i) .clk, .reset, .dither(1'b0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
+`define MPORT(i) .clk, .reset, .dither(1'b0), .argb1555(1'b0), .fb_alpha_threshold('0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
                 .visibility(vis && !clearing), .primitive_tag(tag), .tag_read(1'b0), .tag_address(10'd0), \
                 .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0), \
                 .prefetch_grant(unused_prefetch_grant[i]), .prefetch_return(unused_prefetch_return[i]), \
                 .tag_data(unused_tags[i]), .cmd_x(x[i]), .cmd_y(y[i]), .cmd_color(16'd0), .cmd_depth(base_z[i]), \
-                .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_blend_mode(3'b000), .cmd_depth_always(1'b0), \
+                .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_blend_mode(4'b0000), .cmd_depth_always(1'b0), \
                 .cmd_argb(placeholder), .cmd_fog_mode(2'd2), .fog_table_wstrb(2'd0), \
                 .fog_rgb(24'd0), .vertex_fog_rgb('0), .cmd_fog_alpha('0), .fog_density(16'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), \
                 .cmd_dx(32'sd0), .cmd_dy(32'sd0), .draw_bank(1'b0), .drain_bank(1'b1), .drain_read(1'b0), \

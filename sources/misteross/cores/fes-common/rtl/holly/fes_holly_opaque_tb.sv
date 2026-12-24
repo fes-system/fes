@@ -22,7 +22,7 @@ module fes_holly_opaque_tb;
     logic [2:1][31:0] tri_argb = '0;
     logic [2:0][31:0] tri_offset = '0;
     logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
-    logic [88:0] material = '0;
+    logic [89:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;
     logic [255:0] texture_data = '0;
     logic texture_invalidate = 0, texture_write = 0;
@@ -38,6 +38,7 @@ module fes_holly_opaque_tb;
     wire unused_shadow_ready, unused_caption_fire, unused_caption_ready, unused_caption_busy;
     wire [4:0] unused_caption_x, unused_caption_y;
     fes_holly_opaque dut (
+        .argb1555(1'b0), .fb_alpha_threshold('0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .road_geometry_ok(1'b0), .shadow_enable(1'b0), .modifier_draw(1'b0), .modifier_or(1'b0),
         .shadow_receiver(1'b0), .shadow_command_valid(1'b0), .shadow_command('0), .shadow_scale('0),

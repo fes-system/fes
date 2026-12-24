@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,7 +55,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
 	}
 	title := pkg.Descriptor.Core.Name
-	role, mediaID, romID := "", "", ""
+	role, mediaID, mediaName, romID := "", "", "", ""
 	if gameID != "" {
 		if !corepackage.TakesCartridge(pkg.Descriptor) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
@@ -104,7 +105,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			}
 			romID = req.ID
 		} else {
-			role = "blob"
+			role, mediaName = "blob", cartridgeFileName(game, prepared.Content.Extension)
 		}
 	}
 	title = kitHostEntryTitle(title, pkg.Descriptor.Core.ID)
@@ -117,6 +118,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	store, ok := s.catalog.(interface {
 		KitHostEntry(context.Context, string) (catalog.CoreEntry, bool, error)
 		ForgetKitHostEntry(context.Context, string, string) error
+		NameKitHostEntryMedia(context.Context, string, string, string) (catalog.CoreEntry, error)
 		AllCoreEntries(context.Context) ([]catalog.CoreEntry, error)
 	})
 	if !ok {
@@ -130,7 +132,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	}
 	var entryMedia []catalog.SlotMedia
 	if entryMediaID != "" {
-		entryMedia = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: entryMediaID}}
+		entryMedia = []catalog.SlotMedia{{Unit: 0, Role: role, MediaID: entryMediaID, Name: mediaName}}
 	}
 	if found {
 		matches := entry.CoreID == pkg.Descriptor.Core.ID && entry.PackageID == packageID && sameSlotMediaSelection(entry.Media, entryMedia) && !entry.FirmwareRequired
@@ -144,6 +146,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			} else {
 				matches = binding.MediaID == "" || binding.BundledDefault
 			}
+		}
+		if matches && mediaName != "" && entry.Media[0].Name != mediaName {
+			// Older kit software kept no name. The game keeps its entry, and
+			// with it its saves.
+			return store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName)
 		}
 		if matches {
 			return entry, nil
@@ -233,6 +240,18 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 		return entry, nil
 	}
 	return catalog.CoreEntry{}, canonicalError(protocol.CodeStaleRevision, nil)
+}
+
+// cartridgeFileName is the name a scanned file goes to the core under, which
+// tells a MiSTer core the file's type (a ZIP's is its member's), or empty when
+// the name can't be kept.
+func cartridgeFileName(game catalog.Game, extension string) string {
+	name := path.Base(game.RelativePath)
+	name = strings.TrimSuffix(name, path.Ext(name)) + "." + extension
+	if !catalog.AdmitSlotMediaName("blob", name) {
+		return ""
+	}
+	return name
 }
 
 func kitHostEntryTitle(name, coreID string) string {

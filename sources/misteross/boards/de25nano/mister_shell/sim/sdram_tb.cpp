@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// fes.mister-shell 1.7 SDRAM bench: the shell with sim/sdram_probe as its
+// fes.mister-shell 1.12 SDRAM bench: the shell with sim/sdram_probe as its
 // core, and a model of the board's first SDRAM chip on the DRAM pins. The
 // host releases RUN; the probe writes words across banks, rows and columns,
 // rewrites one with its upper byte masked, and reads them back; then it
@@ -24,13 +24,15 @@
 #define FES_SDRAM_CHIPS 1
 #endif
 #include <map>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 namespace {
-constexpr uint32_t kControl = 0x08, kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kPicture = 0x24, kUart = 0x28;
+constexpr uint32_t kControl = 0x08, kStatus = 0x14, kDisplay = 0x18, kReply = 0x1c, kFault = 0x20,
+                   kPicture = 0x24, kUart = 0x28, kAudioCapCsr = 0x38, kAudioCapPop = 0x3c;
 constexpr uint32_t kWindowGrantBase = 0x80000000u, kWindowGrantSpan = 0x10000000u;
 constexpr uint32_t kCaptureOffset = 0x00A00000u;
 constexpr uint32_t kCaptureSlotBytes = 2u * 1024u * 1024u;
@@ -390,32 +392,69 @@ int main(int argc, char** argv)
 	check(!(b.read(kUart) & 0x80000000u), "the UART FIFO held more than the probe sent");
 	// AUDIO_L and AUDIO_R stay apart, blended as each AUDIO_MIX setting asks.
 	// The probe holds both levels and steps the setting, 0 to 3 and round. The
-	// DC blocker takes the levels out slowly, so each step is still heard whole:
-	// it moves both channels by the difference between the two blends.
+	// low-pass filter smooths each step over some 60 us, and the DC blocker takes
+	// the levels out slowly, so levels are compared once the filter has settled:
+	// each step moves both channels by the difference between the two blends.
 	const std::pair<int, int> blends[] = {{16384, -4096}, {13824, -1536}, {11264, 1024}, {6144, 6144}};
-	constexpr int kDrift = 32; // the blocker's own step, 1/1024 of full scale
+	constexpr int kMoving = 500;     // well past the blocker's own drift
+	constexpr int kSettled = 7000;   // 70 us of clk_sys; the probe holds a setting for 100 us
+	constexpr int kTolerance = 250;  // the blocker's drift and the filter's last 1 %
 	// Nothing plays until 84 ms after the probe's first level.
 	for (int i = 0; i < 16000000 && !b.t.audio_left; ++i) b.sys_cycle();
 	check(b.t.audio_left, "the probe's sound never started");
 	int mix = -1, steps = 0;
-	std::pair<int, int> last(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-	for (int i = 0; i < 40000 && steps < 8; ++i) {
-		b.step();
-		const std::pair<int, int> heard(int16_t(b.t.audio_left), int16_t(b.t.audio_right));
-		const std::pair<int, int> moved(heard.first - last.first, heard.second - last.second);
-		last = heard;
-		if (std::abs(moved.first) <= kDrift && std::abs(moved.second) <= kDrift) continue;
+	auto heard = [&] { return std::pair<int, int>(int16_t(b.t.audio_left), int16_t(b.t.audio_right)); };
+	auto last = heard();
+	for (int i = 0; i < 400000 && steps < 8; ++i) {
+		b.sys_cycle();
+		const auto now = heard();
+		if (std::abs(now.first - last.first) <= kMoving && std::abs(now.second - last.second) <= kMoving) continue;
+		for (int wait = 0; wait < kSettled; ++wait) b.sys_cycle();
+		const auto level = heard();
+		const std::pair<int, int> moved(level.first - last.first, level.second - last.second);
+		last = level;
 		// Only the step from 3 to 0 raises the left channel; count from there.
-		if (mix < 0 && moved.first < 0) continue;
+		if (mix < 0 && moved.first < kMoving) continue;
 		const int from = mix < 0 ? 3 : mix, to = (from + 1) % 4;
-		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kDrift &&
-			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kDrift,
+		check(std::abs(moved.first - (blends[to].first - blends[from].first)) <= kTolerance &&
+			std::abs(moved.second - (blends[to].second - blends[from].second)) <= kTolerance,
 			"AUDIO_MIX " + std::to_string(from) + " to " + std::to_string(to) + " moved the audio pair by " +
 			std::to_string(moved.first) + ", " + std::to_string(moved.second));
 		mix = to;
 		++steps;
 	}
 	check(steps == 8, "not every AUDIO_MIX setting was heard");
+	// Verify the 1.10 0x4143 stereo audio capture FIFO on 0x38 / 0x3c.
+	// The FIFO must hold pairs the shell played: note each one from here on.
+	auto playing = [&] { return std::pair<int, int>(int16_t(b.t.audio_left), int16_t(b.t.audio_right)); };
+	std::set<std::pair<int, int>> played{playing()};
+	const uint32_t cap_csr0 = b.read(kAudioCapCsr);
+	check((cap_csr0 >> 16) == 0x4143u, "AUDIO_CAP_CSR magic mismatch: " + std::to_string(cap_csr0));
+	b.write(kAudioCapCsr, 1u);
+	const uint32_t cap_after_clear = b.read(kAudioCapCsr);
+	check((cap_after_clear >> 16) == 0x4143u, "AUDIO_CAP_CSR magic changed after clear");
+	check((cap_after_clear & 0xfffu) == 0u && ((cap_after_clear >> 12) & 1u) == 1u &&
+	      ((cap_after_clear >> 14) & 1u) == 0u, "AUDIO_CAP_CSR did not clear cleanly");
+	// Empty pop returns 0 without faulting.
+	check(b.read(kAudioCapPop) == 0u, "empty AUDIO_CAP_POP did not return 0");
+	// Run long enough for several exact 48 kHz frames (2083.33 clk_sys edges each).
+	for (int i = 0; i < 12000; ++i) {
+		b.sys_cycle();
+		played.insert(playing());
+	}
+	const uint32_t cap_csr1 = b.read(kAudioCapCsr);
+	const uint32_t cap_level = cap_csr1 & 0xfffu;
+	check(cap_level >= 4u, "AUDIO_CAP_CSR did not accumulate 48 kHz stereo frames: level=" + std::to_string(cap_level));
+	bool saw_distinct_stereo = false;
+	for (uint32_t i = 0; i < cap_level; ++i) {
+		const uint32_t packed = b.read(kAudioCapPop);
+		const int16_t l = int16_t(packed >> 16);
+		const int16_t r = int16_t(packed & 0xffffu);
+		check(played.count({l, r}) != 0, "unexpected captured stereo pair " + std::to_string(l) + ", " + std::to_string(r));
+		if (l != r) saw_distinct_stereo = true;
+	}
+	check(saw_distinct_stereo, "0x4143 capture FIFO never delivered distinct L/R stereo samples");
+	check(b.read(kFault) == 0u, "AUDIO_CAP_CSR/POP set FAULT bits");
 	// Query session display info (MENU_INFO=0x12, PICTURE_WIDTH=0x10) through fes_de25_min_session_display.
 	const uint32_t prev_reply = b.read(kReply);
 	check(!(prev_reply & 0x80000000u), "display was unexpectedly busy before query");

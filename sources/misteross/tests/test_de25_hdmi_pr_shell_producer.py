@@ -284,6 +284,10 @@ class ProducerUnitTests(unittest.TestCase):
             'boards/de25nano/producers/hdmi_pr_personas/persona_pc286.py',
             'cores/fes-pc286/rtl/pc286_system.sv',
             'cores/fes-pc286/firmware.lock',
+            'cores/fes-pc286/firmware/fes_at286/vga.lock',
+            'cores/fes-pc386/firmware/fes_at/vga.asm',
+            'cores/fes-pc386/firmware/fes_at/COPYING',
+            'scripts/test_fes_i386_test386.py',
             'scripts/pc286_pipeline.py',
             'boards/de25nano/hdmi_pr_shell/persona_sg1000_wrapper.v',
             'boards/de25nano/producers/hdmi_pr_personas/persona_sg1000.py',
@@ -3215,7 +3219,10 @@ int main(int argc, char** argv) {
         stage_dir = work / 'fes_pc286'
         stage_dir.mkdir(parents=True, exist_ok=True)
         rom_hex = stage_dir / 'pc286-rom.hex'
-        rom_hex.write_text('00000000000000000000000000000000\n' * 6144, encoding='utf-8')
+        # At the reset vector enter protected mode and publish the resulting MSW
+        # through DS's preserved real-mode cache. ROM lines are little endian.
+        reset = bytes.fromhex('b8 01 00 0f 01 f0 0f 01 e0 a3 00 05 f4').ljust(16, b'\0')
+        rom_hex.write_text(('0' * 32 + '\n') * 6143 + reset[::-1].hex() + '\n', encoding='utf-8')
 
         storage_derived, _ = derive.retarget_storage(
             (MISTEROSS / 'cores/fes-common/rtl/fes_computer_storage.v').read_bytes()
@@ -3232,7 +3239,7 @@ int main(int argc, char** argv) {
             'cores/fes-common/rtl/fes_computer_mailbox.v': p286.retarget_pr_computer_mailbox(
                 (MISTEROSS / 'boards/de25nano/shared-rtl/fes_computer_mailbox.v').read_bytes()
             ),
-            'cores/fes-common/rtl/fes_computer_storage.v': storage_derived,
+            'cores/fes-common/rtl/fes_computer_storage.v': p286.retarget_pc286_storage(storage_derived),
             'cores/fes-pc386/rtl/pc386_ata.sv': ata_derived,
             'cores/fes-pc386/rtl/pc386_rtc.sv': rtc_derived,
             'cores/fes-pc386/rtl/pc386_vga.sv': vga_derived,
@@ -3264,7 +3271,7 @@ int main(int argc, char** argv) {
         rtl_files: list[str] = []
         for path in diag.CPU:
             rtl_files.append(str(MISTEROSS / path))
-        for path in diag.MACHINE:
+        for path in diag.DE10_MACHINE:
             if path in drop:
                 continue
             if path in derived_map:
@@ -3332,6 +3339,7 @@ int main(int argc, char** argv) {
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
 
 [[noreturn]] static void fail(const char* msg, uint64_t tick) {
     std::fprintf(stderr, "FAIL[pc286] tick=%llu: %s\n", static_cast<unsigned long long>(tick), msg);
@@ -3353,24 +3361,39 @@ int main(int argc, char** argv) {
     top->win_writeresponsevalid = 0;
     top->eval();
 
-    uint64_t next_sys = 0, next_pix = 0, tick = 0;
-    bool saw_ddr_clear = false;
-    auto step_tick = [&]() {
-        next_sys += 5000;
-        top->clk = !top->clk;
-        if (top->clk && top->win_write && top->win_address == 0x04000000u) {
+    uint64_t tick = 0;
+    bool saw_ddr_clear = false, saw_msw = false;
+    std::deque<uint64_t> reads, writes;
+    unsigned write_left = 0;
+    auto step_cycle = [&]() {
+        top->clk = 0;
+        top->win_readdatavalid = !reads.empty() && reads.front() <= tick;
+        if (top->win_readdatavalid) reads.pop_front();
+        top->win_writeresponsevalid = !writes.empty() && writes.front() <= tick;
+        if (top->win_writeresponsevalid) writes.pop_front();
+        top->win_readdata = {};
+        top->eval();
+        if (top->win_write && top->win_address == 0x04000000u) {
             saw_ddr_clear = true;
         }
+        if (top->win_read && !top->win_waitrequest) {
+            uint64_t due = tick + 5;
+            if (!reads.empty() && due <= reads.back()) due = reads.back() + 1;
+            for (unsigned i = 0; i < top->win_burstcount; ++i) reads.push_back(due + i);
+        }
+        if (top->win_write && !top->win_waitrequest) {
+            if (top->win_address == 0x04000500u && top->win_byteenable == 3 &&
+                (top->win_writedata[0] & 0xffffu) == 0xfff1u) saw_msw = true;
+            if (!write_left) write_left = top->win_burstcount;
+            if (!write_left) fail("zero DDR write burst", tick);
+            if (!--write_left) writes.push_back(tick + 5);
+        }
+        top->clk = 1;
         top->eval();
         ++tick;
     };
     auto run_sys_cycles = [&](uint64_t cycles) {
-        int prev = top->clk;
-        for (uint64_t i = 0; i < cycles;) {
-            step_tick();
-            if (top->clk && !prev) ++i;
-            prev = top->clk;
-        }
+        for (uint64_t i = 0; i < cycles; ++i) step_cycle();
     };
 
     run_sys_cycles(16);
@@ -3419,7 +3442,46 @@ int main(int argc, char** argv) {
     run_sys_cycles(64);
     if (!saw_ddr_clear) fail("pc286_memory did not initiate DDR clear after execution release", tick);
 
-    std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1\n");
+    for (unsigned i = 0; i < 5000000 && !saw_msw; ++i) step_cycle();
+    if (!saw_msw) fail("no protected MSW write after DDR clear", tick);
+
+    // A reconfigured slot can retain a running persona's drained=0. Hold
+    // slot reset while that state is present, then attach a paged ATA disk.
+    // The disk's verify write and read barrier must reach the DDR window.
+    for (unsigned launch = 0; launch < 2; ++launch) {
+        top->reset = 1;
+        top->gpo = 0;
+        run_sys_cycles(32);
+        reads.clear(); writes.clear(); write_left = 0;
+        top->reset = 0;
+        toggle = false;
+        run_sys_cycles(64);
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 1) fail("ATA disk not empty on slot entry", tick);
+        if (gp(16, 6, 0) != 0 || gp(16, 7, 0) != 0) fail("stale ATA flags or epoch", tick);
+        gp(17, 0, 0);
+        const uint16_t disk_words[] = {2048, 0, 16, 4, 32, 0, 0, 0};
+        for (unsigned i = 0; i < 8; ++i) gp(22, i, disk_words[i]);
+        gp(17, 0, 1);
+        bool disk_ready = false;
+        for (unsigned i = 0; i < 100; ++i) {
+            const uint16_t state = gp(16, 5, 0);
+            if (state == 3) { disk_ready = true; break; }
+            if (state != 4) fail("unexpected paged disk state after slot reset", tick);
+        }
+        if (!disk_ready) fail("paged disk verification stuck after slot reset", tick);
+
+        // Save and hold the machine as Linux does before switching to idle.
+        // Execution reset must retain media. Only slot reset starts a new session.
+        gp(2, 0, 1);
+        run_sys_cycles(64);
+        gp(17, 0, 3);  // Freeze
+        gp(17, 0, 5);  // Saved
+        gp(2, 0, 0);
+        if (gp(16, 5, 0) != 3 || !(gp(16, 6, 0) & 2)) fail("lost frozen ATA disk", tick);
+    }
+
+    std::printf("PASS pc286_pr_slot id=0xc003000b caps=0x01013009 ddr_clear=1 disk_relaunch=1\n");
     delete top;
     return 0;
 }

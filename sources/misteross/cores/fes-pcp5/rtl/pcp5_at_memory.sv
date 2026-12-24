@@ -94,7 +94,9 @@ module pcp5_at_memory #(
     // promises that a store of those bytes can be committed: the page is
     // translated, writable and already written, and the bytes are RAM in
     // one line. cpu_early_intent: a read-modify-write's load, which hits
-    // only with that promise too.
+    // only with that promise too. With cpu_early_write it asks for video
+    // memory's promise as well, which never covers a pair: the store may be
+    // committed, and is taken in order.
     input logic cpu_early, cpu_early_pair, cpu_early_write, cpu_early_intent,
     input logic [31:0] cpu_early_addr,
     input logic [3:0] cpu_early_be, cpu_early_second,
@@ -292,7 +294,7 @@ module pcp5_at_memory #(
         end
     end
     logic [1:0][31:0] fetch_phys, data_phys;
-    logic [1:0] fetch_hit, fetch_denied, data_hit, data_denied, data_writable;
+    logic [1:0] fetch_hit, fetch_denied, data_hit, data_denied, data_readable, data_writable;
     wire [31:0] live_head = physical(fetch_phys[0],a20m);
     wire [31:0] live_ahead = physical(fetch_phys[1],a20m);
     wire live_head_mmio = kind(live_head) == DEVICE;
@@ -396,6 +398,9 @@ module pcp5_at_memory #(
 
     typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;
     phase_t phase;
+    // A committed store to video memory is on the bus. It gives no reply and
+    // leaves the cache to early loads.
+    logic posted;
     logic master_dma, master_walk, store, mask_a20, split, paged_split;
     wire owns_cpu = !master_dma && !master_walk;
     wire take_dma = dma_valid && !hold;
@@ -458,7 +463,7 @@ module pcp5_at_memory #(
     pcp5_page_map #(.RAM_MIB(RAM_MIB)) map (
         .clk,.reset,.flush(translation_flush),.enabled(paging),.write_protect,.page_size_extensions,.directory,
         .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write_access),
-        .fetch_hit,.data_hit,.fetch_denied,.data_denied,.data_writable,.fetch_physical(fetch_phys),.data_physical(data_phys),
+        .fetch_hit,.data_hit,.fetch_denied,.data_denied,.data_readable,.data_writable,.fetch_physical(fetch_phys),.data_physical(data_phys),
         .walk_request,.walk_fetch,.walk_linear,.walk_ready,.walk_pending,.walk_response,.walk_fault,
         .fault_linear(walk_fault_linear),.fault_code(walker_fault_code),
         .mem_valid(walker_valid),.mem_write(walker_write),.mem_addr(walker_addr),.mem_wdata(walker_write_data),
@@ -559,8 +564,8 @@ module pcp5_at_memory #(
     assign cpu_early_void = (walker_valid && walker_write) || (walk_response && !walk_is_if) || translation_flush;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
-    assign cpu_late_ready = cpu_fault || (completed_master && owns_cpu) || detached_store;
-    assign cpu_store_busy = hold || commit_waits;
+    assign cpu_late_ready = cpu_fault || (completed_master && owns_cpu && !posted) || detached_store;
+    assign cpu_store_busy = hold || commit_waits || (posted && !mmio_finished);
     assign cpu_ready = cpu_late_ready || request_early_done;
     assign walker_ready = completed_master && master_walk;
     assign dma_done = finished && last && master_dma;
@@ -569,8 +574,10 @@ module pcp5_at_memory #(
     // A store that the write holding register will acknowledge waits here
     // for that register rather than for the bus.
     always_ff @(posedge clk) begin
-        if (reset) phase <= AVAILABLE;
-        else case (phase)
+        if (reset) begin
+            phase <= AVAILABLE;
+            posted <= 0;
+        end else case (phase)
             AVAILABLE: if (walker_valid || take_dma ||
                            (pending_cpu && checked_operand && !cpu_fault &&
                             !grant_detached && !request_early_done)) begin
@@ -579,6 +586,7 @@ module pcp5_at_memory #(
                 phase <= !take_dma && !walker_valid && request_probe ? CPU_READ_RESPONSE : TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
+                posted <= grant_posted;
                 store <= take_dma ? dma_write : walker_valid ? walker_write : request_write;
                 mask_a20 <= !take_dma && a20m;
                 raw <= take_dma ? {8'd0,dma_addr} : walker_valid ? walker_addr : data_phys[0];
@@ -598,7 +606,10 @@ module pcp5_at_memory #(
                     if (last && stage_read) begin
                         assembled <= result;
                         phase <= CPU_READ_RESPONSE;
-                    end else if (last) phase <= AVAILABLE;
+                    end else if (last) begin
+                        phase <= AVAILABLE;
+                        posted <= 0;
+                    end
                     else begin
                         phase <= TRANSFER;
                         index <= index + 1'b1;
@@ -643,19 +654,18 @@ module pcp5_at_memory #(
     // alone gives them to the early load otherwise.
     assign early_alone = early_valid && !(pending_cpu && request_early_line);
     assign early_share = early_valid && !(pending_cpu && !request_early_line && !request_inline_store);
-    // Beside a pending store the lookup is a write's, and an early load of
-    // a page not yet written is not answered.
     wire [31:0] early_lookup_addr = physical(data_phys[1],a20m);
     // A committed store the buffer did not take on its first clock is in
     // no line and in no buffer, and its owner no longer orders loads behind
     // it: none is answered until it is taken. On its first clock the loads
     // read beside it are those its owner saw in flight as it committed.
     wire early_only_read = early_alone && early_share && !early_store && !commit_held &&
-                           phase==AVAILABLE && !take_dma && !walker_valid &&
-                           data_hit[1] && !data_denied[1] && (!early_intent || data_writable[1]) &&
+                           (phase==AVAILABLE || posted) && !take_dma && !walker_valid &&
+                           data_readable[1] && (!early_intent || data_writable[1]) &&
                            kind(early_lookup_addr)==RAM;
     wire early_promise = early_valid && early_store && early_share && data_writable[1] &&
-                         kind(early_lookup_addr)==RAM;
+                         (kind(early_lookup_addr)==RAM || early_posted);
+    wire early_posted = early_intent && kind(early_lookup_addr)==DEVICE;
     wire [5:0] color_wr_idx = early_alone ? early_addr[17:12] : request_addr[17:12];
     wire [5:0] color_wr_val = (early_alone ? early_lookup_addr[17:12] : request_lookup_addr[17:12]) ^ color_wr_idx;
     always_ff @(posedge clk) begin
@@ -664,7 +674,7 @@ module pcp5_at_memory #(
     end
     // An announced or pending load, a bus transfer and a walk read the cache
     // first. A store reads nothing, so an early load is read beside one.
-    wire early_lookup = cpu_early && !cpu_early_write && !hold && !(read_announced && !cpu_announce_write) && phase == AVAILABLE &&
+    wire early_lookup = cpu_early && !cpu_early_write && !hold && !(read_announced && !cpu_announce_write) && (phase == AVAILABLE || posted) &&
                         !take_dma && !walker_valid && !(pending_cpu && !request_write);
     // The clock returning registered read data needs no further lookup, and
     // it is the clock on which the next announcement can arrive. Registered
@@ -696,11 +706,16 @@ module pcp5_at_memory #(
                        !take_dma && !walker_valid && !translation_flush && !cpu_fault &&
                        data_hit[0] && !data_denied[0] && kind(request_lookup_addr) == RAM;
     wire grant_detached = grant_store && request_detach && (!request_near || request_commit);
-    assign commit_done = grant_detached && ram_store_taken && request_commit;
+    // A committed store to video memory moves into the transfer registers,
+    // which hold it until the device has taken it, so it keeps its place
+    // among the requests behind it.
+    wire grant_posted = grant_payload && pending_cpu && request_commit && !take_dma && !walker_valid &&
+                        kind(request_lookup_addr) == DEVICE;
+    assign commit_done = (grant_detached && ram_store_taken && request_commit) || grant_posted;
     assign detached_store = grant_detached && ram_store_taken && !request_commit;
     wire grant_store_pair = grant_detached && request_store_pair;
     assign cpu_pair_done = (request_early_done && request_pair) || (detached_store && request_store_pair);
-    assign cpu_early_pair_done = cpu_early_hit && early_pair;
+    assign cpu_early_pair_done = cpu_early_hit && early_pair && !(early_store && early_posted);
     pcp5_ram #(.LINE_BITS(RAM_LINE_BITS),.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE),.WRITE_BACK(WRITE_BACK)) ram (
         .clk,.reset,.flush,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line[RAM_LINE_BITS-1:0]),.if_lookup_line(fetch_lookup_line[RAM_LINE_BITS-1:0]),

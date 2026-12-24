@@ -397,6 +397,27 @@ def seeded_qsf(qsf, seed):
     return replace_once(qsf, "set_global_assignment -name SEED 1\n", f"set_global_assignment -name SEED {seed}\n")
 
 
+VERILOG_MACRO_SPEC = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:=[^\"\s{}\[\]$\\;#]+)?")
+
+
+def verilog_macro_assignments(spec, model):
+    """Build VERILOG_MACRO QSF assignments for QUARTUS, the model macro, and any port macros."""
+    lines = ["set_global_assignment -name VERILOG_MACRO QUARTUS=1"]
+    seen = {"QUARTUS"}
+    if spec.MODELS[model]:
+        lines.append(f"set_global_assignment -name VERILOG_MACRO {spec.MODELS[model]}=1")
+        seen.add(spec.MODELS[model])
+    for macro in getattr(spec, "VERILOG_MACROS", ()):
+        if not VERILOG_MACRO_SPEC.fullmatch(macro):
+            raise ValueError(f"unsupported VERILOG_MACRO: {macro!r}")
+        name = macro.split("=", 1)[0]
+        if name in seen:
+            raise ValueError(f"duplicate VERILOG_MACRO: {name}")
+        seen.add(name)
+        lines.append(f'set_global_assignment -name VERILOG_MACRO "{macro}"')
+    return "\n".join(lines) + "\n"
+
+
 def prepare(spec, archive, output, revision=None, model=None, *, package_build_id=None, seed=1):
     """Select the standard machine in the managed GHRD; never deploy it.
 
@@ -508,9 +529,7 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     qsf += "\n"
     if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+", qsf):
         raise ValueError("upstream already selects Verilog macros; review before adding the model")
-    qsf += "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
-    if spec.MODELS[model]:
-        qsf += f"set_global_assignment -name VERILOG_MACRO {spec.MODELS[model]}=1\n"
+    qsf += verilog_macro_assignments(spec, model)
     for name in audio:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
     # A machine's own synthesis assignments, each on a node under its component.

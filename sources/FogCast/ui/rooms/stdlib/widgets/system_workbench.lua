@@ -14,6 +14,8 @@ local function spec()
   }
 end
 local function system_label() return spec().label end
+-- A catalog presentation may name no media (MiSTer ports have none yet).
+local function media_label() return spec().media or "Media" end
 local function family()
   return systems.family_by_core[selected_core] or {
     id = selected_core, label = "Unsupported system", variants = {{id = selected_core}},
@@ -386,21 +388,21 @@ end
 local function disk_line(game)
   local slots = game and game.media
   if not slots or #slots == 0 then
-    return spec().media .. "  ·  none saved"
+    return media_label() .. "  ·  none saved"
   end
   local parts = {}
   for _, slot in ipairs(slots) do
     if slot.media_id and slot.media_id ~= "" then
       local label = "Media"
-      if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or spec().media
+      if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or media_label()
       elseif slot.role == "floppy" then label = slot.unit == 2 and "Floppy B:" or "Floppy A:"
       elseif slot.role == "cd" then label = "CD-ROM"
-      elseif slot.role == "cassette" then label = spec().cassette or spec().media
-      elseif slot.role == "blob" then label = spec().media end
+      elseif slot.role == "cassette" then label = spec().cassette or media_label()
+      elseif slot.role == "blob" then label = media_label() end
       parts[#parts + 1] = label .. "  ·  " .. short_id(slot.media_id)
     end
   end
-  if #parts == 0 then return spec().media .. "  ·  none saved" end
+  if #parts == 0 then return media_label() .. "  ·  none saved" end
   return table.concat(parts, "  ·  ")
 end
 local function model_line(game)
@@ -587,7 +589,7 @@ local function picture(part)
     end
     local media_ink = overlay and K.text_background or K.text_surface
     local hint_ink = media_ink
-    text(game and disk_line(game) or spec().media .. "  ·  none saved", 14, bottom - 26, 8, media_ink, lw - 12, BODY)
+    text(disk_line(game), 14, bottom - 26, 8, media_ink, lw - 12, BODY)
     text(spec().hint, 14, bottom - 14, 8, hint_ink, lw - 12, BODY)
 
     -- Expansion cards in the selected package's sockets.

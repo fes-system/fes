@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 type fakeDesktopFS struct {
@@ -1151,4 +1152,358 @@ func TestWorkbenchGamepadResizeTaskbarAndHardware(t *testing.T) {
 	if app.ConsoleOpen() {
 		t.Fatal("expected gamepad A on Exit button to close Workbench")
 	}
+}
+
+func TestWorkbenchPromptOSKAndShellCommandPrompt(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	var sshRunning atomic.Bool
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "ssh status":
+			return fmt.Sprintf("Configured: true\nRunning: %t\nUsername: fes\nPort: 22\n", sshRunning.Load()), 0
+		case "net status":
+			return "Address: 192.168.10.50\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	shellCmds := make(chan string, 16)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		_, _ = io.WriteString(rw, "WB_SHELL_READY\r\n")
+		br := bufio.NewReader(rw)
+		for {
+			line, err := br.ReadString('\r')
+			if err != nil {
+				return 0
+			}
+			line = strings.TrimSpace(line)
+			if line != "" {
+				shellCmds <- line
+			}
+			_, _ = io.WriteString(rw, "> \r\n")
+		}
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.mu.Unlock()
+	defer app.Stop()
+
+	waitFor(t, app, "shell open", func(s Snapshot) bool {
+		return s.Console.Desktop.Active && len(s.Console.Desktop.Windows) == 1
+	})
+
+	// 1. Shell "Type..." opens shell-cmd prompt with 4-row OSK.
+	app.mu.Lock()
+	shellWin := app.console.desktop.windows[0]
+	app.runWindowButtonLocked(shellWin, "sh-input", now)
+	app.mu.Unlock()
+
+	p := app.Snapshot().Console.Desktop.Prompt
+	if p == nil || p.Kind != "shell-cmd" || len(p.OSKRows) != 4 || p.OSKPage != shared.OSKPageLetters {
+		t.Fatalf("expected 4-row letters OSK for shell-cmd prompt, got %+v", p)
+	}
+
+	// Gamepad D-Pad + A types "l" (row 1, col 8 on qwerty layout) and "s" (row 1, col 1).
+	app.HandleCommand(CmdDown, now) // row 1 ('a')
+	app.HandleCommand(CmdRight, now)
+	app.HandleCommand(CmdSelect, now) // 's'
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "s" {
+		t.Fatalf("expected OSK to type 's', got %q", got)
+	}
+
+	// RB cycles to symbols page; A types '2' (row 1, col 1 on symbols page).
+	app.HandleCommand(CmdFilterNext, now)
+	p = app.Snapshot().Console.Desktop.Prompt
+	if p.OSKPage != shared.OSKPageSymbols {
+		t.Fatalf("expected symbols page %d, got %d", shared.OSKPageSymbols, p.OSKPage)
+	}
+	// X backspaces 's'.
+	app.HandleCommand(CmdSortCycle, now)
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "" {
+		t.Fatalf("expected backspace to clear 's', got %q", got)
+	}
+
+	// LB returns to letters page; mouse-click 'l' and 's'.
+	app.HandleCommand(CmdFilterPrev, now)
+	if got := app.Snapshot().Console.Desktop.Prompt.OSKPage; got != shared.OSKPageLetters {
+		t.Fatalf("expected letters page %d, got %d", shared.OSKPageLetters, got)
+	}
+	clickKey := func(id string) {
+		t.Helper()
+		snap := app.Snapshot().Console.Desktop
+		box, _, _ := desktopPromptRects(snap.ScreenW, snap.ScreenH, false)
+		for _, kr := range desktopPromptOSKKeys(box, snap.Prompt.OSKRows) {
+			if kr.Key.ID == id {
+				app.mu.Lock()
+				app.desktopLeftDownLocked(kr.Rect.X+kr.Rect.W/2, kr.Rect.Y+kr.Rect.H/2, now)
+				app.mu.Unlock()
+				return
+			}
+		}
+		t.Fatalf("OSK key %q not found", id)
+	}
+	clickKey("char-l")
+	clickKey("char-s")
+	if got := app.Snapshot().Console.Desktop.Prompt.Value; got != "ls" {
+		t.Fatalf("expected mouse click OSK value 'ls', got %q", got)
+	}
+
+	// Verify OSK keys never overlap OK/Cancel buttons, including on a short 320x200 display.
+	for _, dim := range [][2]int{{1280, 720}, {320, 200}} {
+		box, okBtn, cancelBtn := desktopPromptRects(dim[0], dim[1], false)
+		keys := desktopPromptOSKKeys(box, p.OSKRows)
+		if len(keys) == 0 {
+			t.Fatalf("expected OSK keys on %dx%d", dim[0], dim[1])
+		}
+		overlaps := func(a, b wbRect) bool {
+			return a.X < b.X+b.W && a.X+a.W > b.X && a.Y < b.Y+b.H && a.Y+a.H > b.Y
+		}
+		for _, kr := range keys {
+			if overlaps(kr.Rect, okBtn) || overlaps(kr.Rect, cancelBtn) {
+				t.Fatalf("OSK key %q (%+v) overlaps dialog button on %dx%d (ok=%+v cancel=%+v)", kr.Key.ID, kr.Rect, dim[0], dim[1], okBtn, cancelBtn)
+			}
+		}
+	}
+
+	// Render desktop with OSK prompt + Hardware USB legend open on Software gfx device.
+	dev, err := gfx.NewSoftware(1280, 720)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	presenter, err := NewPresenter(dev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer presenter.Close()
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	app.loadHardwareTabLocked(hw.ID, "usb")
+	app.mu.Unlock()
+	if err := presenter.Draw(app.Snapshot()); err != nil {
+		t.Fatalf("Draw Workbench with OSK prompt failed: %v", err)
+	}
+
+	// Y submits "ls\r" to local shell.
+	app.HandleCommand(CmdDetails, now)
+	if app.Snapshot().Console.Desktop.Prompt != nil {
+		t.Fatal("expected prompt to close after CmdDetails submit")
+	}
+	select {
+	case cmd := <-shellCmds:
+		if cmd != "ls" {
+			t.Fatalf("expected shell command 'ls', got %q", cmd)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for OSK-submitted shell command")
+	}
+
+	// 2. ConfirmOnly prompt responds to gamepad B (cancel) and A (confirm).
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "confirm", Title: "Reboot now?", ExecCmd: "reboot", ConfirmOnly: true,
+	}
+	app.mu.Unlock()
+	app.HandleCommand(CmdBack, now)
+	if app.Snapshot().Console.Desktop.Prompt != nil {
+		t.Fatal("expected CmdBack to cancel ConfirmOnly prompt")
+	}
+	dfs.mu.Lock()
+	for _, c := range dfs.execs {
+		if c == "reboot" {
+			dfs.mu.Unlock()
+			t.Fatal("reboot must not execute when cancelled with gamepad B")
+		}
+	}
+	dfs.mu.Unlock()
+
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "confirm", Title: "Reboot now?", ExecCmd: "reboot", ConfirmOnly: true,
+	}
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "reboot executed via gamepad A", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "reboot" {
+				return true
+			}
+		}
+		return false
+	})
+
+	// 3. Prefs -> SSH shows Developer Mode note when Configured: true, Running: false.
+	app.mu.Lock()
+	prefs := app.openDesktopWindowLocked(winPrefs, "")
+	app.loadPrefsTabLocked(prefs.ID, "ssh")
+	app.mu.Unlock()
+	waitFor(t, app, "prefs ssh dev mode note", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winPrefs && w.Tab == "ssh" {
+				for _, line := range w.Output {
+					if strings.Contains(line, "Developer Mode") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+}
+
+func TestWorkbenchDevModeBootRollbackAndBackupRestore(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "ssh status":
+			return "Configured: true\nRunning: false\nDevMode: false\nUsername: fes\nPort: 22\n", 0
+		case "net status":
+			return "Address: 192.168.10.50\n", 0
+		case "boot status":
+			return "Default: linux\nNext: (none)\nBackup: true\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	hasExec := func(want string) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	prefs := app.openDesktopWindowLocked(winPrefs, "")
+	app.loadPrefsTabLocked(prefs.ID, "ssh")
+	app.mu.Unlock()
+	defer app.Stop()
+
+	waitFor(t, app, "prefs ssh loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winPrefs && w.Tab == "ssh" {
+				for _, line := range w.Output {
+					if strings.Contains(line, "Dev On/Off toggles live") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// 1. Prefs -> SSH has Dev On / Dev Off buttons and executes devmode on/off live.
+	sshBtns := prefsActionButtons(prefs, true)
+	var sawDevOn, sawDevOff bool
+	for _, b := range sshBtns {
+		if b.ID == "pa-devmode-on" {
+			sawDevOn = true
+		}
+		if b.ID == "pa-devmode-off" {
+			sawDevOff = true
+		}
+	}
+	if !sawDevOn || !sawDevOff {
+		t.Fatalf("expected pa-devmode-on and pa-devmode-off buttons, got %+v", sshBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-devmode-on", now)
+	app.mu.Unlock()
+	waitFor(t, app, "devmode on executed", func(Snapshot) bool { return hasExec("devmode on") })
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-devmode-off", now)
+	app.mu.Unlock()
+	waitFor(t, app, "devmode off executed", func(Snapshot) bool { return hasExec("devmode off") })
+
+	// 2. Prefs -> Boot has confirm-gated Rollback button fitting inside the bar.
+	app.mu.Lock()
+	prefs.Tab = "boot"
+	bootBtns := prefsActionButtons(prefs, true)
+	app.mu.Unlock()
+	var sawRollback bool
+	for _, b := range bootBtns {
+		if b.ID == "pa-boot-rollback" {
+			sawRollback = true
+		}
+	}
+	if !sawRollback {
+		t.Fatalf("expected pa-boot-rollback button in boot tab, got %+v", bootBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-boot-rollback", now)
+	p := app.console.desktop.prompt
+	app.mu.Unlock()
+	if p == nil || !p.ConfirmOnly || p.ExecCmd != "boot rollback --reboot" {
+		t.Fatalf("expected ConfirmOnly rollback prompt, got %+v", p)
+	}
+	app.HandleCommand(CmdBack, now)
+	if hasExec("boot rollback --reboot") {
+		t.Fatal("boot rollback must not run when cancelled")
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-boot-rollback", now)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "boot rollback executed", func(Snapshot) bool { return hasExec("boot rollback --reboot") })
+
+	// 3. Tools -> Backup User Data runs backup; Tools -> Restore Backup... chains restore-path -> confirm.
+	app.mu.Lock()
+	app.runMenuActionLocked("tool-backup", now)
+	app.mu.Unlock()
+	waitFor(t, app, "backup executed", func(Snapshot) bool { return hasExec("backup") })
+
+	app.mu.Lock()
+	app.runMenuActionLocked("tool-restore", now)
+	app.mu.Unlock()
+	rp := app.Snapshot().Console.Desktop.Prompt
+	if rp == nil || rp.Kind != "restore-path" || rp.Value != "/fesdata3/fesos/backups/" {
+		t.Fatalf("expected restore-path prompt prefilled with /fesdata3/fesos/backups/, got %+v", rp)
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt.Value = "/FES/BACKUPS/TEST.ZIP"
+	app.runPromptConfirmLocked(now)
+	cp := app.console.desktop.prompt
+	app.mu.Unlock()
+	if cp == nil || !cp.ConfirmOnly || cp.ExecCmd != `restore "/FES/BACKUPS/TEST.ZIP"` {
+		t.Fatalf("expected confirm prompt for restore, got %+v", cp)
+	}
+	app.HandleCommand(CmdBack, now)
+	if hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) {
+		t.Fatal("restore must not execute when cancelled")
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "restore-path", Title: "Restore:", Value: "/FES/BACKUPS/TEST.ZIP",
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "restore executed", func(Snapshot) bool { return hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) })
 }

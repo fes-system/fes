@@ -11,7 +11,7 @@ module fes_holly_region_batch_tb;
     logic [5:0] tile_x, tile_y;
     logic wide_coordinates;
     logic [268:0] triangle;
-    logic [88:0] material;
+    logic [89:0] material;
     logic [2:0][23:0] texture_depth;
     logic [2:0][31:0] offset_argb;
     logic [2:1][31:0] argb;
@@ -106,7 +106,7 @@ module fes_holly_region_batch_tb;
         ,.batch_line_available(1'b1),.batch_snoop,.batch_snoop_line,.batch_allow_hit
     );
     wire unused = &{1'b0,clear_argb,clear_depth,tile_x,tile_y,wide_coordinates,triangle[268:252],
-                    texture_depth,argb,offset_argb,u,v,material[88:52],material[19:0],
+                    texture_depth,argb,offset_argb,u,v,material[89:52],material[19:0],
                     repeat_decoded,fog_mode,mip_d_adjust,span_first,span_last_x,physical_word[23:13],
                     physical_word[1:0],FIRST,X0,Y0,Z0,X1,Y1_NEW,X2,Y2,used_block};
 
@@ -401,8 +401,8 @@ module fes_holly_region_batch_tb;
         $display("PASS dirty fill below held owner, late raw cancel and fresh recovery: cancelled=%0d",cancelled_ack);
         load_uv_case(2'b00,2'b00,0,2'b00); // point
         load_uv_case(2'b01,2'b00,0,2'b11); // bilinear
-        load_uv_case(2'b10,2'b00,0,2'b00); // trilinear-A follows point
-        load_uv_case(2'b11,2'b00,0,2'b11); // trilinear-B follows bilinear
+        load_uv_case(2'b10,2'b00,0,2'b11); // single-level trilinear A
+        load_uv_case(2'b11,2'b00,0,2'b11); // single-level trilinear B
         load_uv_case(2'b01,2'b10,0,2'b10); // U clamped only
         load_uv_case(2'b01,2'b01,0,2'b01); // V clamped only
         load_uv_case(2'b01,2'b11,0,2'b00); // both clamped

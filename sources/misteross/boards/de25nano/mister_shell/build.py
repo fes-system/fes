@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import subprocess
@@ -42,7 +43,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 7)
+INTERFACE = ("fes.mister-shell", 1, 12)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -75,16 +76,19 @@ PLL_COMMENT = """// One PLL on CLOCK1_50 in place of the stock audio PLL, whose 
 PARENT_SHA256 = "27363be16b27676e5ec605ca0c06bb1eb3bf49a0497d9c7ec6afb90c57b604a6"
 # Upstream's core-side sys/ modules the shell offers (Template_MiSTer d6324f2),
 # compiled as SystemVerilog as upstream's .v ones are, and changed only where
-# Quartus Pro needs it (each change marked FES:). Only
-# non-video ones: FES scales and places the picture itself, so video_mixer,
-# video_freak and the effects under them are not offered.
-SYS_HELPERS = ("iir_filter.v",)
+# Quartus Pro needs it (each change marked FES:). FES
+# scales, places and turns the picture itself, so video_mixer, video_freak and
+# the effects under them are not offered, and arcade_video.v only stands in for
+# upstream's: arcade_video passes the native picture on, and screen_rotate says
+# which way to turn it.
+SYS_HELPERS = ("iir_filter.v", "arcade_video.v")
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture_dyn.v")
-LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
-               "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v",
+LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
+               "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v",
                "fes_de25_mister_shell_hw.tcl",
                "mister-shell-clocks.sdc", "machine_pll.ip", "generated/fes_mister_shell.vh",
-               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", *(
+               "sys/hps_io.sv", "sys/emu_ports.vh", "sys/altddio_out.v", "sys/altddio_out_cell.v",
+               "sys/fes_sdram_capture.v", *(
                    "sys/" + name for name in SYS_HELPERS), "port.py", "build.py")
 # The shell's reviewed signoff findings (../scanout/machine_findings.py) are in
 # its closure, so the record pins the table the package gate reads.
@@ -93,14 +97,15 @@ SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
-            COMMON + "rtl/fes_hps_ddr_guard.v"})
+            COMMON + "rtl/fes_hps_ddr_guard.v",
+            COMMON + "rtl/fes_audio_capture_fifo.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
-SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
-             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_ddram.v", "fes_mister_window.v")
+SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
+             "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
 # Files a port carries that the component stages for the core: HDL the
 # qip lists is compiled, other HDL is an include, the rest is data.
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".inc"}
@@ -131,9 +136,20 @@ PORT_SDC = "fes/port.sdc"
 #                               SDRAM_nCS picks one of the board's two chips, as
 #                               on MiSTer's 128 MB module, and the runtime tells
 #                               the core it has 128 MB
+#   capture_clock = N           optional: the core reads through the shell's
+#                               capture (sys/fes_sdram_capture.v), whose pin
+#                               registers run on this core PLL output, a phase
+#                               of the controller's clock (on a PLL the core
+#                               retunes, the nearest whole VCO period to it);
+#                               read_clock is then the edge of the capture's
+#                               hand-off register
+#   forwarded_clock = N         optional: the core PLL output the altddio_out
+#                               forwards, when it is not the controller's clock
+#                               but a phase of its own at the same rate (N64).
+#                               A table has this or capture_clock, not both
 PORT_SDRAM = "fes/sdram.toml"
 SDRAM_TABLE_KEYS = {"version", "cas_latency", "read_clock", "controller_clock"}
-SDRAM_TABLE_OPTIONAL = {"chips"}
+SDRAM_TABLE_OPTIONAL = {"chips", "capture_clock", "forwarded_clock"}
 SDRAM_CHIPS = (1, 2)
 # The component parameter build.py sets from a port's table (1.7).
 SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
@@ -144,8 +160,21 @@ SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
 # hold tOH >= 2.5 ns at either latency.
 SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 6.0, "tac_ns": 5.5}}
 SDRAM_TOH_NS = 2.5
+# The same table's setup time of the fitted -6 grade's inputs (commands,
+# address, masks and write data): 1.5 ns. The shell's own SDC keeps the worst
+# of the three grades, 2.0 ns, for every other port; a capture port, which is
+# past what that figure leaves at the pins, is timed against the chips on the
+# board (docs/de25-sdram.md). Hold is 1.0 ns in every grade.
+SDRAM_CAPTURE_SETUP_NS = 1.5
 # What a reviewed port SDC may not name: the shell times the SDRAM pins.
 PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
+# The shell's read capture (sys/fes_sdram_capture.v), which a port whose
+# table names a capture_clock instantiates once. Its clock edges may not sit
+# within this part of a clock of the edges they are timed against: there the
+# analysis's choice of edge would turn on the PLL's last phase step.
+CAPTURE_CELL = re.compile(r"\bfes_sdram_capture\b")
+CAPTURE_PORTS = ("capture_clock", "clock", "SDRAM_DQ", "data")
+CAPTURE_EDGE_MARGIN = 0.02
 BUILD_DATE = "000000"
 # The board's own GHRD already has a module `pll` (its system PLL). The core's
 # PLL is generated as this module, and the one line of the core that
@@ -181,6 +210,7 @@ def load(path, name):
 
 board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
 port = load(HERE / "port.py", "de25_mister_shell_port")
+fpga_ddr = load(HERE / "fpga_ddr.py", "de25_mister_shell_fpga_ddr")
 pll_calc = load(HERE.parents[2] / "cores/fes-common/rtl/clock/pll_calc.py", "de25_mister_shell_pll_calc")
 sha = board.sha
 
@@ -213,6 +243,68 @@ def _port_files(tree):
     if missing:
         raise PortSpecError("files.qip names files the shell cannot stage: " + ", ".join(sorted(missing)))
     return files
+
+
+def block_initialisers(text):
+    """The line of every variable an always block declares with an initial value.
+
+    Quartus Pro 26.3 applies that value on every clock, with or without
+    `static`, so the register cannot hold anything. A `for` header's and an
+    `automatic` variable's initial value mean what they say, and are left out."""
+    lines, line, depth, parens, cases = [], 1, 0, 0, 0
+    always = ended = begins = declares = False
+    for match in VERILOG_TOKEN.finditer(text):
+        token = match.group()
+        line += token.count("\n")
+        if token == "\n" or token.startswith(("//", "/*")):
+            continue
+        if re.match(r"end\s*:", token):
+            token = "end"               # its closing label says nothing here
+        if not depth:
+            # The always block's one statement may be an if with else branches or a
+            # case, so it goes on after a branch's `;` or `end`.
+            if ended and not token.startswith("`"):
+                always, ended = always and token == "else", False
+            if token in ("always", "always_ff", "always_comb", "always_latch"):
+                always, cases = True, 0
+            elif always and not parens and token == "begin":
+                depth, begins = 1, True
+            elif always and token in ("case", "casex", "casez"):
+                cases += 1
+            elif always and token == "endcase":
+                cases -= 1
+                ended = not cases
+            elif token == ";" and not parens:
+                ended = not cases
+            parens += (token == "(") - (token == ")")
+            continue
+        if parens:
+            parens += (token == "(") - (token == ")")
+        elif token == "(":
+            parens = 1
+        elif token == "begin":
+            depth, begins = depth + 1, True
+        elif token == "end":
+            depth, begins, declares = depth - 1, True, False
+            ended = not depth and not cases
+        elif token == ";":
+            begins, declares = True, False
+        elif declares:
+            if token == "=":
+                lines.append(line)
+                declares = False
+        elif begins and token in VARIABLE_TYPES:
+            declares, begins = True, False
+        elif token == ":" or token == "static":
+            pass                        # a block's name, or static before the type
+        elif not begins or not _names_block(text, match.start()):
+            begins = False
+    return lines
+
+
+def _names_block(text, at):
+    """Whether the word at this offset is the name in `begin : name`."""
+    return re.search(r"\bbegin\s*:\s*$", text[max(0, at - 80):at]) is not None
 
 
 def rename_pll_instances(files, modules=("pll",)):
@@ -271,6 +363,11 @@ COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
 # emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
 OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
+# What block_initialisers reads of Verilog: a comment or string to skip, the
+# words that open and close blocks, and the marks a declaration can follow.
+VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`(?:ifdef|ifndef|elsif)[ \t]+\w+'
+                           r'|\bend\s*:\s*\w+|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
+VARIABLE_TYPES = {"reg", "logic", "bit", "integer", "int", "byte", "shortint", "longint", "time"}
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -300,35 +397,60 @@ def _emu_tie_offs(tree):
     return tops[0], {name for match in TIE_OFF.finditer(text) for name in re.findall(r"\w+", match.group(1))}
 
 
-def _group(text, at):
+def _group(text, at, module):
     """The text inside the parenthesised group that opens at text[at], and the index after it."""
     depth = 0
     for index in range(at, len(text)):
         depth += {"(": 1, ")": -1}.get(text[index], 0)
         if depth == 0:
             return text[at + 1:index], index + 1
-    raise PortSpecError("unbalanced parentheses after altddio_out")
+    raise PortSpecError("unbalanced parentheses after " + module)
 
 
 def ddio_instances(text):
     """(name, parameters, ports) of each altddio_out instance in comment-free Verilog text."""
-    instances, cell = [], DDIO_CELL.search(text)
+    return _instances(text, DDIO_CELL, "altddio_out")
+
+
+def _instances(text, pattern, module):
+    """(name, parameters, ports) of each instance of a module in comment-free Verilog text."""
+    instances, cell = [], pattern.search(text)
     while cell:
         at, parameters = cell.end(), ""
         rest = text[at:].lstrip()
         at = len(text) - len(rest)
         if rest.startswith("#"):
             at = text.index("(", at)
-            parameters, at = _group(text, at)
+            parameters, at = _group(text, at, module)
         name = re.match(r"\s*(\w+)\s*", text[at:])
         if not name or text[at + name.end():at + name.end() + 1] != "(":
-            raise PortSpecError("altddio_out is not instantiated in a form the shell reads")
-        ports, at = _group(text, at + name.end())
+            raise PortSpecError(module + " is not instantiated in a form the shell reads")
+        ports, at = _group(text, at + name.end(), module)
         instances.append((name.group(1), dict(DDIO_CONNECTION.findall(parameters)),
                           dict(DDIO_CONNECTION.findall(ports))))
         # The cell's own lpm_type names it again: read on past the instance.
-        cell = DDIO_CELL.search(text, at)
+        cell = pattern.search(text, at)
     return instances
+
+
+def capture_instances(tree):
+    """(where, falling) of each fes_sdram_capture instance in the core's listed HDL.
+
+    falling is the instance's FALLING parameter, 0 when it sets none."""
+    found = []
+    for path in port.core_sources(tree):
+        if path.suffix.lower() not in (".v", ".sv"):
+            continue
+        text = COMMENTS.sub("", path.read_text(errors="replace"))
+        for name, parameters, ports in _instances(text, CAPTURE_CELL, "fes_sdram_capture"):
+            where = f"{path.relative_to(tree)}: fes_sdram_capture {name}"
+            falling = parameters.get("FALLING", "0").strip()
+            missing = [name for name in CAPTURE_PORTS if not ports.get(name, "").strip()]
+            if falling not in ("0", "1") or set(parameters) - {"FALLING"} or missing or set(ports) - set(CAPTURE_PORTS):
+                raise PortSpecError(f"{where}: the shell reads it with FALLING written as 0 or 1 and its four "
+                                    f"ports ({', '.join(CAPTURE_PORTS)}) connected by name")
+            found.append((where, int(falling)))
+    return found
 
 
 def _ddio_problems(tree):
@@ -380,11 +502,14 @@ def _constraint_problems(tree):
 class ReconfigProfiles(list):
     """A retuned PLL module's K profiles, and whether a fixed first IOPLL may
     make its reference (`"first_stage": false` in the file's object form keeps
-    one HVIO IOPLL on CLK_50M: PSX has no IOPLL left for it beside its cascade)."""
+    one HVIO IOPLL on CLK_50M: PSX has no IOPLL left for it beside its cascade).
+    common_counters: every setting uses the same C counters, as a retuned `pll`
+    that clocks the shell's SDRAM capture needs (retune_stretch)."""
 
-    def __init__(self, entries=(), first_stage=True):
+    def __init__(self, entries=(), first_stage=True, common_counters=False):
         super().__init__(entries)
         self.first_stage = first_stage
+        self.common_counters = common_counters
 
 
 def load_reconfig_profiles(tree, path=None):
@@ -414,7 +539,12 @@ def load_reconfig_profiles(tree, path=None):
             raise PortSpecError(f"reconfig profile #{idx} in {source} has non-integer k")
         if not isinstance(entry["targets_hz"], list) or not entry["targets_hz"]:
             raise PortSpecError(f"reconfig profile #{idx} in {source} must list 1..7 targets_hz")
-    return ReconfigProfiles(entries, first_stage)
+    try:
+        # The capture reads against the core's `pll`; a retuned pll2 beside it chooses its own counters.
+        captures = sdram_captures(port_sdram(Path(tree))) and port.core_pll(Path(tree)).has_reconfig
+    except (PortSpecError, port.PortError):
+        captures = False  # check_port and check_reviewed report the tree.
+    return ReconfigProfiles(entries, first_stage, captures)
 
 
 def _inspect(tree, *, reconfig_profiles=None):
@@ -437,11 +567,18 @@ def _inspect(tree, *, reconfig_profiles=None):
         if OWN_PORTS.search(COMMENTS.sub("", top.read_text(errors="replace"))):
             problems.append(f'{top.name} lists emu\'s ports itself; replace the list with `include "sys/emu_ports.vh", '
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
+        problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
+        port.verilog_macros(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
         pass  # _port_files reports the missing or doubled emu top.
+    for name, (kind, data) in (files or {}).items():
+        if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
+            problems += [f"{name}:{line} gives a variable an initial value inside an always block; Quartus Pro applies "
+                         "it on every clock, so declare the register at module level"
+                         for line in block_initialisers(data.decode("utf-8", "replace"))]
     if profiles is None:
         try:
             profiles = load_reconfig_profiles(tree)
@@ -450,7 +587,7 @@ def _inspect(tree, *, reconfig_profiles=None):
     try:
         plls = port.core_plls(tree)
         for pll in plls.values():
-            pll_request(pll)
+            check_pll_reference(pll)
             if pll.has_reconfig and profiles is not None or (pll.has_reconfig and not any(
                     "reconfig profiles" in p for p in problems)):
                 pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles)
@@ -475,16 +612,26 @@ def check_port(tree, *, reconfig_profiles=None):
     return _inspect(Path(tree).resolve(), reconfig_profiles=reconfig_profiles)[2]
 
 
-def pll_request(pll):
-    """The single-IOPLL parameters that stand in for the core's altera_pll."""
+def check_pll_reference(pll):
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+
+
+def pll_request(pll, solution):
+    """The single-IOPLL parameters that stand in for the core's altera_pll.
+
+    They name the plan's dividers, not only its rates: Quartus picks its own
+    for a rate, and rounds one that its VCO does not reach, with a warning.
+    """
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
-                  "gui_use_locked": "true" if "locked" in pll.ports else "false"}
+                  "gui_use_locked": "true" if "locked" in pll.ports else "false",
+                  "gui_en_adv_params": "true",
+                  "gui_divide_factor_n": str(solution["n"]),
+                  "gui_multiply_factor": str(solution["m"])}
     for output in pll.outputs:
-        parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
+        parameters[f"gui_divide_factor_c{output.index}"] = str(solution["c_divs"][output.index])
         parameters[f"gui_ps_units{output.index}"] = "ps"
         parameters[f"gui_phase_shift{output.index}"] = repr(output.phase_ps)
         parameters[f"gui_duty_cycle{output.index}"] = repr(float(output.duty_cycle))
@@ -502,8 +649,10 @@ def _cv_cnt_bits(val):
     return (odd << 17) | (high << 8) | low
 
 
-def _encode_hvio_profile(entry, sol):
-    """Encode one Cyclone V K-reconfig profile's Agilex 5 SG4 N/M/C solution."""
+def _encode_hvio_profile(entry, sol, write_c=True):
+    """Encode one Cyclone V K-reconfig profile's Agilex 5 SG4 N/M/C solution.
+
+    Without write_c the bridge leaves the C words, and the phases in them, as the IP set them."""
     k_val = int(entry["k"])
     n, m = sol["n"], sol["m"]
     c_divs = list(sol["c_divs"])
@@ -516,7 +665,7 @@ def _encode_hvio_profile(entry, sol):
         "c_divs": c_divs,
         "n_bits": _cv_cnt_bits(n),
         "m_bits": _cv_cnt_bits(m),
-        "c_mask": (1 << len(c_divs)) - 1,
+        "c_mask": (1 << len(c_divs)) - 1 if write_c else 0,
         "c_bits": [_cv_cnt_bits(c) for c in c_divs] + [0] * (7 - len(c_divs)),
         "cdiv_en": 1 if entry.get("cdiv_en") else 0,
         "cdiv_num": int(entry.get("cdiv_num", 0)),
@@ -524,10 +673,32 @@ def _encode_hvio_profile(entry, sol):
     }
 
 
-def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
-    """Select single integer-N, two-stage cascade, HVIO C-div modulation, or HVIO reconfig bridge."""
-    if abs(pll.reference_mhz - 50.0) > 1e-9:
-        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+def retuned_capture(pll, base, index):
+    """How a PLL the core retunes makes its capture clock, output index: {index, high}, or None without one.
+
+    An HVIO IOPLL recalibrates when a retune changes N or M, and behind a first
+    stage at start-up too. On the DE25 all its outputs then rise together,
+    whatever phases they were set (docs/de25-sdram.md). The capture clock
+    therefore starts with the controller's and stays high for its phase, a
+    whole number of VCO periods, and the wrapper inverts it: the core still
+    gets a clock that rises there."""
+    if index is None or index >= len(pll.outputs):
+        return None
+    period = 1e6 / pll.outputs[index].frequency_mhz
+    high = round(pll.outputs[index].phase_ps % period * base["vco_hz"] / 1e12)
+    return {"index": index, "high": min(max(high, 1), base["c_divs"][index] - 1)}
+
+
+def retuned_capture_ps(plan):
+    """How long after the controller's clock a retuned PLL's capture clock rises."""
+    return plan["hvio_reconfig"]["capture"]["high"] * 1e12 / plan["hvio_reconfig"]["base"]["vco_hz"]
+
+
+def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None, capture=None):
+    """Select single integer-N, two-stage cascade, HVIO C-div modulation, or HVIO reconfig bridge.
+
+    capture is the output a port's SDRAM table names as its capture_clock."""
+    check_pll_reference(pll)
     targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
     if getattr(pll, "has_reconfig", False):
         if mode not in ("auto", "hvio-reconfig"):
@@ -563,10 +734,12 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                 for t in target_sets]
         stage1 = None
         first_stage = getattr(reconfig_profiles, "first_stage", True)
-        if first_stage and max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm:
+        common = getattr(reconfig_profiles, "common_counters", False)
+        if first_stage and (max(sol["max_err_ppm"] for sol in sols) > single_tol_ppm
+                            or common and any(sol["c_divs"] != sols[0]["c_divs"] for sol in sols)):
             cascade = pll_calc.best_retune_cascade(target_sets, ref_hz=50_000_000.0,
                                                    vco_max_hz=pll_calc.VCO_MAX_SG4_HZ,
-                                                   mid_divider=MID_DIVIDER)
+                                                   mid_divider=MID_DIVIDER, common_c=common)
             stage1, sols = cascade["stage1"], cascade["stages"]
         worst = max(sol["max_err_ppm"] for sol in sols)
         if worst > RETUNE_LIMIT_PPM:
@@ -575,6 +748,8 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                 f"the shell refuses more than {RETUNE_LIMIT_PPM:.0f} ppm"
             )
         sol, *profile_sols = sols
+        # The C words stay as the IP set them only while every setting uses the same counters.
+        keep_c = common and all(other["c_divs"] == sol["c_divs"] for other in profile_sols)
         return {
             "mode": "hvio-reconfig",
             "hvio_reconfig": {
@@ -586,8 +761,9 @@ def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
                     "vco_hz": sol["vco_hz"],
                     "c_divs": list(sol["c_divs"]),
                 },
-                "profiles": [_encode_hvio_profile(entry, profile_sol)
+                "profiles": [_encode_hvio_profile(entry, profile_sol, write_c=not keep_c)
                              for entry, profile_sol in zip(entries, profile_sols)],
+                "capture": retuned_capture(pll, sol, capture),
             },
         }
     if mode == "hvio-reconfig":
@@ -629,7 +805,7 @@ def pll_report(tree, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=
     profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
     lines = []
     for clock in core_clocks(port.core_plls(tree), pll_mode=pll_mode, single_tol_ppm=single_tol_ppm,
-                             reconfig_profiles=profiles):
+                             reconfig_profiles=profiles, ddram=port_ddram(tree), sdram=port_sdram(tree)):
         lines += _clock_report(clock, profiles if clock.pll.has_reconfig else None)
     return lines
 
@@ -669,6 +845,11 @@ def _clock_report(clock, profiles):
             lines.append(f"  {label}: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
             lines += _plan_lines(label, setting_targets, sol)
         worst = max(abs(sol["err_ppm"]) for _, _, sol in settings)
+        if capture := reconfig["capture"]:
+            index, base = capture["index"], reconfig["base"]
+            lines.append(f"  outclk_{index} is the SDRAM capture clock: {pll.outputs[index].phase_ps:g} ps asked for, "
+                         f"{retuned_capture_ps(plan):.0f} ps built ({capture['high']} of its "
+                         f"{base['c_divs'][index]} VCO periods)")
     lines.append(f"{clock.name} worst error: {worst:.1f} ppm")
     return lines
 
@@ -677,7 +858,7 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
     """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan as module."""
     mode = plan["mode"]
     if mode == "single":
-        return {module: pll_request(pll)}
+        return {module: pll_request(pll, plan["single"])}
     if mode == "cascade":
         c = plan["cascade"]
         s1 = {
@@ -781,6 +962,10 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
             p[f"gui_ps_units{idx}"] = "ps"
             p[f"gui_phase_shift{idx}"] = repr(output.phase_ps)
             p[f"gui_duty_cycle{idx}"] = repr(float(output.duty_cycle))
+        if capture := plan["hvio_reconfig"]["capture"]:
+            idx = capture["index"]
+            p[f"gui_phase_shift{idx}"] = "0.0"
+            p[f"gui_duty_cycle{idx}"] = f"{100 * capture['high'] / b['c_divs'][idx]:.6f}"
         requests[module + "_hvio"] = p
         return requests
     raise ValueError(f"unsupported pll plan mode: {mode!r}")
@@ -900,7 +1085,19 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
             "    input  wire [63:0] reconfig_to_pll",
             "    output wire [63:0] reconfig_from_pll",
         ]
-        hvio_outs = ", ".join(f".outclk_{o.index}(outclk_{o.index})" for o in pll.outputs)
+        nets = {o.index: f"outclk_{o.index}" for o in pll.outputs}
+        capture, inverted = plan["hvio_reconfig"]["capture"], ""
+        if capture:
+            index = capture["index"]
+            nets[index] = "capture_n"
+            inverted = (
+                f"    // The capture clock. The IOPLL's outputs all rise together after a recalibration,\n"
+                + f"    // so this one stays high for its phase, {capture['high']} of its "
+                + f"{plan['hvio_reconfig']['base']['c_divs'][index]} VCO periods, and leaves inverted.\n"
+                + "    wire capture_n;\n"
+                + f"    assign outclk_{index} = ~capture_n;\n"
+            )
+        hvio_outs = ", ".join(f".outclk_{index}({net})" for index, net in nets.items())
         if plan["hvio_reconfig"].get("stage1"):
             # A fixed first IOPLL, halved by mid_div, makes the HVIO IOPLL's
             # reference over the core clock network (gui_use_coreclk = "true").
@@ -945,6 +1142,7 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
             + "\n);\n"
             + "    wire [7:0] avl_rdata;\n"
             + front
+            + inverted
             + f"    {module}_hvio u_hvio (\n"
             + hvio_head
             + "        .core_avl_clk(reconfig_to_pll[0]),\n"
@@ -1070,6 +1268,8 @@ def record_parameters(spec, provenance=None):
         parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
     if getattr(spec, "PORT_SDRAM", None) is not None:
         parameters["port_sdram_sha256"] = sha(spec.PORT_SDRAM[0])
+    if getattr(spec, "PORT_DDRAM", None) is not None:
+        parameters["port_ddram_sha256"] = sha(spec.PORT_DDRAM[0])
     return parameters
 
 
@@ -1117,11 +1317,44 @@ def port_sdram(tree):
         raise PortSpecError(f"{where}: chips is 1 or 2, the board's SDRAM chips the core addresses")
     if whole("controller_clock") < 0:
         raise PortSpecError(f"{where}: controller_clock is a core PLL output index")
+    if "capture_clock" in table and (whole("capture_clock") < 0
+                                     or table["capture_clock"] == table["controller_clock"]):
+        raise PortSpecError(f"{where}: capture_clock is a core PLL output index other than controller_clock's")
+    if "forwarded_clock" in table and (whole("forwarded_clock") < 0
+                                       or table["forwarded_clock"] == table["controller_clock"]):
+        raise PortSpecError(f"{where}: forwarded_clock is a core PLL output index other than controller_clock's")
+    if "capture_clock" in table and "forwarded_clock" in table:
+        raise PortSpecError(f"{where}: a table has capture_clock or forwarded_clock, not both: the capture's "
+                            "sample point is worked out for a pin clock that is the controller's, inverted")
     read = table["read_clock"]
     if isinstance(read, bool) or not isinstance(read, (int, float)) or read <= 0 or (read * 2) != int(read * 2):
         raise PortSpecError(f"{where}: read_clock is a positive whole or half number of clocks")
-    sdram_read_multicycle(table, where)
+    if "capture_clock" not in table:
+        # A capture's edges depend on its clock's phase: sdram_capture_timing, with the PLL.
+        sdram_read_multicycle(table, where)
     return data, table
+
+
+def port_ddram(tree):
+    """(bytes, table) of a port's reviewed DDRAM table (its fork's fes/ddram.toml), or None."""
+    try:
+        return fpga_ddr.table(tree)
+    except ValueError as error:
+        raise PortSpecError(str(error)) from error
+
+
+def drives_ddram(tree):
+    return "DDRAM_CLK" not in _emu_tie_offs(tree)[1]
+
+
+def sdram_captures(sdram):
+    """Whether a port reads through the shell's capture: its table names a capture_clock."""
+    return sdram is not None and "capture_clock" in sdram[1]
+
+
+def sdram_forwarded_clock(table):
+    """The core PLL output SDRAM_CLK forwards inverted: the controller's own clock unless the table names one."""
+    return table.get("forwarded_clock", table["controller_clock"])
 
 
 def sdram_chips(sdram):
@@ -1143,7 +1376,12 @@ def sdram_read_multicycle(table, where):
     next DRAM_CLK edge, one clock after its launch, and the setup multicycle
     already moves the hold check to the capture edge against that next word.
     A hold multicycle of 1 would move it a clock earlier, to an edge whose
-    sample nothing reads, and time nothing."""
+    sample nothing reads, and time nothing.
+
+    A forwarded clock of its own (forwarded_clock) has the controller clock's
+    rate and rises on the pin within the clock after the edge that puts READ
+    there (sdram_controller_problems checks both), so a rising-edge register's
+    count of capture edges is the same whatever its phase."""
     gap = table["read_clock"] - table["cas_latency"] + 0.5
     falling = int(table["read_clock"] * 2) % 2 == 1
     setup = int(gap - (1.0 if falling else 0.5)) + 1
@@ -1153,11 +1391,145 @@ def sdram_read_multicycle(table, where):
     return setup, 0, falling
 
 
+def sdram_pin_phase_ps(pll, table):
+    """How long after the controller clock's edge the pin's clock (the forwarded clock inverted) rises."""
+    controller = pll.outputs[table["controller_clock"]]
+    forwarded = pll.outputs[sdram_forwarded_clock(table)]
+    period = 1e6 / controller.frequency_mhz
+    return (forwarded.phase_ps - controller.phase_ps + period / 2) % period
+
+
+@dataclass(frozen=True)
+class CaptureTiming:
+    """A read through the shell's capture, from the port's table and its PLL. Times are in ps."""
+    period_ps: float
+    phase_ps: float          # the capture clock's rising edge at the core, after the controller clock's
+    sample_ps: float         # the capture edge that takes the word, after the DRAM_CLK edge that launches it
+    setup: int               # that edge as a setup multicycle from DRAM_CLK to the capture clock
+    handoff_ps: float        # from that capture edge to the hand-off register's edge
+    handoff_setup: int       # the hand-off as a setup multicycle, 1 (the default) or 2
+    falling: bool            # the hand-off register's edge of the controller clock
+
+
+def sdram_capture_timing(pll, table, where, plan=None):
+    """The edges of a read through the shell's capture (the table's capture_clock).
+
+    plan is the PLL's when the core retunes it: its capture clock is
+    retuned_capture's, not an output with a phase of its own.
+
+    Counting from the controller clock's edge that puts READ on the pins:
+    DRAM_CLK is that clock inverted, so the chips take READ half a clock
+    later and launch the word cas_latency - 1 clocks after that. The hand-off
+    register takes the captured word at read_clock clocks, on a rising edge or
+    (a half) a falling one. The capture clock's rising edge comes a fixed
+    phase after the controller's, and the hand-off takes the word of the
+    capture edge at least half a clock and less than a clock and a half before
+    its own: the default analysis from the capture clock to the controller's
+    when their edges are at least half a clock apart, otherwise the edge a
+    clock earlier (a setup multicycle of 2, whose default hold check keeps the
+    next capture's word behind the hand-off edge). That fixes the capture edge
+    that samples the pins, and so the setup multicycle from DRAM_CLK to the
+    capture clock; its hold multicycle is 0, as sdram_read_multicycle says.
+
+    Whether the pins hold the word at that sample, and whether the hand-off
+    arrives, is the timing analysis's to say: nothing here is an exception."""
+    controller, capture = pll.outputs[table["controller_clock"]], pll.outputs[table["capture_clock"]]
+    period = 1e6 / controller.frequency_mhz
+    margin = CAPTURE_EDGE_MARGIN * period
+    phase = (capture.phase_ps - controller.phase_ps) % period if plan is None else retuned_capture_ps(plan)
+    pin = period / 2
+
+    def after(edge, clock, what):
+        """How long after an edge the clock's next rising edge comes: in (0, period]."""
+        gap = (clock - edge) % period
+        if gap < margin or period - gap < margin:
+            raise PortSpecError(f"{where}: outclk_{table['capture_clock']}'s edge is within "
+                                f"{100 * CAPTURE_EDGE_MARGIN:g}% of a clock of {what}; give it another phase")
+        return gap
+
+    falling = int(table["read_clock"] * 2) % 2 == 1
+    edge = "falling" if falling else "rising"
+    handoff = after(phase, period / 2 if falling else 0.0, f"the hand-off register's {edge} edge")
+    handoff_setup = 1 if handoff >= period / 2 else 2
+    handoff += (handoff_setup - 1) * period
+    first = after(pin, phase, "DRAM_CLK's rising edge")
+    sample = table["read_clock"] * period - handoff - pin - (table["cas_latency"] - 1) * period
+    setup = round((sample - first) / period) + 1
+    if setup < 1:
+        raise PortSpecError(f"{where}: read_clock {table['read_clock']:g} hands the word on before CAS latency "
+                            f"{table['cas_latency']} returns it to the capture")
+    return CaptureTiming(period, phase, sample, setup, handoff, handoff_setup, falling)
+
+
+def retune_stretch(plan):
+    """How much longer than setting 0's every period and phase of a retuned PLL gets, at most.
+
+    The capture clock's phase is a count of VCO periods in its output's C counter
+    word (retuned_capture), which a retune leaves alone. With one set of C
+    counters for every setting, a retune scales every period and that phase by
+    the same ratio. The fit times setting 0, the fastest."""
+    reconfig = plan["hvio_reconfig"]
+    base, settings = reconfig["base"], reconfig["profiles"]
+    if any(setting["c_divs"] != base["c_divs"] for setting in settings):
+        raise PortSpecError("its retune settings do not share one set of C counters, which its phase needs")
+    stretch = [base["vco_hz"] / setting["vco_hz"] for setting in settings]
+    if min(stretch, default=1.0) < 1.0:
+        raise PortSpecError("a retune setting is faster than the PLL's own, the one the fit times")
+    return max(stretch, default=1.0)
+
+
+def sdram_capture_problems(pll, table, profiles, where):
+    """Why the core PLL cannot clock the capture a table names."""
+    index, capture = table["controller_clock"], table["capture_clock"]
+    if capture >= len(pll.outputs):
+        return [f"{where}: the core PLL has no output {capture}"]
+    controller, clock = pll.outputs[index], pll.outputs[capture]
+    if clock.frequency_mhz != controller.frequency_mhz or clock.duty_cycle != 50 or controller.duty_cycle != 50:
+        return [f"{where}: outclk_{capture} is not outclk_{index}'s rate, both at half duty"]
+    plan = None
+    if pll.has_reconfig:
+        if not profiles:
+            return [f"{where}: capture_clock on a retuned PLL needs its settings in {RECONFIG_PROFILES_FILE}"]
+        if controller.phase_ps:
+            return [f"{where}: outclk_{index} has a phase, which the outputs of a retuned PLL do not keep"]
+        try:
+            plan = pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles, capture=capture)
+            retune_stretch(plan)
+        except PortSpecError as error:
+            return [f"{where}: capture_clock: {error}"]
+    try:
+        timing = sdram_capture_timing(pll, table, where, plan)
+    except PortSpecError as error:
+        return [str(error)]
+    if plan is not None and timing.handoff_ps > timing.period_ps:
+        # Its hold check would shrink as a slower setting stretches the clocks.
+        return [f"{where}: on a retuned PLL the hand-off must come within a clock of the capture edge; "
+                f"take it on the edge half a clock earlier than read_clock {table['read_clock']:g}"]
+    return []
+
+
 def sdram_controller_problems(pll, table, profiles, where):
     """The settings in which the controller clock runs faster than the chips allow at its CAS latency."""
     index, latency = table["controller_clock"], table["cas_latency"]
     if index >= len(pll.outputs):
         return [f"{where}: the core PLL has no output {index}"]
+    if "capture_clock" in table:
+        problems = sdram_capture_problems(pll, table, profiles, where)
+        if problems:
+            return problems
+    forwarded = sdram_forwarded_clock(table)
+    if forwarded != index:
+        if forwarded >= len(pll.outputs):
+            return [f"{where}: the core PLL has no output {forwarded}"]
+        if profiles:
+            return [f"{where}: forwarded_clock needs a PLL that is not retuned"]
+        controller, pin = pll.outputs[index], pll.outputs[forwarded]
+        if pin.frequency_mhz != controller.frequency_mhz or pin.duty_cycle != 50:
+            return [f"{where}: outclk_{forwarded} is not outclk_{index}'s rate at half duty"]
+        if table["read_clock"] != int(table["read_clock"]):
+            return [f"{where}: forwarded_clock takes a read on a rising edge"]
+        if sdram_pin_phase_ps(pll, table) <= 0:
+            return [f"{where}: the pin's clock rises with outclk_{index}"]
     settings = [("setting 0", pll.outputs[index].frequency_mhz * 1e6)]
     settings += [(f"K={entry['k']}", float(entry["targets_hz"][index])) for entry in profiles or ()]
     tck_ns = SDRAM_CAS[latency]["tck_ns"]
@@ -1166,18 +1538,35 @@ def sdram_controller_problems(pll, table, profiles, where):
             for label, hz in settings if hz * tck_ns > 1e9 * (1 + 1e-9)]
 
 
-def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles):
-    """Why a port's SDRAM table does not fit its core: missing, unneeded, or too fast a controller."""
+def _capture_problems(table, captures, where):
+    """Why the core's fes_sdram_capture instances do not fit its table."""
+    if table is None or "capture_clock" not in table:
+        return [f"{found}: the core reads through the shell's capture, but {where} names no capture_clock"
+                for found, _ in captures]
+    if len(captures) != 1:
+        return [f"{where} names a capture_clock, so the core reads through one fes_sdram_capture; found "
+                + ("; ".join(found for found, _ in captures) or "none")]
+    (found, falling), half = captures[0], int(table["read_clock"] * 2) % 2
+    if falling != half:
+        return [f"{found}: FALLING is {falling}, but {where}'s read_clock {table['read_clock']:g} is a "
+                f"{'falling' if half else 'rising'}-edge hand-off"]
+    return []
+
+
+def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles, captures=()):
+    """Why a port's SDRAM table does not fit its core: missing, unneeded, too fast a controller,
+    or a capture the core and the table do not agree on."""
     where = PORT_SDRAM
     if drives_sdram and sdram is None:
         return [f"the core drives SDRAM_* and has no reviewed {where}: the shell cannot time its read without it"]
     if not drives_sdram and sdram is not None:
         return [f"{where} declares an SDRAM read, but the core ties SDRAM_* off"]
-    return sdram_controller_problems(pll, sdram[1], profiles, where) if sdram is not None else []
+    problems = _capture_problems(sdram[1] if sdram is not None else None, captures, where)
+    return problems + (sdram_controller_problems(pll, sdram[1], profiles, where) if sdram is not None else [])
 
 
 def check_reviewed(tree, core_id):
-    """Every reason the port's reviewed files (its fes/port.sdc and fes/sdram.toml) refuse it.
+    """Every reason the port's reviewed files (its fes/port.sdc, fes/sdram.toml and fes/ddram.toml) refuse it.
 
     The producer's --check-only calls this beside check_port, which reads the tree alone."""
     tree = Path(tree).resolve()
@@ -1191,31 +1580,163 @@ def check_reviewed(tree, core_id):
         drives = not set(SDRAM_OUTPUTS) <= _emu_tie_offs(tree)[1]
         pll = port.core_pll(tree) if sdram is not None and drives else None
         profiles = load_reconfig_profiles(tree) if pll is not None and pll.has_reconfig else ()
-        problems += _sdram_problems(core_id, sdram, drives, pll, profiles)
+        problems += _sdram_problems(core_id, sdram, drives, pll, profiles, capture_instances(tree))
+    except (PortSpecError, port.PortError) as error:
+        problems.append(str(error))
+    try:
+        ddram = port_ddram(tree)
+        if ddram is not None:
+            pll = port.core_pll(tree)
+            refused = fpga_ddr.problems(ddram, drives_ddram(tree), pll)
+            if not refused:
+                core_clocks({"pll": pll}, ddram=ddram)
+            problems += refused
     except (PortSpecError, port.PortError) as error:
         problems.append(str(error))
     return problems
 
 
-def sdram_read_sdc(core_id, table):
-    """The read's constraints for a port's SDRAM table: the chips' window and the capture edge."""
+def sdram_capture_sdc(core_id, table, pll, plan=None):
+    """The constraints of a read through the shell's capture: the chips' window at the pin
+    registers' edge, and the hand-off to the controller's clock. plan is a retuned PLL's:
+    the fit times setting 0, and the hold here covers the others (retune_stretch)."""
+    latency, read, index = table["cas_latency"], table["read_clock"], table["capture_clock"]
+    timing = sdram_capture_timing(pll, table, core_id, plan)
+    stretch = 1.0 if plan is None else retune_stretch(plan)
+    tac = SDRAM_CAS[latency]["tac_ns"]
+    # A slower setting moves the sample later by its share of the time since the
+    # launch, and the next word by its share of one clock. Every other check of
+    # the read and of the outputs gains time.
+    lost = max(0.0, timing.sample_ps - timing.period_ps) * (stretch - 1.0) / 1000
+    toh = math.floor((SDRAM_TOH_NS - lost) * 1000 + 1e-6) / 1000
+    retuned = f"""
+# The PLL is retuned at run time and this fit times its fastest setting. Every
+# setting has the same C counters, so the slowest stretches each period and
+# phase by {100 * (stretch - 1.0):.3f}%. Only the hold at the pins loses by it, {lost:.3f} ns: it is
+# taken off tOH.""" if stretch > 1.0 else ""
+    edge, to, word = ("falling", "-fall_to", "fall") if timing.falling else ("rising", "-rise_to", "rise")
+    phase = f"{timing.phase_ps / 1000:.3f}"
+    pin_edge, made, rounded = "-rise_to", "", ""
+    if plan is not None:
+        high, divider = plan["hvio_reconfig"]["capture"]["high"], plan["hvio_reconfig"]["base"]["c_divs"][index]
+        pin_edge = "-fall_to"
+        made = f"""
+# The core retunes this PLL, and then all its outputs rise together. So the
+# capture clock is outclk_{index} inverted, and its edge outclk_{index}'s fall, which its C
+# counter puts {high} of {divider} VCO periods after that rise."""
+        rounded = f"""\
+# The analysis takes a duty cycle in whole percents, which puts that fall a
+# little off the counter's {phase} ns. Both steps give the difference up in
+# setup and in hold. More than 1% of the clock is another count than planned.
+set sdram_capture_off [expr {{abs([lindex [get_clock_info -waveform $sdram_capture_clock] 1] - {phase})}}]
+if {{$sdram_capture_off > {timing.period_ps / 1e5:.3f}}} {{
+    error "{core_id} SDRAM capture clock falls $sdram_capture_off ns off its C counter's edge"
+}}
+foreach check {{-setup -hold}} {{
+    set_clock_uncertainty -add $check -from [get_clocks DRAM_CLK] -to $sdram_capture_clock $sdram_capture_off
+    set_clock_uncertainty -add $check -from $sdram_capture_clock -to $sdram_controller $sdram_capture_off
+}}
+"""
+    if timing.handoff_setup == 1:
+        how = "the default analysis from the capture clock to the controller's"
+        handoff = ""
+    else:
+        how = ("""the controller's second such edge after the capture edge, a setup multicycle
+# of 2 whose hold check stays where it is by default (hold multicycle 0, stated so
+# that the exception is whole) and keeps the next capture's word behind that edge""")
+        handoff = (f"set_multicycle_path -setup -end 2 -from $sdram_capture {to} $sdram_controller\n"
+                   f"set_multicycle_path -hold -end 0 -from $sdram_capture {to} $sdram_controller\n")
+    return f"""
+# {core_id}'s SDRAM read (its {PORT_SDRAM}) through the shell's capture
+# (sys/fes_sdram_capture.v): CAS latency {latency} on a {timing.period_ps / 1000:.3f} ns clock. The chips
+# drive the word from tAC <= {tac:.1f} ns after the DRAM_CLK edge {latency - 1} clocks after
+# they take READ, and hold it tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6,
+# Rev. 0A, Table 11). The capture registers, in the DQ pins' input cells, run
+# on the core PLL's outclk_{index}, {phase} ns after the controller's clock: they
+# sample {timing.sample_ps / 1000:.3f} ns after that DRAM_CLK edge, a setup multicycle of {timing.setup} from the
+# default, with hold checked at the same edge against the next DRAM_CLK
+# edge's word (a hold multicycle of 0, stated). The hand-off register takes
+# the captured word on the controller's {edge} edge {read:g} clocks after the edge
+# that puts READ on the pins, {timing.handoff_ps / 1000:.3f} ns after the capture edge:
+# {how}.{made}
+# Only the capture registers read DRAM_DQ, and only the hand-off register
+# reads them. No path here is cut or given a delay of its own.
+# The outputs' setup is the fitted -6 grade's {SDRAM_CAPTURE_SETUP_NS:.1f} ns (same table) in place of
+# the shell's worst-of-grades figure above, for a port read this way only;
+# their hold stays as the shell set it.{retuned}
+if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
+set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]
+if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
+set sdram_capture_clock [get_clocks -nowarn "${{base}}|emu|pll|*_outclk{index}"]
+if {{[get_collection_size $sdram_capture_clock] != 1}} {{error "{core_id} SDRAM capture clock not found"}}
+set sdram_capture [get_registers -nowarn "${{base}}|emu|*fes_sdram_dq_capture\\[*\\]"]
+set sdram_word [get_registers -nowarn "${{base}}|emu|*fes_sdram_dq_{word}\\[*\\]"]
+if {{[get_collection_size $sdram_capture] != 16 || [get_collection_size $sdram_word] != 16}} {{
+    error "{core_id} SDRAM capture registers changed"
+}}
+foreach_in_collection load [get_fanouts $sdram_data] {{
+    if {{![string match {{*fes_sdram_dq_capture\\[*\\]}} [get_node_info -name $load]]}} {{
+        error "{core_id} reads DRAM_DQ outside the shell's capture: [get_node_info -name $load]"
+    }}
+}}
+foreach_in_collection load [get_fanouts $sdram_capture] {{
+    if {{![string match {{*fes_sdram_dq_{word}\\[*\\]}} [get_node_info -name $load]]}} {{
+        error "{core_id} reads the SDRAM capture registers outside the shell's hand-off: [get_node_info -name $load]"
+    }}
+}}
+set_output_delay -clock DRAM_CLK -max {SDRAM_CAPTURE_SETUP_NS:.3f} $sdram_outputs
+set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
+set_input_delay -clock DRAM_CLK -min {toh:.3f} $sdram_data
+set_multicycle_path -setup -end {timing.setup} -from $sdram_data {pin_edge} $sdram_capture_clock
+set_multicycle_path -hold -end 0 -from $sdram_data {pin_edge} $sdram_capture_clock
+{handoff}{rounded}""".encode()
+
+
+def sdram_read_sdc(core_id, table, pll=None, plan=None):
+    """The read's constraints for a port's SDRAM table: the chips' window and the capture edge.
+
+    pll is the core's `pll`, which a table with a capture_clock is read against, and
+    plan its clock plan when the core retunes it."""
+    if "capture_clock" in table:
+        return sdram_capture_sdc(core_id, table, pll, plan)
     latency, read = table["cas_latency"], table["read_clock"]
     setup, hold, falling = sdram_read_multicycle(table, core_id)
     edge, to = ("falling", "-fall_to") if falling else ("rising", "-rise_to")
     tac = SDRAM_CAS[latency]["tac_ns"]
+    if "forwarded_clock" in table:
+        # DRAM_CLK's master is a phase of its own; the controller's clock is
+        # the last IOPLL's output of the table's index, whatever the plan
+        # made of the PLL (single, _s2 of a cascade).
+        index = table["controller_clock"]
+        owner = f" (the core PLL's outclk_{index})"
+        gap = f"{read - latency + 1:g} capture edges"
+        controller = f"""set sdram_controller {{}}
+foreach_in_collection clock [get_clocks -nowarn "${{base}}|emu|pll|*_outclk{index}"] {{
+    set name [get_clock_info -name $clock]
+    if {{![string match "*|u_s1|*" $name]}} {{lappend sdram_controller $name}}
+}}
+if {{[llength $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock changed: $sdram_controller"}}
+set sdram_controller [get_clocks $sdram_controller]
+if {{[get_clock_info -master_clock [get_clocks DRAM_CLK]] eq [get_clock_info -name $sdram_controller]}} {{
+    error "{core_id} forwards its controller clock, not the clock its table names"
+}}"""
+    else:
+        owner = " (DRAM_CLK's master)"
+        gap = f"{read - latency + 0.5:g} clocks"
+        controller = "set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]"
     return f"""
 # {core_id}'s SDRAM read (its {PORT_SDRAM}): CAS latency {latency}; the
 # controller takes the word on the {edge} edge {read:g} clocks after the edge
 # that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
 # tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6, Rev. 0A,
-# Table 11). The capture edge is {read - latency + 0.5:g} clocks after that DRAM_CLK
+# Table 11). The capture edge is {gap} after that DRAM_CLK
 # edge: a setup multicycle of {setup} from the default. Hold is checked at that
 # edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
-# Only registers on the controller clock (DRAM_CLK's master) take it, and
+# Only registers on the controller clock{owner} take it, and
 # only on that edge; any other capture of DRAM_DQ keeps the default analysis.
 if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
-set sdram_controller [get_clocks [get_clock_info -master_clock [get_clocks DRAM_CLK]]]
+{controller}
 if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
 set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
@@ -1224,10 +1745,10 @@ set_multicycle_path -hold -end {hold} -from $sdram_data {to} $sdram_controller
 """.encode()
 
 
-def shell_sdc(shell, core_id, reviewed, sdram=None):
+def shell_sdc(shell, core_id, reviewed, sdram=None, pll=None, plan=None):
     """The constraints the build applies: the shell's, the port's SDRAM read, then its reviewed ones."""
     if sdram is not None:
-        shell += sdram_read_sdc(core_id, sdram[1])
+        shell += sdram_read_sdc(core_id, sdram[1], pll, plan)
     if reviewed is None:
         return shell
     return (shell + f"\n# {core_id}'s reviewed constraints (its {PORT_SDC}).\n".encode()
@@ -1255,12 +1776,23 @@ class CoreClock:
         return self.requests[self.module] if self.mode == "single" else self.requests
 
 
-def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
-    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module."""
+def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None, ddram=None, sdram=None):
+    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
+
+    A reviewed DDRAM table (port_ddram) may ask for `pll` as one IOPLL, and how far off it may then be.
+    A reviewed SDRAM table (port_sdram) may name an output of `pll` as its capture clock."""
+    limit = ddram[1].get(fpga_ddr.SINGLE_PLL) if ddram is not None and pll_mode == "auto" else None
+    capture = sdram[1]["capture_clock"] if sdram_captures(sdram) else None
     clocks = []
     for name, pll in plls.items():
-        plan = pll_plan(pll, mode=pll_mode if name == "pll" else "auto", single_tol_ppm=single_tol_ppm,
-                        reconfig_profiles=reconfig_profiles if pll.has_reconfig else None)
+        single = name == "pll" and limit is not None
+        plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
+                        single_tol_ppm=single_tol_ppm,
+                        reconfig_profiles=reconfig_profiles if pll.has_reconfig else None,
+                        capture=capture if name == "pll" else None)
+        if single and plan["single"]["max_err_ppm"] > limit:
+            raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
+                                f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
         module = CORE_PLL_MODULES[name]
         clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
     return tuple(clocks)
@@ -1284,7 +1816,12 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
         pll_sources.append(tree / RECONFIG_PROFILES_FILE)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
-    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    ddram = port_ddram(tree)
+    if ddram is not None and (problems := fpga_ddr.problems(ddram, drives_ddram(tree), plls["pll"])):
+        raise PortSpecError("; ".join(problems))
+    sdram = port_sdram(tree)
+    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles,
+                         ddram=ddram, sdram=sdram)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
@@ -1302,9 +1839,19 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for clock in clocks for name in clock.requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
-    # The VHDL standard the core's own project names, for the project's VHDL.
-    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    # The VHDL standard and Verilog macros the core's own project names.
+    top = _emu_tie_offs(tree)[0]
+    vhdl = port.vhdl_input_version(top)
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    rotates = port.screen_rotate(top)
+    port_macros = port.verilog_macros(top)
+    spec.VERILOG_MACROS = port_macros
+    # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
+    if rotates:
+        spec.MODELS = {"port": "MISTER_FB"}
+    effective_macros = (("MISTER_FB=1",) if rotates else ()) + port_macros
+    if effective_macros:
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha("\n".join(effective_macros).encode())
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -1326,15 +1873,27 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.project_files = lambda sources: {**{name: data for name, (kind, data) in files.items()
                                              if PurePosixPath(name).suffix.lower() in DATA_SUFFIXES}, **signoff}
     spec.PORT_SDC = port_sdc(tree)
-    spec.PORT_SDRAM = port_sdram(tree)
+    spec.PORT_SDRAM = sdram
     # The SDRAM table's controller clock is an output of the core's `pll`.
     pll = plls["pll"]
     problems = _sdram_problems(core_id, spec.PORT_SDRAM, spec.GUEST_MEMORY == "board-sdram", pll,
-                               profiles if pll.has_reconfig else None)
+                               profiles if pll.has_reconfig else None, capture_instances(tree))
+    if not problems and sdram_captures(spec.PORT_SDRAM) and clocks[0].mode not in ("single", "hvio-reconfig"):
+        # The capture clock is timed against the controller's, an output of the same IOPLL.
+        problems.append(f"{PORT_SDRAM}: capture_clock needs the core's pll built as one IOPLL; "
+                        f"its clock plan is {clocks[0].mode}")
+    retuned = clocks[0].plan if clocks[0].mode == "hvio-reconfig" else None
+    spec.PORT_DDRAM = ddram
     if problems:
         raise PortSpecError("; ".join(problems))
-    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC, spec.PORT_SDRAM)
-    spec.generate_ip = lambda project, tool: generate_core_plls(spec, project, tool)
+    if spec.PORT_DDRAM is not None:
+        spec.FPGA_DDR_HZ = fpga_ddr.clock_hz(spec.PORT_DDRAM, pll)
+        spec.SOURCES = SOURCES | fpga_ddr.SOURCES
+        spec.board = fpga_ddr.Board(board, load(HERE.parent / "ramtest/build.py", "de25_mister_shell_ramtest"))
+    spec.sdc_bytes = lambda sources: shell_sdc(
+        sources[SDC] + (sources[fpga_ddr.SHELL + fpga_ddr.SDC] if spec.PORT_DDRAM is not None else b""),
+        core_id, spec.PORT_SDC, spec.PORT_SDRAM, pll, retuned)
+    spec.generate_ip = lambda project, tool: generate_ip(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
     spec.HERE, spec.load = HERE, load
@@ -1359,12 +1918,19 @@ def component_files(spec, sources):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["fes_audio_capture_fifo.v"] = sources[COMMON + "rtl/fes_audio_capture_fifo.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
     port_files["sys/hps_io.sv"] = ("SYSTEM_VERILOG", sources[SHELL + "sys/hps_io.sv"])
     port_files["sys/emu_ports.vh"] = ("VERILOG_INCLUDE", sources[SHELL + "sys/emu_ports.vh"])
-    port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
+    if sdram_captures(spec.PORT_SDRAM):
+        # The capture, and SDRAM_CLK from the pin's own DDIO cell, which its
+        # sample point was measured with.
+        port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out_cell.v"])
+        port_files["sys/fes_sdram_capture.v"] = ("VERILOG", sources[SHELL + "sys/fes_sdram_capture.v"])
+    else:
+        port_files["sys/altddio_out.v"] = ("VERILOG", sources[SHELL + "sys/altddio_out.v"])
     for name in SYS_HELPERS:
         port_files["sys/" + name] = ("SYSTEM_VERILOG", sources[SHELL + "sys/" + name])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
@@ -1394,6 +1960,12 @@ def component_files(spec, sources):
     template = template.replace(SDRAM_CHIPS_PARAMETER,
                                 f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
     files["fes_de25_mister_shell_hw.tcl"] = template.encode()
+    if spec.PORT_DDRAM is not None:
+        files = fpga_ddr.component_files(files, sources)
+        derived["fes_de25_mister_shell.v"] = {
+            "original": "fes_de25_mister_shell.v", "derived": "fes_de25_mister_shell.v",
+            "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell.v"]),
+            "derived_sha256": sha(files["fes_de25_mister_shell.v"])}
     derived["fes_de25_mister_shell_hw.tcl"] = {
         "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
         "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),
@@ -1429,6 +2001,13 @@ def ip_clock_rates(data):
             if parameter.get("parameterId") == "clockRate" and name.startswith("outclk"):
                 rates[int(name[6:])] = int(parameter.findtext("i:value", namespaces=IPXACT))
     return rates
+
+
+def generate_ip(spec, project, quartus):
+    """The IP a port's own project needs, written just before its Qsys systems are generated."""
+    if spec.PORT_DDRAM is not None:
+        spec.board.generate_system(project, quartus)
+    return generate_core_plls(spec, project, quartus)
 
 
 def same_ip_value(written, requested):
@@ -1499,7 +2078,7 @@ def _generate_core_pll(clock, project, quartus):
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
-    return board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
+    return spec.board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
 
 
 def build(spec, archive, output, revision, quartus_root, *, action="build", package_build_id=None, seed=1):
@@ -1509,10 +2088,10 @@ def build(spec, archive, output, revision, quartus_root, *, action="build", pack
     if action == "project":
         return output
     tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
-    board.generate(spec, output, scanout, combined, hps, display, tool, version)
+    spec.board.generate(spec, output, scanout, combined, hps, display, tool, version)
     if action == "generate":
         return output
-    return board.compile_board(spec, output, scanout, hps, display, tool)
+    return spec.board.compile_board(spec, output, scanout, hps, display, tool)
 
 
 # ------------------------------------------------------------ producer
@@ -1533,6 +2112,40 @@ CAPTURE_INTERFACES = (("fes.fabric.de25-hps-window", 1, 0, True),
 # A port that names file types (fes/port.toml media_profile.extensions) also
 # requires these: the runtime sends a file to the core as Main_MiSTer does.
 FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
+# A port that lists this in fes/port.toml interfaces takes a keyboard: the
+# runtime sends hps_io the keys as Main_MiSTer does. Any other core has none,
+# so a console core's keys stay pad buttons.
+KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
+# An arcade port that lists this has each game's picture turned as its MRA's
+# rotation tag says, whatever rotation the core reports.
+ROTATION_INTERFACE = ("fes.arcade.rotation", 1, 0)
+# hps_io's keyboard outputs, connected to something.
+KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
+
+
+def _declared(metadata, interface):
+    """Whether the port metadata lists this opt-in interface; any version but its own is refused."""
+    for item in (metadata or {}).get("interfaces") or ():
+        if item["id"] == interface[0]:
+            if (item["major"], item["minor"]) != interface[1:]:
+                raise PortSpecError("fes.mister-shell offers {} {}.{} only".format(*interface))
+            return True
+    return False
+
+
+def _keyboard_problems(tree, top):
+    """What stops a port that declares the keyboard from having one."""
+    source = Path(tree) / "fes/port.toml"
+    if not source.is_file():
+        return []
+    try:
+        if not _declared(tomllib.loads(source.read_text()), KEYBOARD_INTERFACE):
+            return []
+    except (PortSpecError, tomllib.TOMLDecodeError) as error:
+        return [f"fes/port.toml: {error}"]
+    if KEYBOARD_PORT.search(COMMENTS.sub("", top.read_text(errors="replace"))):
+        return []
+    return [f"fes/port.toml lists fes.keyboard.hid, but {top.name} connects neither ps2_key nor ps2_kbd_clk_out of hps_io"]
 
 
 def port_interfaces(metadata=None):
@@ -1540,7 +2153,8 @@ def port_interfaces(metadata=None):
     files = bool(((metadata or {}).get("media_profile") or {}).get("extensions"))
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
-            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())))
+            *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
+            *(item for item in (KEYBOARD_INTERFACE, ROTATION_INTERFACE) if _declared(metadata, item)))
 
 
 def _machine(spec=None, port_source=None, root=None):
@@ -1560,7 +2174,10 @@ def _machine(spec=None, port_source=None, root=None):
             parameters = fields["parameters"]
             # A port's licence and corresponding-source notice (ADR 0011).
             source = {"source": port_source.manifest_source()} if port_source is not None else {}
-            return machine.encode_manifest({"format": 2, **source,
+            meta = port_source.metadata if port_source is not None else {}
+            extra = {k: meta[k] for k in ("media", "firmware") if k in meta}
+            fmt = 6 if extra else 2
+            return machine.encode_manifest({"format": fmt, **source, **extra,
                 "core": {"id": parameters["core_id"], "name": self.name, "version": self.version,
                          "description": self.descriptions[parameters["model"]]},
                 "target": {"platform": "de25_nano", "device": machine.DEVICE,

@@ -329,7 +329,8 @@ module fes_holly_texture_tb;
         logic [31:0] u0, u1, v0, v1;
         format_test = 0;
         white_texture = 0;
-        for (int shifted=0; shifted<2; shifted++) begin
+        // Single-level trilinear passes A and B must match the bilinear frame.
+        for (int mode=1; mode<=3; mode++) for (int shifted=0; shifted<2; shifted++) begin
             list_init = 1;
             texture_invalidate = 1;
             @(negedge clk);
@@ -337,7 +338,7 @@ module fes_holly_texture_tb;
             texture_invalidate = 0;
             // Same perspective triangle, mirrored on both axes. The second
             // render adds +10 U and -12 V to all three unwrapped vertices.
-            packet('{32'h828c000a,32'hc8800000,32'h949620c0,32'h10000020,0,0,0,0});
+            packet('{32'h828c000a,32'hc8800000,32'h949600c0 | (mode << 13),32'h10000020,0,0,0,0});
             u0 = shifted != 0 ? 32'h41200000 : 0;
             u1 = shifted != 0 ? 32'h41300000 : 32'h3f800000;
             v0 = shifted != 0 ? 32'hc1400000 : 0;
@@ -349,9 +350,9 @@ module fes_holly_texture_tb;
             render_frame();
             assert (primitive_count == 1 && pixels[1][1] != pixels[6][6]);
             for (int y=0; y<32; y++) for (int x=0; x<32; x++) begin
-                if (shifted == 0) baseline_pixels[y][x] = pixels[y][x];
+                if (mode == 1 && shifted == 0) baseline_pixels[y][x] = pixels[y][x];
                 else assert (pixels[y][x] == baseline_pixels[y][x])
-                    else $fatal(1, "Mirrored UV rebasing changed pixel (%0d,%0d): %h != %h",
+                    else $fatal(1, "Filter %0d, shifted=%0d changed pixel (%0d,%0d): %h != %h", mode, shifted,
                                 x, y, pixels[y][x], baseline_pixels[y][x]);
             end
         end
@@ -557,6 +558,46 @@ module fes_holly_texture_tb;
         render_frame();
         assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
             else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
+    endtask
+
+    task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel);
+        // Seed the primary accumulator with alpha 128. Equal depth lets
+        // every following pass operate on the same pixels, in list order.
+        uniform_texel = 1;
+        format_test = 0;
+        linear_layout = 0;
+        format_texel = 16'h8f00;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c0002,32'hc0800000,32'h20900000,0,0,0,0,0});
+        packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h8040ff00,0});
+        for (int i = 0; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
+            logic [31:0] control, tint;
+            control = tsp;
+            tint = 32'hff470000;
+            if (tsp[31:24] == 8'h96) begin
+                // The two alpha-136 contributions saturate. The final
+                // black texture must not replace the accumulated red.
+                if (i == 0) control = 32'h2180c440;
+                if (i == 1) control = 32'h2580e440;
+                if (i == 1) tint = 32'hff640000;
+                if (i == 2) tint = 32'hff000000;
+            end
+            packet('{32'h828c000a,32'hc8800000,control,32'h10000020,0,0,0,0});
+            packet('{32'he0000000,0,0,32'h3f800000,0,0,tint,0});
+            packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,tint,0});
+            packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,tint,0});
+        end
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
+            else $fatal(1,"accumulator TSP %h got %h expected %h",tsp,pixels[1][1],expected_pixel);
     endtask
 
     task automatic check_sprite_layers();
@@ -854,6 +895,23 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        // FB_W_CTRL mode 3 stores five bits per channel and one alpha bit.
+        reg_write('h12, 32'h00ff0003);
+        check_direct_format(0, 2, 16'hacf3, 16'h42a4); // Blended alpha below 255.
+        check_direct_format(0, 0, 16'hacf3, 16'hacf3); // Equal to the threshold.
+        // Snapshot the zero threshold and dither setting before reprogramming.
+        reg_write('h12, 11);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        reg_write('h12, 1);
+        wait (frame_done);
+        @(negedge clk);
+        assert (pixels[1][1] == 16'hacf3);
+        // Dither adds 7 to (90,57,156) at (3,0), carrying all three channels.
+        assert (pixels[0][3] == 16'hb114);
+        render_frame();
+        assert (pixels[1][1] == 16'h59d3);
         // Unequal U/V fractions expose a swapped lane in either pair.
         // Cover a Morton block edge in each direction and then both at once.
         check_batched_taps(0, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
@@ -906,6 +964,10 @@ module fes_holly_texture_tb;
         check_sprite_layers();
         check_vertex_fog();
         checking_layers = 0;
+        check_accumulators(32'h38880040, 16'h63e0);
+        check_accumulators(32'h98880040, 16'h63e0);
+        check_accumulators(32'h6c9800c0, 16'h67e0);
+        check_accumulators(32'h9680e440, 16'ha800);
         check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
         check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR

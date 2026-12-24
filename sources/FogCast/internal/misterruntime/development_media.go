@@ -196,6 +196,9 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 	operation := "load_media"
 	coreID := before.ActivePackage.Descriptor.Core.ID
 	shell := before.ActivePackage.Descriptor.Target.ProgrammingProfile == protocol.MisterShellProfile
+	var picks coreOptionPicks
+	previous := r.activeOptionGame(instance, b)
+	switched := previous != "" && previous != b.GameID
 	if b.Stream {
 		var cancel context.CancelFunc
 		// The daemon media worker owns up to 120s; leave time for its reply
@@ -204,7 +207,8 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		defer cancel()
 		operation = "load_media_stream"
 		if shell {
-			r.applySavedCoreOptions(ctx, coreID, b)
+			picks = r.optionPicks(coreID, b.GameID)
+			r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
 		}
 		response, err = streamControl.LoadMediaStream(ctx, path, b, uint32(size))
 	} else {
@@ -215,13 +219,22 @@ func (r *Runtime) LoadDevelopmentMediaOwned(ctx, owner context.Context, size int
 		return &protocol.APIError{Code: protocol.CodeMiSTerUnavailable, Message: "media delivery is unconfirmed; inspect the session before retrying", Phase: "transfer"}
 	}
 	if !response.OK || response.Error != nil {
+		// A refused FileIO transfer leaves the prior title bound. Undo
+		// its pre-transfer option changes while that generation still owns
+		// the port. Never issue follow-up writes for an unconfirmed transfer.
+		if shell && b.Stream && previous != b.GameID && (switched || len(picks.game) != 0) {
+			r.applySavedCoreOptions(ctx, coreID, instance, b, r.optionPicks(coreID, previous), true)
+		}
 		return mapProtocol2Error(response.Error)
 	}
 	if !mediaResponseMatches(response, b) || response.RuntimeInstance == nil || *response.RuntimeInstance != instance {
 		return unavailableError()
 	}
 	if b.Stream && shell {
-		r.applySavedCoreOptions(ctx, coreID, b)
+		r.optionGame = coreOptionGame{instance: instance, packageID: b.PackageID, generation: b.Generation, gameID: b.GameID}
+		r.applySavedCoreOptions(ctx, coreID, instance, b, picks, switched)
+	} else {
+		r.optionGame = coreOptionGame{}
 	}
 	for _, contract := range response.Capabilities.ActiveInterfaces {
 		if contract.ID == "fes.keyboard" && contract.Major == 1 && contract.Minor == 0 {

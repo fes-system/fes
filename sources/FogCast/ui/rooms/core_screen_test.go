@@ -1154,6 +1154,26 @@ func TestCoreScreenListsAndStartsACartridgeConsolesFolderGames(t *testing.T) {
 	}
 }
 
+// A Game Boy core that takes .gbc files lists both folders' games together.
+func TestCoreScreenListsTheGamesOfEachSystemACorePlays(t *testing.T) {
+	folder := func(id, title, system string) hostclient.Game {
+		return hostclient.Game{ID: id, Title: title, System: system, RootOnline: true, State: "available"}
+	}
+	svc := &fakeServices{games: []hostclient.Game{
+		folder("gbc-alpha", "Alpha Rally", "gbc"), folder("gb-bravo", "Bravo Bay", "gb"), folder("gba-delta", "Delta Dash", "gba"),
+	}}
+	local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "mister.gameboy", PackageID: coreZXID, Cartridge: true}}}
+	r := loadCoreScreen(t, svc, "", "mister.gameboy", Options{Local: local, CorePresentations: gameBoyPresentations})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Alpha Rally") })
+	if !frameHas(f, "Bravo Bay") || frameHas(f, "Delta Dash") {
+		t.Fatalf("Game Boy core's games:\n%s", frameText(f))
+	}
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionLaunchCartridge || acts[0].GameID != "gbc-alpha" || acts[0].CoreID != "mister.gameboy" {
+		t.Fatalf("Start on a Color cartridge = %+v", acts)
+	}
+}
+
 // With no cartridges in its folder, a cartridge console asks for games
 // rather than offering to set up a bare machine.
 func TestCoreScreenCartridgeConsoleWithNoGamesAsksForGames(t *testing.T) {

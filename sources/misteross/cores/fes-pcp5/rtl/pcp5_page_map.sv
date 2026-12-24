@@ -89,6 +89,8 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
     // A write of the page would need no walk and be permitted, whatever
     // data_write says of the access now looked up.
     output logic [1:0] data_writable,
+    // A read of the page would need no walk and be permitted, likewise.
+    output logic [1:0] data_readable,
     output logic [1:0][31:0] fetch_physical, data_physical,
     input logic walk_request, walk_fetch,
     input logic [31:0] walk_linear,
@@ -155,7 +157,9 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
         .hit(fetch_cached),.way(fetch_way),.q(fetch_q),.settling(fetch_settling),
         .fill(walk_response && !walk_fault && accepted_fetch),.known,.known_way,.entry(fill)
     );
-    pcp5_tlb #(.PP_BITS(PP_BITS)) dtlb (
+    // Quake walks for data a hundred times as often as for fetches. The 32
+    // sets fill the depth of a memory LAB.
+    pcp5_tlb #(.SET_BITS(5),.PP_BITS(PP_BITS)) dtlb (
         .clk,.flush(reset || flush || !enabled),
         .lookup({data_linear[1][31:12],data_linear[0][31:12]}),
         .hit(data_cached),.way(data_way),.q(data_q),.settling(data_settling),
@@ -173,6 +177,9 @@ module pcp5_page_map import fes_i386_pkg::*; #(parameter integer RAM_MIB = 32) (
             ((data_user && !data_entry.u) || (data_write && (data_user || write_protect) && !data_entry.w));
         assign data_writable[n] = !flush && (!enabled || (data_cached[n] && data_entry.d &&
             !(data_user && !data_entry.u) && !((data_user || write_protect) && !data_entry.w)));
+        // Whether a read would be answered, whatever access the lookup's own
+        // request asks for.
+        assign data_readable[n] = !flush && (!enabled || (data_cached[n] && !(data_user && !data_entry.u)));
         assign fetch_hit[n] = !enabled || (!flush && fetch_cached[n]);
         assign data_hit[n] = !enabled || (!flush && data_cached[n] &&
                              (!data_write || data_entry.d || data_denied[n]));

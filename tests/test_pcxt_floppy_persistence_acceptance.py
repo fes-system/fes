@@ -760,7 +760,7 @@ class PersistenceAdmissionTest(unittest.TestCase):
              mock.patch.object(p.app,'validate_active'), \
              mock.patch.object(p.app,'capture_owned',return_value=((1,1,b''),{})), \
              mock.patch.object(p.app.visual,'find_prompt',return_value=0), \
-             mock.patch.object(p.app,'read_anchored',return_value=[]), \
+             mock.patch.object(p.app.visual,'read_anchored',return_value=[]), \
              mock.patch.object(p.app,'type_keys'), \
              mock.patch.object(p,'wait_for_output',return_value={'proof':'output'}), \
              mock.patch.object(p,'wait_for_copy',return_value={'proof':'copy'}):
@@ -964,7 +964,7 @@ class PersistenceAdmissionTest(unittest.TestCase):
         start=frame(font,{2:'A:\\>'})
         anchor=p.app.visual.find_prompt(*start,font)
         output=frame(font,{2:'A:\\>TYPE FESXT.TXT',3:'FES PC/XT DOS BOOT',4:'A:\\>'})
-        lines=p.app.read_anchored(output,font,anchor,start[:2])
+        lines=p.app.visual.read_anchored(output,font,anchor,start[:2])
         self.assertTrue(any(p.MARKER in line.upper() for line in lines))
         with tempfile.TemporaryDirectory() as tmp:
             args=SimpleNamespace(evidence=Path(tmp))
@@ -1058,7 +1058,7 @@ class CursorProof(unittest.TestCase):
    rgb[(y*w+x)*3:(y*w+x)*3+3]=bytes(color)
   return w,h,bytes(rgb)
  def proof(self,f):
-  lines=p.app.read_anchored(f,self.font,self.anchor,f[:2])
+  lines=p.app.visual.read_anchored(f,self.font,self.anchor,f[:2])
   return lines,p.copy_output_proof(lines,frame=f,anchor=self.anchor)
  def test_cursor_pixels_accept_but_literal_question_mark_rejected(self):
   f=self.cursor_frame();lines,proof=self.proof(f)
@@ -1075,7 +1075,7 @@ class CursorProof(unittest.TestCase):
   for extra in ((0,0,self.anchor['foreground_rgb']),(6,0,self.anchor['background_rgb'])):
    with self.subTest(extra=extra):
     f=self.cursor_frame(extra);self.assertFalse(p.underline_cursor(f,self.anchor,4,4))
-    lines=p.app.read_anchored(f,self.font,self.anchor,f[:2]);self.assertIsNone(p.copy_output_proof(lines,frame=f,anchor=self.anchor))
+    lines=p.app.visual.read_anchored(f,self.font,self.anchor,f[:2]);self.assertIsNone(p.copy_output_proof(lines,frame=f,anchor=self.anchor))
  def test_command_mapping_and_order_are_still_required(self):
   f=self.cursor_frame();lines,_=self.proof(f)
   for mutate in (lambda x:x.__setitem__(2,self.command+'X'),lambda x:x.__setitem__(3,'FESXT.TXT =>> WRONG.TXT'),

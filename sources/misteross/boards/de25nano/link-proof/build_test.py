@@ -1,7 +1,6 @@
 """Focused fail-closed controls for the real Quartus proof recipe."""
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -108,53 +107,14 @@ class RecipeTests(unittest.TestCase):
                 self.assertEqual(run.call_args.args[0],
                     ["quartus_pfg", "-c", str(output / "base_hps.sof"), str(directory / "base.rbf")])
 
-    def test_combined_client_proof_receipt_matches_captured_sources(self):
-        combined = build.BOARD / "zx81-computer"
-        build.PROFILE = build.load_profile(combined / "profile.py")
-        try:
-            frozen = build.capture()
-        finally:
-            build.PROFILE = None
-
-        root = frozen["repository"]
-        # Dated receipts retain their original producer. This branch-local
-        # fixture must match the live compiler and runtime input closures.
-        receipt_path = root / "sources/misteross/tests/fixtures/de25-combined-proof.json"
-        receipt = json.loads(receipt_path.read_text())
-        self.assertEqual(receipt["status"], "passed")
-        self.assertTrue(receipt["production_source_committed"])
-        self.assertEqual(receipt["compiler_source_sha256"],
-                         {name: build.sha(data) for name, data in frozen["files"].items()})
-
-        self.assertTrue(receipt["test_source_committed"])
-        # The capture set is declared once, in scripts/test_policy.py, so this
-        # assertion and the proof that produces the receipt cannot disagree.
-        paths = _test_policy(root).de25_combined_proof_paths(root)
-        runtime_hashes = {path.relative_to(root).as_posix(): build.sha(path.read_bytes()) for path in paths}
-        recorded = receipt["test_runtime_source_sha256"]
-        self.assertEqual(set(recorded), set(runtime_hashes))
-        if os.environ.get("FES_DE25_COMBINED_RECEIPT", "strict") != "strict":
-            # Pull requests: a runtime change runs the proof itself (make
-            # sim-fes-de25-combined), so only the ZX81 bench's own inputs
-            # must match here. The nightly sets strict and checks every file.
-            runtime = "sources/libmister-runtime/"
-            recorded = {k: v for k, v in recorded.items() if not k.startswith(runtime)}
-            runtime_hashes = {k: v for k, v in runtime_hashes.items() if not k.startswith(runtime)}
-        self.assertEqual(recorded, runtime_hashes)
-        self.assertEqual(len(receipt["results"]), 14)
-        self.assertTrue(all(result["result"] == "passed" for result in receipt["results"]))
-        self.assertEqual({result["architecture"] for result in receipt["results"]},
-                         {"native", "aarch64-cortex-a76"})
-
     @unittest.skipUnless(shutil.which("c++"), "requires a C++ compiler")
     def test_captured_runtime_headers_are_the_client_include_closure(self):
-        """The receipt pins the runtime headers the client compiles, no more.
+        """The proof captures the runtime headers its client compiles, no more.
 
-        A header outside this closure cannot change what the proof built, so
-        hashing it only made the ZX81 receipt stale whenever another core's
-        header changed. A header missing from it would leave the proof's
-        source snapshot unable to build. Ask the compiler, so the declared list
-        in scripts/test_policy.py follows every #include change.
+        scripts/affected.py runs the proof for a change to a captured file. A
+        header missing from the set would leave the proof's source snapshot
+        unable to build. Ask the compiler, so the declared list in
+        scripts/test_policy.py follows every #include change.
         """
         root = Path(__file__).resolve().parents[5]
         runtime = root / "sources/libmister-runtime"

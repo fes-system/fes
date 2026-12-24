@@ -70,6 +70,9 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		}); ok {
 			status = observer.StatusWithRuntimeInput(r.Context())
 		}
+		if settings.quietJob != nil {
+			status.QuietJob = settings.quietJob()
+		}
 		setRequestState(r, status)
 		writeStatus(w, r, status)
 	})))
@@ -89,8 +92,8 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		writeJSON(w, http.StatusOK, caps)
 	})))
 	mux.Handle("GET /v1/display/frame", authenticate(token, displayFrameHandler(controller)))
-	mux.Handle("GET /v1/display/stream", authenticate(token, displayStreamHandler(controller)))
-	mux.Handle("GET /v1/audio/stream", authenticate(token, audioStreamHandler(controller)))
+	mux.Handle("GET /v1/display/stream", authenticate(token, heldWhileStarting(settings.kitStarting, pausedWhenQuiet(settings.quietJob, displayStreamHandler(controller)))))
+	mux.Handle("GET /v1/audio/stream", authenticate(token, heldWhileStarting(settings.kitStarting, pausedWhenQuiet(settings.quietJob, audioStreamHandler(controller)))))
 	mux.Handle("POST /v1/stop", authenticate(token, stopHandler(controller)))
 	if settings.launcherPairingPath != "" && settings.targetID != "" && settings.kitLease != nil {
 		mux.Handle("POST /v1/launcher/pairing", authenticate(token, launcherPairingHandler(controller, token, settings)))
@@ -516,7 +519,7 @@ func statusForError(code protocol.ErrorCode) int {
 		return http.StatusBadRequest
 	case protocol.CodeCacheFull:
 		return http.StatusInsufficientStorage
-	case protocol.CodeMiSTerUnavailable, protocol.CodeCoreTimeout, protocol.CodeHdmiPrShellStoreUnavailable:
+	case protocol.CodeMiSTerUnavailable, protocol.CodeCoreTimeout, protocol.CodeHdmiPrShellStoreUnavailable, protocol.CodeKitQuiet, protocol.CodeKitStarting:
 		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError

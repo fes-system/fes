@@ -81,7 +81,7 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 
 	client := hostclient.NewClient(srv.URL, srv.Client())
 	page, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
-		Query:   hostclient.GameListQuery{Platform: string(protocol.SystemMegaDrive), Availability: "all", Limit: 24},
+		Query:   hostclient.GameListQuery{Platforms: []string{string(protocol.SystemMegaDrive)}, Availability: "all", Limit: 24},
 		Offset:  0,
 		Grouped: true,
 	})
@@ -97,7 +97,7 @@ func TestGamesWindowEndpointScalesBeyondTwoThousandRows(t *testing.T) {
 	}
 
 	zPage, err := client.ListGamesWindow(ctx, hostclient.GameWindowQuery{
-		Query:   hostclient.GameListQuery{Platform: string(protocol.SystemMegaDrive), Availability: "all", Limit: 24},
+		Query:   hostclient.GameListQuery{Platforms: []string{string(protocol.SystemMegaDrive)}, Availability: "all", Limit: 24},
 		Letter:  "Z",
 		Grouped: true,
 	})

@@ -29,17 +29,41 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on
-   Actions; add topics `mister-port` and `de25`.
+   Actions; add topics `mister-port` and `de25`; create the lane labels
+   ([Repositories](../AGENTS.md#repositories)).
 3. **Scaffold.** `make port-init` on the `fes` checkout writes `fes/port.toml`
    (name and media extensions seeded from `CONF_STR`), `fes/licenses.json`,
-   `fes/README.md` and the three workflow callers. Fill every `"todo"`, check
+   `fes/README.md`, the three workflow callers, and `AGENTS.md` and `CLAUDE.md`,
+   which tell Lander and other agents how PRs merge in the fork. Fill every `"todo"`, check
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
+   A core used with a keyboard lists
+   `{ id = "fes.keyboard.hid", major = 1, minor = 0 }` in `interfaces`; the port
+   check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
+   such a port runs, a keyboard types into the core. Leave it out of a console
+   port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   An arcade core whose own rotation is missing or wrong for some of its games
+   lists `{ id = "fes.arcade.rotation", major = 1, minor = 0 }`: each picture is
+   then turned as the game's MRA says in its `rotation` tag. The core still gives
+   the shape of the upright picture, and its menu should offer no turn of its
+   own. Kit software from before this interface refuses the package.
+   `extensions` may also list types the core's drives (`S` entries) take: such a
+   file is mounted on the drive when it is launched. A library disk of up to
+   1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
+   one is read-only.
 4. **Build** against the shell, fix what Quartus Pro on Agilex 5 refuses, mark
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with
    `` `include "sys/emu_ports.vh" ``, as newer upstream cores have it.
+   Quartus Pro also changes three things silently, which no simulation shows. A
+   net inside the FPGA with a `tri0` or `tri1` pull becomes a selector that
+   ignores the pull (Warning 13048): while no driver is on, it carries the value
+   of one that is off. Read such a net only while something drives it. A Verilog
+   value given to a VHDL `std_logic` generic elaborates as `'X'`: make that
+   generic an integer. A negative `real` parameter turned into a vector
+   (`localparam [31:0] y0 = coeff_y0 * 2097152.0;`) comes out rounded, a 32-bit
+   one to a multiple of 4096: turn it into an `integer` first.
    `build_mister_port_package.py --check-only` runs the fetch, the licence gate, the shell's port check and the parse of the port's reviewed signoff
    table (`fes/signoff.toml` in the fork) and, for a core that drives
    `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
@@ -97,13 +121,19 @@ and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
 
-The live shell is `fes.mister-shell` 1.3
+The live shell is `fes.mister-shell` 1.9
 (`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
 `sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
 programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
 native picture as RGB565 `FV56` into the HPS DDR window
-(`fes.capture.de25-native`) so CPU HDMI scales and composites. DDRAM is
-not offered. A package runs on any image of the same major whose
+(`fes.capture.de25-native`) so CPU HDMI scales and composites. 1.4 offers
+DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, 1.8 reports the
+core's `VIDEO_ARX`/`VIDEO_ARY`, and 1.9 the way its `screen_rotate` turns the
+picture, which CPU HDMI then does. Upstream's rules apply to that shape: a ratio,
+the full screen when either is 0, or a size in pixels with bit 12 set. CPU HDMI
+always fills the 720 lines and sets the width from the shape, so GBA's 3:2 is
+1080 wide and a shape wider than 16:9 is shown at 16:9. A package built before
+1.8 keeps 4:3. A package runs on any image of the same major whose
 VERSION minor is at least the minor the package declares. A major bump
 of the shell rebuilds every port; a minor bump rebuilds none
 ([nightly qualification](nightly-qualification.md)).
@@ -127,21 +157,32 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
 the fork PR that changes them and again in the pin PR that moves to it:
 `fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
-constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
+for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
+`fes/ddram.toml` (the shell's README says which cores may ask for it).
 Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
 | --- | --- | --- | --- |
 | `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
 | `mister.snes` | 2 | 3 | 0 |
+| `mister.gameboy` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
+| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
+| `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
 a table, and a controller clock faster than the chips allow at that CAS
 latency (100 MHz at CAS 2, 166.667 MHz at CAS 3). Board SDRAM notes:
 [DE25 board SDRAM](de25-sdram.md).
+
+Each basis in `fes/signoff.toml` gives the exact `count` of rows it covers.
+Quartus reports some bounded crossings in one fit and not in the next, the
+shell's own among them. Such a basis adds `minimum`, the fewest rows a fit
+reports, down to `0`; it never covers more than its count, and the port
+keeps the crossing's constraint in `fes/port.sdc` either way.
 
 ### Check, pin and sync
 
@@ -197,7 +238,8 @@ or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
 BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
-BIOS files. Stop returns to MENU.
+BIOS files; N64 `.z64`, `.n64` or `.v64` plus the owner's console boot ROMs
+(FogCast `[firmware] n64_boot`). Stop returns to MENU.
 
 A cartridge's battery save is kept per game and written at Stop. It works for
 any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"
@@ -206,20 +248,24 @@ configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
 are not supported.
 
-A port's own menu settings (region, palette, sound, controller types) are in the
+On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
 shows the ones the core shows. The core takes a change at once, except the
-region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
+region on NES, SNES, Neo Geo and Mega Drive: it retunes the clock their SDRAM runs on, which
 a running game does not survive, so it waits for the next launch. A port whose
 region setting does the same needs a line in the driver's `RetunesMemory`. The kit
-keeps a change in `/media/fat/fogcast/core-data/options/<core_id>.json` and sets it
-again before that core's next file, as Main_MiSTer does with `config/<core>.CFG`.
+keeps shared choices in `/media/fat/fogcast/core-data/options/<core_id>.json`.
+A library cartridge can override each choice in
+`options/<core_id>/<sha256-of-game-id>.json` under the same core-data root.
+Press X to clear a pin. Selecting the first value explicitly still overrides
+the parent. See [Core settings](core-options.md) for the DE25 FesOS path.
 A setting is kept by its page, name and value, so rebuilding a core with other
 status bits keeps it, and renaming one in the fork forgets it. Settings FES
 cannot honour, or decides itself, are left out: autosave, savestates, SNAC,
-cheats, pause with the OSD open, aspect ratio, and the Neo Geo's system type and
-BIOS. One-shot entries (`R`, `T`) are not offered.
+cheats, pause with the OSD open, and the Neo Geo's system type and
+BIOS. The aspect ratio needs a package built with shell 1.8 or later, and
+offers no `[ARC1]` or `[ARC2]`. One-shot entries (`R`, `T`) are not offered.
 
 On DE25, a 1.3 package that declares `fes.capture.de25-native`,
 `fes.video.session-display` and `fes.fabric.de25-scanout` 1.3 is

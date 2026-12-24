@@ -15,6 +15,10 @@ commit: fes's own nightly ran that commit's simulations, so ``--fes-run``
 names that run and its fpga-simulation jobs are read from it, while the
 native-simulation jobs are this run's.
 
+Simulations of over an hour do not run in the nightly. They ran when their core
+last changed on main (scripts/long_simulations.py), and each is reported here
+as a family of its own: the last run with the inputs of the checked out commit.
+
 Run from the repository root:
 
     python3 -m scripts.nightly_simulations --output receipt-families.json [--native-matrix rows.json]
@@ -24,14 +28,19 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
 
+from scripts import long_simulations
 from scripts.ci_simulations import TARGETS
 
 FES_RUN = re.compile(r'https://github\.com/(fes-system/fes)/actions/runs/([0-9]+)/attempts/([0-9]+)')
 JOB_NAME = re.compile(r'(?:^|/ )fpga-simulation \(([^,()]+), ([^()]+)\)$')
+LONG_JOB_NAME = re.compile(r'^long-simulation \(([^,()]+), ([^()]+)\)$')
+# Pages of 50 long-simulation runs to look back through.
+LONG_RUN_PAGES = 10
 NATIVE_JOB_NAME = re.compile(r'(?:^|/ )native-simulation \(([^,()]+), ([^()]+)\)$')
 
 
@@ -114,6 +123,46 @@ def fetch_jobs(api, repository, run_id, attempt, token, sleep=time.sleep):
             return jobs
 
 
+def fetch_long_runs(api, token, sleep=time.sleep):
+    """fes's long-simulation runs on main, newest first."""
+    for page in range(1, LONG_RUN_PAGES + 1):
+        request = urllib.request.Request(
+            f'{api}/repos/fes-system/fes/actions/workflows/{long_simulations.WORKFLOW}/runs'
+            f'?branch=main&per_page=50&page={page}',
+            headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    batch = json.load(response)['workflow_runs']
+                break
+            except (urllib.error.URLError, TimeoutError) as error:
+                if delay is None or getattr(error, 'code', 500) < 500:
+                    raise
+                sleep(delay)
+        yield from batch
+        if len(batch) < 50:
+            return
+
+
+def long_results(runs, jobs_of, unchanged):
+    """Map each long simulation to 'success' or 'failure' from the newest run that simulated these inputs.
+
+    A run that has not finished counts as a failure, like one that never ran.
+    """
+    results = {}
+    for run in runs:
+        waiting = [name for name in long_simulations.LONG_SIMULATIONS
+                   if name not in results and unchanged(name, run['head_sha'])]
+        seen = _passed(jobs_of(run), LONG_JOB_NAME) if waiting else {}
+        for name in waiting:
+            if any(simulation == name for simulation, _ in seen):
+                results[name] = 'success' if all(
+                    seen.get((name, target)) for target in long_simulations.LONG_SIMULATIONS[name].targets) else 'failure'
+        if len(results) == len(long_simulations.LONG_SIMULATIONS):
+            break
+    return {name: results.get(name, 'failure') for name in long_simulations.LONG_SIMULATIONS}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', required=True)
@@ -132,8 +181,14 @@ def main():
         if not match:
             parser.error('--fes-run must be a fes-system/fes run attempt URL')
         jobs = merge_runs(jobs, fetch_jobs(api, *match.groups(), token))
+    head = subprocess.check_output(['git', '-C', str(long_simulations.ROOT), 'rev-parse', 'HEAD'], text=True).strip()
+    results = family_results(jobs, native)
+    results.update(long_results(
+        fetch_long_runs(api, token),
+        lambda run: fetch_jobs(api, 'fes-system/fes', run['id'], run['run_attempt'], token),
+        lambda name, tested: long_simulations.unchanged(name, tested, head)))
     with open(args.output, 'w') as output:
-        json.dump(family_results(jobs, native), output, sort_keys=True)
+        json.dump(results, output, sort_keys=True)
 
 
 if __name__ == '__main__':

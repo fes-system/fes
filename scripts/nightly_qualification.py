@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Qualify a single frozen main checkout and publish exact release selections."""
 import argparse
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import dataclass
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import tomllib
 
 import bundle
@@ -35,6 +39,10 @@ DE10_PC386_CHECK_PATH = "scripts/powerboat/nightly-pc386-smoke.py"
 DE10_PC386_CHECK_INPUTS = (
     "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
     "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
+)
+PCXT_PROGRAM_INPUTS = (
+    "scripts/powerboat/nightly-pcxt-dos-smoke.py", "scripts/pcxt_dos_hil_acceptance.py",
+    "scripts/de25_conformance.py", "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
 )
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
@@ -199,6 +207,10 @@ class AwaitingEvidence(ValueError):
     pass
 
 
+class NeedsImage(Exception):
+    """The kit image cannot test this package; the cell is skipped, never qualified."""
+
+
 class IncompatibleSelection(ValueError):
     pass
 
@@ -232,7 +244,29 @@ def verify_evidence(store, receipt):
     core_dev.snapshot(evidence, expected=evidence.name)
 
 
-def gate(store, executable, request, **locations):
+# The kit worker's 8 h queue wait, then a kit run.
+GATE_SECONDS = 12 * 3600
+
+
+# The nightly job is killed after 24 h. Stop waiting for kits before that, so
+# releases are still published, and start no build that could run past it.
+BATCH_SECONDS = 22 * 3600
+LAST_BUILD_SECONDS = BATCH_SECONDS - 2 * 3600
+# Kit tests in flight per board. de25_pool shares its two kits by queue; DE10
+# cells look for a free kit themselves, so they go one at a time.
+KIT_TESTS = {"de10-nano": 1, "de25-nano": 2}
+# Builds at once on each board. DE10 builds share this checkout, so they take
+# turns. Each DE25 build has its own checkout on whichever local Quartus host
+# has a free Pro slot. The two hosts have three, so pull requests keep one.
+BUILDS = {"de10-nano": 1, "de25-nano": 2}
+# The most one DE25 build may take, including its wait for a Pro slot. A seal
+# run for a pull request can hold a slot for eight hours.
+REMOTE_BUILD_SECONDS = 9 * 3600
+# Lines of a failed build's own log to repeat in the job log.
+BUILD_LOG_TAIL = 80
+
+
+def gate(store, executable, request, *, deadline=None, **locations):
     """Spool exact requests; synchronous farm drivers can answer inline."""
     binding = digest(encoded(request))
     write(store / "requests" / binding, encoded(dict(request=request, locations=locations)))
@@ -240,11 +274,20 @@ def gate(store, executable, request, **locations):
     if answer.is_file():
         receipt = read(answer)
     elif executable:
-        result = subprocess.run([executable], input=encoded(request), stdout=subprocess.PIPE,
-                                timeout=4 * 3600, check=False,
-                                env=dict(os.environ, FES_NIGHTLY_STORE=str(store), **locations))
+        timeout = GATE_SECONDS if deadline is None else min(GATE_SECONDS, deadline - time.monotonic())
+        if timeout <= 0:
+            raise AwaitingEvidence("no time left tonight for a kit test of " + binding)
+        try:
+            result = subprocess.run([executable], input=encoded(request), stdout=subprocess.PIPE,
+                                    timeout=timeout, check=False,
+                                    env=dict(os.environ, FES_NIGHTLY_STORE=str(store), **locations))
+        except subprocess.TimeoutExpired:
+            # The kit worker finishes on its own and keeps its result for the next nightly.
+            raise AwaitingEvidence("no farm verdict yet for " + binding) from None
         if result.returncode == 4:
             raise AwaitingEvidence("awaiting release-matched kit evidence for " + binding)
+        if result.returncode == 5:
+            raise NeedsImage(result.stdout.decode(errors="replace").strip() or "needs image")
         result.check_returncode()
         receipt = json.loads(result.stdout)
     else:
@@ -290,10 +333,14 @@ def hil_requirements(recipe):
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
             if recipe.core_id == "fes.pc386":
                 adapters += DE10_PC386_CHECK_INPUTS
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += PCXT_PROGRAM_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
                 adapters += (DE25_MENU_SMOKE_PATH,)
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += PCXT_PROGRAM_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
@@ -403,14 +450,94 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def prepare_native(native, recipe, output):
-    """Prepare a native cell with its assembled tree's own core_dev."""
-    subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
-                    "--core", recipe.core_id, "--output", str(output)], cwd=native["tree"], check=True)
+def distribution_checkout():
+    """Shell lines that check this distribution's commit out on a build host (ADR 0015)."""
+    if cores.DISTRIBUTION == ROOT:
+        return []
+
+    def ask(*args):
+        return subprocess.check_output(["git", "-C", cores.DISTRIBUTION, *args], text=True).strip()
+
+    if ask("status", "--porcelain", "--untracked-files=normal"):
+        raise ValueError("a DE25 build needs a clean distribution checkout")
+    return ["git init -q {run}/distribution",
+            shlex.join(["git", "-C", "{run}/distribution", "fetch", "-q", "--depth=1",
+                        ask("remote", "get-url", "origin"), ask("rev-parse", "HEAD")]),
+            "git -C {run}/distribution checkout -q --detach FETCH_HEAD",
+            "export FES_DISTRIBUTION={run}/distribution"]
+
+
+def remote_build(sha, recipe, output, seconds, native=None):
+    """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
+
+    quartus_jobs waits for a host with a free Pro slot and the memory for one
+    job, checks sha out there and holds the slot. It uses the toolchains that
+    quartus_jobs checked, and a cache of its own for the rest: the host's
+    shared one also has packages built from pull requests, and a package
+    records the revision that built it."""
+    lines = [
+        "set -eu",
+        'export FES_QUARTUS_PRO_ROOTDIR="$QUARTUS_ROOTDIR"',
+        'export FES_CORE_TOOLCHAIN_ROOT="$FES_TOOLCHAIN_CACHE_ROOT"',
+        'export FES_CACHE_ROOT="$(dirname "$(dirname {run})")/nightly-cache"',
+        "cd ../..",
+        *distribution_checkout(),
+    ]
+    if native:
+        # Assembly is deterministic; stage checks the commit it produced.
+        lines += [shlex.join(["python3", "scripts/native_core.py", "assemble", "--repo", native["repo"],
+                              "--commit", native["commit"], "--output", "{run}/assembled"]),
+                  "cd {run}/assembled"]
+    lines.append(shlex.join(["exec", "python3", "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                             "--core", recipe.core_id, "--output", "{run}/package"]))
+    return [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "remote", "--edition", "pro",
+            "--host", "auto", "--no-burst", "--needs-vendor", "de25",
+            # Only the pc386 lock's Yosys elaborates DE25 cores.
+            *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
+            "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),
+            "--fetch", str(output), "--", "bash", "-c", "\n".join(lines)]
+
+
+def build_package(sha, recipe, output, log, seconds, native=None):
+    """Prepare a cell with core_dev, a native cell with its assembled tree's own.
+
+    A DE10 cell builds here, a DE25 cell on a Quartus host. Kit tests and other
+    builds print to the job log while this runs, so the build writes to its own
+    file. A failure repeats the end of that file in the job log."""
+    if recipe.board == "de25-nano":
+        command, cwd = remote_build(sha, recipe, output, seconds, native), ROOT
+    else:
+        command = [sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                   "--core", recipe.core_id, "--output", str(output)]
+        cwd = native["tree"] if native else ROOT
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as stream:
+        result = subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
+                                # Unbuffered, so messages and errors keep their order in the file.
+                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+    if result.returncode:
+        lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
+        name = recipe.board + "/" + recipe.core_id
+        print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
+        failure = output / "failure.json"
+        reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
+        raise ValueError(f"{reason}; build log {log}")
     return read(output / "prepared.json")
 
 
-def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, spool_only=False, native=None):
+@dataclass(frozen=True)
+class Staged:
+    """A prepared package and the exact kit request that qualifies it."""
+    recipe: recipes.Format2Recipe
+    candidate: Path
+    provenance: dict
+    request: dict
+
+
+def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=None,
+          seconds=REMOTE_BUILD_SECONDS):
+    """Build and stage a cell's package. Returns the retained object's identity
+    instead when the build reproduced an already qualified package."""
     # Keep the prepared bytes for an offline HIL worker and retry an identical
     # input without moving the evidence request to the next day's main SHA.
     # The slot follows the build key alone, so a changed acceptance requirement
@@ -422,13 +549,15 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            if native is None:
-                result = core_dev.prepare(recipe.core_id, root, board=recipe.board)
-            else:
-                result = prepare_native(native, recipe, root)
+            result = build_package(sha, recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log",
+                                   seconds, native)
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
+            problems = core_ownership.incompatibilities(package_manifest(root), core_ownership.contract_registry())
+            if problems:
+                # rebuild_reasons would rebuild this package again every night.
+                raise ValueError("new package is already incompatible: " + "; ".join(problems))
             # core_dev also stages an intermediate copy of linked video parts.
             intermediate = root / "resolved-video-parts"
             if intermediate.exists():
@@ -486,12 +615,24 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
-        if spool_only:
-            binding = digest(encoded(request))
-            write(store / "requests" / binding, encoded(dict(request=request,
-                  locations=dict(FES_NIGHTLY_PREPARED=str(prepared)))))
-            return binding
-    receipt = gate(store, accept, request, FES_NIGHTLY_PREPARED=str(prepared))
+    return Staged(recipe, candidate, provenance, request)
+
+
+def spool(store, staged):
+    """Leave the exact request for a kit worker without waiting for its verdict."""
+    binding = digest(encoded(staged.request))
+    write(store / "requests" / binding, encoded(dict(
+        request=staged.request, locations=dict(FES_NIGHTLY_PREPARED=str(staged.candidate / "prepared.json")))))
+    return binding
+
+
+def accept_staged(store, staged, accept, deadline=None):
+    """Get the kit verdict for a staged package and retain the qualified object.
+
+    Runs beside later builds: it touches only this request's own store entries."""
+    recipe, candidate, provenance, request = staged.recipe, staged.candidate, staged.provenance, staged.request
+    prepared, hil = candidate / "prepared.json", request["hil"]
+    receipt = gate(store, accept, request, deadline=deadline, FES_NIGHTLY_PREPARED=str(prepared))
     if not kit_matches(receipt.get("kit"), hil["kits"]) or (
             receipt.get("kit") != "N/A" and receipt.get("restored") is not True):
         raise ValueError("missing designated-kit acceptance and restore")
@@ -510,7 +651,7 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
         if digest((root / "simulations.json").read_bytes()) != request["simulations_sha256"]:
             raise ValueError("simulation receipt changed during acceptance")
         if recipe.core_id == "fes.menu":
-            materialize_menu(root, result)
+            materialize_menu(root, read(prepared))
         (root / "qualification.json").write_bytes(encoded(dict(request=request, receipt=receipt)))
         identity = tree_identity(root, flush=True)
         target = store / "objects" / identity
@@ -619,6 +760,7 @@ def load_lock(store, identity):
 # consumer edges in scripts/affected.py). A failing family holds back only
 # these cells; an unlisted core needs every family.
 _AUDIO = ("application",)
+_ZX81 = ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")
 SIMULATION_FAMILIES = {
     "fes.menu": ("menu", "application"),
     "fes.pong": ("pong",),
@@ -628,12 +770,12 @@ SIMULATION_FAMILIES = {
     "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
     "fes.apple2": ("apple2", *_AUDIO),
     "fes.atari-st": ("atari-st", *_AUDIO),
-    "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
+    **{core: ("zx81", "zx81-openrom", "z80", *_AUDIO) for core in _ZX81},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},
     **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
@@ -643,6 +785,8 @@ BOARD_SIMULATION_FAMILIES = {
     # The DE10 top instantiates fes_application_gp and fes_video_720p.
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
+    # The runtime's DE25 computer client is proved against the ZX81 RTL.
+    **{("de25-nano", core): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
 }
 
 
@@ -671,8 +815,6 @@ def simulation_blocker(receipt, recipe, native=None):
               if families.get(family) != "success"]
     if failed:
         return "full simulations did not pass for " + ", ".join(failed)
-    if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
-        return "PC/XT COM simulation did not pass"
     return None
 
 
@@ -704,7 +846,7 @@ def record_simulations(store, sha, receipt):
     if (value.get("main") != sha or value.get("producers_sha") != sha or
             not isinstance(families, dict) or not families or
             any(status not in ("success", "failure") for status in families.values()) or
-            not isinstance(value.get("pcxt_com"), str) or not simulation_runs_valid(value)):
+            not simulation_runs_valid(value)):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for
     # the same SHA may replace a failing one; a fully passing one is kept
@@ -716,8 +858,15 @@ def record_simulations(store, sha, receipt):
 
 
 def passed(receipt):
-    return (all(status == "success" for status in receipt["families"].values()) and
-            receipt["pcxt_com"] == "success")
+    return all(status == "success" for status in receipt["families"].values())
+
+
+# One cell's failure; the other cells go on.
+class TooLate(ValueError):
+    """The batch has no time left to start this build."""
+
+
+CELL_ERRORS = (ValueError, OSError, RuntimeError, subprocess.SubprocessError)
 
 
 def batch(store, sha, config, simulations=None, requested=()):
@@ -746,6 +895,7 @@ def batch(store, sha, config, simulations=None, requested=()):
             subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", state["main"], sha], check=True)
         state["main"] = sha
         failed = False
+        started = time.monotonic()
         registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
         natives, family_errors = native_cells(store, sha, registry)
         for family, error in family_errors.items():
@@ -754,44 +904,110 @@ def batch(store, sha, config, simulations=None, requested=()):
             failed = True
         held = held_cells(state, family_errors)
         contracts = core_ownership.contract_registry()
-        for board, registered in registry.items():
-            for core, recipe in registered.items():
-                name = board + "/" + core
-                cell = state["cells"].setdefault(name, {})
-                native = natives.get(name)
-                key = None
-                try:
-                    pending = cell.get("pending") or {}
-                    base = pending.get("base") or (cell.get("build") and
-                                                   {key: cell[key] for key in ("build", "built", "recipe", "native")
-                                                    if key in cell})
-                    reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts, native)
-                    if reasons:
-                        blocker = simulation_blocker(receipt, recipe, native)
-                        if blocker:
-                            # Keep this cell's previous qualified object; other
-                            # cells qualify independently of this failure.
-                            raise ValueError(blocker)
-                        print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
-                        built = native["assembled"] if native else sha
-                        base = dict(build=build_identity(built, recipe), built=built,
-                                    recipe=core_ownership.recipe_digest(recipe),
-                                    **({"native": request_native(native)} if native else {}))
-                    key = acceptance_key(base["build"], recipe)
-                    if not reasons and key == cell.get("key") and not pending:
-                        continue
-                    cell["pending"] = dict(pending, base=base)
-                    identity = qualify(store, sha, recipe, config.get("accept"), base["build"], key,
-                                       cell.get("object"), native=native)
-                    state["cells"][name] = dict(key=key, object=identity, main=sha,
-                                                previous_main=cell.get("main"), **base)
-                    print(f"{name}: qualified {identity}", flush=True)
-                except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error),
-                                           **({"inputs": key} if key else {}))
-                    print(f"{name}: {error}", file=sys.stderr, flush=True)
-                    failed = True
-                write(state_path, encoded(state))
+        building = {}  # Future -> (cell name, recipe, acceptance key, base build)
+        testing = {}  # Future -> (cell name, acceptance key, base build)
+
+        def fail(name, key, error):
+            nonlocal failed
+            cell = state["cells"][name]
+            cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error),
+                                   **({"inputs": key} if key else {}))
+            print(f"{name}: {error}", file=sys.stderr, flush=True)
+            failed = True
+
+        def skip(name, key, error):
+            # Not a failure and not qualified: the cell keeps its previous
+            # object and is tried again the next night.
+            cell = state["cells"][name]
+            cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error), needs_image=True,
+                                   **({"inputs": key} if key else {}))
+            print(f"{name}: skipped, {error}", flush=True)
+
+        def qualified(name, key, base, identity):
+            state["cells"][name] = dict(key=key, object=identity, main=sha,
+                                        previous_main=state["cells"][name].get("main"), **base)
+            print(f"{name}: qualified {identity}", flush=True)
+
+        def package(name, recipe, base, key, previous, native, reasons):
+            # Runs on the board's build line.
+            left = LAST_BUILD_SECONDS - (time.monotonic() - started)
+            if reasons:
+                if left <= 0:
+                    raise TooLate("no time left tonight to rebuild: " + "; ".join(reasons))
+                print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
+            return stage(store, sha, recipe, base["build"], key, previous, native=native,
+                         seconds=min(REMOTE_BUILD_SECONDS, max(left, 0)))
+
+        def built(future):
+            name, recipe, key, base = building.pop(future)
+            cell = state["cells"][name]
+            try:
+                staged = future.result()
+            except TooLate as error:
+                fail(name, None, error)
+                return
+            except CELL_ERRORS as error:
+                cell["pending"] = dict(cell.get("pending") or {}, base=base)
+                fail(name, key, error)
+                return
+            if not isinstance(staged, Staged):
+                qualified(name, key, base, staged)
+                return
+            cell["pending"] = dict(cell.get("pending") or {}, base=base, main=sha, inputs=key,
+                                   error="kit test in progress")
+            testing[kits[recipe.board].submit(accept_staged, store, staged, config.get("accept"),
+                                              started + BATCH_SECONDS)] = name, key, base
+
+        def tested(future):
+            name, key, base = testing.pop(future)
+            try:
+                qualified(name, key, base, future.result())
+            except NeedsImage as error:
+                skip(name, key, error)
+            except CELL_ERRORS as error:
+                fail(name, key, error)
+
+        # Each board has a line of builds and a line of kit tests; a finished
+        # package moves from one to the other. Only this thread writes state.
+        lines = {board: ThreadPoolExecutor(BUILDS[board], "build-" + board) for board in registry}
+        kits = {board: ThreadPoolExecutor(KIT_TESTS[board], "kit-" + board) for board in registry}
+        try:
+            for board, registered in registry.items():
+                for core, recipe in registered.items():
+                    name = board + "/" + core
+                    cell = state["cells"].setdefault(name, {})
+                    native = natives.get(name)
+                    try:
+                        pending = cell.get("pending") or {}
+                        base = pending.get("base") or (cell.get("build") and
+                                                       {key: cell[key] for key in ("build", "built", "recipe", "native")
+                                                        if key in cell})
+                        reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts, native)
+                        if reasons:
+                            blocker = simulation_blocker(receipt, recipe, native)
+                            if blocker:
+                                # Keep this cell's previous qualified object; other
+                                # cells qualify independently of this failure.
+                                raise ValueError(blocker)
+                            commit = native["assembled"] if native else sha
+                            base = dict(build=build_identity(commit, recipe), built=commit,
+                                        recipe=core_ownership.recipe_digest(recipe),
+                                        **({"native": request_native(native)} if native else {}))
+                        key = acceptance_key(base["build"], recipe)
+                        if not reasons and key == cell.get("key") and not pending:
+                            continue
+                        building[lines[board].submit(package, name, recipe, base, key, cell.get("object"),
+                                                     native, reasons)] = name, recipe, key, base
+                    except CELL_ERRORS as error:
+                        fail(name, None, error)
+            write(state_path, encoded(state))
+            while building or testing:
+                for future in wait([*building, *testing], return_when=FIRST_COMPLETED).done:
+                    (built if future in building else tested)(future)
+                    write(state_path, encoded(state))
+        finally:
+            for line in (*lines.values(), *kits.values()):
+                line.shutdown(cancel_futures=True)
         return int(publish_releases(store, sha, config, state, registry, held) or failed)
 
 
@@ -869,8 +1085,8 @@ def retry_staged(store, binding, config):
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
     require_pending_request(read(store / "state.json")["cells"][board + "/" + core], original)
-    args = (store, sha, recipe, None, original["build"], original["inputs"], None)
-    replacement = qualify(*args, replaces=binding, spool_only=True, native=native)
+    staged = stage(store, sha, recipe, original["build"], original["inputs"], None, replaces=binding, native=native)
+    replacement = spool(store, staged)
     if not (store / "verdicts" / replacement).is_file():
         print("awaiting farm verdict for " + replacement, flush=True)
         return 4
@@ -884,7 +1100,7 @@ def retry_staged(store, binding, config):
         if state["main"] != checkpoint:
             raise ValueError("nightly checkpoint changed since the staged request")
         require_pending_request(cell, original)
-        obj = qualify(*args, replaces=binding, native=native)
+        obj = accept_staged(store, staged, None)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
                         key=digest(encoded([original["inputs"], hil_requirements(recipe)])),

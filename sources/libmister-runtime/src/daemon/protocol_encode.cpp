@@ -248,6 +248,92 @@ void AppendDescriptor(BoundedOutput* output, const CoreDescriptor& descriptor)
 		AppendQuoted(output, source.notice);
 		output->Append("}");
 	}
+	if (descriptor.has_media) {
+		output->Append(",\"media\":{\"slots\":[");
+		for (std::size_t i = 0; i < descriptor.media.slots.size(); ++i) {
+			if (i != 0) output->Append(',');
+			const CoreMediaSlot& s = descriptor.media.slots[i];
+			output->Append("{\"id\":");
+			AppendQuoted(output, s.id);
+			output->Append(",\"kind\":");
+			AppendQuoted(output, s.kind);
+			output->Append(",\"transport\":");
+			AppendQuoted(output, s.transport);
+			output->Append(",\"target_index\":");
+			output->Append(std::to_string(s.target_index));
+			output->Append(s.required ? ",\"required\":true" : ",\"required\":false");
+			output->Append(s.hot_swap ? ",\"hot_swap\":true" : ",\"hot_swap\":false");
+			output->Append(s.writable ? ",\"writable\":true" : ",\"writable\":false");
+			if (!s.extensions.empty()) {
+				output->Append(",\"extensions\":[");
+				for (std::size_t k = 0; k < s.extensions.size(); ++k) {
+					if (k != 0) output->Append(',');
+					AppendQuoted(output, s.extensions[k]);
+				}
+				output->Append("]");
+			}
+			output->Append(",\"min_bytes\":");
+			output->Append(std::to_string(s.min_bytes));
+			output->Append(",\"max_bytes\":");
+			output->Append(std::to_string(s.max_bytes));
+			if (!s.format.empty()) {
+				output->Append(",\"format\":");
+				AppendQuoted(output, s.format);
+			}
+			if (!s.icon.empty()) {
+				output->Append(",\"icon\":");
+				AppendQuoted(output, s.icon);
+			}
+			output->Append("}");
+		}
+		output->Append("]}");
+	}
+	if (descriptor.has_firmware) {
+		output->Append(",\"firmware\":{\"slots\":[");
+		for (std::size_t i = 0; i < descriptor.firmware.slots.size(); ++i) {
+			if (i != 0) output->Append(',');
+			const CoreFirmwareSlot& s = descriptor.firmware.slots[i];
+			output->Append("{\"id\":");
+			AppendQuoted(output, s.id);
+			output->Append(s.required ? ",\"required\":true" : ",\"required\":false");
+			output->Append(",\"delivery\":");
+			AppendQuoted(output, s.delivery);
+			if (!s.when_extensions.empty()) {
+				output->Append(",\"when_extensions\":[");
+				for (std::size_t k = 0; k < s.when_extensions.size(); ++k) {
+					if (k != 0) output->Append(',');
+					AppendQuoted(output, s.when_extensions[k]);
+				}
+				output->Append("]");
+			}
+			if (s.region_keyed) output->Append(",\"region_keyed\":true");
+			output->Append(",\"files\":[");
+			for (std::size_t j = 0; j < s.files.size(); ++j) {
+				if (j != 0) output->Append(',');
+				const CoreFirmwareFile& f = s.files[j];
+				output->Append("{\"role\":");
+				AppendQuoted(output, f.role);
+				output->Append(",\"target_index\":");
+				output->Append(std::to_string(f.target_index));
+				if (!f.candidates.empty()) {
+					output->Append(",\"candidates\":[");
+					for (std::size_t k = 0; k < f.candidates.size(); ++k) {
+						if (k != 0) output->Append(',');
+						AppendQuoted(output, f.candidates[k]);
+					}
+					output->Append("]");
+				}
+				output->Append(",\"sizes\":[");
+				for (std::size_t k = 0; k < f.sizes.size(); ++k) {
+					if (k != 0) output->Append(',');
+					output->Append(std::to_string(f.sizes[k]));
+				}
+				output->Append("]}");
+			}
+			output->Append("]}");
+		}
+		output->Append("]}");
+	}
 	output->Append("}");
 }
 
@@ -915,12 +1001,35 @@ void AppendCoreOptions(BoundedOutput* output, const std::vector<CoreOption>* opt
 	output->Append("]");
 }
 
+void AppendDisplayEdid(BoundedOutput* output, const DisplayEdid& edid)
+{
+	static const char hex[] = "0123456789abcdef";
+	const char* result = "reading";
+	switch (edid.result) {
+	case DisplayEdid::Result::reading: break;
+	case DisplayEdid::Result::complete: result = "complete"; break;
+	case DisplayEdid::Result::none: result = "none"; break;
+	case DisplayEdid::Result::no_acknowledge: result = "no_acknowledge"; break;
+	}
+	output->Append(",\"display_edid\":{\"result\":");
+	AppendQuoted(output, result);
+	if (edid.result == DisplayEdid::Result::complete) {
+		output->Append(",\"edid_hex\":\"");
+		for (const std::uint8_t byte : edid.bytes) {
+			output->Append(hex[byte >> 4]);
+			output->Append(hex[byte & 0x0f]);
+		}
+		output->Append("\"");
+	}
+	output->Append("}");
+}
+
 bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string& version,
 	const CorePackageInspection* inspection, const CoreData* core_data, const MenuFrameReply* menu_frame,
 	const MediaDataInspection* media_data, const NativeCaptureStatus* capture,
 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
 	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
-	const std::vector<CoreOption>* core_options, std::string* response)
+	const std::vector<CoreOption>* core_options, const DisplayEdid* display_edid, std::string* response)
 {
 	if (!status.active_package.composition.id.empty() && !status.active_package.static_composition.id.empty()) return false;
 	BoundedOutput output(kMaximumResponsePayloadBytes);
@@ -984,6 +1093,7 @@ bool TryEncodeProtocol2Response(bool ok, const Status& status, const std::string
 		output.Append("}");
 	}
 	AppendCoreOptions(&output, core_options);
+	if (display_edid) AppendDisplayEdid(&output, *display_edid);
 	output.Append("}");
 	if (!output.ok()) return false;
 	*response = output.Take();
@@ -1013,10 +1123,10 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	const CoreData* core_data, const MenuFrameReply* menu_frame, const MediaDataInspection* media_data,
 	const NativeCaptureStatus* capture, 	const CpuHdmiStatus* cpu_hdmi, const HdmiPrShellStatus* hdmi_pr_shell,
 	const FrameCaptureReply* frame_capture, const AudioCaptureReply* audio_capture,
-	const std::vector<CoreOption>* core_options)
+	const std::vector<CoreOption>* core_options, const DisplayEdid* display_edid)
 {
 	std::string response;
-	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, &response))
+	if (TryEncodeProtocol2Response(ok, status, version, inspected_package, core_data, menu_frame, media_data, capture, cpu_hdmi, hdmi_pr_shell, frame_capture, audio_capture, core_options, display_edid, &response))
 		return response;
 	Status fallback = status;
 	fallback.system.clear();
@@ -1026,7 +1136,7 @@ std::string EncodeResponse(std::int64_t, bool ok, const Status& status,
 	fallback.generation = 0;
 	fallback.error = {ErrorCode::io_failed,
 		"response exceeds 65536 bytes", "lifecycle"};
-	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
+	if (TryEncodeProtocol2Response(false, fallback, "-", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &response))
 		return response;
 	return "{\"protocol\":2,\"ok\":false,\"state\":\"idle\","
 		"\"execution\":\"none\",\"system\":null,\"core\":null,"

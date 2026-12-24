@@ -1678,6 +1678,50 @@ void TestMenuGenerationAndPreparationFencing()
  assert(f.runtime.ConfigureMenuPackage("relative",id).code==ErrorCode::invalid_request);
 }
 
+// A live monitor asks for one picture after another. The launcher's frames take
+// their turn between them: refused frames keep it from ever counting as ready.
+void TestMenuFramesTakeTurnsWithCaptures()
+{
+ Fixture f;const std::string id(64,'a');assert(f.runtime.Start().ok());assert(f.runtime.ConfigureMenuPackage("/menu",id).ok());
+ const auto generation=f.runtime.status().menu_display.generation;
+ std::atomic<unsigned> captures{0};std::atomic<bool> reading{false};
+ f.hardware.capture_menu_frame=[&](mister::CapturedFrame* frame)->mister::Error {
+  assert(!reading.exchange(true));
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  frame->source="menu";++captures;reading.store(false);return {};
+ };
+ // A present or a lifecycle change never meets a capture that is reading.
+ f.hardware.on_menu_present=[&]{assert(!reading.load());};
+ std::atomic<bool> closed{false};std::vector<std::thread> viewers;
+ for(int i=0;i<2;++i)viewers.emplace_back([&]{
+  mister::CapturedFrame shown;
+  while(!closed.load())(void)f.runtime.CaptureFrame(mister::FrameCaptureSource::auto_select,&shown);
+ });
+ while(!captures.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ std::unique_ptr<mister::MenuFrame> frame;mister::MenuDisplayInfo info;
+ for(int i=0;i<20;++i) {
+  int fd=-1;bool blitter=false;std::uint16_t minor=0;
+  assert(f.runtime.ShareMenuWindow(generation,&fd,&blitter,&minor).ok());close(fd);
+  assert(f.runtime.BeginMenuFrame(generation,&frame).ok());
+  // The picture on screen is captured while the client draws the next one.
+  const unsigned before=captures.load();
+  for(int waited=0;captures.load()<before+2&&waited<1000;++waited)std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  assert(captures.load()>=before+2);
+  assert(f.runtime.PresentMenuFrame(generation,*frame,&info).ok());frame.reset();
+  assert(f.runtime.CheckIdleDisplayHealth().ok());
+ }
+ assert(f.runtime.Stop().ok()&&!f.runtime.status().menu_display.error.message.size());
+ closed.store(true);for(auto& viewer:viewers)viewer.join();
+
+ // A frame that arrives during a health read waits for it as well.
+ const auto fresh=f.runtime.status().menu_display.generation;
+ std::atomic<bool> read{false};
+ f.hardware.on_check_idle_display=[&]{read.store(true);std::this_thread::sleep_for(std::chrono::milliseconds(50));};
+ std::thread health([&]{assert(f.runtime.CheckIdleDisplayHealth().ok());});
+ while(!read.load())std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ assert(f.runtime.BeginMenuFrame(fresh,&frame).ok());health.join();
+}
+
 void TestMenuIdleStopAndPreMutationFailurePreserveFences()
 {
  Fixture f;const std::string id(64,'a');assert(f.runtime.Start().ok());assert(f.runtime.ConfigureMenuPackage("/menu",id).ok());
@@ -2060,6 +2104,11 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.runtime.SetDisplayRefresh(50).ok());
 	assert(f.runtime.SetDisplayRefresh(70).code == ErrorCode::invalid_request);
 	assert(f.hardware.display_refreshes == std::vector<std::uint32_t>({50}));
+	mister::DisplayEdid edid;
+	f.hardware.display_edid.result = mister::DisplayEdid::Result::none;
+	assert(f.runtime.ReadDisplayEdid(&edid).ok() && edid.result == mister::DisplayEdid::Result::none);
+	f.hardware.display_edid_result = {ErrorCode::unsupported_interface, "not now", "menu"};
+	assert(f.runtime.ReadDisplayEdid(&edid).code == ErrorCode::unsupported_interface);
 	f.hardware.display_refresh_result = {ErrorCode::unsupported_interface, "60 Hz only", "menu"};
 	assert(f.runtime.SetDisplayRefresh(50).code == ErrorCode::unsupported_interface);
 	assert(f.runtime.status().state == State::running_development);
@@ -2074,6 +2123,15 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.hardware.menu_present_calls == 1);
 	assert(f.runtime.SetKeyboardHid(f.runtime.status().runtime_instance, id, generation, rows).ok());
 	assert(f.hardware.keyboard_hid_calls == 3);
+	// Launcher focus releases the held keys. The releases the core had no
+	// room for go on by themselves.
+	const int steps = f.hardware.keyboard_service_calls;
+	f.hardware.on_session_display = [&] { f.hardware.keyboard_steps_pending = 3; };
+	assert(f.runtime.SetSessionDisplay(id, generation, true, true).ok());
+	f.hardware.on_session_display = {};
+	for (int waited = 0; f.hardware.keyboard_steps_pending > 0 && waited < 2000; ++waited)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
 }
 
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
@@ -3264,6 +3322,19 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running");
 	assert(hardware.cpu_hdmi_presenter_suppressed);
+	// A port that declares no keyboard takes no keys; one that does, takes them.
+	const auto press = [&] {
+		const auto now = runtime.status();
+		mister::KeyboardHidRows rows{};
+		rows[0] = 1u << 4;
+		return runtime.SetKeyboardHid(now.runtime_instance, pkg, now.generation, rows);
+	};
+	assert(press().code == mister::ErrorCode::unsupported_interface);
+	assert(runtime.Stop().ok());
+	hardware.core_info.descriptor.interfaces.push_back({"fes.keyboard.hid", 1, 0, true});
+	hardware.supported.abis[0].interfaces.insert(hardware.supported.abis[0].interfaces.begin() + 5, {"fes.keyboard.hid", 1, 0});
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	assert(press().ok());
 	assert(runtime.Stop().ok());
 }
 
@@ -3271,6 +3342,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 {
 	using mister::ErrorCode;
 	struct BackendState {
+		std::atomic<unsigned> width{960};
 		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * (800u * 600u + 16u), 0);
 		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * (1280u * 720u), 0);
 		std::atomic<int> opens{0};
@@ -3304,6 +3376,7 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 		{
 			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
 		}
+		mister::CpuHdmiPicture Picture() override { return {st_.width.load(), mister::CpuHdmiRotation::none}; }
 	private:
 		mister::Hardware& hw_;
 		BackendState& st_;
@@ -3391,12 +3464,17 @@ static void TestHdmiPrShellCpuHdmiLifecycle()
 	assert(st.state == "running");
 
 	// 3. Failed precheck switch (!mutation_attempted) restores CPU-HDMI on still-running persona.
+	// The restarted presenter reports the shape the core asks for by then.
+	state.width.store(1080);
 	hw.hdmi_pr_shell_switch_result = {{ErrorCode::invalid_request, "bad persona", "admission"}, false, ""};
 	req.persona = "missing";
 	assert(runtime.HdmiPrShell(req, &shell).code == ErrorCode::invalid_request);
 	assert(runtime.status().generation == pong_gen);
 	assert(runtime.CpuHdmi(mister::CpuHdmiRequest{mister::CpuHdmiAction::status}, &st).ok());
 	assert(st.state == "running" && state.opens.load() == 2 && state.closes.load() == 1);
+	const auto wide_pic = runtime.status().menu_display.picture;
+	assert(wide_pic.x == 100 && wide_pic.y == 0 && wide_pic.w == 1080 && wide_pic.h == 720);
+	state.width.store(960);
 	hw.hdmi_pr_shell_switch_result = {};
 
 	// 4. Switch to fes.computer 1.1 (486sx) with pc386-native stops previous worker and auto-starts new one.
@@ -3509,7 +3587,7 @@ int main(int argc, char** argv)
  TestStaleMenuErrorIsNotPromotedOntoIdleStatus();
  TestMenuFrameYieldsToCoreDataAndLaunch();
  TestMenuFrameWaitIsBounded();
- TestMenuGenerationAndPreparationFencing();
+ TestMenuGenerationAndPreparationFencing();TestMenuFramesTakeTurnsWithCaptures();
  TestIdleDisplayHealthReprogramsLostMenuScanout();
  TestPublishedScanoutVerdictDropsOnAPresent();
  TestMenuFrameMappingRequiresExplicitClientAgreement();
@@ -3580,6 +3658,32 @@ int main(int argc, char** argv)
 	TestCpuHdmiRuntimeLifecycle();
 	TestHdmiPrShellCpuHdmiLifecycle();
 #endif
+	{
+		Fixture f;
+		assert(f.runtime.Start().ok());
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		mister::MediaUnitCapability unit;
+		unit.unit = 0;
+		unit.interface = {"fes.media.ata-disk", 1, 0};
+		unit.persistence_mode = "persistent";
+		unit.game_id = "dos";
+		unit.base_media_id = std::string(64, 'a');
+		f.hardware.supported.media_units = {unit};
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "pc286";
+		req.game_id = "dos";
+		req.has_ata_disk = true;
+		req.ata_disk.path = "/tmp/dos.img";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_last_has_ata && f.hardware.hdmi_pr_shell_last_game_id == "dos");
+		assert(f.hardware.hdmi_pr_shell_last_ata.path == "/tmp/dos.img");
+		assert(f.runtime.status().core_data.mode == "persistent");
+	}
 	{
 		Fixture f;
 		const std::string menu_id(64, 'a');
@@ -3964,6 +4068,57 @@ int main(int argc, char** argv)
 			}
 		}
 		assert(saw_silence);
+	}
+	{
+		// The read that attaches finds the FIFO just emptied. The first block
+		// still comes from the FIFO, because a stream reports its first source.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool clear_first) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			assert(clear_first == (n == 0));
+			*got = n == 0 ? 0 : std::min<std::size_t>(max_frames, 96);
+			std::fill(out, out + *got * 2, std::int16_t{7});
+			return mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk first;
+		assert(f.runtime.CaptureAudio(0xffffffffu, &first).ok());
+		assert(first.first_sequence == 1 && first.source == "fpga_fifo");
+	}
+	{
+		// Samples lost to a full FIFO show as a sequence gap, after the frames
+		// it kept and before the ones that follow.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			*got = n < 2 ? 2048 : 0;
+			assert(*got <= max_frames);
+			for (std::size_t i = 0; i < *got; ++i)
+				out[i * 2] = out[i * 2 + 1] = static_cast<std::int16_t>(1 + i + n * 10000);
+			return n == 0 ? mister::Hardware::AudioCaptureFifoRead::overflowed : mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		std::vector<std::int16_t> heard;
+		std::vector<std::size_t> gaps;
+		// after_seq 0 starts at the newest block, so ask from before the first.
+		std::uint32_t after = 0xffffffffu;
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+		while (heard.size() < 4096 && std::chrono::steady_clock::now() < deadline) {
+			mister::CapturedAudioChunk chunk;
+			if (!f.runtime.CaptureAudio(after, &chunk).ok()) continue;
+			if (chunk.source == "fpga_fifo") {
+				if (!heard.empty() && chunk.first_sequence != after + 1) gaps.push_back(heard.size());
+				const auto* stereo = reinterpret_cast<const std::int16_t*>(chunk.pcm.data());
+				for (std::uint32_t i = 0; i < chunk.frames; ++i) heard.push_back(stereo[i * 2]);
+			}
+			after = chunk.sequence;
+		}
+		assert(heard.size() == 4096 && heard[2047] == 2048 && heard[2048] == 10001);
+		assert(gaps == std::vector<std::size_t>{2048});
 	}
 #if defined(__linux__)
 	{

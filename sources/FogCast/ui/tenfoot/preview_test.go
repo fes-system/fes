@@ -141,7 +141,8 @@ func TestAppPreviewUnavailableDoesNotBlockLaunchOrStop(t *testing.T) {
 	t.Cleanup(app.Stop)
 	launchTitle(app, availableGame("snes-mario", "Mario", "snes"))
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.GPUParked && snap.Session.State == "active"
+		// The probe runs on its own goroutine, and Back cancels one not yet sent.
+		return snap.GPUParked && snap.Session.State == "active" && previews.Load() > 0
 	})
 	if launches.Load() != 1 {
 		t.Fatalf("launch blocked, launches=%d", launches.Load())
@@ -152,9 +153,6 @@ func TestAppPreviewUnavailableDoesNotBlockLaunchOrStop(t *testing.T) {
 	})
 	if stops.Load() != 1 {
 		t.Fatalf("stop blocked, stops=%d", stops.Load())
-	}
-	if previews.Load() < 1 {
-		t.Fatal("expected preview probe")
 	}
 	snap := app.Snapshot()
 	if snap.Preview.Image != nil {

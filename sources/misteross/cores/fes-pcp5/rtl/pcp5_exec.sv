@@ -513,37 +513,47 @@ module pcp5_exec #(
 
     // REP MOVSD (F3 A5) with DF clear. Once the integer pipes have drained,
     // one admission takes ESI, EDI and ECX into private copies and moves up
-    // to 64 dwords, each an announced load and then an announced store, so
-    // a resident in-line element costs two clocks. Elements are strictly
-    // sequential: a load is requested only after the previous store is
-    // acknowledged. Two elements whose source dwords share a line, and
-    // whose destination dwords share one, move as a pair of loads and then
-    // a pair of stores when the first store cannot reach the second load,
-    // so a resident pair also costs two clocks. A pair the memory answers
-    // singly continues as single elements.
+    // to 64 dwords. Loads run ahead of stores: each is sent early into an
+    // operand slot, at most one group to a slot, and the oldest slot is
+    // stored while younger ones are answered. A group is one dword, or two
+    // when the source dwords share a line and the destination dwords share
+    // one. A load the early port cannot answer is requested as any other
+    // when its slot is the oldest, so loads and stores stay in order there.
+    // A store is committed on the clock after its announcement once the
+    // memory unit has promised its page, so a resident group costs two
+    // clocks. Video memory is promised too, a dword at a time. A store
+    // without a promise waits for its reply, and is what makes a page
+    // writable and written so that the next one can be promised.
+    // Loads run ahead only where no store can reach one of them. Page
+    // offsets are common to linear and physical addresses, so they alone
+    // show that, whatever the mapping: a destination less than 128 bytes
+    // above its source moves one group at a time and requests every load,
+    // unless it is video memory.
     // Every exit first writes the three registers back, one a
     // clock, with completed elements only. The count reaching zero retires
     // the instruction. A full admission with elements left releases the
     // port with pc still at the prefix, so the head is admitted again
     // unless an interrupt or a changed byte takes that boundary first. A
     // memory fault stops there for the owner to deliver at this pc.
-    typedef enum logic [2:0] {MOVS_IDLE, MOVS_ENTER, MOVS_LOAD, MOVS_STORE,
+    typedef enum logic [2:0] {MOVS_IDLE, MOVS_ENTER, MOVS_RUN, MOVS_LOAD, MOVS_STORE,
                               MOVS_SOURCE, MOVS_DEST, MOVS_COUNT} movs_state_t;
     typedef enum logic [1:0] {MOVS_RETIRE, MOVS_YIELD, MOVS_STOP} movs_exit_t;
     movs_state_t movs_state;
     movs_exit_t movs_exit;
+    // The next element to load, the next to store, and those not stored.
     logic [31:0] movs_source, movs_dest, movs_left;
-    logic [5:0] movs_budget;
-    // The load in flight was announced as a pair, and the store in flight
-    // carries the pair that load returned.
-    logic movs_pair, movs_two;
-    // Page offsets are common to linear and physical addresses, so they
-    // alone show whether the first store could reach the second load.
-    function automatic logic movs_pairs(input logic [31:0] source, dest, left, input logic [5:0] budget);
-        logic [11:0] apart;
-        apart = dest[11:0] - source[11:0] - 12'd4;
-        return left >= 2 && budget != 0 && source[3:0] <= 8 && dest[3:0] <= 8 && apart >= 4 && apart <= 12'hffc;
-    endfunction
+    // Elements of this admission not yet loaded and not yet stored.
+    logic [6:0] movs_to_load, movs_to_store;
+    logic [3:0] movs_load_dest;
+    logic movs_near, movs_apart_two;
+    // Offsets in the segment are offsets in the page and in the line.
+    logic movs_page_base;
+    logic [1:0] movs_held;
+    // The promise of the destination's page, and whether it covers pairs.
+    logic [EARLY_CLOCKS-1:0] movs_probe_due;
+    logic movs_promised, movs_promised_pair, movs_probed;
+    // The store requested on this clock was announced on the last one.
+    logic movs_fresh;
     logic [31:0] string_source, string_dest, string_count;
     wire movs_candidate = !scalar_active && !integer_busy && !wide_operand_active && string_admit &&
                           fcount >= 2 && insn_bytes[15:0] == 16'ha5f3 && !eflags[10] && !eflags[8];
@@ -551,39 +561,60 @@ module pcp5_exec #(
                       !reset && !redirect_valid && !uv_stopped && !fp_fault && !movs_fault;
     // Decode never sees a head this unit may take.
     wire movs_head = movs_candidate || movs_active;
+    wire movs_running = movs_state inside {MOVS_RUN, MOVS_LOAD, MOVS_STORE};
     wire movs_mem_valid = movs_state == MOVS_LOAD || movs_state == MOVS_STORE;
     wire movs_storing = movs_state == MOVS_STORE;
-    wire movs_moved = movs_mem_valid && mem_ready && !mem_fault;
+    wire movs_commit = movs_storing && movs_fresh && movs_promised && movs_dest[3:0] <= 12 && !mem_store_busy && mem_store_room &&
+                       !mem_early_void;
+    wire movs_answered = movs_mem_valid && mem_ready && !mem_fault;
     wire movs_refused = movs_mem_valid && mem_ready && mem_fault;
-    // A pair of loads answered together, and a pair of stores taken together.
-    wire movs_loaded_two = movs_pair && mem_pair_done;
-    wire movs_stored_two = movs_two && mem_pair_done;
-    // The second of a pair of loads still to store, after its first alone.
-    wire movs_store_second = movs_two && !mem_pair_done;
-    wire [1:0] movs_step = movs_stored_two ? 2'd2 : 2'd1;
-    wire movs_more = movs_store_second ||
-                     (movs_left != 32'(movs_step) && movs_budget >= 6'(movs_step));
+    // The oldest slot's group, stored whole or its first dword alone.
+    wire movs_pair_offer = operand_two && (!movs_promised || movs_promised_pair);
+    wire movs_stored = movs_commit || (movs_storing && movs_answered);
+    wire movs_stored_two = movs_commit ? movs_pair_offer : operand_two && mem_pair_done;
+    wire movs_store_split = movs_stored && operand_two && !movs_stored_two;
+    wire movs_pop = movs_stored && !movs_store_split;
     wire [31:0] movs_next_dest = movs_dest + (movs_stored_two ? 32'd8 : 32'd4);
-    // Each request is announced on the clock its predecessor completes,
-    // except the second store of a pair taken singly, which follows from
-    // its handshake. The next source address is already in movs_source
-    // during a store.
-    wire movs_announce = (movs_state == MOVS_ENTER && movs_left != 0) ||
-                         (movs_moved && (!movs_storing || (movs_more && !movs_store_second)));
-    wire movs_announce_write = movs_state == MOVS_LOAD;
-    wire movs_pairs_dest_sel = movs_state == MOVS_STORE;
-    wire movs_pairs_now = movs_pairs(
-        movs_source,
-        movs_pairs_dest_sel ? movs_next_dest : movs_dest,
-        movs_pairs_dest_sel ? (movs_left - 32'(movs_step)) : movs_left,
-        movs_pairs_dest_sel ? (movs_budget - 6'(movs_step)) : movs_budget
-    );
-    wire movs_announce_pair = (movs_state == MOVS_ENTER || movs_storing) ? movs_pairs_now : movs_loaded_two;
-    wire [3:0] movs_announce_second = (movs_announce_write ? movs_dest[3:0] : movs_source[3:0]) + 4'd4;
+    // A requested load answered whole, or the first of its two dwords.
+    wire movs_loaded = movs_state == MOVS_LOAD && movs_answered;
+    wire movs_loaded_all = !operand_two || operand_beat || mem_pair_done;
+    wire movs_probe = movs_running && !movs_promised && !movs_probed && movs_page_base;
+    wire movs_probing = movs_probe_due != 0;
+    wire [1:0] movs_tail = ring_index(ring_first,movs_held);
+    // A store to video memory reaches no load, up to the end of its page.
+    // Only that promise covers no pair. No load sent is further ahead of the
+    // store than the slots hold.
+    wire movs_ordered = movs_near && !(movs_promised && !movs_promised_pair && movs_dest[11:5] != '1);
+    // A load that must be requested would only turn away those sent early
+    // behind it, so they wait for its reply.
+    logic movs_requests;
+    always_comb begin
+        movs_requests = movs_state == MOVS_LOAD;
+        for (int k = 0; k < OPERAND_SLOTS; k++)
+            if (2'(k) < movs_held && slot_state[ring_index(ring_first,2'(k))] == OP_NEED) movs_requests = 1;
+    end
+    // A load sent early is not answered while a store to its dwords waits,
+    // so stores from before the copy need no wait here.
+    wire movs_send = movs_running && !movs_probe && movs_to_load != 0 &&
+                     (movs_ordered ? movs_held == 0 : movs_held != 2'(OPERAND_SLOTS)) &&
+                     !movs_requests;
+    wire movs_send_two = movs_to_load >= 2 && movs_source[3:0] <= 8 && movs_load_dest <= 8 && movs_apart_two;
+    wire movs_send_early = movs_send && !movs_ordered && movs_source[3:0] <= 12;
+    // The oldest slot is ready to store, or waits for a request.
+    wire movs_oldest_here = movs_held != 0 && (oldest_answered || (operand_done && !(slot_early[ring_first] && mem_early_void)));
+    wire movs_store_ready = movs_oldest_here && !movs_probe && !movs_probing;
+    wire movs_load_needed = movs_held != 0 && oldest_state == OP_NEED;
+    wire movs_announce = movs_state == MOVS_RUN && (movs_store_ready || movs_load_needed);
+    wire movs_announce_write = !movs_load_needed;
+    wire movs_announce_pair = movs_load_needed ? operand_two && !operand_beat : movs_pair_offer;
+    wire [31:0] movs_load_addr = operand_beat ? operand_next : operand_address;
+    wire [3:0] movs_announce_second = (movs_announce_write ? movs_dest[3:0] : operand_address[3:0]) + 4'd4;
+    wire movs_done = movs_state == MOVS_RUN && movs_to_store == 0;
     wire movs_write_back = movs_state inside {MOVS_SOURCE, MOVS_DEST, MOVS_COUNT};
     wire [2:0] movs_write_reg = movs_state == MOVS_SOURCE ? 3'd6 : movs_state == MOVS_DEST ? 3'd7 : 3'd1;
     wire [31:0] movs_write_data = movs_state == MOVS_SOURCE ? movs_source :
                                   movs_state == MOVS_DEST ? movs_dest : movs_left;
+    wire [11:0] movs_apart = movs_dest[11:0] - movs_source[11:0];
     assign movs_active = movs_state != MOVS_IDLE;
     assign movs_finish = (movs_state == MOVS_ENTER && movs_left == 0) ||
                          (movs_state == MOVS_COUNT && movs_exit == MOVS_RETIRE);
@@ -601,42 +632,17 @@ module pcp5_exec #(
             case (movs_state)
                 MOVS_IDLE: if (movs_start) begin
                     movs_state <= MOVS_ENTER;
-                    movs_source <= string_source;
-                    movs_dest <= string_dest;
-                    movs_left <= string_count;
-                    movs_budget <= '1;
                     string_partial <= 0;
                 end
-                MOVS_ENTER: begin
-                    movs_state <= movs_left == 0 ? MOVS_IDLE : MOVS_LOAD;
-                    movs_pair <= movs_announce_pair;
-                    movs_two <= 0;
-                end
-                MOVS_LOAD: if (movs_moved) begin
-                    movs_two <= movs_loaded_two;
-                    movs_source <= movs_source + (movs_loaded_two ? 32'd8 : 32'd4);
-                    movs_state <= MOVS_STORE;
-                end else if (movs_refused) begin
+                MOVS_ENTER: movs_state <= movs_left == 0 ? MOVS_IDLE : MOVS_RUN;
+                MOVS_RUN: if (movs_announce) movs_state <= movs_announce_write ? MOVS_STORE : MOVS_LOAD;
+                          else if (movs_done) movs_state <= MOVS_SOURCE;
+                MOVS_LOAD, MOVS_STORE: if (movs_refused) begin
                     movs_exit <= MOVS_STOP;
                     movs_fault <= 1;
                     movs_state <= MOVS_SOURCE;
-                end
-                MOVS_STORE: if (movs_moved) begin
-                    movs_dest <= movs_next_dest;
-                    movs_left <= movs_left - 32'(movs_step);
-                    movs_budget <= movs_budget - 6'(movs_step);
-                    movs_exit <= movs_left == 32'(movs_step) ? MOVS_RETIRE : MOVS_YIELD;
-                    movs_two <= 0;
-                    movs_pair <= movs_announce_pair;
-                    movs_state <= movs_store_second ? MOVS_STORE : movs_more ? MOVS_LOAD : MOVS_SOURCE;
-                end else if (movs_refused) begin
-                    // The loads of the elements not stored had already
-                    // advanced the source.
-                    movs_source <= movs_source - (movs_two ? 32'd8 : 32'd4);
-                    movs_exit <= MOVS_STOP;
-                    movs_fault <= 1;
-                    movs_state <= MOVS_SOURCE;
-                end
+                end else if (movs_commit || movs_answered)
+                    movs_state <= movs_stored && movs_to_store == 7'(movs_stored_two ? 2 : 1) ? MOVS_SOURCE : MOVS_RUN;
                 MOVS_SOURCE: movs_state <= MOVS_DEST;
                 MOVS_DEST: movs_state <= MOVS_COUNT;
                 MOVS_COUNT: begin
@@ -645,7 +651,55 @@ module pcp5_exec #(
                 end
                 default: movs_state <= MOVS_IDLE;
             endcase
+            if (movs_stored) movs_exit <= movs_left == (movs_stored_two ? 32'd2 : 32'd1) ? MOVS_RETIRE : MOVS_YIELD;
         end
+        if (movs_state == MOVS_IDLE) begin
+            movs_source <= string_source;
+            movs_dest <= string_dest;
+            movs_left <= string_count;
+        end
+        if (movs_state == MOVS_ENTER) begin
+            movs_to_load <= movs_left[31:6] != 0 ? 7'd64 : movs_left[6:0];
+            movs_to_store <= movs_left[31:6] != 0 ? 7'd64 : movs_left[6:0];
+            movs_load_dest <= movs_dest[3:0];
+            movs_page_base <= announce_base[11:0] == 0;
+            movs_near <= movs_apart != 0 && movs_apart < 128;
+            movs_apart_two <= movs_apart == 0 || movs_apart >= 8;
+            movs_held <= 0;
+            movs_promised <= 0;
+            movs_probed <= 0;
+        end else if (movs_running) begin
+            if (movs_send) begin
+                movs_source <= movs_source + (movs_send_two ? 32'd8 : 32'd4);
+                movs_load_dest <= movs_load_dest + (movs_send_two ? 4'd8 : 4'd4);
+                movs_to_load <= movs_to_load - (movs_send_two ? 7'd2 : 7'd1);
+            end
+            movs_held <= movs_held + 2'(movs_send) - 2'(movs_pop);
+            if (movs_probe) movs_probed <= 1;
+            if (movs_probe_due[EARLY_CLOCKS-1]) begin
+                movs_promised <= mem_early_hit;
+                movs_promised_pair <= mem_early_pair;
+            end
+            if (movs_stored) begin
+                movs_dest <= movs_next_dest;
+                movs_left <= movs_left - (movs_stored_two ? 32'd2 : 32'd1);
+                movs_to_store <= movs_to_store - (movs_stored_two ? 7'd2 : 7'd1);
+                // A new page needs a promise of its own, and a store that
+                // had none may have made its page one that can be promised.
+                if (!movs_promised || movs_next_dest[12] != movs_dest[12]) begin
+                    movs_promised <= 0;
+                    movs_probed <= 0;
+                end
+            end
+            if (mem_early_void) begin
+                movs_promised <= 0;
+                movs_probed <= 0;
+            end
+        end
+        // The source of a refused element is its slot's.
+        if (movs_refused) movs_source <= movs_load_addr;
+        movs_probe_due <= !movs_running || mem_early_void ? '0 : {movs_probe_due[EARLY_CLOCKS-2:0],movs_probe};
+        movs_fresh <= movs_announce;
     end
 
     assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active) &&
@@ -655,9 +709,9 @@ module pcp5_exec #(
     assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
     logic uv_commit;
-    assign mem_commit = uv_commit || store_commit;
+    assign mem_commit = uv_commit || store_commit || movs_commit;
     assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
-    assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
+    assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_load_addr) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
                       fp_head ? fp_beat_addr : uv_addr;
     assign mem_wdata = movs_active ? operand_data[31:0] :
@@ -724,7 +778,7 @@ module pcp5_exec #(
     wire x87_early_two = send_slot ? slot[unsent_slot].two : head_class.two_words;
     wire queue_announce = operand_announce || entry_announce || need_announce || handoff_announce;
     wire announce_held = movs_active || (operand_request && !operand_last) || need_announce || handoff_announce;
-    wire [31:0] held_announce_addr = movs_active ? (movs_announce_write ? movs_dest : movs_source) :
+    wire [31:0] held_announce_addr = movs_active ? (movs_announce_write ? movs_dest : movs_load_addr) :
                                      handoff_announce ? slot[second_slot].address :
                                      need_announce ? operand_address : operand_next;
     // The integer pipes announce from their own registers, and may have an
@@ -773,14 +827,17 @@ module pcp5_exec #(
                            !need_announce && !handoff_announce && !unsent_any;
     wire store_send = store_simple && store_port_free && !(store_sent && store_pc == pc) && !page_held &&
                       !fp_requesting;
-    assign mem_early = uv_early || x87_early || store_send;
-    assign mem_early_dual = x87_early ? x87_early_two : !store_send && uv_early_dual;
-    assign mem_early_write = store_send || (!x87_early && uv_early_write);
-    assign mem_early_intent = !x87_early && !store_send && uv_early_intent;
-    assign mem_early_addr = x87_early ? announce_base + x87_early_offset :
+    assign mem_early = uv_early || x87_early || store_send || movs_probe || movs_send_early;
+    assign mem_early_dual = movs_active ? movs_probe || movs_send_two : x87_early ? x87_early_two : !store_send && uv_early_dual;
+    // The pipes' own flag means nothing while another unit sends.
+    assign mem_early_write = movs_active ? movs_probe : store_send || (!x87_early && uv_early_write);
+    // A write with intent asks for a promise that video memory gives too.
+    assign mem_early_intent = movs_probe || (!movs_active && !x87_early && !store_send && uv_early_intent);
+    assign mem_early_addr = movs_active ? announce_base + (movs_probe ? {movs_dest[31:4],4'd0} : movs_source) :
+                            x87_early ? announce_base + x87_early_offset :
                             store_send ? announce_base + addr : uv_early_addr;
-    assign mem_early_be = x87_early || store_send ? 4'hf : uv_early_be;
-    assign mem_early_second = x87_early ? x87_early_offset[3:0] + 4'd4 : uv_early_second;
+    assign mem_early_be = movs_active || x87_early || store_send ? 4'hf : uv_early_be;
+    assign mem_early_second = movs_active ? movs_source[3:0] + 4'd4 : x87_early ? x87_early_offset[3:0] + 4'd4 : uv_early_second;
     // The reply to a discarded load is dropped, fault or not.
     assign mem_discard = operand_request && queue_discard;
     always_ff @(posedge clk) begin
@@ -791,7 +848,7 @@ module pcp5_exec #(
         if (issue_queued) fp_retired_pc <= issue_pc;
         else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
         queue_flush <= !reset && issue_queued && issue_holds;
-        early_due <= {early_due[EARLY_CLOCKS-2:0],x87_early};
+        early_due <= {early_due[EARLY_CLOCKS-2:0],x87_early || movs_send_early};
         store_due <= reset || redirect_valid || scalar_active || queue_discard || mem_early_void ?
                      '0 : {store_due[EARLY_CLOCKS-2:0],store_send};
         commit_last <= !reset && mem_commit;
@@ -817,9 +874,9 @@ module pcp5_exec #(
             page_promised <= 1;
             promised_page <= sent_linear[31:12];
         end
-        // Only a committed store arms the forward: the memory unit promises
-        // a store only to RAM, so ROM, open bus and VGA writes never do. Any
-        // other store that completes clears it.
+        // Only a committed store arms the forward: outside a copy the memory
+        // unit promises a store only to RAM, so ROM, open bus and VGA writes
+        // never do. Any other store that completes clears it, a copy's too.
         if (mem_valid && mem_write && mem_commit) begin
             fwd_addr <= mem_addr;
             fwd_data <= mem_wdata;
@@ -828,16 +885,16 @@ module pcp5_exec #(
         if (reset || scalar_active || mem_early_void || fwd_age == 4'he)
             fwd_valid <= 0;
         else if (mem_valid && mem_write && (mem_commit || mem_ready))
-            fwd_valid <= mem_commit && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
+            fwd_valid <= mem_commit && !movs_active && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
         store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
                      store_age != 0 ? store_age - 3'd1 : 3'd0;
-        early_slot[0] <= send_slot ? unsent_slot : ring_tail;
+        early_slot[0] <= send_slot ? unsent_slot : movs_active ? movs_tail : ring_tail;
         for (int i = 1; i < EARLY_CLOCKS; i++) early_slot[i] <= early_slot[i-1];
         if (reset) early_due <= '0;
         if (reset || redirect_valid || scalar_active || queue_discard || operand_fault) begin
             early_live <= '0;
         end else begin
-            early_live <= {early_live[EARLY_CLOCKS-2:0],x87_early};
+            early_live <= {early_live[EARLY_CLOCKS-2:0],x87_early || movs_send_early};
         end
         if (reset || redirect_valid || scalar_active) begin
             ring_count <= 0;
@@ -942,13 +999,26 @@ module pcp5_exec #(
             if (fp_load_env && !fp_final_word)
                 fp_env_read <= {fp_env_read[159:0], mem_late_rdata};
         end
-        if (!reset && !redirect_valid && !(scalar_active && !scalar_x87_active) && movs_active) begin
-            if (movs_state == MOVS_LOAD && movs_moved) begin
-                slot_data[ring_first][31:0] <= mem_rdata;
-                slot_data[ring_first][63:32] <= mem_second_rdata;
-            end else if (movs_state == MOVS_STORE && movs_moved) begin
+        if (!reset && !redirect_valid && !scalar_active && movs_active) begin
+            if (movs_send) begin
+                slot[movs_tail].two <= movs_send_two;
+                slot[movs_tail].address <= movs_source;
+                slot_state[movs_tail] <= movs_send_early ? OP_SENT : OP_NEED;
+            end
+            if (movs_loaded) begin
+                if (movs_loaded_all) slot_state[ring_first] <= OP_DONE;
+                slot_early[ring_first] <= 0;
+                operand_beat <= !movs_loaded_all;
+                if (operand_beat) slot_data[ring_first][63:32] <= mem_rdata;
+                else slot_data[ring_first] <= {mem_second_rdata,mem_rdata};
+            end
+            if (movs_store_split) begin
+                slot[ring_first].two <= 0;
+                slot[ring_first].address <= operand_next;
                 slot_data[ring_first][31:0] <= operand_data[63:32];
             end
+            if (movs_pop) ring_first <= ring_index(ring_first,2'd1);
+            if (movs_state == MOVS_ENTER) operand_beat <= 0;
         end
         if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
             fp_latched_opcode <= opcode;
@@ -1054,7 +1124,10 @@ module pcp5_exec #(
     // nothing changes the masks or the stack under an occupied queue.
     always_ff @(posedge clk) if (!reset) begin
         assert (!issue_valid || queue_flush || (supported && queue_open));
-        assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
+        assert (!queue_busy || movs_active || (!uv_busy && !wide_operand_active));
+        // A copy keeps its loads in the ring's slots, never in the queue's count.
+        assert (!movs_active || (!ring_busy && !uv_busy && !wide_operand_active));
+        assert (!movs_active || !(uv_early || x87_early || store_send || uv_commit || store_commit || fp_mem_valid));
         // The integer pipes never send while the queue or an x87 head owns the port.
         assert (!(uv_early && x87_early));
         // A forwarded load enters waiting, never as a head that requested.

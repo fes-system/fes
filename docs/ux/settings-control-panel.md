@@ -105,9 +105,12 @@ Opening an icon tile displays a two-column bevelled sheet inside the same
 - **Refresh rate** (`refresh-rate`, DE25): `60 Hz` or `50 Hz (PAL)`, applied to
   the running output at once and to every core started later. A game's or
   system's override applies while that game runs. Picking 50 Hz for the whole
-  kit waits 15 seconds for `A keep / B revert` and is saved only when kept: the
-  kit cannot read the TV's EDID, so a TV that shows nothing comes back by
-  itself. A core sealed without output modes stays at 60 Hz and says so. The
+  kit waits 15 seconds for `A keep / B revert` and is saved only when kept, so a
+  TV that shows nothing comes back by itself. While the menu shows, the kit
+  reads the TV's EDID: when that does not list 720p at 50 Hz, only 60 Hz is
+  offered and output, the row says so, and a saved 50 Hz waits for a TV that
+  has it. A missing, damaged or longer EDID than the kit reads (256 bytes)
+  counts as unknown, and both rates are offered. A core sealed without output modes stays at 60 Hz and says so. The
   row is hidden until sealed cores carry the modes; show it with
   `FOGCAST_TENFOOT_EXPERIMENTAL_DISPLAY_MODES=1` on Linux or a FesOS build with
   `--display-modes`.
@@ -134,12 +137,16 @@ neither panel becomes a long list:
   `Frame` (`frame`).
 
 ### Core settings (`section-core-options`)
-Present only while a MiSTer port runs. One row per setting of the core's own
-menu, in its order, with the page as the description. Left/Right changes a value
-and the core takes it at once, or at the next launch where the description says
-so (the region on NES, SNES and Neo Geo). A greyed row is one the core does not offer with
-this game. The kit keeps the choices per core, so the section has no override
-scope.
+[Core settings](../core-options.md) has its own scope selector. On DE25
+FesOS, pick a core and title or enter through Game info. Left/Right changes
+one setting, LB/RB switches between Core, Hard disk and This game where
+available, and X resets that setting to its parent. The inspector names
+the source, shows help and explains a more specific override.
+
+During a Linux MiSTer session the same section reads the running menu.
+The kit offers Core and, for a bound cartridge, This game. It applies most
+changes immediately and marks options that wait for the next launch.
+Back leaves the section without opening kit-wide settings over a game.
 
 ## Override cascade (`All Systems → System → Game`)
 
@@ -172,7 +179,7 @@ Stored sparsely in `tenfoot.json` under `overrides`:
   `Effective(system, game)` resolves `game override → system override → default`.
   Setting a field back to its inherited parent value automatically prunes the
   redundant override key, and empty override maps are pruned cleanly.
-- **Non-overridable sections** (`Core settings`, `Folders`, `Firmware`, `Bluetooth`,
+- **Non-overridable sections** (`Folders`, `Firmware`, `Bluetooth`,
   `Network`, `Updates`, `Storage`, `About & help`, `Diagnostics`, `Attract`) stay
   kit-wide; opening one from a System/Game scope switches back to `All Systems`
   with an honest status message.
