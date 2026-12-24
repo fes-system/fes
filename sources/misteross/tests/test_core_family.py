@@ -24,11 +24,10 @@ class CoreFamilyTest(unittest.TestCase):
     def test_spectrum_rows_come_from_its_family_file(self):
         registry = self.registry()
         self.assertEqual(registry["families"], [SPECTRUM])
-        self.assertFalse(any(row["core_id"] in ("fes.spectrum", "fes.pentagon") for row in registry["recipes"]))
+        self.assertFalse(any(row["core_id"] == "fes.spectrum" for row in registry["recipes"]))
         rows = core_family.recipes(registry, FES)
         self.assertEqual(sorted({(row["core_id"], row.get("board", "de10-nano")) for row in rows}),
-                         [("fes.pentagon", "de10-nano"), ("fes.spectrum", "de10-nano"), ("fes.spectrum", "de25-nano"),
-                          ("fes.spectrum-plus3", "de10-nano"), ("fes.spectrum128", "de10-nano")])
+                         [("fes.spectrum", "de10-nano"), ("fes.spectrum", "de25-nano")])
         self.assertEqual(core_family.simulations(registry, FES),
                          {"spectrum": {"full": ("sim-fes-spectrum",), "smoke": ("sim-fes-spectrum-smoke",)}})
         self.assertEqual(core_family.hdmi_pr_personas(registry, FES),
@@ -89,7 +88,7 @@ class CoreFamilyTest(unittest.TestCase):
 
     def test_spectrum_review_tables_come_from_its_family_file(self):
         from boards.de25nano.scanout import async_inputs, machine_findings
-        for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"):
+        for core in ("fes.spectrum",):
             self.assertNotIn(core, machine_findings.TABLES)
             self.assertEqual(machine_findings.table_path(core), "boards/de25nano/spectrum/signoff_bases.py")
             self.assertEqual(async_inputs._family_selection(core),

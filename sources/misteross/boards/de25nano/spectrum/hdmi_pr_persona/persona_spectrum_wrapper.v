@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
 `include "spectrum_bus.vh"
-`include "spectrum_model.vh"
 // Real ZX Spectrum 48K core wrapper inside the Stage B2 DE25 PR slot
 // (`de25-hdmi-pr-shell-v1`). Uses uploaded 16 KiB firmware (fes.fabric.firmware-upload),
 // an M20K 128 KiB tape/snapshot store, and raw-frame FVI1 (INDEX8) HPS DDR capture
@@ -45,7 +44,8 @@ module hdmi_pr_realcore_slot_spectrum (
 
     wire [31:0] firmware_gpi, mailbox_gpo, mailbox_gpi;
     wire        exec_reset, firmware_ready_unused;
-    wire [15:0] firmware_write_addr, firmware_write_data;
+    wire [17:0] firmware_write_addr;
+    wire [15:0] firmware_write_data;
     wire [1:0]  firmware_write_enable;
     wire [143:0] keyboard_rows;
     wire [15:0] controller_buttons;
@@ -60,7 +60,7 @@ module hdmi_pr_realcore_slot_spectrum (
     wire [15:0] display_argument;
 
     /* verilator lint_off PINCONNECTEMPTY */
-    fes_firmware_upload_resettable #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
+    fes_firmware_upload_resettable #(.AW(18), .BYTES(FIRMWARE_BYTES)) firmware (
         .clk(clk),
         .reset(reset_q),
         .gpo(gpo_q),
@@ -189,9 +189,10 @@ module hdmi_pr_realcore_slot_spectrum (
     wire signed [15:0] slot_audio, core_audio;
     wire [`SP_BUS_REQ-1:0] edge_bus_unused;
 
-    spectrum_machine machine (
+    spectrum_machine #(.FIRMWARE_KIB(16)) machine (
         .clk_sys(clk),
         .reset(machine_reset),
+        .model(2'd0),
         .matrix(matrix),
         .kempston(kempston),
         .tape_ready(unit0_state == 2'd3),

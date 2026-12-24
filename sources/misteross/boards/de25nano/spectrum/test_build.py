@@ -26,7 +26,7 @@ class Derivations(unittest.TestCase):
         result, record = derive.retarget_machine(source)
         self.assertNotIn(b"spectrum_rom", result)
         self.assertNotIn(b"ROM_FILE", result)
-        self.assertEqual(result.count(b"fes_spectrum_firmware_rom rom ("), 1)
+        self.assertEqual(result.count(b"fes_spectrum_firmware_rom #(.KIB(FIRMWARE_KIB)) rom ("), 1)
         self.assertEqual(result.count(b"firmware_write_enable"), 2)
         self.assertEqual(record["source_sha256"], derive.sha(source))
         # Every other line of the DE10 machine is compiled as it is.
@@ -63,7 +63,7 @@ class Derivations(unittest.TestCase):
         derived_expected = {"spectrum_machine_de25.sv", "spectrum_ram_de25.v", "spectrum_tape_de25.v",
                             "fes_de25_computer_transport.v"}
         files, derived, _ = build.board.component_files(
-            build, build.board.capture(build, model="48"), model="48")
+            build, build.board.capture(build, model="spectrum"), model="spectrum")
         tcl = files["fes_de25_spectrum_standard_hw.tcl"].decode()
         named = set()
         for group in __import__("re").findall(r"foreach file \{([^}]*)\}", tcl):

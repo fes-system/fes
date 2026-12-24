@@ -19,42 +19,25 @@ from boards.de25nano.producers.build_menu_package import execution_environment, 
 RECIPE = 'boards/de25nano/producers/build_spectrum_package.py'
 MACHINE = Machine(
     recipe=RECIPE, directory='spectrum', core_id='fes.spectrum', rom_id='spectrum-firmware',
-    name='ZX Spectrum', version='1.0.0',
+    name='ZX Spectrum', version='1.1.0',
     descriptions={
-        '48': 'Standard DE25 ZX Spectrum 48K with uploaded firmware, board SDRAM and a PZX cassette',
-        '128': 'Standard DE25 ZX Spectrum 128K with uploaded firmware, board SDRAM and a PZX cassette',
-        'plus3': 'Standard DE25 ZX Spectrum +2A/+3 with uploaded firmware, board SDRAM, a PZX cassette '
-                 'and a uPD765A +3 disk drive',
-        'pentagon': 'Standard DE25 Pentagon 128 with uploaded firmware, board SDRAM, a PZX cassette '
-                    'and a Beta 128 TR-DOS drive'},
-    interfaces=(('fes.media.spectrum-tape', 2, 0),),
-    model_core_ids={'128': 'fes.spectrum128', 'plus3': 'fes.spectrum-plus3', 'pentagon': 'fes.pentagon'},
-    model_rom_ids={'128': 'spectrum128-firmware', 'plus3': 'spectrum-plus3-firmware',
-                   'pentagon': 'pentagon-firmware'},
-    # The cassette unit also runs snapshot restore streams, as on DE10: 48K
-    # ones on every model, 128K ones on the paged models and +2A/+3 ones on
-    # the +2A/+3. The disk models add the disk unit and the controller that
-    # names its image format.
-    model_interfaces={'48': (('fes.media.spectrum-snapshot', 1, 0, False),
-                             ('fes.memory.hps-ddr', 1, 0),
-                             ('fes.capture.de25-native', 1, 0, False)),
-                      '128': (('fes.media.spectrum-snapshot', 1, 0, False),
-                              ('fes.media.spectrum-snapshot-128', 1, 0, False),
-                              ('fes.memory.hps-ddr', 1, 0),
-                              ('fes.capture.de25-native', 1, 0, False)),
-                      'plus3': (('fes.media.spectrum-disk', 1, 0),
-                                ('fes.media.spectrum-disk-plus3', 1, 0, False),
-                                ('fes.media.spectrum-snapshot', 1, 0, False),
-                                ('fes.media.spectrum-snapshot-128', 1, 0, False),
-                                ('fes.media.spectrum-snapshot-plus3', 1, 0, False),
-                                ('fes.memory.hps-ddr', 1, 0),
-                                ('fes.capture.de25-native', 1, 0, False)),
-                      'pentagon': (('fes.media.spectrum-disk', 1, 0),
-                                   ('fes.media.spectrum-disk-trdos', 1, 0, False),
-                                   ('fes.media.spectrum-snapshot', 1, 0, False),
-                                   ('fes.media.spectrum-snapshot-128', 1, 0, False),
-                                   ('fes.memory.hps-ddr', 1, 0),
-                                   ('fes.capture.de25-native', 1, 0, False))})
+        'spectrum': 'ZX Spectrum 48K, 128K/+2, +2A/+3 or Pentagon 128 by setting, with uploaded firmware, board '
+                    'SDRAM, a PZX cassette, a uPD765A +3 disk drive and a Beta 128 TR-DOS drive'},
+    abi_minor=1,
+    # As on DE10, the cassette unit also runs snapshot restore streams and the
+    # optional interfaces name each model's formats: the +2A/+3 reads the disk
+    # unit under +3DOS and the Pentagon under TR-DOS.
+    interfaces=(('fes.media.spectrum-tape', 2, 0),
+                ('fes.media.spectrum-disk', 1, 0),
+                ('fes.media.spectrum-disk-plus3', 1, 0, False),
+                ('fes.media.spectrum-disk-trdos', 1, 0, False),
+                ('fes.media.spectrum-snapshot', 1, 0, False),
+                ('fes.media.spectrum-snapshot-128', 1, 0, False),
+                ('fes.media.spectrum-snapshot-plus3', 1, 0, False),
+                ('fes.persistence.words', 1, 0),
+                ('fes.machine.model', 1, 0),
+                ('fes.memory.hps-ddr', 1, 0),
+                ('fes.capture.de25-native', 1, 0, False)))
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):

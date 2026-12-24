@@ -21,7 +21,7 @@ foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v f
 # The portable machine, mailbox and display sources use SystemVerilog sized
 # casts and typed parameters under a .v name too.
 foreach file {fes_spectrum_core.v fes_firmware_upload.v fes_spectrum_firmware_rom.v
-    fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
+    fes_computer_mailbox.v fes_machine_model.sv fes_de25_min_session_display.v fes_menu_control.v
     spectrum_machine_de25.sv spectrum_ula.sv spectrum_contention.sv spectrum_ram_de25.v
     spectrum_tape_de25.v spectrum_snapshot.v spectrum_beta.sv
     spectrum_fdd.sv spectrum_upd765.sv spectrum_keyboard.v spectrum_audio.v zonx_ay.v
@@ -36,7 +36,7 @@ foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
 foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh fes_firmware_upload.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
-foreach file {spectrum_bus.vh spectrum_model.vh} {
+foreach file {spectrum_bus.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH $file
 }
 foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n

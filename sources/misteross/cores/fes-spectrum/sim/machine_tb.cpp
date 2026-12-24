@@ -71,7 +71,6 @@ int main(int argc, char** argv) {
     dut.tape_ready = 1;
     dut.tape_size = tape.size();
     dut.eval();
-    spectrum_link_rom(root, *model);
     std::vector<uint32_t> frame(240 * 40);
     bool tape_played = false;
     auto clock = [&]() {

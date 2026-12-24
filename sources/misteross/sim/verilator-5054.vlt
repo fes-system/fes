@@ -128,6 +128,8 @@ lint_off -rule PROCASSINIT -file "*/fes-common/rtl/ay/zonx_ay.v"
 lint_off -rule PROCASSINIT -file "*/fes-zx81/rtl/zx81_keyboard.v"
 lint_off -rule PROCASSINIT -file "*/fes-zx81/rtl/zx81_machine_clock.v"
 lint_off -rule PROCASSINIT -file "*/fes-zx81/rtl/zx81_tape_store.v"
+lint_off -rule PROCASSINIT -file "*/shared-rtl/fes_de25_pcm_capture.v"
+lint_off -rule PROCASSINIT -file "*/shared-rtl/fes_de25_raw_capture.v"
 lint_off -rule PROCASSINIT -file "*/sdram_addon_port.v"
 // DE25 board wrappers, bridges and derived/copied simulation files.
 lint_off -rule PROCASSINIT -file "*/c64_drive1541.sv"

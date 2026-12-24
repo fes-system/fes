@@ -119,8 +119,6 @@ int main(int argc, char** argv) {
     dut.kempston = 0;
     dut.tape_ready = 0;
     dut.tape_size = stream.size();
-    dut.eval();
-    spectrum_link_rom(root, *model);
     for (int i = 0; i < 64; ++i) clock();
     dut.reset = 0;
     // The machine boots its ROM for a while before the snapshot arrives.

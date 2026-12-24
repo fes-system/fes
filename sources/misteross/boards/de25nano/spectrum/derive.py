@@ -2,23 +2,25 @@
 import hashlib
 
 ROM_BEFORE = (b"    spectrum_rom #(.ROM_FILE(ROM_FILE)) rom (\n"
-              b"        .clk(clk_sys), .address({cpu_map[1:0], cpu_a[13:0]}), .data(rom_data)\n"
+              b"        .clk(clk_sys), .address({rom_page, cpu_a[13:0]}), .data(rom_data)\n"
               b"    );\n")
-ROM_AFTER = (b"    fes_spectrum_firmware_rom rom (\n"
-             b"        .clk(clk_sys), .address({cpu_map[1:0], cpu_a[13:0]}), .data(rom_data),\n"
+ROM_AFTER = (b"    fes_spectrum_firmware_rom #(.KIB(FIRMWARE_KIB)) rom (\n"
+             b"        .clk(clk_sys), .address({rom_page, cpu_a[13:0]}), .data(rom_data),\n"
              b"        .write_addr(firmware_write_addr), .write_data(firmware_write_data),\n"
              b"        .write_enable(firmware_write_enable)\n"
              b"    );\n")
 PORTS_BEFORE = b"    output wire [15:0] cpu_pc\n);\n"
 PORTS_AFTER = (b"    output wire [15:0] cpu_pc,\n"
                b"    // Launch-time firmware (fes.fabric.firmware-upload), written while held.\n"
-               b"    input  wire [15:0] firmware_write_addr,\n"
+               b"    input  wire [17:0] firmware_write_addr,\n"
                b"    input  wire [15:0] firmware_write_data,\n"
                b"    input  wire [1:0]  firmware_write_enable\n);\n")
 PARAMETER_BEFORE = (b"module spectrum_machine #(\n"
                     b'    parameter ROM_FILE = "build/diagnostics/fes-spectrum/firmware.hex"\n'
                     b") (\n")
-PARAMETER_AFTER = b"module spectrum_machine (\n"
+PARAMETER_AFTER = (b"module spectrum_machine #(\n"
+                   b"    parameter integer FIRMWARE_KIB = 160\n"
+                   b") (\n")
 # Inferred memories whose Cyclone V block hint is the only family dependence.
 RAM_FILES = {"spectrum_ram.v": 1, "spectrum_tape.v": 1}
 

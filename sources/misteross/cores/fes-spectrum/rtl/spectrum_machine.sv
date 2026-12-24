@@ -2,8 +2,8 @@
 // ZX Spectrum machine: NMOS Z80, ULA, memory map, I/O and edge sockets.
 //
 // model selects a 48K (0), 128K/+2 (1), +2A/+3 (2) or Pentagon 128 (3). It
-// changes only while the machine is held in reset. The ULA owns the T-state clock and stretches the CPU clock for
-// contended accesses. Memory is ROM pages plus 16 KiB RAM banks:
+// changes only while the machine is held in reset. The ULA owns the T-state
+// clock and stretches the CPU clock for contended accesses. Memory is ROM pages plus 16 KiB RAM banks:
 //   48K       ROM 0, banks 5, 2, 0.
 //   128K/+2   $7FFD (A15=0, A1=0): bits 2:0 bank at $C000, bit 3 screen in
 //             bank 7, bit 4 ROM page, bit 5 locks paging until reset.
@@ -205,8 +205,11 @@ module spectrum_machine #(
 
     // --------------------------------------------------------------- memory
     wire [7:0] rom_data;
+    // Each model's first page in the ROM image.
+    wire [3:0] rom_base = pentagon ? 4'd7 : amstrad ? 4'd3 : paged ? 4'd1 : 4'd0;
+    wire [3:0] rom_page = rom_base + {2'b00, cpu_map[1:0]};
     spectrum_rom #(.ROM_FILE(ROM_FILE)) rom (
-        .clk(clk_sys), .address({cpu_map[1:0], cpu_a[13:0]}), .data(rom_data)
+        .clk(clk_sys), .address({rom_page, cpu_a[13:0]}), .data(rom_data)
     );
 
     wire mem_write = ~cpu_mreq_n & ~cpu_wr_n & ~cpu_rom;
