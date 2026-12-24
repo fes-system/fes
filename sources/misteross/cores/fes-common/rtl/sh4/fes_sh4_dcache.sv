@@ -87,7 +87,15 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // Only the request following a live preparation may consume the RAM
     // output. Check physical tag and permissions here, after translation.
     assign prepared_match = prepared && line_valid_q && tag_q == address[31:10];
-    wire prepared_hit = prepared_match && address_cacheable && !array_access && maintenance == 0;
+    // Resolve request permissions and byte enables in parallel with the
+    // synchronous tag and validity reads. Only the match is still needed
+    // when the CPU selects its next state on a prepared access.
+    wire ordinary_access = address_cacheable && !array_access && maintenance == 0;
+    wire prepared_hit = prepared_match && ordinary_access;
+    (* keep *) wire load_eligible = request && ready && allow_early_load &&
+                                    ordinary_access && wstrb == 0;
+    (* keep *) wire store_eligible = request && ready && allow_early_store &&
+                                     ordinary_access && address_copyback && |wstrb;
     // A prepared clean miss already has the victim metadata. Only
     // normal line fills can bypass CHECK. Cold metadata and tags are
     // updated through the same strobes as the ordinary check.
@@ -95,15 +103,14 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
                       !array_access && maintenance == 0 && !allocate_without_read &&
                       !purge_before_read && (wstrb == 0 || address_copyback) &&
                       !(line_valid_q && line_dirty_q);
-    assign early_load = request && ready && allow_early_load && prepared_hit && wstrb == 0;
+    assign early_load = prepared_match && load_eligible;
     // A prepared resident copy-back store needs no external request.
     // During retirement the next instruction can read the other RAM
     // port. A hit never changes the tag, valid or presence bit. Suppress
     // the redundant presence write and bypass both possible collisions
     // explicitly, independent of the RAM's read-during-write behaviour.
     // The first word of a pair still goes through UPDATE / DONE.
-    assign early_store = request && ready && allow_early_store && prepared_hit &&
-                         address_copyback && |wstrb;
+    assign early_store = prepared_match && store_eligible;
     always_ff @(posedge clk)
         finish_store <= !reset && !invalidate_all && early_store;
 `ifdef VERILATOR

@@ -1347,7 +1347,12 @@ module fes_sh4 #(
                    (floating && insn[7:5] == 3'b111 && !(insn[4] && (&insn[9:8])));
         return floating && (insn[3:0] <= 5 || insn[3:0] == 4'he) ? precision_pair : size_pair;
     endfunction
-    wire fp_candidate_pair = read_fr_pair(dec_ir[9:0], dec_ir[15:12] == 4'hf, fpscr[19], fpscr[20]);
+    // Decode the two possible FR pair addresses while the stage selects
+    // the instruction. Both paths use the current precision and size.
+    (* keep *) wire fetch_pair = read_fr_pair(fetch_instruction[9:0],
+        fetch_instruction[15:12] == 4'hf, fpscr[19], fpscr[20]);
+    (* keep *) wire saved_pair = read_fr_pair(ir[9:0], ir[15:12] == 4'hf, fpscr[19], fpscr[20]);
+    wire fp_candidate_pair = in_stage(stage, DECODE) ? saved_pair : fetch_pair;
     // Decode and the active instruction use separate asynchronous
     // addresses. Only registered controls feed the arithmetic read.
     logic fp_mac_first;
@@ -3104,9 +3109,11 @@ gapc_cpu_roles gapc_roles (
     always @(posedge clk)
         assert (decode_edge == (in_stage(stage, DECODE) || instruction_capture));
 `endif
-    // A local branch is itself an issue class. Its saved PC never
-    // depends on a resident tag or on any other instruction class.
-    wire issuing_branch = !core_reset && pipe_base && fr_available && pipe_branch;
+    // A local branch issues its slot in EXECUTE. The DATA_WAIT
+    // completion and critical load paths cannot enable its saved PC.
+    (* keep *) wire branch_ready = data_ready || (refill_busy && (fill_simple || dc_complete)) ||
+        (refill_chain && data_bus_response && adjacent);
+    wire issuing_branch = !core_reset && pipe_window && branch_ready && fr_available && pipe_branch;
     // Fetch registers below are already in the !core_reset arm. Their
     // enable need not wait for reset to qualify the branch direction.
     assign pc_advance = pipe_step || serial_consume;
@@ -3134,6 +3141,7 @@ gapc_cpu_roles gapc_roles (
                 !dual_retire && !control_transfer && !fetch_serial));
         assert (pipe_step == (issue_other || (issue_resident && prepared_match)));
         assert (issuing_branch == (pipe_issue && pipe_branch));
+        assert (issuing_branch == (!core_reset && pipe_base && fr_available && pipe_branch));
         if (decode_edge) decoded_system_value <= sys_value;
         if (!core_reset && fetch_valid) begin
             if (needs_fr && lane_scalar && (pipe_issue || (fetch_consume && in_stage(stage, COMMIT)))) begin

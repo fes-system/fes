@@ -77,6 +77,7 @@ module holly_footprints (
     // One selector per tap across both residents. Broadcast to
     // equal offsets on the returned line. A conflict stays missing.
     logic [3:0][23:0] selected;
+    wire [3:0] probe_mask[2];
 
     // The grant names the oldest eligible descriptor. Its offsets
     // are captured separately for a pending miss and a one-cycle probe.
@@ -129,7 +130,8 @@ module holly_footprints (
 `endif
             (* keep *) wire probe_match = probing[i][j] && addr[i][j][3:0]==probe_offsets[j];
             (* keep *) wire miss_match = pending[i][j] && addr[i][j][3:0]==miss_offsets[j];
-            assign probe_take[i][j] = probe_hit && probe_match && !killed[i][j];
+            assign probe_mask[i][j] = probe_match && !killed[i][j];
+            assign probe_take[i][j] = probe_hit && probe_mask[i][j];
             assign matched[i][j] = probe_take[i][j] ||
                 (!probe_hit && reply && miss_match && !killed[i][j]);
             always_ff @(posedge clk) begin
@@ -162,38 +164,32 @@ module holly_footprints (
     // other lines once. Unsuccessful probes remain eligible after refill.
     // Rank taps within each physical slot before applying FIFO age.
     // Only the two eligible bits cross the rotating priority network.
-    wire [1:0] eligible;
-    logic [21:0] first_addr[2];
-    for(genvar i=0;i<2;i++) begin: slot_pick
-        wire [3:0] need;
-        for(genvar j=0;j<4;j++) begin: want
-            assign need[j]=!have[i][j] && !tried[i][j] &&
-                !(outstanding && pending[i][j]) && !probe_take[i][j];
-            // A normal reply can only match the line already excluded
-            // by the outstanding request. Keep the RAM hit off arbitration.
+    // While the cache decides whether the probe hit, select a pending
+    // request for each outcome. Only the chosen request advances.
+    wire [1:0] pick_offer, pick_slot;
+    wire [1:0] pick_index[2];
+    for (genvar h=0;h<2;h++) begin : outcome
+        wire [1:0] eligible;
+        wire [1:0] first_index[2];
+        for (genvar i=0;i<2;i++) begin : slot_pick
+            wire [3:0] need = ~have[i] & ~tried[i] &
+                ~({4{outstanding}} & pending[i]) & ~(h==1 ? probe_mask[i] : 4'd0);
+            assign eligible[i] = !reuse_last[i] && |need;
+            assign first_index[i] = need[0] ? 2'd0 : need[1] ? 2'd1 : need[2] ? 2'd2 : 2'd3;
 `ifdef VERILATOR
-            always_ff @(posedge clk) if (!reset)
-                assert(need[j] == (!have[i][j] && !tried[i][j] &&
-                    !(outstanding && pending[i][j]) && !matched[i][j]));
+            always_ff @(posedge clk) if (!reset && probe_hit==1'(h))
+                assert(need == (~have[i] & ~tried[i] & ~({4{outstanding}} & pending[i]) & ~matched[i]));
 `endif
         end
-        assign eligible[i]=!reuse_last[i] && |need;
-        assign first_addr[i]=need[0] ? addr[i][0] : need[1] ? addr[i][1] :
-                             need[2] ? addr[i][2] : addr[i][3];
+        wire first = count!=0 && eligible[rd];
+        wire second = count>1 && eligible[!rd];
+        assign pick_offer[h] = first || second;
+        assign pick_slot[h] = first ? rd : second && !rd;
+        assign pick_index[h] = first_index[pick_slot[h]];
     end
-    always_comb begin
-        offer=0;
-        source_slot=0;
-        for(int k=1;k>=0;k--) begin
-            logic idx;
-            idx=rd+1'(k);
-            if(k<int'(count) && eligible[idx]) begin
-                offer=1;
-                source_slot=idx;
-            end
-        end
-    end
-    assign request=offer ? first_addr[source_slot] : '0;
+    assign offer = pick_offer[probe_hit];
+    assign source_slot = pick_slot[probe_hit];
+    assign request = offer ? addr[source_slot][pick_index[probe_hit]] : '0;
     always_ff @(posedge clk) begin
         if(reset) begin
             rd<=0; wr<=0; count<=0; outstanding<=0;

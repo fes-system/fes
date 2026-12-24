@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "c23c81d0927454e7154d931f8c7f08d42b87661825de36198abd29020a8b6251"
-BURST_SAMPLER_SHA256 = "fc3cba59f8f9abc43436c7a676eb785d7088a6bac74ec01d850471e7cf8330f6"
+BURST_SAMPLER_PATCH_SHA256 = "381cb1e35e2a3508f1479e179f1932ea8dbddc59e671be527b519df33645e5c4"
+BURST_SAMPLER_SHA256 = "c858dcd0130e190883d28fc764c6c171da6968dd659e52c449255ef8bb8f8b69"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -490,13 +490,13 @@ BURST_RTL = {
     HOLLY + "fes_holly_tile.sv": "a80d86d37501c477b72277c54d0c1bc8044c5a131ff73d740bf653614e424c66",
     HOLLY + "fes_holly_triangle.sv": "e1c8b5c6e6cccc9a146b27386388cf1b3d707a8bab71884f8aebe88532eeee63",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
-    HOLLY + "holly_footprints.sv": "0ab35f53b0586fb2d7eb71dd5e8c01ba2cbc6ac46110c3fb587c15f7815355fd",
+    HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",
     SH4 + "fes_aica_boot_wet.sv": "622a74edcf37dfaa06f3006f7b575875e3eae6097482354280fd7de707217a7e",
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sq_stage.sv": "a3c5641bd6a0ee141770febb41b874054f3a0a43799d2cf4722adcdcf29e5936",
-    SH4 + "fes_sh4.sv": "5c3d6e61a9897a5de1931fb018ad27fb75bf80435a136d069cf4621977feb2c6",
+    SH4 + "fes_sh4.sv": "1ee0101cfe8ce1a9cc9562e1ee3abf13b81bc08f5dc522c2ecc2ab30fb78f8ef",
     SH4 + "fes_sh4_bram_system.sv": "2dd46d911d2f1430daf499c51a79fb8740b29ae18d0fa73202a428e984418aae",
-    SH4 + "fes_sh4_dcache.sv": "a27b7fcf4cc46e0cb607ceae7346d04a46f336cff90401faf1e0bb5bf463ca60",
+    SH4 + "fes_sh4_dcache.sv": "22b7fa1170c4190e533b11925b17374e1715a50e58ab751f021e13a547d617ec",
     SH4 + "fes_sh4_fp_arithmetic.sv": "40fc9d75ac83b7f0431171feff184a7661775d2ef3c9f4c24d90045726ada3dc",
     SH4 + "fes_sh4_fp_dot.sv": "efbab517bba91a46c4cbe57fa2d165ab3362641d1169107b640e3bc41f9c5ac9",
     SH4 + "fes_sh4_fpu_regs.sv": "e245cd8b12ee9710a0fdb203e40b888eefde3c0c6870048a6d3590dce29b91c6",
