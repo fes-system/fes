@@ -14,7 +14,10 @@ records why ports are forks behind one versioned shell. The contract is
   which cores instantiate inside `emu`, is compiled from Template_MiSTer
   d6324f2 (`build.SYS_HELPERS`), with its nets and variables declared before
   their first use: Quartus Pro otherwise keeps `tap0`-`tap2` as one-bit
-  implicit nets (Warning 16746). It is built into the package, so
+  implicit nets (Warning 16746). Its negative coefficients become integers, not
+  vectors: Quartus Pro rounds a negative real in a 32-bit vector to a multiple
+  of 4096 without a message, and the Mega Drive's PSG filter ran away with that.
+  `sim.py --audio` has its bench. It is built into the package, so
   it needs no runtime minor. Upstream's video helpers (`video_mixer`,
   `video_freak` and the scandoubler and effects under them) are not offered:
   FES scales and places the picture itself, so a port gives the shell its
