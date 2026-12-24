@@ -489,7 +489,7 @@ module fes_sh4 #(
     endfunction
     // Capture these class bits with op. The operand, refill and FR write
     // enables then need no late comparison of the shared opcode bus.
-    logic op_integer, op_memory, op_load, op_long_store, op_vector;
+    logic op_integer, op_memory, op_load, op_long_store, op_float_arith, op_vector;
     logic read_successor, simple_integer;
     always_ff @(posedge clk)
         if (decode_edge) begin
@@ -1435,6 +1435,9 @@ module fes_sh4 #(
             // Keep the opcode and width compares off the next issue enable.
             // Bank availability and protection still use the live request.
             op_long_store <= !fp_format_error && resolved_op == STORE && dec_size == LONGWORD;
+            // Decode once before the FPU operand registers fan out. The
+            // execute stage still checks the live UBC and FPU disable bits.
+            op_float_arith <= !fp_format_error && resolved_op == FLOAT_ARITH;
             op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
@@ -1456,6 +1459,7 @@ module fes_sh4 #(
         assert (op_memory == (op == LOAD || op == STORE));
         assert (op_load == (op == LOAD));
         assert (op_long_store == (op == STORE && size == LONGWORD));
+        assert (op_float_arith == (op == FLOAT_ARITH));
         assert ((op_vector && fp_vector_matrix) == fp_matrix_op);
     end
 `endif
@@ -1834,7 +1838,7 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
-        .clk, .reset(core_reset), .start(fp_scalar_launch && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
+        .clk, .reset(core_reset), .start(fp_scalar_launch && op_float_arith), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
         .multiply(ir[3:0] == 4'h2), .divide(ir[3:0] == 4'h3), .square_root(ir[7:0] == 8'h6d),
         .reciprocal_root(ir[7:0] == 8'h7d), .transfer(fp_transfer),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_arith_lhs), .rhs(fp_source), .addend(fp_addend),
