@@ -2901,6 +2901,14 @@ bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
 
+The release store replaces its files on FAT (state, boot records, manifests and
+images) in one order: sync the new file, rename it into place, sync the file
+again, then sync the directory. The second file sync is needed because a FAT
+rename over an existing file records the new start cluster only in the file's
+inode, and a directory sync does not write that. Without it a power cut leaves
+an entry that points to a freed cluster, and the next start mounts the card
+read-only.
+
 Confirmed appliance releases retain the current image plus one verified
 fallback on FAT, and always protect the factory image as a final recovery
 anchor. Superseded non-factory releases are pruned. A staged candidate may be
