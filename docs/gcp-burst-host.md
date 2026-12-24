@@ -16,7 +16,8 @@
 - **Auto-poweroff when idle (~15 min):** `fes-idle-poweroff.timer` runs every 5
   minutes inside the VM and calls `systemctl poweroff` after 3 consecutive idle
   checks (blocked during the first 20 minutes after boot, for 5 minutes after a
-  wake stamp, while any `/tmp/fes-quartus-*.lock` lease is held, while any build
+  wake stamp, for 4 hours after `/tmp/fes-keepawake` was last touched, while any
+  `/tmp/fes-quartus-*.lock` lease is held, while any build
   or simulation process runs, while an interactive SSH login is open, or while
   5-minute loadavg exceeds `0.35`). Once stopped, CPU billing drops to \$0/hr;
   only the 400 GB disk remains (~ \$40/mo against Google AI Ultra's \$100/mo GCP
