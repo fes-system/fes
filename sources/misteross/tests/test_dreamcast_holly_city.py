@@ -135,21 +135,30 @@ class HollyCityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.record_fields(tampered, preserve_ta_reset=True)
 
-    def test_unity_alpha_ta_is_required_on_the_buffered_machine(self):
+    def test_secondary_blend_sources_must_travel_together(self):
         sources = self.burst_sources()
         ta = holly_city.HOLLY + "fes_holly_ta.sv"
         before = holly_city.BURST_YUV_CPU_HDMI_SOURCES
         tennis = holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
-        self.assertNotEqual(before[ta], sources[ta])
-        self.assertEqual(tennis, before | {ta: sources[ta]})
-        for previous in (before, tennis):
+        blends = holly_city.BURST_BLENDS_CPU_HDMI_SOURCES
+        self.assertNotEqual(before[ta], tennis[ta])
+        self.assertEqual(tennis, before | {ta: tennis[ta]})
+        self.assertEqual(blends[ta], sources[ta])
+        changed = {path for path in tennis if tennis[path] != blends[path]}
+        self.assertEqual(changed, {holly_city.HOLLY + f"fes_holly_{component}.sv"
+                                   for component in ("frame", "opaque", "region", "ta", "tile")})
+        for previous in (before, tennis, blends):
             self.assertIs(holly_city.soul_combat_sources(sources | previous), previous)
-        mixed = sources | {ta: before[ta]}
-        self.assertIsNone(holly_city.soul_combat_sources(mixed))
-        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
-            holly_city.record_fields(mixed, preserve_ta_reset=True)
-        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
-            holly_city.burst_sampler(mixed)
+            for path in changed:
+                if previous[path] == sources[path]:
+                    continue
+                with self.subTest(path=path, digest=previous[path]):
+                    mixed = sources | {path: previous[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.record_fields(mixed, preserve_ta_reset=True)
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
 
     def test_buffered_exporter_requires_both_short_fields_and_packed_storage(self):
         sources = self.burst_sources()

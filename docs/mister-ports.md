@@ -168,6 +168,7 @@ Current SDRAM tables:
 | `mister.snes` | 2 | 3 | 0 |
 | `mister.gameboy` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
+| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
 | `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 
@@ -251,7 +252,7 @@ On Linux a port's own menu settings (region, palette, sound, controller types) a
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
 shows the ones the core shows. The core takes a change at once, except the
-region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
+region on NES, SNES, Neo Geo and Mega Drive: it retunes the clock their SDRAM runs on, which
 a running game does not survive, so it waits for the next launch. A port whose
 region setting does the same needs a line in the driver's `RetunesMemory`. The kit
 keeps shared choices in `/media/fat/fogcast/core-data/options/<core_id>.json`.

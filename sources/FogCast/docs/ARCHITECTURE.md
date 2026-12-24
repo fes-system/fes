@@ -282,6 +282,14 @@ the hourly kit software and OS image checks wait until quiet mode ends; a scan
 or download that is already running is not interrupted. A person's own choices
 in Settings are not held back. FesOS does not have quiet mode.
 
+The agent also refuses both streams, with 503 `KIT_STARTING`, while the kit's
+software starts (`internal/kitstarting`): until the launcher has been ready for
+eight seconds in one piece, or for 200 seconds when it never is. The supervisor
+accepts a start after ten such seconds and gives up after 180, so an open
+monitor page cannot make a start or an install fail. The page shows "Waiting for
+the kit's software to start" and connects by itself. Single frames keep working,
+to see what a kit that does not start shows.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -5829,7 +5837,7 @@ it sets them before `load_media_stream` and again after it, for settings the cor
 shows only once a game is loaded. The driver refuses a setting while the core
 greys it out, and the replay skips one until another choice or the game enables
 it. One marked `next_launch` (the region of a
-core that retunes its memory clock for it: NES, SNES, Neo Geo) is kept and
+core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is kept and
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in

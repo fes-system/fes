@@ -12,7 +12,8 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from scripts.affected import plan
+from scripts.affected import CORES, plan
+from scripts.long_simulations import LONG_SIMULATIONS
 from scripts.parent_tests import parent_partitions
 from scripts.ci_simulations import simulation_matrix, tier_for_event
 
@@ -124,34 +125,34 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('mformat -V', step)
         self.assertIn('verilator" --version', step)
 
-    def test_pcxt_com_nightly_is_main_only_and_reports_failure(self):
-        repository = Path(__file__).resolve().parents[1]
-        nightly = (repository / '.github/workflows/nightly.yml').read_text()
-        job = nightly.split('  pcxt-com:\n', 1)[1].split('  qualification:\n', 1)[0]
+    def test_nightly_reports_failures_and_runs_no_long_simulation(self):
+        path = Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml'
+        nightly = path.read_text()
         report = nightly.split('  report:\n', 1)[1]
-        self.assertEqual(workflow_events(repository / '.github/workflows/nightly.yml'),
-                         {'schedule', 'workflow_dispatch'})
-        for condition in ("vars.FES_LOCAL_RUNNERS == 'true'", "github.repository == 'fes-system/fes'",
-                          "github.ref == 'refs/heads/main'",
-                          "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
-            self.assertIn(condition, job)
-        self.assertIn('environment: pcxt-nightly-main', job)
-        self.assertIn('runs-on: [self-hosted, linux, x64, chip-3090]', job)
-        self.assertIn('persist-credentials: false', job)
-        self.assertIn('ref: ${{ github.sha }}', job)
-        self.assertIn('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"', job)
-        self.assertIn('timeout --signal=TERM --kill-after=30s 11700s', job)
-        self.assertIn('test -s sources/misteross/build/sim/fes-pcxt/dos-com/result.json', job)
-        self.assertIn('dos-com/result-pending.json', job)
-        self.assertIn('name: pcxt-com-evidence-', job)
-        self.assertNotIn('sudo ', job)
-        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation, qualification]', report)
-        self.assertIn("needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure'", report)
+        self.assertEqual(workflow_events(path), {'schedule', 'workflow_dispatch'})
+        self.assertIn('needs: [regression, native-plan, native-simulation, qualification]', report)
+        self.assertIn("needs.regression.result == 'failure' ||", report)
         # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
         self.assertNotIn('lane:lander', report)
+        long = {target for simulation in LONG_SIMULATIONS.values() for target in simulation.targets}
         for tier in ('smoke', 'full'):
-            self.assertNotIn('sim-fes-pcxt-com',
-                             [row['target'] for row in simulation_matrix(['pcxt'], tier)['include']])
+            self.assertFalse(long & {target for row in simulation_matrix(list(CORES), tier)['include']
+                                     for target in row['target'].split()})
+        for target in long:
+            self.assertNotIn(target, nightly)
+
+    def test_long_simulations_run_on_main_when_their_inputs_change(self):
+        path = Path(__file__).resolve().parents[1] / '.github/workflows/long-simulations.yml'
+        workflow = path.read_text()
+        self.assertEqual(workflow_events(path), {'push', 'workflow_dispatch'})
+        self.assertIn('branches: [main]\n', workflow)
+        listed = set(re.findall(r"^      - '([^']+)'$", workflow, re.M))
+        wanted = {path + '**' if path.endswith('/') else path
+                  for simulation in LONG_SIMULATIONS.values() for path in simulation.paths}
+        self.assertEqual(listed, wanted | {'!**/*.md', '.github/workflows/long-simulations.yml'})
+        self.assertIn('name: long-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', workflow)
+        # Farm machines are for builds.
+        self.assertNotIn('self-hosted', workflow)
 
     def test_qualification_requires_per_family_simulations_and_frozen_main(self):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
@@ -162,8 +163,6 @@ class ParentWorkflowTests(unittest.TestCase):
                      "ref: ${{ github.sha }}", 'actions: read', 'python3 -m scripts.nightly_simulations',
                      "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
             self.assertIn(text, job)
-        # A failing family or PC/XT COM holds back only the cells that need it.
-        self.assertNotIn("needs.pcxt-com.result == 'success'", job)
         # Sealed outputs are read-only, so the stale tree is made writable before removal.
         self.assertLess(job.index('chmod -R u+w -- qualification'), job.index('rm -rf -- qualification'))
         self.assertLess(job.index('rm -rf -- qualification'), job.index('path: qualification'))
@@ -176,7 +175,7 @@ class ParentWorkflowTests(unittest.TestCase):
     def test_pinned_native_families_simulate_on_their_assembled_trees(self):
         nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
         plan = nightly.split('  native-plan:\n', 1)[1].split('  native-simulation:\n', 1)[0]
-        sims = nightly.split('  native-simulation:\n', 1)[1].split('  pcxt-com:\n', 1)[0]
+        sims = nightly.split('  native-simulation:\n', 1)[1].split('  qualification:\n', 1)[0]
         qualification = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
         self.assertIn('python3 scripts/native_core.py simulations', plan)
         self.assertIn('name: native-simulation (${{ matrix.simulation }}, ${{ matrix.target }})', sims)
@@ -187,67 +186,10 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('python3 scripts/native_core.py assemble --repo "$FAMILY_REPO" --commit "$FAMILY_COMMIT"', sims)
         self.assertIn('make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS', sims)
         self.assertIn('persist-credentials: false', sims)
-        self.assertIn('needs: [regression, pcxt-com, native-plan, native-simulation]', qualification)
+        self.assertIn('needs: [regression, native-plan, native-simulation]', qualification)
         self.assertIn('--native-matrix "$native"', qualification)
         self.assertIn("needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]'",
                       qualification)
-
-    def test_pcxt_com_preflight_and_cleanup_are_scoped(self):
-        nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
-        job = nightly.split('  pcxt-com:\n', 1)[1].split('  qualification:\n', 1)[0]
-        def shell_step(name):
-            step = job.split('      - name: ' + name + '\n', 1)[1].split('\n      - ', 1)[0]
-            return textwrap.dedent(step.split('        run: |\n', 1)[1])
-        setup = shell_step('Create isolated directories and check free space')
-        collect = shell_step('Collect COM diagnostics')
-        cleanup = shell_step("Remove only this job's directories")
-        disk_code = re.search(r"python3 -c '\n(.*?)\n'", setup, re.S).group(1)
-        for free in (30 * 1024**3 - 1, 30 * 1024**3):
-            with self.subTest(free=free), mock.patch.dict(os.environ, {
-                'GITHUB_WORKSPACE': '/workspace', 'RUNNER_TEMP': '/scratch',
-            }), mock.patch('shutil.disk_usage', return_value=SimpleNamespace(free=free)):
-                if free < 30 * 1024**3:
-                    with self.assertRaises(SystemExit):
-                        exec(disk_code, {})
-                else:
-                    exec(disk_code, {})
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            workspace, scratch, bin_dir = (root / name for name in ('workspace', 'scratch', 'bin'))
-            for path in (workspace, scratch, bin_dir): path.mkdir()
-            (bin_dir / 'python3').write_text('#!/bin/sh\nexit 0\n')
-            (bin_dir / 'python3').chmod(0o755)
-            output = root / 'output'
-            output.touch()
-            env = {**os.environ, 'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
-                   'GITHUB_WORKSPACE': str(workspace), 'RUNNER_TEMP': str(scratch),
-                   'GITHUB_OUTPUT': str(output), 'GITHUB_RUN_ID': '123',
-                   'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_REF': 'refs/heads/other'}
-            self.assertNotEqual(subprocess.run(['bash', '-c', setup], env=env).returncode, 0)
-            self.assertEqual(list(workspace.iterdir()), [])
-            env['GITHUB_REF'] = 'refs/heads/main'
-            subprocess.run(['bash', '-c', setup], env=env, check=True)
-            paths = dict(line.split('=', 1) for line in output.read_text().splitlines())
-            result_dir = Path(paths['workspace']) / 'sources/misteross/build/sim/fes-pcxt/dos-com'
-            result_dir.mkdir(parents=True)
-            for name in ('inputs.json', 'result.json'):
-                (result_dir / name).write_text(name)
-            (Path(paths['private']) / 'simulation.log').write_text('simulation')
-            env.update(WORKSPACE=paths['workspace'], PRIVATE=paths['private'])
-            subprocess.run(['bash', '-c', collect], env=env, check=True)
-            evidence = Path(paths['private']) / 'evidence'
-            self.assertEqual({path.name for path in evidence.iterdir()},
-                             {'simulation.log', 'inputs.json', 'result.json'})
-            sentinel = root / 'unrelated'
-            sentinel.mkdir()
-            env.update(WORKSPACE=str(sentinel), PRIVATE=paths['private'])
-            self.assertNotEqual(subprocess.run(['bash', '-c', cleanup], env=env).returncode, 0)
-            self.assertTrue(sentinel.exists())
-            env['WORKSPACE'] = paths['workspace']
-            subprocess.run(['bash', '-c', cleanup], env=env, check=True)
-            self.assertFalse(Path(paths['workspace']).exists())
-            self.assertFalse(Path(paths['private']).exists())
-            self.assertTrue(sentinel.exists())
 
     def test_host_workflow_delegates_build_and_ui_selection_and_keeps_test_shards(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()

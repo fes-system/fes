@@ -40,6 +40,20 @@ class TestChangedTest(unittest.TestCase):
         for target in ("sim-fes-native-video", "sim-fes-coleco-native", "sim-fes-native-socket"):
             self.assertTrue(any(target in c["argv"] for c in result["commands"]))
 
+    def test_pc286_private_disks_opt_in_only_for_pc286(self):
+        with patch.dict(os.environ, PC286_WINDOWS_DISK="", PC286_OS2_DISK=""):
+            self.change("sources/misteross/cores/fes-pc286/rtl/pc286_cpu.sv")
+
+            def selected():
+                return any("scripts/pc286_guests.py" in c["argv"] for c in self.plan()["commands"])
+
+            self.assertFalse(selected())
+            # Partial configuration must reach the runner and fail visibly.
+            os.environ["PC286_WINDOWS_DISK"] = "/private/win.img"
+            self.assertTrue(selected())
+            os.environ["PC286_OS2_DISK"] = "/private/os2.img"
+            self.assertTrue(selected())
+
     def test_pcxt_sector_writer_changes_run_floppy_and_system_simulations(self):
         self.change("sources/misteross/cores/fes-pcxt/rtl/pcxt_sector_writer.sv")
         result = self.plan()

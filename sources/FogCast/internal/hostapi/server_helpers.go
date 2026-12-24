@@ -146,6 +146,8 @@ func publicErrorMessage(code protocol.ErrorCode) string {
 		return "another launch or stop transition is running"
 	case protocol.CodeKitQuiet:
 		return "streams are paused for a performance test"
+	case protocol.CodeKitStarting:
+		return "streams wait until the kit's software has started"
 	case protocol.CodeUnavailable:
 		return "configured software emulator core is unavailable"
 	case protocol.CodeUnsupportedSystem:
@@ -374,7 +376,7 @@ func writeSessionError(w http.ResponseWriter, err error) {
 			apiErr.Code == protocol.CodeHdmiPrShellSelected || apiErr.Code == protocol.CodeHdmiPrShellInUse {
 			status = http.StatusConflict
 		}
-		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeKitQuiet || apiErr.Code == protocol.CodeCorePackageStoreUnavailable ||
+		if apiErr.Code == protocol.CodeUnavailable || apiErr.Code == protocol.CodeKitQuiet || apiErr.Code == protocol.CodeKitStarting || apiErr.Code == protocol.CodeCorePackageStoreUnavailable ||
 			apiErr.Code == protocol.CodeHdmiPrShellStoreUnavailable {
 			status = http.StatusServiceUnavailable
 		}

@@ -186,7 +186,7 @@ module fes_holly_sprite_tb;
         assert (scene_ram[6] == 32'h00123456 && scene_ram[19+6] == 32'hff123456);
         assert (scene_ram[34] == 32'hea800000 && scene_ram[34+8] == 32'hff123456);
 
-        // ONE/ZERO must replace even when the supplied alpha is zero.
+        // ONE/ZERO now preserves the supplied alpha for destination reads.
         // The following translucent sprite must retain its own alpha.
         textured_phase = 1;
         configure_scene(2);
@@ -199,7 +199,7 @@ module fes_holly_sprite_tb;
         @(negedge clk);
         assert (strips == 12 && itp == 200);
         for (int v = 0; v < 4; v++) begin
-            assert (scene_ram[6+4*v] == 32'hff123456);
+            assert (scene_ram[6+4*v] == 32'h00123456);
             assert (scene_ram[19+8+7*v] == 32'h80442211);
         end
         $display("TA flat replacement, packed strip depth and translucent sprite alpha PASS");

@@ -15,7 +15,7 @@ module fes_holly_tile_tb;
     logic [47:0] expected [0:1023];
 
     logic cmd_blend = 0;
-    logic [2:0] cmd_blend_mode = 0;
+    logic [3:0] cmd_blend_mode = 0;
     logic cmd_depth_always = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;

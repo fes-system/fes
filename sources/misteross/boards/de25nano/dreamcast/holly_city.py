@@ -449,7 +449,16 @@ BURST_TENNIS_CPU_HDMI_SOURCES = {
     **BURST_YUV_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_ta.sv": "a5d30930c0dce874650790696fd1a957b7ab611607bb812ae48a24c06c3d3a7b",
 }
+BURST_BLENDS_CPU_HDMI_SOURCES = {
+    **BURST_TENNIS_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_frame.sv": "f4ccc24e0be9e8588306633b038aceea3ca59b2a92af36c94f7783278764bdfd",
+    HOLLY + "fes_holly_opaque.sv": "d0594f140e52172ec97e29b273b0eaf0f575bc83f0029a7263d6335370ac3a0f",
+    HOLLY + "fes_holly_region.sv": "ca487f3444ca9a08d348e337793c3d4f1dc29a2b1aba5c9957e9c69a5c3932fc",
+    HOLLY + "fes_holly_ta.sv": "7c0c60ffa8d1c579d861a6292cd0e5dbbc1bf4673f2487e0c28b728bc0767761",
+    HOLLY + "fes_holly_tile.sv": "76654553775f7fb440394880132b5b084de09192abe447499aa793005a388e8d",
+}
 PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_BLENDS_CPU_HDMI_SOURCES,
     BURST_TENNIS_CPU_HDMI_SOURCES,
     BURST_YUV_CPU_HDMI_SOURCES,
     BURST_RGB555_CPU_HDMI_SOURCES,
@@ -468,7 +477,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
-    HOLLY + "fes_holly_ta.sv": BURST_TENNIS_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
+    HOLLY + "fes_holly_ta.sv": BURST_BLENDS_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     BOARD + "fes_dreamcast_frame_export.sv": "e980c8939fba9bfe204b78dfa8519781ff7fd88dc569254a171478fce588ca14",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
@@ -478,16 +487,16 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
     BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
-    HOLLY + "fes_holly_frame.sv": "37944ec406f6dc7475abc7d171de66f593170b051deac8fa96f8b100b0316548",
+    HOLLY + "fes_holly_frame.sv": "58945cccff6c343608a5bd21ca6f2f5b1ddda000af97fa03628a06988bb62f78",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
-    HOLLY + "fes_holly_opaque.sv": "dd7bc1a62a73bbabd5b4cbc8effaaf701d4e814372206984d3fe39c1fa7b5188",
+    HOLLY + "fes_holly_opaque.sv": "6aa900790be749e23b9774bd34cb3cb97000ce65b923b3f13075e22f947051e2",
     HOLLY + "fes_holly_modifier_clip.sv": "43e3bf2a5cfe059149ee948bda8adfdaabfddaa707ce83c19a1b5a9629716098",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "818ff696cf69bcd7102e749e881b996afc6d100309bb87729c6364e93f893702",
-    HOLLY + "fes_holly_region.sv": "6b8896f5df97a57e83f91ad480f85f5d4121b7a2d995ad7e07ba0d9750276922",
+    HOLLY + "fes_holly_region.sv": "6a31fa606890a499829f0e7b34589d8730df16c9e667fdaffe260834547cf4ec",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
-    HOLLY + "fes_holly_tile.sv": "a80d86d37501c477b72277c54d0c1bc8044c5a131ff73d740bf653614e424c66",
+    HOLLY + "fes_holly_tile.sv": "ccb01737f6b96b56ca4ab39b52cf514b15eec74d1e254238aca222e4b1ae4d33",
     HOLLY + "fes_holly_triangle.sv": "e1c8b5c6e6cccc9a146b27386388cf1b3d707a8bab71884f8aebe88532eeee63",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
     HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",

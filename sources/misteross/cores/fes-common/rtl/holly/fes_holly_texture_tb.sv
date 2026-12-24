@@ -562,6 +562,48 @@ module fes_holly_texture_tb;
             else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
     endtask
 
+    task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel,
+                                     input bit populate_secondary = 1);
+        // Seed the primary accumulator with alpha 128. Equal depth lets
+        // every following pass operate on the same pixels, in list order.
+        uniform_texel = 1;
+        format_test = 0;
+        linear_layout = 0;
+        format_texel = 16'h8f00;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h828c0002,32'hc0800000,32'h20900000,0,0,0,0,0});
+        packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h8040ff00,0});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h8040ff00,0});
+        for (int i = populate_secondary ? 0 : 2; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
+            logic [31:0] control, tint;
+            control = tsp;
+            tint = 32'hff470000;
+            if (tsp[31:24] == 8'h96) begin
+                // The two alpha-136 contributions saturate. The final
+                // black texture must not replace the accumulated red.
+                if (i == 0) control = 32'h2180c440;
+                if (i == 1) control = 32'h2580e440;
+                if (i == 1) tint = 32'hff640000;
+                if (i == 2) tint = 32'hff000000;
+            end
+            packet('{32'h828c000a,32'hc8800000,control,32'h10000020,0,0,0,0});
+            packet('{32'he0000000,0,0,32'h3f800000,0,0,tint,0});
+            packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,tint,0});
+            packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,tint,0});
+        end
+        packet('{default:0});
+        render_frame();
+        uniform_texel = 0;
+        for (int x = 0; x < 4; ++x)
+            assert (pixels[1][x] == expected_pixel && pixels[31][31] == 0)
+                else $fatal(1,"accumulator TSP %h x=%0d got %h expected %h",tsp,x,pixels[1][x],expected_pixel);
+    endtask
+
     task automatic check_sprite_layers();
         // UV_16 is ignored on untextured quads. An opaque blue sprite,
         // a half-alpha red overlay, then a red texture multiplied by
@@ -926,6 +968,13 @@ module fes_holly_texture_tb;
         check_sprite_layers();
         check_vertex_fog();
         checking_layers = 0;
+        check_accumulators(32'h38880040, 16'h63e0);
+        check_accumulators(32'h98880040, 16'h63e0);
+        check_accumulators(32'h6c9800c0, 16'h67e0);
+        check_accumulators(32'h9680e440, 16'ha800);
+        // Read the same quad after a tile clear, before any secondary
+        // writes. Only the green primary contribution should remain.
+        check_accumulators(32'h9680e440, 16'h47e0, 0);
         check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
         check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR
