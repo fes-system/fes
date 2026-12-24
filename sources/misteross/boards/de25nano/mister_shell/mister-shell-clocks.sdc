@@ -65,11 +65,17 @@ if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 # SCRATCH: fes_pll_diag looks at the top bit of a counter in each of three PLL
 # clocks, each through its own two-stage synchroniser.
 set diag_heads [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|pll|u_diag|diag_sync_*[0]|d"]
+if {[get_collection_size $diag_heads] == 0} {
+    set diag_heads [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|u_diag|diag_sync_*[0]|d"]
+}
 if {[get_collection_size $diag_heads] != 3} {error "SCRATCH: the PLL diagnosis' synchronizers changed"}
 set_false_path -to $diag_heads
 # With PLL_START = "auto" nothing but this looks at the second PLL's lock.
 set lock2_head [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|pll|lock2_sync[0]|d"]
 if {[get_collection_size $lock2_head] == 1} {set_false_path -to $lock2_head}
+# With PLL_START = "single" the one PLL's lock goes the same way.
+set lock_head [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|fes_lock_sync[0]|d"]
+if {[get_collection_size $lock_head] == 1} {set_false_path -to $lock_head}
 
 # The output raster's vertical sync enters the core's I/O clock for UIO 0x30
 # (wait for vsync). It is the display's registered pixel-clock output; only

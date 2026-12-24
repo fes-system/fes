@@ -46,7 +46,8 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 # core has its clock. "auto": as "hold", and nobody asks for a recalibration: the second PLL stays in reset
 # until the first has settled, and then calibrates itself, as Altera's guide says that it does.
 # "patient": as "none", but an attempt may take 2 s instead of 50 ms before the next one breaks it off.
-PLL_START = "auto"
+# "single": no second PLL. One IOPLL on the 50 MHz makes the Game Boy's clocks, 54 ppm off.
+PLL_START = "none"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
@@ -314,6 +315,19 @@ def _names_block(text, at):
     return re.search(r"\bbegin\s*:\s*$", text[max(0, at - 80):at]) is not None
 
 
+# SCRATCH: the report of a core with a single PLL, whose lock stands in the places of both.
+SINGLE_DIAG = b"""(* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+reg [1:0] fes_lock_sync = 2'b00;
+always @(posedge CLK_50M) fes_lock_sync <= {fes_lock_sync[0], pll_locked};
+fes_pll_diag u_diag (
+	.clk(CLK_50M), .hold(FES_PLL_HOLD), .casc(5'b10000), .fsm(26'd0), .s1_ready(1'b1), .s2_rst(1'b0),
+	.lock1(fes_lock_sync[1]), .lock2(fes_lock_sync[1]), .init_done(1'b1), .lock_timeout(1'b0), .port_idle(1'b1),
+	.all_ones(1'b0), .tries(8'd0), .ones(8'd0), .found(6'd0),
+	.s1_clk(clk_ram), .out_clk({clk_sys, clk_ram}), .txd(UART_TXD)
+);
+"""
+
+
 def rename_pll_instances(files, modules=("pll",)):
     """The port's files with each PLL module's one instance naming its generated core PLL."""
     result, where = dict(files), {}
@@ -333,8 +347,9 @@ def rename_pll_instances(files, modules=("pll",)):
         where[module] = renamed[0]
     # SCRATCH: the Game Boy's emu gives its PLL the board's reset, and UART_TXD to the report.
     kind, data = result[where["pll"]]
-    for before, after in ((b"assign {UART_RTS, UART_TXD, UART_DTR} = 0;", b"assign {UART_RTS, UART_DTR} = 0;"),
-                          (b"\t.refclk(CLK_50M),", b"\t.refclk(CLK_50M),\n\t.fes_hold(FES_PLL_HOLD),\n\t.diag_txd(UART_TXD),")):
+    wiring = ((b"\t.refclk(CLK_50M),", b"\t.refclk(CLK_50M),\n\t.fes_hold(FES_PLL_HOLD),\n\t.diag_txd(UART_TXD),")
+              if PLL_START != "single" else (b"\t.locked(pll_locked)\n);\n", b"\t.locked(pll_locked)\n);\n" + SINGLE_DIAG))
+    for before, after in ((b"assign {UART_RTS, UART_TXD, UART_DTR} = 0;", b"assign {UART_RTS, UART_DTR} = 0;"), wiring):
         if data.count(before) != 1:
             raise PortSpecError("SCRATCH: this shell reports the Game Boy core's PLLs only")
         data = data.replace(before, after)
@@ -1839,6 +1854,8 @@ def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles
     clocks = []
     for name, pll in plls.items():
         single = name == "pll" and limit is not None
+        if name == "pll" and PLL_START == "single":  # SCRATCH
+            single, limit = True, 60
         plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
                         single_tol_ppm=single_tol_ppm,
                         reconfig_profiles=reconfig_profiles if pll.has_reconfig else None,
@@ -1988,7 +2005,7 @@ def component_files(spec, sources):
         port_files["sys/" + name] = ("SYSTEM_VERILOG", sources[SHELL + "sys/" + name])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     for clock in spec.clocks:
-        helpers = ()
+        helpers = ("fes_pll_diag.v",) if PLL_START == "single" and clock.name == "pll" else ()
         if clock.mode == "cascade":
             helpers = ("fes_clock_cascade_ctrl.v", "fes_pll_reconfig_hvio.v", "fes_pll_diag.v")
         elif clock.mode == "hvio-cdiv":

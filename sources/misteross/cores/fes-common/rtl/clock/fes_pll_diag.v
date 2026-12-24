@@ -36,6 +36,13 @@ module fes_pll_diag #(
     input  wire [1:0]  out_clk,
     output reg         txd = 1'b1
 );
+    // `hold` drives no reset and no enable here itself, and neither of these two does both (LNT-30010).
+    (* preserve, dont_merge *) reg quiet = 1'b1, over = 1'b0;
+    always @(posedge clk) begin
+        quiet <= hold;
+        over <= !hold;
+    end
+
     // ------------------------------------------------------ do the clocks run
     reg [11:0] count_s1 = 12'd0, count_o0 = 12'd0, count_o1 = 12'd0;
     always @(posedge s1_clk)     count_s1 <= count_s1 + 12'd1;
@@ -72,7 +79,7 @@ module fes_pll_diag #(
     reg [1:0] rises1 = 2'd0;
     always @(posedge clk) begin
         if (!(&ticks)) ticks <= ticks + 26'd1;
-        if (!hold) begun <= 1'b1;
+        begun <= begun | over;
         if (!begun) start <= |ticks[25:21] ? 15'h7fff : ticks[20:6];
         lock1_d <= lock1;
         lock2_d <= lock2;
@@ -145,7 +152,7 @@ module fes_pll_diag #(
         endcase
     end
     always @(posedge clk) begin
-        if (hold) begin
+        if (quiet) begin
             txd <= 1'b1;
             sending <= 1'b0;
             gap <= FIRST_GAP;
