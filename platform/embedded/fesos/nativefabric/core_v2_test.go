@@ -475,3 +475,35 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 		t.Fatalf("Return(core-v2 + cart): %v", err)
 	}
 }
+
+func TestCoreV2LiveMailboxWord(t *testing.T) {
+	allowed := []uint32{
+		cg.FesCoreOpcodeVideoInfo,
+		cg.FesCoreOpcodeGamepadButtons,
+		cg.FesCoreOpcodeOverlayControl,
+		cg.FesCoreOpcodeMediaInfo,
+		cg.FesCoreOpcodeMediaBegin,
+		cg.FesCoreOpcodeMediaCommit,
+		cg.FesCoreOpcodeMediaEject,
+		cg.FesCoreOpcodeWallClock,
+	}
+	for _, op := range allowed {
+		word := cg.FesCoreRequestMask | (op << 24)
+		if !coreV2LiveMailboxWord(word) {
+			t.Errorf("coreV2LiveMailboxWord(opcode 0x%x) = false, want true", op)
+		}
+	}
+	disallowed := []uint32{
+		cg.FesCoreOpcodeIdentity,
+		cg.FesCoreOpcodeExecution,
+		cg.FesCoreOpcodeOverlaySubmit,
+		cg.FesCoreOpcodeMediaChunk,
+		cg.FesCoreOpcodeMediaData,
+	}
+	for _, op := range disallowed {
+		word := cg.FesCoreRequestMask | (op << 24)
+		if coreV2LiveMailboxWord(word) {
+			t.Errorf("coreV2LiveMailboxWord(opcode 0x%x) = true, want false", op)
+		}
+	}
+}

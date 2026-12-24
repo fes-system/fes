@@ -15,6 +15,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/fesos/scanout"
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 )
@@ -117,7 +118,7 @@ func (m *programServiceMenu) scopedMACReceipt(id fabricmodel.PackageIdentity) (f
 	if m.c64MACReceipt != nil && id.CoreID == "fes.c64" && id.ProgrammingProfile == c64Profile && id.PackageID == m.c64NetworkPackageID {
 		return m.c64MACReceipt, true
 	}
-	if m.standardMACReceipt != nil && (id.ProgrammingProfile == de25StandardProfile || id.ProgrammingProfile == de25MisterShellProfile) {
+	if m.standardMACReceipt != nil && (id.ProgrammingProfile == de25StandardProfile || id.ProgrammingProfile == de25MisterShellProfile || id.ProgrammingProfile == runtimeadmission.DE25CoreV2Profile) {
 		return m.standardMACReceipt, true
 	}
 	return nil, false
