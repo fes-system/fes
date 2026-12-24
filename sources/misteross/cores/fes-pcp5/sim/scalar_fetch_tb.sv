@@ -35,7 +35,7 @@ module scalar_fetch_tb;
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .target_valid(1'b0),.target(8'd0),
+        .guess_valid(1'b0),.guess_holds(1'b0),.guess(8'd0),.guess_read(),.read_line(),.target_valid(1'b0),.target(8'd0),
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),.insn_bytes(bytes),.insn_count(count),.insn_head_line,.insn_ahead_line,.insn_extent,
