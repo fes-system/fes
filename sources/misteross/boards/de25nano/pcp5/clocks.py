@@ -12,7 +12,7 @@ MODEL = '486dx'  # The AT integration and its guest-rate generator.
 BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
            'pll_ip_sha256': 'd7fde9016686e6486b102dbc252c49f99397dff5f322fbae0abe04eefe02f5ba',
            'parent_sha256': '10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249'}
-# The margin rung: C0=48, 65.277778 MHz. Pro 26.3 kept M=188, N=3
+# The package's clock: C0=48, 65.277778 MHz. Pro 26.3 kept M=188, N=3
 # and audio C1=255, and generated the bring-up parent's window body and ten
 # reset children under a new interconnect name.
 C48 = {'c0': 48, 'pll_ip': 'machine_pll_c48.ip',
@@ -25,11 +25,9 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-# The high-clock RTL and mailboxes at the bring-up PLL (C0=51, 61.437908 MHz): the clock packages ship.
-C51HC = {**BRINGUP, 'high_clock': True}
-PRIVATE_PROFILES = {'bringup': BRINGUP, 'c51hc': C51HC, 'c48': C48, 'target100': TARGET100}
+PRIVATE_PROFILES = {'bringup': BRINGUP, 'c48': C48, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
-PACKAGE_PROFILE = 'c51hc'
+PACKAGE_PROFILE = 'c48'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
 # reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
 MODEL_CLOCKS = {'pcp5': PRIVATE_PROFILES[PACKAGE_PROFILE]}
@@ -48,7 +46,7 @@ def period_ns(name):
 def rtl_define(name):
     """The bring-up RTL closes only at C0=51; any faster private clock needs the high-clock RTL."""
     profile = PRIVATE_PROFILES.get(name)
-    return HIGH_CLOCK_DEFINE if profile and (profile.get('high_clock') or profile['c0'] < BRINGUP['c0']) else None
+    return HIGH_CLOCK_DEFINE if profile and profile['c0'] < BRINGUP['c0'] else None
 
 
 def video_mailboxes(name):
