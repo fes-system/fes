@@ -1043,6 +1043,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 // The raster supports per-channel upper RGB bounds only.
                 // Reject nonzero minima or restricted alpha before shading.
                 if (header_word == 1 && rdata[21] && !clamp_supported) state <= FAILED;
+                // Presorted NEVER rejects the whole strip. Autosort instead
+                // compares GEQUAL, so keep its sorted entries for drawing.
+                else if (header_word == 0 && list_word == 3 && !auto_sort && rdata[31:29] == 0)
+                    state <= OBJECT;
                 else if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
