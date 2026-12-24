@@ -373,6 +373,9 @@ never dispatches onto a host below the memory threshold. A host that does not
 answer, or answers garbage, counts as one failed probe. `remote` takes only a commit on an `origin`
 branch, because that is the remote the build host fetches.
 
+A host with under 30 GiB free on `/data` is not ready either. `--fetch DIR`
+copies the job's `{run}/package` to a new local directory once the job ends.
+
 `remote` builds only a pushed commit. On the chosen host it fetches that
 commit into a blobless mirror this tool owns
 (`/data/projects/fes-quartus/mirror-<hash of the origin URL>.git`), then adds a
