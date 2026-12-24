@@ -134,6 +134,13 @@ inline mister::CoreDescriptor De25C64Descriptor() {
  d.interfaces.push_back({"fes.media.c64-disk",1,0,true});
  De25FirmwareRequirement(&d,36864);return d;
 }
+// The one C64 core: its fes.machine.model setting is a fes.computer 1.1
+// interface with the persistence words that carry it.
+inline mister::CoreDescriptor De25C64ModelsDescriptor() {
+ auto d=De25C64Descriptor();d.abi.minor=1;
+ d.interfaces.insert(d.interfaces.end()-1,{{"fes.persistence.words",1,0,true},{"fes.machine.model",1,0,true}});
+ return d;
+}
 // Live capability words 0x200f and 0x0072 (boards/de25nano/pcxt/standard_tb.cpp):
 // the PC/XT floppy, its write extension, and per-game settings are fes.computer 1.1 interfaces.
 inline mister::CoreDescriptor De25PcxtDescriptor() {

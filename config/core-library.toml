@@ -27,7 +27,7 @@ standing = "experimental"
 
 [[cores]]
 core_id = "fes.c64"
-label = "Commodore 64 (PAL)"
+label = "Commodore 64"
 system = "c64"
 standing = "experimental"
 

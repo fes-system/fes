@@ -327,8 +327,7 @@ class SupportMatrixTests(unittest.TestCase):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
         ids = SUPPORT_MATRIX.de25_core_ids(ROOT)
-        for core_id in ('fes.c64-ntsc', 'fes.c64-early-ntsc', 'fes.c64c',
-                        'fes.c64c-ntsc', 'fes.pong', 'sim.pong', 'i386'):
+        for core_id in ('fes.pong', 'sim.pong', 'i386'):
             with self.subTest(core_id=core_id):
                 self.assertEqual('—', SUPPORT_MATRIX.de25_cell([by_id[core_id]], ids))
         for core_id in ('fes.menu', 'fes.c64', 'fes.pcxt-dos', 'fes.pc386', 'fes.spectrum'):
@@ -408,10 +407,8 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertNotIn('fes.spectrum-plus2', by_id)
         plus2 = next(item for item in by_id['fes.spectrum']['variants'] if item['name'] == '+2')
         self.assertEqual('rom', plus2['kind'])
-        self.assertIn('| C64 (NTSC) | Bring-up (queued) |', rendered)
+        self.assertIn('| C64 (PAL, NTSC, early NTSC, PAL-N, C64C) | Current |', rendered)
         self.assertIn('| Atari ST (STE) | Bring-up (queued) |', rendered)
-        self.assertEqual('stale', SUPPORT_MATRIX.derive_tier(by_id['fes.c64-ntsc']))
-        self.assertEqual('bring-up-queued', by_id['fes.c64-ntsc']['tier'])
         self.assertEqual('current', SUPPORT_MATRIX.derive_tier(by_id['fes.atari-st']))
         self.assertEqual('current', by_id['fes.spectrum']['tier_override']['tier'])
 
@@ -421,31 +418,15 @@ class SupportMatrixTests(unittest.TestCase):
         decided = {row['id'] for row in SUPPORT_MATRIX.load_json(ROOT)['cores']
                    if (row.get('tier_override') or {}).get('reason') == SUPPORT_MATRIX.OVERRIDE_REASON}
         self.assertLessEqual(decided, SUPPORT_MATRIX.OVERRIDE_IDS)
-        # A later row queued under that decision, as fes.c64c once was, is
+        # A later row queued under that decision, is
         # rejected, and nothing else about the row is.
         data = SUPPORT_MATRIX.load_json(ROOT)
-        row = next(row for row in data['cores'] if row['id'] == 'fes.c64c')
+        row = next(row for row in data['cores'] if row['id'] == 'fes.pcxt-dos')
         row.update(tier='bring-up-queued', tier_role='play', tier_override={
             'tier': 'bring-up-queued', 'reason': SUPPORT_MATRIX.OVERRIDE_REASON, 'note': 'Queued.'})
         self.assertEqual(
-            [f'fes.c64c has a tier override, but {SUPPORT_MATRIX.OVERRIDE_REASON} did not decide its tier'],
+            [f'fes.pcxt-dos has a tier override, but {SUPPORT_MATRIX.OVERRIDE_REASON} did not decide its tier'],
             SUPPORT_MATRIX.validate(ROOT, data))
-
-    def test_c64c_rows_are_bring_up(self):
-        # Their packages exist, so they are not queued; their own role sets
-        # the tier.
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        for core_id, display in (('fes.c64c', 'C64C (PAL)'), ('fes.c64c-ntsc', 'C64C (NTSC)')):
-            with self.subTest(core_id=core_id):
-                row = by_id[core_id]
-                self.assertEqual('bring-up', row['tier_role'])
-                self.assertEqual('bring-up', row['tier'])
-                self.assertNotIn('tier_override', row)
-                self.assertEqual('held-back', row['release'])
-                self.assertIn('No hardware acceptance is recorded', row['notes'])
-                self.assertIn(f'| {display} | Bring-up |', rendered)
 
     def test_missing_lock_is_reported_without_reusing_other_core_pins(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
@@ -525,7 +506,7 @@ class SupportMatrixTests(unittest.TestCase):
 
     def test_group_features_mark_what_only_some_models_have(self):
         self.assertEqual('tape, disk (some), keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.zx81', 'fes.spectrum']))
-        self.assertEqual('disk, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.c64', 'fes.c64-ntsc']))
+        self.assertEqual('disk, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.c64', 'fes.apple2']))
 
     def test_de25_progress_covers_every_tier1_core_once(self):
         data = SUPPORT_MATRIX.load_json(ROOT)

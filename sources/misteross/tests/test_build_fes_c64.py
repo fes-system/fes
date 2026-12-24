@@ -85,7 +85,9 @@ class BuildFesC64Tests(unittest.TestCase):
         from scripts.closure_tools.manifest import static
         from scripts.functional_execution import AuditedRoots, source_roots_for_inputs, source_roots_for_producer
         roots = source_roots_for_producer("build_fes_c64_oss", producer.PINNED_INPUTS, ROOT)
-        derived = static("build_fes_c64_oss")
+        # Setting names (fes/options.json) are catalog data, so changing one
+        # does not rebuild the core.
+        derived = [path for path in static("build_fes_c64_oss") if path != "cores/fes-c64/fes"]
         self.assertIsInstance(roots, AuditedRoots)
         self.assertEqual(list(roots), derived)
         broad = source_roots_for_inputs(producer.PINNED_INPUTS)

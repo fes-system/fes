@@ -65,11 +65,6 @@ HIGHLIGHTS = {
     'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
     'fes.spectrum': 'tape, disk, keys, HDMI',
-    'fes.c64-ntsc': 'disk, keys, HDMI',
-    'fes.c64-pal-n': 'disk, keys, HDMI',
-    'fes.c64-early-ntsc': 'disk, keys, HDMI',
-    'fes.c64c': 'disk, keys, HDMI',
-    'fes.c64c-ntsc': 'disk, keys, HDMI',
     'fes.atari-st': 'disk, keys, mouse, HDMI',
     'fes.atari-ste': '—',
     'fes.riscv': 'pad, HDMI',
@@ -101,11 +96,6 @@ DETAILS = {
     'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
     'fes.apple2': ('sources/misteross/cores/fes-apple2/README.md', 'README'),
     'fes.c64': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.c64-ntsc': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.c64-pal-n': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.c64-early-ntsc': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.c64c': ('sources/misteross/cores/fes-c64/README.md', 'README'),
-    'fes.c64c-ntsc': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'fes.spectrum': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
     'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
@@ -164,7 +154,7 @@ OVERRIDE_REASON = 'Deano 2026-10-29'
 # matrix. A row added later takes its tier from its role and signals; it cannot
 # cite a decision that did not name it.
 OVERRIDE_IDS = frozenset({
-    'fes.coleco', 'fes.c64-ntsc', 'fes.spectrum',
+    'fes.coleco', 'fes.spectrum',
     'fes.atari-st', 'fes.atari-ste',
 })
 VARIANT_KINDS = frozenset({'model', 'rom'})
@@ -505,7 +495,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         '',
         f'Tiers are derived from role and media signals in the JSON and an owned-RTL activity snapshot as of {AS_OF}. Role, media and dated kit notes may be updated after that snapshot. Catalog standing is recorded and is not a tier. Owned RTL is a commit that changes that core\'s `rtl/` and names the core, or that core holds at least half of the commit\'s RTL files and at least two files. A one-file edit inside another core\'s commit does not count. A recorded override from {OVERRIDE_REASON} replaces the derived tier.',
         '',
-        'Coleco is Aging: work toward Current is in progress and still needs work. Spectrum and Atari ST stay Current; their kit HIL pass on the latest RTL is pending and expected soon. C64 NTSC and Atari STE are Bring-up (queued).',
+        'Coleco is Aging: work toward Current is in progress and still needs work. Spectrum and Atari ST stay Current; their kit HIL pass on the latest RTL is pending and expected soon. Atari STE is Bring-up (queued).',
         '',
         '| Tier | Meaning |',
         '| --- | --- |',
@@ -1110,7 +1100,6 @@ def validate(root: Path, data: dict) -> list[str]:
             'empty-library status',
             'Bring-up (queued)',
             'Spectrum (48K, 128K, +2, +2A/+3, Pentagon)',
-            'C64 (NTSC)',
             'Atari ST (STE)',
         ):
             if phrase not in rendered:

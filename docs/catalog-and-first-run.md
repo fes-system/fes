@@ -52,11 +52,6 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | `fes.pong` | Pong | held-back | supported |
 | `fes.coleco` | ColecoVision | held-back | supported |
 | `fes.apple2` | Apple II | held-back | experimental |
-| `fes.c64-ntsc` | Commodore 64 (NTSC) | held-back | experimental |
-| `fes.c64-early-ntsc` | Commodore 64 (early NTSC) | held-back | experimental |
-| `fes.c64-pal-n` | Drean Commodore 64 (PAL-N) | held-back | experimental |
-| `fes.c64c` | Commodore 64C (PAL) | held-back | experimental |
-| `fes.c64c-ntsc` | Commodore 64C (NTSC) | held-back | experimental |
 | `fes.ramtest` | RAM Tester | held-back | supported |
 | `fes.riscv` | RISC-V | held-back | experimental |
 | `fes.pc286` | PC 286 | held-back | experimental |

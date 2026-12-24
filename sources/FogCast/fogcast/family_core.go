@@ -33,6 +33,11 @@ var familyModels = map[string]familyModel{
 	"fes.spectrum128":    {coreID: "fes.spectrum", model: spectrum128Model},
 	"fes.spectrum-plus3": {coreID: "fes.spectrum", model: spectrumPlus3Model},
 	"fes.pentagon":       {coreID: "fes.spectrum", model: pentagonModel},
+	"fes.c64-ntsc":       {coreID: "fes.c64", model: 1},
+	"fes.c64-early-ntsc": {coreID: "fes.c64", model: 2},
+	"fes.c64-pal-n":      {coreID: "fes.c64", model: 3},
+	"fes.c64c":           {coreID: "fes.c64", model: 4},
+	"fes.c64c-ntsc":      {coreID: "fes.c64", model: 5},
 }
 
 // familyModelFor reports the model that keeps a title of an old core the same
@@ -112,6 +117,9 @@ func (s *Service) movedEntryROM(ctx context.Context, entry catalog.CoreEntry, ol
 	}
 	if chosen.MediaID == "" {
 		return nil, nil
+	}
+	if old.ROM.ID == next.ROM.ID && old.ROM.SourceSize == next.ROM.SourceSize {
+		return &catalog.CoreEntryROM{ROMID: next.ROM.ID, MediaID: chosen.MediaID, SourceSize: next.ROM.SourceSize}, nil
 	}
 	if _, ok := protocol.MachineROMPartFor(next.ROM.ID, next.ROM.SourceSize, chosen.SourceSize); !ok {
 		return nil, romAdmissionError()
