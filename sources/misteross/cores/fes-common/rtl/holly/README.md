@@ -417,6 +417,13 @@ by two, rounded down, after clipping in raster coordinates. Other modes
 keep the linear layout. This implements field addressing only. The three-line
 filter described in the [Dreamcast System Architecture, section 3.4.12.2](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=131)
 is unimplemented.
+For 16-bit render targets with FB_W_SOF1 bit 24 set, the base and pitch
+address texture memory. Successive 32-bit words alternate between linear
+VRAM banks. The writer holds both halves of a tile row in the same slot and
+issues one clipped request per occupied bank. Virtua Tennis renders the
+court this way before blending it over the next camera angle. RGB888 keeps
+the linear display layout.
+
 The writer shares the external PVR memory port with texture reads and CPU
 and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.
