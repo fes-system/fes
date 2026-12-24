@@ -1,8 +1,11 @@
 package fogcast
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -236,6 +239,82 @@ func TestKitHostEntryPreparesAnySystemsCartridge(t *testing.T) {
 	}
 	if _, err := s.KitHostEntry(ctx, "", games[0].ID); err == nil {
 		t.Fatal("prepared a cartridge without a package")
+	}
+}
+
+// A MiSTer core picks a file's type by its extension, so a scanned game goes
+// under its own name, a ZIP's with its member's extension.
+func TestKitHostEntryKeepsTheScannedFilesType(t *testing.T) {
+	ctx := context.Background()
+	s, _ := catalogServiceFixture(t)
+	s.kitHost = true
+	s.uploadTimeout = time.Minute
+	root := catalog.Root{ID: "gb", System: protocol.SystemGameBoy, Path: t.TempDir()}
+	if err := os.WriteFile(filepath.Join(root.Path, "Links (Europe).GB"), bytes.Repeat([]byte{3}, 1024), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var packed bytes.Buffer
+	archive := zip.NewWriter(&packed)
+	member, err := archive.Create("roms/Tetromino.gb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := member.Write(bytes.Repeat([]byte{4}, 1024)); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root.Path, "Packed.zip"), packed.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := s.catalog.(*catalog.Store)
+	if _, err := (catalog.Scanner{Store: store}).Scan(ctx, []catalog.Root{root}); err != nil {
+		t.Fatal(err)
+	}
+	s.rootsByID = map[string]catalog.Root{root.ID: root}
+	s.preparer = &romsource.Preparer{StagingRoot: t.TempDir()}
+	raw := colecoLibraryPackageFixture(t)
+	pkg, _, err := s.corePackages.Import(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.kitHostInventory = func(context.Context) ([]localcores.Core, error) {
+		return []localcores.Core{{CoreID: pkg.Descriptor.Core.ID, PackageID: pkg.PackageID}}, nil
+	}
+	games, err := store.Games(ctx)
+	if err != nil || len(games) != 2 {
+		t.Fatalf("games=%+v err=%v", games, err)
+	}
+	want := map[string]string{"Links (Europe).GB": "Links (Europe).gb", "Packed.zip": "Packed.gb"}
+	for _, game := range games {
+		entry, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
+		if err != nil || len(entry.Media) != 1 || entry.Media[0].Role != "blob" || entry.Media[0].Name != want[game.RelativePath] {
+			t.Fatalf("%s: entry=%+v err=%v", game.RelativePath, entry, err)
+		}
+		if again, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID); err != nil || again.GameID != entry.GameID {
+			t.Fatalf("%s again: entry=%+v err=%v", game.RelativePath, again, err)
+		}
+		// Older kit software made this game's entry without the name. It gets
+		// the name and stays the game's entry, so its saves stay too.
+		mediaID := entry.Media[0].MediaID
+		identity := fmt.Sprintf("%x", sha256.Sum256([]byte(pkg.PackageID+"\x00"+game.ID+"\x00"+mediaID)))
+		if err := store.ForgetKitHostEntry(ctx, identity, entry.GameID); err != nil {
+			t.Fatal(err)
+		}
+		older, err := store.CreateKitHostEntry(ctx, "Older "+game.Title, entry.CoreID, pkg.PackageID, []catalog.SlotMedia{{Role: "blob", MediaID: mediaID}}, catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: game.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			named, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
+			if err != nil || named.GameID != older.GameID || named.Media[0].Name != want[game.RelativePath] {
+				t.Fatalf("%s from older software: entry=%+v err=%v", game.RelativePath, named, err)
+			}
+		}
+		if source, generated, err := store.KitHostPlaySource(ctx, older.GameID); err != nil || !generated || source != game.ID {
+			t.Fatalf("%s from older software: source=%q generated=%v err=%v", game.RelativePath, source, generated, err)
+		}
 	}
 }
 

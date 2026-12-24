@@ -11,6 +11,11 @@ import (
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
+// displayRefusedNotice starts the notice of a refused display request. It
+// stands until a later request succeeds: a machine that is still starting
+// refuses the first few.
+const displayRefusedNotice = "HDMI controls unavailable: "
+
 // beginCoordinatedSessionDisplayLocked sends a normal host request without
 // holding the launcher fence; the target callback owns that fence for both
 // local and externally initiated requests.
@@ -42,12 +47,18 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			err = errors.New("target did not confirm launcher display coordination")
 		}
 		if err != nil {
-			a.status = "HDMI controls unavailable: " + err.Error()
+			a.status = displayRefusedNotice + err.Error()
 			a.roomSessionNotice = a.status
 			a.kickSessionPollLocked()
 			return
 		}
 		a.applySessionLocked(result)
+		if strings.HasPrefix(a.roomSessionNotice, displayRefusedNotice) {
+			if a.status == a.roomSessionNotice {
+				a.status = ""
+			}
+			a.roomSessionNotice = ""
+		}
 		if openTape && target == protocol.SessionDisplayFocused && a.roomDuringPlay && !a.tapePickerOpen {
 			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()

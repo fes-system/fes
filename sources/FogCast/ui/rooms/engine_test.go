@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -63,14 +64,14 @@ func (f *fakeServices) QueryGames(_ context.Context, q hostclient.GameListQuery,
 	f.queries = append(f.queries, q)
 	f.queryLimits = append(f.queryLimits, max)
 	games := f.games
-	if q.Platform != "" || len(q.CoreIDs) > 0 {
+	if len(q.Platforms) > 0 || len(q.CoreIDs) > 0 {
 		wanted := make(map[string]struct{}, len(q.CoreIDs))
 		for _, coreID := range q.CoreIDs {
 			wanted[coreID] = struct{}{}
 		}
 		games = make([]hostclient.Game, 0)
 		for _, game := range f.games {
-			if q.Platform != "" && game.System != q.Platform {
+			if len(q.Platforms) > 0 && !slices.Contains(q.Platforms, game.System) {
 				continue
 			}
 			if len(wanted) > 0 {
@@ -970,7 +971,7 @@ end`
 	stepUntil(t, r, func(Frame) bool {
 		return r.L.GetGlobal("games").Type().String() == "table" && r.L.GetGlobal("plats").Type().String() == "table"
 	})
-	if qs := svc.recorded(); len(qs) != 1 || qs[0].Platform != "snes" || qs[0].Sort != "title" {
+	if qs := svc.recorded(); len(qs) != 1 || !slices.Equal(qs[0].Platforms, []string{"snes"}) || qs[0].Sort != "title" {
 		t.Fatalf("queries %+v", qs)
 	}
 	if g, ok := r.CachedGame("snes-zelda"); !ok || g.Title != "Zelda" {

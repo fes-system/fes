@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,7 +54,7 @@ type retryHomeServices struct {
 }
 
 func (s *retryHomeServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
-	match := q.Platform == "fpga" && q.Collection == ""
+	match := slices.Equal(q.Platforms, []string{"fpga"}) && q.Collection == ""
 	if match {
 		match = false
 		for _, id := range q.CoreIDs {
@@ -213,7 +214,7 @@ type mixedRetryHomeServices struct {
 
 func (s *mixedRetryHomeServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	var family string
-	if q.Platform == "fpga" && q.Collection == "" {
+	if slices.Equal(q.Platforms, []string{"fpga"}) && q.Collection == "" {
 		for _, id := range q.CoreIDs {
 			if id == "fes.zx81" || id == "fes.c64" {
 				family = id
@@ -349,7 +350,7 @@ type staleRetryHomeServices struct {
 
 func (s *staleRetryHomeServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {
 	zx := false
-	if q.Platform == "fpga" && q.Collection == "" {
+	if slices.Equal(q.Platforms, []string{"fpga"}) && q.Collection == "" {
 		for _, id := range q.CoreIDs {
 			zx = zx || id == "fes.zx81"
 		}
