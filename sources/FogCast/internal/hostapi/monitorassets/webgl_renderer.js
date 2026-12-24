@@ -1,8 +1,17 @@
 const VERT_SRC = `#version 300 es
 in vec2 aPos;
+uniform int uRot;
 out vec2 vUV;
 void main() {
-  vUV = vec2((aPos.x + 1.0) * 0.5, (1.0 - aPos.y) * 0.5);
+  float u = (aPos.x + 1.0) * 0.5;
+  float v = (1.0 - aPos.y) * 0.5;
+  if (uRot == 1) {
+    vUV = vec2(v, 1.0 - u);
+  } else if (uRot == 3) {
+    vUV = vec2(1.0 - v, u);
+  } else {
+    vUV = vec2(u, v);
+  }
   gl_Position = vec4(aPos, 0.0, 1.0);
 }`;
 
@@ -33,12 +42,16 @@ export class VideoRenderer {
     this.width = 0;
     this.height = 0;
     this.filter = "pixelated";
+    this.rotation = 0;
     this.gl = null;
     this.program = null;
     this.texture = null;
     this.buffer = null;
+    this.rotLoc = null;
     this.ctx2d = null;
     this.imageData = null;
+    this.scratchCanvas = null;
+    this.scratchCtx = null;
     this.disposed = false;
     this._initGL();
   }
@@ -99,11 +112,14 @@ export class VideoRenderer {
 
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, "uTex"), 0);
+    const rotLoc = gl.getUniformLocation(program, "uRot");
+    gl.uniform1i(rotLoc, 0);
 
     this.gl = gl;
     this.program = program;
     this.buffer = buffer;
     this.texture = texture;
+    this.rotLoc = rotLoc;
   }
 
   get backend() {
@@ -112,12 +128,85 @@ export class VideoRenderer {
 
   setFilter(mode) {
     this.filter = mode === "smooth" ? "smooth" : "pixelated";
-    if (!this.gl || !this.texture) return;
+    if (!this.gl || !this.texture) {
+      if (this.ctx2d && this.imageData && this.width > 0 && this.height > 0 && (this.rotation === 90 || this.rotation === 270)) {
+        this._draw2D();
+      }
+      return;
+    }
     const gl = this.gl;
     const f = this.filter === "smooth" ? gl.LINEAR : gl.NEAREST;
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
+  }
+
+  setRotation(deg) {
+    const next = deg === 90 ? 90 : (deg === 270 ? 270 : 0);
+    if (this.rotation === next) return;
+    this.rotation = next;
+    if (this.disposed || this.width <= 0 || this.height <= 0) return;
+    if (this.gl && !this.gl.isContextLost()) {
+      this._drawGL();
+    } else if (this.ctx2d && this.imageData) {
+      this._draw2D();
+    }
+  }
+
+  _drawGL() {
+    const gl = this.gl;
+    const swapped = this.rotation === 90 || this.rotation === 270;
+    const outW = swapped ? this.height : this.width;
+    const outH = swapped ? this.width : this.height;
+    if (this.canvas.width !== outW || this.canvas.height !== outH) {
+      this.canvas.width = outW;
+      this.canvas.height = outH;
+    }
+    gl.viewport(0, 0, outW, outH);
+    gl.useProgram(this.program);
+    const rotCode = this.rotation === 90 ? 1 : (this.rotation === 270 ? 3 : 0);
+    gl.uniform1i(this.rotLoc, rotCode);
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  _draw2D() {
+    const w = this.width;
+    const h = this.height;
+    if (this.rotation === 0) {
+      if (this.canvas.width !== w || this.canvas.height !== h) {
+        this.canvas.width = w;
+        this.canvas.height = h;
+      }
+      this.ctx2d.putImageData(this.imageData, 0, 0);
+      return;
+    }
+    if (!this.scratchCanvas) {
+      this.scratchCanvas = document.createElement("canvas");
+      this.scratchCtx = this.scratchCanvas.getContext("2d", { alpha: false });
+    }
+    if (!this.scratchCtx) return;
+    if (this.scratchCanvas.width !== w || this.scratchCanvas.height !== h) {
+      this.scratchCanvas.width = w;
+      this.scratchCanvas.height = h;
+    }
+    this.scratchCtx.putImageData(this.imageData, 0, 0);
+    if (this.canvas.width !== h || this.canvas.height !== w) {
+      this.canvas.width = h;
+      this.canvas.height = w;
+    }
+    const ctx = this.ctx2d;
+    ctx.save();
+    ctx.imageSmoothingEnabled = this.filter === "smooth";
+    if (this.rotation === 90) {
+      ctx.translate(h, 0);
+      ctx.rotate(Math.PI / 2);
+    } else {
+      ctx.translate(0, w);
+      ctx.rotate(-Math.PI / 2);
+    }
+    ctx.drawImage(this.scratchCanvas, 0, 0);
+    ctx.restore();
   }
 
   renderRGB24(width, height, pixels) {
@@ -130,23 +219,19 @@ export class VideoRenderer {
       if (gl.isContextLost()) {
         return;
       }
-      const resized = width !== this.width || height !== this.height;
-      if (resized) {
+      const texResized = width !== this.width || height !== this.height;
+      if (texResized) {
         this.width = width;
         this.height = height;
-        this.canvas.width = width;
-        this.canvas.height = height;
-        gl.viewport(0, 0, width, height);
       }
       gl.bindTexture(gl.TEXTURE_2D, this.texture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      if (resized) {
+      if (texResized) {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, width, height, 0, gl.RGB, gl.UNSIGNED_BYTE, pixels);
       } else {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGB, gl.UNSIGNED_BYTE, pixels);
       }
-      gl.useProgram(this.program);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      this._drawGL();
       return;
     }
 
@@ -154,8 +239,6 @@ export class VideoRenderer {
     if (width !== this.width || height !== this.height || !this.imageData) {
       this.width = width;
       this.height = height;
-      this.canvas.width = width;
-      this.canvas.height = height;
       this.imageData = this.ctx2d.createImageData(width, height);
     }
     const dst = this.imageData.data;
@@ -166,7 +249,7 @@ export class VideoRenderer {
       dst[d + 2] = pixels[s + 2];
       dst[d + 3] = 255;
     }
-    this.ctx2d.putImageData(this.imageData, 0, 0);
+    this._draw2D();
   }
 
   clear() {
@@ -190,9 +273,12 @@ export class VideoRenderer {
       this.texture = null;
       this.buffer = null;
       this.program = null;
+      this.rotLoc = null;
       this.gl = null;
     }
     this.ctx2d = null;
     this.imageData = null;
+    this.scratchCanvas = null;
+    this.scratchCtx = null;
   }
 }
