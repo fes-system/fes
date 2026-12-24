@@ -1612,7 +1612,8 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
     for name in names:
         if name in OUT_OF_DISPATCH:
             continue
-        if _board_reserved_by_earlier(name, my_id, live_tickets, sw):
+        reserved = _board_reserved_by_earlier(name, my_id, live_tickets, sw)
+        if reserved and not menu_down_ok:
             continue
         board = active[name]
         fds: list[int] = []
@@ -1631,7 +1632,9 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
                 continue
             keep_out = _keep_out(board)
             if keep_out == MENU_DOWN and menu_down_ok:
-                keep_out = ""
+                keep_out = ""  # The earlier jobs cannot have this kit before it is repaired.
+            elif reserved:
+                continue
             _note_keep_out(board, keep_out)
             if keep_out:
                 continue

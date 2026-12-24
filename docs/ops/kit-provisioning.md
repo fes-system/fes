@@ -85,7 +85,8 @@ job runs, the kit's Home screen shows the `--owner` name.
 It also passes over a kit whose Menu is not up (no
 `/run/fogcast/software/launcher-ready.json`), whatever the status file says.
 `--queue` lists such kits under `not_taking_jobs`. A job that repairs one names
-it with `--kit` and passes `--menu-down-ok`.
+it with `--kit` and passes `--menu-down-ok`; it goes before the jobs that wait
+for that kit.
 
 `--needs-video` values, from `de25_pool.py`:
 
