@@ -132,10 +132,10 @@ module pcp5_system_exec (
     // the raw head and ahead lines, and the one decode took becomes the next
     // head. A transfer elsewhere leaves a head that is not at pc, replaced
     // from the live lines.
-    function automatic logic [4:0] remaining_at(input logic [5:0] total, input logic [3:0] step);
+    function automatic logic [4:0] remaining_at(input logic [5:0] total, input logic [4:0] step);
         logic [5:0] rem;
-        if (total <= {2'b0,step}) return 5'd0;
-        rem = total - {2'b0,step};
+        if (total <= {1'b0,step}) return 5'd0;
+        rem = total - {1'b0,step};
         return rem >= 6'd16 ? 5'd16 : rem[4:0];
     endfunction
     function automatic logic [127:0] cut_line_bytes(
@@ -153,11 +153,13 @@ module pcp5_system_exec (
     logic [3:0] head_length;
     pcp5_fp_geometry_pkg::geometry_t head_fp_geometry;
     // A line reaches the head on the edge the window takes it. The line
-    // holding pc gives a head as far as its own end. The line after it
+    // holding pc gives a head as far as its own end, or a whole one if the
+    // window already holds the line after it. That line, as it arrives,
     // completes a head at pc that ended there, or the packet that follows
-    // one instruction of that head.
+    // the one instruction or the pair decode took from that head.
     wire [3:0] arriving_offset = fetch_addr[3:0];
     wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
+    wire [4:0] arriving_head_count = insn_ahead_held ? 5'd16 : arriving_count;
     wire [127:0] next_head_line  = insn_any ? insn_head_line : insn_arriving_line;
     wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line :
                                    insn_arriving_ahead ? insn_arriving_line : 128'd0;
@@ -168,8 +170,8 @@ module pcp5_system_exec (
     wire [3:0] front_u_length = head_length;
     wire pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry = head_fp_geometry;
     // The head's own length, or its x87 length, reaches the packet after it;
-    // that packet's length reaches the one after a pair. A pair ending
-    // sixteen or more bytes on leaves no successor here.
+    // that packet's length reaches the one after a pair. Decode takes no more
+    // than the sixteen bytes of the head, so both start in these two lines.
     wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
     wire [39:0] v_head_tap = 40'(head_bytes >> {head_length, 3'b000});
     wire [3:0] v_head_length;
@@ -184,30 +186,31 @@ module pcp5_system_exec (
     // says last whether it paired, so flat_pair only picks one at the head regs.
     wire [127:0] tap0_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset});
     (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_one});
-    (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_two[3:0]});
+    (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + step_two);
     (* keep *) wire [31:0] single_head_eip = flat_fetch + 32'(step_one);
-    (* keep *) wire [31:0] pair_head_eip = flat_fetch + 32'(step_two[3:0]);
+    (* keep *) wire [31:0] pair_head_eip = flat_fetch + 32'(step_two);
     wire [4:0] tap0_count = insn_extent >= 6'd16 ? 5'd16 : insn_extent[4:0];
     wire [4:0] tap0_room = code_room >= 6'd16 ? 5'd16 : code_room[4:0];
-    (* keep *) wire [4:0] single_head_count = remaining_at(insn_extent, step_one);
-    (* keep *) wire [4:0] pair_head_count = remaining_at(insn_extent, step_two[3:0]);
-    (* keep *) wire [4:0] single_head_room = remaining_at(code_room, step_one);
-    (* keep *) wire [4:0] pair_head_room = remaining_at(code_room, step_two[3:0]);
+    (* keep *) wire [4:0] single_head_count = remaining_at(insn_extent, {1'b0, step_one});
+    (* keep *) wire [4:0] pair_head_count = remaining_at(insn_extent, step_two);
+    (* keep *) wire [4:0] single_head_room = remaining_at(code_room, {1'b0, step_one});
+    (* keep *) wire [4:0] pair_head_room = remaining_at(code_room, step_two);
     wire [3:0] tap0_length, single_head_length, pair_head_length;
     pcp5_u_length tap0_predecode (.bytes(tap0_bytes[39:0]), .u_length(tap0_length));
     pcp5_u_length single_predecode (.bytes(single_head_bytes[39:0]), .u_length(single_head_length));
     pcp5_u_length pair_predecode (.bytes(pair_head_bytes[39:0]), .u_length(pair_head_length));
     pcp5_fp_geometry_pkg::geometry_t tap0_fp_geometry, single_head_fp_geometry, pair_head_fp_geometry;
     if (STAGE_FP_GEOMETRY) begin : tap_x87
-        wire [4:0] tap0_fp_count = insn_arriving_head ? arriving_count : join_head ? 5'd16 : tap0_count;
+        wire [4:0] tap0_fp_count = insn_arriving_head ? arriving_head_count : join_head ? 5'd16 : tap0_count;
         wire [4:0] tap0_fp_room = join_head ? head_room : tap0_room;
         wire [4:0] single_fp_count = join_next ? 5'd16 : single_head_count;
+        wire [4:0] pair_fp_count = join_next ? 5'd16 : pair_head_count;
         pcp5_fp_geometry tap0_decode (.bytes(tap0_bytes[31:0]),
             .count(tap0_fp_count), .room(tap0_fp_room), .geometry(tap0_fp_geometry));
         pcp5_fp_geometry single_decode (.bytes(single_head_bytes[31:0]),
             .count(single_fp_count), .room(single_head_room), .geometry(single_head_fp_geometry));
         pcp5_fp_geometry pair_decode (.bytes(pair_head_bytes[31:0]),
-            .count(pair_head_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
+            .count(pair_fp_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
     end else begin : no_tap_x87
         assign tap0_fp_geometry = '0;
         assign single_head_fp_geometry = '0;
@@ -381,25 +384,17 @@ module pcp5_system_exec (
                 // The byte extent and x87 interpretation are one snapshot.
                 if (flat_pair) begin
                     head_eip <= pair_head_eip;
-                    head_valid <= !step_two[4] && pair_head_count != 0;
+                    head_valid <= join_next || pair_head_count != 0;
                     head_bytes <= pair_head_bytes;
-                    head_count <= pair_head_count;
+                    head_count <= join_next ? 5'd16 : pair_head_count;
                     head_room <= pair_head_room;
                     head_length <= pair_head_length;
                     if (STAGE_FP_GEOMETRY) head_fp_geometry <= pair_head_fp_geometry;
-                end else if (join_next) begin
-                    head_eip <= single_head_eip;
-                    head_valid <= 1;
-                    head_bytes <= single_head_bytes;
-                    head_count <= 5'd16;
-                    head_room <= single_head_room;
-                    head_length <= single_head_length;
-                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= single_head_fp_geometry;
                 end else begin
                     head_eip <= single_head_eip;
-                    head_valid <= single_head_count != 0;
+                    head_valid <= join_next || single_head_count != 0;
                     head_bytes <= single_head_bytes;
-                    head_count <= single_head_count;
+                    head_count <= join_next ? 5'd16 : single_head_count;
                     head_room <= single_head_room;
                     head_length <= single_head_length;
                     if (STAGE_FP_GEOMETRY) head_fp_geometry <= single_head_fp_geometry;
@@ -408,7 +403,7 @@ module pcp5_system_exec (
                 head_valid <= 1;
                 head_eip <= flat_fetch;
                 head_bytes <= tap0_bytes;
-                head_count <= arriving_count;
+                head_count <= arriving_head_count;
                 head_room <= tap0_room;
                 head_length <= tap0_length;
                 if (STAGE_FP_GEOMETRY) head_fp_geometry <= tap0_fp_geometry;
@@ -434,12 +429,12 @@ module pcp5_system_exec (
     // shifted window across every valid byte, and that the registered-head
     // V-length shortcut matches the live stream whenever a pair finishes.
     wire [255:0] ref_next_wide = {next_ahead_line, next_head_line};
-    wire [247:0] ref_next_window = 248'(ref_next_wide >> {arriving_offset, 3'b000});
+    wire [255:0] ref_next_window = ref_next_wide >> {arriving_offset, 3'b000};
     wire [127:0] ref_tap0_bytes = ref_next_window[127:0];
     wire [127:0] ref_single_bytes = 128'(ref_next_window >> {step_one, 3'b000});
-    wire [127:0] ref_pair_bytes = 128'(ref_next_window >> {step_two[3:0], 3'b000});
-    wire [5:0] ref_next_extent = insn_arriving_head ? {1'b0, arriving_count} :
-                                 insn_arriving_ahead ? (6'd32 - {2'b0, arriving_offset}) : insn_extent;
+    wire [127:0] ref_pair_bytes = 128'(ref_next_window >> {step_two, 3'b000});
+    wire [5:0] ref_next_extent = insn_arriving_head && !insn_ahead_held ? {1'b0, arriving_count} :
+                                 insn_arriving_head || insn_arriving_ahead ? (6'd32 - {2'b0, arriving_offset}) : insn_extent;
     wire [127:0] ref_single_mask = ref_next_extent >= {2'b0, step_one} + 6'd16 ? '1 :
                                    ref_next_extent <= {2'b0, step_one} ? '0 :
                                    ~({128{1'b1}} << {(ref_next_extent - {2'b0, step_one}), 3'b000});
@@ -454,10 +449,14 @@ module pcp5_system_exec (
             assert ((tap0_bytes & ref_tap0_mask) == (ref_tap0_bytes & ref_tap0_mask));
         if (head_updates && flat_finish && !flat_pair)
             assert ((single_head_bytes & ref_single_mask) == (ref_single_bytes & ref_single_mask));
-        if (head_updates && flat_finish && flat_pair && !step_two[4])
+        if (head_updates && flat_finish && flat_pair)
             assert ((pair_head_bytes & ref_pair_mask) == (ref_pair_bytes & ref_pair_mask));
         if (head_updates && flat_finish && flat_pair)
             assert (second_step == single_head_length);
+        if (head_updates && flat_finish)
+            assert ((flat_pair ? step_two : {1'b0, step_one}) <= head_count);
+        if (head_updates && flat_finish && join_next)
+            assert (remaining_at(ref_next_extent, flat_pair ? step_two : {1'b0, step_one}) == 5'd16);
     end
 `endif
 

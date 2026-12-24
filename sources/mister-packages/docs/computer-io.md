@@ -630,7 +630,16 @@ controller formats: cylinders 40 or 80, heads 1 or 2, and 8, 9, 15, 18, 21
 or 36 sectors per track, with size = cylinders × heads × sectors per track ×
 512 (160K, 180K, 320K, 360K, 720K, 1.2M, 1.44M, 1.68M DMF and 2.88M). Which
 drive takes which format is the machine's, not the ABI's: the host refuses a
-disk the drive cannot read. A floppy has no dirty map: DiskInfo field 4 reads
+disk the drive cannot read.
+
+The interface says nothing about the drives' kind. An Amiga declares it with
+`fes.media.pc-floppy-adf` 1.0, which is required and adds no unit, operation or
+capability bit: units 1 and 2 are then DF0: and DF1:, and each takes only an ADF
+of 901,120 bytes (80 cylinders, 2 heads, 11 sectors per track), which no PC drive
+takes. DiskInfo reports 901,120 as both the minimum and the maximum. A DE25
+package can declare it; the DE10 runtime refuses it.
+
+A floppy has no dirty map: DiskInfo field 4 reads
 0 and DiskDirty stays unit 0's.
 
 The operations differ from the ATA disk's only in when they are valid:

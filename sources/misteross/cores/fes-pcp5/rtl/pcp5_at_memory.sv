@@ -54,7 +54,8 @@ module pcp5_at_memory #(
     // none on two clocks running. Its page was promised by an early store.
     input logic cpu_commit,
     output logic cpu_store_busy, cpu_store_room,
-    // The reply as the held request's owner sees it, which ends the hold.
+    // The reply as the held request's owner sees it, which ends the hold. A
+    // store its owner commits has none, so its commit ends the hold.
     input logic cpu_hold_ready,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first

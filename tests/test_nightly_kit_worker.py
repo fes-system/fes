@@ -199,8 +199,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
         """Stand in for de25_pool.py --run: its own routing, over the test's ledgers."""
         need = options[options.index("--needs-video") + 1]
         only = options[options.index("--kit") + 1] if "--kit" in options else None
-        for serial in worker.de25_pool._ticket_candidates(False if need == "no" else need, only):
-            ledger = self.kit_status / f"de25-{serial}-STATUS.md"
+        boards = worker.de25_pool.discover_boards(self.kit_status)
+        for serial in worker.de25_pool._ticket_candidates(False if need == "no" else need, only, boards=boards,
+                                                          joined_kits="--joined-kits" in options):
+            ledger = boards[serial]["status"]
             if ledger.exists() and "KIT D25 FREE" in ledger.read_text():
                 return serial
         if "--wait-timeout" in options:
@@ -683,6 +685,40 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertIn("invalid package revision", str(error))
         self.assertEqual(self.driver_calls, [])
 
+    def test_distribution_request_must_match_its_simulation_receipt(self):
+        folder, _build = self.configure()
+        self.request["distribution"] = "d" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        # The receipt is fes's own nightly's, which names no distribution commit.
+        with patch.object(worker, "check_distribution"):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("different distribution commits", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_distribution_checkout_must_be_the_requested_commit(self):
+        pins = Path(self.temporary.name) / "pins"
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                                       "commit", "-q", "--allow-empty", "-m", "pins"]):
+            REAL_SUBPROCESS_RUN(["git", "-C", pins, *args] if pins.exists() else ["git", *args, pins],
+                                check=True)
+        commit = REAL_SUBPROCESS_RUN(["git", "-C", pins, "rev-parse", "HEAD"], capture_output=True,
+                                     text=True, check=True).stdout.strip()
+        # check_output runs through subprocess.run, which setUp replaces.
+        with patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+                patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
+            worker.check_distribution({})
+            with patch.dict(os.environ, {"FES_DISTRIBUTION": str(pins)}):
+                worker.check_distribution({"distribution": commit})
+                for request, message in (({}, "names no distribution"),
+                                         ({"distribution": "f" * 40}, "not the request's distribution"),
+                                         ({"distribution": "pins"}, "invalid distribution commit")):
+                    with self.subTest(request=request), self.assertRaisesRegex(ValueError, message):
+                        worker.check_distribution(request)
+            with self.assertRaisesRegex(ValueError, "invalid distribution commit"):
+                worker.check_distribution({"distribution": commit})
+
     def native_request(self, folder, build, assembled="f" * 40, native=None):
         """Turn the configured request into a native family cell built in an assembled tree."""
         self.request["native"] = native or dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,
@@ -940,6 +976,19 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "TRWU8K03")
         self.assertEqual(self.driver_calls, ["K03"])
         self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
+    def test_a_joined_kit_takes_a_cell_before_the_capture_kit(self):
+        self.configure(board="de25-nano", kits=("DE25",), core="fes.c64")
+        self.set_status("CBL", "## KIT D25 IN USE — busy")
+        self.set_status("D25", "## KIT D25 FREE")
+        (self.kit_status / "joined-de25-NET254461-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-461\n")
+        with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.kit_status)}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        receipt = json.loads(raw)
+        self.assertEqual((receipt["kit"], self.driver_calls), ("NET254461", ["461"]))
+        self.assertTrue(nq.kit_matches(receipt["kit"], self.request["hil"]["kits"]))
+        self.assertFalse(nq.kit_matches(receipt["kit"], ["DE10"]))
 
 
 class NightlyRunsTest(unittest.TestCase):

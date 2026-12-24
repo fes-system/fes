@@ -103,7 +103,13 @@ PCXT_PLL = ('boards/de25nano/pcxt/machine_pll.ip', '926daec94bdc3e30886675f992a5
 MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.spectrum-plus3': SHARED_PLL,
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
                 'fes.pcxt-dos': PCXT_PLL}
-PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
+# The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
+# IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
+# every model's.
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200')
+                    for standard in ('', '-ntsc'))
+PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
+                  'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
                   'fes.pcp5': 'boards/de25nano/pcp5/clocks.py',
                   'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
 # Every MiSTer port shares the DE25 MiSTer shell's PLL. Its machine clock is
@@ -154,7 +160,7 @@ MACHINE_SOURCES = {
 }
 # Machines, beside every MiSTer port, wired with separate left/right PCM channels into the same unchanged
 # fes_de25_machine_audio/fes_audio_output/fes_audio_i2s RTL and PLL IPs.
-STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5'}
+STEREO_AUDIO_CORES = {'fes.pc386', 'fes.pcp5', *AMIGA_CORES}
 
 
 def require(condition, message):

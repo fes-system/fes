@@ -733,6 +733,7 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			if !protocol.DeclaresPcFloppy(desc) {
 				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare PC floppy drives", Phase: "request"}
 			}
+			adf := protocol.DeclaresPcFloppyAdf(desc)
 			seenWritable := make(map[string]struct{})
 			floppies := make([]StagedFloppyLaunch, 0, len(machine.Floppies))
 			for _, f := range machine.Floppies {
@@ -743,13 +744,12 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				if !probe.Staged {
 					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "floppy image is not staged on the kit", Phase: "admission"}
 				}
-				drive, ok := protocol.PcFloppyDrive(probe.Size)
-				if !ok || drive != f.Unit {
-					return protocol.PcFloppySizeError(f.Unit, probe.Size)
+				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, adf) {
+					return protocol.PcFloppySizeError(f.Unit, probe.Size, adf)
 				}
 				if !f.WriteProtected {
 					if _, dup := seenWritable[f.SHA256]; dup {
-						return &protocol.APIError{Code: protocol.CodeIncompatibleData, Message: "same floppy cannot be writable in both A: and B:", Phase: "request"}
+						return &protocol.APIError{Code: protocol.CodeIncompatibleData, Message: "same floppy cannot be writable in both drives", Phase: "request"}
 					}
 					seenWritable[f.SHA256] = struct{}{}
 				}
@@ -829,9 +829,8 @@ func (t controllableProgramTarget) InsertLibraryMedia(ctx context.Context, size 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, b.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		drive, ok := protocol.PcFloppyDrive(size)
-		if !ok || drive != b.Unit {
-			return st, protocol.PcFloppySizeError(b.Unit, size)
+		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(b.Unit, size, adf) {
+			return st, protocol.PcFloppySizeError(b.Unit, size, adf)
 		}
 	}
 	data, err := readExactMedia(ctx, size, r)

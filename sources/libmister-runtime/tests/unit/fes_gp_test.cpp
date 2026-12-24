@@ -9,6 +9,7 @@
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/linux/de25_computer_mmio.hpp"
 #include "de25_standard_descriptor.hpp"
@@ -3928,6 +3929,129 @@ void TestRetainedStandardMachineGuards()
 	assert(spec_cap.driver.EnsureRetainedComputerSaved(spec_cap.descriptor, kComputerDeadline).ok());
 }
 
+struct FakeCoreV2Mmio final : mister::native::Mmio {
+	std::uint64_t caps = 0;
+	std::string build_id = "0123456789abcdef0011223344556677";
+	bool toggle = false;
+	std::uint32_t gpi = mister::native::generated::FesCoreSignature;
+	std::array<std::uint16_t, 8> video = {320, 240, 4, 3, 0, 60000, 0, 1};
+	std::uint32_t wall_clock_writes = 0;
+	std::uint32_t last_wall_clock_op = 0;
+	struct Unit {
+		bool present = false, rom_load = false, hot_swap = false, writable = false;
+		std::uint16_t state = 1, epoch = 0;
+		std::uint32_t min = 4, max = 64;
+	} units[8]{};
+	mister::Error Read32(std::uint32_t, std::uint32_t* value) override { *value = gpi; return {}; }
+	mister::Error Write32(std::uint32_t, std::uint32_t word) override {
+		const bool next = (word & mister::native::generated::FesCoreRequestMask) != 0;
+		if (next == toggle) return {};
+		toggle = next;
+		const std::uint32_t op = (word >> 24) & 0x7fu;
+		const std::uint32_t idx = (word >> 16) & 0xffu;
+		std::uint16_t resp = 0;
+		bool err = false;
+		using namespace mister::native::generated;
+		if (op == FesCoreOpcodeIdentity) {
+			if (idx == 0) resp = FesCoreIdentityMagic0;
+			else if (idx == 1) resp = FesCoreIdentityMagic1;
+			else if (idx == 2) resp = FesCoreTransportMajor;
+			else if (idx == 3) resp = FesCoreTransportMinor;
+			else if (idx == 4) resp = FesCoreAbiTag;
+			else if (idx == 5) resp = FesCoreAbiMajor;
+			else if (idx == 6) resp = FesCoreAbiMinor;
+			else if (idx == 7) resp = 4;
+			else if (idx >= 8 && idx < 16) {
+				const std::size_t off = (idx - 8) * 4;
+				const auto hex = [&](char c) -> std::uint16_t { return c <= '9' ? c - '0' : c - 'a' + 10; };
+				const std::uint16_t b0 = (hex(build_id[off]) << 4) | hex(build_id[off + 1]);
+				const std::uint16_t b1 = (hex(build_id[off + 2]) << 4) | hex(build_id[off + 3]);
+				resp = b0 | (b1 << 8);
+			} else if (idx >= 16 && idx < 20) {
+				resp = static_cast<std::uint16_t>((caps >> ((idx - 16) * 16)) & 0xffffu);
+			} else { err = true; resp = FesCoreErrorInvalidIndex; }
+		} else if (op == FesCoreOpcodeVideoInfo && idx < 8) {
+			resp = video[idx];
+		} else if (op == FesCoreOpcodeMediaInfo && idx < 64) {
+			const auto& u = units[idx / 8];
+			const std::uint32_t f = idx % 8;
+			const std::uint16_t flags = (u.rom_load ? FesCoreMediaFlagRomLoadOnlyMask : 0) |
+				(u.hot_swap ? FesCoreMediaFlagHotSwapMask : 0) |
+				(u.writable ? FesCoreMediaFlagWritableMask : 0);
+			if (!u.present) resp = 0;
+			else if (f == 0) resp = u.min & 0xffffu;
+			else if (f == 1) resp = u.min >> 16;
+			else if (f == 2) resp = u.max & 0xffffu;
+			else if (f == 3) resp = u.max >> 16;
+			else if (f == 4) resp = 512;
+			else if (f == 5) resp = u.state;
+			else if (f == 6) resp = flags;
+			else if (f == 7) resp = u.epoch;
+		} else if (op == FesCoreOpcodeWallClock && idx < FesCoreWallClockWordCount) {
+			last_wall_clock_op = op;
+			++wall_clock_writes;
+		} else {
+			err = true;
+			resp = FesCoreErrorInvalidOpcode;
+		}
+		gpi = FesCoreSignature | (toggle ? FesCoreAckMask : 0u) | (err ? FesCoreErrorMask : 0u) | resp;
+		return {};
+	}
+};
+
+void TestFesCoreV2IdentifyAndCartridgePlusDisk()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	FakeCoreV2Mmio mmio;
+	mmio.caps = FesCoreCapabilityVideoScanout | FesCoreCapabilityInputGamepad |
+		FesCoreCapabilityStorageRomLoad | FesCoreCapabilityStorageRemovable |
+		FesCoreCapabilityRtcWallClock;
+	mmio.units[0] = {true, true, false, false, FesCoreMediaStateEmpty, 0, 4, 64};
+	mmio.units[1] = {true, false, true, true, FesCoreMediaStateEmpty, 0, 4, 64};
+	TickClock clock;
+	FesGp gp(mmio, clock);
+	FesGpCoreDriver driver(gp);
+	CoreDescriptor desc;
+	desc.format = 6;
+	desc.core.id = "fes.pilot";
+	desc.build.id = mmio.build_id;
+	desc.abi = {FesCoreABIID, FesCoreABIMajor, FesCoreABIMinor};
+	desc.interfaces = {
+		{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+		{FesCoreInterfaceInputGamepadID, 1, 0, true},
+		{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		{FesCoreInterfaceRtcWallClockID, 1, 0, true},
+	};
+	desc.has_media = true;
+	mister::CoreMediaSlot c, d;
+	c.id = "cart"; c.kind = "cartridge"; c.transport = "rom-load"; c.target_index = 0; c.required = true;
+	d.id = "disk"; d.kind = "disk"; d.transport = "removable"; d.target_index = 1; d.hot_swap = true; d.writable = true;
+	desc.media.slots = {c, d};
+	CoreDriverContext ctx;
+	ctx.descriptor = &desc;
+	ctx.expected_core = desc.core.id;
+	driver.BeginSession();
+	CoreDriverResult res = driver.Identify(ctx, 1000);
+	assert(res.error.ok());
+	assert(driver.fes_core());
+	assert(driver.observed_capabilities64() == mmio.caps);
+	assert(driver.media_units().size() == 2);
+	assert(driver.media_units()[0].unit == 0 && driver.media_units()[0].interface.id == FesCoreInterfaceStorageRomLoadID);
+	assert(driver.media_units()[1].unit == 1 && driver.media_units()[1].interface.id == FesCoreInterfaceStorageRemovableID && driver.media_units()[1].saveable);
+	// Wall clock uses FesCoreOpcodeWallClock (0x3c), never fes.computer 0x1c.
+	std::tm when{};
+	when.tm_year = 2026 - 1900; when.tm_mon = 11; when.tm_mday = 24;
+	when.tm_hour = 12; when.tm_min = 30; when.tm_sec = 0; when.tm_wday = 4;
+	assert(driver.SetWallClock(when, 1000).ok());
+	assert(mmio.wall_clock_writes == FesCoreWallClockWordCount && mmio.last_wall_clock_op == FesCoreOpcodeWallClock);
+	// Capability mismatch rejected.
+	mmio.caps |= FesCoreCapabilityInputPointer;
+	driver.BeginSession();
+	assert(!driver.Identify(ctx, 1000).error.ok());
+}
+
 int main()
 {
     TestRetainedZx81SaveGuardDoesNotRequireEmptyMedia();
@@ -3986,6 +4110,7 @@ int main()
 	TestComputerInputValidationAndPartialRows();
 	TestComputerMediaFailuresEjectOnceAndStayReleased();
 	TestComputerEjectSeparatesBusyRejectionFromPostEjectReadFailure();
+	TestFesCoreV2IdentifyAndCartridgePlusDisk();
 	puts("fes_gp_test: all groups passed");
 	return 0;
 }

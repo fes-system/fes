@@ -283,8 +283,11 @@ LinuxDe25Menu::LinuxDe25Menu(Clock& c,De25MenuOperations& o,MenuDisplay& display
 // A session plane belongs to a standard computer or to a MiSTer port, whose
 // shell drives the same DE25 scanout display plane.
 static Error CheckDe25SessionContract(const CoreDescriptor& descriptor) {
- return descriptor.target.programming_profile=="de25-mister-shell-v1"?
-  CheckDe25MisterShellContract(descriptor):CheckDe25StandardComputerContract(descriptor);
+ if(descriptor.target.programming_profile=="de25-mister-shell-v1")
+  return CheckDe25MisterShellContract(descriptor);
+ if(descriptor.target.programming_profile=="de25-core-v2")
+  return CheckDe25CoreV2Contract(descriptor);
+ return CheckDe25StandardComputerContract(descriptor);
 }
 Error LinuxDe25Menu::BindSession(const CoreDescriptor& descriptor,std::uint64_t d) {
  Error e=CheckDe25SessionContract(descriptor);

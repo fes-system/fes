@@ -92,10 +92,16 @@ func (s *Service) insertBoundMediaUnitWithInterface(ctx context.Context, size in
 	if !b.Matches(prior) {
 		return prior, mediaUnchanged(protocol.MediaUnitIdentityError())
 	}
+	unit, _ := protocol.MediaUnit(prior.CorePackage, b.Unit)
+	if unit.Interface == protocol.PcFloppyInterface() {
+		// Which formats a floppy drive reads is the running machine's.
+		if err := validatePcFloppyUnitSize(b.Unit, size, protocol.PcFloppyUnitAdf(unit)); err != nil {
+			return prior, mediaUnchanged(err)
+		}
+	}
 	if !b.AcceptsSize(prior, size) {
 		return prior, mediaUnchanged(protocol.MediaUnitRequestError())
 	}
-	unit, _ := protocol.MediaUnit(prior.CorePackage, b.Unit)
 	if expected != nil && unit.Interface != *expected {
 		return prior, mediaUnchanged(protocol.DiskMediaRequestError())
 	}

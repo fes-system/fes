@@ -31,25 +31,41 @@ def de25_run(board):
     info = DE25_BOARDS.get(board) or {}
     if not info.get("joined"): return None
     return {"label": info["short"], "kit_arg": info["short"], "runner": "hil-de25-core.sh"}
+def claimed_kit(run_dir):
+    """Label of the kit the pool gave a run that was dispatched without one ("POOL"); None until it has a kit."""
+    try: token = (Path(run_dir) / "claimed-kit").read_text().strip()
+    except OSError: return None
+    return next((run["label"] for run in map(de25_run, DE25_BOARDS) if run and run["kit_arg"] == token), token or None)
+def settle_kit(e):
+    """Record the kit and baseline of a run that waited for any kit, once the pool has given it one."""
+    if e.get("kit") != "POOL": return
+    kit = claimed_kit(e["run_dir"])
+    if not kit: return
+    baseline = json.loads((Path(e["run_dir"]) / "baseline.json").read_text())
+    e.update(kit=kit, baseline=baseline, baseline_id=baseline_id(baseline))
 def de25_last_runs():
     """{kit label: start of its newest dispatched run}, from the run directories <pr>-<head8>-<kit>-<date>-<time>."""
     last = {}
     try:
         for p in (Q / "runs").iterdir():
             f = p.name.split("-")
-            if len(f) == 5 and f[0].isdigit(): last[f[2]] = max(last.get(f[2], ""), f[3] + f[4])
+            if len(f) != 5 or not f[0].isdigit(): continue
+            kit = claimed_kit(p) if f[2] == "POOL" else f[2]
+            if kit: last[kit] = max(last.get(kit, ""), f[3] + f[4])
     except OSError: pass
     return last
 def de25_choice(mode, free, switch=None):
     """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
     capture are equal, those that joined by themselves too: the one whose last run is oldest goes first, and the
-    capture kit takes the job only when none of them can. The person at a joined kit may hold it, so ask it."""
-    if mode not in ("network", "none"): return de25_choose(mode, free, switch)
+    capture kit takes the job only when none of them can. A kit may be held by its person or have no Menu, so ask it."""
+    if mode not in ("network", "none"):
+        board = de25_choose(mode, free, switch)
+        return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
     order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True) if b in free and de25_run(b)]
     capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
     order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
-    return next((b for b in order if not boards[b].get("joined") or not de25_keep_out(boards[b])), None)
+    return next((b for b in order if not de25_keep_out(boards[b])), None)
 # 2026-11-23 resume audit: manual jobs claim kits with the shared fes-hil lock set (the same paths as
 # ~/fes-hil/bin/release-stale-claim.py; DE10 manual holders take kit-status/kitX.lock + fes-hil/locks/lander-kitX.lock,
 # D25 jobs run hil-de25-core.sh which takes both STATUS locks). Dispatch treats a holder of ANY of these as busy.
@@ -225,6 +241,7 @@ def board_state(e):
         if b == "failed":
             return f"[{k}] blocked: build failed ({e.get('build_err', '')[:80]}; {details})"
         return f"[{k}] waiting on HIL @ {e['head'][:8]} ({details})"
+    if r == "running" and e.get("kit") == "POOL": return f"[{k}] waiting on HIL (waiting for any free DE25 kit, {e.get('run_dir')})"
     if r == "running": return f"[{k}] waiting on HIL (running kit {e.get('kit')}, {e.get('run_dir')})"
     if r == "queued": return f"[{k}] waiting on HIL (queued" + (f"; {e.get('last_note','')[-80:]})" if e.get("last_note") else ")")
     if backoff_active(e): return f"[{k}] HIL back-off: {e.get('notstarted_reason', 'NOTSTARTED retry delayed')}"
@@ -726,6 +743,7 @@ def main():
                 e["build"] = "ready"; gate(f"#{n} combined core+sw build ready for {s8}")
             elif r.startswith("FAIL") and not unit_active(f"hilq-build-{n}-{s8}.service"): e["build"] = "failed"; e["build_err"] = r[:200]; gate(f"#{n} build FAILED {s8}: {r[:120]}")
             elif e["build"] == "building" and not unit_active(f"hilq-build-{n}-{s8}.service"): e["build"] = "none"
+        if e["run"] == "running": settle_kit(e)
         if e["run"] == "running" and not unit_active(e["unit"]):
             v = (Path(e["run_dir"]) / "verdict").read_text().strip() if (Path(e["run_dir"]) / "verdict").exists() else "NOVERDICT"
             if v in ("NOTSTARTED", "NOVERDICT"):
@@ -847,7 +865,7 @@ def main():
         q = [x for x in q if x[0] not in manual]
         for k in ("D25",) + de10_kit_order():
             if k in blocked: continue
-            board = None
+            board = None; untied = False
             if k == "D25":
                 ok, why = True, ""
                 hold = Q / "DE25_HOLD"
@@ -860,6 +878,8 @@ def main():
                     if x is None:
                         busy = tuple(b for b in DE25_BOARDS if de25_run(b) and de25_pool_busy(b))
                         x, board, _ = pick_de25(cand, busy)
+                        # Every suitable kit is busy: wait in the pool for whichever comes free first.
+                        untied = x is not None
                     if x is None: ok = False
                     else: cand = [x]
                     if board and not de25_run(board):
@@ -871,21 +891,23 @@ def main():
             if not cand: continue
             if not ok: print(f"kit {'DE25 pool' if k == 'D25' else k} busy: {why}"); continue
             kit_arg = k
-            if board:
+            if untied: k = kit_arg = "POOL"
+            elif board:
                 k = de25_run(board)["label"]; kit_arg = de25_run(board).get("kit_arg", k)
             n, e = cand[0]; s8 = e["head"][:8]; ts = time.strftime("%Y%m%d-%H%M%S")
             baseline_path = (Path(DE25_BOARDS[board]["restore_baseline"]) if board else Q / "current.json")
-            baseline = json.loads(baseline_path.read_text())
+            baseline = None if untied else json.loads(baseline_path.read_text())
             rd = Q / f"runs/{n}-{s8}-{k}-{ts}"; u = f"hilq-run-{k}-{n}-{s8}-{ts}.service"
             runner = Q / (de25_run(board)["runner"] if board else RUNNER.get(e["kind"], "hil-run.sh"))
             if DRY:
                 print(f"DRY would run #{n} {s8} on kit {k} as {u}")
                 if board:
-                    print(f"  would claim {board} through de25_pool ({d25_wait_seconds()}s wait); DE25 runner has no dry-run mode")
+                    print(f"  would claim {'any suitable kit' if untied else board} through de25_pool ({d25_wait_seconds()}s wait); DE25 runner has no dry-run mode")
                 break
             if e.get("pc386_cells"): ensure_owner(rd, "exact-head pc386 kit run and restore evidence")
             else: rd.mkdir(parents=True)
-            (rd / "baseline.json").write_text(json.dumps(baseline, indent=1))
+            # An untied run gets its baseline.json from hilq-de25-pool.py, with its kit.
+            if not untied: (rd / "baseline.json").write_text(json.dumps(baseline, indent=1))
             if board:
                 wait_seconds = d25_wait_seconds()
                 args = ("--collect", "-p", "TimeoutStartSec=0", "-p", f"RuntimeMaxSec={d25_run_cap(e['build_dir']) + wait_seconds + 120}",
@@ -901,7 +923,8 @@ def main():
                 args = ("--collect", "-p", "TimeoutStartSec=0", *runner_env,
                         str(runner), k, n, e["head"], e["build_dir"], str(rd))
             if not start_unit(u, *args): break
-            e.update(run="running", kit=k, unit=u, run_dir=str(rd), started=now(), baseline=baseline, baseline_id=baseline_id(baseline)); gate(f"#{n} HIL running on kit {k} @ {e['head'][:8]} baseline={e['baseline_id']} ({rd})")
+            e.update(run="running", kit=k, unit=u, run_dir=str(rd), started=now(), baseline=baseline, baseline_id="unrecorded" if untied else baseline_id(baseline))
+            gate(f"#{n} HIL {'waiting for any free DE25 kit' if untied else f'running on kit {k}'} @ {e['head'][:8]} baseline={e['baseline_id']} ({rd})")
             break
     if d25_promote_lock: d25_promote_lock.close()
     if promote_lock: promote_lock.close()

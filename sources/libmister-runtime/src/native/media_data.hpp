@@ -12,9 +12,10 @@ constexpr std::size_t kMaximumMediaDataBytes =
 // fes.pc386-floppy.image: every pc386 floppy is keyed under unit 1, whichever
 // drive holds it (mister-packages docs/media-data.md).
 constexpr std::uint8_t kPc386FloppyNamespaceUnit = 1;
-// A size is one of the PC formats fes.media.pc-floppy admits.
+// A size is a format some machine's fes.media.pc-floppy drives read.
+constexpr std::uint32_t kAdfFloppyBytes = 901120;
 inline bool PcFloppySizeAdmitted(std::size_t bytes) {
-    for (std::size_t size : {163840u, 184320u, 327680u, 368640u, 737280u, 1228800u, 1474560u, 1720320u, 2949120u})
+    for (std::size_t size : {163840u, 184320u, 327680u, 368640u, 737280u, 901120u, 1228800u, 1474560u, 1720320u, 2949120u})
         if (bytes == size) return true;
     return false;
 }

@@ -290,19 +290,19 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 			continue
 		}
 		switch contract.ID {
-		case "fes.gamepad.ports":
+		case "fes.gamepad.ports", "fes.input.gamepad":
 			ports = true
 		case "fes.gamepad":
 			// The MiSTer shell takes a twelve-button pad on both ports.
 			shell = status.ActivePackage != nil && status.ActivePackage.Descriptor.ABI.ID == protocol.MisterShellABIID
 			ports = ports || shell
-		case "fes.keypad.ports":
+		case "fes.keypad.ports", "fes.input.keypad":
 			keypad = true
 		case "fes.keyboard":
 			keyboard = true
-		case "fes.mouse.relative":
+		case "fes.mouse.relative", "fes.input.pointer":
 			mouse = true
-		case "fes.keyboard.hid", "fes.keyboard.events":
+		case "fes.keyboard.hid", "fes.keyboard.events", "fes.input.keyboard":
 			keyboardHID = true
 		}
 	}

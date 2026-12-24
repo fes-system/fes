@@ -89,6 +89,7 @@ slots to run an 8-thread DE25 fit concurrently.
 |---|---|---|---|---|
 | chip-30x0-ai-dev (fes-build-3090) | 23 GB | 8 GB | `/tmp/lander-quartus-3090.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/lander-quartus-3090.lock` |
 | powerboat | 62 GB | 20 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
+| fes-hetzner (rented) | 124 GB | 12 GB | `/tmp/fes-quartus-pro-1.lock` to `-4.lock` | `/tmp/fes-quartus-lite-1.lock` to `-4.lock` |
 | fes-gcp-burst (optional GCE `c3d-standard-16`) | 62 GB | 8 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/fes-quartus-pro-2.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/fes-quartus-lite-3.lock` |
 | any other host | | | refused. `FES_QUARTUS_ALLOW_UNLISTED=1` takes `/tmp/fes-quartus-pro-1.lock` | the same opt-in takes `/tmp/fes-quartus-lite-1.lock` |
 
@@ -139,9 +140,9 @@ must match) and sets `fit_peak_gib`, the booking after IP generation. When
 `fit_peak_gib` is omitted it is 12 GiB, or the ipgen peak when that is
 smaller. One job's ipgen peak must fit in `ram_gib - reserve_gib`, and one
 edition's slots at that peak must fit in `ram_gib`. Historical slot 0 is
-rejected in the list: it is not a pool slot. Powerboat's two Pro slots stay
-as they are, with Lander's lock last. No flock wraps every Pro job; the
-memory booking is what admits a second compile.
+rejected in the list: it is not a pool slot. Powerboat's list keeps
+Lander's lock last. No flock wraps every Pro job; the
+memory booking is what admits another compile.
 
 fes-gcp-burst, two Pro slots and three Lite slots:
 
@@ -164,24 +165,34 @@ Powerboat. The last path of each edition is the lock Lander already takes:
 ```toml
 hostname = "powerboat"
 ram_gib = 62
-reserve_gib = 20
+reserve_gib = 10
 
 [peak_rss_gib]
-pro = 26
+pro = 20
 lite = 6
 
 [pro]
-ipgen_peak_gib = 26
-fit_peak_gib = 12
+ipgen_peak_gib = 20
+fit_peak_gib = 10
 
 [slots]
-pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
+pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/fes-quartus-pro-2.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
 lite = [
   "/tmp/fes-quartus-lite-1.lock",
   "/tmp/fes-quartus-lite-2.lock",
   "/tmp/lander-quartus-lite.lock",
 ]
 ```
+
+On Powerboat `/etc/fes/quartus-pool.toml` is a link to this file. Package
+producers run Quartus with a private `HOME`, so without the link they fall back
+to the in-repo table and refuse a job that holds a slot missing from it.
+
+Powerboat has run three Pro slots since 24 December 2026, set in this file only;
+the in-repo table above still lists two for a dispatcher on another host. DE25
+builds measured that day peaked at 17 to 20 GiB for about a minute of IP
+generation and then stayed near or below 10 GiB. A Dreamcast fit has reached
+26 GiB, more than this booking, so do not start one beside two other Pro jobs.
 
 chip-30x0-ai-dev keeps the in-repo Pro reservation of 9 GiB (its measured
 fits, and a 26 GiB reservation cannot be admitted on 23 GB). Its pool file,
@@ -292,7 +303,8 @@ the new job.
 | DE25 Quartus Pro on Powerboat and fes-gcp-burst, during `quartus_ipgenerate` | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026; the peak sits in IP generation |
 | DE25 Quartus Pro after IP generation (synthesis, fit, compile) | **9–12 GiB RSS** | the same runs; admission books 12 GiB for that stage |
 
-Powerboat keeps 20 GB back because it also carries Deano's harness, the
+Powerboat keeps memory back (10 GB in its pool file, 20 GB in the in-repo
+table) because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
 no Quartus job ran 14–23 GB used, of which the harness processes were about
 1.3 GiB resident; the host-owned pool file remains authoritative.
@@ -363,10 +375,11 @@ for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. When neither local host is ready and
+the memory for one job does not count. `pick` and `remote` stay on the local
+hosts by default. With `--burst`, when neither local host is ready and
 `~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
 `pick` probes `fes-gcp-burst` and `remote` automatically wakes it via
-`scripts/gcp_burst.py` (pass `--no-burst` to stay local-only; see
+`scripts/gcp_burst.py` (see
 [GCP burst host setup](../gcp-burst-host.md)). When no host is ready (or the host
 named by `--host` is not), `remote` waits and probes again every minute; it
 never dispatches onto a host below the memory threshold. A host that does not

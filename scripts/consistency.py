@@ -103,6 +103,13 @@ GENERATED = (
     ('emit-go', 'packages/abi/fes_computer.yaml', 'FogCast', 'protocol/internal/generated/fes_computer.go'),
     ('emit-go', 'packages/abi/fes_computer.yaml', 'FogCast', 'corepackage/internal/generated/fes_computer.go'),
     ('emit-verilog', 'packages/abi/fes_computer.yaml', 'misteross', 'cores/fes-common/generated/fes_computer.vh'),
+    ('emit-cpp', 'packages/abi/fes_core.yaml', 'libmister-runtime', 'src/native/generated/fes_core.hpp'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FogCast', 'protocol/internal/generated/fes_core.go'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FogCast', 'corepackage/internal/generated/fes_core.go'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/fesos/computer/generated/fes_core.go'),
+    ('emit-go', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/fesos/runtimeadmission/generated/fes_core.go'),
+    ('emit-c', 'packages/abi/fes_core.yaml', 'FES', 'platform/embedded/firmware/generated/fes_core.h'),
+    ('emit-verilog', 'packages/abi/fes_core.yaml', 'misteross', 'cores/fes-common/generated/fes_core.vh'),
 )
 COPIED_TREES = (
     ('testdata/core-bundle-v2', 'FogCast', 'corepackage/testdata/core-bundle-v2'),
@@ -139,6 +146,8 @@ COPIED_FILES = (
     ('testdata/fes-computer-v1/exchanges-1.1.json', 'libmister-runtime', 'tests/fixtures/fes-computer-v1/exchanges-1.1.json'),
     ('testdata/fes-computer-v1/exchanges.json', 'misteross', 'cores/fes-common/generated/computer-exchanges.json'),
     ('testdata/fes-computer-v1/exchanges-1.1.json', 'misteross', 'cores/fes-common/generated/computer-exchanges-1.1.json'),
+    ('testdata/fes-core-v2/exchanges.json', 'libmister-runtime', 'tests/fixtures/fes-core-v2/exchanges.json'),
+    ('testdata/fes-core-v2/exchanges.json', 'misteross', 'cores/fes-common/generated/core-v2-exchanges.json'),
     ('testdata/core-persistence-v1/exchanges.json', 'misteross', 'cores/fes-pong/generated/persistence-exchanges.json'),
     ('testdata/core-persistence-v1/records.json', 'FogCast', 'internal/misterruntime/testdata/core-persistence-v1/records.json'),
 )
@@ -179,24 +188,25 @@ VALIDATED = ('packages/board/de25_nano.yaml',)
 
 
 def _pc_floppy_formats(sources: dict[str, Path]) -> int:
-    """The pc386 floppy formats are written out in three places that must agree.
+    """The fes.media.pc-floppy formats are written out in three places that must agree.
 
     The runtime's drive table (size, geometry, drives), its admitted sizes and
-    FogCast's table (size, geometry, A:, B:). fes_computer.yaml carries only
+    FogCast's table (size, geometry, A:, B:, Amiga). fes_computer.yaml carries only
     scalars, so the table is not generated.
     """
     runtime = sources['libmister-runtime']
     hardware = (runtime / 'src/native/hardware.cpp').read_text()
     table = re.search(r'kPc386FloppyFormats\[\] = \{(.*?)\};', hardware, re.S)
-    drives = {'kDriveA': (True, False), 'kDriveB': (False, True), '0': (False, False)}
+    drives = {'kDriveA': (True, False, False), 'kDriveB': (False, True, False), 'kDrivesAdf': (False, False, True),
+              '0': (False, False, False)}
     native = [(int(b), int(c), int(h), int(s), *drives[d]) for b, c, h, s, d in
-              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|0)\}', table.group(1))] if table else []
+              re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (kDriveA|kDriveB|kDrivesAdf|0)\}', table.group(1))] if table else []
     admitted = re.search(r'PcFloppySizeAdmitted.*?\{([^}]*)\}', (runtime / 'src/native/media_data.hpp').read_text(), re.S)
     sizes = [int(v) for v in re.findall(r'(\d+)u', admitted.group(1))] if admitted else []
     go = (sources['FogCast'] / 'protocol/pc_floppy.go').read_text()
     go_table = re.search(r'pcFloppyFormats = \[\]PcFloppyFormat\{(.*?)\n\}', go, re.S)
-    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true') for b, c, h, s, a, bb in
-               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
+    fogcast = [(int(b), int(c), int(h), int(s), a == 'true', bb == 'true', adf == 'true') for b, c, h, s, a, bb, adf in
+               re.findall(r'\{(\d+), (\d+), (\d+), (\d+), (true|false), (true|false), (true|false)\}', go_table.group(1))] if go_table else []
     if not native or native != fogcast:
         raise ValueError('pc386 floppy formats differ between libmister-runtime hardware.cpp and FogCast protocol/pc_floppy.go')
     if sizes != [row[0] for row in native]:
