@@ -164,24 +164,30 @@ Powerboat. The last path of each edition is the lock Lander already takes:
 ```toml
 hostname = "powerboat"
 ram_gib = 62
-reserve_gib = 20
+reserve_gib = 14
 
 [peak_rss_gib]
-pro = 26
+pro = 20
 lite = 6
 
 [pro]
-ipgen_peak_gib = 26
-fit_peak_gib = 12
+ipgen_peak_gib = 20
+fit_peak_gib = 10
 
 [slots]
-pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
+pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/fes-quartus-pro-2.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
 lite = [
   "/tmp/fes-quartus-lite-1.lock",
   "/tmp/fes-quartus-lite-2.lock",
   "/tmp/lander-quartus-lite.lock",
 ]
 ```
+
+Powerboat has run three Pro slots since 24 December 2026, set in this file only;
+the in-repo table above still lists two for a dispatcher on another host. DE25
+builds measured that day peaked at 17 to 20 GiB for about a minute of IP
+generation and then stayed near or below 10 GiB. A Dreamcast fit has reached
+26 GiB, more than this booking, so do not start one beside two other Pro jobs.
 
 chip-30x0-ai-dev keeps the in-repo Pro reservation of 9 GiB (its measured
 fits, and a 26 GiB reservation cannot be admitted on 23 GB). Its pool file,
