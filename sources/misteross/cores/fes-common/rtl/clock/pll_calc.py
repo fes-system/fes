@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import argparse
 from fractions import Fraction
-import functools
 import math
 
+# The limits of the DE25's part, A5EB013BB23BE4S: Agilex 5 data sheet 813918,
+# I/O PLL Specifications, speed grade -4S. Quartus refuses a VCO outside them.
 PFD_MIN_HZ = 10_000_000.0
 PFD_MAX_HZ = 325_000_000.0
 VCO_MIN_HZ = 600_000_000.0
-VCO_MAX_HZ = 2_400_000_000.0
-VCO_MAX_SG4_HZ = 1_600_000_000.0
+VCO_MAX_HZ = 3_200_000_000.0
 N_MAX = 110
 M_MIN, M_MAX = 4, 320
 C_MIN, C_MAX = 1, 510
@@ -32,8 +32,7 @@ def _eval_targets(vco_hz: float, targets_hz: list[float] | tuple[float, ...]):
 
 
 def best_single_multi(targets_hz: list[float] | tuple[float, ...],
-                      ref_hz: float = 50_000_000.0,
-                      vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
+                      ref_hz: float = 50_000_000.0) -> dict:
     """Return the lowest-error single integer Agilex 5 IOPLL for one or more outputs."""
     targets = tuple(float(t) for t in targets_hz)
     if not targets:
@@ -44,7 +43,7 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
         if not (PFD_MIN_HZ <= pfd <= PFD_MAX_HZ):
             continue
         m_lo = max(M_MIN, math.ceil(VCO_MIN_HZ / pfd))
-        m_hi = min(M_MAX, math.floor(vco_max_hz / pfd))
+        m_hi = min(M_MAX, math.floor(VCO_MAX_HZ / pfd))
         for m in range(m_lo, m_hi + 1):
             vco = pfd * m
             c_divs, outs, errs, max_err, mean_err = _eval_targets(vco, targets)
@@ -58,92 +57,6 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
         "n": n, "m": m, "pfd_hz": ref_hz / n, "vco_hz": vco,
         "c_divs": c_divs, "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err,
     }
-
-
-def _anchor_counters(anchor, vco_max_hz):
-    return range(max(C_MIN, math.ceil(VCO_MIN_HZ / anchor)), min(C_MAX, math.floor(vco_max_hz / anchor)) + 1)
-
-
-def _best_single_from(targets, ref_hz, vco_max_hz, anchor_c=None):
-    """best_single_multi's search, anchored on the fastest output so it stays
-    cheap enough to run for every candidate reference. anchor_c fixes that
-    output's C counter."""
-    anchor = max(targets)
-    best = None
-    for n in range(1, N_MAX + 1):
-        pfd = ref_hz / n
-        if pfd < PFD_MIN_HZ:
-            break
-        if pfd > PFD_MAX_HZ:
-            continue
-        for c in _anchor_counters(anchor, vco_max_hz) if anchor_c is None else (anchor_c,):
-            m_base = round(c * anchor / pfd)
-            for m in (m_base - 1, m_base, m_base + 1):
-                if not (M_MIN <= m <= M_MAX):
-                    continue
-                vco = pfd * m
-                if not (VCO_MIN_HZ <= vco <= vco_max_hz):
-                    continue
-                c_divs, outs, errs, max_err, mean_err = _eval_targets(vco, targets)
-                score = (round(max_err, 9), round(mean_err, 9), n, m)
-                if best is None or score < best[0]:
-                    best = (score, {"n": n, "m": m, "pfd_hz": pfd, "vco_hz": vco, "c_divs": c_divs,
-                                    "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err})
-    return None if best is None else best[1]
-
-
-def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
-                        vco_max_hz: float = VCO_MAX_SG4_HZ,
-                        max_mid_hz: float = 100_000_000.0,
-                        mid_divider: int = 1,
-                        common_c: bool = False) -> dict:
-    """A fixed first IOPLL and, for each target set, the second IOPLL's N, M and
-    C counters from that first stage's output: a core whose second PLL retunes
-    between the sets (NTSC and PAL, say) keeps every set close without
-    retuning the first stage. Chosen for the lowest worst error over all sets,
-    then the slower intermediate clock. With mid_divider, the first stage's C
-    counter is a multiple of it: the first IOPLL runs mid_divider times faster
-    and a divider outside it makes the intermediate clock. With common_c, every
-    set uses the same C counters, so a retune moves only the VCO: every output,
-    and every phase set in whole and eighth VCO periods, keeps its proportions."""
-    sets = [tuple(float(t) for t in targets) for targets in target_sets]
-    if not sets:
-        raise ValueError("best_retune_cascade requires at least one target set")
-    mids: dict[tuple[int, int], tuple[int, int, int]] = {}
-    for n1 in range(1, N_MAX + 1):
-        pfd1 = ref_hz / n1
-        if pfd1 < PFD_MIN_HZ:
-            break
-        if pfd1 > PFD_MAX_HZ:
-            continue
-        for m1 in range(max(M_MIN, math.ceil(VCO_MIN_HZ / pfd1)), min(M_MAX, math.floor(vco_max_hz / pfd1)) + 1):
-            vco1 = pfd1 * m1
-            for c_mid in range(max(C_MIN, math.ceil(vco1 / max_mid_hz)), min(C_MAX, math.floor(vco1 / PFD_MIN_HZ)) + 1):
-                if c_mid % mid_divider:
-                    continue
-                g = math.gcd(m1, n1 * c_mid)
-                mids.setdefault((m1 // g, n1 * c_mid // g), (n1, m1, c_mid))
-    best = None
-    for (num, den), (n1, m1, c_mid) in mids.items():
-        mid = ref_hz * num / den
-        for anchor_c in _anchor_counters(max(map(max, sets)), vco_max_hz) if common_c else (None,):
-            stages = []
-            for targets in sets:
-                stage = _best_single_from(targets, mid, vco_max_hz, anchor_c)
-                if stage is None or (best is not None and stage["max_err_ppm"] > best[0][0]) or (
-                        common_c and stages and stage["c_divs"] != stages[0]["c_divs"]):
-                    break
-                stages.append(stage)
-            if len(stages) != len(sets):
-                continue
-            score = (round(max(stage["max_err_ppm"] for stage in stages), 6), mid)
-            if best is None or score < best[0]:
-                best = (score, {"n1": n1, "m1": m1, "c_mid": c_mid, "mid_hz": mid,
-                                "vco1_hz": ref_hz / n1 * m1}, stages)
-    if best is None:
-        raise ValueError(f"No retunable cascade reaches {sets} from {ref_hz} Hz")
-    score, stage1, stages = best
-    return {"stage1": stage1, "stages": stages, "max_err_ppm": score[0]}
 
 
 def best_single(target_hz: float, ref_hz: float = 50_000_000.0) -> dict:
@@ -283,88 +196,6 @@ def dps_params(target_hz: int | float, vco_hz: int | float, c_div: int,
     }
 
 
-@functools.lru_cache(maxsize=8)
-def _cascade_pfd2_candidates(ref_hz: float, vco_max_hz: float,
-                             max_c_mid: int, max_n1: int, max_n2: int):
-    """Deduplicated second-stage PFD rational candidates for two-stage cascades."""
-    seen_mid: dict[tuple[int, int], tuple[int, int, int]] = {}
-    for n1 in range(1, max_n1 + 1):
-        pfd1 = ref_hz / n1
-        if not (PFD_MIN_HZ <= pfd1 <= PFD_MAX_HZ):
-            continue
-        m1_lo = max(M_MIN, math.ceil(VCO_MIN_HZ / pfd1))
-        m1_hi = min(M_MAX, math.floor(vco_max_hz / pfd1))
-        for m1 in range(m1_lo, m1_hi + 1):
-            vco1 = pfd1 * m1
-            c_mid_lo = max(C_MIN, math.ceil(vco1 / PFD_MAX_HZ))
-            c_mid_hi = min(max_c_mid, math.floor(vco1 / PFD_MIN_HZ))
-            for c_mid in range(c_mid_lo, c_mid_hi + 1):
-                den = n1 * c_mid
-                g = math.gcd(m1, den)
-                key = (m1 // g, den // g)
-                if key not in seen_mid:
-                    seen_mid[key] = (n1, m1, c_mid)
-
-    seen_pfd2: dict[tuple[int, int], tuple[int, int, int, int, float]] = {}
-    for (rm, rd), (n1, m1, c_mid) in seen_mid.items():
-        f_mid = ref_hz * rm / rd
-        for n2 in range(1, min(max_n2, math.floor(f_mid / PFD_MIN_HZ)) + 1):
-            pfd2 = f_mid / n2
-            if not (PFD_MIN_HZ <= pfd2 <= PFD_MAX_HZ):
-                continue
-            den2 = rd * n2
-            g2 = math.gcd(rm, den2)
-            k2 = (rm // g2, den2 // g2)
-            if k2 not in seen_pfd2:
-                seen_pfd2[k2] = (n1, m1, c_mid, n2, pfd2)
-    return seen_pfd2
-
-
-def best_cascade_multi(targets_hz: list[float] | tuple[float, ...],
-                       ref_hz: float = 50_000_000.0,
-                       vco_max_hz: float = VCO_MAX_SG4_HZ,
-                       max_c_mid: int = 240, max_n1: int = 5, max_n2: int = 110) -> dict:
-    """Return the lowest-error two-stage cascaded Agilex 5 IOPLL for one or more outputs."""
-    targets = tuple(float(t) for t in targets_hz)
-    if not targets:
-        raise ValueError("best_cascade_multi requires at least one target frequency")
-    seen_pfd2 = _cascade_pfd2_candidates(ref_hz, vco_max_hz, max_c_mid, max_n1, max_n2)
-    anchor = max(targets)
-    c_lo = max(C_MIN, math.ceil(VCO_MIN_HZ / anchor))
-    c_hi = min(C_MAX, math.floor(vco_max_hz / anchor))
-    best = None
-    for n1, m1, c_mid, n2, pfd2 in seen_pfd2.values():
-        f_mid = ref_hz * m1 / (n1 * c_mid)
-        vco1 = ref_hz * m1 / n1
-        for c_anchor in range(c_lo, c_hi + 1):
-            m2_base = round(c_anchor * anchor / pfd2)
-            for dm in (0, -1, 1):
-                m2 = m2_base + dm
-                if not (M_MIN <= m2 <= M_MAX):
-                    continue
-                vco2 = pfd2 * m2
-                if not (VCO_MIN_HZ <= vco2 <= vco_max_hz):
-                    continue
-                c_divs, outs, errs, max_err, mean_err = _eval_targets(vco2, targets)
-                score = (round(max_err, 9), round(mean_err, 9), n1, n2, c_mid)
-                if best is None or score < best[0]:
-                    best = (score, n1, m1, c_mid, f_mid, vco1, n2, m2, c_divs, vco2, outs, errs, max_err)
-                    if max_err < 1e-6:
-                        break
-            if best is not None and best[12] < 1e-6:
-                break
-        if best is not None and best[12] < 1e-6:
-            break
-    if best is None:
-        raise ValueError(f"No cascaded IOPLL configuration reaches {targets} Hz from {ref_hz} Hz")
-    _, n1, m1, c_mid, f_mid, vco1, n2, m2, c_divs, vco2, outs, errs, max_err = best
-    return {
-        "n1": n1, "m1": m1, "c_mid": c_mid, "mid_hz": f_mid, "vco1_hz": vco1,
-        "n2": n2, "m2": m2, "c_divs": c_divs, "vco2_hz": vco2,
-        "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err,
-    }
-
-
 def hvio_cdiv_params(target_hz: int | float, vco_hz: int | float, c_base: int,
                      c_ctrl: int, min_slot_cycles: int = 16, max_slot_cycles: int = 64,
                      max_den: int = 65535) -> dict:
@@ -401,8 +232,7 @@ def hvio_cdiv_params(target_hz: int | float, vco_hz: int | float, c_base: int,
     }
 
 
-def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
-                   vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
+def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0) -> dict:
     """Search for the best single HVIO IOPLL + C <-> C+1 divider modulation configuration."""
     target_frac = Fraction(round(target_hz) if abs(target_hz - round(target_hz)) < 1e-6 else target_hz).limit_denominator(1_000_000)
     best = None
@@ -411,7 +241,7 @@ def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
         if not (PFD_MIN_HZ <= float(pfd) <= PFD_MAX_HZ):
             continue
         m_lo = max(M_MIN, math.ceil(VCO_MIN_HZ / float(pfd)))
-        m_hi = min(M_MAX, math.floor(vco_max_hz / float(pfd)))
+        m_hi = min(M_MAX, math.floor(VCO_MAX_HZ / float(pfd)))
         for m in range(m_lo, m_hi + 1):
             vco = pfd * m
             c_base = math.floor(vco / target_frac)
@@ -440,34 +270,25 @@ def best_hvio_cdiv(target_hz: float, ref_hz: float = 50_000_000.0,
 
 
 def choose_mister_pll_plan(targets_hz: list[float] | tuple[float, ...],
+                           limit_ppm: float,
                            ref_hz: float = 50_000_000.0,
-                           single_tol_ppm: float = 50.0,
-                           mode: str = "auto",
-                           vco_max_hz: float = VCO_MAX_SG4_HZ) -> dict:
-    """Choose integer-N single, two-stage cascade, or HVIO C-div modulation for MiSTer shell."""
-    targets = tuple(float(t) for t in targets_hz)
-    if mode not in ("auto", "single", "cascade", "hvio-cdiv"):
-        raise ValueError(f"unknown PLL mode: {mode!r}")
-    if mode == "single":
-        return {"mode": "single", "single": best_single_multi(targets, ref_hz, vco_max_hz)}
-    if mode == "cascade":
-        return {"mode": "cascade", "cascade": best_cascade_multi(targets, ref_hz, vco_max_hz)}
-    if mode == "hvio-cdiv":
-        if len(targets) != 1:
-            raise ValueError("hvio-cdiv mode supports a single output clock; use cascade for multiple outputs")
-        return {"mode": "hvio-cdiv", "hvio_cdiv": best_hvio_cdiv(targets[0], ref_hz, vco_max_hz)}
+                           mode: str = "auto") -> dict:
+    """One integer IOPLL from ref_hz for a MiSTer core's outputs, or HVIO C-div modulation.
 
-    single = best_single_multi(targets, ref_hz, vco_max_hz)
-    if single["max_err_ppm"] <= single_tol_ppm:
-        return {"mode": "single", "single": single}
-    cascade = best_cascade_multi(targets, ref_hz, vco_max_hz)
-    if len(targets) == 1 and cascade["max_err_ppm"] > single_tol_ppm:
-        cdiv = best_hvio_cdiv(targets[0], ref_hz, vco_max_hz)
-        if abs(cdiv["err_ppm"]) < cascade["max_err_ppm"]:
-            return {"mode": "hvio-cdiv", "single": single, "cascade": cascade, "hvio_cdiv": cdiv}
-    if cascade["max_err_ppm"] < single["max_err_ppm"]:
-        return {"mode": "cascade", "single": single, "cascade": cascade}
-    return {"mode": "single", "single": single, "cascade": cascade}
+    auto takes the modulation only for a single output that the integer IOPLL
+    misses by more than limit_ppm. It never chains two IOPLLs: Altera does not
+    support an HVIO IOPLL behind another, and on the DE25 a chained one did not
+    always start."""
+    targets = tuple(float(t) for t in targets_hz)
+    if mode not in ("auto", "single", "hvio-cdiv"):
+        raise ValueError(f"unknown PLL mode: {mode!r}")
+    if mode == "hvio-cdiv" and len(targets) != 1:
+        raise ValueError("hvio-cdiv mode supports a single output clock")
+    if mode != "hvio-cdiv":
+        single = best_single_multi(targets, ref_hz)
+        if mode == "single" or single["max_err_ppm"] <= limit_ppm or len(targets) != 1:
+            return {"mode": "single", "single": single}
+    return {"mode": "hvio-cdiv", "hvio_cdiv": best_hvio_cdiv(targets[0], ref_hz)}
 
 
 def main(argv: list[str] | None = None) -> int:
