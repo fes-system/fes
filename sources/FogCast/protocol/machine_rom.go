@@ -13,7 +13,7 @@ const MachineROMID = "machine-rom"
 // Timex) ROM, then the 4 KiB ZX80 ROM. The core banks it by model.
 const (
 	Zx81FamilyROMBytes int64 = 12 << 10
-	zx81ROMBytes       int64 = 8 << 10
+	Zx81ROMBytes       int64 = 8 << 10
 )
 
 // MachineROMPart is one machine's ROM inside a family image.
@@ -26,10 +26,10 @@ func MachineROMPartFor(romID string, required, size int64) (MachineROMPart, bool
 		return MachineROMPart{}, false
 	}
 	switch size {
-	case zx81ROMBytes:
+	case Zx81ROMBytes:
 		return MachineROMPart{Offset: 0, Size: size}, true
-	case required - zx81ROMBytes:
-		return MachineROMPart{Offset: zx81ROMBytes, Size: size}, true
+	case required - Zx81ROMBytes:
+		return MachineROMPart{Offset: Zx81ROMBytes, Size: size}, true
 	}
 	return MachineROMPart{}, false
 }
@@ -38,7 +38,7 @@ func MachineROMPartFor(romID string, required, size int64) (MachineROMPart, bool
 // and for a family image each machine's own ROM.
 func ROMFileSizes(romID string, required int64) []int64 {
 	if romID == MachineROMID && required == Zx81FamilyROMBytes {
-		return []int64{zx81ROMBytes, required - zx81ROMBytes, required}
+		return []int64{Zx81ROMBytes, required - Zx81ROMBytes, required}
 	}
 	return []int64{required}
 }

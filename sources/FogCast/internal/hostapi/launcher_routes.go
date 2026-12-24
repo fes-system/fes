@@ -199,7 +199,7 @@ func launcherOperation(method, path string) bool {
 	if launcherLiveMutation(method, path) || method == http.MethodPost && launcherTapeImportPath(path) {
 		return true
 	}
-	if launcherShelfOperation(method, path) {
+	if launcherShelfOperation(method, path) || launcherCoreSettingsOperation(method, path) {
 		return true
 	}
 	if method == http.MethodPut && (launcherExpansionSelectionPath(path) || launcherSlotExpansionSelectionPath(path)) {
@@ -252,6 +252,12 @@ func launcherShelfOperation(method, path string) bool {
 		return false
 	}
 	return action == "copy" || action == "revert" || action == "rename" || action == "delete"
+}
+
+// launcherCoreSettingsOperation admits reading and changing the next-launch
+// settings the kit keeps for one title.
+func launcherCoreSettingsOperation(method, path string) bool {
+	return (method == http.MethodGet || method == http.MethodPut) && launcherCoreEntrySubPath(path, "/settings")
 }
 
 func launcherCoreCatalogSetupPath(path string) bool {

@@ -243,7 +243,7 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 		// package build, so it follows the entry to any package that declares
 		// that ROM, and into its part of a family image. Other firmware
 		// carries over only when it is the bundled image.
-		portable := reqID == protocol.MachineROMID && reqSize == protocol.Zx81FamilyROMBytes
+		portable := reqID == protocol.MachineROMID && (reqSize == protocol.Zx81ROMBytes || reqSize == protocol.Zx81FamilyROMBytes)
 		switch {
 		case selected.MediaID == "" && hasBundled:
 			selected = bundledFirmwareSelection(entry, descriptor.ROM, bundled)
