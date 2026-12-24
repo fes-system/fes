@@ -2,10 +2,11 @@
 """Run a DOS program on the claimed PC/XT package and see it return to DOS.
 
 nightly-de10-smoke.py and nightly-de25-smoke.py start this after the ordinary
-core smoke and boot prompt check, and name the JSON file in the run's output
-that its result joins. It boots the pinned FESCOM floppy, types the program's name,
-presses the key the program waits for and reads its result off the
-picture: HDMI on a DE10, the unscaled frame API on a DE25. The floppy is built here and must match its pinned SHA-256.
+core smoke and the boot prompt check, and name the JSON file in the run's
+output that its result joins. It boots the pinned FESCOM floppy, types the
+program's name, presses the key the program waits for and reads its result off
+the picture: HDMI on a DE10, the unscaled frame API on a DE25. The floppy is
+built here and must match its pinned SHA-256.
 """
 import json
 import os
