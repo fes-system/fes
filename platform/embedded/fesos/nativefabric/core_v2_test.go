@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
+)
+
+type fakeCoreV2Endpoint struct {
+	caps      uint64
+	build     [16]byte
+	gpo, gpi  uint32
+	holds     int
+	runs      int
+	pads      int
+	lastPad   uint16
+}
+
+func (f *fakeCoreV2Endpoint) Read32(offset uint32) (uint32, error) {
+	switch offset {
+	case cg.FesDe25ComputerIdOffset:
+		return cg.FesDe25ComputerIdentity, nil
+	case cg.FesDe25ComputerVersionOffset:
+		return cg.FesDe25ComputerVersion, nil
+	case cg.FesDe25ComputerStatusOffset:
+		return cg.FesDe25ComputerStatusReady, nil
+	case cg.FesDe25ComputerGpoOffset:
+		return f.gpo, nil
+	case cg.FesDe25ComputerGpiOffset:
+		return f.gpi, nil
+	default:
+		return 0, nil
+	}
+}
+
+func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
+	if offset != cg.FesDe25ComputerGpoOffset {
+		return nil
+	}
+	f.gpo = word
+	ack := uint32(0)
+	if word&cg.FesCoreRequestMask != 0 {
+		ack = cg.FesCoreAckMask
+	}
+	op := (word & cg.FesCoreOpcodeMask) >> 24
+	idx := (word & cg.FesCoreIndexMask) >> 16
+	arg := uint16(word & cg.FesCoreArgumentMask)
+	var resp uint16
+	switch op {
+	case cg.FesCoreOpcodeIdentity:
+		switch idx {
+		case cg.FesCoreIdentityMagic0Index:
+			resp = uint16(cg.FesCoreIdentityMagic0)
+		case cg.FesCoreIdentityMagic1Index:
+			resp = uint16(cg.FesCoreIdentityMagic1)
+		case cg.FesCoreIdentityTransportMajorIndex:
+			resp = uint16(cg.FesCoreTransportMajor)
+		case cg.FesCoreIdentityTransportMinorIndex:
+			resp = uint16(cg.FesCoreTransportMinor)
+		case cg.FesCoreIdentityAbiTagIndex:
+			resp = uint16(cg.FesCoreAbiTag)
+		case cg.FesCoreIdentityAbiMajorIndex:
+			resp = uint16(cg.FesCoreAbiMajor)
+		case cg.FesCoreIdentityAbiMinorIndex:
+			resp = uint16(cg.FesCoreAbiMinor)
+		case cg.FesCoreIdentityCapWordCountIndex:
+			resp = uint16(cg.FesCoreIdentityCapWordCount)
+		default:
+			if idx >= cg.FesCoreIdentityBuildIDStartIndex && idx < cg.FesCoreIdentityBuildIDStartIndex+8 {
+				i := int(idx - cg.FesCoreIdentityBuildIDStartIndex)
+				resp = uint16(f.build[2*i]) | uint16(f.build[2*i+1])<<8
+			} else if idx >= cg.FesCoreIdentityCapabilitiesStartIndex && idx < cg.FesCoreIdentityCapabilitiesStartIndex+4 {
+				w := idx - cg.FesCoreIdentityCapabilitiesStartIndex
+				resp = uint16(f.caps >> (w * 16))
+			}
+		}
+	case cg.FesCoreOpcodeVideoInfo:
+		switch idx {
+		case cg.FesCoreVideoInfoWidthIndex:
+			resp = 320
+		case cg.FesCoreVideoInfoHeightIndex:
+			resp = 240
+		case cg.FesCoreVideoInfoStatusFlagsIndex:
+			resp = uint16(cg.FesCoreVideoStatusReadyMask)
+		}
+	case cg.FesCoreOpcodeExecution:
+		if arg == uint16(cg.FesCoreExecutionHoldReset) {
+			f.holds++
+		} else if arg == uint16(cg.FesCoreExecutionRelease) {
+			f.runs++
+		}
+	case cg.FesCoreOpcodeGamepadButtons:
+		f.pads++
+		f.lastPad = arg
+	}
+	f.gpi = cg.FesCoreSignature | ack | uint32(resp)
+	return nil
+}
+
+type coreV2CPU struct {
+	*reloadCPU
+	ep       *fakeCoreV2Endpoint
+	baseAddr uint64
+}
+
+func (c *coreV2CPU) ReadPhysical32(address uint64) (uint32, error) {
+	if c.ep != nil && address >= c.baseAddr && address < c.baseAddr+uint64(cg.FesDe25ComputerSpan) {
+		return c.ep.Read32(uint32(address - c.baseAddr))
+	}
+	return c.reloadCPU.ReadPhysical32(address)
+}
+
+func (c *coreV2CPU) WritePhysical32(address uint64, value uint32) error {
+	if c.ep != nil && address >= c.baseAddr && address < c.baseAddr+uint64(cg.FesDe25ComputerSpan) {
+		return c.ep.Write32(uint32(address-c.baseAddr), value)
+	}
+	return c.reloadCPU.WritePhysical32(address, value)
+}
+
+func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loader, err = loader.WithDE25StandardScanout()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const buildHex = "0123456789abcdef0123456789abcdef"
+	buildBytes, _ := hex.DecodeString(buildHex)
+	var build [16]byte
+	copy(build[:], buildBytes)
+
+	payload := bytes.Repeat([]byte{0x5a, 0xa5, 0x3c, 0xc3}, 128)
+	desc := corepackage.Descriptor{
+		Format: 6,
+		Core:   corepackage.Core{ID: "fes.test-v2-svc", Name: "Core V2 Test", Description: "test", Version: "1.0.0"},
+		Target: corepackage.Target{Platform: loader.platform.Platform, Device: loader.platform.Device, ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(payload)), SHA256: fmtSum256(payload)},
+		ABI:    corepackage.Contract{ID: runtimeadmission.DE25CoreV2ABIID, Major: int64(runtimeadmission.DE25CoreV2ABIMajor), Minor: int64(runtimeadmission.DE25CoreV2ABIMinor)},
+		Interfaces: []corepackage.Interface{
+			{ID: cg.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+			{ID: "fes.fabric.video.display-plane", Major: 1, Minor: 0, Required: true},
+			{ID: runtimeadmission.DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+			{ID: cg.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceInputGamepadID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceStorageRomLoadID, Major: 1, Minor: 0, Required: true},
+			{ID: cg.FesCoreInterfaceStorageRemovableID, Major: 1, Minor: 0, Required: true},
+		},
+		Media: &corepackage.MediaDeclaration{
+			Slots: []corepackage.MediaSlotDescriptor{
+				{ID: "cart", Kind: "cartridge", Transport: "rom-load", TargetIndex: 0, Required: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".col"}},
+				{ID: "disk0", Kind: "disk", Transport: "removable", TargetIndex: 1, HotSwap: true, Writable: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".dsk"}},
+			},
+		},
+		Build: corepackage.Build{
+			ID:           buildHex,
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+	fcoreBytes, insp, err := corepackage.BuildFormat6Archive(desc, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ep := &fakeCoreV2Endpoint{
+		caps:  runtimeadmission.DE25CoreV2Capabilities(desc),
+		build: build,
+		gpi:   cg.FesCoreSignature,
+	}
+	cpu := &coreV2CPU{
+		reloadCPU: r.f.cpu,
+		ep:        ep,
+		baseAddr:  r.f.loader.control.ArchitecturalLWBase + r.f.loader.control.BridgeBase + uint64(cg.FesDe25ComputerPeripheralOffset),
+	}
+	loader.boot.cpu = cpu
+	r.f.s.state.loader = loader
+
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	sharedStore, err := packagestore.New(r.f.files.files, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.f.s.state.store = sharedStore
+
+	nic, controller := newProgramNetwork(t)
+	if err := r.f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	backend, err := NewProgramBackend(r.f.s, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := &nonNilBodyTransport{rt: &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:12")}}
+	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00fa", Token: "secret-v2", Port: 8284}
+	if _, err := backend.NewControllableTargetService(rt.rt, cfg, r.f.s.Status().Owner, testProgramBootID, nil); err != nil {
+		t.Fatal(err)
+	}
+	httpCli := &http.Client{Transport: rt}
+	baseURL, _ := url.Parse("http://native.invalid")
+	lease := targetclient.NewKitLease(baseURL, cfg.Token, httpCli, "test@host", "core-v2")
+	defer func() { _ = lease.Close(context.Background()) }()
+	client := targetclient.NewClient(baseURL, cfg.Token, httpCli).WithKitLease(lease)
+
+	gotInsp, err := client.InspectCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil || !gotInsp.Compatible || gotInsp.PackageID != insp.PackageID {
+		t.Fatalf("InspectCore(core-v2) = %+v err=%v", gotInsp, err)
+	}
+	st, err := client.LoadCore(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil || st.State != protocol.StateActive || st.CorePackage == nil || !st.CorePackage.Gamepad {
+		t.Fatalf("LoadCore(core-v2) = %+v err=%v", st, err)
+	}
+	if ep.holds < 1 || ep.runs != 1 {
+		t.Fatalf("expected Hold then Run during launch, got holds=%d runs=%d", ep.holds, ep.runs)
+	}
+	sess := ProgramSession{r.f.s.state, st.CorePackage.Generation}
+	if err := r.f.s.ControllerButtons(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA)); err != nil {
+		t.Fatalf("ControllerButtons(core-v2): %v", err)
+	}
+	if ep.pads != 1 || ep.lastPad != uint16(cg.FesCoreGamepadButtonA) {
+		t.Fatalf("expected gamepad button write, got pads=%d last=%#x", ep.pads, ep.lastPad)
+	}
+	if _, err := client.Stop(ctx); err != nil {
+		t.Fatalf("Stop(core-v2): %v", err)
+	}
+	if ep.holds < 2 {
+		t.Fatalf("expected Hold on Stop, got holds=%d", ep.holds)
+	}
+}

@@ -363,6 +363,8 @@ type ComputerSession struct {
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }
 
+func (s *ComputerSession) CoreV2() *computer.CoreV2 { return s.coreV2 }
+
 func (s *ComputerSession) MisterShell() *mistershell.Driver { return s.mister }
 
 func (s *ComputerSession) SessionDisplay() sessionDisplayEndpoint {

@@ -621,6 +621,8 @@ func (p *programService) fail(err error) error {
 			holdCtx, holdCancel := context.WithTimeout(context.Background(), time.Second)
 			if c := p.computer.Computer(); c != nil {
 				_ = c.Hold(holdCtx)
+			} else if v2 := p.computer.CoreV2(); v2 != nil {
+				_ = v2.Hold(holdCtx)
 			} else if m := p.computer.MisterShell(); m != nil {
 				_ = m.Quiesce(holdCtx)
 			}
@@ -900,6 +902,8 @@ func (s *ProgramService) launchWithRetainer(
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
 		p.capabilities = c.Capabilities()
+	} else if v2 := p.computer.CoreV2(); v2 != nil {
+		p.capabilities = uint32(v2.Capabilities())
 	} else {
 		p.capabilities = 0
 	}
@@ -1031,6 +1035,10 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	if p.computer != nil && !p.closed {
 		if m := p.computer.MisterShell(); m != nil {
 			if qErr := m.Quiesce(control); qErr != nil {
+				return ComputerObservation{}, p.fail(qErr)
+			}
+		} else if v2 := p.computer.CoreV2(); v2 != nil {
+			if qErr := v2.Hold(control); qErr != nil {
 				return ComputerObservation{}, p.fail(qErr)
 			}
 		} else if c := p.computer.Computer(); c != nil {
@@ -1374,6 +1382,9 @@ func (s *ProgramService) controllerInput(ctx context.Context, session ProgramSes
 				return nil
 			}
 			return m.SetButtons(ctx, mask)
+		}
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			return v2.GamepadButtons(ctx, port, mask)
 		}
 		return p.computer.Computer().ControllerButtons(ctx, port, mask)
 	}, nil)
