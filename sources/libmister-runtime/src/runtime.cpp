@@ -13,6 +13,7 @@
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_mister_shell.hpp"
 
@@ -704,10 +705,12 @@ public:
     return Busy("session display is unavailable");
    if(generation!=active_generation_||generation!=status_.generation||package_id!=status_.active_package.package_id)
     return Invalid("session display package or generation changed");
+   const bool fes_core=status_.active_package.descriptor.abi.id==native::generated::FesCoreABIID;
    bool capable=false;
    for(const auto& interface:status_.capabilities.active_interfaces)
-    if((interface.id==native::generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
-     interface.id==native::generated::FesComputerInterfaceVideoSessionDisplayID)&&
+    if(((fes_core&&interface.id==native::generated::FesCoreInterfaceVideoOverlayID)||
+     (!fes_core&&(interface.id==native::generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
+     interface.id==native::generated::FesComputerInterfaceVideoSessionDisplayID)))&&
      interface.major==1&&interface.minor==0)
      capable=true;
    if(!capable)return {ErrorCode::unsupported_interface,"session display is unavailable","menu"};
