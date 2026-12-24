@@ -395,7 +395,7 @@ func (u MediaUnitStatus) Valid() bool {
 			int64(u.MinBytes) == PcxtFloppyBytes && int64(u.MaxBytes) == PcxtFloppyBytes
 	case PcFloppyInterface().ID:
 		return u.Interface == PcFloppyInterface() && PcFloppyUnit(u.Unit) && !u.CanSave() &&
-			int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes &&
+			(PcFloppyUnitAdf(u) || int64(u.MinBytes) == PcFloppyMinBytes && int64(u.MaxBytes) == PcFloppyMaxBytes) &&
 			(u.Persistence == nil || u.State == MediaUnitReady)
 	case AtapiCdInterface().ID:
 		return u.Interface == AtapiCdInterface() && u.Unit == AtapiCdUnit && u.Persistence == nil &&
@@ -489,11 +489,16 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 			Transport: transport, Unit: &unit, Extensions: []string{".img"}})
 	}
 	if DeclaresPcFloppy(descriptor) {
+		format, adf := "pc-floppy-raw", DeclaresPcFloppyAdf(descriptor)
+		if adf {
+			format = "adf"
+		}
+		minimum, maximum := PcFloppyLimits(adf)
 		for _, unit := range []uint8{PcFloppyUnitA, PcFloppyUnitB} {
 			u := unit
-			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: "pc-floppy-raw",
-				MinBytes: PcFloppyMinBytes, MaxBytes: PcFloppyMaxBytes, Interface: PcFloppyInterface(),
-				Transport: ComputerMediaTransport, Unit: &u, Extensions: []string{".img", ".ima", ".vfd"}})
+			result = append(result, CoreMediaCapability{Role: FloppyRole, Format: format,
+				MinBytes: minimum, MaxBytes: maximum, Interface: PcFloppyInterface(),
+				Transport: ComputerMediaTransport, Unit: &u, Extensions: PcFloppyExtensions(adf)})
 		}
 	}
 	if DeclaresAtapiCd(descriptor) {

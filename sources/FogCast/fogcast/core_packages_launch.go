@@ -175,7 +175,7 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 					hardDisk, slotErr = s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
 				case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor):
 					var f *floppySource
-					f, slotErr = s.readLaunchFloppy(ctx, slot)
+					f, slotErr = s.readLaunchFloppy(ctx, slot, protocol.DeclaresPcFloppyAdf(inspection.Descriptor))
 					if slotErr == nil {
 						floppies = append(floppies, f)
 					}

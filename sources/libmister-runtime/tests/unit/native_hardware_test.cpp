@@ -7610,7 +7610,9 @@ void TestDe25FirmwareMachineUploadsBeforeRelease(bool atari_st,FirmwareTrial tri
  assert(runtime.Stop().ok()&&runtime.status().state==State::idle);
 }
 
-void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
+// With adf the machine declares fes.media.pc-floppy-adf: both drives take an
+// ADF image and no PC disk, and one drive at a time may write a disk.
+void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	using namespace mister;
 	using namespace mister::native;
 	using namespace mister::native::generated;
@@ -7622,7 +7624,8 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	base.clock.local.tm_mday = 1;
 	base.clock.local.tm_wday = 4;
 	dm::SessionControl control(operations);
-	const auto d = mister_test::De25Pc386Descriptor();
+	auto d = mister_test::De25Pc386Descriptor();
+	if (adf) d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
 	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
 		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
 		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityVideoSessionDisplay |
@@ -7633,6 +7636,7 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	bridge.endpoint.ata_paged = true;
 	bridge.endpoint.abi_minor = 1;
 	bridge.endpoint.verify_reads = 0;
+	bridge.endpoint.floppy_adf = adf;
 	base.disk_operations.region.assign(4u << 20, 0xee);
 	base.disk_operations.floppy.assign(2 * FesComputerPcFloppyWindowStride, 0xee);
 	bridge.endpoint.window = &base.disk_operations.region;
@@ -7740,6 +7744,15 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 		bridge.endpoint.Reset();
 		for (auto& f : bridge.endpoint.floppies) f.Reset(1);
 	};
+	const auto rm_dir = [](const std::string& path) {
+		if (DIR* dir = opendir(path.c_str())) {
+			while (const dirent* entry = readdir(dir))
+				if (std::string(entry->d_name) != "." && std::string(entry->d_name) != "..")
+					assert(unlink((path + "/" + entry->d_name).c_str()) == 0);
+			closedir(dir);
+			assert(rmdir(path.c_str()) == 0);
+		}
+	};
 	const std::uint32_t hd_bytes = 2u << 20;
 	const std::string hd_base(hd_bytes, '\x5a');
 	Sha256 hd_hash;
@@ -7756,7 +7769,8 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	for (const auto& unit : status.capabilities.media_units)
 		if (unit.interface.id == FesComputerInterfaceMediaPcFloppyID) {
 			drives.push_back(unit.unit);
-			assert(unit.state == MediaUnitState::empty && unit.max_bytes == 2949120);
+			assert(unit.state == MediaUnitState::empty && unit.min_bytes == (adf ? 901120u : 163840u) &&
+				unit.max_bytes == (adf ? 901120u : 2949120u));
 		}
 	assert(drives == std::vector<std::uint8_t>({1, 2}));
 	const auto MakeFloppy = [&](const std::string& name, std::uint32_t size, MediaDataBinding* binding) {
@@ -7776,6 +7790,45 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	a720.unit = 1;
 	b1200.unit = 2;
 	b1200.write_protected = true;
+	MediaDataBinding df0;
+	const std::string adf_path = MakeFloppy("workbench.adf", 901120, &df0);
+	df0.unit = 1;
+	if (adf) {
+		const auto refused = [&](const std::string& path, std::uint32_t size, const MediaDataBinding& binding) {
+			const auto before = bridge.endpoint.requests.size();
+			return runtime.InsertLibraryMedia(path, game_package.package_id, gen, binding.unit, size, media.path,
+				binding).code == ErrorCode::invalid_request && bridge.endpoint.requests.size() == before;
+		};
+		assert(refused(a1440_path, 1474560, a1440) && refused(b1200_path, 1228800, b1200));
+		assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 1, 901120, media.path, df0).ok());
+		assert(bridge.endpoint.floppies[0].state == 3 && !bridge.endpoint.floppies[0].write_protect &&
+			bridge.endpoint.floppies[0].geometry == std::vector<unsigned>({1760, 0, 80, 2, 11}));
+		auto df1 = df0;
+		df1.unit = 2;
+		assert(refused(adf_path, 901120, df1));
+		df1.write_protected = true;
+		assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 2, 901120, media.path, df1).ok());
+		assert(bridge.endpoint.floppies[1].state == 3 && bridge.endpoint.floppies[1].write_protect);
+		base.disk_operations.floppy[512] ^= 0x5a;
+		bridge.endpoint.GuestFloppyWrite(1);
+		const std::vector<std::uint8_t> written(base.disk_operations.floppy.begin(),
+			base.disk_operations.floppy.begin() + 901120);
+		assert(runtime.EjectMedia(game_package.package_id, gen, 1).ok());
+		// Out of DF0:, the disk may go into DF1: with its saved changes.
+		df1.write_protected = false;
+		assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 2, 901120, media.path, df1).ok());
+		assert(std::equal(written.begin(), written.end(),
+			base.disk_operations.floppy.begin() + FesComputerPcFloppyWindowStride));
+		assert(runtime.Stop().ok());
+		const std::string games = data.path + "/games/";
+		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", df0.game_id, df0.base_media_id, kPc386FloppyNamespaceUnit}));
+		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", "ultima-vi", disk.base_media_id, 0}));
+		rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
+		(void)rmdir(games.c_str());
+		return;
+	}
+	assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 1, 901120, media.path, df0).code ==
+		ErrorCode::invalid_request);
 	assert(runtime.InsertLibraryMedia(a1440_path, game_package.package_id, gen, 1, 1474560, media.path, a1440).ok());
 	assert(runtime.InsertLibraryMedia(b1200_path, game_package.package_id, gen, 2, 1228800, media.path, b1200).ok());
 	assert(bridge.endpoint.floppies[0].state == 3 && !bridge.endpoint.floppies[0].write_protect);
@@ -7863,15 +7916,6 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle() {
 	assert(chunk.size() >= 8 * 512 && std::all_of(chunk.begin() + 7 * 512, chunk.begin() + 8 * 512,
 		[](unsigned char value) { return value == 0x37; }));
 	pr_file.reset();
-	const auto rm_dir = [](const std::string& path) {
-		if (DIR* dir = opendir(path.c_str())) {
-			while (const dirent* entry = readdir(dir))
-				if (std::string(entry->d_name) != "." && std::string(entry->d_name) != "..")
-					assert(unlink((path + "/" + entry->d_name).c_str()) == 0);
-			closedir(dir);
-			assert(rmdir(path.c_str()) == 0);
-		}
-	};
 	rm_dir(media.path + "/" + MediaDataNamespace(a1440_id));
 	rm_dir(media.path + "/" + MediaDataNamespace(a720_id));
 	const MediaDataIdentity hd_id{"fes.pc386", "ultima-vi", disk.base_media_id, 0};
@@ -8697,6 +8741,7 @@ int main(int argc,char** argv)
  TestStaticDispatch();
  TestDe25FirmwareMachines();
  TestDe25Pc386PagedAtaAndFloppyLifecycle();
+ TestDe25Pc386PagedAtaAndFloppyLifecycle(true);
  TestDe25StandardComputerUsesSharedDriverAndAllocatedSession();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer();
  TestDe25AllocatedMenuLaunchStopAndPinnedPeer(true);
