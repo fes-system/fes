@@ -3,7 +3,7 @@
 # server. Both steps are safe to run again. See docs/hetzner-build-host.md.
 #
 #   provision.sh base    packages, build user, key-only SSH, firewall, Tailscale
-#   provision.sh lock    after `tailscale up`: SSH through Tailscale only
+#   provision.sh lock    from the build user's login: turn root login off
 set -euo pipefail
 
 BUILD_USER="${BUILD_USER:-deano}"
@@ -58,19 +58,18 @@ SSH
 
   command -v tailscale >/dev/null 2>&1 || curl -fsSL https://tailscale.com/install.sh | sh
   install -m 0755 -o "$BUILD_USER" -g "$BUILD_USER" "$0" "$home/provision.sh"
-  echo "Next: tailscale up --hostname=$(hostname -s), then provision.sh lock"
+  echo "Next: log in as $BUILD_USER and run: sudo ./provision.sh lock"
   echo "NIC ID for the Altera licence: $(tr -d ':' < "/sys/class/net/$wan/address")"
 }
 
 lock() {
-  tailscale ip -4 >/dev/null || { echo "Tailscale is not up; SSH would be cut off" >&2; exit 1; }
-  ufw allow in on tailscale0 to any port 22 proto tcp
-  ufw delete allow OpenSSH || true
+  # Only from the build user's own login: that proves root is no longer needed.
+  [ "${SUDO_USER:-}" = "$BUILD_USER" ] || { echo "run as: ssh $BUILD_USER@SERVER sudo ./provision.sh lock" >&2; exit 1; }
   echo "PermitRootLogin no" > /etc/ssh/sshd_config.d/00-fes-root.conf
   sed -i '/^PermitRootLogin/d' /etc/ssh/sshd_config.d/00-fes.conf
   sshd -t
   systemctl reload ssh 2>/dev/null || systemctl restart ssh
-  ufw status verbose
+  sshd -T | grep -E '^(permitrootlogin|passwordauthentication|kbdinteractiveauthentication)'
 }
 
 case "${1:-}" in

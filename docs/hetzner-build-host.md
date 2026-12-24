@@ -2,15 +2,15 @@
 
 `fes-hetzner` is a rented 128 GB Hetzner server, ordered by Deano on 24 December
 2026, for Quartus compiles and simulations. It is always on and has no hourly
-charge. These are the steps from an empty server to a build host. Nothing here
-has been run on the real machine yet.
+charge. These are the steps from an empty server to a build host. Sections 1
+to 4 were followed for it that day.
 
 | Choice | Value | Why |
 | --- | --- | --- |
 | OS | Ubuntu 24.04 | Quartus Pro 26.3 and Lite 17.0.2 already run on it on `fes-gcp-burst` |
 | Disks | RAID 1 over both drives | One failed drive does not cost the installs. Builds are not backed up |
 | User | `deano` | Same name and paths as Powerboat |
-| Access | SSH keys only, through Tailscale | No public SSH port. The way back in is Hetzner's rescue system |
+| Access | SSH keys only, at the public address, no root login | Powerboat and the server are on different Tailscale accounts |
 | Quartus Pro slots | 4 | Four 26 GiB peaks fit in RAM, at 8 threads a job |
 | Quartus Lite slots | 4 | |
 
@@ -44,22 +44,17 @@ drives.** Drop its `/boot/efi` line if the server does not boot by UEFI
 ```sh
 scp scripts/build-host/provision.sh root@SERVER_IP:
 ssh root@SERVER_IP ./provision.sh base
-ssh root@SERVER_IP tailscale up --hostname=fes-hetzner
+ssh deano@SERVER_IP sudo ./provision.sh lock
 ```
 
-`base` prints the NIC ID for the licence. `tailscale up` prints a link that
-Deano opens to approve the machine. Turn off key expiry for it in the Tailscale
-admin page, or it drops out after some months. Then add the public keys of
-Powerboat, `chip-30x0-ai-dev` and Deano's Mac to `~deano/.ssh/authorized_keys`,
-check a login as `deano` over Tailscale from each, and close the public port:
+`base` copies root's SSH keys to `deano`, turns password logins off and prints
+the NIC ID for the licence. `lock` turns root login off. Every dispatcher needs
+its public key in `~deano/.ssh/authorized_keys` and a `Host fes-hetzner` entry
+with the server's address in `~/.ssh/config`.
 
-```sh
-ssh deano@fes-hetzner sudo ./provision.sh lock
-```
-
-`base` left the script in that home folder. `lock` also turns root login off.
-Tailscale accepts traffic from the tailnet before `ufw` sees it, so the tailnet's
-own access rules decide who can reach the machine there.
+`base` also installs Tailscale, as a spare way in. The server is on Deano's
+personal Tailscale account. Powerboat, `chip-30x0-ai-dev` and `fes-gcp-burst`
+are on another one, so they reach it at its public address.
 
 ## 3. Quartus Pro and Lite
 
@@ -92,17 +87,31 @@ changes and the licence has to be issued again.
 
 ## 5. Test builds
 
-Run these on the server, from a clean clone, before any dispatcher uses it:
+From a clone on Powerboat whose `quartus_jobs.py` lists `fes-hetzner`, send each
+build with `python3 scripts/quartus_jobs.py remote --host fes-hetzner ...`:
 
-1. One Lite build, the DE10 ZX81: from `sources/misteross`,
-   `python3 scripts/quartus_jobs.py run --edition lite -- make build-fes-zx81-quartus`.
-2. One Pro build of a DE25 core that Powerboat has already built at the same
-   commit. Compare the timing result, the output digest and the time taken.
-3. Four Pro builds at once. Watch `free -g` and each run's `peak-rss.json`.
-   A fifth slot needs a lower measured peak: five at 26 GiB do not fit.
+1. A Lite build, the DE10 ZX81: `make build-fes-zx81-quartus 'CACHE_ROOT={cache}'`.
+2. A Pro build of a DE25 core that Powerboat has already built at the same
+   commit. `core.rbf` must be byte for byte the same.
+3. Four Pro builds at once, watching `MemAvailable`.
 
-## 6. Let the build tool use it
+Results on 24 December 2026, with NES and SNES running together:
 
-Add `fes-hetzner` to the host lists in `quartus_jobs.py`, `quartus_tools.py` and
-`scripts/sim_jobs.py` only after the tests pass. A listed host that does not
-answer slows down every pick.
+| Build | `fes-hetzner` | Powerboat | `core.rbf` |
+| --- | --- | --- | --- |
+| DE25 SNES package | 14 min | 20 min | identical |
+| DE25 NES package | 13 min | 40 min | identical |
+| DE10 ZX81 | 8 min | not compared | |
+
+Powerboat was also doing other work, so its times are not a clean comparison.
+Both DE25 builds peaked at about 19 GiB, in IP generation.
+
+Four Pro builds started together (two SNES, two NES) each finished in 14 to 15
+minutes with the same `core.rbf`. The lowest `MemAvailable` was 70 GiB of 125.
+Four slots stay the limit because each is booked at the 26 GiB Dreamcast peak.
+
+## 6. The build tool
+
+`quartus_jobs.py`, `quartus_tools.py` and `scripts/sim_jobs.py` list the host.
+Take it out of all three before the server is given up: a listed host that does
+not answer slows down every pick.
