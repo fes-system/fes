@@ -41,16 +41,15 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A closed stream's handler can still be capturing when the next stream
+	// starts, so each stream counts on its own from f.seq.
+	seq := afterSeq + 1
 	if afterSeq == 0 {
-		if f.seq == 0 {
-			f.seq = 1
-		}
-	} else {
-		f.seq = afterSeq + 1
+		seq = max(f.seq, 1)
 	}
 	first := f.firstSeq
 	if first == 0 {
-		first = f.seq
+		first = seq
 	}
 	pcm := bytes.Repeat([]byte{0x01, 0x00, 0xff, 0x7f}, 4)
 	ts := f.monoNS
@@ -66,7 +65,7 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 			Frames:        4,
 			ByteCount:     uint32(len(pcm)),
 			FirstSequence: first,
-			Sequence:      f.seq,
+			Sequence:      seq,
 			MonotonicNS:   ts,
 		},
 		Data: pcm,

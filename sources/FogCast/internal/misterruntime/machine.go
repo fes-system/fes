@@ -38,8 +38,20 @@ type floppyRequest struct {
 }
 
 func (f floppyRequest) valid() bool {
-	drive, ok := protocol.PcFloppyDrive(f.Size)
-	return ok && drive == f.Unit && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
+	return protocol.PcFloppyUnitTakes(f.Unit, f.Size) && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
+}
+
+// validFloppyRequests admits at most one disk per drive.
+func validFloppyRequests(floppies []floppyRequest) bool {
+	if len(floppies) > 2 || (len(floppies) == 2 && floppies[0].Unit == floppies[1].Unit) {
+		return false
+	}
+	for _, f := range floppies {
+		if !f.valid() {
+			return false
+		}
+	}
+	return true
 }
 
 type cdImageRequest struct {
@@ -78,13 +90,8 @@ func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageI
 		(disk != nil && !disk.valid()) || !validInitialMediaRequest(initial) || (cd != nil && !cd.valid()) ||
 		(midi != nil && !midi.valid()) ||
 		(initial != nil && (disk != nil || len(floppies) != 0 || cd != nil || midi != nil || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
-		len(floppies) > 2 || (len(floppies) == 2 && floppies[0].Unit == floppies[1].Unit) {
+		!validFloppyRequests(floppies) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
-	}
-	for _, f := range floppies {
-		if !f.valid() {
-			return Protocol2Response{}, errInvalidRuntimeRequest
-		}
 	}
 	before, err := client.Protocol2Status(ctx)
 	if err != nil {

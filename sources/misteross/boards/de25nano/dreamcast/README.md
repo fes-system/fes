@@ -8,6 +8,10 @@ delivers input to Maple and services GD-ROM reads. The BIOS, settings
 flash and disc are separate inputs. No firmware or game data is part of
 the FPGA project.
 
+Maple port A identifies its pad as `Dreamcast Controller` in the 30-byte,
+space-padded DEVINFO product field. Sega Bass Fishing checks that name
+before it accepts controller input, even at the memory card prompt.
+
 To stage the hardware for inspection from the FES root, run
 
 ```sh
@@ -582,7 +586,8 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
-GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
+The Linux host supplies the Q position as raw symbols in GET SCD format 0
+and as frame addresses in format 1. CD PLAY and pause/resume track
 the audio range and repeat count at 75 sectors per second. Native audio
 profiles deliver [CD audio](#cd-audio) to AICA.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and

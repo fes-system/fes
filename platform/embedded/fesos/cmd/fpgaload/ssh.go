@@ -31,6 +31,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
@@ -214,6 +215,7 @@ type programShellDeps struct {
 	g              *gic.Controller
 	wdtSup         *wdt.Supervisor
 	hdmiCtrl       *adv7513.HDMIController
+	prSession      *prshell.Session
 	sntpSyncer     *network.SNTPSyncer
 	serialPlatform *nativefabric.ProgramSerialPlatform
 	runtime        *programShellRuntime
@@ -972,6 +974,35 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				return shell.HDMISummary{}, err
 			}
 			return mapHDMISummary(hs), nil
+		}
+	}
+	if deps.hdmiCtrl != nil || deps.prSession != nil {
+		hwOps.AudioStatus = func() (shell.AudioSummary, bool) {
+			out := shell.AudioSummary{SampleRateHz: shell.AudioTestSampleRate}
+			if deps.hdmiCtrl != nil {
+				hs := deps.hdmiCtrl.Summary()
+				out.HDMIAvailable = true
+				out.HDMIAudio48k = hs.AudioEnabled
+				out.HDMIHPD = hs.Status.HPD
+				out.HDMIPLLLocked = hs.Status.PLLLocked
+			}
+			if deps.prSession != nil {
+				if ps, err := deps.prSession.MenuAudioStatus(); err == nil {
+					out.PRSession = ps.SessionActive
+					out.PRScanout = ps.ScanoutActive
+					out.FIFOSupported = ps.Supported
+					out.FIFODepth = ps.Depth
+					out.FIFOLevel = ps.Level
+					out.FIFOFull = ps.Full
+					out.FIFOEmpty = ps.Empty
+				}
+			}
+			return out, true
+		}
+	}
+	if deps.prSession != nil {
+		hwOps.AudioTest = func(aCtx context.Context, pcm48kStereo []int16) error {
+			return deps.prSession.StreamMenuAudioPCM(aCtx, pcm48kStereo)
 		}
 	}
 

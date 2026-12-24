@@ -54,7 +54,7 @@ func mediaCapabilityLabel(cap protocol.CoreMediaCapability) string {
 
 func mediaCapabilitySlotLabel(cap protocol.CoreMediaCapability) string {
 	if cap.Role == protocol.FloppyRole {
-		label := "floppy " + protocol.PcFloppyDriveName(mediaCapUnit(cap))
+		label := "floppy " + protocol.PcFloppyDriveName(mediaCapUnit(cap), cap.MaxBytes == protocol.AdfBytes)
 		if len(cap.Extensions) > 0 {
 			label += " · " + strings.Join(cap.Extensions, " / ")
 		}
@@ -71,15 +71,11 @@ func admitSetupMedia(cap protocol.CoreMediaCapability, name string, size int64) 
 		return false
 	}
 	if cap.Role == protocol.FloppyRole {
-		f, ok := protocol.PcFloppyFormatFor(size)
-		if !ok {
+		if _, ok := protocol.PcFloppyFormatFor(size); !ok {
 			return false
 		}
-		if cap.Unit != nil {
-			unit := *cap.Unit
-			if !((unit == protocol.PcFloppyUnitA && f.DriveA) || (unit == protocol.PcFloppyUnitB && f.DriveB)) {
-				return false
-			}
+		if cap.Unit != nil && !protocol.PcFloppyDriveReads(*cap.Unit, size, cap.MaxBytes == protocol.AdfBytes) {
+			return false
 		}
 	}
 	if cap.Role == protocol.CDRole && !protocol.AdmitAtapiCdSize(size) {

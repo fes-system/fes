@@ -577,6 +577,18 @@ void TestPc386CoreDataProtocol()
 		"\"game_id\":\"beast-1984\",\"base_media_id\":\"" + std::string(64, 'e') + "\"}";
 	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + ",\"initial_media\":" + rom_lib_media + "}", &request).ok() &&
 		request.has_initial_media && request.initial_media.binding.game_id == "beast-1984");
+	// An uploaded ROM may come with the game's hard disk and floppies.
+	const std::string rom_disks = ",\"ata_disk\":{\"path\":\"/hd.img\",\"size\":2097152,\"base_media_id\":\"" +
+		std::string(64, 'e') + "\",\"data_root\":\"/tmp/media\",\"cylinders\":4,\"heads\":16,\"sectors_per_track\":63}"
+		",\"floppies\":[{\"unit\":1,\"path\":\"/df0.adf\",\"size\":901120,\"data_root\":\"/tmp/media\","
+		"\"base_media_id\":\"" + std::string(64, 'f') + "\"}]";
+	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + "}", &request).ok() && request.has_ata_disk &&
+		request.ata_disk.size == 2097152 && request.floppies.size() == 1 && request.floppies[0].size == 901120 &&
+		request.floppies[0].binding.game_id == "beast-1984");
+	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + ",\"initial_media\":" + rom_lib_media + "}", &request).ok());
+	auto linked_disks = rom_lib.substr(0, rom_lib.size() - 1) + rom_disks + "}";
+	linked_disks.replace(linked_disks.find("firmware_path"), 13, "programmed_path");
+	assert(!Parse(linked_disks, &request).ok());
 	auto bad_rom_lib_media = rom_lib_media;
 	bad_rom_lib_media.replace(bad_rom_lib_media.find("beast-1984"), 10, "other-game");
 	assert(!Parse(rom_lib.substr(0, rom_lib.size() - 1) + ",\"initial_media\":" + bad_rom_lib_media + "}", &request).ok());

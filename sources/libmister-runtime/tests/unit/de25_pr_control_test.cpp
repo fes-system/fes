@@ -29,6 +29,8 @@ public:
 		now += step;
 		return value;
 	}
+	std::uint64_t MonotonicNs() const override { return Clock::MonotonicNs() + monotonic_skip_ns; }
+	std::uint64_t monotonic_skip_ns = 0;
 	mutable std::uint64_t now = 100;
 	mutable unsigned calls = 0;
 	std::uint64_t step = 1;
@@ -231,23 +233,25 @@ void TestSequenceExhaustion()
 
 void TestDeadlinesAndClockRegressions()
 {
-	for (const auto mutation : {0, 1, 2, 3}) {
+	for (const auto mutation : {0, 1, 2, 3, 4}) {
 		Endpoint endpoint;
 		TestClock clock;
 		De25PrControl controller(endpoint, clock);
 		Identify(controller, clock);
 		if (mutation == 0) clock.now = 0;
 		if (mutation == 1 || mutation == 2) endpoint.stall = true;
-		if (mutation == 2) clock.step = 0;
-		const auto deadline = clock.now + (mutation == 2 ? 5 : 150);
+		if (mutation == 2 || mutation == 4) clock.step = 0;
+		const auto deadline = clock.now + (mutation == 2 ? 5 : mutation == 4 ? 10000 : 150);
 		unsigned calls = 0;
 		const auto result = controller.Reconfigure(FesDe25PrControlPersonaA, [&] {
 			++calls;
 			if (mutation == 3) clock.now = deadline;
+			// NowMs() is stalled short of the deadline; monotonic time has passed it.
+			if (mutation == 4) clock.monotonic_skip_ns = 10000u * std::uint64_t{1000000};
 			return Error{};
 		}, deadline);
 		assert(!result.ok());
-		assert(calls == (mutation == 3 ? 1u : 0u));
+		assert(calls == (mutation >= 3 ? 1u : 0u));
 		assert(endpoint.Commands(FesDe25PrControlCommandResume) == 0);
 		AssertPoisonedAndQuiet(controller, endpoint, clock);
 	}

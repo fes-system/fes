@@ -145,7 +145,7 @@ func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedP
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeInvalidArchive, nil)
 	}
 	for _, m := range more {
-		if !setMediaNameFitsRole(slot.Role, m.MediaName) {
+		if !setMediaNameFitsRole(inspection.Descriptor, slot.Role, m.MediaName) {
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeBadRequest, nil)
 		}
 		if err := s.validateCoreSlotForEntry(ctx, inspection.Descriptor, unit, slot.Role, m.MediaID); err != nil {
@@ -158,9 +158,9 @@ func (s *Service) SetCoreEntryMediaSet(parent context.Context, gameID, expectedP
 
 // setMediaNameFitsRole keeps a set disk's name to the live change its drive
 // takes: a disk name for a disk drive, a tape name for a cassette deck.
-func setMediaNameFitsRole(role, name string) bool {
+func setMediaNameFitsRole(descriptor corepackage.Descriptor, role, name string) bool {
 	if role == protocol.FloppyRole {
-		return protocol.AdmitPcFloppyName(name)
+		return protocol.AdmitPcFloppyName(name, protocol.DeclaresPcFloppyAdf(descriptor))
 	}
 	if role == protocol.CDRole {
 		return protocol.AdmitAtapiCdName(name)
@@ -258,7 +258,7 @@ func (s *Service) validateCoreEntrySlots(ctx context.Context, descriptor corepac
 			return err
 		}
 		for _, m := range slot.More {
-			if !setMediaNameFitsRole(slot.Role, m.MediaName) {
+			if !setMediaNameFitsRole(descriptor, slot.Role, m.MediaName) {
 				return canonicalError(protocol.CodeBadRequest, nil)
 			}
 			if err := s.validateCoreSlotForEntry(ctx, descriptor, slot.Unit, slot.Role, m.MediaID); err != nil {
@@ -344,7 +344,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	if capability.Interface == protocol.PcFloppyInterface() {
 		// Each floppy drive (A: unit 1, B: unit 2) validates its own size geometry.
-		if err := validatePcFloppyUnitSize(unit, media.Size); err != nil {
+		if err := validatePcFloppyUnitSize(unit, media.Size, protocol.DeclaresPcFloppyAdf(descriptor)); err != nil {
 			return nil, err
 		}
 		return &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader(nil)), mediaID: id, size: media.Size, unit: capability.Unit}, nil
