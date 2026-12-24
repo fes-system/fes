@@ -102,6 +102,16 @@ class PoolAdapterTests(unittest.TestCase):
         for kit, label in (('J8G', 'D25'), ('CBL', 'CBL'), ('461', '461')):
             self.assertEqual(self.call(kit, label)[2:5], (kit, 'network', label))
 
+    def test_no_video_job_reaches_the_pool_in_its_own_word(self):
+        adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ['hilq-de25-pool.py', '--kit', '461', '--needs-video', 'none', '461', '1', 'f' * 40, '/build', tmp]
+            with mock.patch.object(sys, 'argv', argv), mock.patch.object(adapter.subprocess, 'run') as run:
+                run.return_value.returncode = 0
+                adapter.main()
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index('--needs-video') + 1], 'no')
+
     def test_wrong_label_is_refused(self):
         for kit, label in (('J8G', 'J8G'), ('461', 'CBL'), ('CBL', 'D25'), ('../x', '../x')):
             with self.assertRaises(SystemExit):

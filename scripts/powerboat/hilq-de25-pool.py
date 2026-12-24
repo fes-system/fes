@@ -19,7 +19,8 @@ def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_sec
     command = [sys.executable, str(pool), '--kit', kit, '--wait',
                '--wait-timeout', str(wait_seconds), '--owner', f'hilq-pr{pr}-{head[:8]}']
     if needs_video != 'default':
-        command += ['--needs-video', needs_video]
+        # hilq.py's word for a job without video is 'none', the pool's is 'no'.
+        command += ['--needs-video', 'no' if needs_video == 'none' else needs_video]
     command += ['--run', sys.executable, str(Path(__file__).resolve()), '--claimed',
                 str(watch), label, pr, head, build, str(run_dir)]
     env = os.environ.copy()
@@ -50,7 +51,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--kit', required=True)
     parser.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS)
-    parser.add_argument('--needs-video', required=True, choices=('default', 'yes', 'no', 'network', 'hdmi'))
+    parser.add_argument('--needs-video', required=True, choices=('default', 'yes', 'no', 'none', 'network', 'hdmi'))
     parser.add_argument('label')
     parser.add_argument('pr')
     parser.add_argument('head')
