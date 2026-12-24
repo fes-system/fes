@@ -386,6 +386,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if firmwarePRSession != nil && wdtSup != nil {
 		firmwarePRSession.SetFirmwareWatchdogKick(wdtSup.KickNow)
 	}
+	if programService != nil && wdtSup != nil {
+		programService.SetWatchdogKick(wdtSup.KickNow)
+	}
 	hdmiCtrl, stopHDMI, err := startProgramHDMI(context.Background())
 	if err != nil {
 		panic(err)

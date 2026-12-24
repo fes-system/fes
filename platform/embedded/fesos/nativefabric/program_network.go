@@ -118,6 +118,7 @@ func (p *programService) pauseNetwork(ctx context.Context) error {
 	if scoped && retired {
 		return p.networkFailure(errors.New("native C64: retained uncertain MAC/control scope"))
 	}
+	p.kickWatchdog()
 	if err := p.network.PauseNetwork(ctx); err != nil {
 		return p.networkFailure(err)
 	}
@@ -179,6 +180,7 @@ func (p *programService) finishNetwork(result *error) {
 	}
 	// Resume has its own bounded platform deadline independent of the
 	// completed program transition, which may already have timed out.
+	p.kickWatchdog()
 	var err error
 	if scopedCore {
 		confirm := func() error {

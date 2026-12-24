@@ -507,3 +507,24 @@ func TestCoreV2LiveMailboxWord(t *testing.T) {
 		}
 	}
 }
+
+func TestProgramServiceSetWatchdogKick(t *testing.T) {
+	var nilSvc *ProgramService
+	nilSvc.SetWatchdogKick(func() error { return nil })
+	var kicks int
+	s := &ProgramService{state: &programService{}}
+	s.state.kickWatchdog()
+	s.SetWatchdogKick(func() error {
+		kicks++
+		return nil
+	})
+	s.state.kickWatchdog()
+	if kicks != 1 {
+		t.Fatalf("kicks = %d, want 1", kicks)
+	}
+	s.SetWatchdogKick(nil)
+	s.state.kickWatchdog()
+	if kicks != 1 {
+		t.Fatalf("kicks after nil clear = %d, want 1", kicks)
+	}
+}
