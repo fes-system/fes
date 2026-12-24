@@ -35,17 +35,15 @@ module fes_clock_cascade_ctrl #(
 
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] rst_sync = 2'b00;
-    always @(posedge ref_clk or negedge rst_n) begin
-        if (!rst_n) rst_sync <= 2'b00;
-        else        rst_sync <= {rst_sync[0], 1'b1};
-    end
+    // SCRATCH: rst_n is a signal of ref_clk here, so that it needs no reset chain of its own.
+    always @(posedge ref_clk) rst_sync <= rst_n ? {rst_sync[0], 1'b1} : 2'b00;
     wire sync_rst_n = rst_sync[1];
 
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] pll1_lock_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] pll2_lock_sync = 2'b00;
-    always @(posedge ref_clk or negedge sync_rst_n) begin
+    always @(posedge ref_clk) begin
         if (!sync_rst_n) begin
             pll1_lock_sync <= 2'b00;
             pll2_lock_sync <= 2'b00;
@@ -72,7 +70,7 @@ module fes_clock_cascade_ctrl #(
     localparam [CNT_W-1:0] CAL_TARGET  = CAL_MINUS1[CNT_W-1:0];
     localparam [CNT_W-1:0] RST_TARGET  = RST_MINUS1[CNT_W-1:0];
 
-    always @(posedge ref_clk or negedge sync_rst_n) begin
+    always @(posedge ref_clk) begin
         if (!sync_rst_n) begin
             state           <= ST_RESET_PLL1;
             wait_cnt        <= {CNT_W{1'b0}};

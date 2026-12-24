@@ -155,7 +155,7 @@ module fes_pll_reconfig_hvio #(
 
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] lock_sync = 2'b00;
-    always @(posedge mgmt_clk or posedge mgmt_reset) begin
+    always @(posedge mgmt_clk) begin // SCRATCH: mgmt_reset is a signal of mgmt_clk here
         if (mgmt_reset) lock_sync <= 2'b00;
         else            lock_sync <= {lock_sync[0], pll_locked};
     end
@@ -326,7 +326,7 @@ module fes_pll_reconfig_hvio #(
     wire [31:0] rst_set_word  = rmw_word | 32'h0000_0004;
     wire [31:0] rst_clr_word  = rmw_word & ~(32'h0000_0004);
 
-    always @(posedge mgmt_clk or posedge mgmt_reset) begin
+    always @(posedge mgmt_clk) begin // SCRATCH: mgmt_reset is a signal of mgmt_clk here
         if (mgmt_reset) begin
             core_avl_address   <= 9'd0;
             core_avl_read      <= 1'b0;
