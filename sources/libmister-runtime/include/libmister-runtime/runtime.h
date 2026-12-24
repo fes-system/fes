@@ -373,6 +373,12 @@ struct PcxtMachineSettings {
 	std::uint16_t mono_tint = 0;
 };
 
+// fes.machine.model 1.0 settings, words 0..1 of its record. The core names the values.
+struct MachineModelSettings {
+	std::uint16_t model = 0;
+	std::uint16_t memory = 0;
+};
+
 struct CoreData {
 	std::string package_id;
 	std::string core_id;
@@ -426,13 +432,16 @@ struct AtaDiskImage {
 	std::uint8_t translation = 0;
 };
 
-// A next-launch settings change: Pong's paddle speed, the pc386 settings, or the PC/XT settings.
+// A next-launch settings change: Pong's paddle speed, or the settings of
+// a library game's pc386, PC/XT or family machine.
 struct CoreSettingsUpdate {
 	std::uint16_t paddle_speed = 1;
 	bool pc386 = false;
 	Pc386MachineSettings machine;
 	bool pcxt = false;
 	PcxtMachineSettings pcxt_machine;
+	bool model = false;
+	MachineModelSettings machine_model;
 };
 
 struct CorePackageInspection {

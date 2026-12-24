@@ -12,6 +12,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_display_plane.hpp"
+#include "native/machine_record.hpp"
 #include "native/sha256.hpp"
 
 #include <toml.hpp>
@@ -1175,6 +1176,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePersistenceWordsID ||
 				interface.id == FesComputerInterfacePc386MachineID ||
 				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceMachineModelID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
 				interface.id == FesComputerInterfaceMediaAtapiCdID ||
@@ -1210,6 +1212,7 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 				interface.id == FesComputerInterfacePersistenceWordsID ||
 				interface.id == FesComputerInterfacePc386MachineID ||
 				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceMachineModelID ||
 				interface.id == FesComputerInterfaceRtcWallClockID ||
 				interface.id == FesComputerInterfaceKeyboardEventsID ||
 				interface.id == FesComputerInterfaceMediaPcFloppyID ||
@@ -1396,7 +1399,7 @@ Error CorePersistenceLayout(const CoreDescriptor& descriptor, VersionedContract*
 		return {ErrorCode::invalid_request, "missing persistence layout output"};
 	*output = {};
 	// One registered layout per core: Pong's progress on fes.simple-game,
-	// or fes.pc386.machine / fes.pcxt.machine on fes.computer.
+	// or one per-game machine layout on fes.computer.
 	const bool computer = descriptor.abi.id == generated::FesComputerABIID;
 	bool words = false;
 	unsigned layouts = 0;
@@ -1410,8 +1413,7 @@ Error CorePersistenceLayout(const CoreDescriptor& descriptor, VersionedContract*
 			words = true;
 		}
 		const bool match = computer ?
-			(interface.id == generated::FesComputerInterfacePc386MachineID ||
-			 interface.id == generated::FesComputerInterfacePcxtMachineID) :
+			FindMachineRecord(interface.id) != nullptr :
 			(interface.id == generated::FesGpInterfacePongProgressID);
 		if (match) {
 			++layouts;
