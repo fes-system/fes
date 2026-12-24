@@ -45,7 +45,8 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 # until the board's reset is over. "again": as "none", but both PLLs and both sequencers start again until the
 # core has its clock. "auto": as "hold", and nobody asks for a recalibration: the second PLL stays in reset
 # until the first has settled, and then calibrates itself, as Altera's guide says that it does.
-PLL_START = "auto"
+# "patient": as "none", but an attempt may take 2 s instead of 50 ms before the next one breaks it off.
+PLL_START = "none"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
@@ -330,6 +331,14 @@ def rename_pll_instances(files, modules=("pll",)):
             raise PortSpecError(f"fes.mister-shell needs exactly one instance of module {module}; found " +
                                 str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
         where[module] = renamed[0]
+    # SCRATCH: the Game Boy's emu gives its PLL the board's reset, and UART_TXD to the report.
+    kind, data = result[where["pll"]]
+    for before, after in ((b"assign {UART_RTS, UART_TXD, UART_DTR} = 0;", b"assign {UART_RTS, UART_DTR} = 0;"),
+                          (b"\t.refclk(CLK_50M),", b"\t.refclk(CLK_50M),\n\t.fes_hold(FES_PLL_HOLD),\n\t.diag_txd(UART_TXD),")):
+        if data.count(before) != 1:
+            raise PortSpecError("SCRATCH: this shell reports the Game Boy core's PLLs only")
+        data = data.replace(before, after)
+    result[where["pll"]] = (kind, data)
     return result, where
 
 
@@ -1007,6 +1016,7 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
         assert "diag_txd" in header
         start = {
             "none": "    wire start_rst = rst;\n",
+            "patient": "    wire start_rst = rst;\n",
             "hold": "    wire start_rst = rst | fes_hold;\n",
             "auto": "    wire start_rst = rst | fes_hold;\n",
             "again": ("    // No clock for the core after 168 ms: everything here starts again, after 82 us in reset.\n"
@@ -1053,7 +1063,7 @@ def render_core_pll_wrapper(pll, plan, module="fes_mister_core_pll"):
             + "        .core_avl_address(avl_addr), .core_avl_writedata(avl_wdata), .core_avl_readdata(avl_rdata),\n"
             + f"        {s2_outs}\n"
             + "    );\n"
-            + (f"    fes_pll_reconfig_hvio #(.PRODUCTION_WORD_ADDR(1'b1), .RECAL_ON_INIT(1'b1), .NUM_OUTPUTS({len(pll.outputs)}), .NUM_PROFILES(0)) u_reconfig (\n"
+            + (f"    fes_pll_reconfig_hvio #(.PRODUCTION_WORD_ADDR(1'b1), .RECAL_ON_INIT(1'b1), .NUM_OUTPUTS({len(pll.outputs)}), .NUM_PROFILES(0){', .LOCK_TIMEOUT_CYCLES(100000000)' if PLL_START == 'patient' else ''}) u_reconfig (\n"
                "        .mgmt_clk(refclk), .mgmt_reset(start_rst), .mgmt_waitrequest(), .mgmt_read(1'b0), .mgmt_write(1'b0),\n"
                "        .mgmt_readdata(), .mgmt_address(6'd0), .mgmt_writedata(32'd0),\n"
                "        .pll_locked(s2_locked), .ref_ready(s1_ready),\n"
