@@ -5924,6 +5924,13 @@ transition lock:
   generation changes before it resolves). An unsupported video latch clears on
   any observed `state|core` change (even while paused, deferring reconnect until
   resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
+  status bar with live status polling and zero media streams) and Hide (`×`,
+  removing it from the grid and stopping both streams and status polling); kits
+  without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
+  is observed. Visibility preferences persist in `localStorage` under
+  `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
+  reduced or hidden kits to the grid.
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
