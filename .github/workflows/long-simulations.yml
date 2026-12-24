@@ -5,7 +5,7 @@ name: Long simulations
 # GitHub's runners, so they never wait for or hold up a farm build.
 on:
   push:
-    branches: [main, claude/long-sims-on-main]
+    branches: [main]
     paths:  # scripts/long_simulations.py LONG_SIMULATIONS; tests compare the two.
       - 'sources/misteross/cores/fes-zx81/**'
       - 'sources/misteross/cores/fes-common/rtl/z80/**'
