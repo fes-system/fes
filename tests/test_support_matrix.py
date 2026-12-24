@@ -527,7 +527,7 @@ class SupportMatrixTests(unittest.TestCase):
     def test_group_features_mark_what_only_some_models_have(self):
         self.assertEqual('tape, disk (some), keys, HDMI', SUPPORT_MATRIX.feature_union(
             ['fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3', 'fes.pentagon']))
-        self.assertEqual('tape, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.zx81', 'fes.zx80']))
+        self.assertEqual('tape, keys, HDMI', SUPPORT_MATRIX.feature_union(['fes.zx81', 'fes.spectrum']))
 
     def test_de25_progress_covers_every_tier1_core_once(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
@@ -551,12 +551,12 @@ class SupportMatrixTests(unittest.TestCase):
         cells['fes.pcxt-dos']['fes.pcxt-dos'] = 'shipped'
         # Every tier 1 cell has a DE25 producer now; drop one to see its recorded state refused.
         original = SUPPORT_MATRIX.de25_core_ids
-        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.zx80'}
+        SUPPORT_MATRIX.de25_core_ids = lambda root: original(root) - {'fes.spectrum'}
         try:
             errors = SUPPORT_MATRIX.validate(ROOT, data)
         finally:
             SUPPORT_MATRIX.de25_core_ids = original
-        self.assertIn('de25_tier1 fes.zx80 says kit-accepted but no DE25 producer builds it', errors)
+        self.assertIn('de25_tier1 fes.spectrum says sealed but no DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.c64 says none but a DE25 producer builds it', errors)
         self.assertIn('de25_tier1 fes.atari-st says kit-accepted without the package that ran on Kit D25', errors)
         self.assertIn("de25_tier1 fes.pcxt-dos state 'shipped' is not a DE25 state", errors)
@@ -582,10 +582,11 @@ class SupportMatrixTests(unittest.TestCase):
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
         self.assertIn('## DE25 tier 1 progress', rendered)
         self.assertIn('| pc386 | kit-accepted: `fes.pc386` |', rendered)
-        self.assertIn('| ZX81 family | sealed: `fes.ts1000`; kit-accepted: `fes.zx81`, `fes.zx80`, `fes.ts1500` |', rendered)
-        data['de25_tier1']['machines'][0]['cells']['fes.zx80'] = 'none'
+        self.assertIn('| ZX81 family | builds: `fes.zx81` |', rendered)
+        spectrum = next(m for m in data['de25_tier1']['machines'] if m['label'] == 'Spectrum family')
+        spectrum['cells']['fes.pentagon'] = 'none'
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
-        self.assertIn('none: `fes.zx80`; sealed: `fes.ts1000`; kit-accepted: `fes.zx81`, `fes.ts1500`', rendered)
+        self.assertIn('none: `fes.pentagon`; sealed: `fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`', rendered)
 
     def test_de25_sealed_needs_the_exact_package_in_a_smoke_record(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
