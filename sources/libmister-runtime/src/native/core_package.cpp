@@ -13,6 +13,7 @@
 #include "native/generated/fes_computer.hpp"
 #include "native/generated/fes_core.hpp"
 #include "native/generated/fes_display_plane.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
 #include "native/machine_record.hpp"
 #include "native/sha256.hpp"
 
@@ -655,7 +656,8 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			if (!error.ok()) return error;
 			if (!ValidIdentifier(candidate.rom.id) ||
 				(candidate.rom.role != "firmware" && candidate.rom.role != "cartridge") ||
-				source_size < 1024 || source_size > 262144 || source_size % 1024 != 0 ||
+				source_size < 1024 || source_size > generated::FesFirmwareUploadMaxBytes ||
+				source_size % 1024 != 0 ||
 				candidate.rom.file != "rom-map.json" || size < 1 ||
 				size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
 				!ValidHex(candidate.rom.sha256, 64, true)) return Invalid("invalid ROM map metadata");
@@ -801,6 +803,13 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			interface.required = required->as_boolean(std::nothrow);
 			candidate.interfaces.push_back(std::move(interface));
 		}
+		// A ROM map names at most 256 blocks of 1 KiB; only an uploaded ROM may be larger.
+		if (format == 3 && candidate.rom.source_size > 262144 &&
+			(candidate.target.platform != generated::kDe25NanoProgrammingPlatform ||
+			 std::none_of(candidate.interfaces.begin(), candidate.interfaces.end(),
+				[](const auto& interface) { return interface.id == kFirmwareUploadInterfaceID &&
+					interface.major == 1 && interface.minor == 0 && interface.required; })))
+			return Invalid("a ROM over 256 KiB requires fes.fabric.firmware-upload 1.0");
 
 		if ((error = TableField(root, "build", &build)).ok()) error = CheckKeys(*build,
 			{"id", "repository", "revision", "recipe_sha256", "toolchain"});

@@ -1047,6 +1047,8 @@ class De25CoreRestoreTests(unittest.TestCase):
             script = DRIVER.read_text()
             self.assertIn(old_root, script)
             (deployed_dir / "hil-de25-core.sh").write_text(script.replace(old_root, f"ROOT={root}", 1))
+            # The base choice has its own test; these checkouts have no kernel record.
+            (deployed_dir / "de25_sw_base.py").write_text(f"print({str(root / 'no-base')!r})\n")
             tools = root / "bin"
             tools.mkdir()
             tesseract = tools / "tesseract"
