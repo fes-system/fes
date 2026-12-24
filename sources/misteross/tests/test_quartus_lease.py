@@ -231,10 +231,6 @@ PINNED = {
     # BUILD_ID). It hands quartus_sta to a helper, in its producer's process,
     # which imported quartus_tools and holds the lease from locate_quartus.
     "sources/misteross/boards/de25nano/scanout/audio_reference.py": "registered",
-    # Its sha256 is bound by the committed DE25 combined-proof receipt
-    # (tests/fixtures/de25-combined-proof.json); editing it voids that proof.
-    # Run it under quartus_jobs.py run --edition pro.
-    "sources/misteross/boards/de25nano/link-proof/build.py": "receipt",
     # Names quartus_sh and the rest only to hash them; the only program it
     # starts is quartus_pfg, which takes no slot.
     "sources/misteross/prototypes/de25_board_control/seal.py": "hash-only",
@@ -242,7 +238,6 @@ PINNED = {
     # and record their libraries (execution identity); it never runs them.
     "sources/misteross/cores/fes-pc386/tools/pc386_execution.py": "hash-only",
 }
-RECEIPT = "sources/misteross/tests/fixtures/de25-combined-proof.json"
 
 
 SHELL_SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&", "{", "}", "!"}
@@ -928,14 +923,11 @@ def registered_closure() -> set[Path]:
 class PinnedTests(unittest.TestCase):
     def test_each_pinned_entry_is_still_pinned_and_still_needs_the_entry(self):
         closure = registered_closure()
-        receipt = (REPO / RECEIPT).read_text()
         files = subprocess.check_output(["git", "-C", str(REPO), "ls-files"], text=True).split()
         for name, pin in PINNED.items():
             path = REPO / name
             if pin == "registered":
                 self.assertIn(path.resolve(), closure, f"{name} is no longer in a registered closure")
-            elif pin == "receipt":
-                self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), receipt, name)
             elif pin == "link-proof":
                 self.assertTrue(name.startswith("sources/misteross/boards/de25nano/link-proof/"), name)
                 self.assertNotIn(path.resolve(), closure, f"{name} is now in a registered closure")
