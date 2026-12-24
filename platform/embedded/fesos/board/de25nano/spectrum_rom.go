@@ -79,7 +79,7 @@ type misterShellBatchPort struct {
 }
 
 func (p *misterShellBatchPort) Read32(offset uint32) (uint32, error) {
-	if !p.active || offset&3 != 0 || offset > g.FesMisterShellUartOffset {
+	if !p.active || offset&3 != 0 || offset > g.FesMisterShellAudioCapPopOffset {
 		return 0, errors.New("DE25: read outside the mister-shell batch")
 	}
 	return load32(spectrumROMBase + uintptr(offset)), nil
@@ -91,7 +91,8 @@ func (p *misterShellBatchPort) Write32(offset, value uint32) error {
 	}
 	switch offset {
 	case g.FesMisterShellControlOffset, g.FesMisterShellGpoOffset,
-		g.FesMisterShellDisplayOffset, g.FesMisterShellFaultOffset:
+		g.FesMisterShellDisplayOffset, g.FesMisterShellFaultOffset,
+		g.FesMisterShellAudioCapCsrOffset:
 		store32(spectrumROMBase+uintptr(offset), value)
 		return nil
 	default:

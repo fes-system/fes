@@ -320,4 +320,4 @@ python3 "$REPO_ROOT/scripts/sim_jobs.py" status
 
 echo ""
 echo "Sync complete! Once you save ~/.altera.quartus/quartus2_lic.dat on $HOST,"
-echo "fes-gcp-burst will handle Quartus Pro/Lite and Verilator overflow automatically."
+echo "fes-gcp-burst will handle Quartus Pro/Lite and Verilator overflow for jobs run with --burst."

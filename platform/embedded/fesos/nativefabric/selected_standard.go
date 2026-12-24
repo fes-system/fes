@@ -247,7 +247,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 			return nil, errors.New("native fabric: DE25 uploaded firmware differs from retained receipt")
 		}
 	} else {
-		if d.Format != 2 || selection.Linked() != nil {
+		if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil {
 			return nil, errors.New("native fabric: DE25 format-2 standard package cannot carry linked ROMs")
 		}
 	}
@@ -364,7 +364,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 	} else if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
 		return nil, err
 	}
-	if d.Format != 2 || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
+	if (d.Format != 2 && d.Format != 6) || selection.Linked() != nil || selection.DiskRequest() != (packagestore.TapeRequest{}) {
 		return nil, errors.New("native fabric: DE25 direct package cannot carry linked ROMs or disks")
 	}
 	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)

@@ -1,5 +1,6 @@
 name: FES nightly regression
-# Every core's full simulation suite (and every other lane) on main, nightly.
+# Every core's full simulation suite (and every other lane) on main, nightly,
+# except the simulations of over an hour (long-simulations.yml).
 # Pull requests run smoke sims for affected cores and pushes to main run none;
 # this is the only scheduled run of the full suite.
 on:
@@ -8,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       rebuild:
-        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81)
+        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81 de25-nano/mister.nes)
         required: false
         default: ''
 permissions:
@@ -79,126 +80,16 @@ jobs:
         env:
           TARGETS: ${{ matrix.target }}
         run: make -C "$RUNNER_TEMP/assembled/sources/misteross" $TARGETS
-  pcxt-com:
-    # Configure this environment to allow protected main only before enabling
-    # this job. A dispatchable workflow on another ref must not use this host.
-    # The local runners are not part of GitHub CI yet (Deano, 2026-12-06): this
-    # job and qualification stay off until the FES_LOCAL_RUNNERS variable is
-    # set to 'true' on the repository or organization.
-    if: >-
-      vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    environment: pcxt-nightly-main
-    runs-on: [self-hosted, linux, x64, chip-3090]
-    timeout-minutes: 240
-    concurrency:
-      group: fes-pcxt-com-nightly
-      cancel-in-progress: false
-    steps:
-      - name: Create isolated directories and check free space
-        id: dirs
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/main
-          python3 -c '
-          import os, shutil
-          for name in ("GITHUB_WORKSPACE", "RUNNER_TEMP"):
-              path = os.environ[name]
-              free = shutil.disk_usage(path).free
-              print(f"{name}: {free} bytes free")
-              if free < 30 * 1024**3:
-                  raise SystemExit("PC/XT COM needs 30 GiB free")
-          '
-          private=$(mktemp -d "$RUNNER_TEMP/pcxt-com-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-XXXXXXXX")
-          trap 'rm -rf -- "$private"' EXIT
-          workspace="$GITHUB_WORKSPACE/.pcxt-com-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          test ! -e "$workspace"
-          mkdir -m 700 "$workspace"
-          trap 'rm -rf -- "$workspace" "$private"' EXIT
-          echo "workspace=$workspace" >> "$GITHUB_OUTPUT"
-          echo "private=$private" >> "$GITHUB_OUTPUT"
-          trap - EXIT
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ github.sha }}
-          path: .pcxt-com-${{ github.run_id }}-${{ github.run_attempt }}
-          persist-credentials: false
-      - name: Prepare private simulation tools
-        shell: bash
-        working-directory: ${{ steps.dirs.outputs.workspace }}
-        env:
-          PRIVATE: ${{ steps.dirs.outputs.private }}
-          FES_CI_JOBS: 2
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -z "$(git status --porcelain --untracked-files=no)"
-          mkdir "$PRIVATE/packages"
-          (cd "$PRIVATE/packages" && apt-get download mtools)
-          packages=("$PRIVATE"/packages/mtools_*.deb)
-          test "${#packages[@]}" -eq 1 && test -f "${packages[0]}"
-          dpkg-deb -x "${packages[0]}" "$PRIVATE/mtools"
-          test -x "$PRIVATE/mtools/usr/bin/mcopy"
-          test -x "$PRIVATE/mtools/usr/bin/mformat"
-          bash scripts/ci_verilator.sh "$PRIVATE/verilator" "$PRIVATE/verilator-build"
-      - name: Run the PC/XT COM simulation
-        shell: bash
-        working-directory: ${{ steps.dirs.outputs.workspace }}
-        env:
-          PRIVATE: ${{ steps.dirs.outputs.private }}
-        run: |
-          set -euo pipefail
-          unset FES_TOOLCHAIN_CACHE_ROOT CACHE_ROOT
-          export PATH="$PRIVATE/mtools/usr/bin:$PRIVATE/verilator/bin:$PATH"
-          export VERILATOR_ROOT="$PRIVATE/verilator/share/verilator"
-          timeout --signal=TERM --kill-after=30s 11700s make -C sources/misteross sim-fes-pcxt-com 2>&1 | tee "$PRIVATE/simulation.log"
-          test -s sources/misteross/build/sim/fes-pcxt/dos-com/inputs.json
-          test -s sources/misteross/build/sim/fes-pcxt/dos-com/result.json
-      - name: Collect COM diagnostics
-        if: always() && steps.dirs.outputs.private != ''
-        shell: bash
-        env:
-          PRIVATE: ${{ steps.dirs.outputs.private }}
-          WORKSPACE: ${{ steps.dirs.outputs.workspace }}
-        run: |
-          set -euo pipefail
-          mkdir "$PRIVATE/evidence"
-          for file in "$PRIVATE/simulation.log" \
-              "$WORKSPACE/sources/misteross/build/sim/fes-pcxt/dos-com/inputs.json" \
-              "$WORKSPACE/sources/misteross/build/sim/fes-pcxt/dos-com/result.json" \
-              "$WORKSPACE/sources/misteross/build/sim/fes-pcxt/dos-com/result-pending.json"; do
-            if [ -f "$file" ]; then cp -- "$file" "$PRIVATE/evidence/"; fi
-          done
-      - name: Retain COM diagnostics
-        if: always() && steps.dirs.outputs.private != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: pcxt-com-evidence-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.dirs.outputs.private }}/evidence/
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Remove only this job's directories
-        if: always() && steps.dirs.outputs.workspace != ''
-        shell: bash
-        env:
-          WORKSPACE: ${{ steps.dirs.outputs.workspace }}
-          PRIVATE: ${{ steps.dirs.outputs.private }}
-        run: |
-          set -euo pipefail
-          case "$WORKSPACE" in "$GITHUB_WORKSPACE"/.pcxt-com-*) rm -rf -- "$WORKSPACE" ;; *) exit 1 ;; esac
-          if [ -n "$PRIVATE" ]; then
-            case "$PRIVATE" in "$RUNNER_TEMP"/pcxt-com-*) rm -rf -- "$PRIVATE" ;; *) exit 1 ;; esac
-          fi
   qualification:
-    needs: [regression, pcxt-com, native-plan, native-simulation]
+    needs: [regression, native-plan, native-simulation]
     if: >-
       !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       needs.regression.outputs.producers_sha == github.sha
     environment: pcxt-nightly-main
     permissions:
       contents: read
-      # Reads this run's fpga-simulation job results for the per-family receipt.
+      # Reads this run's fpga-simulation and main's long-simulation job results
+      # for the per-family receipt.
       actions: read
     runs-on: [self-hosted, linux, x64, "${{ vars.FES_QUALIFICATION_RUNNER || 'fes-build' }}"]
     timeout-minutes: 1440
@@ -224,7 +115,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REBUILD: ${{ inputs.rebuild }}
           NATIVE_MATRIX: ${{ needs.native-plan.result == 'success' && needs.native-plan.outputs.matrix || '[]' }}
-          PCXT_COM: ${{ needs.pcxt-com.result }}
           STORE: ${{ vars.FES_QUALIFICATION_STORE }}
           CONFIG: ${{ vars.FES_QUALIFICATION_CONFIG }}
           FES_CACHE_ROOT: ${{ vars.FES_QUALIFICATION_CACHE }}
@@ -242,21 +132,21 @@ jobs:
           # Each cell needs only its own simulation families; one failing
           # family holds back the cells that compile it, not every core.
           python3 -m scripts.nightly_simulations --output "$families" --native-matrix "$native"
-          jq -n --arg main "$GITHUB_SHA" --arg producers "$PRODUCERS_SHA" --arg com "$PCXT_COM" \
+          jq -n --arg main "$GITHUB_SHA" --arg producers "$PRODUCERS_SHA" \
             --slurpfile families "$families" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
-            '{main:$main,producers_sha:$producers,families:$families[0],pcxt_com:$com,run_url:$url}' > "$receipt"
+            '{main:$main,producers_sha:$producers,families:$families[0],run_url:$url}' > "$receipt"
           rebuild=()
           for cell in $REBUILD; do
-            [[ "$cell" =~ ^de(10|25)-nano/fes\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
+            [[ "$cell" =~ ^de(10|25)-nano/(fes|mister)\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
             rebuild+=(--rebuild "$cell")
           done
           python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt" "${rebuild[@]}"
   report:
     # Lander owns nightly triage: open or update one tracking issue on failure.
     # A cancelled run is not a regression, so it files nothing.
-    needs: [regression, pcxt-com, native-plan, native-simulation, qualification]
-    if: ${{ always() && (needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure' || needs.native-plan.result == 'failure' || needs.native-simulation.result == 'failure' || needs.qualification.result == 'failure') }}
+    needs: [regression, native-plan, native-simulation, qualification]
+    if: ${{ always() && (needs.regression.result == 'failure' || needs.native-plan.result == 'failure' || needs.native-simulation.result == 'failure' || needs.qualification.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -270,7 +160,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           SHA: ${{ github.sha }}
-          RESULT: regression=${{ needs.regression.result }} pcxt-com=${{ needs.pcxt-com.result }} native-simulation=${{ needs.native-simulation.result }} qualification=${{ needs.qualification.result }}
+          RESULT: regression=${{ needs.regression.result }} native-simulation=${{ needs.native-simulation.result }} qualification=${{ needs.qualification.result }}
         run: |
           title='Nightly regression failing on main'
           since=$(gh api "repos/$GH_REPO/commits?sha=$SHA&since=$(date -u -d '-1 day' +%Y-%m-%dT%H:%M:%SZ)" \

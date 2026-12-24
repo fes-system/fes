@@ -1,0 +1,235 @@
+// fes-flash-setup prepares a new DE25-Nano's boot flash for FES.
+//
+// The start script runs it before the normal software, on every start. It
+// writes "go" to its status file as soon as the normal software may start,
+// which takes a few reads on every board that is not new. It writes "hold" for
+// a board with the factory flash or an unfinished change: then it shows the
+// setup page and the light, and stays. It never restarts the board.
+package main
+
+import (
+	"compress/gzip"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/fes-system/fes/platform/internal/flashsetup"
+)
+
+type options struct{ device, data, card, light, listen, name, status, manager string }
+
+func main() {
+	var o options
+	flag.StringVar(&o.device, "device", "/dev/fes-flash-setup", "flash driver")
+	flag.StringVar(&o.data, "data", "/usr/share/fes-flash-setup", "directory with manifest.json and flash.bin.gz")
+	flag.StringVar(&o.card, "card", "/media/fat", "the card's FAT partition")
+	flag.StringVar(&o.light, "light", "/sys/class/leds/hps_led0", "light to blink")
+	flag.StringVar(&o.listen, "listen", ":80", "address of the setup page")
+	flag.StringVar(&o.name, "name", "fes-setup.local", "name of the setup page")
+	flag.StringVar(&o.status, "status", "/run/fes-flash-setup.status", "file that tells the start script to hold or go on")
+	flag.StringVar(&o.manager, "manager", "/proc/device-tree/firmware/svc/fpga-mgr/status", "status of the FPGA manager in the device tree")
+	flag.Parse()
+	if err := run(o); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// load reads the manifest and the new contents.
+func load(directory string) (*flashsetup.Setup, error) {
+	manifest, err := os.Open(filepath.Join(directory, "manifest.json"))
+	if err != nil {
+		return nil, err
+	}
+	defer manifest.Close()
+	file, err := os.Open(filepath.Join(directory, "flash.bin.gz"))
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	unpacked, err := gzip.NewReader(file)
+	if err != nil {
+		return nil, err
+	}
+	target, err := io.ReadAll(io.LimitReader(unpacked, 32<<20))
+	if err != nil {
+		return nil, err
+	}
+	return flashsetup.New(manifest, target)
+}
+
+func run(o options) error {
+	setup, err := load(o.data)
+	if err != nil {
+		return err
+	}
+	flash, err := flashsetup.OpenDevice(o.device)
+	if err != nil {
+		return err
+	}
+	defer flash.Close()
+	setup.Flash = flash
+	setup.Safe = func() error {
+		return flashsetup.NoWatchdog("/sys/class/watchdog", "", o.status+".debug")
+	}
+	setup.Backup = flashsetup.Card{Path: filepath.Join(o.card, "fes", "factory-flash.bin")}
+	request := filepath.Join(o.card, "FLASH-SETUP.TXT")
+
+	pending := flashsetup.Pending(request)
+	begin := time.Now()
+	state, err := setup.Look()
+	log.Printf("quick look in %v: %s%s", time.Since(begin).Round(time.Millisecond), state, detail(err))
+	if err != nil {
+		return err
+	}
+	if state != flashsetup.Unsure && !pending {
+		return leave(o, setup, flash, state)
+	}
+
+	// Without this file the start would go on during the change.
+	if err := os.WriteFile(o.status, []byte("hold\n"), 0o644); err != nil {
+		return err
+	}
+	page := flashsetup.NewPage(o.name)
+	setup.Progress = func(step string, done, total int) {
+		view := page.Now()
+		view.Step, view.Percent = step, done*100/total
+		page.Show(view)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go flashsetup.Blink(o.light, page, stop)
+
+	state, err = setup.Check()
+	log.Printf("flash: %s%s", state, detail(err))
+	if state != flashsetup.Factory && state != flashsetup.Interrupted {
+		if pending {
+			report(request, state, err)
+		}
+		return leave(o, setup, flash, state)
+	}
+	go serve(o.listen, o.name, page)
+	show(page, state, err)
+
+	// The user allowed an unfinished change before, and finishing it is safer
+	// than leaving it.
+	approved := state == flashsetup.Interrupted
+	if !approved {
+		if approved, err = flashsetup.TakeRequest(request); err != nil {
+			log.Printf("%s: %v", request, err)
+		}
+	}
+	for {
+		if approved {
+			page.Show(flashsetup.View{State: state, Working: true, Step: "Starting"})
+		} else {
+			<-page.Started()
+		}
+		approved = false
+		log.Print("starting the change")
+		if err := flashsetup.Begin(request); err != nil {
+			log.Printf("%s: %v", request, err)
+		}
+		state, err = setup.Install()
+		log.Printf("flash: %s%s", state, detail(err))
+		report(request, state, err)
+		show(page, state, err)
+	}
+}
+
+// leave lets the normal software start. If the FPGA started first, that software
+// can't work, so the page stays to say why.
+func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state flashsetup.State) error {
+	explain := ""
+	switch {
+	case state == flashsetup.Unknown && setup.FPGAFirst():
+		explain = "the flash starts the FPGA first and is not the factory's: only the page can help"
+	case state == flashsetup.Installed && flashsetup.StartedFPGAFirst(o.manager):
+		explain = "the flash is ready, but the power has to be switched off and on"
+	}
+	// The normal software uses the same processor for the FPGA.
+	if err := flash.Close(); err != nil {
+		log.Print(err)
+	}
+	if err := os.WriteFile(o.status, []byte("go\n"), 0o644); err != nil {
+		return err
+	}
+	if explain == "" {
+		return nil
+	}
+	log.Print(explain)
+	page := flashsetup.NewPage(o.name)
+	page.Show(flashsetup.View{State: state})
+	serve(o.listen, o.name, page)
+	return nil
+}
+
+// report leaves the result on the card, for a user without a network.
+func report(path string, state flashsetup.State, err error) {
+	if writeErr := flashsetup.WriteResult(path, string(state)+detail(err)); writeErr != nil {
+		log.Printf("%s: %v", path, writeErr)
+	}
+}
+
+func detail(err error) string {
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf(" (%v)", err)
+}
+
+func canInstall(state flashsetup.State) bool {
+	switch state {
+	case flashsetup.Factory, flashsetup.Interrupted, flashsetup.Restored, flashsetup.Broken:
+		return true
+	}
+	return false
+}
+
+func show(page *flashsetup.Page, state flashsetup.State, err error) {
+	view := flashsetup.View{State: state, CanInstall: canInstall(state)}
+	if err != nil {
+		view.Problem = err.Error()
+	}
+	page.Show(view)
+}
+
+// serve keeps trying: the network can come up long after this program.
+func serve(listen, name string, page http.Handler) {
+	go func() {
+		for {
+			conn, err := net.ListenMulticastUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353})
+			if err == nil {
+				err = flashsetup.AnswerName(conn, name, ownAddress)
+				conn.Close()
+			}
+			log.Printf("name service: %v", err)
+			time.Sleep(5 * time.Second)
+		}
+	}()
+	server := &http.Server{Addr: listen, Handler: page, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10}
+	for {
+		if err := server.ListenAndServe(); errors.Is(err, http.ErrServerClosed) {
+			return
+		} else {
+			log.Printf("setup page: %v", err)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// ownAddress is this board's address on the way to another one.
+func ownAddress(to net.IP) net.IP {
+	conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: to, Port: 9})
+	if err != nil {
+		return nil
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).IP
+}

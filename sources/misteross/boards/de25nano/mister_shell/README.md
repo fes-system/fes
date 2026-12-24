@@ -14,7 +14,10 @@ records why ports are forks behind one versioned shell. The contract is
   which cores instantiate inside `emu`, is compiled from Template_MiSTer
   d6324f2 (`build.SYS_HELPERS`), with its nets and variables declared before
   their first use: Quartus Pro otherwise keeps `tap0`-`tap2` as one-bit
-  implicit nets (Warning 16746). It is built into the package, so
+  implicit nets (Warning 16746). Its negative coefficients become integers, not
+  vectors: Quartus Pro rounds a negative real in a 32-bit vector to a multiple
+  of 4096 without a message, and the Mega Drive's PSG filter ran away with that.
+  `sim.py --audio` has its bench. It is built into the package, so
   it needs no runtime minor. Upstream's video helpers (`video_mixer`,
   `video_freak` and the scandoubler and effects under them) are not offered:
   FES scales and places the picture itself, so a port gives the shell its
@@ -236,17 +239,29 @@ records why ports are forks behind one versioned shell. The contract is
   `sim.py --capture` is its bench; the fixture is `sim/sdram_capture`.
 
   The PLL may be one the core retunes between NTSC and PAL (Mega Drive's
-  107.386 and 106.407 MHz). A phase is a count of VCO periods held in its
-  output's C counter word, so the plan then gives every setting of
-  `fes/pll_reconfig_profiles.json` the same C counters: a retune moves only N
-  and M, the bridge never writes a C word, and the PLL's reset loads the same
-  phase again. Every period and phase is then longer by one ratio in the
-  slower setting. The fit times the PLL's own setting, which must be the
-  fastest, and every check of the read gains time in the slower ones except
-  the hold at the pins, whose loss the generated constraints take off tOH.
-  `build.py` refuses settings without common counters, a setting faster than
-  the PLL's own, and a hand-off more than a clock after the capture edge
-  (its hold would shrink too; use the edge half a clock earlier).
+  107.386 and 106.407 MHz). Such a PLL is an HVIO IOPLL, and it recalibrates
+  at the end of every clock change and, behind a first stage, once after
+  start-up. All its outputs then rise together: a phase set in its IP is gone,
+  while the timing analysis still counts on it
+  ([what the kit showed](../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)).
+  So the shell gives this capture clock no phase. The output rises with the
+  controller's clock and stays high for the phase the core's `altera_pll` asks
+  for, to the nearest whole VCO period, and the PLL wrapper inverts it: the
+  core still gets a clock that rises there. `build.py plan` prints the phase
+  asked for and the one built. The analysis takes a duty cycle in whole
+  percents, so the generated constraints give the difference up in both steps
+  of the read, in setup and in hold.
+
+  That high time is a count of VCO periods in the output's C counter word, so
+  the plan gives every setting of `fes/pll_reconfig_profiles.json` the same C
+  counters: a retune moves only N and M, and the bridge never writes a C word.
+  Every period, and the high time, is then longer by one ratio in the slower
+  setting. The fit times the PLL's own setting, which must be the fastest, and
+  every check of the read gains time in the slower ones except the hold at the
+  pins, whose loss the generated constraints take off tOH. `build.py` refuses
+  settings without common counters, a setting faster than the PLL's own, a
+  controller clock with a phase, and a hand-off more than a clock after the
+  capture edge (its hold would shrink too; use the edge half a clock earlier).
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a

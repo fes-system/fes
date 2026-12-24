@@ -230,7 +230,7 @@ def join(target_id: str, address: str, old: dict | None) -> str:
     # A kit cannot read its board's USB serial number, so it gets one from its MAC.
     serial = old["serial"] if old else "NET" + mac.replace(":", "")[-6:].upper()
     boards = pool.discover_boards()
-    board = boards.get(serial) or pool._build_board(serial, pool.kit_status_dir())
+    board = boards.get(serial) or pool._build_board(serial, pool.kit_status_dir(), joined=True)
     short = board["short"]
     if old is None and (short in RESERVED_SHORTS or short in {other["short"] for other in boards.values()}):
         raise Unusable(f"the short name {short} is taken")
