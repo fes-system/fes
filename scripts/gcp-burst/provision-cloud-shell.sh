@@ -139,11 +139,13 @@ STATE_FILE="/run/fes-idle-strikes"
 UPTIME_SEC=$(awk '{print int($1)}' /proc/uptime)
 busy_reason=""
 
-# 1. Boot grace period (20 min) or explicit keepawake / wake-in-progress stamps
+# 1. Boot grace period (20 min) or explicit keepawake / wake-in-progress stamps.
+# A keepawake stamp counts for 4 h, so one left by an interrupted sync cannot
+# keep the VM running. Touch it again to extend it.
 if [ "$UPTIME_SEC" -lt 1200 ]; then
   busy_reason="boot-grace (${UPTIME_SEC}s)"
-elif [ -e /tmp/fes-keepawake ]; then
-  busy_reason="/tmp/fes-keepawake present"
+elif [ -n "$(find /tmp -maxdepth 1 -name 'fes-keepawake' -mmin -240 2>/dev/null)" ]; then
+  busy_reason="recent /tmp/fes-keepawake"
 elif [ -n "$(find /tmp -maxdepth 1 -name 'fes-burst-waking' -mmin -5 2>/dev/null)" ]; then
   busy_reason="recent wake stamp"
 fi
