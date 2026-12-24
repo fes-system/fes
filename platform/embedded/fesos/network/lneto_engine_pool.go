@@ -4,7 +4,9 @@ package network
 
 import (
 	"net"
+	"runtime"
 	"sync"
+	"time"
 
 	"github.com/soypat/lneto/tcp"
 	"github.com/soypat/lneto/x/xnet"
@@ -23,20 +25,33 @@ type connLease struct {
 }
 
 type pinnedTCPPool struct {
-	inner  *xnet.TCPPool
-	mu     sync.Mutex
-	leases map[*tcp.Conn]*connLease
+	inner        *xnet.TCPPool
+	nanotime     func() int64
+	mu           sync.Mutex
+	leases       map[*tcp.Conn]*connLease
+	rtoInstalled map[*tcp.Conn]struct{}
 }
 
-func newPinnedTCPPool(inner *xnet.TCPPool) *pinnedTCPPool {
+func newPinnedTCPPool(inner *xnet.TCPPool, nanotime func() int64) *pinnedTCPPool {
 	return &pinnedTCPPool{
-		inner:  inner,
-		leases: make(map[*tcp.Conn]*connLease),
+		inner:        inner,
+		nanotime:     nanotime,
+		leases:       make(map[*tcp.Conn]*connLease),
+		rtoInstalled: make(map[*tcp.Conn]struct{}),
 	}
 }
 
 func (p *pinnedTCPPool) GetTCP() (*tcp.Conn, any, tcp.Value) {
-	return p.inner.GetTCP()
+	conn, userData, iss := p.inner.GetTCP()
+	if conn != nil && p.nanotime != nil {
+		p.mu.Lock()
+		if _, ok := p.rtoInstalled[conn]; !ok {
+			conn.InternalHandler().SetLossRecovery(new(tcp.RTO), p.nanotime)
+			p.rtoInstalled[conn] = struct{}{}
+		}
+		p.mu.Unlock()
+	}
+	return conn, userData, iss
 }
 
 func (p *pinnedTCPPool) pin(conn *tcp.Conn) *connLease {
@@ -153,6 +168,42 @@ func (e *lnetoEngine) tryAccept(ln *tcp.Listener, pool *pinnedTCPPool) (*tcp.Con
 		lease = pool.pin(c)
 	}
 	return c, connID, remoteAddr, lease, nil
+}
+
+func (e *lnetoEngine) hasPendingTx(conn *tcp.Conn, want uint64) bool {
+	if conn == nil || e.stopped.Load() {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if want != 0 {
+		idPtr := conn.ConnectionID()
+		if idPtr == nil || *idPtr != want {
+			return false
+		}
+	}
+	if !conn.State().TxDataOpen() {
+		return false
+	}
+	return conn.FreeOutput() < e.tcpBufSize
+}
+
+func (e *lnetoEngine) waitTxDrained(conn *tcp.Conn, want uint64, timeout time.Duration) {
+	if conn == nil || timeout <= 0 || !e.hasPendingTx(conn, want) {
+		return
+	}
+	e.interruptBackoff()
+	deadline := time.Now().Add(timeout)
+	for step := 0; time.Now().Before(deadline); step++ {
+		if !e.hasPendingTx(conn, want) {
+			return
+		}
+		if step < 4 {
+			runtime.Gosched()
+		} else {
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
 }
 
 func (e *lnetoEngine) canCloseConn(conn *tcp.Conn, want uint64) bool {

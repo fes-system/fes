@@ -392,6 +392,12 @@ def build_os_select(root, fogcast, env, architecture='aarch64'):
                       './cmd/fes-os-select', 'fes-os-select-', architecture)
 
 
+def build_flash_setup(root, fogcast, env, architecture='aarch64'):
+    """Build the program that prepares a new DE25's boot flash."""
+    return _arm_build(root, fogcast, env, 'fes-flash-setup-linux-' + architecture,
+                      './cmd/fes-flash-setup', 'fes-flash-setup-', architecture)
+
+
 def main(argv=None):
     import argparse
 

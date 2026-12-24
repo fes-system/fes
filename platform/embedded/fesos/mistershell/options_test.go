@@ -191,8 +191,9 @@ func TestShellServiceOptionsExcluded(t *testing.T) {
 func TestProtectedClockAcrossFileIO(t *testing.T) {
 	for _, tc := range []struct{ core, option string }{
 		{"NES", "System Type"}, {"SNES", "Video Region"}, {"NEOGEO", "Video Mode"},
+		{"MegaDrive", "Region"}, {"MegaDrive", "Auto Region"}, {"MegaDrive", "Priority"},
 	} {
-		t.Run(tc.core, func(t *testing.T) {
+		t.Run(tc.core+" "+tc.option, func(t *testing.T) {
 			ctx := t.Context()
 			driver, io := openOptionDriver(t, tc.core+";;F,ROM;O[16:15],"+tc.option+",Auto,NTSC,PAL;O[17],Sound,Off,On;")
 			if err := driver.Start(ctx); err != nil {

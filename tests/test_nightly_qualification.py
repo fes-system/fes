@@ -1,6 +1,7 @@
 from dataclasses import replace
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -36,8 +38,8 @@ class BuildLogTest(unittest.TestCase):
         self.log = root / "logs/de10-nano-fes.pong.log"
         self.stderr = io.StringIO()
         with redirect_stderr(self.stderr):
-            return nightly.build_package(nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
-                                         {"tree": root / "tree"})
+            return nightly.build_package("1" * 40, nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
+                                         60, {"tree": root / "tree"})
 
     def test_output_goes_to_the_log_and_not_the_job(self):
         result = self.build("print('route ok', sys.argv[1:6])\n"
@@ -60,6 +62,60 @@ class BuildLogTest(unittest.TestCase):
     def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
         with self.assertRaisesRegex(ValueError, "build ended with 3"):
             self.build("sys.exit(3)\n")
+
+
+class RemoteBuildTest(unittest.TestCase):
+    """A DE25 cell is prepared on a Quartus host through quartus_jobs remote."""
+
+    def command(self, core="fes.zx81", native=None):
+        recipe = nightly.recipes.recipe_for(core, board="de25-nano")
+        argv = nightly.remote_build("1" * 40, recipe, Path("/store/tmp/result"), 7200, native)
+        split = argv.index("--")
+        self.assertEqual(argv[split + 1:-1], ["bash", "-c"])
+        # Without the producer's own line, which the Quartus lease guard refuses to start here.
+        self.assertEqual(subprocess.run(["bash", "-n", "-c", argv[-1].rpartition("\n")[0]]).returncode, 0)
+        return argv[:split], argv[-1]
+
+    def test_it_uses_a_local_host_and_copies_the_package_back(self):
+        options, script = self.command()
+        self.assertIn("--no-burst", options)  # Cloud time needs Deano's word.
+        for name, value in (("--host", "auto"), ("--commit", "1" * 40), ("--cap-minutes", "120"),
+                            ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
+            self.assertEqual(options[options.index(name) + 1], value)
+        self.assertNotIn("--needs-toolchain", options)
+        self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
+        # The toolchains quartus_jobs authenticated, and no cache shared with pull requests.
+        run = "/data/projects/fes-quartus/runs/one"
+        shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
+                                         + 'echo "$FES_CORE_TOOLCHAIN_ROOT $FES_CACHE_ROOT"'], text=True,
+                                        env=dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                                                 FES_CACHE_ROOT="/shared"))
+        self.assertEqual(shown.split(), ["/tools", "/data/projects/fes-quartus/nightly-cache"])
+        self.assertNotIn("FES_DISTRIBUTION", script)
+
+    def test_a_yosys_front_end_needs_a_host_with_that_toolchain(self):
+        options, _ = self.command("fes.pc386")
+        self.assertEqual(options[options.index("--needs-toolchain") + 1], "pc386")
+
+    def test_a_native_cell_is_assembled_on_the_host(self):
+        _, script = self.command(native=dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40))
+        self.assertIn("native_core.py assemble --repo https://github.com/fes-system/fes-demo --commit "
+                      + "c" * 40 + " --output '{run}/assembled'\ncd {run}/assembled\n", script)
+
+    def test_a_distribution_is_checked_out_at_its_own_commit(self):
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(nightly.cores, "DISTRIBUTION", Path(directory)):
+            for args in (["init", "-q"], ["remote", "add", "origin", "https://example.invalid/distribution"],
+                         ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                          "--allow-empty", "-m", "pins"]):
+                subprocess.run(["git", "-C", directory, *args], check=True)
+            head = subprocess.check_output(["git", "-C", directory, "rev-parse", "HEAD"], text=True).strip()
+            _, script = self.command()
+            self.assertIn("https://example.invalid/distribution " + head, script)
+            self.assertIn("export FES_DISTRIBUTION={run}/distribution", script)
+            (Path(directory) / "cores.toml").write_text("changed")
+            with self.assertRaisesRegex(ValueError, "clean distribution"):
+                self.command()
 
 
 class NightlyTest(unittest.TestCase):
@@ -105,7 +161,7 @@ class NightlyTest(unittest.TestCase):
         self.addCleanup(p.stop)
         return p.start()
 
-    def build_package(self, recipe, output, log, native=None):
+    def build_package(self, sha, recipe, output, log, seconds, native=None):
         main = self.sha
         if native:
             self.sha = native["assembled"]
@@ -141,7 +197,7 @@ class NightlyTest(unittest.TestCase):
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families, pcxt_com="success",
+                                                 families=self.families,
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
@@ -382,8 +438,11 @@ class NightlyTest(unittest.TestCase):
         def prepare(core, folder, board):
             result = self.prepare(core, folder, board)
             if len(self.built) == 2:
-                state = self.cells()[board + "/" + self.built[0][1]]
-                self.assertEqual(state["pending"]["error"], "kit test in progress")
+                # The next build starts while the main thread records the first.
+                name, deadline = board + "/" + self.built[0][1], time.monotonic() + 10
+                while "pending" not in self.cells()[name] and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(self.cells()[name]["pending"]["error"], "kit test in progress")
                 second_built.set()
             return result
         self.build = prepare
@@ -393,6 +452,33 @@ class NightlyTest(unittest.TestCase):
         for cell in self.cells().values():
             self.assertIn("object", cell)
             self.assertNotIn("pending", cell)
+
+    def test_boards_build_side_by_side_within_their_own_limits(self):
+        pong = nightly.recipes.recipe_for("fes.pong")
+        self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
+            core: replace(pong, core_id=core, board=board) for core in ("fes.pong", "fes.menu", "fes.riscv")})
+        self.patch(nightly, "simulation_blocker", return_value=None)
+        self.patch(nightly, "stage", side_effect=ValueError("built"))
+        lock, running, peak = threading.Lock(), dict.fromkeys(nightly.BUILDS, 0), dict.fromkeys(nightly.BUILDS, 0)
+        together = threading.Barrier(sum(nightly.BUILDS.values()))
+
+        def stage(store, sha, recipe, *args, **kwargs):
+            with lock:
+                running[recipe.board] += 1
+                peak[recipe.board] = max(peak[recipe.board], running[recipe.board])
+            # One DE10 and two DE25 builds must be running at the same time.
+            if (recipe.board, recipe.core_id) in (("de10-nano", "fes.pong"), ("de25-nano", "fes.pong"),
+                                                  ("de25-nano", "fes.menu")):
+                together.wait(10)
+            with lock:
+                running[recipe.board] -= 1
+            raise ValueError("built")
+        nightly.stage.side_effect = stage
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(peak, nightly.BUILDS)
+        self.assertEqual(nightly.stage.call_count, 6)
+        self.assertEqual({cell["pending"]["error"] for cell in self.cells().values()}, {"built"})
+        self.assertTrue(all("base" in cell["pending"] for cell in self.cells().values()))
 
     def test_one_failed_kit_test_does_not_hold_the_others(self):
         def on_request(request, timeout):
@@ -514,7 +600,7 @@ class NightlyTest(unittest.TestCase):
         dist = "https://github.com/fes-system/fes-distribution/actions/runs/{}/attempts/1"
         def receipt(n, pins, status):
             path = self.store / f"receipt-{n}.json"
-            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, pcxt_com="success",
+            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
                                                   families=dict(self.families, demo=status), run_url=dist.format(n),
                                                   fes_run_url=fes, distribution=pins)))
             return path
@@ -541,18 +627,11 @@ class NightlyTest(unittest.TestCase):
 
     def test_de10_ramtest_gates_on_its_shared_unit_families(self):
         recipe = nightly.recipes.recipe_for("fes.ramtest", board="de10-nano")
-        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"),
-                       pcxt_com="success")
+        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"))
         self.assertIsNone(nightly.simulation_blocker(receipt, recipe))
         for family in ("application", "pong"):
             failing = dict(receipt, families=dict(receipt["families"], **{family: "failure"}))
             self.assertIn(family, nightly.simulation_blocker(failing, recipe))
-
-    def test_pcxt_com_gates_only_the_pcxt_cell(self):
-        receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
-                       pcxt_com="failure")
-        self.assertIsNone(nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.menu")))
-        self.assertIn("COM", nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.pcxt-dos")))
 
     def test_new_software_needs_its_own_admission_and_corruption_fails_closed(self):
         previous = self.seed()
@@ -646,7 +725,6 @@ class NightlyTest(unittest.TestCase):
         self.sha = "3" * 40
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
-                                                 pcxt_com="success",
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)

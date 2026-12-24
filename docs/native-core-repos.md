@@ -33,6 +33,7 @@ a fes tree:
 ```
 fes/core.toml                     # the family's contract with fes (below)
 fes/core.mk                       # its make targets (sims, diagnostics, builds)
+AGENTS.md, CLAUDE.md              # merge rules for Lander and other agents (not copied into fes)
 cores/fes-<family>/...            # RTL, sims, locks, OSS constraints
 cores/fes-<family>/source_closures.json  # audited source roots of its OSS producers
 boards/de25nano/<family>/...      # DE25 board top, derive, signoff bases
@@ -94,7 +95,8 @@ describes what fes publishes, not how a core is built.
 2. Exports fes at `fes_ref` (`git archive` of the local fes repository).
 3. Copies the family tree into `sources/misteross`, refusing paths outside the
    allowed roots, paths fes already has, links and submodules. Repository
-   files such as `README*`, `LICENSE*` and `.github/` are not copied.
+   files such as `README*`, `LICENSE*`, `AGENTS.md`, `CLAUDE.md` and `.github/` are
+   not copied.
 4. Places `fes/core.toml` at `cores/fes-<family>/fes/core.toml`, where an
    in-tree family file lives, and `fes/core.mk` at `cores/fes-<family>/core.mk`.
    The misteross Makefile includes every `cores/*/core.mk`.
@@ -148,7 +150,7 @@ permissions:
   contents: read
 jobs:
   fes:
-    uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1
+    uses: fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v2
 ```
 
 `core-ci.yml` runs three jobs:
@@ -219,7 +221,8 @@ That file has no `fes_ref`. A family repository must pin `fes_ref`;
 `native_core.py` refuses a repository contract without it.
 
 Creating `fes-system/fes-<family>` needs Deano's word
-([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). The PR
+([ADR 0013](adr/0013-native-cores-in-family-repositories.md)). Set it up for
+Lander first ([Repositories](../AGENTS.md#repositories)). The PR
 that pins the repository deletes the in-tree copy.
 
 ### Work in the in-tree Spectrum family
@@ -281,8 +284,8 @@ already lists in `families` cannot also be pinned.
 ### Family repository CI
 
 The family repository's `.github/workflows/fes-core-ci.yml` calls
-`fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v1`.
-`tools_ref` defaults to `core-workflows-v1` and should stay equal to
+`fes-system/fes/.github/workflows/core-ci.yml@core-workflows-v2`.
+`tools_ref` defaults to `core-workflows-v2` and should stay equal to
 that tag. The workflow runs `plan` (`native_core.py ci-plan`), `tests`
 (the family's `tests/test_*.py` in the assembled tree) and
 `simulation (<simulation>, <target>)` for each smoke target, using the

@@ -4560,8 +4560,11 @@ Error NativeHardware::CaptureMenuFrame(CapturedFrame* result)
    return {ErrorCode::io_failed,"cannot map DE25 MENU for readback","capture"};
   const auto* base=static_cast<const unsigned char*>(mapping)+slot_offset;
   std::string rgb24(std::size_t(info.width)*std::size_t(info.height)*3u,'\0');
+  // The mapping is uncached: every load from it goes to DRAM, so take whole rows.
+  std::vector<unsigned char> row(std::size_t(info.width)*4u);
   for(std::uint32_t y=0;y<info.height;++y) {
-   const unsigned char* src=base+std::size_t(y)*info.stride;
+   std::memcpy(row.data(),base+std::size_t(y)*info.stride,row.size());
+   const unsigned char* src=row.data();
    char* dst=&rgb24[std::size_t(y)*info.width*3u];
    for(std::uint32_t x=0;x<info.width;++x) {
     dst[0]=static_cast<char>(src[2]);
