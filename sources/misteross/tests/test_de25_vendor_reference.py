@@ -91,6 +91,19 @@ class VendorReferenceTests(unittest.TestCase):
             with self.assertRaises(reference.BuildError):
                 reference.validate_project(self.project,self.expected,core,standard_core=True)
 
+    def test_a_native_family_computer_selects_the_same_shell(self):
+        from scripts import core_family
+        families = {'fes.example': {'input_profile': 'computer'}, 'fes.example-display': {'input_profile': 'scanout'}}
+        with mock.patch.object(core_family, 'de25_cores', return_value=families):
+            self.assertEqual(reference.validate_project(self.project, self.expected, 'fes.example', standard_core=True),
+                             reference.validate_project(self.project, self.expected, 'fes.zx81', standard_core=True))
+            for core in ('fes.example-display', 'fes.example-other', 'fes.menu'):
+                with self.assertRaisesRegex(reference.BuildError, 'unsupported standard-core'):
+                    reference.validate_project(self.project, self.expected, core, standard_core=True)
+        with mock.patch.object(core_family, 'de25_cores', side_effect=core_family.FamilyError('two families')):
+            with self.assertRaisesRegex(reference.BuildError, 'two families'):
+                reference.validate_project(self.project, self.expected, 'fes.example', standard_core=True)
+
     def test_the_selected_core_must_compile_the_checked_pll(self):
         qsf = self.project / 'golden_top.qsf'
         original = qsf.read_text()
