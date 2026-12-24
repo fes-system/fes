@@ -146,7 +146,12 @@ class HollyCityTest(unittest.TestCase):
         direct = holly_city.BURST_DIRECT_PITCH_CPU_HDMI_SOURCES
         self.assertNotEqual(blends[ta], direct[ta])
         self.assertEqual(direct, blends | {ta: direct[ta]})
-        self.assertEqual(direct[ta], sources[ta])
+        ranged = holly_city.BURST_DIRECT_RANGE_CPU_HDMI_SOURCES
+        self.assertEqual(direct[ta], ranged[ta])
+        strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
+        self.assertNotEqual(ranged[ta], strips[ta])
+        self.assertEqual(strips, ranged | {ta: sources[ta]})
+        self.assertIsNone(holly_city.soul_combat_sources(sources | {ta: ranged[ta]}))
         changed = {path for path in tennis if tennis[path] != blends[path]}
         self.assertEqual(changed, {holly_city.HOLLY + f"fes_holly_{component}.sv"
                                    for component in ("frame", "opaque", "region", "ta", "tile")})
