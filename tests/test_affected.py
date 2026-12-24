@@ -970,7 +970,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                                  {'parent', 'fpga'})
         mixed = plan(['sources/misteross/cores/fes-common/rtl/i386/fes_i386_cpu.sv',
                       'sources/misteross/cores/fes-zx81/rtl/zx81.v'])
-        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81'})
+        self.assertEqual(set(mixed['cores']), {'pc386', 'zx81', 'de25-combined'})
 
     def test_pc286_package_and_shared_at_dependencies(self):
         for path in ('rtl/pc286_cpu.sv', 'rtl/pc286_at.sv', 'vendor/spk286/rtl/timed/spk286_profiled.sv', 'sim/speaker.S'):
@@ -1381,19 +1381,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertTrue(fesos_fogcast_input('sources/FogCast/internal/input/local.go'))
 
     def test_de25_combined_proof_captured_inputs_select_the_lane_that_checks_them(self):
-        """Every captured input of the receipt must reach a check of it.
+        """Every input of the DE25 combined client proof must reach a run of it.
 
-        `boards/de25nano/link-proof/build_test.py` hashes a set of sources into
-        `tests/fixtures/de25-combined-proof.json` and asserts the receipt still
-        matches them. That test runs in the fpga lane, so a captured file whose
-        change does not select that lane can go stale on main and surface as an
-        unrelated pull request's regression -- DeanoC/fes#1842, caused by #1804
-        changing five captured runtime headers.
-
-        The capture set comes from `scripts/test_policy.py`, the declaration the
-        proof and its test read, so adding a captured file that `affected.plan`
-        does not route to the fpga lane fails this test rather than going
-        unnoticed.
+        #1804 changed five captured runtime headers without selecting the lane
+        that checked them, and the failure surfaced on an unrelated pull request
+        (DeanoC/fes#1842).
         """
         root = Path(__file__).resolve().parents[1]
         captured = de25_combined_proof_paths(root)
@@ -1403,18 +1395,11 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             with self.subTest(path=relative):
                 self.assertTrue(path.is_file(), f'{relative} is captured but missing')
                 result = plan([relative])
-                if relative.startswith(MODULE_ROOTS['runtime'] + '/'):
-                    # Runtime inputs run the proof itself; the nightly checks
-                    # the receipt against them.
-                    self.assertIn('de25-combined', result['cores'],
-                                  f'{relative} is compiled by the DE25 combined proof '
-                                  'but does not run it')
-                    self.assertFalse(result['lanes']['fpga'])
-                else:
-                    self.assertTrue(result['lanes']['fpga'],
-                                    f'{relative} is hashed into the DE25 combined proof '
-                                    'receipt but does not select the fpga lane that '
-                                    'checks it')
+                self.assertIn('de25-combined', result['cores'],
+                              f'{relative} is compiled by the DE25 combined proof but does not run it')
+                # A runtime input needs no producer suite.
+                self.assertEqual(result['lanes']['fpga'],
+                                 not relative.startswith(MODULE_ROOTS['runtime'] + '/'))
 
     def test_runtime_sources_outside_the_de25_capture_do_not_select_fpga(self):
         """The capture predicate must not widen the runtime module wholesale."""

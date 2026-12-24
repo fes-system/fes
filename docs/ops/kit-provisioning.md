@@ -362,6 +362,9 @@ one over SSH, and writes the restore record, the status file and
   a job that reads the kit's identity from `DE25_SERIAL` and
   `DE25_RESTORE_BASELINE`, and never one that changes the image, the boot files
   or the flash: nobody has a backup of that card.
+  The pull request queue (`hilq.py`) does this by itself: joined kits and CBL
+  take turns on network and no-video jobs, and J8G gets one only when no other
+  kit can take it.
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each

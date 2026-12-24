@@ -368,11 +368,15 @@ def fesos_input(path):
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined')
-# Simulations of runtime (not RTL) inputs: the plan selects them without the
-# fpga lane, whose producer suites they do not need.
+# Simulations with runtime inputs: a runtime change selects them without the
+# fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined'})
+# The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
+# nightly covers the shared Z80 it also compiles.
+DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
+    'boards/de25nano/link-proof/', 'boards/de25nano/zx81-hps/', 'cores/fes-zx81/rtl/'))
 EXPANSION_ROOT = 'sources/misteross/expansion'
 EMBEDDED_CONTROL_INPUTS = frozenset({
     'sources/mister-packages/packages/fabric/fes_fabric_embedded_control.yaml',
@@ -1018,20 +1022,11 @@ def runtime_test_source(path):
 
 
 def de25_combined_proof_source(path):
-    """Captured inputs of the DE25 combined client proof receipt.
+    """Runtime files the DE25 combined client proof compiles.
 
-    A pull request that changes one of the runtime files runs the proof itself
-    (the `de25-combined` simulation, native client), not a hash check of the
-    committed receipt. The nightly compares the receipt with the runtime files
-    (`make check-fes-de25-combined-receipt`; a stale receipt holds back the DE25
-    ZX81-family cells and is refreshed by rerunning the proof with both
-    clients); `boards/de25nano/link-proof/build_test.py` checks the ZX81
-    bench's own inputs. That keeps a runtime change from failing every
-    later pull request's fpga lane (DeanoC/fes#1842, and fes#531, #529, #538).
-
-    The set is not restated here. `scripts/test_policy.py` declares it once and
-    the proof, this planner and that test all derive from the declaration, so a
-    new capture line cannot reach one reader and miss another.
+    A pull request that changes one runs the proof (the `de25-combined`
+    simulation) with the native client; the nightly runs it with the native and
+    AArch64 clients. `scripts/test_policy.py` declares the set once.
     """
     return (path.startswith(MODULE_ROOTS['runtime'] + '/') and
             de25_combined_proof_captures(path))
@@ -1190,6 +1185,8 @@ def plan(paths, producer=True):
             consumers, reason = fpga_cores(path)
             narrowed = pr_cores(path, consumers)
             cores.update(narrowed)
+            if path.startswith(DE25_COMBINED_PROOF_ROOTS) and not path.endswith('.md'):
+                cores.add('de25-combined')
             deferred = [core for core in consumers if core not in narrowed]
             if deferred:
                 reason += '; nightly covers ' + ', '.join(deferred)
@@ -1203,7 +1200,7 @@ def plan(paths, producer=True):
             cores.add('de25-combined')
             reasons.append(f'{path}: compiled by the DE25 combined client proof; '
                            'runtime, host protocol consumers and the native proof '
-                           'run (the nightly checks the committed receipt)')
+                           'run (the nightly adds the AArch64 client)')
         elif owner == 'runtime' and runtime_test_source(path):
             selected.update(('parent', 'runtime'))
             reasons.append(f'{path}: native runtime tests and parent integration; host inputs unchanged')

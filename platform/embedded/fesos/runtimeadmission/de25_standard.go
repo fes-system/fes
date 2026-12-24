@@ -670,13 +670,13 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 		return incompatible("DE25 standard computer interfaces differ")
 	}
 	firmware := DeclaresFirmwareUpload(d)
-	wantFormat := int64(2)
+	formatOK := d.Format == 2 || d.Format == 6
 	if staticProfile {
-		wantFormat = 5
+		formatOK = d.Format == 5
 	} else if firmware {
-		wantFormat = 3
+		formatOK = d.Format == 3
 	}
-	if d.Format != wantFormat || d.Core.ID == "" || d.Core.System != "" ||
+	if !formatOK || d.Core.ID == "" || d.Core.System != "" ||
 		d.ABI.ID != c.FesComputerABIID || d.ABI.Major != 1 ||
 		d.ABI.Minor < int64(neededMinor) || d.ABI.Minor > int64(c.FesComputerABIMinor) {
 		return reject("unsupported_abi", "DE25 standard profile requires a supported computer contract")
@@ -731,7 +731,7 @@ func CheckDE25MisterShellContract(d corepackage.Descriptor) error {
 		d.Target.ProgrammingProfile != DE25MisterShellProfile {
 		return reject("unsupported_target", "DE25 MiSTer shell target/profile differs")
 	}
-	if d.Format != 2 || !strings.HasPrefix(d.Core.ID, "mister.") || len(d.Core.ID) <= len("mister.") ||
+	if (d.Format != 2 && d.Format != 6) || !strings.HasPrefix(d.Core.ID, "mister.") || len(d.Core.ID) <= len("mister.") ||
 		d.Core.System != "" ||
 		d.ABI.ID != DE25MisterShellABIID || d.ABI.Major != int64(DE25MisterShellABIMajor) ||
 		d.ABI.Minor < 0 || d.ABI.Minor > int64(DE25MisterShellMaxMinor) {
