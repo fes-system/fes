@@ -5,6 +5,8 @@
 #include "native/core_package.hpp"
 #include "native/core_driver.hpp"
 #include "native/de25_core_contract.hpp"
+#include "native/generated/de10_nano_programming.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/sha256.hpp"
 
 #include <algorithm>
@@ -714,6 +716,92 @@ void TestOptionalSourceProvenance()
 	for (const char* scalar : {"source = 1\n", "source = \"x\"\n", "source = [1]\n"}) {
 		mister::native::OpenedCorePackage rejected;
 		assert(OpenWithSource(scalar, &rejected, true).code == mister::ErrorCode::invalid_request);
+	}
+}
+
+void TestFormat6DeclarativeSlots()
+{
+	auto open_format = [](int format, const std::string& extra, mister::native::OpenedCorePackage* opened,
+		std::string* manifest_out = nullptr, std::string* payload_out = nullptr) -> mister::Error {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const std::size_t pos = manifest.find("format = 2");
+		assert(pos != std::string::npos);
+		manifest.replace(pos, 10, "format = " + std::to_string(format));
+		manifest += extra;
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		if (manifest_out) *manifest_out = manifest;
+		if (payload_out) *payload_out = ReadFile(package.path + "/core.rbf");
+		return mister::native::OpenCorePackage(package.path, "", opened);
+	};
+
+	const std::string valid_extra =
+		"\n[[media.slots]]\n"
+		"id = \"cart\"\nkind = \"cartridge\"\ntransport = \"rom-load\"\ntarget_index = 0\n"
+		"required = true\nhot_swap = false\nwritable = false\n"
+		"extensions = [\".neo\", \".zip\"]\nmin_bytes = 1024\nmax_bytes = 134217728\n"
+		"format = \"neo\"\nicon = \"neogeo-cart\"\n"
+		"\n[[media.slots]]\n"
+		"id = \"disk0\"\nkind = \"disk\"\ntransport = \"removable\"\ntarget_index = 1\n"
+		"required = false\nhot_swap = true\nwritable = true\n"
+		"extensions = [\".dsk\"]\nmin_bytes = 1024\nmax_bytes = 2097152\n"
+		"\n[[firmware.slots]]\n"
+		"id = \"neogeo_bios\"\nrequired = true\ndelivery = \"mister-neogeo-pack\"\n"
+		"when_extensions = [\".neo\", \".zip\"]\nregion_keyed = true\n"
+		"\n[[firmware.slots.files]]\n"
+		"role = \"system\"\ntarget_index = 0\ncandidates = [\"sp-s2.sp1\", \"neo-epo.sp1\"]\nsizes = [131072]\n"
+		"\n[[firmware.slots.files]]\n"
+		"role = \"lo\"\ntarget_index = 1\ncandidates = [\"000-lo.lo\"]\nsizes = [65536, 131072]\n";
+
+	mister::native::OpenedCorePackage opened;
+	std::string manifest, payload;
+	assert(open_format(6, valid_extra, &opened, &manifest, &payload).ok());
+	assert(opened.descriptor.format == 6);
+	assert(opened.descriptor.has_media && opened.descriptor.media.slots.size() == 2);
+	assert(opened.descriptor.media.slots[0].id == "cart");
+	assert(opened.descriptor.media.slots[0].kind == "cartridge");
+	assert(opened.descriptor.media.slots[0].icon == "neogeo-cart");
+	assert(opened.descriptor.has_firmware && opened.descriptor.firmware.slots.size() == 1);
+	assert(opened.descriptor.firmware.slots[0].region_keyed);
+	assert(opened.descriptor.firmware.slots[0].files.size() == 2);
+	assert(opened.descriptor.firmware.slots[0].files[1].sizes.size() == 2);
+
+	// Verify exact FES-CORE-PACKAGE-6\n domain identity hash.
+	mister::native::Sha256 hash;
+	const std::string domain = "FES-CORE-PACKAGE-6\n";
+	hash.Update(domain.data(), domain.size());
+	auto add_u64 = [&](std::uint64_t n) {
+		unsigned char le[8] = {};
+		for (int i = 0; i < 8; ++i) le[i] = static_cast<unsigned char>((n >> (8 * i)) & 0xff);
+		hash.Update(le, 8);
+	};
+	add_u64(manifest.size());
+	hash.Update(manifest.data(), manifest.size());
+	add_u64(payload.size());
+	hash.Update(payload.data(), payload.size());
+	assert(opened.package_id == mister::native::Sha256Hex(hash.Final()));
+
+	// Format 6 without media/firmware is also allowed.
+	mister::native::OpenedCorePackage bare;
+	assert(open_format(6, "", &bare).ok() && !bare.descriptor.has_media && !bare.descriptor.has_firmware);
+
+	// Format 2 must reject media/firmware.
+	mister::native::OpenedCorePackage rejected;
+	assert(!open_format(2, valid_extra, &rejected).ok());
+
+	// Invalid declarations must fail closed.
+	const std::string bad[] = {
+		"\n[[media.slots]]\nid = \"a\"\nkind = \"bad\"\ntransport = \"rom-load\"\ntarget_index = 0\nrequired = true\nhot_swap = false\nwritable = false\nmin_bytes = 1\nmax_bytes = 2\n",
+		"\n[[media.slots]]\nid = \"a\"\nkind = \"disk\"\ntransport = \"usb\"\ntarget_index = 0\nrequired = true\nhot_swap = false\nwritable = false\nmin_bytes = 1\nmax_bytes = 2\n",
+		"\n[[media.slots]]\nid = \"a\"\nkind = \"disk\"\ntransport = \"removable\"\ntarget_index = 0\nrequired = true\nhot_swap = false\nwritable = false\nextensions = [\"dsk\"]\nmin_bytes = 1\nmax_bytes = 2\n",
+		"\n[[firmware.slots]]\nid = \"fw\"\nrequired = true\ndelivery = \"mister-ioctl\"\n[[firmware.slots.files]]\nrole = \"r1\"\ntarget_index = 0\nsizes = [1024]\n[[firmware.slots.files]]\nrole = \"r2\"\ntarget_index = 1\nsizes = [1024]\n",
+		"\n[[firmware.slots]]\nid = \"fw\"\nrequired = true\ndelivery = \"mister-ioctl\"\n[[firmware.slots.files]]\nrole = \"r1\"\ntarget_index = 0\ncandidates = [\"../evil\"]\nsizes = [1024]\n",
+	};
+	for (const std::string& extra : bad) {
+		mister::native::OpenedCorePackage bad_pkg;
+		assert(!open_format(6, extra, &bad_pkg).ok());
 	}
 }
 
@@ -1715,6 +1803,84 @@ void TestStaticPackageSharedStructuralCorpus()
 
 } // namespace
 
+void TestFesCoreV2ContractCompatibility()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	auto make_de25 = []() {
+		CoreDescriptor d;
+		d.format = 6;
+		d.core.id = "fes.pilot";
+		d.target.platform = kDe25NanoProgrammingPlatform;
+		d.target.device = kDe25NanoProgrammingDevice;
+		d.target.programming_profile = "de25-core-v2";
+		d.abi = {FesCoreABIID, FesCoreABIMajor, FesCoreABIMinor};
+		d.build.id = "0123456789abcdef0011223344556677";
+		d.has_media = true;
+		mister::CoreMediaSlot cart;
+		cart.id = "cart";
+		cart.kind = "cartridge";
+		cart.transport = "rom-load";
+		cart.target_index = 0;
+		cart.required = true;
+		mister::CoreMediaSlot disk;
+		disk.id = "disk";
+		disk.kind = "disk";
+		disk.transport = "removable";
+		disk.target_index = 1;
+		disk.hot_swap = true;
+		disk.writable = true;
+		d.media.slots = {cart, disk};
+		d.interfaces = {
+			{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+			{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+			{"fes.fabric.video.display-plane", 1, 0, true},
+			{"fes.fabric.de25-scanout", 1, 3, true},
+			{FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+			{FesCoreInterfaceInputGamepadID, 1, 0, true},
+			{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+			{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		};
+		return d;
+	};
+	CoreDescriptor ok = make_de25();
+	assert(CheckCoreCompatibility(ok, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_video = make_de25();
+	bad_video.interfaces.erase(bad_video.interfaces.begin());
+	assert(!CheckCoreCompatibility(bad_video, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_blit = make_de25();
+	bad_blit.interfaces.erase(bad_blit.interfaces.begin() + 1);
+	bad_blit.interfaces.push_back({FesCoreInterfaceVideoBlitterID, 1, 0, true});
+	assert(!CheckCoreCompatibility(bad_blit, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_coll = make_de25();
+	bad_coll.has_firmware = true;
+	mister::CoreFirmwareSlot fw;
+	fw.id = "bios";
+	fw.delivery = "rom-load";
+	mister::CoreFirmwareFile f;
+	f.role = "bios";
+	f.target_index = 0;
+	fw.files.push_back(f);
+	bad_coll.firmware.slots.push_back(fw);
+	assert(!CheckCoreCompatibility(bad_coll, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_stor = make_de25();
+	bad_stor.interfaces.pop_back();
+	assert(!CheckCoreCompatibility(bad_stor, NativePlatform::de25_nano).ok());
+	CoreDescriptor de10 = make_de25();
+	de10.target.platform = kDe10NanoProgrammingPlatform;
+	de10.target.device = kDe10NanoProgrammingDevice;
+	de10.target.programming_profile = "fes-gp-v1";
+	de10.interfaces = {
+		{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+		{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+		{FesCoreInterfaceMemoryHpsDdrID, 1, 0, true},
+		{"fes.fabric.video.display-plane", 1, 0, true},
+		{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+	};
+	assert(CheckCoreCompatibility(de10, NativePlatform::de10_nano).ok());
+}
+
 int main()
 {
 	{
@@ -1762,6 +1928,17 @@ int main()
 	TestRepositoryMatchesSharedRfc3986Contract();
 	TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission();
 	TestOptionalSourceProvenance();
+	TestFormat6DeclarativeSlots();
+	TestFesCoreV2ContractCompatibility();
+	{
+		mister::native::ProgrammingProfile parsed_profile{};
+		assert(mister::native::ParseProgrammingProfile("de25-core-v2", &parsed_profile).ok());
+		assert(parsed_profile == mister::native::ProgrammingProfile::de25_core);
+		mister::native::ContainedCoreDriver contained;
+		mister::native::ContainedCoreDriver fake_gp;
+		mister::native::CoreDriverRegistry registry(&fake_gp, contained, nullptr, mister::native::NativePlatform::de25_nano);
+		assert(registry.Resolve(mister::native::ProgrammingProfile::de25_core) == &fake_gp);
+	}
 	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
 	puts("core_package_test: all groups passed");
 	return 0;

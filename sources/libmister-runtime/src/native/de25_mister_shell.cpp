@@ -33,6 +33,9 @@ constexpr std::size_t kFileCommandBytes = 1u << 20;
 constexpr std::size_t kUartLineBytes = 160;
 // The shell's UART FIFO holds 256 bytes; one service step drains it.
 constexpr std::size_t kUartStepBytes = 256;
+// hps_io reports no end of a save. A core asks for the next sector within
+// microseconds of the last, so a pause this long is one.
+constexpr std::uint64_t kSaveQuietMs = 50;
 
 Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
 // A stalled wait names what it waited for and the last word it read, so a kit
@@ -1043,7 +1046,7 @@ Error De25MisterShellCoreDriver::PollSd(std::uint64_t deadline)
 	bool served = true;
 	Error error;
 	for (int request = 0; error.ok() && served && request < 4; ++request)
-		error = MisterSdServe(shell_, wide_, disk_ ? static_cast<MisterSdBackend&>(*disk_) : *save_, &served, deadline);
+		error = disk_ ? MisterSdServe(shell_, wide_, *disk_, &served, deadline) : ServeSave(&served, deadline);
 	return error;
 }
 
@@ -1431,7 +1434,10 @@ Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, st
 		nvram_.reset();
 		return error;
 	}
-	if (save && !disk_ && !nvram_) save_.reset(new MisterSaveImage(*save));
+	if (save && !disk_ && !nvram_) {
+		save_.reset(new MisterSaveImage(*save));
+		save_loaded_ = false;
+	}
 	if (save_ || disk_) StartSd();
 	return {};
 }
@@ -1789,13 +1795,27 @@ Error De25MisterShellCoreDriver::ReadNvram(std::vector<std::uint8_t>* bytes, std
 	return {};
 }
 
-Error De25MisterShellCoreDriver::SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::ServeSave(bool* served, std::uint64_t deadline)
+{
+	const std::uint64_t asked = shell_.NowMs(), read = save_->read_bytes();
+	const Error error = MisterSdServe(shell_, wide_, *save_, served, deadline);
+	if (save_->read_bytes() != read) save_read_ms_ = shell_.NowMs();
+	else if (save_->writes() || (read && asked - save_read_ms_ >= kSaveQuietMs)) save_loaded_ = true;
+	return error;
+}
+
+bool De25MisterShellCoreDriver::StuckInSaveLoad() const
+{
+	return !save_loaded_ && save_->read_bytes() > kMisterSaveMaximumBytes;
+}
+
+Error De25MisterShellCoreDriver::SettleSave(std::uint64_t deadline)
 {
 	Error error;
 	std::uint64_t last = shell_.NowMs();
-	while (error.ok() && shell_.NowMs() - last < quiet_ms) {
+	while (error.ok() && !StuckInSaveLoad() && shell_.NowMs() - last < kSaveQuietMs) {
 		bool served = false;
-		error = MisterSdServe(shell_, wide_, *save_, &served, deadline);
+		error = ServeSave(&served, deadline);
 		if (served) last = shell_.NowMs();
 		if (error.ok() && shell_.NowMs() >= deadline) error = Deadline();
 	}
@@ -1804,11 +1824,17 @@ Error De25MisterShellCoreDriver::SettleSave(std::uint64_t quiet_ms, std::uint64_
 
 Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
 {
-	// hps_io reports no end of a save. A core asks for the next sector within
-	// microseconds of the last, so a pause this long is one. A core still
-	// reading its save after the load ignores the trigger; let that end first.
-	constexpr std::uint64_t kQuietMs = 50, kFirstWriteMs = 1000;
-	Error error = SettleSave(kQuietMs, deadline);
+	// A core still reading its save after the load ignores the trigger; let
+	// that end first. One that never ends it has not run the game: it has no
+	// newer save to lose, and Stop must be able to end it.
+	constexpr std::uint64_t kFirstWriteMs = 1000;
+	Error error = SettleSave(deadline);
+	if (error.ok() && StuckInSaveLoad()) {
+		EmitDiagnostic(kDiagnosticLayerFpga, "mister_shell.save", "warn",
+			{DiagnosticString("message", "the core never finished reading its save; the last one stays")});
+		*bytes = save_->image();
+		return {};
+	}
 	std::uint16_t mask = 0;
 	if (error.ok()) error = OsdMask(&mask, deadline);
 	MisterSaveEntry entry;
@@ -1817,7 +1843,7 @@ Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* by
 		error = PulseStatus(entry.status_bit, deadline);
 		const std::uint64_t first = std::min(deadline, shell_.NowMs() + kFirstWriteMs);
 		while (error.ok() && save_->writes() == before && shell_.NowMs() < first) error = PollSd(deadline);
-		if (error.ok() && save_->writes() != before) error = SettleSave(kQuietMs, deadline);
+		if (error.ok() && save_->writes() != before) error = SettleSave(deadline);
 		// A hidden entry may be out of use; an offered one must save. The N64
 		// core writes only a save the game has changed (savemem's
 		// changePending), so its silence is an unchanged save.

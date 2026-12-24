@@ -91,6 +91,7 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 				[2]string{"fm-copy", "Copy"},
 				[2]string{"fm-del", "Del"},
 				[2]string{"fm-unzip", "Unzip"},
+				[2]string{"fm-install", "Install"},
 			)
 		}
 	case winEditor:
@@ -142,6 +143,8 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 				[2]string{"pkg-select", "Select"},
 				[2]string{"pkg-rm", "Remove"},
 				[2]string{"pkg-stop", "Stop Core"},
+				[2]string{"pkg-install", "Install..."},
+				[2]string{"pkg-rescan", "Rescan"},
 			)
 		}
 	case winLogs:
@@ -279,6 +282,7 @@ func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
 	case "usb":
 		defs = [][2]string{
 			{"hw-refresh", "Refresh USB"},
+			{"hw-usb-eject", "Eject USB0"},
 		}
 	}
 	if len(defs) == 0 {
@@ -886,6 +890,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winFiles, "/")
 	case "win-files-data3":
 		a.openDesktopWindowLocked(winFiles, "/fesdata3")
+	case "win-files-usb0":
+		a.openDesktopWindowLocked(winFiles, "/usb0")
 	case "win-prefs":
 		a.openDesktopWindowLocked(winPrefs, "")
 	case "win-packages":
@@ -988,7 +994,15 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 			e := w.Entries[w.Selected]
 			if !e.IsDir {
 				src := joinDesktopPath(w.Path, e.Name)
-				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: "Copy " + e.Name + " to:", Path: src, Value: src + ".BAK", Cursor: len(src) + 4}
+				dst := src + ".BAK"
+				title := "Copy " + e.Name + " to:"
+				if strings.HasPrefix(src, "/usb0/") {
+					if gameDst, ok := defaultUSBGameCopyDest(e.Name); ok {
+						dst = gameDst
+						title = "Copy " + e.Name + " to (edit system dir if needed):"
+					}
+				}
+				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: title, Path: src, Value: dst, Cursor: len(dst)}
 			}
 		}
 	case "fm-del":
@@ -1007,6 +1021,26 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 				a.console.desktop.prompt = &desktopPrompt{Kind: "unzip", Title: "Extract zip to directory:", Path: src, Value: w.Path, Cursor: len(w.Path)}
 			} else {
 				a.setDesktopToastLocked("Select a .zip file first", now)
+			}
+		}
+	case "fm-install":
+		if w.Selected >= 0 && w.Selected < len(w.Entries) {
+			e := w.Entries[w.Selected]
+			if !e.IsDir && strings.HasSuffix(strings.ToLower(e.Name), ".fcore") {
+				src := joinDesktopPath(w.Path, e.Name)
+				if qsrc, ok := shellQuoteArg(src); ok {
+					a.console.desktop.prompt = &desktopPrompt{
+						Kind:        "confirm",
+						Title:       "Install & select core " + e.Name + "?",
+						Path:        "Install Core",
+						ExecCmd:     "packages install --select " + qsrc,
+						ConfirmOnly: true,
+					}
+				} else {
+					a.setDesktopToastLocked("Invalid package path", now)
+				}
+			} else {
+				a.setDesktopToastLocked("Select a .fcore file first", now)
 			}
 		}
 	case "ed-save":
@@ -1136,6 +1170,17 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Stop active FPGA core?", ExecCmd: "core stop", WinID: w.ID, ConfirmOnly: true,
 		}
+	case "pkg-install":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:   "pkg-install-path",
+			Title:  "Install .fcore path:",
+			Path:   "Install Core",
+			Value:  "/usb0/",
+			Cursor: len("/usb0/"),
+			WinID:  w.ID,
+		}
+	case "pkg-rescan":
+		a.runPackagesCmdLocked(w.ID, "packages refresh", now)
 	case "log-refresh":
 		a.loadLogsWindowLocked(w.ID)
 	case "log-filter":
@@ -1173,6 +1218,8 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadHardwareTabLocked(w.ID, "usb")
 	case "hw-refresh":
 		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-usb-eject":
+		a.runHardwareExecLocked(w.ID, "usb eject", now)
 	case "hw-bt-pair":
 		a.runHardwareExecLocked(w.ID, "bt pair 30", now)
 	case "hw-bt-stop":

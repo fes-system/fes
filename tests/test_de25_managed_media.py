@@ -152,12 +152,14 @@ class RealCardTests(unittest.TestCase):
         }
         cls.idle = root / 'idle.rbf';cls.idle.write_bytes(b'fixture idle; not FPGA configuration')
         tree = root / 'tree'
-        for name in ('.fes-bootstrap', 'etc/fes', 'sbin', 'usr/share/mister-runtime'):
+        for name in ('.fes-bootstrap', 'etc/fes', 'sbin', 'usr/share/mister-runtime',
+                     'usr/share/fes-flash-setup'):
             (tree / name).mkdir(parents=True, exist_ok=True)
         (tree / 'etc/fes-board').write_bytes(b'de25-nano\n')
         (tree / 'etc/fes/software-base.json').write_text('{"board":"de25-nano","architecture":"aarch64"}\n')
         (tree / 'sbin/init').write_bytes(aarch64_elf());(tree / 'sbin/init').chmod(0o755)
         shutil.copyfile(cls.idle, tree / 'usr/share/mister-runtime/idle.rbf')
+        (tree / 'usr/share/fes-flash-setup/manifest.json').write_text('{}\n')
         cls.factory = root / 'factory.img'
         with cls.factory.open('wb') as stream:stream.truncate(8 << 20)
         MEDIA.media.run('mke2fs', '-q', '-F', '-t', 'ext4', '-d', tree, cls.factory)
@@ -192,6 +194,17 @@ class RealCardTests(unittest.TestCase):
             self.assertIn('/fogcast/agent.toml', first['paths'])
             self.assertNotIn('/linux/linux.img', first['paths'])
             self.assertEqual((root/'first.img').stat().st_mode & 0o777, 0o600)
+
+    def test_a_card_with_the_flash_setup_tells_a_new_user_where_to_start(self):
+        manifest = json.loads(self.manifest.read_text())
+        with tempfile.TemporaryDirectory(dir=self.root) as temporary:
+            image, text = Path(temporary) / 'card.img', Path(temporary) / 'text'
+            MEDIA.assemble(image, self.inputs, self.vendor)
+            MEDIA.media.run('mcopy', '-i', str(image) + '@@1048576', '::/START-HERE.txt', text)
+            self.assertIn('http://fes-setup.local/', text.read_text())
+        # Any filesystem without the setup: the text would send the user to a page that never comes.
+        without = MEDIA.owned_files(replace(self.inputs, factory=self.bootstrap), manifest)
+        self.assertNotIn('/START-HERE.txt', without)
 
     def test_foreign_board_and_changed_bootstrap_binding_leave_no_output(self):
         for field, value in [('board', 'de10-nano'), ('version', 'changed-binding')]:

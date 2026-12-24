@@ -104,7 +104,7 @@ help:
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
-		"  check-fes-de25-combined-receipt  Check the committed two-client proof receipt against this tree" \
+		"  sim-fes-de25-combined-full  Run the DE25 combined ZX81 client proof with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -304,21 +304,16 @@ sim-fes-de25-x87:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
 
-# The DE25 combined client proof against the runtime's DE25 computer and PR
-# control code, native client only. Pull requests that change its runtime
-# inputs run this for real; the nightly also runs
-# check-fes-de25-combined-receipt, which checks the committed native+AArch64
-# receipt (tests/fixtures/de25-combined-proof.json).
-.PHONY: sim-fes-de25-combined
-sim-fes-de25-combined:
+# The DE25 combined client proof: the runtime's DE25 computer and PR control
+# code against the ZX81 RTL. Pull requests that change its inputs run the native
+# client; the nightly's full target adds the AArch64 client under QEMU (Ubuntu:
+# g++-aarch64-linux-gnu qemu-user-static).
+.PHONY: sim-fes-de25-combined sim-fes-de25-combined-full
+sim-fes-de25-combined sim-fes-de25-combined-full:
 	$(require_local_sim)
-	rm -rf build/sim/de25-combined-native
-	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
-		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
-
-.PHONY: check-fes-de25-combined-receipt
-check-fes-de25-combined-receipt:
-	$(PYTHON) scripts/check_de25_combined_receipt.py
+	rm -rf build/sim/$@
+	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --allow-working-copy \
+		$(if $(filter %-full,$@),,--native-only) --verilator "$(VERILATOR)" --output build/sim/$@
 
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
@@ -1217,6 +1212,26 @@ sim-fes-apple2-mailbox:
 		--Mdir "$(CURDIR)/build/sim/fes-computer-mailbox-media" \
 		cores/fes-common/rtl/fes_computer_mailbox.v "$(CURDIR)/cores/fes-common/sim/computer_mailbox_tb.cpp"
 	@build/sim/fes-computer-mailbox-media/Vfes_computer_mailbox cores/fes-common/generated/computer-exchanges.json 1
+
+sim-fes-core-mailbox:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-core-mailbox-cart-disk build/sim/fes-core-mailbox-menu
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GUNIT0_MIN=4 -GUNIT0_MAX=64 -GUNIT1_MIN=4 -GUNIT1_MAX=64 \
+		-GVIDEO_WIDTH=16\'d320 -GVIDEO_HEIGHT=16\'d240 -GVIDEO_ASPECT_NUM=16\'d4 -GVIDEO_ASPECT_DEN=16\'d3 -GVIDEO_REFRESH_MHZ=60000 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-cart-disk" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
+	@build/sim/fes-core-mailbox-cart-disk/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 0
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 \
+		-GVIDEO_WIDTH=16\'d1280 -GVIDEO_HEIGHT=16\'d720 -GVIDEO_ASPECT_NUM=16\'d16 -GVIDEO_ASPECT_DEN=16\'d9 -GVIDEO_REFRESH_MHZ=60000 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-menu" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
+	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
 
 sim-fes-apple2-machine: apple2-diagnostic
 	$(require_local_sim)

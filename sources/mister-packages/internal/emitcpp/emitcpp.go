@@ -53,7 +53,12 @@ func GenerateABI(abi *pack.ABIFile) (string, error) {
 		fmt.Fprintf(&b, "constexpr const char* %sInterface%sID = %s;\n", prefix, suffix, cstring(iface.ID))
 		fmt.Fprintf(&b, "constexpr std::uint16_t %sInterface%sMajor = %du;\n", prefix, suffix, iface.Major)
 		fmt.Fprintf(&b, "constexpr std::uint16_t %sInterface%sMinor = %du;\n", prefix, suffix, iface.Minor)
-		fmt.Fprintf(&b, "constexpr std::uint32_t %sCapability%s = 0x%xu;\n", prefix, suffix, uint32(1)<<iface.CapabilityBit)
+		if abi.Major >= 2 {
+			fmt.Fprintf(&b, "constexpr std::uint64_t %sCapability%s = 0x%xull;\n", prefix, suffix, uint64(1)<<iface.CapabilityBit)
+			fmt.Fprintf(&b, "constexpr std::uint8_t %sCapability%sBit = %du;\n", prefix, suffix, iface.CapabilityBit)
+		} else {
+			fmt.Fprintf(&b, "constexpr std::uint32_t %sCapability%s = 0x%xu;\n", prefix, suffix, uint32(1)<<iface.CapabilityBit)
+		}
 	}
 	b.WriteString("\n} // namespace generated\n} // namespace native\n} // namespace mister\n")
 	return b.String(), nil
@@ -103,7 +108,11 @@ func validateABISymbols(abi *pack.ABIFile) error {
 	}
 	for _, iface := range abi.Interfaces {
 		suffix := abiInterfaceSuffix(iface.ID)
-		for _, name := range []string{prefix + "Interface" + suffix + "ID", prefix + "Interface" + suffix + "Major", prefix + "Interface" + suffix + "Minor", prefix + "Capability" + suffix} {
+		names := []string{prefix + "Interface" + suffix + "ID", prefix + "Interface" + suffix + "Major", prefix + "Interface" + suffix + "Minor", prefix + "Capability" + suffix}
+		if abi.Major >= 2 {
+			names = append(names, prefix+"Capability"+suffix+"Bit")
+		}
+		for _, name := range names {
 			if err := add(name); err != nil {
 				return err
 			}

@@ -391,7 +391,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
-    `Copy`, confirmation-gated `Del`, and `Unzip`.
+    `Copy` (for recognized media extensions under `/usb0/`, defaults into the
+    corresponding scanned `/fesdata3/games/<system>/` directory and runs
+    `packages refresh` after copying into `/fesdata3/games/` or
+    `/fesdata3/disk-images/`), confirmation-gated `Del`, `Unzip`, and
+    confirmation-gated `Install` (plus double-clicking `.fcore` files when
+    writable) running `packages install --select "<path>"` and refreshing any
+    open Packages window.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
     files as read-only hex, gates editing/saving on successful load, and
     serializes saves with `EditRev` tracking.
@@ -404,7 +410,11 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
     gating destructive actions behind confirmation-only requesters.
   - **Packages & Cores:** parses `packages list` alongside `core status`, with
-    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+    `Select`, confirmation-gated `Remove`, confirmation-gated `Stop Core`,
+    `Install...` (prompts for a `.fcore` path pre-filled with `/usb0/` and
+    chains to confirmation-gated `packages install --select "<path>"`), and
+    `Rescan` (`packages refresh`). Async Workbench requests and quick tools use
+    a 90-second timeout to accommodate USB BOT archive reads.
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
@@ -440,7 +450,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
   `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
   `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
-  (`restore "<path>"`).
+  (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
+  `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
+  safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -515,9 +527,12 @@ or PVC programs in memory, as MAME's cartridge devices do. The result is the
 same bytes a `.neo` holds; nothing is written to disk. Bootleg,
 KOF2002-family and KOF98 sets are refused. The set table is generated from
 the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
-host joins the cartridge with the user's own BIOS from
-`firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
-runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+host joins the cartridge with the user's own BIOS into one FESNEO1 stream
+(`catalog/neogeo.go`); the runtime loads it through Main_MiSTer's `.neo` ioctl
+order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
+(`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
+and sizes) and resolve it from `[firmware.mister]`; pre-format-6 sealed packages
+fall back to legacy `firmware.neogeo_bios`. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -549,29 +564,40 @@ to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
-A MiSTer port's library launch can also carry the user's own boot ROMs,
-named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
-declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there; `mister.svi328`: `svi328_basic`, required, and
-`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
-of the streamed file as one FESBOOT1 stream, and the runtime's
-`MisterBootPlan` sends each to its download index before the file, as
-Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
-is the file alone and the core keeps its built-in firmware. The ROMs count
-against the stream's 32 MiB limit, so a file that fills it is refused with
-them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+Format-6 `.fcore` packages declare their media and firmware slots directly in
+the manifest (`[[media.slots]]` and `[[firmware.slots]]`, ADR 0016). A MiSTer
+port's library launch resolves user-supplied boot ROMs from `[firmware.mister]`
+by any valid slot identifier declared by the package, accepting either a single
+file or a folder searched using the slot's `candidates` and `sizes` metadata and
+gated by `when_extensions`. `readCoreEntrySlot` puts matching `mister-ioctl`
+boot ROMs ahead of the streamed file as one `FESBOOT1` stream, and the
+runtime's `MisterBootPlan` sends each to its download index before the file, as
+Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
+the file alone and the core keeps its built-in firmware. Boot ROM overhead is
+budgeted separately from the 32 MiB game stream limit
+(`MaxMisterBootOverheadBytes`, 4 MiB, mirrored by `kMisterBootOverheadBytes` in
+`libmister-runtime`), so a 32 MiB cartridge such as GBA launches alongside its
+BIOS while raw non-`FESBOOT1` streams and game payloads past 32 MiB are still
+refused. For pre-format-6 sealed packages without `[[firmware.slots]]`,
+`fogcast/mister_boot.go` retains legacy `misterBootROMs` defaults
+(`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios` for `.fds`;
+`mister.svi328`: `svi328_basic` and `svi328_sv806_font`). See [your own boot
+ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
 
 A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
-(`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
-picked, and the kit host when it prepares a scanned game (a ZIP's with its
-member's extension); from the command line, `core-entry` takes `MEDIA_ID=NAME` and
-`core-media-name` names a selected file. A file without a known name goes as
-the core's first type. Kit software that reads the extension reports
-`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
-in `misterTypedFiles`, the host checks it and refuses a kit without it, since
-that kit would load the file as the core's first type.
+(`X-FogCast-Media-Extension`). Format-6 `[[media.slots]]` declare those
+extensions directly (projected to `CoreMediaCapability` roles including
+`cartridge`, `cd`, `hard-disk`, and `romset`); pre-format-6 packages fall back
+to `misterTypedFiles`. Tenfoot records the name when a file is picked, and the
+kit host when it prepares a scanned game (a ZIP's with its member's extension);
+from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
+names a selected file. A file without a known name goes as the core's first
+type. Kit software that reads the extension reports `media_extension` in
+`GET /v1/capabilities`; before a launch of a typed slot (or a type listed in
+`misterTypedFiles`), the host checks it and refuses a kit without it, since that
+kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
@@ -1563,7 +1589,7 @@ display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
 Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home or Select/View opens **Change media** directly over the running
+On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -4371,7 +4397,12 @@ actual next cursor to show `+` only when additional titles remain. The filtered
 page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
-list while reporting its machine-admission state. Initial `families.load` dispatches
+list while reporting its machine-admission state. A family with an installed kit
+core that boots a cartridge image also counts the scanned games of the systems
+that core plays, as its system view lists them: the total of one
+`library.window` read, sent once `kit.cores` has answered. Its count stays
+unknown until then and after a failed read, and no family says "No games yet"
+before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
 rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
@@ -5001,6 +5032,8 @@ download, when the core's own configuration string offers "Save Backup RAM", and
 a PSX disc gets its memory card. Stop collects the save before the core is
 unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
 that cannot be collected or stored is a reported failure, never a silent loss.
+A core that never finishes reading the save it was given has not run the game,
+so there is none to collect: Stop ends it and that save stays as it was.
 Nothing is written during play: a power loss loses progress since the last
 Stop. The record layout is `mister.save.image` in
 `sources/mister-packages/docs/media-data.md`. Unknown
@@ -5817,6 +5850,33 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+## Unified native core ABI (`fes.core` 2.0, `de25-core-v2`, ADR 0016 Phase 2)
+
+Format-6 packages targeting `fes.core` 2.0 (`de25-core-v2` on DE25 or `fes-gp-v1`
+on DE10) declare generic operational interfaces (`fes.video.scanout`,
+`fes.video.overlay`, `fes.video.blitter`, `fes.audio.pcm-s16-stereo-48k`,
+`fes.audio.host-pcm`, `fes.input.gamepad`/`keypad`/`keyboard`/`pointer`,
+`fes.storage.rom-load`/`removable`/`block`, `fes.persist.state`,
+`fes.rtc.wall-clock`, `fes.memory.hps-ddr`) and `[[media.slots]]` /
+`[[firmware.slots]]` tables with non-colliding `target_index` values.
+
+- **Validation & projection:** `corepackage.SupportedCoreV2ABI` accepts `fes.core`
+  2.0; `corepackage.ValidateDescriptor` rejects colliding `target_index` values
+  across `media.slots` and `rom-load` `firmware.slots`. `protocol.DeclaredCoreMediaCapabilities`
+  maps `rom-load` -> `fes.storage.rom-load` (`cartridge`), `removable` ->
+  `fes.storage.removable` (`disk`), and `block` -> `fes.storage.block` (`hard_disk`)
+  so simultaneous cartridge and removable units coexist (#743).
+- **Host execution path:** `fogcast.RecognizedPlayABI` admits `fes.core` 2.0 on
+  the normal play path; `protocol.SessionDisplayCapable` checks `fes.video.overlay`
+  plus HPS DDR or `de25-scanout` 1.3 + `display-plane`; `protocol.CartridgeSwapCapable`
+  recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
+  `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
+  and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
+  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
+  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
+  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
 (target agent under kit-lease and maintenance guards) and `POST
@@ -5943,7 +6003,24 @@ transition lock:
   without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
   is observed. Visibility preferences persist in `localStorage` under
   `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
-  reduced or hidden kits to the grid.
+  reduced or hidden kits to the grid. Topbar settings (`Mode`, `Source`, `FPS`,
+  `Aspect`, `Filter`, `Layout`, `Volume`, `Meters All`) persist under
+  `fogcast.monitor.settings.v1`, and per-tile aspect overrides and
+  `0°`/`90°`/`270°` rotation toggles (WebGL2 `uRot` shader, Canvas 2D fallback,
+  and transformed MJPEG `<img>`) persist under `fogcast.monitor.tileDisplay.v1`.
+  `Aspect` defaults to `auto` (`monitorassets/aspect.js`), resolving composited
+  `menu`/`display` frames to square pixels, DOS/PC non-square VGA/EGA/CGA raw
+  modes such as `320x400` and `720x400` to `4:3`, handheld LCDs such as Game Boy
+  (`160x144` → `10:9`) and GBA (`240x160` → `3:2`), vertical arcade portrait
+  raw frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
+  `object-fit: fill` sized to the resolved display aspect ratio inside `.screen`
+  (`syncDisplayGeometry` + `ResizeObserver`) so non-square pixel buffers stretch
+  cleanly across grid, focused, fullscreen, and rotated views.
+  Each tile header and `#dock` pill displays kit lease/busy state from
+  `GET /api/v1/status` `connection` (`busy`, `held`, `leased`, `recovery`).
+  Tiles support fullscreen mode (double-click screen, `FS` button, or `F` when
+  a tile is focused or the sole visible tile) and timestamped PNG snapshot
+  downloads (`<target>[-<core>]-<YYYYMMDD-HHMMSS>.png`).
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,

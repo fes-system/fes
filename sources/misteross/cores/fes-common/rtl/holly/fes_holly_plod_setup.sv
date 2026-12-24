@@ -72,8 +72,8 @@ module fes_holly_plod_setup (
     wire [4:0] e0=etop>16?5'(etop-16):0;
     wire [4:0] q0=qtop>13?5'(qtop-13):0;
     // The leading bit is always placed at 16 for the existing RCP state.
-    // Wide XY uses Q18.8 instead of Q12.14, so area and edges both
-    // change units by 64. The area launch threshold uses those units.
+    // Wide XY uses Q20.6 instead of Q12.14, so area and edges both
+    // change units by 256. The area launch threshold uses those units.
     wire signed [5:0] a0=$signed(atop)-6'sd16;
     wire [16:0] area_right=17'(area>>a0[4:0]);
     wire [16:0] area_left=17'(area)<<5'(-a0);
@@ -241,7 +241,7 @@ module fes_holly_plod_setup (
             IDLE:if(start) begin
                 valid<=0;
                 extended_area<=wide_domain || wide_xy || (|area[46:28]);
-                if(!area[46] && area >= (wide_xy ? 47'd1024 : 47'd65536)) begin
+                if(!area[46] && area >= (wide_xy ? 47'd256 : 47'd65536)) begin
                     edge_bits<=0; q_bits<=0; allow<=1;
                     vertex<=0; scan_y<=0; state<=SCAN;
                 end

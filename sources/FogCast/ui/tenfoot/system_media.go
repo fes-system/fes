@@ -377,7 +377,7 @@ func (a *App) importSystemMediaLocked(path string) {
 		if err != nil {
 			return err
 		}
-		if (role == "blob" && protocol.MediaExtension(name) != "") || capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
+		if ((role == "blob" || role == protocol.CartridgeRole || role == protocol.RomsetRole || role == protocol.CDRole) && protocol.MediaExtension(name) != "") || capability.Format == "zx81-p" || capability.Format == "zx80-o" ||
 			((role == protocol.DiskRole || role == protocol.CassetteRole) && protocol.AdmitLiveMediaName(name)) {
 			// The filename is display text, and a disk set's Next disk needs
 			// it to put this disk back. A MiSTer core takes the file's type

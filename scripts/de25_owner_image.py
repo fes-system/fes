@@ -95,7 +95,12 @@ def kernel_notes(directory):
     return hashlib.sha256(image[start:end]).hexdigest()
 
 
-def selected_kernel(directory):
+def selected_kernel(directory, source=ROOT):
+    """Check an owner kernel folder against the driver sources of one FES tree.
+
+    A new image takes a kernel built from this tree. A kept image is checked
+    against the tree that produced it: pass that tree as source.
+    """
     record = json.loads(boot.regular_file(directory / 'kernel-build.json').read_text())
     if (record.get('format') != 1 or record.get('release') != kernel.RELEASE
             or record.get('candidate_enabled') is not True
@@ -111,9 +116,9 @@ def selected_kernel(directory):
     kernel.verify_config(configuration.decode(), enabled, kernel.containment_mode(record))
     if dep.config_from_image((directory / 'Image').read_bytes()) != configuration:
         raise ValueError('candidate configuration differs from actual kernel Image')
-    profile = json.loads((ROOT / PROFILE / 'source.json').read_text())
+    profile = json.loads((Path(source) / PROFILE / 'source.json').read_text())
     if record.get('suppliers') != profile:
-        raise ValueError('kernel does not attest the current retained-programming source profile')
+        raise ValueError('kernel does not attest the selected retained-programming source profile')
     record['programming_contract'] = PROGRAMMING_CONTRACT
     record['kernel_notes_sha256'] = kernel_notes(directory)
     return record

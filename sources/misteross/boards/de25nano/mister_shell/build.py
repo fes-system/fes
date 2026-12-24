@@ -2197,7 +2197,10 @@ def _machine(spec=None, port_source=None, root=None):
             parameters = fields["parameters"]
             # A port's licence and corresponding-source notice (ADR 0011).
             source = {"source": port_source.manifest_source()} if port_source is not None else {}
-            return machine.encode_manifest({"format": 2, **source,
+            meta = port_source.metadata if port_source is not None else {}
+            extra = {k: meta[k] for k in ("media", "firmware") if k in meta}
+            fmt = 6 if extra else 2
+            return machine.encode_manifest({"format": fmt, **source, **extra,
                 "core": {"id": parameters["core_id"], "name": self.name, "version": self.version,
                          "description": self.descriptions[parameters["model"]]},
                 "target": {"platform": "de25_nano", "device": machine.DEVICE,

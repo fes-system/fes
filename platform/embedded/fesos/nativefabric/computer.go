@@ -17,6 +17,7 @@ import (
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 )
 
 type sessionDisplayEndpoint interface {
@@ -262,9 +263,10 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		(!c.standardCore && (offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset))
 	writeAllowed := offset == cg.FesDe25ComputerGpoOffset
 	if c.misterShell {
-		valid = offset&3 == 0 && offset <= cg.FesMisterShellUartOffset
+		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
-			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset
+			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
 		return 0, errors.New("native fabric: computer aperture retired or access outside contract")
@@ -349,6 +351,7 @@ type ComputerObservation struct {
 type ComputerSession struct {
 	mu      sync.Mutex
 	control *computer.Computer
+	coreV2  *computer.CoreV2
 	mister  *mistershell.Driver
 	dreamcast *dreamcastSession
 	port    *computerIO
@@ -359,6 +362,8 @@ type ComputerSession struct {
 }
 
 func (s *ComputerSession) Computer() *computer.Computer { return s.control }
+
+func (s *ComputerSession) CoreV2() *computer.CoreV2 { return s.coreV2 }
 
 func (s *ComputerSession) MisterShell() *mistershell.Driver { return s.mister }
 
@@ -436,6 +441,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	standardCore := binding.program != nil && binding.program.standardCore
 	standardScanout := standardCore && binding.program.standardScanout
 	isMisterShell := binding.program != nil && binding.program.misterShell
+	isCoreV2 := binding.program != nil && binding.program.coreV2
 	maxDelta := uint64(2)
 	if standardScanout {
 		maxDelta = 3
@@ -501,6 +507,14 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	}
 	if isMisterShell {
 		s.mister, err = mistershell.Open(ctx, s.port, limits, m.Minor)
+	} else if isCoreV2 {
+		var buildV2 [16]byte
+		copy(buildV2[:], build)
+		s.coreV2, err = computer.OpenCoreV2(ctx, s.port, limits, computer.CoreV2Identity{
+			Minor:        m.Minor,
+			Capabilities: runtimeadmission.DE25CoreV2Capabilities(binding.program.descriptor),
+			Build:        buildV2,
+		})
 	} else if _, secure := cpu.(InitialTapePlatform); secure && !spectrum {
 		s.control, err = computer.OpenWithInitialTape(ctx, s.port, limits, wantID, s.port.loadInitialTape)
 	} else {
@@ -536,6 +550,9 @@ func (s *ComputerSession) Close(ctx context.Context) (out ComputerObservation, e
 	}
 	if s.control != nil {
 		err = s.control.Hold(ctx)
+		out.HoldAcknowledged = err == nil
+	} else if s.coreV2 != nil {
+		err = s.coreV2.Hold(ctx)
 		out.HoldAcknowledged = err == nil
 	} else if s.mister != nil {
 		err = s.mister.Quiesce(ctx)

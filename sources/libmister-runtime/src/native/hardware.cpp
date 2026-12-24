@@ -32,6 +32,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_mister_shell.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_display_plane.hpp"
 #include "native/input.hpp"
 #include "native/menu_admission.hpp"
@@ -173,13 +174,15 @@ bool HasSessionDisplay(const CoreDescriptor& descriptor) {
   descriptor.target.programming_profile=="de25-hdmi-pr-shell-v1";
  if(descriptor.abi.id!=generated::FesSimpleComputerABIID&&
   descriptor.abi.id!=generated::FesComputerABIID&&
+  descriptor.abi.id!=generated::FesCoreABIID&&
   descriptor.abi.id!=generated::FesApplicationABIID&&
   !pr_shell_simple_game&&
   descriptor.abi.id!=generated::FesMisterShellABIID)return false;
  for(const auto& interface:descriptor.interfaces)
   if((interface.id==generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
    interface.id==generated::FesComputerInterfaceVideoSessionDisplayID||
-   interface.id==generated::FesApplicationInterfaceVideoSessionDisplayID)&&
+   interface.id==generated::FesApplicationInterfaceVideoSessionDisplayID||
+   (descriptor.abi.id==generated::FesCoreABIID&&interface.id==generated::FesCoreInterfaceVideoOverlayID))&&
    interface.required&&interface.major==1&&interface.minor==0)return true;
  return false;
 }
@@ -240,6 +243,7 @@ bool RequiresHpsDdr(const CoreDescriptor& descriptor)
 	if (descriptor.abi.id != generated::FesApplicationABIID &&
 		descriptor.abi.id != generated::FesSimpleComputerABIID &&
 		descriptor.abi.id != generated::FesComputerABIID &&
+		descriptor.abi.id != generated::FesCoreABIID &&
 		descriptor.abi.id != generated::FesMisterShellABIID) return false;
 	for (const CoreInterface& interface : descriptor.interfaces)
 		if (interface.id == generated::FesApplicationInterfaceMemoryHpsDdrID &&
@@ -1338,6 +1342,39 @@ Capabilities NativeHardware::capabilities() const
    }
    result.abis.push_back(std::move(computer));
   }
+  if (fes_gp_driver_ && menu_display_ && menu_window_) {
+   result.programming_profiles.push_back("de25-core-v2");
+   SupportedABI fes_core;
+   fes_core.id = generated::FesCoreABIID;
+   fes_core.major = generated::FesCoreABIMajor;
+   fes_core.minor = generated::FesCoreABIMinor;
+   fes_core.interfaces = {
+    {generated::FesCoreInterfaceAudioHostPcmID, 1, 0},
+    {generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
+    {"fes.fabric.de25-scanout", 1, 3},
+    {"fes.fabric.video.display-plane", 1, 0},
+    {generated::FesCoreInterfaceInputGamepadID, 1, 0},
+    {generated::FesCoreInterfaceInputKeyboardID, 1, 0},
+    {generated::FesCoreInterfaceInputKeypadID, 1, 0},
+    {generated::FesCoreInterfaceInputPointerID, 1, 0},
+    {generated::FesCoreInterfacePersistStateID, 1, 0},
+    {generated::FesCoreInterfaceRtcWallClockID, 1, 0},
+    {generated::FesCoreInterfaceStorageRemovableID, 1, 0},
+    {generated::FesCoreInterfaceStorageRomLoadID, 1, 0},
+    {generated::FesCoreInterfaceVideoBlitterID, 1, 0},
+    {generated::FesCoreInterfaceVideoOverlayID, 1, 0},
+    {generated::FesCoreInterfaceVideoScanoutID, 1, 0},
+   };
+   if (HpsDdrAvailable()) {
+    fes_core.interfaces.push_back({"fes.capture.de25-native", 1, 0});
+    fes_core.interfaces.push_back({"fes.fabric.de25-hps-window", 1, 0});
+    fes_core.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
+    fes_core.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
+   }
+   std::sort(fes_core.interfaces.begin(), fes_core.interfaces.end(),
+    [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+   result.abis.push_back(std::move(fes_core));
+  }
   if (de25_menu_driver_ && menu_display_ && menu_window_) {
    const bool has_dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1) != nullptr;
    if (has_dreamcast) result.programming_profiles.push_back("de25-linux-dreamcast-v1");
@@ -1481,9 +1518,15 @@ Capabilities NativeHardware::capabilities() const
    if (std::find(result.programming_profiles.begin(), result.programming_profiles.end(),
        "de25-linux-static-computer-v1") == result.programming_profiles.end()) {
     result.programming_profiles.push_back("de25-linux-static-computer-v1");
-    std::sort(result.programming_profiles.begin(), result.programming_profiles.end());
    }
   }
+  std::sort(result.programming_profiles.begin(), result.programming_profiles.end());
+  std::sort(result.abis.begin(), result.abis.end(),
+   [](const SupportedABI& a, const SupportedABI& b) {
+    if (a.id != b.id) return a.id < b.id;
+    if (a.major != b.major) return a.major < b.major;
+    return a.minor < b.minor;
+   });
   // A MiSTer port that declares the stream takes a file of any size the
   // stream carries; the core decides what it accepts, as upstream.
   if (ActiveMisterShell() && active_package_) {
@@ -1492,11 +1535,14 @@ Capabilities NativeHardware::capabilities() const
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
      // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
-     // its FESNEO1 container; N64 cartridges reach 64 MiB.
+     // its FESNEO1 container; N64 cartridges reach 64 MiB; other MiSTer ports
+     // may prepend a FESBOOT1 envelope (up to kMisterBootOverheadBytes) ahead
+     // of a 32 MiB game stream.
      const std::string& core = active_package_->info().descriptor.core.id;
      result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
       core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
-      core == kMisterN64CoreId ? kMisterN64MaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
+      core == kMisterN64CoreId ? kMisterN64MaximumBytes :
+      generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1691,6 +1737,35 @@ Capabilities NativeHardware::capabilities() const
 			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
 		result.abis.insert(result.abis.begin(), std::move(computer_11));
 		result.abis.insert(result.abis.begin(), std::move(computer_io));
+		SupportedABI fes_core;
+		fes_core.id = generated::FesCoreABIID;
+		fes_core.major = generated::FesCoreABIMajor;
+		fes_core.minor = generated::FesCoreABIMinor;
+		fes_core.interfaces = {
+			{generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
+			{generated::FesCoreInterfaceInputGamepadID, 1, 0},
+			{generated::FesCoreInterfaceInputKeyboardID, 1, 0},
+			{generated::FesCoreInterfaceInputKeypadID, 1, 0},
+			{generated::FesCoreInterfaceInputPointerID, 1, 0},
+			{generated::FesCoreInterfacePersistStateID, 1, 0},
+			{generated::FesCoreInterfaceRtcWallClockID, 1, 0},
+			{generated::FesCoreInterfaceStorageRemovableID, 1, 0},
+			{generated::FesCoreInterfaceStorageRomLoadID, 1, 0},
+			{generated::FesCoreInterfaceVideoScanoutID, 1, 0},
+		};
+		if (fpga_.BootHpsDdrLayout()) {
+			fes_core.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
+			if (disk_window_) fes_core.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
+			if (menu_display_ && menu_window_) {
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceAudioHostPcmID, 1, 0});
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceVideoBlitterID, 1, 0});
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceVideoOverlayID, 1, 0});
+				fes_core.interfaces.push_back({kDisplayPlaneInterfaceID, generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
+			}
+		}
+		std::sort(fes_core.interfaces.begin(), fes_core.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		result.abis.push_back(std::move(fes_core));
 		std::sort(result.abis.begin(), result.abis.end(),
 			[](const SupportedABI& a, const SupportedABI& b) {
 				if (a.id != b.id) return a.id < b.id;
@@ -1868,12 +1943,10 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
 		active_package_->info().descriptor.core.id == kMisterN64CoreId;
 	std::vector<std::uint8_t> bytes;
+	MisterBootLoad boot;
 	Error error;
 	// The game's digest is its own file's, without the user's boot ROMs.
 	const auto game_is_the_librarys = [&]() -> Error {
-		MisterBootLoad boot;
-		const Error planned = MisterBootPlan(bytes, &boot);
-		if (!planned.ok()) return planned;
 		Sha256 digest;
 		digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
 		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
@@ -1884,18 +1957,28 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		// An N64 cartridge can pass the 32 MiB the stream snapshot holds, so
 		// the staged file is read whole and always checked against its digest.
 		error = MisterN64ReadBound(path, size, clock_, deadline, &bytes);
+		if (error.ok()) error = MisterBootPlan(bytes, &boot);
 		if (error.ok()) error = game_is_the_librarys();
 		if (!error.ok()) return error;
 	} else {
 		ComputerMediaSnapshot snapshot;
 		error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-			generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+			generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
 		if (snapshot.size() != size)
 			return {ErrorCode::invalid_request, "media size does not match request", "request"};
 		bytes.resize(size);
 		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
 		if (!error.ok()) return WithPhase(error, "request");
+		// Validate the optional FESBOOT1 envelope separately from the 32 MiB game
+		// payload so a 32 MiB game launches with its boot ROMs while raw streams
+		// and game payloads past 32 MiB stay rejected (#724).
+		error = MisterBootPlan(bytes, &boot);
+		if (!error.ok()) return error;
+		if (boot.file_offset > kMisterBootOverheadBytes)
+			return {ErrorCode::invalid_request, "boot ROM envelope exceeds overhead limit", "request"};
+		if (bytes.size() - boot.file_offset > generated::FesSimpleComputerMediaStreamMaxBytes)
+			return {ErrorCode::invalid_request, "game payload exceeds media stream limit", "request"};
 	}
 	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
 		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
@@ -3621,7 +3704,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	error = RecheckProgrammedBitstream(package.get());
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
-  admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
+  admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 ||
+  admitted->profile_ == ProgrammingProfile::de25_core || static_load;
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||

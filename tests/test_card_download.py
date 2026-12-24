@@ -10,6 +10,7 @@ import unittest
 
 from scripts import card_download as download
 
+ROOT = Path(__file__).resolve().parents[1]
 REVISION = 'a' * 40
 FAT_START, FAT_SECTORS = 2048, 16384
 IMAGE_SECTORS = FAT_START + FAT_SECTORS + 2048
@@ -69,6 +70,15 @@ class CardDownloadTest(unittest.TestCase):
         readme = (self.output / 'README.txt').read_text()
         self.assertIn(name, readme)
         self.assertNotIn('{', readme)
+        # The README must keep naming what the flash setup really shows.
+        page = (ROOT / 'platform/internal/flashsetup/page.go').read_text()
+        for words in ('Set up this board', 'Done and checked', 'HPS_LED'):
+            self.assertIn(words, page)
+            self.assertIn(words, readme)
+        setup = (ROOT / 'platform/cmd/fes-flash-setup/main_linux.go').read_text()
+        for name in ('fes-setup.local', 'FLASH-SETUP.TXT'):
+            self.assertIn(name, setup)
+            self.assertIn(name, readme)
         with self.assertRaisesRegex(ValueError, 'already exists'):
             self.pack()
 
