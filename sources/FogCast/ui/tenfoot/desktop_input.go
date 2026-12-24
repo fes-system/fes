@@ -279,6 +279,7 @@ func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
 	case "usb":
 		defs = [][2]string{
 			{"hw-refresh", "Refresh USB"},
+			{"hw-usb-eject", "Eject USB0"},
 		}
 	}
 	if len(defs) == 0 {
@@ -886,6 +887,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winFiles, "/")
 	case "win-files-data3":
 		a.openDesktopWindowLocked(winFiles, "/fesdata3")
+	case "win-files-usb0":
+		a.openDesktopWindowLocked(winFiles, "/usb0")
 	case "win-prefs":
 		a.openDesktopWindowLocked(winPrefs, "")
 	case "win-packages":
@@ -1173,6 +1176,8 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadHardwareTabLocked(w.ID, "usb")
 	case "hw-refresh":
 		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-usb-eject":
+		a.runHardwareExecLocked(w.ID, "usb eject", now)
 	case "hw-bt-pair":
 		a.runHardwareExecLocked(w.ID, "bt pair 30", now)
 	case "hw-bt-stop":

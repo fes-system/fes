@@ -392,6 +392,37 @@ to the package so an empty selection also has a complete cold-start artifact.
 `testdata/core-bundle-v5` is the shared Go/C++/Python structural corpus; its opaque
 synthetic payloads must never be deployed.
 
+## Declarative slot package format 6
+
+Format 6 extends the closed two-member `.fcore` archive (`manifest.toml` and
+`core.rbf`, no companion file) with optional `[media]` (`[[media.slots]]`) and
+`[firmware]` (`[[firmware.slots]]`) tables (see ADR 0016). Format 5 remains
+exclusively `static_expansion`. Both `de10_nano` and `de25_nano` targets are
+admitted. No ROM-map or `static_expansion` fields are accepted on format 6, and
+`media` / `firmware` are rejected on formats 2 through 5.
+
+Package identity is lowercase SHA-256 of `FES-CORE-PACKAGE-6\n`, followed by
+each exact member byte string (`manifest.toml`, then `core.rbf`), prefixed by
+its unsigned 64-bit little-endian length.
+
+- `[media]`: requires `slots` (1 through 8 tables). Each slot has required
+  `id` (unique identifier), `kind` (`cartridge | disk | floppy | hard_disk | disc
+  | cassette | romset`), `transport` (`rom-load | removable | block |
+  mister-ioctl | mister-sd`), `target_index` (0..255), `required` (bool),
+  `hot_swap` (bool), `writable` (bool), `min_bytes` (1..943718400), and
+  `max_bytes` (`min_bytes`..943718400), plus optional `extensions` (1..32 unique
+  strings matching `^\.[a-z0-9]{1,15}$`), `format` (identifier), and `icon`
+  (identifier lookup key; no binary assets are embedded in `.fcore`).
+- `[firmware]`: requires `slots` (1 through 8 tables). Each slot has required
+  `id` (unique identifier), `required` (bool), `delivery` (`rom-link | rom-load
+  | mister-ioctl | mister-neogeo-pack`), and `files` (1..8 tables), plus
+  optional `when_extensions` (1..16 unique strings matching `^\.[a-z0-9]{1,15}$`)
+  and `region_keyed` (bool). Each file has required `role` (unique identifier
+  within its slot), `target_index` (0..255), and `sizes` (1..8 distinct integers
+  each in `1..16777216`), plus optional `candidates` (1..8 unique clean
+  basenames of 1..128 bytes without `/`, `\`, `..`, NUL, or control characters;
+  required when a slot declares more than one file).
+
 ## Static partial expansion assets and composition
 
 The Go expansion library reads an explicit format2 asset for the DE25 target

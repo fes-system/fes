@@ -81,7 +81,7 @@ class KitJoinTest(unittest.TestCase):
         environ.start()
         self.addCleanup(environ.stop)
         self.kit = Kit()
-        self.status = self.root / "status/de25-NET254461-STATUS.md"
+        self.status = self.root / "status/joined-de25-NET254461-STATUS.md"
         self.record_file = self.root / "baselines/current-restore-de25-NET254461.json"
 
     def join(self, address: str = ADDRESS) -> str:
@@ -126,6 +126,13 @@ class KitJoinTest(unittest.TestCase):
         self.assertNotIn("serial", boards["NET254461"]["capabilities"])
         with patch.dict(os.environ, {"DE25_CAPTURE_KITS": "461"}):
             self.assertFalse(pool.is_capture_capable("NET254461"))
+
+    def test_older_pool_copies_do_not_see_it_and_a_lost_record_keeps_jobs_away(self) -> None:
+        self.join()
+        self.assertEqual(list((self.root / "status").glob("de25-*-STATUS.md")), [])
+        self.record_file.unlink()
+        self.assertEqual(self.job()[0], 3)
+        self.assertIn("it does not answer", self.job(joined_kits=True)[1])
 
     def test_the_record_passes_the_restore_check(self) -> None:
         self.join()

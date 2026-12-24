@@ -288,4 +288,71 @@ func TestParseUploadedCoreFormatsAndRetainUploaded(t *testing.T) {
 	if _, err := ParseUploadedCore(ctx, 0, bytes.NewReader(nil)); err == nil {
 		t.Fatal("expected error for zero size")
 	}
+
+	// 5. Format-6 .fcore upload + RetainUploaded -> Contain lifecycle.
+	f6Payload := bytes.Repeat([]byte{0x5a}, 1024)
+	f6Sum := sha256.Sum256(f6Payload)
+	f6Desc := corepackage.Descriptor{
+		Format: 6,
+		Core:   corepackage.Core{ID: "mister.gba", Name: "GBA", Version: "1.0.0", Description: "MiSTer GBA"},
+		Target: corepackage.Target{
+			Platform:           "de25_nano",
+			Device:             "A5EB013BB23BE4SCS",
+			ProgrammingProfile: "de25-mister-shell-v1",
+		},
+		Payload: corepackage.Payload{File: "core.rbf", Size: int64(len(f6Payload)), SHA256: hex.EncodeToString(f6Sum[:])},
+		ABI:     corepackage.Contract{ID: "fes.mister-shell", Major: 1, Minor: 3},
+		Interfaces: []corepackage.Interface{
+			{ID: "fes.audio.pcm-s16-stereo-48k", Major: 1, Minor: 0, Required: true},
+			{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           "0123456789abcdef0123456789abcdef",
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+		Media: &corepackage.MediaDeclaration{
+			Slots: []corepackage.MediaSlotDescriptor{{
+				ID: "cart", Kind: "cartridge", Transport: "mister-ioctl",
+				TargetIndex: 0, Required: true, Extensions: []string{".gba"},
+				MinBytes: 1024, MaxBytes: 32 << 20,
+			}},
+		},
+		Firmware: &corepackage.FirmwareDeclaration{
+			Slots: []corepackage.FirmwareSlotDescriptor{{
+				ID: "gba_bios", Delivery: "mister-ioctl",
+				Files: []corepackage.FirmwareFileDescriptor{{
+					Role: "bios", TargetIndex: 0,
+					Candidates: []string{"gba_bios.bin"}, Sizes: []int64{16 << 10},
+				}},
+			}},
+		},
+	}
+	f6Archive, f6Insp, err := corepackage.BuildFormat6Archive(f6Desc, f6Payload)
+	if err != nil {
+		t.Fatalf("BuildFormat6Archive: %v", err)
+	}
+	up6, err := ParseUploadedCore(ctx, int64(len(f6Archive)), bytes.NewReader(f6Archive))
+	if err != nil {
+		t.Fatalf("ParseUploadedCore(format6): %v", err)
+	}
+	if up6.Archive == nil || up6.Archive.Inspection().PackageID != f6Insp.PackageID || up6.Linked != nil {
+		t.Fatalf("unexpected format6 UploadedSelection: %+v", up6)
+	}
+	sel6, err := store.RetainUploaded(ctx, up6)
+	if err != nil {
+		t.Fatalf("RetainUploaded(format6): %v", err)
+	}
+	handoff6, err := store.Contain(sel6)
+	if err != nil {
+		t.Fatalf("Contain(format6): %v", err)
+	}
+	if gotSel, err := handoff6.Selection(); err != nil || gotSel.Inspection().PackageID != f6Insp.PackageID {
+		t.Fatalf("handoff6.Selection = %v err=%v", gotSel, err)
+	}
+	if err := store.Resume(); err != nil {
+		t.Fatalf("Resume after format6 contain: %v", err)
+	}
 }

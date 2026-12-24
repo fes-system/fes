@@ -90,11 +90,12 @@ func newAudioStreamMux(next http.Handler, ctrl AudioStreamController, token stri
 					monoNS = monoclock.NowNS()
 				}
 				hdr, err := protocol.EncodeRawAudioStreamHeader(protocol.RawAudioStreamHeader{
-					SampleRate:   c.Meta.SampleRate,
-					Channels:     uint8(c.Meta.Channels),
-					Sequence:     c.Meta.Sequence,
-					MonoNS:       monoNS,
-					PayloadBytes: uint32(len(c.Data)),
+					SampleRate:    c.Meta.SampleRate,
+					Channels:      uint8(c.Meta.Channels),
+					FirstSequence: c.Meta.FirstSequence,
+					Sequence:      c.Meta.Sequence,
+					MonoNS:        monoNS,
+					PayloadBytes:  uint32(len(c.Data)),
 				})
 				if err != nil {
 					return err

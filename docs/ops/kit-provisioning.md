@@ -362,12 +362,18 @@ one over SSH, and writes the restore record, the status file and
   a job that reads the kit's identity from `DE25_SERIAL` and
   `DE25_RESTORE_BASELINE`, and never one that changes the image, the boot files
   or the flash: nobody has a backup of that card.
+  The nightly tests do too, for every cell without HDMI, and use a joined kit
+  before the capture kit. The pull request queue (`hilq.py`) does this by itself: joined kits and CBL
+  take turns on network and no-video jobs, and J8G gets one only when no other
+  kit can take it.
 - **Hold:** the pool reads the hold before every job. A joined kit that does not
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
   pass brings it up to date. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
-  delete its `de25-NET…-STATUS.md`; the next pass adds it again.
+  delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
+- **Its status file** has the `joined-` prefix so that older copies of
+  `de25_pool.py`, which know nothing of joined kits, do not see the kit.
 
 `kssh` on Powerboat must accept a plain IPv4 address as the kit name, and look up
 a name it does not know in `kits/joined/`. Install `kit_join.py` next to
@@ -376,7 +382,7 @@ a name it does not know in `kits/joined/`. Install `kit_join.py` next to
 
 Current tooling limits for a newly added serial:
 
-- `kit_hold.py` accepts only `A`, `B`, `J8G` and `CBL`.
+- `kit_hold.py` accepts only `A`, `B`, `J8G`, `CBL` and kits that joined by themselves.
 - `scripts/de25_serial_recovery.py --serial` accepts only `TRWU8J8G`.
 - Recover any DE25 kit on that kit's own serial-by-id console. Do not
   recover one DE25 kit through another kit's ports.

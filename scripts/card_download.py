@@ -41,10 +41,33 @@ README = '''FES {version} for the {board}
    the card.
 2. Put the card in the board, connect HDMI and Ethernet, and switch it on.
 3. The first start sets up the card and takes a little longer.
-
+{first_start}
 To check the download first, compare its SHA-256 with {name}.sha256.
 Source code: https://github.com/fes-system/fes/tree/{revision}
 '''
+# What only one board's user has to do at the first start.
+FIRST_START = {'de10-nano': '', 'de25-nano': '''
+A new DE25-Nano needs one more step, once
+-----------------------------------------
+Its start-up memory (flash) still has the factory contents. Until FES has
+changed them, expect no FES picture on the screen.
+
+1. Wait a minute or two, until a light on the board blinks slowly.
+2. On a phone or computer in the same network, open http://fes-setup.local/
+   If that name does not open, use the board's address from your router's list
+   of devices.
+3. Choose "Set up this board". It takes about 5 minutes. The light blinks fast:
+   do not switch the board off then, or it might not start again.
+4. When the page says "Done and checked" and the light stays on, switch the
+   board's power off and on again. A restart alone is not enough.
+
+FES then starts on the screen, now and from then on. If the page
+reports a problem instead, leave the board on and do what the page says.
+
+Without a network: switch the board off while the light blinks slowly, put the
+card in a computer, change "INSTALL = no" to "INSTALL = yes" in FLASH-SETUP.TXT,
+put the card back and switch the board on. Then go on with step 4.
+'''}
 VERSION = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,63}')
 REVISION = re.compile(r'[0-9a-f]{40}')
 
@@ -165,7 +188,8 @@ def pack(image, board, version, revision, output, *, level=6):
                    'download': {'file': name, 'size': packed.stat().st_size, 'sha256': packed_sha256},
                    'boot_volume_sha256': files}
         (bundle / 'release.json').write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
-        (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision))
+        (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision,
+                                                              first_start=FIRST_START[board]))
         bundle.rename(output)
     return release
 
