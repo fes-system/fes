@@ -91,6 +91,7 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 				[2]string{"fm-copy", "Copy"},
 				[2]string{"fm-del", "Del"},
 				[2]string{"fm-unzip", "Unzip"},
+				[2]string{"fm-install", "Install"},
 			)
 		}
 	case winEditor:
@@ -142,6 +143,8 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 				[2]string{"pkg-select", "Select"},
 				[2]string{"pkg-rm", "Remove"},
 				[2]string{"pkg-stop", "Stop Core"},
+				[2]string{"pkg-install", "Install..."},
+				[2]string{"pkg-rescan", "Rescan"},
 			)
 		}
 	case winLogs:
@@ -991,7 +994,11 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 			e := w.Entries[w.Selected]
 			if !e.IsDir {
 				src := joinDesktopPath(w.Path, e.Name)
-				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: "Copy " + e.Name + " to:", Path: src, Value: src + ".BAK", Cursor: len(src) + 4}
+				dst := src + ".BAK"
+				if strings.HasPrefix(src, "/usb0/") && !strings.HasSuffix(strings.ToLower(e.Name), ".fcore") {
+					dst = "/fesdata3/games/" + e.Name
+				}
+				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: "Copy " + e.Name + " to:", Path: src, Value: dst, Cursor: len(dst)}
 			}
 		}
 	case "fm-del":
@@ -1010,6 +1017,26 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 				a.console.desktop.prompt = &desktopPrompt{Kind: "unzip", Title: "Extract zip to directory:", Path: src, Value: w.Path, Cursor: len(w.Path)}
 			} else {
 				a.setDesktopToastLocked("Select a .zip file first", now)
+			}
+		}
+	case "fm-install":
+		if w.Selected >= 0 && w.Selected < len(w.Entries) {
+			e := w.Entries[w.Selected]
+			if !e.IsDir && strings.HasSuffix(strings.ToLower(e.Name), ".fcore") {
+				src := joinDesktopPath(w.Path, e.Name)
+				if qsrc, ok := shellQuoteArg(src); ok {
+					a.console.desktop.prompt = &desktopPrompt{
+						Kind:        "confirm",
+						Title:       "Install & select core " + e.Name + "?",
+						Path:        "Install Core",
+						ExecCmd:     "packages install --select " + qsrc,
+						ConfirmOnly: true,
+					}
+				} else {
+					a.setDesktopToastLocked("Invalid package path", now)
+				}
+			} else {
+				a.setDesktopToastLocked("Select a .fcore file first", now)
 			}
 		}
 	case "ed-save":
@@ -1139,6 +1166,17 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Stop active FPGA core?", ExecCmd: "core stop", WinID: w.ID, ConfirmOnly: true,
 		}
+	case "pkg-install":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:   "pkg-install-path",
+			Title:  "Install .fcore path:",
+			Path:   "Install Core",
+			Value:  "/usb0/",
+			Cursor: len("/usb0/"),
+			WinID:  w.ID,
+		}
+	case "pkg-rescan":
+		a.runPackagesCmdLocked(w.ID, "packages refresh", now)
 	case "log-refresh":
 		a.loadLogsWindowLocked(w.ID)
 	case "log-filter":

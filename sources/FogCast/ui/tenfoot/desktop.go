@@ -570,7 +570,7 @@ func (a *App) runDesktopAsync(winID int, fn func(ctx context.Context, desktopGen
 	}
 	desktopGen := a.console.gen
 	go func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 45*time.Second)
+		ctx, cancel := context.WithTimeout(baseCtx, 90*time.Second)
 		defer cancel()
 		fn(ctx, desktopGen, gen)
 	}()
@@ -640,6 +640,22 @@ func sortDesktopEntries(entries []DesktopDirEntry, bySize bool) {
 
 func (a *App) openDesktopFileLocked(fullPath string) {
 	clean := cleanDesktopPath(fullPath)
+	if strings.HasSuffix(strings.ToLower(clean), ".fcore") {
+		if !a.desktopWritableLocked() || a.desktopSvc.Exec == nil {
+			a.setDesktopToastLocked("Core install requires writable storage", time.Now())
+			return
+		}
+		if qPath, ok := shellQuoteArg(clean); ok {
+			a.console.desktop.prompt = &desktopPrompt{
+				Kind:        "confirm",
+				Title:       "Install & select core " + path.Base(clean) + "?",
+				Path:        "Install Core",
+				ExecCmd:     "packages install --select " + qPath,
+				ConfirmOnly: true,
+			}
+		}
+		return
+	}
 	if strings.HasSuffix(strings.ToLower(clean), ".png") {
 		a.openDesktopWindowLocked(winImage, clean)
 		return
@@ -901,7 +917,7 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 	}
 	desktopGen := a.console.gen
 	go func() {
-		ctx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
+		ctx, cancel := context.WithTimeout(baseCtx, 90*time.Second)
 		defer cancel()
 		out, rc := execFn(ctx, cmd)
 		first := firstNonEmptyLine(out)
@@ -918,6 +934,14 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 		a.mu.Lock()
 		if a.console.open && a.console.gen == desktopGen {
 			a.setDesktopToastLocked(msg, time.Now())
+			if rc == 0 && strings.HasPrefix(cmd, "packages install ") {
+				for _, w := range a.console.desktop.windows {
+					if w.Kind == winPackages {
+						a.loadPackagesWindowLocked(w.ID)
+						break
+					}
+				}
+			}
 		}
 		a.mu.Unlock()
 	}()
@@ -1086,8 +1110,13 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		}
 		src := p.Path
 		copyFn := a.desktopSvc.CopyFile
+		execFn := a.desktopSvc.Exec
 		go func() {
-			err := copyFn(context.Background(), src, dst)
+			ctx := context.Background()
+			err := copyFn(ctx, src, dst)
+			if err == nil && strings.HasPrefix(dst, "/fesdata3/games/") && execFn != nil {
+				_, _ = execFn(ctx, "packages refresh")
+			}
 			a.mu.Lock()
 			if a.console.open && a.console.gen == desktopGen {
 				if err != nil {
@@ -1156,6 +1185,23 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			Title:       "Restore backup " + path.Base(val) + "?",
 			Path:        "Restore",
 			ExecCmd:     "restore " + qPath,
+			ConfirmOnly: true,
+		}
+	case "pkg-install-path":
+		if val == "" {
+			return
+		}
+		qPath, ok := shellQuoteArg(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid package path", now)
+			return
+		}
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:        "confirm",
+			Title:       "Install & select core " + path.Base(val) + "?",
+			Path:        "Install Core",
+			ExecCmd:     "packages install --select " + qPath,
+			WinID:       p.WinID,
 			ConfirmOnly: true,
 		}
 	case "find":
