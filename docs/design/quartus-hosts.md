@@ -371,10 +371,11 @@ for both editions: Deano allowed Quartus Pro on Powerboat as well as chip on
 21 Nov 2026, replacing the 31 Oct rule "never run Quartus Pro locally on
 Powerboat" (Lander's fixjob note and seal-remote.sh still carry the old rule;
 they are Lander's to update). A free slot on a host without
-the memory for one job does not count. When neither local host is ready and
+the memory for one job does not count. `pick` and `remote` stay on the local
+hosts by default. With `--burst`, when neither local host is ready and
 `~/.config/fes/gcp-burst.toml` (or `/etc/fes/gcp-burst.toml`) is present,
 `pick` probes `fes-gcp-burst` and `remote` automatically wakes it via
-`scripts/gcp_burst.py` (pass `--no-burst` to stay local-only; see
+`scripts/gcp_burst.py` (see
 [GCP burst host setup](../gcp-burst-host.md)). When no host is ready (or the host
 named by `--host` is not), `remote` waits and probes again every minute; it
 never dispatches onto a host below the memory threshold. A host that does not
