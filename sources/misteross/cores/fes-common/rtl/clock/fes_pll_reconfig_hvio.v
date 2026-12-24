@@ -155,10 +155,8 @@ module fes_pll_reconfig_hvio #(
 
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] lock_sync = 2'b00;
-    always @(posedge mgmt_clk) begin // SCRATCH: mgmt_reset is a signal of mgmt_clk here
-        if (mgmt_reset) lock_sync <= 2'b00;
-        else            lock_sync <= {lock_sync[0], pll_locked};
-    end
+    // SCRATCH: no reset here, because a live one puts a multiplexer in front of the first stage (CDC-50102).
+    always @(posedge mgmt_clk) lock_sync <= {lock_sync[0], pll_locked};
     wire locked_s = lock_sync[1];
 
     // Low-level 5-cycle HVIO Avalon-MM engine with mandatory inter-transaction idle gap.

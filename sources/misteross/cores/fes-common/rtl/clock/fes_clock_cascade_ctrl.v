@@ -43,14 +43,9 @@ module fes_clock_cascade_ctrl #(
     reg [1:0] pll1_lock_sync = 2'b00;
     (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [1:0] pll2_lock_sync = 2'b00;
-    always @(posedge ref_clk) begin
-        if (!sync_rst_n) begin
-            pll1_lock_sync <= 2'b00;
-            pll2_lock_sync <= 2'b00;
-        end else begin
-            pll1_lock_sync <= {pll1_lock_sync[0], pll1_locked};
-            pll2_lock_sync <= {pll2_lock_sync[0], pll2_locked};
-        end
+    always @(posedge ref_clk) begin // SCRATCH: no reset here either, as in fes_pll_reconfig_hvio
+        pll1_lock_sync <= {pll1_lock_sync[0], pll1_locked};
+        pll2_lock_sync <= {pll2_lock_sync[0], pll2_locked};
     end
 
     wire lock1 = pll1_lock_sync[1];
