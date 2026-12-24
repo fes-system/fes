@@ -72,6 +72,22 @@ and the DE25 vendor archive, checks both Quartus digests, and builds Verilator.
 The pool file goes in `/etc/fes`, not in the home folder: package producers run
 Quartus with a private `HOME`, and would not find it there.
 
+The pc386 and PCP5 builds also run the pinned Yosys. An install is tied to the
+Python, C library and headers of the machine that built it, so Powerboat's copy
+is not accepted here. Build it on the server, from a FES clone's
+`sources/misteross`:
+
+```sh
+make toolchain-check
+make toolchain-fes-pc386 CACHE_ROOT=$HOME/fes-toolchain-cache GPU_ROUTER=OFF
+```
+
+Run the second command again after `cores/fes-pc386/toolchain.lock` changes. Do
+the same if a job stops with "no ready pc386-lock Yosys slot", which can follow
+an Ubuntu update of the compiler headers. It builds only what is missing.
+`quartus_jobs.py pick` and `remote` with `--needs-toolchain pc386` skip a host
+that does not have it, so pass that for pc386 and PCP5 jobs.
+
 ## 4. Quartus Pro licence
 
 Lite needs no licence. Pro needs the free Agilex 5 E-Series licence
