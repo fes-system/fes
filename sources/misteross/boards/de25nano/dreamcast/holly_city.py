@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "1ee75d6a584d91ac6697df97bc9d2a959bb9d4ffb02f16347f9529541f038af4"
-BURST_SAMPLER_SHA256 = "140489a642e61af559860b7a2590658de9d04a44c7741d03c2698777c6986a0c"
+BURST_SAMPLER_PATCH_SHA256 = "b3106fb17f423f4fbaf57657ae2aea2f55947cf0e89e6b24f4e1f1f52fbf5d98"
+BURST_SAMPLER_SHA256 = "b5f5728180955a29c5cb91ff43e5d8bff3f26e1e3824e861183b0afd338a40cf"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -510,7 +510,7 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
     HOLLY + "fes_holly_frame.sv": "c893c45af0eb7bcf6a506c49c10977254acdfd0da1678b88afb00656e1db2dfa",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
-    HOLLY + "fes_holly_opaque.sv": "13bc7fe5c7dd9a7eeb5ff661c5365b5757576d50695951608be244993194d0d5",
+    HOLLY + "fes_holly_opaque.sv": "73c4d8486988540530adf05aa2f01ad6b8a2b16a56bdfeb34fce918f0ab25e02",
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
     HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
@@ -525,7 +525,7 @@ BURST_RTL = {
     SH4 + "fes_aica_boot_wet.sv": "622a74edcf37dfaa06f3006f7b575875e3eae6097482354280fd7de707217a7e",
     SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
     SH4 + "fes_dreamcast_sq_stage.sv": "a3c5641bd6a0ee141770febb41b874054f3a0a43799d2cf4722adcdcf29e5936",
-    SH4 + "fes_sh4.sv": "6ec2e4b30954571dcca8dbac2f9a52209a239fe48ed62555be3c92bf7b006f8b",
+    SH4 + "fes_sh4.sv": "cfe45ab6a9b712f2b8779d33e78e76668adb98d4b3ad458de87a2dea61158c06",
     SH4 + "fes_sh4_bram_system.sv": "2dd46d911d2f1430daf499c51a79fb8740b29ae18d0fa73202a428e984418aae",
     SH4 + "fes_sh4_dcache.sv": "22b7fa1170c4190e533b11925b17374e1715a50e58ab751f021e13a547d617ec",
     SH4 + "fes_sh4_fp_arithmetic.sv": "18661338c9badc5a43948da08e8378e9fe6f6929a57404752bb2ca794ac0fcda",
@@ -536,7 +536,7 @@ BURST_RTL = {
     SH4 + "fes_sh4_mmu.sv": "0ffb3a4cc2cb8dd16ea551db348a3f9bd2808c8d2b3d455c726406c461c45003",
     SH4 + "fes_sh7091.sv": "efd4bf5324ca855678792f4dad3423de2b9f91e594c4ac70b49692b29b9e07ea",
     SH4 + "fes_sh7091_bus.sv": "36f03d1841e8e7f4234f9d5b6ccfda885aa59bfda53aa1507c604c6770220b76",
-    SH4 + "fes_sh7091_dmac.sv": "87d56851651145676c27b4c709552845ad068019cf3d0bbc8454bcada960890b",
+    SH4 + "fes_sh7091_dmac.sv": "a9a55aa89ea2d61616849d24a165f1f948728d082f71874acb0677eb833c26e7",
     SH4 + "fes_sh7091_intc.sv": "d7200bee596c61f54fe8121b8c96909acdd34a24923c12e4dde4a2d2f163a6ea",
 }
 BURST_CPU_HDMI_SOURCES = {

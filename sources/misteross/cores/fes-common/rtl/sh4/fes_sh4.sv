@@ -2134,11 +2134,15 @@ module fes_sh4 #(
     wire local_branch = in_stage(stage, EXECUTE) && !in_slot && local_slot &&
                         !mmu_enabled && !ubc_enabled && fetch_cacheable && !(|branch_halfword[13:12]);
     wire pipe_branch = local_branch && br_local_slot;
+    // With br_local_lookup, bit 13 singles out unconditional BRA (Axxx).
+    // For BT[/S] and BF[/S] bit 9 selects the rejecting T value. Keep
+    // the forwarded flag off the general jump decode on this fetch path.
+    wire local_taken = ir[13] || (t != ir[9]);
     // A taken BT/BF has no slot. Only discard a fully presented
     // sequential successor here, leaving every outstanding read and
     // its drain on the normal COMMIT redirect path.
     wire branch_restart = local_branch && br_local_plain &&
-                          taken && ir[7:0] != 8'hff && fetch_valid;
+                          local_taken && ir[7:0] != 8'hff && fetch_valid;
     wire [31:0] branch_fetch_pc = {fetch_pc[31:13], branch_halfword[11:0], 1'b0};
     wire pipe_slot = slot_prefetched && !slot_forbidden;
     always_ff @(posedge clk) begin
@@ -2161,10 +2165,11 @@ module fes_sh4 #(
         assert (br_local_lookup == (op inside {BR, BTS, BFS, BT, BF}));
         assert (br_local_slot == (op inside {BR, BTS, BFS}));
         assert (br_local_plain == (op inside {BT, BF}));
+        if (br_local_lookup) assert (local_taken == taken);
         if (br_local_plain) assert (!taken == (t == ir[9]));
     end
 `endif
-    wire sequential_fetch = !prefetch_slot_target && !(pipe_branch && taken) && !branch_restart && !fetch_mapped;
+    wire sequential_fetch = !prefetch_slot_target && !(pipe_branch && local_taken) && !branch_restart && !fetch_mapped;
 `ifdef VERILATOR
     always @(posedge clk) if (!core_reset && fetch_valid)
         assert ((branch_lookup && !sequential_fetch) ==
@@ -3763,7 +3768,7 @@ gapc_cpu_roles gapc_roles (
                 {fetch_region_high, fetch_region_p4, fetch_region_operand_ram,
                  fetch_region_mmu_allowed, fetch_region_uncached} <= fetch_region(next_pc[31:26]);
             end else if (branch_restart || pc_advance) begin
-                if (branch_restart || (pipe_branch && taken)) begin
+                if (branch_restart || (pipe_branch && local_taken)) begin
                     fetch_pc <= branch_fetch_pc;
                     fetch_region_wrap <= &branch_fetch_pc[25:1];
                 end else if (prefetch_slot_target) begin

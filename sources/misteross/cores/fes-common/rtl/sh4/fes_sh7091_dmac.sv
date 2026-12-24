@@ -252,10 +252,10 @@ module fes_sh7091_dmac #(parameter bit LINE_READS=0) (
     wire buffer_device = !reset && state == DEVICE_READ && device_ready;
     wire buffer_memory = !reset && state == READ_REPLY && mem_rvalid;
     wire [2:0] buffer_write_index = buffer_capture ? 3'd0 : beat;
-    // Select the local sources before merging the later VRAM return.
-    (* keep *) wire [31:0] local_payload = state == DEVICE_READ ? device_rdata : capture_value;
-    wire [33:0] buffer_write_value = state == READ_REPLY ? {source_lane, mem_rdata} :
-        {2'b00, local_payload};
+    // The device input includes a late PVR read. Keep it on the final
+    // select and allow all three sources to share a single lookup table.
+    wire [33:0] buffer_write_value = state == DEVICE_READ ? {2'b00, device_rdata} :
+        state == READ_REPLY ? {source_lane, mem_rdata} : {2'b00, capture_value};
     always_ff @(posedge clk)
         if (buffer_capture || buffer_device || buffer_memory)
             buffer[buffer_write_index] <= buffer_write_value;

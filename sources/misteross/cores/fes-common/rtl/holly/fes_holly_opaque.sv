@@ -526,11 +526,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 winner_parked<=0;
             end else begin
                 if (geom_requested && !geom_road && mip_setup_valid && (|mip_area[46:28])) winner_bypass<=1;
+                // Bypass a returning depth directly on acceptance. Only
+                // the parked bit depends on downstream backpressure.
+                if (winner_return) winner_hold<=winner_read;
                 if (enqueue) winner_parked<=0;
-                else if (winner_return) begin
-                    winner_hold<=winner_read;
-                    winner_parked<=1;
-                end
+                else if (winner_return) winner_parked<=1;
             end
         end
 `ifdef VERILATOR
