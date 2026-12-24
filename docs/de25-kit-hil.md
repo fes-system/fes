@@ -97,8 +97,9 @@ kit argument, use the runner that matches the kit you claimed.
 Every DE25 run (interactive, agent, or script) MUST claim through
 [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
 (Powerboat copy `~/lander-hilq/de25_pool.py`) with `--wait --run` — for
-example `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`
-(with optional `--wait-timeout` or `--kit <SHORT|SERIAL>`) — to join the
+example `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`
+(with optional `--wait-timeout`; `--kit` only
+[when the test needs that kit](ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)) — to join the
 file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Waiters are served in FIFO ticket
 order. Hand-rolling `flock` on `~/kit-status/de25-<SERIAL>-STATUS.lock` /

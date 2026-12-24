@@ -40,3 +40,8 @@ profiles:
     abis:
       - id: fes.mister-shell
         major: 1
+  - id: de25-core-v2
+    diagnostic_only: false
+    abis:
+      - id: fes.core
+        major: 2

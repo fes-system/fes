@@ -227,6 +227,13 @@ module fes_holly_ta_float_tb;
         assert (fault && !strip_valid);
         init_list(1);
         expect_fault = 0;
+        // StrideSel is invalid on twiddled direct-color textures.
+        packet('{32'h808c000a, ISP, 32'h208000f8, 32'h0a000020, 0, 0, 0, 0});
+        expect_fault = 1;
+        packet('{32'he0000000, X, Y, Z, 0, 0, '1, 0});
+        assert (fault && !strip_valid);
+        init_list(1);
+        expect_fault = 0;
         // With a mip chain the two trilinear passes still require LOD blending.
         for (int mode = 2; mode <= 3; mode++) begin
             init_list(1);

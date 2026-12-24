@@ -1579,7 +1579,7 @@ display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
 Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home or Select/View opens **Change media** directly over the running
+On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -4387,7 +4387,12 @@ actual next cursor to show `+` only when additional titles remain. The filtered
 page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
-list while reporting its machine-admission state. Initial `families.load` dispatches
+list while reporting its machine-admission state. A family with an installed kit
+core that boots a cartridge image also counts the scanned games of the systems
+that core plays, as its system view lists them: the total of one
+`library.window` read, sent once `kit.cores` has answered. Its count stays
+unknown until then and after a failed read, and no family says "No games yet"
+before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
 rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
@@ -5017,6 +5022,8 @@ download, when the core's own configuration string offers "Save Backup RAM", and
 a PSX disc gets its memory card. Stop collects the save before the core is
 unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
 that cannot be collected or stored is a reported failure, never a silent loss.
+A core that never finishes reading the save it was given has not run the game,
+so there is none to collect: Stop ends it and that save stays as it was.
 Nothing is written during play: a power loss loses progress since the last
 Stop. The record layout is `mister.save.image` in
 `sources/mister-packages/docs/media-data.md`. Unknown
@@ -5832,6 +5839,33 @@ under kit-lease and maintenance guards) and `POST /api/v1/session/cpu-hdmi`
 capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 on
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
+
+## Unified native core ABI (`fes.core` 2.0, `de25-core-v2`, ADR 0016 Phase 2)
+
+Format-6 packages targeting `fes.core` 2.0 (`de25-core-v2` on DE25 or `fes-gp-v1`
+on DE10) declare generic operational interfaces (`fes.video.scanout`,
+`fes.video.overlay`, `fes.video.blitter`, `fes.audio.pcm-s16-stereo-48k`,
+`fes.audio.host-pcm`, `fes.input.gamepad`/`keypad`/`keyboard`/`pointer`,
+`fes.storage.rom-load`/`removable`/`block`, `fes.persist.state`,
+`fes.rtc.wall-clock`, `fes.memory.hps-ddr`) and `[[media.slots]]` /
+`[[firmware.slots]]` tables with non-colliding `target_index` values.
+
+- **Validation & projection:** `corepackage.SupportedCoreV2ABI` accepts `fes.core`
+  2.0; `corepackage.ValidateDescriptor` rejects colliding `target_index` values
+  across `media.slots` and `rom-load` `firmware.slots`. `protocol.DeclaredCoreMediaCapabilities`
+  maps `rom-load` -> `fes.storage.rom-load` (`cartridge`), `removable` ->
+  `fes.storage.removable` (`disk`), and `block` -> `fes.storage.block` (`hard_disk`)
+  so simultaneous cartridge and removable units coexist (#743).
+- **Host execution path:** `fogcast.RecognizedPlayABI` admits `fes.core` 2.0 on
+  the normal play path; `protocol.SessionDisplayCapable` checks `fes.video.overlay`
+  plus HPS DDR or `de25-scanout` 1.3 + `display-plane`; `protocol.CartridgeSwapCapable`
+  recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
+  `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
+  and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
+  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
+  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
+  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
 
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
