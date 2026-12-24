@@ -79,13 +79,18 @@ func de25UploadPackageFixture(t *testing.T, core string, size int) []byte {
 	} else if core == pcxtCoreID {
 		add("fes.media.pcxt-floppy", 1, 0)
 		add("fes.media.pcxt-floppy-write", 1, 0)
+	} else if core == "fes.amiga" {
+		for _, id := range []string{"fes.mouse.relative", "fes.memory.hps-ddr", "fes.fabric.de25-hps-window", "fes.fabric.de25-ata-paged",
+			"fes.media.ata-disk", "fes.media.pc-floppy", "fes.media.pc-floppy-adf"} {
+			add(id, 1, 0)
+		}
 	} else {
 		add("fes.media.spectrum-tape", 2, 0)
 	}
 	text = text[:start] + interfaces + text[end:]
-	// The PC/XT's floppy is a fes.computer 1.1 interface; the other
-	// fixture machines are built at 1.0.
-	if core == "fes.pcxt-dos" {
+	// The PC/XT's floppy and the Amiga's disks are fes.computer 1.1
+	// interfaces; the other fixture machines are built at 1.0.
+	if core == "fes.pcxt-dos" || core == "fes.amiga" {
 		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", "id = \"fes.simple-game\"\nmajor = 1\nminor = 1\n", 1)
 	}
 	for old, replacement := range map[string]string{
@@ -279,5 +284,105 @@ func TestDE25PcxtTitleStartsFromTheBundledDiskBesideItsFirmware(t *testing.T) {
 		BaseMediaID: fmt.Sprintf("%x", sha256.Sum256(boot)), Unit: protocol.PcxtFloppyUnit, Path: staged.InitialMedia.Path, Size: protocol.PcxtFloppyBytes}
 	if *staged.InitialMedia != want {
 		t.Fatalf("start disk binding %+v, want %+v", *staged.InitialMedia, want)
+	}
+}
+
+// firmwareDisksClient records the ROM transport of a machine launch.
+type firmwareDisksClient struct {
+	*floppyMachineClient
+	body []byte
+}
+
+func (c *firmwareDisksClient) LoadLibraryMachineCore(_ context.Context, _ int64, r io.Reader, _ string, b protocol.LibraryMachineBinding) (protocol.Status, error) {
+	c.loads++
+	c.binding = b
+	c.body, _ = io.ReadAll(r)
+	return protocol.Status{}, errors.New("test kit loads nothing")
+}
+
+// An Amiga title sends its Kickstart in the ROM transport, and its hard disk
+// and floppies as staged images bound to the game. Without disks it is an
+// ordinary uploaded-ROM launch.
+func TestDE25UploadedROMLaunchCarriesTheHardDiskAndFloppies(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := catalog.OpenContext(ctx, filepath.Join(root, "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	packages, err := corepackage.NewStore(filepath.Join(root, "packages"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := &defaultMediaPackageClient{packageLibraryClient: &packageLibraryClient{fakeServiceClient: &fakeServiceClient{statusResult: protocol.Status{State: protocol.StateIdle}}}}
+	client := &firmwareDisksClient{floppyMachineClient: &floppyMachineClient{defaultMediaPackageClient: base, staged: map[string][]byte{}}}
+	s := newService(Config{RequestTimeout: time.Second, UploadTimeout: time.Second}, Paths{}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+	s.corePackages = packages
+	s.SetMachineROMLinker(&forbiddenHostROMLinker{})
+	archive := de25UploadPackageFixture(t, "fes.amiga", 262144)
+	installed, _, err := s.ImportCorePackage(ctx, int64(len(archive)), bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.CreateCoreEntry(ctx, "Workbench", installed.PackageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rom := bytes.Repeat([]byte{0x5a}, 262144)
+	kickstart, _, err := store.ImportCoreMedia(ctx, rom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, installed.Descriptor.ROM.ID, "", kickstart.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	plain := false
+	base.coreLoad = func(_ context.Context, _ int64, r io.Reader) (protocol.Status, error) {
+		plain = true
+		return protocol.Status{}, errors.New("test kit loads nothing")
+	}
+	_, err = s.Launch(ctx, entry.GameID, nil)
+	if !plain || client.loads != 0 {
+		t.Fatalf("a launch without disks: plain=%v machine loads=%d: %v", plain, client.loads, err)
+	}
+	// An Amiga hard disk starts with a rigid disk block, not a PC partition table.
+	drive := make([]byte, 4<<20)
+	copy(drive, "RDSK")
+	hard, _, err := store.ImportHardDiskMediaStream(ctx, int64(len(drive)), bytes.NewReader(drive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	adf := bytes.Repeat([]byte{0xf6}, 901120)
+	copy(adf, "DOS")
+	floppy, _, err := s.ImportCoreMedia(ctx, int64(len(adf)), bytes.NewReader(adf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []struct {
+		unit     uint8
+		role, id string
+	}{{protocol.AtaDiskUnit, protocol.HardDiskRole, hard.MediaID}, {protocol.PcFloppyUnitB, protocol.FloppyRole, floppy.MediaID}} {
+		if _, err = s.SelectCoreEntryMedia(ctx, entry.GameID, entry.PackageID, slot.unit, "", slot.role, slot.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err = s.Launch(ctx, entry.GameID, nil)
+	b := client.binding
+	if client.loads != 1 || b.GameID != entry.GameID || b.Disk == nil || b.Disk.SHA256 != hard.MediaID || b.CD != nil ||
+		len(b.Floppies) != 1 || b.Floppies[0] != (protocol.StagedFloppy{Unit: protocol.PcFloppyUnitB, SHA256: floppy.MediaID, Size: 901120}) {
+		t.Fatalf("loads=%d binding %+v: %v", client.loads, b, err)
+	}
+	if !bytes.Equal(client.staged[hard.MediaID], drive) || !bytes.Equal(client.staged[floppy.MediaID], adf) {
+		t.Fatal("the disks were not staged on the kit")
+	}
+	staged, err := corepackage.StageROMInputBytes(ctx, t.TempDir(), client.body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staged.Cleanup()
+	sent, err := os.ReadFile(staged.FirmwarePath)
+	if err != nil || !bytes.Equal(sent, rom) || staged.InitialMedia != nil {
+		t.Fatalf("the launch did not carry the ROM alone: %v", err)
 	}
 }
