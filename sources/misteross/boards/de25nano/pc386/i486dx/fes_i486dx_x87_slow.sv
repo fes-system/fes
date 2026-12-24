@@ -3,12 +3,12 @@
 // forked from cores/fes-common/rtl/i386/fes_x87_slow.sv (sha256
 // 9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31).
 //
-// Change from upstream: OP_DIV runs a parallel radix-4 restoring step (2 bits
-// per cycle using 4*R - {b, 2*b, 3*b}, with divisor3 = 3*b registered on the
-// starting cycle), halving 64-bit FDIV latency from 66 cycles to 34 cycles
-// (PC=10: 55 -> 28, PC=00: 26 -> 14) with identical exact remainder and sticky
-// bit. FSQRT keeps the upstream 1-bit restoring recurrence sharing the same
-// 69-bit subtractor.
+// Change from upstream: OP_DIV runs a 2-step cascaded restoring radix-4 step
+// (2 bits per cycle reusing the existing 69-bit difference subtractor for step 1
+// plus one 66-bit subtractor div_s2 for step 2), halving 64-bit FDIV latency
+// from 66 cycles to 34 cycles (PC=10: 55 -> 28, PC=00: 26 -> 14) with identical
+// exact remainder and sticky bit. FSQRT keeps the upstream 1-bit restoring
+// recurrence sharing the same 69-bit subtractor.
 module fes_i486dx_x87_slow (
     input  logic clk,
     input  logic reset,
@@ -25,16 +25,12 @@ module fes_i486dx_x87_slow (
     logic busy, starting, square_root;
     logic [6:0] remaining;
     logic [63:0] divisor;
-    logic [65:0] divisor3;
     logic [65:0] digits, radicand;
     logic [66:0] remainder;
     logic [67:0] subtract_left, subtract_right, next_remainder;
     logic [68:0] difference;
-    logic [65:0] div_d2;
-    logic [66:0] div_d3;
-    logic [63:0] div_next_rem;
-    logic [65:0] div_next_digits;
-    logic [1:0]  div_q2;
+    logic [65:0] div_s2;
+    logic [63:0] div_r2, div_next_rem;
     logic        div_done;
     logic [65:0] next_digits;
     logic [65:0] aligned_digits;
@@ -49,9 +45,10 @@ module fes_i486dx_x87_slow (
     logic signed [17:0] unbiased;
 
     // Division keeps remainder < divisor (fits 64 bits after starting).
-    // Radix-4 evaluates 4*R - b (shared 69-bit subtractor), 2*R - b (66-bit),
-    // and 4*R - 3*b (67-bit) in parallel; when remaining == 1 (odd final bit
-    // for PC=00 and PC=11), it commits the 1-bit step from div_d2.
+    // Radix-4 cascades two 1-bit restoring steps: step 1 reuses the shared
+    // 69-bit difference subtractor and next_remainder mux (2*R - b), and step 2
+    // uses a single 66-bit subtractor (2*r1 - b). When remaining == 1 (odd
+    // final bit for PC=00 and PC=11), it commits only step 1.
     // Square root keeps remainder < 2*digits+1, so its pre-subtract remainder
     // fits 68 bits through digit 66.
     always_comb begin
@@ -62,39 +59,23 @@ module fes_i486dx_x87_slow (
             subtract_left = {remainder[65:0], radicand[65:64]};
             subtract_right = {digits, 2'b01};
         end else begin
-            subtract_left = {2'b00, remainder[63:0], 2'b00};
+            subtract_left = {3'd0, remainder[63:0], 1'b0};
             subtract_right = {4'd0, divisor};
         end
         difference = {1'b0, subtract_left} - {1'b0, subtract_right};
-        div_d2 = {1'b0, remainder[63:0], 1'b0} - {2'b00, divisor};
-        div_d3 = {1'b0, remainder[63:0], 2'b00} - {1'b0, divisor3};
+        next_remainder = difference[68] ? subtract_left : difference[67:0];
 
-        div_q2 = !div_d3[66] ? 2'b11
-               : !div_d2[65] ? 2'b10
-               : !difference[68] ? 2'b01
-               : 2'b00;
-        if (remaining == 7'd1) begin
-            div_next_rem = div_d2[65] ? {remainder[62:0], 1'b0} : div_d2[63:0];
-            div_next_digits = {digits[64:0], !div_d2[65]};
-            div_done = 1'b1;
-        end else begin
-            div_next_rem = !div_d3[66] ? div_d3[63:0]
-                         : !div_d2[65] ? {div_d2[62:0], 1'b0}
-                         : !difference[68] ? difference[63:0]
-                         : {remainder[61:0], 2'b00};
-            div_next_digits = {digits[63:0], div_q2};
-            div_done = (remaining == 7'd2);
-        end
+        div_s2 = {1'b0, next_remainder[63:0], 1'b0} - {2'b00, divisor};
+        div_r2 = div_s2[65] ? {next_remainder[62:0], 1'b0} : div_s2[63:0];
+        div_next_rem = (remaining == 7'd1) ? next_remainder[63:0] : div_r2;
+        div_done = (remaining == 7'd1) || (remaining == 7'd2);
 
-        if (square_root) begin
-            next_remainder = difference[68] ? subtract_left : difference[67:0];
-            next_digits = {digits[64:0], !difference[68]};
-            sticky = (next_remainder != 0) || (radicand[63:0] != 0);
-        end else begin
-            next_remainder = {4'd0, div_next_rem};
-            next_digits = div_next_digits;
-            sticky = (div_next_rem != 64'd0);
-        end
+        next_digits = (square_root || (remaining == 7'd1))
+                    ? {digits[64:0], !difference[68]}
+                    : {digits[63:0], !difference[68], !div_s2[65]};
+        sticky = square_root
+               ? ((next_remainder != 0) || (radicand[63:0] != 0))
+               : (div_next_rem != 64'd0);
 
         // Fixed wiring for the three precisions avoids a general barrel shift.
         case (res.pc)
@@ -205,8 +186,7 @@ module fes_i486dx_x87_slow (
                     end else begin
                         // Register ordering/mux separately from subtraction.
                         // The next cycle reuses the recurrence subtractor to
-                        // initialize remainder and computes 3*divisor; the
-                        // quotient starts with 1.
+                        // initialize remainder; the quotient starts with 1.
                         saved_numerator <= initial_numerator;
                         digits <= 66'd1;
                         radicand <= '0;
@@ -216,7 +196,6 @@ module fes_i486dx_x87_slow (
             end else if (busy) begin
                 if (starting) begin
                     remainder <= difference[66:0];
-                    divisor3 <= {2'd0, divisor} + {1'd0, divisor, 1'b0};
                     starting <= 1'b0;
                 end else if (square_root) begin
                     remainder <= next_remainder[66:0];
@@ -230,7 +209,7 @@ module fes_i486dx_x87_slow (
                     end
                 end else begin
                     remainder <= {3'b000, div_next_rem};
-                    digits <= div_next_digits;
+                    digits <= next_digits;
                     remaining <= (remaining == 7'd1) ? 7'd0 : (remaining - 7'd2);
                     if (div_done) begin
                         res.significand <= {aligned_digits, sticky};

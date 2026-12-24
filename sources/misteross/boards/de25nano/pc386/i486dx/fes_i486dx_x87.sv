@@ -488,7 +488,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic [79:0] p1_pass_val;
     logic        p1_pass_wb, p1_pass_fwd_ok;
     logic [10:0] q_op [QUEUE_DEPTH];
-    logic [25:0] q_dec [QUEUE_DEPTH];
     logic [31:0] q_mem [QUEUE_DEPTH];
     logic [10:0] head_op, head_op_r;
     q_kind_e     head_kind_r;
@@ -1424,7 +1423,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        sc_disp_valid, sc_slow_reserved;
     logic        slow_ready, slow_valid, sc_fast_accept, sc_fast_ready;
     fes_x87_pkg::raw_t slow_raw;
-    fes_x87_pkg::request_t sc_req_s, sc_disp, sc_norm;
+    fes_x87_pkg::request_t sc_req_s, sc_norm;
 
     assign sc_is_slow   = (sc_req_op == XOP_DIV) || (sc_req_op == XOP_SQRT);
     assign sc_norm_slow = (sc_norm.op == fes_x87_pkg::OP_DIV) || (sc_norm.op == fes_x87_pkg::OP_SQRT);
@@ -1432,13 +1431,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                        && !(p1_valid && p1.is_scalar) && (sc_req_op != 3'd7)
                        && (!sc_is_slow || (slow_ready && !sc_slow_reserved));
     wire sc_accept = sc_req_valid && bk_req_ready;
-    wire sc_op_needs_norm = (sc_disp.op != fes_x87_pkg::OP_CMP) && (sc_disp.op != fes_x87_pkg::OP_UCMP);
-    wire sc_need_norm_a = sc_disp_valid && sc_op_needs_norm && sc_disp.ua.is_denormal && !sc_disp.ua.significand[63];
-    wire sc_need_norm_b = sc_disp_valid && sc_op_needs_norm && (sc_disp.op != fes_x87_pkg::OP_SQRT)
-                       && sc_disp.ub.is_denormal && !sc_disp.ub.significand[63];
+    wire sc_op_needs_norm = (sc_norm.op != fes_x87_pkg::OP_CMP) && (sc_norm.op != fes_x87_pkg::OP_UCMP);
+    wire sc_need_norm_a = sc_disp_valid && sc_op_needs_norm && sc_norm.ua.is_denormal && !sc_norm.ua.significand[63];
+    wire sc_need_norm_b = sc_disp_valid && sc_op_needs_norm && (sc_norm.op != fes_x87_pkg::OP_SQRT)
+                       && sc_norm.ub.is_denormal && !sc_norm.ub.significand[63];
     assign sc_norm_busy = sc_need_norm_a || sc_need_norm_b;
-    wire [63:0] sc_nsig = sc_need_norm_a ? sc_disp.ua.significand : sc_disp.ub.significand;
-    wire signed [17:0] sc_nexp = sc_need_norm_a ? sc_disp.ua.exponent : sc_disp.ub.exponent;
+    wire [63:0] sc_nsig = sc_need_norm_a ? sc_norm.ua.significand : sc_norm.ub.significand;
+    wire signed [17:0] sc_nexp = sc_need_norm_a ? sc_norm.ua.exponent : sc_norm.ub.exponent;
     wire sc_sh_byte = (sc_nsig[63:56] == 8'd0);
     wire [63:0] sc_nsig_next = sc_sh_byte ? {sc_nsig[55:0], 8'd0} : {sc_nsig[62:0], 1'b0};
     wire signed [17:0] sc_nexp_next = sc_nexp - (sc_sh_byte ? 18'sd8 : 18'sd1);
@@ -1462,23 +1461,21 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
         end else begin
             if (sc_norm_busy) begin
                 if (sc_need_norm_a) begin
-                    sc_disp.ua.significand <= sc_nsig_next;
-                    sc_disp.ua.exponent    <= sc_nexp_next;
+                    sc_norm.ua.significand <= sc_nsig_next;
+                    sc_norm.ua.exponent    <= sc_nexp_next;
                 end else begin
-                    sc_disp.ub.significand <= sc_nsig_next;
-                    sc_disp.ub.exponent    <= sc_nexp_next;
+                    sc_norm.ub.significand <= sc_nsig_next;
+                    sc_norm.ub.exponent    <= sc_nexp_next;
                 end
             end else if (!sc_norm_valid || sc_fast_fire || sc_slow_fire) begin
                 if (sc_disp_valid) begin
-                    sc_norm       <= sc_disp;
                     sc_norm_valid <= 1'b1;
                     sc_disp_valid <= 1'b0;
                 end else if (sc_accept) begin
+                    sc_norm <= sc_req_s;
                     if (sc_req_a[63] && sc_req_b[63]) begin
-                        sc_norm       <= sc_req_s;
                         sc_norm_valid <= 1'b1;
                     end else begin
-                        sc_disp       <= sc_req_s;
                         sc_disp_valid <= 1'b1;
                         sc_norm_valid <= 1'b0;
                     end
@@ -2000,7 +1997,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     // operation cannot raise the board's asynchronous BUSY# latch.
     // ---- Overlapped issue decode & free-tag allocator ----
     logic        q_candidate, q_work, q_idle, q_pipe_open, q_can_bypass, q_normal32, q_early_pop;
-    logic        h_is_d8, h_is_dc, h_is_de, h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
+    logic        h_is_mem, h_is_reg_i, h_is_pop, h_dsti, h_rev, h_is_arith;
     logic        h_is_push32, h_is_push_i32, h_is_fchs_fabs, h_is_fld_st, h_is_fst_st, h_is_fstp_st;
     logic        h_is_cmp_m32, h_is_cmp_reg, h_is_fcompp, h_is_cmp, h_cmp_pop1, h_cmp_pop2, h_cmp_ea, h_cmp_eb;
     logic [2:0]  h_cmp_ti_idx;
@@ -2164,9 +2161,6 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     endfunction
 
     always_comb begin
-        h_is_d8      = (head_op_r[10:8] == 3'b000);
-        h_is_dc      = (head_op_r[10:8] == 3'b100);
-        h_is_de      = (head_op_r[10:8] == 3'b110);
         h_is_arith   = head_dec_r[0];
         h_is_mem     = head_dec_r[1];
         h_is_reg_i   = head_dec_r[2];
@@ -2323,29 +2317,29 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             head_dec_r <= '0;
             for (int k = 0; k < QUEUE_DEPTH; k++) begin
                 q_kind[k]    <= QK_NORM;
-                q_dec[k]     <= '0;
                 q_st_meta[k] <= '0;
             end
         end else begin
             q_ptr_t      next_head;
+            q_slot_t     q_next_slot;
             logic        enq_any;
             logic [10:0] enq_op;
             q_kind_e     enq_kind;
-            logic [25:0] enq_dec;
-            next_head = q_pop ? (q_head + q_ptr_t'(1)) : q_head;
-            enq_any   = (q_enqueue || q_st_enq) && !flush;
-            enq_op    = q_enqueue ? iss_op : cur_op_raw;
-            enq_kind  = q_enqueue ? (q_stsw_fast ? QK_NOP : QK_NORM) : (cur_pop ? QK_ST_POP : QK_ST);
-            enq_dec   = decode_q_op(enq_op);
+            logic [25:0] enq_dec, next_dec;
+            next_head   = q_pop ? (q_head + q_ptr_t'(1)) : q_head;
+            q_next_slot = q_slot_t'(q_head + q_ptr_t'(1));
+            enq_any     = (q_enqueue || q_st_enq) && !flush;
+            enq_op      = q_enqueue ? iss_op : cur_op_raw;
+            enq_kind    = q_enqueue ? (q_stsw_fast ? QK_NOP : QK_NORM) : (cur_pop ? QK_ST_POP : QK_ST);
+            enq_dec     = decode_q_op(enq_op);
+            next_dec    = decode_q_op(q_op[q_next_slot]);
             if (q_enqueue) begin
                 q_op[q_slot_t'(q_tail)]   <= iss_op;
                 q_kind[q_slot_t'(q_tail)] <= q_stsw_fast ? QK_NOP : QK_NORM;
-                q_dec[q_slot_t'(q_tail)]  <= decode_q_op(iss_op);
                 q_tail <= q_tail + q_ptr_t'(1);
             end else if (q_st_enq) begin
                 q_op[q_slot_t'(q_tail)]      <= cur_op_raw;
                 q_kind[q_slot_t'(q_tail)]    <= cur_pop ? QK_ST_POP : QK_ST;
-                q_dec[q_slot_t'(q_tail)]     <= decode_q_op(cur_op_raw);
                 q_st_meta[q_slot_t'(q_tail)] <= {cur_pop, psf, pc1, pfl};
                 q_tail <= q_tail + q_ptr_t'(1);
             end
@@ -2354,9 +2348,9 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
                 head_kind_r <= enq_kind;
                 head_dec_r  <= enq_dec;
             end else if (q_pop) begin
-                head_op_r   <= q_op[q_slot_t'(next_head)];
-                head_kind_r <= q_kind[q_slot_t'(next_head)];
-                head_dec_r  <= q_dec[q_slot_t'(next_head)];
+                head_op_r   <= q_op[q_next_slot];
+                head_kind_r <= q_kind[q_next_slot];
+                head_dec_r  <= next_dec;
             end
             if (q_commit) begin
                 q_mem[q_slot_t'(q_wbptr)] <= wb_val;
