@@ -194,6 +194,22 @@ module fes_holly_ta_float_tb;
             @(negedge clk);
             assert (idle && strip_size == 0 && list_done == (5'b1 << list));
         end
+        // Virtua Tennis menu. With UseAlpha clear, source alpha is one
+        // even when a packed vertex carries zero alpha.
+        init_list(1);
+        packet('{32'h808c0102, 32'h80000000, 32'h940000db, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, Z, 0, 0, 32'h00ff0000, 0});
+        packet('{32'he0000000, X, 0, Z, 0, 0, 32'hff00ff00, 0});
+        packet('{32'hf0000000, 0, Y, Z, 0, 0, 32'h800000ff, 0});
+        assert (strip_valid && strip_size == 3 && !textured && tsp == 32'h940000db);
+        // Enabling vertex alpha would require blending on the opaque list.
+        init_list(1);
+        packet('{32'h808c0102, 32'h80000000, 32'h941000db, 0, 0, 0, 0, 0});
+        expect_fault = 1;
+        packet('{32'he0000000, X, Y, Z, 0, 0, 32'h800000ff, 0});
+        assert (fault && !strip_valid);
+        init_list(1);
+        expect_fault = 0;
         // With a mip chain the two trilinear passes still require LOD blending.
         for (int mode = 2; mode <= 3; mode++) begin
             init_list(1);

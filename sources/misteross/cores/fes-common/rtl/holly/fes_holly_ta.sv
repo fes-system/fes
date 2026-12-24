@@ -237,9 +237,14 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // textured polygons. PCW bit 7 requests a shadow independently of
     // the vertex format, and is carried into the object pointer.
     wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && (list == 2 || !words[1][26]);
+    // Virtua Tennis uses SRCALPHA/INVSRCALPHA on untextured packed
+    // Gouraud strips. With UseAlpha clear, alpha is one and RGB replaces
+    // the destination. Only table fog and disabled fog preserve this.
+    wire opaque_gouraud_replace = words[0][6:0] == 7'h02 &&
+                                  (words[2] & 32'hff50_0000) == 32'h9400_0000;
     assign opaque_mode = list == 0 && untextured_depth &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h6, 32'h12, 32'h22}) &&
-                        opaque_replace;
+                        (opaque_replace || opaque_gouraud_replace);
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
     wire source_alpha_blend = (words[2] & 32'hff40_0000) inside {32'h9400_0000, 32'h8400_0000};
