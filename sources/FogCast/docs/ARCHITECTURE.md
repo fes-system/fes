@@ -4387,7 +4387,12 @@ actual next cursor to show `+` only when additional titles remain. The filtered
 page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
-list while reporting its machine-admission state. Initial `families.load` dispatches
+list while reporting its machine-admission state. A family with an installed kit
+core that boots a cartridge image also counts the scanned games of the systems
+that core plays, as its system view lists them: the total of one
+`library.window` read, sent once `kit.cores` has answered. Its count stays
+unknown until then and after a failed read, and no family says "No games yet"
+before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
 rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,

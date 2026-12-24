@@ -218,6 +218,32 @@ func TestReadyCountsBuiltInFirmwareAndFolderGames(t *testing.T) {
 	}
 }
 
+// Two machines that start the same scanned games each show them; the total
+// counts them once.
+func TestReadyCountsGamesTwoMachinesPlayOnce(t *testing.T) {
+	presented := func() []corecatalog.CoreV2 {
+		second := gameBoyPresentations()[0]
+		second.CoreID, second.FamilyID, second.Label = "community.gameboy", "community-gameboy", "Pocket"
+		second.Presentation = &corecatalog.PresentationV2{FamilyLabel: "Pocket", Media: "Cartridge"}
+		return append(gameBoyPresentations(), second)
+	}
+	local := &fakeLocalCores{cores: []localcores.Core{gameBoyCore, {PackageID: corePongID, CoreID: "community.gameboy", Needs: "none", Launchable: true, Cartridge: true}}}
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
+		Services: readyTotalServices{homeServices: &homeServices{}, total: 3}, Local: local, CorePresentations: presented,
+		Setup: Setup{Step: 6, Steps: 6, ID: "ready"},
+	})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(r.Close)
+	f := stepUntil(t, r, func(f Frame) bool {
+		return strings.Contains(frameText(f), "Game Boy  3 games\n") && strings.Contains(frameText(f), "Pocket  3 games\n")
+	})
+	if text := frameText(f); !strings.Contains(text, "3\nGAMES FOUND\n") {
+		t.Fatalf("Ready's total:\n%s", text)
+	}
+}
+
 func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 	svc := &homeServices{fakeServices: fakeServices{games: []hostclient.Game{
 		machineEntry("zx81", "fes.zx81", ""),
