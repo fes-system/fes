@@ -324,7 +324,35 @@ def rename_pll_instances(files, modules=("pll",)):
             raise PortSpecError(f"fes.mister-shell needs exactly one instance of module {module}; found " +
                                 str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
         where[module] = renamed[0]
+        kind, data = result[renamed[0]]
+        result[renamed[0]] = kind, hold_pll(data.decode("latin-1"), renamed[0], module).encode("latin-1")
     return result, where
+
+
+# emu's input that holds the core's PLLs in reset until the whole FPGA is in user mode (sys/emu_ports.vh).
+PLL_HOLD = "FES_PLL_RESET"
+PLL_RESET_PORT = re.compile(r"\.\s*rst\s*\(([^()]*)\)")
+
+
+def hold_pll(text, name, module):
+    """The text of a port's file with its renamed PLL instance's rst driven by the shell's hold.
+
+    A MiSTer core ties rst off, so its clocks start as soon as the PLL locks. On the DE25 that is
+    before the last sectors of the FPGA have left their configuration reset: registers and memories
+    that already run would then see others still frozen (Agilex 5 Device Configuration User Guide
+    813773, Gating the PLL Reset Signal)."""
+    if not EMU_MODULE.search(COMMENTS.sub("", text)):
+        raise PortSpecError(f"{name}: fes.mister-shell holds the core's PLLs in reset at start, so {module} must be "
+                            "instantiated in emu")
+    start = re.search(rf"\b{CORE_PLL_MODULES[module]}\s+\w+\s*\(", text).end() - 1
+    ports, end = _group(text, start, module)
+    if len(resets := PLL_RESET_PORT.findall(ports)) > 1:
+        raise PortSpecError(f"{name}: the instance of {module} connects rst twice")
+    if not resets:
+        return text[:start + 1] + f".rst({PLL_HOLD}), " + text[start + 1:]
+    own = resets[0].strip()
+    hold = PLL_HOLD if own in ("", "0", "1'b0", "1'd0") else f"({own}) | {PLL_HOLD}"
+    return text[:start + 1] + PLL_RESET_PORT.sub(f".rst({hold})", ports) + text[end - 1:]
 
 
 def rename_pll_cfg_instance(files, *, expected=None):

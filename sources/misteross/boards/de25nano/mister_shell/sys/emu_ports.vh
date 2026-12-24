@@ -1,6 +1,9 @@
 //Master input clock
 input         CLK_50M,
 
+//FES: high until the whole FPGA is in user mode. build.py gives it to the core's PLLs.
+input         FES_PLL_RESET,
+
 //Async reset from top-level module.
 //Can be used as initial reset.
 input         RESET,

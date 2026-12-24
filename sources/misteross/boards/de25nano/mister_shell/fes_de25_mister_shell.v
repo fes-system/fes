@@ -248,7 +248,7 @@ module fes_de25_mister_shell #(
         .FB_EN(), .FB_FORMAT(), .FB_WIDTH(), .FB_HEIGHT(), .FB_BASE(fb_base), .FB_STRIDE(),
         .FB_VBL(1'b0), .FB_LL(1'b0), .FB_FORCE_BLANK(),
 `endif
-        .CLK_50M(machine_clk), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
+        .CLK_50M(machine_clk), .FES_PLL_RESET(!machine_reset_n), .RESET(exec_reset_source), .HPS_BUS(hps_bus),
         .CLK_VIDEO(clk_video), .CE_PIXEL(ce_pixel), .VIDEO_ARX(video_arx), .VIDEO_ARY(video_ary),
         .VGA_R(vga_r), .VGA_G(vga_g), .VGA_B(vga_b), .VGA_HS(vga_hs), .VGA_VS(vga_vs), .VGA_DE(vga_de),
         .VGA_F1(vga_f1), .VGA_SL(), .VGA_SCALER(), .VGA_DISABLE(),

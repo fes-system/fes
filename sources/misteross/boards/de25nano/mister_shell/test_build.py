@@ -1063,6 +1063,24 @@ class SecondPllTest(unittest.TestCase):
             )
             self.assertTrue(any("retunes one PLL" in p for p in build.check_port(root)), build.check_port(root))
 
+    def test_the_shell_holds_the_cores_plls_in_reset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            core = build.port_spec(root, "mister.psx-shaped").port_files["Core.sv"][1].decode()
+        self.assertRegex(core, r"fes_mister_core_pll pll\n\([^;]*\.rst\(FES_PLL_RESET\)")
+        self.assertRegex(core, r"fes_mister_core_pll2 pll2\n\([^;]*\.rst\(FES_PLL_RESET\)")
+
+        def held(ports, module="module emu (\n);\n"):
+            return build.hold_pll(f"{module}fes_mister_core_pll pll ({ports});\nendmodule\n", "Core.sv", "pll")
+        for tied_off in (".rst(0)", ".rst(1'b0)", ".rst()", "\t.rst ( 0 )", ""):
+            with self.subTest(rst=tied_off):
+                self.assertIn(".rst(FES_PLL_RESET)", held(f".refclk(CLK_50M), {tied_off}"))
+        self.assertIn(".rst((RESET) | FES_PLL_RESET)", held(".rst(RESET)"))
+        with self.assertRaisesRegex(build.PortSpecError, "connects rst twice"):
+            held(".rst(0), .rst(0)")
+        with self.assertRaisesRegex(build.PortSpecError, "pll must be instantiated in emu"):
+            held(".rst(0)", module="module clocks (\n);\n")
+
     def test_a_pll2_module_needs_its_one_instance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = psx_shaped_port(directory)
