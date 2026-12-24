@@ -73,8 +73,11 @@ Inspect the queue read-only:
 Claim and run:
 
 ```sh
-~/lander-hilq/de25_pool.py --owner <name> --needs-video no --wait --run -- <command>
+~/lander-hilq/de25_pool.py --owner <name> --needs-video no --joined-kits --wait --run -- <command>
 ```
+
+Do not add `--kit` unless the test really needs that kit
+([when it may](shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)).
 
 Before it claims a FREE kit, the pool reads `fogcast/dev-mode.json` from the
 kit over SSH. If the person at the kit holds it, or has turned developer mode
@@ -138,7 +141,7 @@ it, jobs run as before and nothing is recorded.
 Add `--quiet` when a job measures frame rate, sound or speed:
 
 ```sh
-~/lander-hilq/de25_pool.py --owner <name> --needs-video network --quiet --wait --run -- <command>
+~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --quiet --wait --run -- <command>
 ```
 
 While the job has the kit, the kit closes and refuses live monitor streams and
