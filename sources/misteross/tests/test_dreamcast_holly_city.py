@@ -180,15 +180,18 @@ class HollyCityTest(unittest.TestCase):
     def test_buffered_renderer_requires_interleaved_texture_writes(self):
         sources = self.burst_sources()
         writer = holly_city.HOLLY + "fes_holly_framebuffer.sv"
-        prior = "18da945450ef55d0e843f9b6906f8d029b6def552b3ebe7fed5b9c68ddd49106"
         self.assertEqual(holly_city.BURST_RTL[writer], sources[writer])
-        self.assertNotEqual(prior, sources[writer])
-        mixed = sources | {writer: prior}
-        self.assertIsNone(holly_city.soul_combat_sources(mixed))
-        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
-            holly_city.record_fields(mixed, preserve_ta_reset=True)
-        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
-            holly_city.burst_sampler(mixed)
+        # F29 without texture writes, then the merged writer before the VRAM wrap fix.
+        for prior in ("18da945450ef55d0e843f9b6906f8d029b6def552b3ebe7fed5b9c68ddd49106",
+                      "0b66fbf28dbd7631b4eb4044e9e0aef9cb7147d4adf7aee2f1af86b1f32731ee"):
+            with self.subTest(digest=prior):
+                self.assertNotEqual(prior, sources[writer])
+                mixed = sources | {writer: prior}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.burst_sampler(mixed)
 
     def test_buffered_exporter_requires_both_short_fields_and_packed_storage(self):
         sources = self.burst_sources()

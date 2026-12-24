@@ -93,27 +93,34 @@ module fes_holly_framebuffer_tb;
         config_write(7'h1a, {10'(right),6'd0,10'(left)});
         begin_frame();
         config_write(7'h18, 26'h200000);
-        for (int x=0; x<=right; x++) pixel(10'(x),16'(100+x));
-        frame_end = 1;
-        @(negedge clk);
-        frame_end = 0;
-        while (!frame_done) begin
-            if (write_valid) begin
-                assert (write_address[28:23] == 6'h0a && write_trim == 0);
-                read_row();
-                for (int i=0; i<=int'(5'(write_last_lane-write_address[5:1])); i++) begin
-                    offset = int'(write_address[22:0]) + 2*i;
-                    index = (((offset & 'h3ffffc)*2 + ((offset >> 20) & 4) + (offset & 3)
-                              - base - 1280*10) & 'h7fffff) / 2;
-                    assert (index >= left && index <= right && !seen[index]);
-                    assert (write_pixels[5'(offset >> 1)] == 16'(100+index));
-                    seen[index] = 1;
-                end
-                write_ready = 1;
+        // A wrap can queue two bank requests before the final pixel.
+        fork
+            begin
+                for (int x=0; x<=right; x++) pixel(10'(x),16'(100+x));
+                frame_end = 1;
+                @(negedge clk);
+                frame_end = 0;
             end
-            @(negedge clk);
-            write_ready = 0;
-        end
+            begin
+                while (!frame_done) begin
+                    if (write_valid) begin
+                        assert (write_address[28:23] == 6'h0a && write_trim == 0);
+                        read_row();
+                        for (int i=0; i<=int'(5'(write_last_lane-write_address[5:1])); i++) begin
+                            offset = int'(write_address[22:0]) + 2*i;
+                            index = (((offset & 'h3ffffc)*2 + ((offset >> 20) & 4) + (offset & 3)
+                                      - base - 1280*10) & 'h7fffff) / 2;
+                            assert (index >= left && index <= right && !seen[index]);
+                            assert (write_pixels[5'(offset >> 1)] == 16'(100+index));
+                            seen[index] = 1;
+                        end
+                        write_ready = 1;
+                    end
+                    @(negedge clk);
+                    write_ready = 0;
+                end
+            end
+        join
         assert ($countones(seen) == right-left+1);
     endtask
 
@@ -266,6 +273,11 @@ module fes_holly_framebuffer_tb;
         texture_row('h377f78, 1, 25);
         texture_row('h377f04, 2, 2);
         texture_row('h377f00, 3, 4);
+        // Row 10 adds 0x3200. Cross the end of VRAM starting in
+        // either bank, and with just one clipped pixel before wrap.
+        texture_row('h7fcde0, 0, 31);
+        texture_row('h7fcddc, 1, 30);
+        texture_row('h7fcdfc, 1, 4);
         $display("Holly RGB565/RGB888 clip, fields, stride, lanes, snapshot and write drain passed");
         $finish;
     end

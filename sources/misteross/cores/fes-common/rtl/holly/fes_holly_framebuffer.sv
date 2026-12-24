@@ -63,6 +63,9 @@ module fes_holly_framebuffer (
     wire [22:1] other_start = {~first_address[2],first_address[22:3]+20'(first_address[2]),1'b0};
     logic [5:0] physical_lane;
     wire [5:0] physical = state == FIRST_PIXEL ? first_address[6:1] : physical_lane;
+    // A linear write can carry into bit 22. For a texture that bit
+    // selects a bank, so end both requests before the 8 MiB wrap.
+    wire texture_wrap = interleave && (&first_address[22:7]) && (&physical);
     wire [4:0] bank_lane = {physical[5:2],physical[0]};
     // A tile row is two 48-byte requests in RGB888, each fitting in the
     // existing 32 halfword lanes. Both can straddle a 64-byte boundary.
@@ -182,7 +185,8 @@ module fes_holly_framebuffer (
                     carry_red <= color[23:16];
                     last_lane <= active.rgb24 ? next_lane : current_lane;
                     trim_end <= active.rgb24 && !odd_byte;
-                    state <= (state == FIRST_PIXEL ? single_pixel : row_end) ? QUEUE_ROW : COLLECT;
+                    state <= (texture_wrap || (state == FIRST_PIXEL ? single_pixel : row_end))
+                             ? QUEUE_ROW : COLLECT;
                 end
                 QUEUE_ROW: if (!write_valid || write_ready) begin
                     queued_texture <= interleave;
