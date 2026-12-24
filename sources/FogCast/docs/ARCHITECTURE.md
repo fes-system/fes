@@ -1755,7 +1755,11 @@ package and then insert their selected medium into unit 0. A failed insertion
 is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
 (`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
 `protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
-1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:). With
+`fes.media.pc-floppy-adf` 1.0 beside it (DE25 only) the same two slots are an
+Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
+disk: selection, launch, live insertion and their messages all follow the
+declaration. Since either drive reads any ADF, one disk cannot be writable in both.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or
