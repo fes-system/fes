@@ -318,11 +318,12 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	// Only a machine with a settings record uses it for core data too.
 	pc386 := protocol.DeclaresPc386Machine(staged.Descriptor)
 	pcxt := protocol.DeclaresPcxtMachine(staged.Descriptor)
-	perGame := pc386 || pcxt
+	model := protocol.DeclaresMachineModel(staged.Descriptor)
+	perGame := pc386 || pcxt || model
 	diskOnly := machine != nil && machine.Disk != nil && protocol.DeclaresAtaDisk(staged.Descriptor) &&
 		!perGame && len(machine.Floppies) == 0 && machine.CD == nil && staged.InitialMedia == nil
 	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly && !gd) ||
-		(staged.ROMLink != nil && (!pcxt || staged.FirmwarePath == ""))) {
+		(staged.ROMLink != nil && (!(pcxt || model) || staged.FirmwarePath == ""))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
 	if machine == nil && libraryID != "" && perGame {

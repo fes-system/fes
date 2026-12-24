@@ -86,8 +86,8 @@ func PersistentMediaBound(p *CorePackageStatus) bool {
 }
 
 // PersistentMediaStatusValid accepts a bound persistent unit, the empty
-// fixed ATA unit reported before a library disk is loaded, or a pc386 or
-// PC/XT package whose machine record alone makes it persistent.
+// fixed ATA unit reported before a library disk is loaded, or a pc386,
+// PC/XT or family core package whose machine record alone makes it persistent.
 func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !activeComputer(p) {
 		return false
@@ -98,7 +98,8 @@ func PersistentMediaStatusValid(p *CorePackageStatus) bool {
 	if !ComputerAtaDiskABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
 		return false
 	}
-	if activeInterface(p, Pc386MachineInterface()) && !activeInterface(p, AtaDiskInterface()) {
+	if (activeInterface(p, Pc386MachineInterface()) || activeInterface(p, MachineModelInterface())) &&
+		!activeInterface(p, AtaDiskInterface()) {
 		return true
 	}
 	if activeInterface(p, PcxtMachineInterface()) && !activeInterface(p, AtaDiskInterface()) {

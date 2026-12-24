@@ -626,8 +626,8 @@ func descriptorPersistentMedia(d corepackage.Descriptor, units []protocol.MediaU
 		}
 		return false
 	}
-	// With no disk, a pc386 machine record alone is persistent.
-	return protocol.DeclaresPc386Machine(d) && !protocol.DeclaresAtaDisk(d)
+	// With no disk, a pc386 or family machine record alone is persistent.
+	return (protocol.DeclaresPc386Machine(d) || protocol.DeclaresMachineModel(d)) && !protocol.DeclaresAtaDisk(d)
 }
 
 func protocol2MediaStatus(active Protocol2ActivePackage, capabilities Protocol2Capabilities) *protocol.CorePackageStatus {

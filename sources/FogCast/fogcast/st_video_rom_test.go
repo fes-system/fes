@@ -288,6 +288,29 @@ func TestInitialSTDiskLaunchRequiresReadySelectedBinding(t *testing.T) {
 	}
 }
 
+func TestMachineModelLaunchIdentityAcceptsItsOwnEmptyUnit(t *testing.T) {
+	tape := protocol.MediaUnitStatus{Unit: 0, Interface: protocol.Zx81TapeInterface(), MinBytes: 1, MaxBytes: 16375,
+		ChunkBytes: 512, State: protocol.MediaUnitEmpty}
+	status := func(mode string, units ...protocol.MediaUnitStatus) *protocol.CorePackageStatus {
+		return &protocol.CorePackageStatus{CoreID: "fes.zx81",
+			ABI:              protocol.RuntimeContract{ID: protocol.ComputerABIID, Major: 1, Minor: 1},
+			ActiveInterfaces: []protocol.RuntimeInterface{{ID: protocol.Zx81TapeInterface().ID, Major: protocol.Zx81TapeInterface().Major}, {ID: protocol.MachineModelInterface().ID, Major: 1}},
+			PersistenceMode:  mode, MediaUnits: units}
+	}
+	source := coreLoadSource{machine: &protocol.LibraryMachineBinding{GameID: "maze-game"}, machineModel: true}
+	if !source.matchesLoadedIdentity(status("persistent", tape)) || !source.matchesLoadedIdentity(status("persistent")) {
+		t.Fatal("family core launch was rejected")
+	}
+	if source.matchesLoadedIdentity(status("volatile", tape)) {
+		t.Fatal("family core launch accepted volatile persistence")
+	}
+	loaded := tape
+	loaded.State = protocol.MediaUnitReady
+	if source.matchesLoadedIdentity(status("persistent", loaded)) {
+		t.Fatal("family core launch accepted a medium it did not send")
+	}
+}
+
 func TestPcxtMachineLaunchIdentityAcceptsFloppyAndRejectsMismatches(t *testing.T) {
 	baseMediaID := strings.Repeat("a", 64)
 	pcxtUnit := protocol.MediaUnitStatus{

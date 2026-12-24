@@ -309,9 +309,10 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 	}
 	// The envelope streams from the package and ROM bytes in place.
 	source := coreLoadSource{size: transport.Size(), body: transport.Reader(), entry: &entry, romID: selected.ROMID, romMediaID: selected.MediaID, slotComposition: transport.SlotComposition, partsComposition: transport.PartsComposition}
-	if protocol.DeclaresPcxtMachine(descriptor) {
+	if protocol.DeclaresPcxtMachine(descriptor) || protocol.DeclaresMachineModel(descriptor) {
 		source.machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
-		source.pcxtFloppy = true
+		source.pcxtFloppy = protocol.DeclaresPcxtMachine(descriptor)
+		source.machineModel = protocol.DeclaresMachineModel(descriptor)
 	}
 	source.initialMedia = initial
 	if descriptor.Format == 3 && (corepackage.DeclaresAtariStFloppy(descriptor) || initial != nil && corepackage.DeclaresWritablePcxtFloppy(descriptor)) {
@@ -411,6 +412,11 @@ func (s coreLoadSource) matchesLoadedIdentity(status *protocol.CorePackageStatus
 		} else if s.pcxtFloppy {
 			if !ok || u.Interface != protocol.PcxtFloppyInterface() || status.PersistenceMode != "persistent" ||
 				(s.initialMedia == nil && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
+				return false
+			}
+		} else if s.machineModel {
+			// A family core keeps its own unit 0 medium, inserted after Start.
+			if status.PersistenceMode != "persistent" || (ok && (u.State != protocol.MediaUnitEmpty || u.Persistence != nil)) {
 				return false
 			}
 		} else if ok && (u.Interface != protocol.AtaDiskInterface() || u.State != protocol.MediaUnitEmpty || u.Persistence != nil) {
