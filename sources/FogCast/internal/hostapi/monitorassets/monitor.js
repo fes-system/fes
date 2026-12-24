@@ -220,11 +220,7 @@ function syncLayout() {
   let hiddenOrMin = 0;
 
   tiles.forEach((tile) => {
-    if (screenResizeObserver) {
-    screenToTile.set(screen, tile);
-    screenResizeObserver.observe(screen);
-  }
-  if (tile.viewState === "full") {
+    if (tile.viewState === "full") {
       fullCards.push(tile.card);
     } else {
       hiddenOrMin += 1;
