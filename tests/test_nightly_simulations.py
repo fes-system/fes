@@ -78,9 +78,9 @@ class FamilyResultsTest(unittest.TestCase):
         self.assertEqual(results['pc386'], 'failure')
         self.assertEqual({k for k, v in results.items() if v != 'success'}, {'pc386'})
 
-    def test_a_stale_combined_receipt_holds_back_only_the_de25_zx81_family(self):
-        stale = 'regression / fpga-simulation (de25-combined, check-fes-de25-combined-receipt)'
-        receipt = dict(families=dict(family_results(jobs(**{stale: 'failure'})),
+    def test_a_failed_combined_proof_holds_back_only_the_de25_zx81_family(self):
+        proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
+        receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),
                                      **dict.fromkeys(LONG_SIMULATIONS, 'success')))
         zx81 = {'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'}
         held = {(board, core) for board in recipes.BOARDS

@@ -104,7 +104,7 @@ help:
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
-		"  check-fes-de25-combined-receipt  Check the committed two-client proof receipt against this tree" \
+		"  sim-fes-de25-combined-full  Run the DE25 combined ZX81 client proof with the native and AArch64 clients" \
 		"  sim-fes-sh4  Test the Dreamcast SH-4 and Holly simulations" \
 		"  sim-fes-aica-sdram  Test the Dreamcast wave RAM through the shared SDRAM controller" \
 		"  sim-fes-riscv  Test the original RV32I CPU, the fes.riscv system and its board shell" \
@@ -304,21 +304,16 @@ sim-fes-de25-x87:
 	$(require_local_sim)
 	$(PYTHON) boards/de25nano/x87/run.py --verilator "$(VERILATOR)"
 
-# The DE25 combined client proof against the runtime's DE25 computer and PR
-# control code, native client only. Pull requests that change its runtime
-# inputs run this for real; the nightly also runs
-# check-fes-de25-combined-receipt, which checks the committed native+AArch64
-# receipt (tests/fixtures/de25-combined-proof.json).
-.PHONY: sim-fes-de25-combined
-sim-fes-de25-combined:
+# The DE25 combined client proof: the runtime's DE25 computer and PR control
+# code against the ZX81 RTL. Pull requests that change its inputs run the native
+# client; the nightly's full target adds the AArch64 client under QEMU (Ubuntu:
+# g++-aarch64-linux-gnu qemu-user-static).
+.PHONY: sim-fes-de25-combined sim-fes-de25-combined-full
+sim-fes-de25-combined sim-fes-de25-combined-full:
 	$(require_local_sim)
-	rm -rf build/sim/de25-combined-native
-	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --native-only --allow-working-copy \
-		--verilator "$(VERILATOR)" --output build/sim/de25-combined-native
-
-.PHONY: check-fes-de25-combined-receipt
-check-fes-de25-combined-receipt:
-	$(PYTHON) scripts/check_de25_combined_receipt.py
+	rm -rf build/sim/$@
+	$(PYTHON) boards/de25nano/link-proof/zx81-computer/proof.py --allow-working-copy \
+		$(if $(filter %-full,$@),,--native-only) --verilator "$(VERILATOR)" --output build/sim/$@
 
 .PHONY: sim-fes-video-parts build-fes-coleco-video build-fes-video-part
 sim-fes-video-parts:
