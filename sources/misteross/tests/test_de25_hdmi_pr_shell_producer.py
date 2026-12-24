@@ -3219,7 +3219,10 @@ int main(int argc, char** argv) {
         stage_dir = work / 'fes_pc286'
         stage_dir.mkdir(parents=True, exist_ok=True)
         rom_hex = stage_dir / 'pc286-rom.hex'
-        rom_hex.write_text('00000000000000000000000000000000\n' * 6144, encoding='utf-8')
+        # At the reset vector enter protected mode and publish the resulting MSW
+        # through DS's preserved real-mode cache. ROM lines are little endian.
+        reset = bytes.fromhex('b8 01 00 0f 01 f0 0f 01 e0 a3 00 05 f4').ljust(16, b'\0')
+        rom_hex.write_text(('0' * 32 + '\n') * 6143 + reset[::-1].hex() + '\n', encoding='utf-8')
 
         storage_derived, _ = derive.retarget_storage(
             (MISTEROSS / 'cores/fes-common/rtl/fes_computer_storage.v').read_bytes()
@@ -3268,7 +3271,7 @@ int main(int argc, char** argv) {
         rtl_files: list[str] = []
         for path in diag.CPU:
             rtl_files.append(str(MISTEROSS / path))
-        for path in diag.MACHINE:
+        for path in diag.DE10_MACHINE:
             if path in drop:
                 continue
             if path in derived_map:
@@ -3359,7 +3362,7 @@ int main(int argc, char** argv) {
     top->eval();
 
     uint64_t tick = 0;
-    bool saw_ddr_clear = false;
+    bool saw_ddr_clear = false, saw_msw = false;
     std::deque<uint64_t> reads, writes;
     unsigned write_left = 0;
     auto step_cycle = [&]() {
@@ -3379,6 +3382,8 @@ int main(int argc, char** argv) {
             for (unsigned i = 0; i < top->win_burstcount; ++i) reads.push_back(due + i);
         }
         if (top->win_write && !top->win_waitrequest) {
+            if (top->win_address == 0x04000500u && top->win_byteenable == 3 &&
+                (top->win_writedata[0] & 0xffffu) == 0xfff1u) saw_msw = true;
             if (!write_left) write_left = top->win_burstcount;
             if (!write_left) fail("zero DDR write burst", tick);
             if (!--write_left) writes.push_back(tick + 5);
@@ -3436,6 +3441,9 @@ int main(int argc, char** argv) {
     gp(2, 0, 1);
     run_sys_cycles(64);
     if (!saw_ddr_clear) fail("pc286_memory did not initiate DDR clear after execution release", tick);
+
+    for (unsigned i = 0; i < 5000000 && !saw_msw; ++i) step_cycle();
+    if (!saw_msw) fail("no protected MSW write after DDR clear", tick);
 
     // A reconfigured slot can retain a running persona's drained=0. Hold
     // slot reset while that state is present, then attach a paged ATA disk.

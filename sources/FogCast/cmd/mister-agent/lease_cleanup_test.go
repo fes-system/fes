@@ -278,3 +278,34 @@ func TestKitLeaseCleanupBlocksManagerWhenRetryCannotRetire(t *testing.T) {
 		t.Fatalf("claim after failed cleanup = %v, want ErrBlocked", err)
 	}
 }
+
+func TestKitLeaseCleanupRetriesStopWhileBusy(t *testing.T) {
+	stops := 0
+	err := kitLeaseCleanup(context.Background(), func(context.Context) bool { return true }, time.Millisecond,
+		func(context.Context) error { return nil },
+		func(context.Context) (protocol.Status, *protocol.APIError) {
+			stops++
+			if stops < 3 {
+				return protocol.Status{State: protocol.StateIdle}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+			}
+			return protocol.Status{State: protocol.StateIdle}, nil
+		})
+	if err != nil || stops != 3 {
+		t.Fatalf("cleanup=%v stops=%d, want nil and 3", err, stops)
+	}
+}
+
+func TestKitLeaseCleanupBlocksWhenBusyExceedsDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel()
+	stops := 0
+	err := kitLeaseCleanup(ctx, func(context.Context) bool { return true }, time.Millisecond,
+		func(context.Context) error { return nil },
+		func(context.Context) (protocol.Status, *protocol.APIError) {
+			stops++
+			return protocol.Status{State: protocol.StateIdle}, &protocol.APIError{Code: protocol.CodeBusy, Message: "another launch or stop transition is running"}
+		})
+	if err == nil || stops < 2 {
+		t.Fatalf("cleanup=%v stops=%d, want error after retries", err, stops)
+	}
+}

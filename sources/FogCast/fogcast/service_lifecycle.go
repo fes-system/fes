@@ -236,6 +236,7 @@ func newService(config Config, paths Paths, store serviceCatalog, scanner servic
 		pceCDSystemCard:          config.Firmware.PceCDSystemCard,
 		megaCDBIOS:               config.Firmware.MegaCDBIOS,
 		neoGeoBIOS:               config.Firmware.NeoGeoBIOS,
+		n64Boot:                  config.Firmware.N64Boot,
 		psxBIOS:                  config.Firmware.PsxBIOS,
 		dreamcastBIOS:            config.Firmware.DreamcastBIOS,
 		dreamcastFlash:           config.Firmware.DreamcastFlash,

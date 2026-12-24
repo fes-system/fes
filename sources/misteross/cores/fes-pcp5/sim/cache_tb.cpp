@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_cached_exec.h"
 #include "span_fixture.h"
+#include "refill.h"
 #include <array>
 #include <deque>
 #include <map>
 
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 // Lines this far apart share a set of the direct-mapped data cache.
 constexpr uint32_t data_cache_bytes=256*1024;
 
@@ -45,7 +44,7 @@ struct CachedMachine : GuestMemory {
             check(a <= mem.size()-16,"Avalon access out of bounds");
             if (rtl.av_read) {
                 check(beats.empty(),"multiple outstanding reads");
-                check(rtl.av_burst==group_lines && a%group_bytes==0 && a+group_bytes<=mem.size(),"refill is not one aligned group");
+                check(whole_groups(rtl.av_burst,a,mem.size()),"refill is not whole groups of one block");
                 for (unsigned n=0;n<rtl.av_burst;++n) {
                     Beat beat{clock+read_delay+n,a+16*n,{}};
                     for (unsigned i=0;i<4;++i) beat.data[i]=word(beat.line+4*i);
@@ -152,7 +151,7 @@ static void retire_after_refill(unsigned read_delay) {
     check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"forwarded line was not cached");
 }
 
-// DMA writes a line of the group being refilled, either the demanded line
+// DMA writes a line of the block being refilled, either the demanded line
 // or a neighbour the burst brings with it.
 static void dma_against_refill(bool on_response, uint32_t line) {
     CachedMachine m;
@@ -175,12 +174,14 @@ static void dma_against_refill(bool on_response, uint32_t line) {
     check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==2,"discarded data was not refetched");
 }
 
-// One burst fills the whole group. A store behind the demanded load waits
-// for the last beat, so no beat read before it replaces what it wrote.
-static void group_refill() {
+// One burst fills the block from the demanded group on. A store behind the
+// demanded load waits for the last beat, so no beat read before it replaces
+// what it wrote.
+static void block_refill() {
     CachedMachine m;
-    constexpr uint32_t group=0x400, last=group+group_bytes-16;
-    for (unsigned n=0;n<group_lines;++n) m.word(group+16*n,0x11111111*(n+1));
+    constexpr uint32_t block=0x800, group=block+group_bytes, last=block+block_bytes-16;
+    for (uint32_t line=block; line<=last; line+=16) m.word(line,0x01010101*(line>>4));
+    const uint32_t loaded=m.word(group+0x20), early=m.word(group+0x10), late=m.word(last-0x10);
     m.bytes({0xa1}); m.imm(group+0x20);
     m.bytes({0xa3}); m.imm(last);
     m.bytes({0x8b,0x0d}); m.imm(last);
@@ -191,11 +192,11 @@ static void group_refill() {
     m.bytes({0x89,0x15}); m.imm(0x508);
     m.bytes({0x0f,0x0b});
     for (unsigned i=0;i<500 && !m.rtl.stopped;i++) m.step();
-    check(m.rtl.stopped && m.word(last)==0x33333333 && m.word(0x500)==0x33333333 && m.word(0x504)==0x22222222 &&
-          m.word(0x508)==0x11111111*(group_lines-1),
+    check(m.rtl.stopped && m.word(last)==loaded && m.word(0x500)==loaded && m.word(0x504)==early && m.word(0x508)==late,
           "burst returned the wrong beat or replaced a later store");
-    for (uint32_t line=group; line<group+group_bytes; line+=16)
-        check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"group line read more than once");
+    for (uint32_t line=block; line<=last; line+=16)
+        check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==(line>=group),
+              "refill did not read from the demanded group to the end of its block once");
 }
 
 // An x87 store is acknowledged while its head still owns the fetched bytes.
@@ -226,7 +227,9 @@ int main(int argc, char** argv) {
         dma_against_refill(true,0x420);
         dma_against_refill(false,0x400+group_bytes-32);
         dma_against_refill(true,0x400+group_bytes-32);
-        group_refill();
+        dma_against_refill(false,0x400+block_bytes-32);
+        dma_against_refill(true,0x400+block_bytes-32);
+        block_refill();
         retire_after_refill(0);
         retire_after_refill(3);
         resident_store();

@@ -206,10 +206,38 @@ func (c *Coordinator) loadBoundCore(parent context.Context, size int64, content 
 	return c.Status(), nil
 }
 
+const (
+	inspectCoreBusyWait      = 2 * time.Second
+	inspectCoreRetryInterval = 25 * time.Millisecond
+)
+
+func (c *Coordinator) beginInspect(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, inspectCoreBusyWait)
+	defer cancel()
+	for {
+		if c.beginContext(waitCtx) {
+			return true
+		}
+		if waitCtx.Err() != nil {
+			return false
+		}
+		timer := time.NewTimer(inspectCoreRetryInterval)
+		select {
+		case <-waitCtx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+}
+
 // InspectCore serializes the read-only runtime inspection with target
 // transitions while leaving the published game/session state unchanged.
 func (c *Coordinator) InspectCore(parent context.Context, size int64, content io.Reader) (protocol.CoreInspection, *protocol.APIError) {
-	if !c.begin() {
+	if !c.beginInspect(parent) {
 		return protocol.CoreInspection{}, &protocol.APIError{Code: protocol.CodeBusy,
 			Message: "another launch or stop transition is running"}
 	}

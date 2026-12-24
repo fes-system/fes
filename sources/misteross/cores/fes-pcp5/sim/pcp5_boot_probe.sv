@@ -27,7 +27,7 @@ module pcp5_boot_probe #(
     output wire [27:0] av_address,
     output wire [15:0] av_be,
     output wire [7:0] av_burst,
-    output wire [2:0] av_demand,            // the line of the group the requester asked for
+    output wire [4:0] av_demand,            // the line of the block the requester asked for
     output wire [127:0] av_wdata,
     // store_event: a CPU store completes, on the bus or (write-back) in its
     // resident line, at physical line store_line.

@@ -140,7 +140,9 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
 the fork PR that changes them and again in the pin PR that moves to it:
 `fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
-constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
+for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
+`fes/ddram.toml` (the shell's README says which cores may ask for it).
 Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
@@ -217,7 +219,8 @@ or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
 BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
-BIOS files. Stop returns to MENU.
+BIOS files; N64 `.z64`, `.n64` or `.v64` plus the owner's console boot ROMs
+(FogCast `[firmware] n64_boot`). Stop returns to MENU.
 
 A cartridge's battery save is kept per game and written at Stop. It works for
 any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"

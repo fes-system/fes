@@ -18,6 +18,9 @@ public:
 	virtual ~MisterSdBackend() {}
 	// The bytes of one block on this slot; core_block is what hps_io reports.
 	virtual std::size_t BlockBytes(unsigned slot, std::size_t core_block) const { (void)slot; return core_block; }
+	// Whether the core stores this slot's words as fast as they are strobed.
+	// The NES writes a save to SDRAM as it arrives, and would lose words.
+	virtual bool TakesBurst(unsigned slot) const { (void)slot; return false; }
 	// Fills data, which arrives zeroed. A slot with nothing mounted leaves it
 	// so: the core still gets its block, or it waits forever.
 	virtual void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) = 0;

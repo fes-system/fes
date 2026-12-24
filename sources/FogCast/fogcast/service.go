@@ -287,6 +287,7 @@ type Service struct {
 	pceCDSystemCard   string
 	megaCDBIOS        string
 	neoGeoBIOS        string
+	n64Boot           string
 	psxBIOS           string
 	dreamcastBIOS     string
 	dreamcastFlash    string

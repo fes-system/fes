@@ -3,13 +3,17 @@
 
 #include "native/de25_mister_shell.hpp"
 #include "native/mister_arcade.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/sha256.hpp"
 
 #include <assert.h>
+#include <functional>
 #include <stdio.h>
 #include <stdlib.h>
+#include <thread>
 #include <unistd.h>
+#include <utility>
 
 #include <algorithm>
 #include <array>
@@ -45,6 +49,7 @@ public:
 		case FesMisterShellControlOffset: *value = run; break;
 		case FesMisterShellGpoOffset: *value = gpo; break;
 		case FesMisterShellGpiOffset:
+			if (during_read) std::exchange(during_read, nullptr)();
 			// The first reads after a write still show the last word.
 			if (stale) { --stale; *value = gpi_before; } else *value = gpi;
 			break;
@@ -61,6 +66,16 @@ public:
 			if (!uart.empty()) { uart.erase(0, 1); uart_overflow = false; }
 			break;
 		case FesMisterShellAspectOffset: *value = aspect; break;
+		case FesMisterShellAudioCapCsrOffset: {
+			const std::uint32_t level = std::uint32_t(audio_fifo.size());
+			*value = audio_cap_magic << 16 | (audio_fifo.empty() ? (1u << 12) : 0u) |
+				(audio_overflow ? FesMisterShellAudioCapOverflow : 0u) | (level & FesMisterShellAudioCapLevelMask);
+			break;
+		}
+		case FesMisterShellAudioCapPopOffset:
+			if (audio_fifo.empty()) { *value = 0; }
+			else { *value = audio_fifo.front(); audio_fifo.erase(audio_fifo.begin()); }
+			break;
 		case FesMisterShellReplyOffset:
 			// The reply completes display_latency reads after the command.
 			if (display_busy && !--display_busy && !display_hang) {
@@ -78,6 +93,10 @@ public:
 	{
 		if (offset == FesMisterShellControlOffset) { run = value & 1; return {}; }
 		if (offset == FesMisterShellFaultOffset) { fault &= ~value; return {}; }
+		if (offset == FesMisterShellAudioCapCsrOffset) {
+			if (value & FesMisterShellAudioCapClear) { audio_fifo.clear(); audio_overflow = false; ++audio_clears; }
+			return {};
+		}
 		if (Burst() && offset == FesMisterShellFileDataOffset) {
 			if (bank.size() == FesMisterShellFileBankWords) { fault |= FesMisterShellFaultFile; return {}; }
 			bank.push_back(std::uint16_t(value));
@@ -85,7 +104,14 @@ public:
 			return {};
 		}
 		if (Burst() && offset == FesMisterShellFileCommitOffset) {
-			// The words drain only into a 0x54 command with the strobe low.
+			// The words drain only into a 0x54 command with the strobe low,
+			// or from 1.11 into a sector's 0x17.
+			if (Sector() && !(gpo & FesMisterShellGpStrobeMask) && value && value <= bank.size()) {
+				for (std::uint32_t i = 0; i < value; ++i) { ++count; sector_words.push_back(bank[i]); }
+				bank.clear();
+				++commits;
+				return {};
+			}
 			const bool open = (gpo & FesMisterShellGpFileSelectMask) && !(gpo & FesMisterShellGpStrobeMask) &&
 				count >= 0 && !files.empty() && files.back()[0] == 0x54;
 			if (!open || value == 0 || value > bank.size()) { fault |= FesMisterShellFaultFile; return {}; }
@@ -110,6 +136,11 @@ public:
 		return {};
 	}
 	bool Burst() const { return (version & 0xffffu) >= 6; }
+	bool Sector() const
+	{
+		return (version & 0xffffu) >= 11 && (gpo & FesMisterShellGpUserSelectMask) && count >= 0 &&
+			(command & 0xffu) == 0x17;
+	}
 	void Step(std::uint32_t old, std::uint32_t now)
 	{
 		if (deaf) return;
@@ -130,6 +161,7 @@ public:
 			if (++count == 0) { command = word & 0xff; ack_slot = word >> 8; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
 			else if (command == 0x14) dout = count <= int(config.size()) ? std::uint8_t(config[count - 1]) : 0;
 			else if (command == 0x2e) dout = count == 1 ? osd_mask : 0;
+			else if (command == 0x17 && !sd_core) { sector_words.push_back(word); dout = 0; }
 			else if (sd_core) dout = Sd(word);
 			else dout = 0;
 			if (command == 0x1e && count >= 1 && count <= 8) status[count - 1] = word;
@@ -193,6 +225,7 @@ public:
 	std::uint16_t save_bit = 0, mounted = 0;
 	std::uint32_t mount_size = 0;
 	int reading = -1, writing = -1, sector = -1;
+	std::vector<std::uint16_t> sector_words;
 	// The slot the core's requests are for, and the one the host acknowledged.
 	int drive = 0, ack_slot = 0;
 	std::vector<std::uint16_t> times;
@@ -214,6 +247,11 @@ public:
 	std::string config = "Template;;O1,Aspect ratio,4:3,16:9;";
 	std::string uart;
 	bool uart_overflow = false;
+	std::uint32_t audio_cap_magic = FesMisterShellAudioCapMagic;
+	std::vector<std::uint32_t> audio_fifo;
+	unsigned audio_clears = 0;
+	bool audio_overflow = false;
+	std::function<void()> during_read; // run once, inside the next GPI read
 	bool wide = false;
 	std::uint16_t osd_mask = 0;
 	// Each file I/O command as the core received it, command word first.
@@ -764,6 +802,30 @@ void TestFileDataBurstsFromShellOneSix()
 	assert(fake.files.size() == writes);
 }
 
+// From 1.11 a sector's words can go through the burst as well, behind the
+// 0x17 strobe; an older image takes them a word a strobe.
+void TestSectorDataBurstsFromShellOneEleven()
+{
+	std::vector<std::uint16_t> request{0x117};
+	for (unsigned i = 0; i < 1176; ++i) request.push_back(std::uint16_t(i * 5 + 1));
+	for (const std::uint32_t minor : {10u, 11u}) {
+		FakeShell fake;
+		fake.version = FesMisterShellABIMajor << 16 | minor;
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		assert(shell.Identify(0, 100).ok() && shell.SynchronizeCore(100).ok());
+		assert(shell.WriteSectorBurst(request, 100).ok());
+		// 1176 words: a whole bank and one of 152.
+		assert(fake.commits == (minor == 11 ? 2 : 0));
+		assert(fake.command == 0x17 && fake.ack_slot == 1 && std::equal(request.begin() + 1, request.end(),
+			fake.sector_words.begin(), fake.sector_words.end()));
+		assert(fake.fault == 0 && !fake.dropped && (fake.gpo & FesMisterShellGpUserSelectMask) == 0);
+		// Every other user command stays on GP.
+		assert(shell.Exchange(kUserIoTarget, {0x117, 1, 2}, nullptr, 100).ok());
+		assert(fake.commits == (minor == 11 ? 2 : 0));
+	}
+}
+
 void TestAWideCoreTakesWordsLowByteFirst()
 {
 	FakeShell fake;
@@ -868,6 +930,136 @@ void TestTheSnesCoreLoadsMainsImage()
 				sent.push_back(std::uint8_t(words[i] >> 8));
 			}
 	assert(sent == image);
+}
+
+// A cartridge image with an ID and revision, as a .z64 has it.
+std::vector<std::uint8_t> N64Rom(const char* id, std::uint8_t revision = 0)
+{
+	std::vector<std::uint8_t> rom(8192);
+	for (std::size_t i = 0; i < rom.size(); ++i) rom[i] = std::uint8_t(i * 7 + (i >> 8));
+	const std::uint8_t head[] = {0x80, 0x37, 0x12, 0x40};
+	std::copy(head, head + 4, rom.begin());
+	std::fill(rom.begin() + 0x34, rom.begin() + 0x3b, 0);
+	std::copy(id, id + 4, rom.begin() + 0x3b);
+	rom[0x3f] = revision;
+	return rom;
+}
+
+void TestAnN64RomIsPutInCartridgeOrder()
+{
+	const auto z64 = N64Rom("NSME");
+	auto v64 = z64, n64 = z64;
+	for (std::size_t i = 0; i < z64.size(); ++i) {
+		v64[i] = z64[i ^ 1];
+		n64[i] = z64[i ^ 3];
+	}
+	MisterN64Game game;
+	for (auto rom : {z64, v64, n64}) {
+		assert(MisterN64Prepare(&rom, &game).ok());
+		assert(rom == z64);
+	}
+	auto other = z64;
+	other[0] = 0x12;
+	assert(!MisterN64Prepare(&other, &game).ok());
+	std::vector<std::uint8_t> cut(z64.begin(), z64.begin() + 4095);
+	assert(!MisterN64Prepare(&cut, &game).ok());
+}
+
+void TestAnN64GamesSettingsComeFromTheDatabaseThenTheRom()
+{
+	MisterN64Game game;
+	// Super Mario 64 by its cartridge ID: a 4 Kbit EEPROM. The
+	// later release (revision 3) is an earlier line, with a Rumble Pak.
+	auto rom = N64Rom("NSME");
+	assert(MisterN64Prepare(&rom, &game).ok());
+	assert(game.known && game.save == 1 && !game.rumble_pak && !game.controller_pak && !game.pal);
+	assert(MisterN64SaveBytes(game) == 512);
+	rom = N64Rom("NSMJ", 0x03);
+	assert(MisterN64Prepare(&rom, &game).ok() && game.rumble_pak);
+	// A European one: the region is the ID's last letter, and the boot code
+	// here is no known one, so the chip is the usual one of that region.
+	rom = N64Rom("NSMP");
+	assert(MisterN64Prepare(&rom, &game).ok() && game.known && game.pal && game.cic == 2);
+	// Homebrew's own header: SRAM (3) and a clock, paks in ports 1 and 2.
+	rom = N64Rom("NED?", 0x31);
+	rom[0x34] = 1;
+	rom[0x35] = 2;
+	assert(MisterN64Prepare(&rom, &game).ok());
+	assert(!game.known && game.save == 3 && game.clock && game.rumble_pak && game.controller_pak && game.cic == 1);
+	assert(MisterN64SaveBytes(game) == (32u << 10) + (128u << 10));
+	// Nothing known: no save.
+	rom = N64Rom("????");
+	assert(MisterN64Prepare(&rom, &game).ok() && !game.known && game.save == 0 && MisterN64SaveBytes(game) == 0);
+}
+
+void TestANewN64SaveHasFormattedPaks()
+{
+	MisterN64Game game;
+	game.save = 5;
+	game.controller_pak = true;
+	const auto image = MisterN64BlankSave(game);
+	assert(image.size() == (256u << 10) && image[0] == 0xff && image[(128u << 10) - 1] == 0xff);
+	for (std::size_t pak = 128u << 10; pak < image.size(); pak += 32u << 10) {
+		// The core's words are byte-reversed.
+		const auto at = [&](std::size_t i) { return image[pak + (i ^ 3)]; };
+		for (const std::size_t block : {0x20u, 0x60u, 0x80u, 0xc0u}) {
+			unsigned sum = 0;
+			for (std::size_t i = 0; i < 28; i += 2) sum += unsigned(at(block + i)) << 8 | at(block + i + 1);
+			assert((unsigned(at(block + 28)) << 8 | at(block + 29)) == (sum & 0xffff));
+			assert((unsigned(at(block + 30)) << 8 | at(block + 31)) == ((0xfff2 - sum) & 0xffff));
+		}
+		unsigned free = 0, check = 0;
+		for (std::size_t i = 2; i < 256; ++i) check += at(0x100 + i);
+		for (std::size_t i = 0; i < 128; ++i) free += at(0x100 + 2 * i + 1) == 3 && i;
+		assert(free == 123 && at(0x101) == (check & 0xff));
+		for (std::size_t i = 0; i < 256; ++i) assert(at(0x100 + i) == at(0x200 + i));
+	}
+}
+
+constexpr const char* kN64Config = "N64;SS3E000000:200000;FS1,N64z64n64v64;-;R[40],Reload Backup RAM;R[41],Save Backup RAM;"
+	"P1,Video & Audio;P1O[8:7],Stereo Mix,None,25%,50%,100%;P2,System settings;P2O[68:65],CIC,6101,6102;"
+	"P3,Debug settings;P3O[93],Instr Cache,On,Off;J1,A,B,Start,L,R,Z,C Up,C Right,C Down,C Left,Softreset;"
+	"jn,A,B,Start,L,R,Select,-,-,X,Y;";
+
+void TestTheN64CoreGetsItsGamesSettingsBeforeTheRom()
+{
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = kN64Config;
+	FixedClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	IdentifyAndStart(driver, descriptor);
+	const auto rom = N64Rom("NSME");
+	auto swapped = rom;
+	for (std::size_t i = 0; i < rom.size(); ++i) swapped[i] = rom[i ^ 1];
+	assert(driver.KeepsSave(swapped));
+	assert(!driver.KeepsSave(N64Rom("????")));
+	assert(driver.LoadMedia(swapped, 100).ok());
+	std::vector<std::uint8_t> sent;
+	for (const auto& words : fake.files)
+		if (words.size() > 1 && words[0] == 0x54)
+			for (std::size_t i = 1; i < words.size(); ++i) {
+				sent.push_back(std::uint8_t(words[i]));
+				sent.push_back(std::uint8_t(words[i] >> 8));
+			}
+	assert(sent == rom);
+	// Bits 64-79: CIC 1 (6102) and a 4 Kbit EEPROM. Pad 1 has no pak.
+	const auto& status = fake.status;
+	assert(status[4] == (1u << 1 | 1u << 11) && status[5] == 0 && status[3] == 0);
+	// The port's jn line puts Z on Select, C Down on X and C Left on Y.
+	const std::pair<std::uint16_t, std::uint16_t> pads[] = {{kMisterShellPadA, 1u << 4}, {kMisterShellPadB, 1u << 5},
+		{kMisterShellPadStart, 1u << 6}, {kMisterShellPadL, 1u << 7}, {kMisterShellPadR, 1u << 8},
+		{kMisterShellPadSelect, 1u << 9}, {kMisterShellPadX, 1u << 12}, {kMisterShellPadY, 1u << 13}};
+	for (const auto& pad : pads) {
+		std::uint32_t bits = 0;
+		for (const auto& entry : MisterJoystickMap(kN64Config)) if (entry.first & pad.first) bits |= entry.second;
+		assert(bits == pad.second);
+	}
+	// The loader decides the boot chip, so FES does not offer it, nor the debug page.
+	const auto options = MisterOptions(kN64Config, 0, false);
+	assert(options.size() == 1 && options[0].label == "Stereo Mix");
 }
 
 void PutLe32(std::vector<std::uint8_t>* bytes, std::size_t at, std::uint32_t value)
@@ -1025,6 +1217,29 @@ void TestANeoGeoContainerIsCheckedBeforeAnyDownload()
 
 // A bound container is read whole from the staged file, past the stream
 // snapshot's 32 MiB, and must still be the library media it names.
+void TestABoundN64StreamPastTheSnapshotIsReadWhole()
+{
+	// The stream snapshot stops at 32 MiB; a 64 MiB cartridge with its boot
+	// ROMs is the largest bound stream.
+	assert(kMisterN64MaximumBytes > (32u << 20));
+	char name[] = "/tmp/n64-bound-XXXXXX";
+	const int fd = mkstemp(name);
+	assert(fd >= 0);
+	std::vector<std::uint8_t> bytes((33u << 20) + 2004);
+	for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = std::uint8_t(i * 29 + (i >> 11));
+	assert(write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size()));
+	close(fd);
+	FixedClock clock;
+	std::vector<std::uint8_t> stream;
+	assert(MisterN64ReadBound(name, bytes.size(), clock, 2, &stream).ok());
+	assert(stream == bytes);
+	assert(!MisterN64ReadBound(name, bytes.size() - 1, clock, 2, &stream).ok());
+	assert(!MisterN64ReadBound(name, bytes.size(), clock, 1, &stream).ok());
+	assert(!MisterN64ReadBound(name, kMisterN64MaximumBytes + 1, clock, 2, &stream).ok());
+	assert(!MisterN64ReadBound("relative", bytes.size(), clock, 2, &stream).ok());
+	unlink(name);
+}
+
 void TestABoundNeoGeoContainerIsReadWholeAndChecked()
 {
 	char name[] = "/tmp/neogeo-bound-XXXXXX";
@@ -1726,10 +1941,117 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);
 }
 
+void TestAnN64GameThatSavedNothingStillStops()
+{
+	// The core writes its save only once the game has changed it. A game
+	// stopped before that keeps the save it was given, and the stop succeeds.
+	FakeShell fake;
+	fake.wide = true;
+	fake.config = kN64Config;
+	fake.sd_core = true;
+	fake.saves = false;
+	fake.ram.assign(512, 0);
+	SteppingClock clock;
+	De25MisterShellSpi shell(fake, clock);
+	De25MisterShellCoreDriver driver(shell);
+	const CoreDescriptor descriptor = Descriptor();
+	CoreDriverContext context;
+	context.descriptor = &descriptor;
+	assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+	std::vector<std::uint8_t> save, saved;
+	assert(driver.LoadCartridge(N64Rom("NSME"), &save, ~0ull).ok());
+	assert(save.size() == 512 && fake.mounted == 1 && fake.mount_size == 512);
+	assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == save);
+	assert(driver.Quiesce(context, ~0ull).error.ok());
+}
+
+void TestStereoAudioCaptureFifoFromShellOneTen()
+{
+	// An older shell must never have these offsets touched: they fault before
+	// 1.10.
+	for (const std::uint16_t minor : {std::uint16_t(7), std::uint16_t(8), std::uint16_t(9)}) {
+		FakeShell fake;
+		fake.version = 0x00010000u | minor;
+		fake.audio_fifo = {0x12345678u};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = minor;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		assert(driver.Start(ctx, 1000).error.ok());
+		fake.reads.clear();
+		std::int16_t buf[8]{};
+		std::size_t got = 99;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(got == 0 && fake.audio_clears == 0);
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapCsrOffset) == fake.reads.end());
+		assert(std::find(fake.reads.begin(), fake.reads.end(), FesMisterShellAudioCapPopOffset) == fake.reads.end());
+	}
+	// 1.10 shell gates capture on active Start()..Quiesce() and preserves distinct stereo L/R.
+	{
+		FakeShell fake;
+		fake.version = FesMisterShellVersion;
+		fake.audio_fifo = {0x12345678u, 0x80017fffu};
+		FixedClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		CoreDescriptor d = Descriptor();
+		d.abi.minor = 10;
+		CoreDriverContext ctx;
+		ctx.descriptor = &d;
+		std::int16_t buf[8]{};
+		std::size_t got = 0;
+		driver.BeginSession();
+		assert(driver.Identify(ctx, 1000).error.ok());
+		// Before Start(): unavailable.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		assert(driver.Start(ctx, 1000).error.ok());
+		// Active stereo drain.
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2);
+		assert(buf[0] == 0x1234 && buf[1] == 0x5678);
+		assert(buf[2] == static_cast<std::int16_t>(0x8001) && buf[3] == 0x7fff);
+		// clear_first clears FIFO before draining.
+		fake.audio_fifo = {0x11112222u};
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, true) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 0 && fake.audio_clears == 1);
+		// A filled FIFO gives the frames it kept, then restarts.
+		fake.audio_fifo = {0x00010002u, 0x00030004u, 0x00050006u};
+		fake.audio_overflow = true;
+		assert(driver.ReadAudioCaptureFifo(buf, 2, &got, false) == Hardware::AudioCaptureFifoRead::ok);
+		assert(got == 2 && fake.audio_clears == 1);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::overflowed);
+		assert(got == 1 && buf[0] == 5 && buf[1] == 6 && fake.audio_clears == 2);
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 0);
+		// A command to the core, however long, does not keep the reader out.
+		bool read_during = false;
+		fake.during_read = [&] {
+			std::thread([&] {
+				fake.audio_fifo = {0x00070008u};
+				read_during = driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::ok && got == 1;
+			}).join();
+		};
+		assert(driver.SetButtons(ctx, 1, 1000).error.ok());
+		assert(read_during);
+		// Magic mismatch fails cleanly.
+		fake.audio_cap_magic = 0xdead;
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+		fake.audio_cap_magic = FesMisterShellAudioCapMagic;
+		// After Quiesce(): unavailable.
+		assert(driver.Quiesce(ctx, 1000).error.ok());
+		assert(driver.ReadAudioCaptureFifo(buf, 4, &got, false) == Hardware::AudioCaptureFifoRead::unavailable);
+	}
+}
+
 int main()
 {
 	TestTheCoresPictureShapeIsRead();
 	TestAnArcadeGameTurnsThePicture();
+	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
@@ -1757,16 +2079,23 @@ int main()
 	TestTheFirstFileEntryIsWhereMainSendsAFile();
 	TestAFileGoesToTheFirstEntryAsMainSendsIt();
 	TestFileDataBurstsFromShellOneSix();
+	TestSectorDataBurstsFromShellOneEleven();
 	TestAWideCoreTakesWordsLowByteFirst();
 	TestACoreWithoutAFileEntryRefusesMedia();
 	TestTheSnesImageIsMainsBlockThenTheRomMirroredToAPowerOfTwo();
 	TestTheSnesBlockNamesTheMapAndChip();
 	TestTheSnesCoreLoadsMainsImage();
+	TestAnN64RomIsPutInCartridgeOrder();
+	TestAnN64GamesSettingsComeFromTheDatabaseThenTheRom();
+	TestANewN64SaveHasFormattedPaks();
+	TestTheN64CoreGetsItsGamesSettingsBeforeTheRom();
 	TestTheBootPlanReadsTheUsersBootRoms();
 	TestABootRomGoesBeforeTheFile();
 	TestTheNeoGeoPlanIsMainsOrderWithItsQuirks();
 	TestANeoGeoContainerIsCheckedBeforeAnyDownload();
 	TestTheNeoGeoReordersAreMains();
+	TestABoundN64StreamPastTheSnapshotIsReadWhole();
+	TestAnN64GameThatSavedNothingStillStops();
 	TestABoundNeoGeoContainerIsReadWholeAndChecked();
 	TestTheNeoGeoCoreLoadsInResetAndRuns();
 	TestATwoChipImageGivesTheNeoGeoCore128MB();

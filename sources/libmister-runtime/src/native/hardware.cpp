@@ -14,6 +14,7 @@
 #include "native/core_package.hpp"
 #include "native/de25_core_contract.hpp"
 #include "native/de25_mister_shell.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/core_composition.hpp"
@@ -1491,10 +1492,11 @@ Capabilities NativeHardware::capabilities() const
      result.media_stream.interface = {item.id, 1, 0};
      result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
      // A bound PSX disc is a raw CD stream; a bound Neo Geo cartridge is
-     // its FESNEO1 container.
+     // its FESNEO1 container; N64 cartridges reach 64 MiB.
      const std::string& core = active_package_->info().descriptor.core.id;
      result.media_stream.max_bytes = core == kMisterPsxCoreId ? kRawCdMaximumBytes :
-      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
+      core == kMisterNeoGeoCoreId ? kMisterNeoGeoMaximumBytes :
+      core == kMisterN64CoreId ? kMisterN64MaximumBytes : generated::FesSimpleComputerMediaStreamMaxBytes;
      result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
     }
    }
@@ -1863,29 +1865,48 @@ Error NativeHardware::LoadMisterShellMedia(const std::string& path, std::uint32_
 		if (!error.ok()) return error;
 		return active_driver_->LoadMedia(container, deadline);
 	}
-	ComputerMediaSnapshot snapshot;
-	Error error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
-		generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
-	if (snapshot.size() != size)
-		return {ErrorCode::invalid_request, "media size does not match request", "request"};
-	std::vector<std::uint8_t> bytes(size);
-	error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
-	if (!error.ok()) return WithPhase(error, "request");
+	const bool n64 = !cartridge.game_id.empty() && active_package_ &&
+		active_package_->info().descriptor.core.id == kMisterN64CoreId;
+	std::vector<std::uint8_t> bytes;
+	Error error;
+	// The game's digest is its own file's, without the user's boot ROMs.
+	const auto game_is_the_librarys = [&]() -> Error {
+		MisterBootLoad boot;
+		const Error planned = MisterBootPlan(bytes, &boot);
+		if (!planned.ok()) return planned;
+		Sha256 digest;
+		digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
+		if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		return {};
+	};
+	if (n64) {
+		// An N64 cartridge can pass the 32 MiB the stream snapshot holds, so
+		// the staged file is read whole and always checked against its digest.
+		error = MisterN64ReadBound(path, size, clock_, deadline, &bytes);
+		if (error.ok()) error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	} else {
+		ComputerMediaSnapshot snapshot;
+		error = snapshot.Prepare(path, generated::FesSimpleComputerMediaStreamMinBytes,
+			generated::FesSimpleComputerMediaStreamMaxBytes, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		if (snapshot.size() != size)
+			return {ErrorCode::invalid_request, "media size does not match request", "request"};
+		bytes.resize(size);
+		error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+	}
 	if (cartridge.game_id.empty() || !active_package_ || !active_driver_->KeepsSave(bytes)) {
 		error = active_driver_->AdmitMedia(bytes, nullptr, deadline);
 		if (!error.ok()) return error;
 		release_save();
 		return active_driver_->LoadMedia(bytes, deadline);
 	}
-	// The game's digest is its own file's, without the user's boot ROMs.
-	MisterBootLoad boot;
-	error = MisterBootPlan(bytes, &boot);
-	if (!error.ok()) return error;
-	Sha256 digest;
-	digest.Update(bytes.data() + boot.file_offset, bytes.size() - boot.file_offset);
-	if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
-		return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+	if (!n64) {
+		error = game_is_the_librarys();
+		if (!error.ok()) return error;
+	}
 	const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
 	std::unique_ptr<MediaDataFile> file;
 	MediaDiskRecord record;

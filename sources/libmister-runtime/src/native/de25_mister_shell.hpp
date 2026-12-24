@@ -47,6 +47,7 @@ public:
 	Error SynchronizeCore(std::uint64_t absolute_deadline_ms) override;
 	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& request,
 		std::vector<std::uint16_t>* response, std::uint64_t absolute_deadline_ms) override;
+	Error WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t absolute_deadline_ms) override;
 	// The image is a fes.mister-shell of the runtime's major, offering at
 	// least the minor its package declares.
 	Error Identify(std::uint16_t declared_minor, std::uint64_t absolute_deadline_ms);
@@ -68,16 +69,25 @@ public:
 	// 0 before: 1 clockwise, 2 anticlockwise, 3 upside down). An older image has
 	// no ASPECT register and says it is unsupported.
 	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
+	std::uint16_t minor() const { return minor_; }
+	// Non-blocking drain of interleaved 48 kHz stereo signed-16 PCM frames
+	// from the 1.10 0x4143 capture FIFO (0x38 / 0x3c). Images older than 1.10
+	// return unavailable without touching those offsets. When the FIFO has
+	// filled, the frames it kept come first, then it restarts: overflowed.
+	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
+		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);
 	std::uint64_t NowMs() const { return clock_.NowMs(); }
 	bool WallTime(std::time_t* now, std::tm* local) const { return clock_.WallTime(now, local); }
 private:
 	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Transfer(std::uint8_t target, const std::vector<std::uint16_t>& request,
+		std::vector<std::uint16_t>* response, bool burst, std::uint64_t deadline);
 	Error Burst(const std::uint16_t* words, std::size_t count, std::uint64_t deadline);
 	Error Expired(std::uint64_t deadline) const;
 	Mmio& mmio_;
 	Clock& clock_;
 	std::uint32_t gpo_ = 0;
-	std::uint16_t minor_ = 0;
+	std::atomic<std::uint16_t> minor_{0};
 };
 
 // The session display's command channel: the shell's DISPLAY and REPLY
@@ -266,6 +276,10 @@ public:
 	// Once a file is loaded, one that retunes the memory clock is only
 	// reported back, for the caller to set before the next launch's file.
 	Error SetOption(unsigned low, unsigned value, std::uint64_t deadline);
+	// Non-blocking drain of the 1.10 0x4143 stereo capture FIFO while the core
+	// is actively running. Returns busy on mutex contention.
+	Hardware::AudioCaptureFifoRead ReadAudioCaptureFifo(std::int16_t* stereo_out,
+		std::size_t max_frames, std::size_t* frames_read, bool clear_first = false);
 private:
 	Error Status(bool reset, std::uint64_t deadline);
 	// Upstream's 128-bit status: the session's bits, reset (bit 0) and, for
@@ -277,8 +291,11 @@ private:
 	bool Mounts(std::uint32_t mask, MisterMountEntry* entry) const;
 	Error MountDisk(const MisterMountEntry&, const std::uint8_t* data, std::size_t size,
 		const std::vector<std::uint8_t>* save, std::uint64_t deadline);
-	Error Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
-	Error SendGame(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// An empty save becomes the blank image of a core that needs a formatted one.
+	Error Load(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	Error SendGame(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save, std::uint64_t deadline);
+	// The N64 core's ROM and per-game settings (mister_n64.hpp).
+	Error PrepareN64(std::vector<std::uint8_t>* rom, std::vector<std::uint8_t>* save, std::uint64_t deadline);
 	Error OsdMask(std::uint16_t* mask, std::uint64_t deadline);
 	Error ReadPsxCard(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
@@ -295,12 +312,17 @@ private:
 	void StartSd();
 	void RunSd();
 	void StopSd();
+	void SetAudioRunning(bool running);
 	void EndUartLine(bool overflow, std::vector<ConsoleLine>* lines);
 	De25MisterShellSpi& shell_;
 	De25MisterShellDisplay* display_;
 	std::mutex mutex_;
 	bool shell_seen_ = false;
 	bool identified_ = false;
+	// The capture FIFO holds 43 ms, less than a disc or save request may hold
+	// mutex_, so the audio reader takes only this one. Taken after mutex_.
+	std::mutex audio_mutex_;
+	bool audio_running_ = false;
 	std::string config_;
 	std::string extension_;
 	// hps_io's WIDE: the file port takes 16-bit words, low byte first.

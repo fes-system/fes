@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/targetclient"
 )
@@ -127,7 +128,7 @@ func (s *Service) monitorTargetTick(ctx context.Context, nextInventory *time.Tim
 		return
 	}
 	current := now()
-	if current.Before(*nextInventory) {
+	if current.Before(*nextInventory) || kitquiet.Job() != "" {
 		return
 	}
 	*nextInventory = current.Add(meshInventoryInterval)

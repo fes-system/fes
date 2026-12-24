@@ -266,6 +266,22 @@ uses for Hold kit. Turning the mode on or off runs the image's
 `/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
 says `"enabled": true`. A kit host without the route shows none of this.
 
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -362,7 +378,8 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   titlebar drag, bottom-right resize corner (`320×180` minimum), and
   mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
-    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons
+    (including `Type...`, which opens the inline command prompt with OSK).
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
@@ -387,7 +404,7 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
     (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
     `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, and attached pad list alongside `usb`).
+    command, attached pad list, and gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -404,7 +421,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
   Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
   backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
-  zoom, and `Y` toggles the `Workbench` menu).
+  zoom, and `Y` toggles the `Workbench` menu). All inline text prompts
+  (including Shell `Type...`) embed an interactive On-Screen Keyboard
+  navigable by gamepad (`D-pad` focus, `A` type key, `X` backspace, `LB`/`RB`
+  letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
+  confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
+  `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
+  **Settings → Developer Mode** whenever SSH is configured but not running.
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -489,6 +512,13 @@ save, and it still refuses a cartridge whose P and sprites do not fit the shell'
 SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
+
+The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
+on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
+console's byte order and joins it with the user's own console boot ROMs from
+`firmware.n64_boot` into one FESBOOT1 stream. The runtime loads both and sets
+the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
+database (`src/native/mister_n64.cpp`).
 
 The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
 zips they read. A launch resolves the installed `mister.<rbf>` package from
@@ -3083,10 +3113,19 @@ The host session service owns lifecycle mutations; the kit launcher never
 creates a second hostless owner when the configured host is unavailable.
 
 Renew and release use empty POST bodies at `/v1/kit/renew` and
-`/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
+`/v1/kit/release`. `POST /v1/kit/release` acknowledges revocation while cleanup
+runs asynchronously (`revoking`). `POST /v1/kit/claim` and
+`POST /v1/kit/local/claim` wait up to 2 seconds (bounded by the request
+context) when the lease is transiently `revoking` and retry once after cleanup
+settles to `free`, while still rejecting a `held` lease immediately with
+`409 KIT_LEASE_BUSY`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+runtime Stop. When `Stop` returns `BUSY` because another brief transition
+(such as unleased `InspectCore`) holds the coordinator lock, lease cleanup
+retries until the lock clears or the cleanup deadline expires rather than
+blocking the lease, and `InspectCore` waits up to 2 seconds for a brief
+in-flight transition to finish before returning `BUSY`. If initial peripheral neutralization fails before Stop and Stop
 then reaches idle, lease cleanup retries peripheral neutralization once against
 that idle state before blocking the lease; unconfirmed input or unrecovered
 close failures still block. Ownership becomes available only after successful
@@ -5788,7 +5827,8 @@ Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
 - **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
-  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`; for a
+  running core `auto` is the raw frame, turned the way up it is shown), receives
   a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
   over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
   count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).

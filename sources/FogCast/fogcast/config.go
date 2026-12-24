@@ -187,7 +187,10 @@ type FirmwareConfig struct {
 	MegaCDBIOS      string
 	// NeoGeoBIOS is the user's own Neo Geo BIOS folder (sp-s2.sp1 or
 	// neo-epo.sp1, 000-lo.lo, sfix.sfx); empty offers no Neo Geo launch.
-	NeoGeoBIOS     string
+	NeoGeoBIOS string
+	// N64Boot is the folder of the user's own N64 boot ROMs (boot.rom for
+	// NTSC, boot1.rom for PAL); empty offers no N64 launch.
+	N64Boot        string
 	PsxBIOS        string
 	DreamcastBIOS  string
 	DreamcastFlash string
@@ -267,6 +270,7 @@ type fileFirmware struct {
 	PceCDSystemCard string            `toml:"pce_cd_system_card"`
 	MegaCDBIOS      string            `toml:"mega_cd_bios"`
 	NeoGeoBIOS      string            `toml:"neogeo_bios"`
+	N64Boot         string            `toml:"n64_boot"`
 	PsxBIOS         string            `toml:"psx_bios"`
 	DreamcastBIOS   string            `toml:"dreamcast_bios"`
 	DreamcastFlash  string            `toml:"dreamcast_flash"`

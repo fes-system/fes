@@ -16,6 +16,8 @@ func (s *Service) directCDEntry(ctx context.Context, game catalog.Game) (catalog
 		core, profile, name, bios = "mister.megacd", protocol.MegaCDProfile, "MiSTer Sega CD", s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		core, profile, name, bios, media = "mister.neogeo", protocol.MisterShellProfile, "MiSTer Neo Geo", s.neoGeoBIOS, "cartridge"
+	case protocol.N64Platform:
+		core, profile, name, bios, media = protocol.MisterN64Core, protocol.MisterShellProfile, "MiSTer N64", s.n64Boot, "cartridge"
 	case protocol.DreamcastPlatform:
 		core, profile, name, bios = protocol.DreamcastCore, protocol.DreamcastProfile, "Dreamcast", s.dreamcastBIOS
 	case protocol.PsxPlatform:
@@ -71,6 +73,8 @@ func directMediaFile(game catalog.Game) bool {
 		return catalog.IsDreamcastImage(game.RelativePath)
 	case protocol.NeoGeoPlatform:
 		return catalog.IsNeoGeoCartridge(game.RelativePath)
+	case protocol.N64Platform:
+		return catalog.IsN64Cartridge(game.RelativePath)
 	case protocol.ArcadePlatform:
 		return catalog.IsArcadeGame(game.RelativePath)
 	}
@@ -78,7 +82,7 @@ func directMediaFile(game catalog.Game) bool {
 }
 
 // directCDPackageTakesDisc accepts an application that requires its media,
-// or a MiSTer shell port that streams its files, as the PSX and Neo Geo ports do.
+// or a MiSTer shell port that streams its files, as the PSX, Neo Geo and N64 ports do.
 func directCDPackageTakesDisc(d corepackage.Descriptor) bool {
 	if d.Core.ID == protocol.DreamcastCore {
 		return protocol.DeclaresDreamcast(d)
@@ -138,6 +142,8 @@ func (s *Service) readDirectCD(ctx context.Context, id string, core corepackage.
 		open, bios = catalog.OpenMegaCD, s.megaCDBIOS
 	case protocol.NeoGeoPlatform:
 		open, bios, what = catalog.OpenNeoGeo, s.neoGeoBIOS, "Neo Geo cartridge and BIOS"
+	case protocol.N64Platform:
+		open, bios, what = catalog.OpenN64, s.n64Boot, "N64 cartridge and boot ROM"
 	case protocol.DreamcastPlatform:
 		return nil, "", canonicalError(protocol.CodeUnsupportedOperation, nil)
 	case protocol.PsxPlatform:
