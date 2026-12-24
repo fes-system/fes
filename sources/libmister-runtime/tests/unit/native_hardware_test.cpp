@@ -1579,7 +1579,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	const mister::Capabilities capabilities = available.hardware.capabilities();
 	assert(capabilities.programming_profiles == std::vector<std::string>({
 		"development-contained-v1", "fes-gp-v1"}));
-	assert(capabilities.abis.size() == 5);
+	assert(capabilities.abis.size() == 6);
 	assert(capabilities.abis[0].id == "fes.application");
 	assert(capabilities.abis[0].interfaces.size() == 9);
 	assert(capabilities.abis[0].interfaces[1].id == "fes.expansion.coleco-bus");
@@ -1612,9 +1612,29 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 		"fes.rtc.wall-clock"});
 	std::sort(expected_11.begin(), expected_11.end());
 	assert(computer_11_interfaces == expected_11);
-	assert(capabilities.abis[3].id == "fes.simple-computer");
-	assert(capabilities.abis[3].interfaces[0].id == "fes.audio.pcm-s16-stereo-48k");
-	assert(capabilities.abis[4].id == "fes.simple-game");
+	const auto& core_v2 = capabilities.abis[3];
+	assert(core_v2.id == "fes.core" && core_v2.major == 2 && core_v2.minor == 0);
+	std::vector<std::string> core_v2_interfaces;
+	for (const auto& interface : core_v2.interfaces) {
+		assert(interface.major == 1 && interface.minor == 0);
+		core_v2_interfaces.push_back(interface.id);
+	}
+	assert(core_v2_interfaces == std::vector<std::string>({
+		"fes.audio.pcm-s16-stereo-48k",
+		"fes.input.gamepad",
+		"fes.input.keyboard",
+		"fes.input.keypad",
+		"fes.input.pointer",
+		"fes.memory.hps-ddr",
+		"fes.persist.state",
+		"fes.rtc.wall-clock",
+		"fes.storage.block",
+		"fes.storage.removable",
+		"fes.storage.rom-load",
+		"fes.video.scanout"}));
+	assert(capabilities.abis[4].id == "fes.simple-computer");
+	assert(capabilities.abis[4].interfaces[0].id == "fes.audio.pcm-s16-stereo-48k");
+	assert(capabilities.abis[5].id == "fes.simple-game");
 	assert(capabilities.media_units.empty());
 
 	Fixture unavailable;

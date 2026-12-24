@@ -88,7 +88,7 @@ class ConsistencyTest(unittest.TestCase):
 
     def test_selected_sources_and_validation_coverage(self):
         self.assertEqual(self.module.check(self.root, self.sources), {
-            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 48})
+            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 50})
         self.assertIn(
             ('testdata/core-bundle-v5', 'misteross', 'tests/fixtures/core-bundle-v5'),
             self.module.COPIED_TREES)
@@ -124,7 +124,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/platform/de10_nano.yaml',
             'packages/board/de25_nano.yaml',
             'packages/abi/fes_simple_game.yaml', 'packages/abi/fes_simple_computer.yaml',
-            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml', 'packages/abi/fes_mister_shell.yaml',
+            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml', 'packages/abi/fes_core.yaml', 'packages/abi/fes_mister_shell.yaml',
             'packages/programming/de10_nano.yaml', 'packages/programming/de25_nano.yaml', 'packages/programming/de25_embedded.yaml'})
 
     def test_pc_floppy_format_tables_agree(self):

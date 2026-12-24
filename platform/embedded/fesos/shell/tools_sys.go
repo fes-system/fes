@@ -578,9 +578,43 @@ func printNTPStatus(stdout io.Writer, st NTPStatus) {
 	}
 }
 
-func (s *Session) cmdUSB(stdout, stderr io.Writer) int {
+func (s *Session) cmdUSB(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	hw := s.cfg.Tools.Hardware
-	if hw == nil || hw.USBInfo == nil {
+	if hw == nil {
+		fmt.Fprintln(stderr, "usb: USB diagnostics unavailable")
+		return 1
+	}
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "eject":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: usb [status|eject]")
+			return 1
+		}
+		if hw.USBStorageEject == nil {
+			fmt.Fprintln(stderr, "usb eject: USB storage unavailable")
+			return 1
+		}
+		if err := hw.USBStorageEject(ctx); err != nil {
+			fmt.Fprintf(stderr, "usb eject: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "Ejected /usb0 (safe to remove)")
+		return 0
+	case "status":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "usage: usb [status|eject]")
+			return 1
+		}
+	default:
+		fmt.Fprintln(stderr, "usage: usb [status|eject]")
+		return 1
+	}
+
+	if hw.USBInfo == nil {
 		fmt.Fprintln(stderr, "usb: USB diagnostics unavailable")
 		return 1
 	}
@@ -594,11 +628,38 @@ func (s *Session) cmdUSB(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%-12s polls=%d errors=%d\n", "Metrics:", st.Polls, st.Errors)
 	if len(st.Devices) == 0 {
 		fmt.Fprintln(stdout, "Devices:     (none enumerated)")
-		return 0
+	} else {
+		fmt.Fprintf(stdout, "%-5s %-9s %-5s %-6s %s\n", "Addr", "VID:PID", "Class", "Speed", "Name")
+		for _, d := range st.Devices {
+			fmt.Fprintf(stdout, "%-5d %04x:%04x 0x%02x  %-6s %s\n", d.Address, d.Vendor, d.Product, d.Class, d.Speed, d.Name)
+		}
 	}
-	fmt.Fprintf(stdout, "%-5s %-9s %-5s %-6s %s\n", "Addr", "VID:PID", "Class", "Speed", "Name")
-	for _, d := range st.Devices {
-		fmt.Fprintf(stdout, "%-5d %04x:%04x 0x%02x  %-6s %s\n", d.Address, d.Vendor, d.Product, d.Class, d.Speed, d.Name)
+	if hw.USBStorageStatus != nil {
+		ds, ok := hw.USBStorageStatus()
+		if ok {
+			switch {
+			case ds.Mounted:
+				mode := "rw"
+				if !ds.Writable {
+					mode = "ro"
+				}
+				label := ds.Label
+				if label == "" {
+					label = "(unlabeled)"
+				}
+				fmt.Fprintf(stdout, "%-12s mounted (/usb0) label=%q %s/%s %s free=%s/%s addr=%d\n",
+					"Storage:", label, ds.Vendor, ds.Product, mode,
+					formatBytes(ds.FreeBytes), formatBytes(ds.TotalBytes), ds.Address)
+			case ds.Ejected:
+				fmt.Fprintln(stdout, "Storage:     ejected (safe to remove; re-plug to remount)")
+			case ds.Present && ds.Error != "":
+				fmt.Fprintf(stdout, "Storage:     error (addr=%d): %s\n", ds.Address, ds.Error)
+			case ds.Present:
+				fmt.Fprintf(stdout, "Storage:     mounting (addr=%d)...\n", ds.Address)
+			default:
+				fmt.Fprintln(stdout, "Storage:     no drive")
+			}
+		}
 	}
 	return 0
 }

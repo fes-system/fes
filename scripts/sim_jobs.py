@@ -4,19 +4,20 @@
     sim_jobs.py status
         Show each host's available RAM, CPU load and held Quartus slots.
 
-    sim_jobs.py pick [--no-burst] [--json]
-        Choose a host for simulations: idle local hosts first, spilling to
-        `fes-gcp-burst` when local hosts are loaded or running Quartus.
+    sim_jobs.py pick [--burst] [--json]
+        Choose a host for simulations: idle local hosts first. With --burst,
+        spill to the paid `fes-gcp-burst` when local hosts are loaded or
+        running Quartus.
 
     sim_jobs.py remote [--host auto|HOST] [--commit REV] [--core CORE...]
-                       [--tier smoke|full] [--jobs N] [--no-burst]
+                       [--tier smoke|full] [--jobs N] [--burst]
                        [--cap-minutes M] [-- TARGET...]
         Check a pushed commit out cleanly into detached worktrees under
         /data/projects/fes-sim on the chosen host, ensure pinned Verilator
         5.054 is built under /data/fes-verilator, and run the targets in
         parallel under one shared time cap with periodic heartbeats and
         completion notifications ($FES_SIM_NOTIFY or $FES_QUARTUS_NOTIFY).
-        Wakes `fes-gcp-burst` automatically when local hosts are busy and
+        With --burst, wakes `fes-gcp-burst` when local hosts are busy and
         ~/.config/fes/gcp-burst.toml (or /etc/fes/gcp-burst.toml) is present.
 """
 from __future__ import annotations
@@ -44,7 +45,7 @@ for path in (str(REPO), str(MISTEROSS_SCRIPTS)):
 from scripts import ci_simulations  # noqa: E402
 import gcp_burst  # noqa: E402
 
-LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 SIM_PROJECTS = "/data/projects/fes-sim"
@@ -205,9 +206,9 @@ def _rank_sim_host(p: dict) -> tuple:
     return (clean, is_local, headroom, p.get("available_kib", 0))
 
 
-def pick(*, timeout: float = 30, allow_burst: bool = True) -> tuple[str | None, list[dict], bool]:
+def pick(*, timeout: float = 30, allow_burst: bool = False) -> tuple[str | None, list[dict], bool]:
     """Return (host, probes, clean_ready). Prefers clean local hosts first,
-    spills to configured burst hosts when local hosts are busy."""
+    with allow_burst spills to configured burst hosts when local hosts are busy."""
     probes = [probe(host, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
     clean_local = [p for p in probes if is_clean_ready(p)]
     if clean_local:
@@ -490,7 +491,7 @@ def _dispatch(target: list[str], script: str = "") -> subprocess.Popen:
 
 
 def _select_host(asked: str, deadline: float, targets: list[str], commit: str, *,
-                 allow_burst: bool = True) -> tuple[str, list[dict]] | int:
+                 allow_burst: bool = False) -> tuple[str, list[dict]] | int:
     woke: set[str] = set()
     while True:
         left = max(deadline - time.monotonic(), 1.0)
@@ -547,7 +548,7 @@ def _select_host(asked: str, deadline: float, targets: list[str], commit: str, *
 
 def remote(host: str, revision: str, cores: list[str], explicit_targets: list[str], *,
            tier: str = "full", jobs: int | None = None, cap_minutes: float = DEFAULT_CAP_MINUTES,
-           allow_burst: bool = True) -> int:
+           allow_burst: bool = False) -> int:
     if host != "auto" and host not in HOSTS:
         raise SystemExit(f"unknown simulation host {host!r}; one of {', '.join(HOSTS)}")
     targets = expand_targets(cores, explicit_targets, tier=tier)
@@ -675,7 +676,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="probe simulation hosts")
     p_pick = sub.add_parser("pick", help="choose a simulation host")
-    p_pick.add_argument("--no-burst", action="store_true", help="probe local hosts only")
+    p_pick.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                        help="also consider the paid cloud burst host when local hosts are busy")
     p_pick.add_argument("--json", action="store_true")
     p_rem = sub.add_parser("remote", help="run Verilator targets on a build host")
     p_rem.add_argument("--host", default="auto")
@@ -684,18 +686,19 @@ def main(argv: list[str] | None = None) -> int:
     p_rem.add_argument("--tier", choices=ci_simulations.TIERS, default="full")
     p_rem.add_argument("--jobs", type=_positive_int, default=None, help="parallel targets on the chosen host")
     p_rem.add_argument("--cap-minutes", type=_positive_float, default=DEFAULT_CAP_MINUTES)
-    p_rem.add_argument("--no-burst", action="store_true", help="do not wake or spill to fes-gcp-burst")
+    p_rem.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                       help="wake and spill to the paid fes-gcp-burst when local hosts are busy")
     p_rem.add_argument("targets", nargs=argparse.REMAINDER)
 
     args = parser.parse_args(argv)
     if args.action == "status":
         return status()
     if args.action == "pick":
-        host, probes, ready = pick(allow_burst=not args.no_burst)
+        host, probes, ready = pick(allow_burst=args.burst)
         if host is None and not args.json:
             raise SystemExit("no simulation host answered: " + "; ".join(p["error"] for p in probes))
         print(json.dumps({"host": host, "ready": ready, "probes": probes}, indent=2) if args.json
-              else host + ("" if ready else " (busy: remote would wake burst or share local)"))
+              else host + ("" if ready else " (busy: remote would share local, or wake burst with --burst)"))
         return 0
     explicit = list(args.targets)
     if explicit[:1] == ["--"]:
@@ -703,7 +706,7 @@ def main(argv: list[str] | None = None) -> int:
     return remote(
         args.host, args.commit, args.core, explicit,
         tier=args.tier, jobs=args.jobs, cap_minutes=args.cap_minutes,
-        allow_burst=not args.no_burst,
+        allow_burst=args.burst,
     )
 
 

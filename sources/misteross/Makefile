@@ -1213,6 +1213,26 @@ sim-fes-apple2-mailbox:
 		cores/fes-common/rtl/fes_computer_mailbox.v "$(CURDIR)/cores/fes-common/sim/computer_mailbox_tb.cpp"
 	@build/sim/fes-computer-mailbox-media/Vfes_computer_mailbox cores/fes-common/generated/computer-exchanges.json 1
 
+sim-fes-core-mailbox:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-core-mailbox-cart-disk build/sim/fes-core-mailbox-menu
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_AUDIO=1\'b1 -GENABLE_GAMEPAD=1\'b1 -GENABLE_KEYPAD=1\'b1 \
+		-GENABLE_KEYBOARD=1\'b1 -GENABLE_POINTER=1\'b1 -GENABLE_ROM_LOAD=1\'b1 -GENABLE_REMOVABLE=1\'b1 \
+		-GROM_LOAD_UNIT_MASK=8\'h01 -GREMOVABLE_UNIT_MASK=8\'h02 -GWRITABLE_UNIT_MASK=8\'h02 \
+		-GUNIT0_MIN=4 -GUNIT0_MAX=64 -GUNIT1_MIN=4 -GUNIT1_MAX=64 \
+		-GVIDEO_WIDTH=16\'d320 -GVIDEO_HEIGHT=16\'d240 -GVIDEO_ASPECT_NUM=16\'d4 -GVIDEO_ASPECT_DEN=16\'d3 -GVIDEO_REFRESH_MHZ=60000 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-cart-disk" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
+	@build/sim/fes-core-mailbox-cart-disk/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 0
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_core_mailbox -Wall -Wno-DECLFILENAME \
+		-Icores/fes-common/generated -GENABLE_OVERLAY=1\'b1 -GENABLE_BLITTER=1\'b1 \
+		-GENABLE_AUDIO=1\'b1 -GENABLE_HOST_AUDIO=1\'b1 \
+		-GVIDEO_WIDTH=16\'d1280 -GVIDEO_HEIGHT=16\'d720 -GVIDEO_ASPECT_NUM=16\'d16 -GVIDEO_ASPECT_DEN=16\'d9 -GVIDEO_REFRESH_MHZ=60000 \
+		--Mdir "$(CURDIR)/build/sim/fes-core-mailbox-menu" \
+		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
+	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
+
 sim-fes-apple2-machine: apple2-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-apple2-machine
