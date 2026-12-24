@@ -354,12 +354,17 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		return nil, err
 	}
 	dreamcast := d.Target.ProgrammingProfile == protocol.DreamcastProfile
+	isCoreV2 := d.Target.ProgrammingProfile == runtimeadmission.DE25CoreV2Profile
 	if dreamcast {
 		if !protocol.DeclaresDreamcast(d) || !l.de25StandardScanout {
 			return nil, errors.New("native fabric: Dreamcast requires the CPU HDMI package and standard scanout platform")
 		}
 		if len(selection.Tape()) != 0 && selection.TapeFormat() != packagestore.DreamcastGDIFormat {
 			return nil, errors.New("native fabric: Dreamcast requires a GDI descriptor")
+		}
+	} else if isCoreV2 {
+		if err := runtimeadmission.CheckDE25CoreV2Contract(d); err != nil {
+			return nil, err
 		}
 	} else if err := runtimeadmission.CheckDE25MisterShellContract(d); err != nil {
 		return nil, err
@@ -447,7 +452,7 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 	}
 
 	var tape []byte
-	if !dreamcast {
+	if !dreamcast && !isCoreV2 {
 		tape = selection.Tape()
 	}
 	var media0BaseSHA string
@@ -485,7 +490,8 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		role:             programRoleStandard,
 		standardCore:     true,
 		standardScanout:  l.de25StandardScanout,
-		misterShell:      !dreamcast,
+		misterShell:      !dreamcast && !isCoreV2,
+		coreV2:           isCoreV2,
 		dreamcast:        dreamcast,
 		hasHPSWindow:     hasWindow,
 		loader:           l,
@@ -509,6 +515,8 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 		// follows that window, separate from the computer GP aperture.
 		p.computer.CPUBase = dreamcastBase
 		p.computer.Span = dreamcastSpan
+	} else if isCoreV2 {
+		p.computer.Span = cg.FesDe25ComputerSpan
 	}
 	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
 	return &StoredConfigurationPlan{state: &storedConfigurationPlan{

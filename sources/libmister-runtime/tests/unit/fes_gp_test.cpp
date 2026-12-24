@@ -3903,6 +3903,8 @@ struct FakeCoreV2Mmio final : mister::native::Mmio {
 	bool toggle = false;
 	std::uint32_t gpi = mister::native::generated::FesCoreSignature;
 	std::array<std::uint16_t, 8> video = {320, 240, 4, 3, 0, 60000, 0, 1};
+	std::uint32_t wall_clock_writes = 0;
+	std::uint32_t last_wall_clock_op = 0;
 	struct Unit {
 		bool present = false, rom_load = false, hot_swap = false, writable = false;
 		std::uint16_t state = 1, epoch = 0;
@@ -3953,6 +3955,12 @@ struct FakeCoreV2Mmio final : mister::native::Mmio {
 			else if (f == 5) resp = u.state;
 			else if (f == 6) resp = flags;
 			else if (f == 7) resp = u.epoch;
+		} else if (op == FesCoreOpcodeWallClock && idx < FesCoreWallClockWordCount) {
+			last_wall_clock_op = op;
+			++wall_clock_writes;
+		} else {
+			err = true;
+			resp = FesCoreErrorInvalidOpcode;
 		}
 		gpi = FesCoreSignature | (toggle ? FesCoreAckMask : 0u) | (err ? FesCoreErrorMask : 0u) | resp;
 		return {};
@@ -3965,7 +3973,8 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 	using namespace mister::native::generated;
 	FakeCoreV2Mmio mmio;
 	mmio.caps = FesCoreCapabilityVideoScanout | FesCoreCapabilityInputGamepad |
-		FesCoreCapabilityStorageRomLoad | FesCoreCapabilityStorageRemovable;
+		FesCoreCapabilityStorageRomLoad | FesCoreCapabilityStorageRemovable |
+		FesCoreCapabilityRtcWallClock;
 	mmio.units[0] = {true, true, false, false, FesCoreMediaStateEmpty, 0, 4, 64};
 	mmio.units[1] = {true, false, true, true, FesCoreMediaStateEmpty, 0, 4, 64};
 	TickClock clock;
@@ -3981,6 +3990,7 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 		{FesCoreInterfaceInputGamepadID, 1, 0, true},
 		{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
 		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		{FesCoreInterfaceRtcWallClockID, 1, 0, true},
 	};
 	desc.has_media = true;
 	mister::CoreMediaSlot c, d;
@@ -3998,6 +4008,12 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 	assert(driver.media_units().size() == 2);
 	assert(driver.media_units()[0].unit == 0 && driver.media_units()[0].interface.id == FesCoreInterfaceStorageRomLoadID);
 	assert(driver.media_units()[1].unit == 1 && driver.media_units()[1].interface.id == FesCoreInterfaceStorageRemovableID && driver.media_units()[1].saveable);
+	// Wall clock uses FesCoreOpcodeWallClock (0x3c), never fes.computer 0x1c.
+	std::tm when{};
+	when.tm_year = 2026 - 1900; when.tm_mon = 11; when.tm_mday = 24;
+	when.tm_hour = 12; when.tm_min = 30; when.tm_sec = 0; when.tm_wday = 4;
+	assert(driver.SetWallClock(when, 1000).ok());
+	assert(mmio.wall_clock_writes == FesCoreWallClockWordCount && mmio.last_wall_clock_op == FesCoreOpcodeWallClock);
 	// Capability mismatch rejected.
 	mmio.caps |= FesCoreCapabilityInputPointer;
 	driver.BeginSession();

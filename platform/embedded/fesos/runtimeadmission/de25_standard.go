@@ -995,3 +995,47 @@ func CheckDE25CoreV2Contract(d corepackage.Descriptor) error {
 	}
 	return nil
 }
+
+// DE25CoreV2Capabilities computes the 64-bit fes.core 2.0 capability mask
+// implied by a validated descriptor's declared interfaces.
+func DE25CoreV2Capabilities(d corepackage.Descriptor) uint64 {
+	var caps uint64
+	for _, iface := range d.Interfaces {
+		if iface.Major != 1 || iface.Minor != 0 {
+			continue
+		}
+		switch iface.ID {
+		case g.FesCoreInterfaceVideoScanoutID:
+			caps |= g.FesCoreCapabilityVideoScanout
+		case g.FesCoreInterfaceVideoOverlayID:
+			caps |= g.FesCoreCapabilityVideoOverlay
+		case g.FesCoreInterfaceVideoBlitterID:
+			caps |= g.FesCoreCapabilityVideoBlitter
+		case g.FesCoreInterfaceMemoryHpsDdrID:
+			caps |= g.FesCoreCapabilityMemoryHpsDdr
+		case g.FesCoreInterfaceAudioPcmS16Stereo48kID:
+			caps |= g.FesCoreCapabilityAudioPcmS16Stereo48k
+		case g.FesCoreInterfaceAudioHostPcmID:
+			caps |= g.FesCoreCapabilityAudioHostPcm
+		case g.FesCoreInterfaceInputGamepadID:
+			caps |= g.FesCoreCapabilityInputGamepad
+		case g.FesCoreInterfaceInputKeypadID:
+			caps |= g.FesCoreCapabilityInputKeypad
+		case g.FesCoreInterfaceInputKeyboardID:
+			caps |= g.FesCoreCapabilityInputKeyboard
+		case g.FesCoreInterfaceInputPointerID:
+			caps |= g.FesCoreCapabilityInputPointer
+		case g.FesCoreInterfaceStorageRomLoadID:
+			caps |= g.FesCoreCapabilityStorageRomLoad
+		case g.FesCoreInterfaceStorageRemovableID:
+			caps |= g.FesCoreCapabilityStorageRemovable
+		case g.FesCoreInterfaceStorageBlockID:
+			caps |= g.FesCoreCapabilityStorageBlock
+		case g.FesCoreInterfacePersistStateID:
+			caps |= g.FesCoreCapabilityPersistState
+		case g.FesCoreInterfaceRtcWallClockID:
+			caps |= g.FesCoreCapabilityRtcWallClock
+		}
+	}
+	return caps
+}

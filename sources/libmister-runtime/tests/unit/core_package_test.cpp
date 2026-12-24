@@ -1930,6 +1930,15 @@ int main()
 	TestOptionalSourceProvenance();
 	TestFormat6DeclarativeSlots();
 	TestFesCoreV2ContractCompatibility();
+	{
+		mister::native::ProgrammingProfile parsed_profile{};
+		assert(mister::native::ParseProgrammingProfile("de25-core-v2", &parsed_profile).ok());
+		assert(parsed_profile == mister::native::ProgrammingProfile::de25_core_v2);
+		mister::native::ContainedCoreDriver contained;
+		mister::native::ContainedCoreDriver fake_gp;
+		mister::native::CoreDriverRegistry registry(&fake_gp, contained, nullptr, mister::native::NativePlatform::de25_nano);
+		assert(registry.Resolve(mister::native::ProgrammingProfile::de25_core_v2) == &fake_gp);
+	}
 	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
 	puts("core_package_test: all groups passed");
 	return 0;

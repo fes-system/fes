@@ -510,6 +510,13 @@ func TestCoreV2ContractAdmissionAndRejections(t *testing.T) {
 	if err := de25Compat.checkDescriptor(cartDisk); err != nil {
 		t.Fatalf("de25Compat.checkDescriptor(cart+disk): %v", err)
 	}
+	gotCaps := DE25CoreV2Capabilities(cartDisk)
+	wantCaps := g.FesCoreCapabilityVideoScanout | g.FesCoreCapabilityVideoOverlay |
+		g.FesCoreCapabilityAudioPcmS16Stereo48k | g.FesCoreCapabilityInputGamepad |
+		g.FesCoreCapabilityStorageRomLoad | g.FesCoreCapabilityStorageRemovable
+	if gotCaps != wantCaps {
+		t.Fatalf("DE25CoreV2Capabilities = %#x, want %#x", gotCaps, wantCaps)
+	}
 
 	// Valid DE10 fes.core 2.0 via coreV2Contract.
 	de10CartDisk := baseV2("fes-gp-v1", g.De10NanoProgrammingPlatform, g.De10NanoProgrammingDevice, []corepackage.Interface{

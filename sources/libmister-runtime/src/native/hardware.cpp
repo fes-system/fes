@@ -3704,7 +3704,8 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	error = RecheckProgrammedBitstream(package.get());
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
-  admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
+  admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 ||
+  admitted->profile_ == ProgrammingProfile::de25_core_v2 || static_load;
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||

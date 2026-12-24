@@ -2645,7 +2645,10 @@ Error FesGpCoreDriver::SetWallClock(const std::tm& local, std::uint64_t deadline
 	// An unsynced kit clock starts the machine at the floor; a leap second is
 	// held at 59.
 	const std::tm time = WallClockSynced(local) ? local : WallClockSyncedFloor();
-	if (time.tm_year + 1900 > static_cast<int>(FesComputerWallClockMaxYear))
+	const std::uint32_t max_year = core_v2_ ? FesCoreWallClockMaxYear : FesComputerWallClockMaxYear;
+	const std::uint32_t word_count = core_v2_ ? FesCoreWallClockWordCount : FesComputerWallClockWordCount;
+	const std::uint8_t opcode = static_cast<std::uint8_t>(core_v2_ ? FesCoreOpcodeWallClock : FesComputerOpcodeWallClock);
+	if (time.tm_year + 1900 > static_cast<int>(max_year))
 		return {ErrorCode::invalid_request, "kit time is past the wall clock's range", "transport"};
 	const std::uint16_t words[] = {
 		static_cast<std::uint16_t>(time.tm_year + 1900),
@@ -2653,8 +2656,8 @@ Error FesGpCoreDriver::SetWallClock(const std::tm& local, std::uint64_t deadline
 		static_cast<std::uint16_t>(time.tm_hour | (time.tm_min << 8)),
 		static_cast<std::uint16_t>(std::min(time.tm_sec, 59) | ((time.tm_wday + 1) << 8))};
 	Error error;
-	for (std::uint8_t index = 0; index < FesComputerWallClockWordCount && error.ok(); ++index)
-		error = ComputerCommand(FesComputerOpcodeWallClock, index, words[index], deadline,
+	for (std::uint8_t index = 0; index < word_count && error.ok(); ++index)
+		error = ComputerCommand(opcode, index, words[index], deadline,
 			nullptr, "transport");
 	return WithPhase(error, "transport");
 }
