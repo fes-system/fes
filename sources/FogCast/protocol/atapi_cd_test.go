@@ -36,9 +36,11 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
 		t.Fatalf("ParseCueSheet: %v", err)
 	}
 	if len(tracks) != 3 || tracks[0].Type != "MODE1/2352" || tracks[0].StartLBA != 0 ||
-		tracks[0].EndLBA != 2 || tracks[1].Number != 2 || !tracks[1].IsAudio ||
+		tracks[0].EndLBA != 2 || tracks[0].Control != 0 ||
+		tracks[1].Number != 2 || !tracks[1].IsAudio || tracks[1].Control != 0x02 ||
 		tracks[1].StartLBA != 154 || tracks[1].EndLBA != 157 ||
-		tracks[2].Number != 3 || !tracks[2].IsAudio || tracks[2].StartLBA != 157 || tracks[2].EndLBA != 160 {
+		tracks[2].Number != 3 || !tracks[2].IsAudio || tracks[2].Control != 0x03 ||
+		tracks[2].StartLBA != 157 || tracks[2].EndLBA != 160 {
 		t.Fatalf("unexpected tracks: %+v", tracks)
 	}
 
@@ -50,6 +52,9 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
 	}
 	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
 		t.Fatalf("expected line-numbered empty FLAGS error, got %v", err)
+	}
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS SCMS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+		t.Fatalf("expected line-numbered unsupported SCMS error, got %v", err)
 	}
 	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS BOGUS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
 		t.Fatalf("expected line-numbered unknown FLAGS error, got %v", err)
@@ -92,7 +97,7 @@ func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 		t.Fatal(err)
 	}
 	cue := "FILE \"t1.bin\" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n" +
-		"FILE \"t2.bin\" BINARY\n  TRACK 02 AUDIO\n    PREGAP 00:00:02\n    INDEX 01 00:00:00\n"
+		"FILE \"t2.bin\" BINARY\n  TRACK 02 AUDIO\n    PREGAP 00:00:02\n    FLAGS DCP PRE 4CH\n    INDEX 01 00:00:00\n"
 	cuePath := filepath.Join(dir, "disc.cue")
 	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
 		t.Fatal(err)
@@ -118,6 +123,12 @@ func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 	}
 	if binary.LittleEndian.Uint32(container[16:20]) != 9 {
 		t.Fatalf("total_sectors = %d, want 9", binary.LittleEndian.Uint32(container[16:20]))
+	}
+	if got := container[32+1]; got != 0x14 {
+		t.Fatalf("track 1 adr_ctrl = %#x, want 0x14", got)
+	}
+	if got := container[32+FesCdTrackBytes+1]; got != 0x1b {
+		t.Fatalf("track 2 adr_ctrl = %#x, want 0x1b (ADR=1 | PRE | DCP | 4CH)", got)
 	}
 	if !bytes.Equal(container[FesCdHeaderBytes:FesCdHeaderBytes+len(bin1)], bin1) ||
 		!bytes.Equal(container[FesCdHeaderBytes+len(bin1):], bin2) {

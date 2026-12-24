@@ -107,6 +107,7 @@ type CueTrack struct {
 	FileOffset int64
 	SectorSize int64
 	IsAudio    bool
+	Control    uint8 // Red Book Q-subchannel control flags (PRE=0x01, DCP=0x02, 4CH=0x08)
 }
 
 // CueSheetError reports a CUE parse failure with its 1-based line number.
@@ -155,6 +156,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		trackType  string
 		sectorSize int64
 		isAudio    bool
+		control    uint8
 		file       string
 		fileSize   int64
 		pregapLBA  uint32
@@ -191,7 +193,12 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			}
 			for _, f := range fields[1:] {
 				switch strings.ToUpper(f) {
-				case "DCP", "4CH", "PRE", "SCMS":
+				case "PRE":
+					rawTracks[curIdx].control |= 0x01
+				case "DCP":
+					rawTracks[curIdx].control |= 0x02
+				case "4CH":
+					rawTracks[curIdx].control |= 0x08
 				default:
 					return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported track flag %q", f)}
 				}
@@ -321,6 +328,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			FileOffset: fileOffset,
 			SectorSize: tr.sectorSize,
 			IsAudio:    tr.isAudio,
+			Control:    tr.control,
 		})
 		discLBA = endLBA
 	}
@@ -442,10 +450,10 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		e := plan.Header[32+i*FesCdTrackBytes:]
 		e[0] = tr.Number
 		if tr.IsAudio {
-			e[1] = 0x10
+			e[1] = 0x10 | (tr.Control & 0x0b)
 			e[2] = 0x01
 		} else {
-			e[1] = 0x14
+			e[1] = 0x14 | (tr.Control & 0x0b)
 			e[2] = 0x00
 		}
 		var userOffset uint16
