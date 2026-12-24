@@ -67,6 +67,11 @@ func (s *Service) entryCoreData(parent context.Context, gameID string, u *protoc
 			return CoreDataResult{}, canonicalError(protocol.CodeBusy, nil)
 		}
 	}
+	if u != nil && u.MachineModel != nil {
+		if err := s.chosenModelROM(ctx, entry, u.MachineModel.Model); err != nil {
+			return CoreDataResult{}, err
+		}
+	}
 	if u != nil {
 		if detach, ok := s.catalog.(interface {
 			DetachKitHostEntry(context.Context, string) error
