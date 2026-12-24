@@ -7,6 +7,9 @@
 // counters and before recalibration is permitted (error 12), recalibration
 // requested only while permitted and out of reset (error 13), and the permit
 // withdrawn before the next counter write (error 11).
+// lose_at makes one write get lost. From there to the next recalibration request
+// that the PLL takes, what the PLL would ignore has no effect and is no error, and
+// the bridge may work on a PLL that is not locked.
 module fes_sim_hvio_iopll #(
     parameter integer COUNTER_INDEX        = 3,
     parameter [7:0]   INIT_HIGH_CNT        = 8'd42,
@@ -28,6 +31,8 @@ module fes_sim_hvio_iopll #(
     input  wire        core_avl_write,
     input  wire [7:0]  core_avl_writedata,
     output reg  [7:0]  core_avl_readdata,
+    input  wire [15:0] lose_at,      // the write that gets lost, as writes_seen numbers it; 0 = none
+    output reg  [15:0] writes_seen,
     output reg         rw_enabled,
     output wire [2:0]  cur_phase_mux,
     output wire [7:0]  cur_counter_preset,
@@ -114,6 +119,7 @@ module fes_sim_hvio_iopll #(
     reg        mn_reset_done   = 1'b0; // reset pulsed since the N/M write
     reg [15:0] ready_cnt       = 16'd0;
     reg        xfer_dummy      = 1'b0; // this transfer started before the interface was ready
+    reg        write_lost      = 1'b0; // a write got lost, and no recalibration was taken since
     localparam [15:0] READY_LIMIT = READY_CYCLES[15:0];
     wire       avl_ready       = ready_cnt == READY_LIMIT; // counts up to the limit and stops
 
@@ -170,6 +176,8 @@ module fes_sim_hvio_iopll #(
             mn_reset_done   <= 1'b0;
             ready_cnt       <= 16'd0;
             xfer_dummy      <= 1'b0;
+            write_lost      <= 1'b0;
+            writes_seen     <= 16'd0;
             rw_enabled      <= 1'b0;
             write_count     <= 32'd0;
             protocol_error  <= 1'b0;
@@ -204,7 +212,7 @@ module fes_sim_hvio_iopll #(
                     if (seen_xfer && idle_cyc < 8'd5)
                         flag_error(4'd2);
                     if (!locked_eff && !(ALLOW_FULL_RECONFIG &&
-                            (ALLOW_UNLOCKED_INIT ||
+                            (ALLOW_UNLOCKED_INIT || write_lost ||
                              (core_avl_address == ADDR_PLL_RST) ||
                              (core_avl_address == ADDR_RECAL_EN) ||
                              (core_avl_address == ADDR_CAL_REQ))))
@@ -254,9 +262,17 @@ module fes_sim_hvio_iopll #(
                         4'd1: wr_accum[15:8]  <= core_avl_writedata;
                         4'd2: wr_accum[23:16] <= core_avl_writedata;
                         4'd3: wr_accum[31:24] <= core_avl_writedata;
-                        4'd4: if (!xfer_dummy) begin
-                            if (latched_addr == ADDR_ENABLE_RW) begin
+                        4'd4: begin
+                            active_wr   <= 1'b0;
+                            writes_seen <= writes_seen + 16'd1;
+                            if (xfer_dummy) begin
+                                // ignored: the interface was not ready yet
+                            end else if (writes_seen + 16'd1 == lose_at) begin
+                                write_lost <= 1'b1;
+                            end else if (latched_addr == ADDR_ENABLE_RW) begin
                                 rw_enabled <= wr_accum[0];
+                            end else if (write_lost && !rw_enabled) begin
+                                // ignored: the enable write is the one that got lost
                             end else if ((latched_addr == ADDR_CK) || (ALLOW_FULL_RECONFIG && wr_is_c_addr)) begin
                                 if (!rw_enabled)
                                     flag_error(4'd7);
@@ -271,7 +287,7 @@ module fes_sim_hvio_iopll #(
                                 write_count <= write_count + 32'd1;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_RECAL_EN)) begin
                                 if (!rw_enabled) flag_error(4'd7);
-                                if (wr_accum[14] && !recal_en_reg[14] && mn_written && !mn_reset_done) flag_error(4'd12);
+                                if (wr_accum[14] && !recal_en_reg[14] && mn_written && !mn_reset_done && !write_lost) flag_error(4'd12);
                                 recal_en_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_CAL_STAT)) begin
                                 if (!rw_enabled) flag_error(4'd7);
@@ -289,10 +305,13 @@ module fes_sim_hvio_iopll #(
                                 pll_rst_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_CAL_REQ)) begin
                                 if (!rw_enabled) flag_error(4'd7);
-                                if (wr_accum[11]) begin
-                                    if (!recal_en_reg[14] || pll_rst_reg[2] || (mn_written && !mn_reset_done)) flag_error(4'd13);
+                                if (wr_accum[11] && write_lost && (!recal_en_reg[14] || pll_rst_reg[2])) begin
+                                    // ignored: not permitted, or still in reset
+                                end else if (wr_accum[11]) begin
+                                    if (!recal_en_reg[14] || pll_rst_reg[2] || (mn_written && !mn_reset_done && !write_lost)) flag_error(4'd13);
                                     mn_written     <= 1'b0;
                                     mn_reset_done  <= 1'b0;
+                                    write_lost     <= 1'b0;
                                     recal_count    <= recal_count + 16'd1;
                                     relock_pending <= 1'b1;
                                     relock_cnt     <= 8'd0;
@@ -301,9 +320,6 @@ module fes_sim_hvio_iopll #(
                             end else begin
                                 flag_error(4'd8);
                             end
-                            active_wr <= 1'b0;
-                        end else begin
-                            active_wr <= 1'b0; // ignored: the interface was not ready yet
                         end
                         default: flag_error(4'd9);
                     endcase

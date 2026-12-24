@@ -76,6 +76,8 @@ module clock_unit_top (
     output wire [15:0] reconf_recal_count,
     output wire        reconf_protocol_error,
     output wire [3:0]  reconf_error_code,
+    input  wire [15:0] reconf_lose_at,
+    output wire [15:0] reconf_writes_seen,
 
     // Startup-recalibration (RECAL_ON_INIT=1) HVIO bridge channel
     input  wire        reconf2_ref_ready,
@@ -100,6 +102,9 @@ module clock_unit_top (
     output wire [15:0] reconf2_recal_count,
     output wire        reconf2_protocol_error,
     output wire [3:0]  reconf2_error_code,
+    input  wire        reconf2_unlock,
+    input  wire [15:0] reconf2_lose_at,
+    output wire [15:0] reconf2_writes_seen,
 
     // Frequency meter channel
     input  wire        meas_clk,
@@ -189,6 +194,8 @@ module clock_unit_top (
         .core_avl_write(avl_write),
         .core_avl_writedata(avl_wdata),
         .core_avl_readdata(avl_rdata),
+        .lose_at(16'd0),
+        .writes_seen(),
         .rw_enabled(hvio_rw_enabled),
         .cur_phase_mux(hvio_phase_mux),
         .cur_counter_preset(hvio_counter_preset),
@@ -337,6 +344,8 @@ module clock_unit_top (
         .core_avl_write(cdiv_avl_write),
         .core_avl_writedata(cdiv_avl_wdata),
         .core_avl_readdata(cdiv_avl_rdata),
+        .lose_at(16'd0),
+        .writes_seen(),
         .rw_enabled(),
         .cur_phase_mux(),
         .cur_counter_preset(),
@@ -435,6 +444,8 @@ module clock_unit_top (
         .core_avl_write(reconf_avl_wr),
         .core_avl_writedata(reconf_avl_wdata),
         .core_avl_readdata(reconf_avl_rdata),
+        .lose_at(reconf_lose_at),
+        .writes_seen(reconf_writes_seen),
         .rw_enabled(),
         .cur_phase_mux(),
         .cur_counter_preset(),
@@ -458,7 +469,7 @@ module clock_unit_top (
     wire [8:0] reconf2_avl_addr;
     wire       reconf2_avl_rd, reconf2_avl_wr;
     wire [7:0] reconf2_avl_wdata, reconf2_avl_rdata;
-    wire       reconf2_pll_locked = (reconf2_recal_count != 16'd0);
+    wire       reconf2_pll_locked = (reconf2_recal_count != 16'd0) && !reconf2_unlock;
 
     fes_pll_reconfig_hvio #(
         .PRODUCTION_WORD_ADDR(1'b1),
@@ -523,6 +534,8 @@ module clock_unit_top (
         .core_avl_write(reconf2_avl_wr),
         .core_avl_writedata(reconf2_avl_wdata),
         .core_avl_readdata(reconf2_avl_rdata),
+        .lose_at(reconf2_lose_at),
+        .writes_seen(reconf2_writes_seen),
         .rw_enabled(),
         .cur_phase_mux(),
         .cur_counter_preset(),

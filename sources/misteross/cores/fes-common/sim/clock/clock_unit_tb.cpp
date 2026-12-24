@@ -49,6 +49,9 @@ struct SimEnv {
         top->reconf_write = 0;
         top->reconf_address = 0;
         top->reconf_writedata = 0;
+        top->reconf_lose_at = 0;
+        top->reconf2_unlock = 0;
+        top->reconf2_lose_at = 0;
         top->eval();
     }
 
@@ -461,6 +464,80 @@ int main(int argc, char **argv) {
             "RECAL_ON_INIT recovery did not reach init_done + locked");
     require(r2sim.top->reconf2_reset_count == 3 && r2sim.top->reconf2_recal_count == 3,
             "RECAL_ON_INIT recovery must reset and recalibrate once");
+
+    // 10e. A PLL that finds its lock again by itself is left alone
+    r2sim.top->reconf2_unlock = 1;
+    for (int i = 0; i < 400; ++i) r2sim.step_ref_cycle();
+    r2sim.top->reconf2_unlock = 0;
+    for (int i = 0; i < 1000; ++i) {
+        r2sim.step_ref_cycle();
+        require(r2sim.top->reconf2_init_done == 1 && r2sim.top->reconf2_recal_count == 3,
+                "A lock lost for less than LOCK_TIMEOUT_CYCLES must not recalibrate");
+    }
+
+    // 10f. One that does not is recalibrated, again and again until it locks
+    r2sim.top->reconf2_unlock = 1;
+    for (int i = 0; i < 4000 && r2sim.top->reconf2_recal_count < 6; ++i) {
+        r2sim.step_ref_cycle();
+        require(r2sim.top->reconf2_recal_count == 3 || !r2sim.top->reconf2_init_done,
+                "init_done must stay low until the PLL has its lock again");
+    }
+    require(r2sim.top->reconf2_recal_count == 6 && r2sim.top->reconf2_lock_timeout == 1,
+            "A lost lock must be recalibrated until it is back");
+    r2sim.top->reconf2_unlock = 0;
+    for (int i = 0; i < 1000 && !r2sim.top->reconf2_init_done; ++i) r2sim.step_ref_cycle();
+    require(r2sim.top->reconf2_init_done == 1 && r2sim.top->reconf2_sim_locked == 1 &&
+            r2sim.top->reconf2_lock_timeout == 0, "The recalibration that locks must end the attempts");
+    require(r2sim.top->reconf2_protocol_error == 0, "Recalibrating a lost lock triggered protocol error");
+    require((r2sim.top->reconf2_recal_en_reg & 0x4000u) == 0u, "permit_cal must be withdrawn after the lock is back");
+    require(r2sim.top->reconf2_c0_reg == 0x84400C09u && r2sim.top->reconf2_c2_reg == 0x11400C22u,
+            "Recalibrating a lost lock must keep the retuned counters");
+
+    // 10g. Whichever write of the start gets lost, the PLL ends up locked
+    const char *start_writes[] = {"enable", "status clear", "reset", "end of reset", "permit", "request"};
+    for (unsigned lost = 1; lost <= 6; ++lost) {
+        SimEnv lsim;
+        lsim.top->reconf2_lose_at = lost;
+        lsim.top->rst_n = 1;
+        lsim.top->reconf2_reset = 0;
+        lsim.top->reconf2_ref_ready = 1;
+        for (int i = 0; i < 4000 && !lsim.top->reconf2_init_done; ++i) lsim.step_ref_cycle();
+        const bool ok = lsim.top->reconf2_init_done && lsim.top->reconf2_sim_locked &&
+                        !lsim.top->reconf2_lock_timeout && !lsim.top->reconf2_protocol_error &&
+                        (lsim.top->reconf2_recal_en_reg & 0x4000u) == 0u;
+        if (!ok) std::cerr << "lost write: " << start_writes[lost - 1] << "\n";
+        require(ok, "A start that loses a write must be repeated until the PLL locks");
+    }
+
+    // 10h. A retune's recalibration as well, and the core's start write waits for the lock
+    for (unsigned lost = 1; lost <= 4; ++lost) {
+        SimEnv lsim;
+        auto lwrite = [&](uint8_t addr, uint32_t data) {
+            lsim.top->reconf_address = addr;
+            lsim.top->reconf_writedata = data;
+            lsim.top->reconf_write = 1;
+            lsim.top->eval();
+            for (int i = 0; i < 4000 && lsim.top->reconf_waitrequest; ++i) lsim.step_ref_cycle();
+            require(!lsim.top->reconf_waitrequest, "A retune that loses a write must still end");
+            lsim.step_ref_cycle();
+            lsim.top->reconf_write = 0;
+            lsim.top->eval();
+        };
+        lsim.top->rst_n = 1;
+        lsim.top->reconf_reset = 0;
+        lsim.top->pll1_locked = 1;
+        for (int i = 0; i < 2000 && !lsim.top->reconf_init_done; ++i) lsim.step_ref_cycle();
+        // The PAL profile writes the status clear, N/M and three counters, then
+        // the reset, its end, the permit and the request.
+        lsim.top->reconf_lose_at = lsim.top->reconf_writes_seen + 5 + lost;
+        lwrite(0x07, 2201376898u);
+        lwrite(0x02, 0);
+        const bool ok = lsim.top->reconf_sim_locked && !lsim.top->reconf_lock_timeout &&
+                        !lsim.top->reconf_protocol_error && lsim.top->reconf_recal_count == 1 &&
+                        lsim.top->reconf_c0_reg == 0x84400C09u && lsim.top->reconf_c2_reg == 0x11400C22u;
+        if (!ok) std::cerr << "lost write of the retune: " << start_writes[1 + lost] << "\n";
+        require(ok, "A retune that loses a write must recalibrate until the PLL locks");
+    }
 
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;

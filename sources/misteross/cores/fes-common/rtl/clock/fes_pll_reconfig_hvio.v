@@ -20,11 +20,17 @@
 //     writes and reads all ones (seen on DE25). The init polls the N/M word
 //     until it reads back real before writing the enable bit, and any other read
 //     of all ones is retried, so a retune never rebuilds a word from all ones.
+//   - A recalibration can end without a lock (1 start in 28 of a cascaded DE25
+//     core). The bridge then starts again from its init, enable write included,
+//     until the PLL locks, and does the same for a PLL that loses its lock for
+//     as long as an attempt may take. init_done means that the PLL has locked.
 module fes_pll_reconfig_hvio #(
     parameter                  PRODUCTION_WORD_ADDR = 1'b1,
     parameter integer          IDLE_CYCLES          = 5,
     parameter integer          RST_PULSE_CYCLES     = 8,
-    parameter integer          LOCK_TIMEOUT_CYCLES  = 200000,
+    // How long one recalibration may take to lock, 50 ms at 50 MHz: those that
+    // lock on the DE25 do so within 4 ms, and starting again breaks one off.
+    parameter integer          LOCK_TIMEOUT_CYCLES  = 2500000,
     // After the first lock the DE25's HVIO core_avl interface ignores writes
     // and reads all ones for a while. A read of all ones (no N, M, C or control
     // word is all ones) is retried after this many cycles; at init the enable
@@ -195,6 +201,8 @@ module fes_pll_reconfig_hvio #(
     reg [2:0]  c_idx     = 3'd0;
     reg [31:0] wait_cnt  = 32'd0;
     reg        saw_unlock = 1'b0;
+    reg [31:0] lost_cnt  = 32'd0;            // cycles without a lock while ready
+    reg        init_recal = RECAL_ON_INIT;   // the next init recalibrates
     reg        init_recal_active = 1'b0;
 
     // Management register shadow & pending updates
@@ -305,6 +313,8 @@ module fes_pll_reconfig_hvio #(
             c_idx              <= 3'd0;
             wait_cnt           <= 32'd0;
             saw_unlock         <= 1'b0;
+            lost_cnt           <= 32'd0;
+            init_recal         <= RECAL_ON_INIT;
             init_recal_active  <= 1'b0;
 
             polling_mode       <= 1'b0;
@@ -432,10 +442,13 @@ module fes_pll_reconfig_hvio #(
                 default: ;
             endcase
 
+            if ((fsm_state != FSM_READY) || locked_s) lost_cnt <= 32'd0;
+            else                                      lost_cnt <= lost_cnt + 32'd1;
+
             // Upper reconfiguration sequencer
             case (fsm_state)
                 FSM_WAIT_INIT_LOCK: begin
-                    if ((RECAL_ON_INIT ? ref_ready : locked_s) && (bus_state == BUS_IDLE) && !bus_done) begin
+                    if ((init_recal ? ref_ready : locked_s) && (bus_state == BUS_IDLE) && !bus_done) begin
                         core_avl_address <= hvio_addr(BYTE_MN_CNT);
                         core_avl_read    <= 1'b1;
                         core_avl_write   <= 1'b0;
@@ -487,7 +500,7 @@ module fes_pll_reconfig_hvio #(
                             bus_rx_word      <= 32'd0;
                             bus_cyc          <= 3'd0;
                             bus_state        <= BUS_RD;
-                        end else if (RECAL_ON_INIT) begin
+                        end else if (init_recal) begin
                             init_recal_active <= 1'b1;
                             need_recal        <= 1'b1;
                             fsm_state         <= FSM_CAL_CLR_RD;
@@ -504,6 +517,11 @@ module fes_pll_reconfig_hvio #(
                     end else if (RECAL_ON_INIT && !ref_ready && (bus_state == BUS_IDLE) && !bus_done) begin
                         init_done <= 1'b0;
                         fsm_state <= FSM_WAIT_INIT_LOCK;
+                    end else if (lost_cnt >= LOCK_TIMEOUT_CYCLES) begin
+                        lock_timeout <= 1'b1;
+                        init_done    <= 1'b0;
+                        init_recal   <= 1'b1;
+                        fsm_state    <= FSM_WAIT_INIT_LOCK;
                     end
                 end
 
@@ -791,10 +809,17 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        if (init_recal_active) begin
-                            init_recal_active <= 1'b0;
-                            init_done         <= 1'b1;
-                            fsm_state         <= FSM_READY;
+                        init_recal_active <= 1'b0;
+                        if (lock_timeout) begin
+                            // No lock: once more from the init. A core that waits
+                            // on its start write gets its answer after the lock.
+                            init_done  <= 1'b0;
+                            init_recal <= 1'b1;
+                            wait_cnt   <= 32'd0;
+                            fsm_state  <= FSM_INIT_RETRY;
+                        end else if (init_recal_active) begin
+                            init_done <= 1'b1;
+                            fsm_state <= FSM_READY;
                         end else begin
                             fsm_state <= polling_mode ? FSM_READY : FSM_WR_ACK;
                         end
