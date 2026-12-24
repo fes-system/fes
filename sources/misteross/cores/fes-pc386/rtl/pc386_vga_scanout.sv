@@ -710,6 +710,12 @@ module pc386_vga_scanout #(
                     frame_sequence <= frame_sequence + 16'd1;
                 end
             end
+            // The BIOS can shorten vertical total before updating display
+            // end. Drain the closing row but never publish a truncated frame.
+            if (source_sof && frame_open && !frame_end_pending) begin
+                frame_valid <= 0;
+                frame_end_pending <= 1;
+            end
             if (source_sof) begin
                 if (begin_capture) begin
                     capture_line <= 0;
@@ -744,7 +750,9 @@ module pc386_vga_scanout #(
         if (reset) begin
             pixel_write <= 0; pixel_address <= 0; pixel_burstcount <= 0; write_line <= 0; write_beat <= 0; burst_left <= 0;
         end else begin
-            if (source_sof && writer_idle) begin
+            // On early wrap the FIFO can be empty even though a full row
+            // of bursts has been written and its descriptor is still due.
+            if (begin_capture) begin
                 write_line <= 0;
                 write_beat <= 0;
             end

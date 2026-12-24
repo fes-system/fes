@@ -46,7 +46,7 @@ TABLE = 'boards/de25nano/pc386/signoff_bases.py'
 SOURCES = {
     'cores/fes-common/rtl/i386/fes_i386_cpu.sv': '0db4e61844acc19b3c949f731615f9c4bd6688449c8b78b952b8c62e03ef5e75',
     'cores/fes-pc386/rtl/pc386_at_core.sv': '7ae8209a56903bbc70023d1a7bbffdf843db230bec712a48f95964f54a0aa384',
-    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': 'b2125bbb8b0454a86325e61b725aa32ad7abcf9090061f697e3b69bd97927383',
+    'cores/fes-pc386/rtl/pc386_vga_scanout.sv': '0df7651f7ee211089218c3b7f03c807632b64b87147c008056a5760073b5884b',
     'cores/fes-pc386/rtl/pc386_machine.sv': '51e6c4a19cfb56cefbd56c333fc7c085ed7714a1fe963e7d107227987c41fc24',
     'cores/fes-pc386/rtl/pc386_io.sv': '2fdd7aedbb19c3f542636018b3fe920e6bb6540cd28c8abed6e8520ea20ca8f2',
     'cores/fes-pc386/rtl/pc386_audio.sv': 'f248e38aac9674fb0ce7436aa295654733287b3696685135e23de30f4eca84ab',

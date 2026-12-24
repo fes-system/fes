@@ -112,6 +112,7 @@ int main(int argc, char **argv) {
     try {
         Bench bench;
         bench.top.reset = 1;
+        bench.top.short_frame = 0;
         bench.top.extend_display = 0;
         bench.top.cap_waitrequest = 0;
         for (unsigned i = 0; i < 8; ++i) bench.step();
@@ -148,6 +149,17 @@ int main(int argc, char **argv) {
         bench.run_until([&]{ return bench.frame_starts.size() > starts; }, 100000, "missing next SOF");
         bench.top.extend_display = 0;
         bench.run_until([&]{ return bench.commits >= before + 3; }, 150000, "capture stuck after mode change");
+        // Mode 12h -> 13h writes vertical total before display end.
+        // Wrap while still visible, with exactly 320 beats per 640-dot row.
+        // All bursts are out by SOF, but the last descriptor is still due.
+        const unsigned sequence = bench.top.frame_sequence;
+        bench.run_until([&]{ return bench.top.frame_start; }, 100000, "missing graphics SOF");
+        bench.top.short_frame = 1;
+        bench.step();
+        bench.run_until([&]{ return bench.top.frame_start; }, 100000, "missing early wrap");
+        bench.top.short_frame = 0;
+        bench.run_until([&]{ return bench.commits >= before + 5; }, 200000, "capture stuck after early wrap");
+        require(bench.top.frame_sequence == sequence + 2, "truncated frame published");
         std::printf("PASS capture drop recovery, frame ownership, CRC and timestamps: %u completed frames\n", bench.commits);
     } catch (const std::exception &error) {
         std::printf("FAIL %s\n", error.what());

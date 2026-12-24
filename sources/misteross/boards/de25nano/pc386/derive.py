@@ -673,7 +673,7 @@ def retarget_vga(source: bytes) -> tuple[bytes, dict]:
 
 
 VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
-VGA_SCANOUT_UPSTREAM_SHA256 = "b2125bbb8b0454a86325e61b725aa32ad7abcf9090061f697e3b69bd97927383"
+VGA_SCANOUT_UPSTREAM_SHA256 = "0df7651f7ee211089218c3b7f03c807632b64b87147c008056a5760073b5884b"
 VGA_SCANOUT_EDITS = (
     (b"    output wire fetch_request,\n"
      b"    output wire [17:0] fetch_beat,\n"
