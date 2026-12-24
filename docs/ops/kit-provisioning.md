@@ -381,7 +381,7 @@ a name it does not know in `kits/joined/`. Install `kit_join.py` next to
 
 Current tooling limits for a newly added serial:
 
-- `kit_hold.py` accepts only `A`, `B`, `J8G` and `CBL`.
+- `kit_hold.py` accepts only `A`, `B`, `J8G`, `CBL` and kits that joined by themselves.
 - `scripts/de25_serial_recovery.py --serial` accepts only `TRWU8J8G`.
 - Recover any DE25 kit on that kit's own serial-by-id console. Do not
   recover one DE25 kit through another kit's ports.
