@@ -78,7 +78,7 @@ $(OUT)/at-irq/Vat_irq_probe: $(PAGING_RTL) $(FP_SOURCES) $(RTL) $(addprefix rtl/
         ../fes-pc386/rtl/pc386_io.sv ../fes-pc386/rtl/pc386_pic.sv $(wildcard ../fes-common/vendor/kf8259/*.sv*) \
         ../fes-pc386/sim/pc386.vlt sim/at_irq_probe.sv sim/at_irq_tb.cpp sim/refill.h Makefile
 	mkdir -p $(OUT)/at-irq
-	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module at_irq_probe \
+	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build --assert -j $(JOBS) -O2 --top-module at_irq_probe \
 	    -I../fes-common/vendor/kf8259 --Mdir $(OUT)/at-irq $(filter %.vlt,$^) $(filter %.sv,$^) $(abspath sim/at_irq_tb.cpp)
 
 bochs-lockstep:

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.11 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.12 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -187,7 +187,7 @@ module fes_de25_mister_shell #(
     wire audio_s;
     wire [1:0] audio_mix;
     wire [15:0] io_din;
-    wire io_strobe, io_uio, io_fpga;
+    wire io_strobe, io_uio, io_fpga, osd_status;
     // A file transfer's data words (1.6), strobed on the core's I/O clock.
     wire file_active, file_clk, data_selected, io_ack;
     wire [15:0] file_din;
@@ -203,6 +203,7 @@ module fes_de25_mister_shell #(
         .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
+        .osd_status(osd_status),
         .out_vs(video_vs), .core_vs(vga_vs)
     );
     // Upstream's order: {f1, HDMI_TX_VS, clk_100m, clk_ihdmi, ce_hpix,
@@ -264,7 +265,7 @@ module fes_de25_mister_shell #(
         .SDRAM_DQ(dram_dq), .SDRAM_DQML(dram_dqm[0]), .SDRAM_DQMH(dram_dqm[1]), .SDRAM_nCS(sdram_ncs),
         .SDRAM_nCAS(dram_cas_n), .SDRAM_nRAS(dram_ras_n), .SDRAM_nWE(dram_we_n),
         .UART_CTS(1'b0), .UART_RTS(), .UART_RXD(1'b1), .UART_TXD(uart_txd), .UART_DTR(), .UART_DSR(1'b0),
-        .USER_IN(7'h7f), .USER_OUT(), .OSD_STATUS(1'b0)
+        .USER_IN(7'h7f), .USER_OUT(), .OSD_STATUS(osd_status)
     );
     /* verilator lint_on PINCONNECTEMPTY */
 
