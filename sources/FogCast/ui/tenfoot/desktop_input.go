@@ -995,10 +995,14 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 			if !e.IsDir {
 				src := joinDesktopPath(w.Path, e.Name)
 				dst := src + ".BAK"
-				if strings.HasPrefix(src, "/usb0/") && !strings.HasSuffix(strings.ToLower(e.Name), ".fcore") {
-					dst = "/fesdata3/games/" + e.Name
+				title := "Copy " + e.Name + " to:"
+				if strings.HasPrefix(src, "/usb0/") {
+					if gameDst, ok := defaultUSBGameCopyDest(e.Name); ok {
+						dst = gameDst
+						title = "Copy " + e.Name + " to (edit system dir if needed):"
+					}
 				}
-				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: "Copy " + e.Name + " to:", Path: src, Value: dst, Cursor: len(dst)}
+				a.console.desktop.prompt = &desktopPrompt{Kind: "copy", Title: title, Path: src, Value: dst, Cursor: len(dst)}
 			}
 		}
 	case "fm-del":

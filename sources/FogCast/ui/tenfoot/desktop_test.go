@@ -1729,24 +1729,31 @@ func TestWorkbenchInstallCoreFromUSBAndCopyGame(t *testing.T) {
 		t.Fatalf("expected read-only toast, got prompt=%+v toast=%q", p, toast)
 	}
 
-	// 4. fm-copy on /usb0/manic.tzx pre-fills /fesdata3/games/manic.tzx and triggers packages refresh.
+	// 4. fm-copy on /usb0/manic.tzx pre-fills a scanned system dir (/fesdata3/games/spectrum/manic.tzx)
+	// and triggers packages refresh. Unknown extensions keep the .BAK default.
 	app.mu.Lock()
 	fmWin.Selected = 0
 	app.runWindowButtonLocked(fmWin, "fm-copy", now)
 	cpPrompt := app.console.desktop.prompt
 	app.mu.Unlock()
-	if cpPrompt == nil || cpPrompt.Kind != "copy" || cpPrompt.Value != "/fesdata3/games/manic.tzx" {
-		t.Fatalf("expected USB game copy prefill /fesdata3/games/manic.tzx, got %+v", cpPrompt)
+	if cpPrompt == nil || cpPrompt.Kind != "copy" || cpPrompt.Value != "/fesdata3/games/spectrum/manic.tzx" {
+		t.Fatalf("expected USB game copy prefill /fesdata3/games/spectrum/manic.tzx, got %+v", cpPrompt)
 	}
 	app.mu.Lock()
 	app.runPromptConfirmLocked(now)
 	app.mu.Unlock()
 	waitFor(t, app, "usb game copied and library refreshed", func(Snapshot) bool {
 		copyMu.Lock()
-		ok := copiedSrc == "/usb0/manic.tzx" && copiedDst == "/fesdata3/games/manic.tzx"
+		ok := copiedSrc == "/usb0/manic.tzx" && copiedDst == "/fesdata3/games/spectrum/manic.tzx"
 		copyMu.Unlock()
 		return ok && hasExec("packages refresh")
 	})
+	if got, ok := defaultUSBGameCopyDest("notes.txt"); ok || got != "" {
+		t.Fatalf("expected unknown extension not to map to a games dir, got (%q, %t)", got, ok)
+	}
+	if got, ok := defaultUSBGameCopyDest("elite.d64"); !ok || got != "/fesdata3/games/c64/elite.d64" {
+		t.Fatalf("expected .d64 to map to c64 games dir, got (%q, %t)", got, ok)
+	}
 
 	// 5. Packages window Install... and Rescan buttons work.
 	pkgBtns := winToolbarButtons(pkgWin, true)

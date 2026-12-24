@@ -947,6 +947,32 @@ func (a *App) runQuickToolLocked(cmd string, label string, now time.Time) {
 	}()
 }
 
+// defaultUSBGameCopyDest maps known FESDATA3 media extensions to a directory
+// scanned by nativefabric.fesData3SystemScans so copied USB games appear in
+// Tenfoot after `packages refresh`.
+func defaultUSBGameCopyDest(name string) (string, bool) {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".gdi":
+		return "/fesdata3/games/dc/" + name, true
+	case ".p":
+		return "/fesdata3/games/zx81/" + name, true
+	case ".tap", ".tzx", ".pzx", ".sna":
+		return "/fesdata3/games/spectrum/" + name, true
+	case ".dsk":
+		return "/fesdata3/games/spectrum-plus3/" + name, true
+	case ".d64":
+		return "/fesdata3/games/c64/" + name, true
+	case ".st":
+		return "/fesdata3/games/atari-st/" + name, true
+	case ".img":
+		return "/fesdata3/games/pcxt-dos/" + name, true
+	case ".vhd":
+		return "/fesdata3/games/pc386/" + name, true
+	default:
+		return "", false
+	}
+}
+
 func (a *App) runPromptConfirmLocked(now time.Time) {
 	p := a.console.desktop.prompt
 	if p == nil {
@@ -1114,7 +1140,7 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 		go func() {
 			ctx := context.Background()
 			err := copyFn(ctx, src, dst)
-			if err == nil && strings.HasPrefix(dst, "/fesdata3/games/") && execFn != nil {
+			if err == nil && (strings.HasPrefix(dst, "/fesdata3/games/") || strings.HasPrefix(dst, "/fesdata3/disk-images/")) && execFn != nil {
 				_, _ = execFn(ctx, "packages refresh")
 			}
 			a.mu.Lock()
