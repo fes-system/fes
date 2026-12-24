@@ -452,11 +452,39 @@ func (l *ProgramLoader) preflightDE25Direct(selection *packagestore.Selection) (
 	}
 
 	var tape []byte
-	if !dreamcast && !isCoreV2 {
+	if !dreamcast {
 		tape = selection.Tape()
 	}
 	var media0BaseSHA string
-	if len(tape) != 0 {
+	if len(tape) != 0 && isCoreV2 {
+		declaresStorage := false
+		for _, iface := range d.Interfaces {
+			if (iface.ID == cg.FesCoreInterfaceStorageRomLoadID || iface.ID == cg.FesCoreInterfaceStorageRemovableID) &&
+				iface.Major == 1 && iface.Minor == 0 && iface.Required {
+				declaresStorage = true
+				break
+			}
+		}
+		if !declaresStorage || int64(len(tape)) < int64(cg.FesCoreMediaMinBytes) || int64(len(tape)) > int64(cg.FesCoreMediaMaxBytes) {
+			return nil, errors.New("native fabric: fes.core 2.0 initial media requires declared storage interface within bounds")
+		}
+		if d.Format == 6 && d.Media != nil {
+			matched := false
+			for _, slot := range d.Media.Slots {
+				if slot.TargetIndex == 0 && (slot.Transport == "rom-load" || slot.Transport == "removable") {
+					if int64(len(tape)) < slot.MinBytes || int64(len(tape)) > slot.MaxBytes {
+						return nil, errors.New("native fabric: fes.core 2.0 initial media size outside unit 0 slot bounds")
+					}
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return nil, errors.New("native fabric: fes.core 2.0 initial media requires a declared unit 0 slot")
+			}
+		}
+		media0BaseSHA = sha256HexBytes(tape)
+	} else if len(tape) != 0 {
 		declaresBlob := false
 		for _, iface := range d.Interfaces {
 			if iface.ID == "fes.media.blob" && iface.Major == 1 && iface.Minor == 0 && iface.Required {

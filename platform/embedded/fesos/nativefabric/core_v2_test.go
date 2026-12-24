@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"hash/crc32"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,6 +29,16 @@ type fakeCoreV2Endpoint struct {
 	runs      int
 	pads      int
 	lastPad   uint16
+
+	media0State     uint16
+	media0Total     uint32
+	media0WantCRC   uint32
+	media0ChunkOff  uint32
+	media0ChunkLen  uint32
+	media0Data      []byte
+	media0Committed bool
+	media0Begin     [4]uint16
+	media0Chunk     [4]uint16
 }
 
 func (f *fakeCoreV2Endpoint) Read32(offset uint32) (uint32, error) {
@@ -106,6 +117,68 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 	case cg.FesCoreOpcodeGamepadButtons:
 		f.pads++
 		f.lastPad = arg
+	case cg.FesCoreOpcodeMediaInfo:
+		unit := idx / cg.FesCoreMediaInfoStride
+		field := idx % cg.FesCoreMediaInfoStride
+		if unit == 0 || unit == 1 {
+			switch field {
+			case cg.FesCoreMediaInfoMinLoField:
+				resp = 1024
+			case cg.FesCoreMediaInfoMaxLoField:
+				resp = 0
+			case cg.FesCoreMediaInfoMaxHiField:
+				resp = 16 // 1 MiB
+			case cg.FesCoreMediaInfoChunkMaxField:
+				resp = uint16(cg.FesCoreMediaChunkMaxBytes)
+			case cg.FesCoreMediaInfoStateField:
+				if unit == 0 {
+					if f.media0State == 0 {
+						f.media0State = uint16(cg.FesCoreMediaStateEmpty)
+					}
+					resp = f.media0State
+				} else {
+					resp = uint16(cg.FesCoreMediaStateEmpty)
+				}
+			case cg.FesCoreMediaInfoFlagsField:
+				if unit == 0 {
+					resp = uint16(cg.FesCoreMediaFlagRomLoadOnlyMask)
+				} else {
+					resp = uint16(cg.FesCoreMediaFlagHotSwapMask | cg.FesCoreMediaFlagWritableMask)
+				}
+			}
+		}
+	case cg.FesCoreOpcodeMediaBegin:
+		if idx < 4 {
+			f.media0Begin[idx] = arg
+			if idx == 3 {
+				f.media0Total = uint32(f.media0Begin[0]) | uint32(f.media0Begin[1])<<16
+				f.media0WantCRC = uint32(f.media0Begin[2]) | uint32(f.media0Begin[3])<<16
+				f.media0Data = make([]byte, f.media0Total)
+				f.media0Committed = false
+				f.media0State = uint16(cg.FesCoreMediaStateLoading)
+			}
+		}
+	case cg.FesCoreOpcodeMediaChunk:
+		if idx < 3 {
+			f.media0Chunk[idx] = arg
+			if idx == 2 {
+				f.media0ChunkOff = uint32(f.media0Chunk[0]) | uint32(f.media0Chunk[1])<<16
+				f.media0ChunkLen = uint32(f.media0Chunk[2])
+			}
+		}
+	case cg.FesCoreOpcodeMediaData:
+		off := int(f.media0ChunkOff) + int(idx)*2
+		if off >= 0 && off < len(f.media0Data) {
+			f.media0Data[off] = byte(arg)
+		}
+		if off+1 >= 0 && off+1 < len(f.media0Data) {
+			f.media0Data[off+1] = byte(arg >> 8)
+		}
+	case cg.FesCoreOpcodeMediaCommit:
+		if idx == 0 && uint32(len(f.media0Data)) == f.media0Total && crc32.ChecksumIEEE(f.media0Data) == f.media0WantCRC {
+			f.media0Committed = true
+			f.media0State = uint16(cg.FesCoreMediaStateReady)
+		}
 	}
 	f.gpi = cg.FesCoreSignature | ack | uint32(resp)
 	return nil
@@ -255,5 +328,48 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	}
 	if ep.holds < 2 {
 		t.Fatalf("expected Hold on Stop, got holds=%d", ep.holds)
+	}
+
+	// Second launch with initial unit-0 cartridge media (1024 bytes).
+	cartBytes := bytes.Repeat([]byte{0x43, 0x41, 0x52, 0x54}, 256)
+	archive, err := corepackage.RetainArchive(ctx, int64(len(fcoreBytes)), bytes.NewReader(fcoreBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reject out-of-bounds initial media size in Preflight (slot min_bytes=1024).
+	r.f.s.state.viewMu.Lock()
+	gen := r.f.s.state.view.Generation
+	r.f.s.state.viewMu.Unlock()
+	if _, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{
+		Archive: archive,
+		Tape:    []byte{1, 2, 3},
+	}, LibraryLaunchOptions{}); err == nil {
+		t.Fatal("expected LaunchUploadedWithOptions to reject undersized fes.core 2.0 initial media")
+	}
+
+	ep.media0State = uint16(cg.FesCoreMediaStateEmpty)
+	ep.media0Committed = false
+	ep.media0Data = nil
+	r.f.s.state.viewMu.Lock()
+	gen = r.f.s.state.view.Generation
+	r.f.s.state.viewMu.Unlock()
+	sess2, err := r.f.s.LaunchUploadedWithOptions(ctx, gen, packagestore.UploadedSelection{
+		Archive: archive,
+		Tape:    cartBytes,
+	}, LibraryLaunchOptions{})
+	if err != nil {
+		t.Fatalf("LaunchUploadedWithOptions(core-v2 + cart): %v", err)
+	}
+	if !ep.media0Committed || !bytes.Equal(ep.media0Data, cartBytes) {
+		t.Fatalf("expected unit-0 cartridge committed with exact bytes, committed=%v len=%d", ep.media0Committed, len(ep.media0Data))
+	}
+	cps := buildCorePackageStatus(r.f.s, r.f.s.Status())
+	if cps == nil || len(cps.MediaUnits) != 2 ||
+		cps.MediaUnits[0].Unit != 0 || cps.MediaUnits[0].Interface != protocol.StorageRomLoadInterface() || cps.MediaUnits[0].State != protocol.MediaUnitReady ||
+		cps.MediaUnits[1].Unit != 1 || cps.MediaUnits[1].Interface != protocol.StorageRemovableInterface() || cps.MediaUnits[1].State != protocol.MediaUnitEmpty {
+		t.Fatalf("unexpected CoreV2 MediaUnits status: %+v", cps)
+	}
+	if _, err := r.f.s.Return(ctx, sess2); err != nil {
+		t.Fatalf("Return(core-v2 + cart): %v", err)
 	}
 }

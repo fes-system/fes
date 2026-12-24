@@ -57,8 +57,42 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	hasAtaPaged := hasProtocolInterface(ifaces, runtimeadmission.DE25AtaPagedInterfaceID)
 
 	var units []protocol.MediaUnitStatus
-	for _, c := range ifaces {
-		units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, mediaUnits)...)
+	if id.ABI == runtimeadmission.DE25CoreV2ABIID && desc.Format == 6 && desc.Media != nil {
+		for _, slot := range desc.Media.Slots {
+			if slot.TargetIndex < 0 || slot.TargetIndex >= int64(cg.FesCoreMediaUnitCount) {
+				continue
+			}
+			var iface protocol.RuntimeContract
+			chunk := protocol.CoreMediaChunkBytes
+			switch slot.Transport {
+			case "rom-load":
+				iface = protocol.StorageRomLoadInterface()
+			case "removable":
+				iface = protocol.StorageRemovableInterface()
+			case "block":
+				iface = protocol.StorageBlockInterface()
+				chunk = protocol.AtaDiskChunkBytes
+			default:
+				continue
+			}
+			u := uint8(slot.TargetIndex)
+			state := protocol.MediaUnitEmpty
+			if int(u) < len(mediaUnits) && mediaUnits[u].mounted {
+				state = protocol.MediaUnitReady
+			}
+			units = append(units, protocol.MediaUnitStatus{
+				Unit:       u,
+				Interface:  iface,
+				MinBytes:   uint32(slot.MinBytes),
+				MaxBytes:   uint32(slot.MaxBytes),
+				ChunkBytes: chunk,
+				State:      state,
+			})
+		}
+	} else {
+		for _, c := range ifaces {
+			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, mediaUnits)...)
+		}
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
 	// Deduplicate any shared unit slot (keeping first sorted entry).
