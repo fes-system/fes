@@ -427,7 +427,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
   confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
   `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
-  **Settings → Developer Mode** whenever SSH is configured but not running.
+  **Settings → Developer Mode** whenever SSH is configured but not running, and
+  exposes live `Dev On`/`Dev Off` controls (`devmode on`/`off`). `Prefs -> Boot`
+  adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
+  `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
+  `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
+  (`restore "<path>"`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.

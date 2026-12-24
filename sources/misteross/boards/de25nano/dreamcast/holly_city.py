@@ -445,7 +445,12 @@ BURST_YUV_CPU_HDMI_SOURCES = {
     **BURST_RGB555_CPU_HDMI_SOURCES,
     SH4 + "fes_sh4_bram_system.sv": "00291a6ea0eb2cd24ea3516759e88bdee83c4c8412e0650438e775d5ce925f62",
 }
+BURST_TENNIS_CPU_HDMI_SOURCES = {
+    **BURST_YUV_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_ta.sv": "a5d30930c0dce874650790696fd1a957b7ab611607bb812ae48a24c06c3d3a7b",
+}
 PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_TENNIS_CPU_HDMI_SOURCES,
     BURST_YUV_CPU_HDMI_SOURCES,
     BURST_RGB555_CPU_HDMI_SOURCES,
     BURST_TRILINEAR_CPU_HDMI_SOURCES,
@@ -463,6 +468,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
+    HOLLY + "fes_holly_ta.sv": BURST_TENNIS_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     BOARD + "fes_dreamcast_frame_export.sv": "6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",

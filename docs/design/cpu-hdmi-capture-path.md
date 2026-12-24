@@ -294,7 +294,9 @@ read-only network frame capture and streaming endpoints:
      sequence+magic verification before and after row reads) or the presented
      display slot (`display`: `960x720` pillarboxed or `1280x720`). Static
      screens are served immediately from `last_frame` when its trailer sequence
-     still matches.
+     still matches. A `display` copy runs on its own ordinary thread, off the
+     presenter's core; it starts over if the presenter begins rewriting the
+     slot, and beam mode presents double-buffered while one is wanted.
    - When `fes.dreamcast` is active without CPU-HDMI, `auto`/`raw` fall back
      to `Hardware::QueueDreamcastFrame`.
    - When idle on `MENU`, `auto`/`display` capture the active `MENU` display

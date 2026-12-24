@@ -29,10 +29,12 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on
-   Actions; add topics `mister-port` and `de25`.
+   Actions; add topics `mister-port` and `de25`; create the lane labels
+   ([Repositories](../AGENTS.md#repositories)).
 3. **Scaffold.** `make port-init` on the `fes` checkout writes `fes/port.toml`
    (name and media extensions seeded from `CONF_STR`), `fes/licenses.json`,
-   `fes/README.md` and the three workflow callers. Fill every `"todo"`, check
+   `fes/README.md`, the three workflow callers, and `AGENTS.md` and `CLAUDE.md`,
+   which tell Lander and other agents how PRs merge in the fork. Fill every `"todo"`, check
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.

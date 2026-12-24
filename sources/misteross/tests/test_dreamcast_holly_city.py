@@ -135,10 +135,26 @@ class HollyCityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.record_fields(tampered, preserve_ta_reset=True)
 
+    def test_unity_alpha_ta_is_required_on_the_buffered_machine(self):
+        sources = self.burst_sources()
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        before = holly_city.BURST_YUV_CPU_HDMI_SOURCES
+        tennis = holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
+        self.assertNotEqual(before[ta], sources[ta])
+        self.assertEqual(tennis, before | {ta: sources[ta]})
+        for previous in (before, tennis):
+            self.assertIs(holly_city.soul_combat_sources(sources | previous), previous)
+        mixed = sources | {ta: before[ta]}
+        self.assertIsNone(holly_city.soul_combat_sources(mixed))
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.record_fields(mixed, preserve_ta_reset=True)
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.burst_sampler(mixed)
+
     def test_buffered_machine_rejects_cross_generation_inputs(self):
         sources = self.burst_sources()
-        previous = sources | holly_city.BURST_YUV_CPU_HDMI_SOURCES
-        for path in holly_city.BURST_YUV_CPU_HDMI_SOURCES:
+        previous = sources | holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
+        for path in holly_city.BURST_TENNIS_CPU_HDMI_SOURCES:
             if sources[path] == previous[path]:
                 continue
             for selection, other in ((sources, previous), (previous, sources)):
