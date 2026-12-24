@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -459,6 +460,18 @@ func TestZx80TapeProjection(t *testing.T) {
 	}
 	if role, ok := ZX81FamilyTapeSelectionRole(got); !ok || role != CassetteRole {
 		t.Fatalf("tape-unit role = %q ok=%v", role, ok)
+	}
+}
+
+func TestZx81FamilyCoreTakesBothTapeFormats(t *testing.T) {
+	descriptor := apple2Descriptor(corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true})
+	descriptor.Core.ID, descriptor.ABI.Minor = "fes.zx81", 1
+	for _, i := range []RuntimeContract{PersistenceWordsInterface(), MachineModelInterface()} {
+		descriptor.Interfaces = append(descriptor.Interfaces, corepackage.Interface{ID: i.ID, Major: int64(i.Major), Minor: int64(i.Minor), Required: true})
+	}
+	got := DeclaredCoreMediaCapabilities(descriptor)
+	if len(got) != 1 || got[0].Format != "zx81-p" || !slices.Equal(got[0].Extensions, []string{".p", ".o"}) || !ReadsZX81ProgramTapes(descriptor) {
+		t.Fatalf("family core cassette = %+v", got)
 	}
 }
 

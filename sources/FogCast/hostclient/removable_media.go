@@ -135,7 +135,7 @@ func AdmitRemovableMedia(p *SessionCorePackage, name string, size int64) bool {
 	}
 	switch u.Interface {
 	case protocol.Zx81TapeInterface():
-		return protocol.AdmitTapeMediaName(name)
+		return protocol.AdmitZx81FamilyTapeName(name)
 	case protocol.Apple2FloppyInterface():
 		return protocol.AdmitDiskMediaName(name)
 	case protocol.C64DiskInterface():
@@ -188,7 +188,7 @@ func AdmitUnitMedia(p *SessionCorePackage, unit uint8, name string, size int64) 
 		}
 		return protocol.AdmitSpectrumCassetteName(name) && protocol.AdmitSpectrumTapeSize(size)
 	case protocol.Zx81TapeInterface():
-		return protocol.AdmitTapeMediaName(name) && size >= int64(u.MinBytes) && size <= int64(u.MaxBytes)
+		return protocol.AdmitZx81FamilyTapeName(name) && size >= int64(u.MinBytes) && size <= int64(u.MaxBytes)
 	case protocol.Apple2FloppyInterface():
 		return protocol.AdmitDiskMediaName(name) && size >= int64(u.MinBytes) && size <= int64(u.MaxBytes)
 	case protocol.C64DiskInterface():

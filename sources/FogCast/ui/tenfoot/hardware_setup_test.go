@@ -142,6 +142,8 @@ func TestHardwareCassetteSelectsNextLaunchAndKeepsExpectedBinding(t *testing.T) 
 			selection = map[string]string{"expected_package_id": body.ExpectedPackageID, "expected_media_id": body.ExpectedMediaID, "media_role": body.MediaRole, "media_id": body.MediaID}
 			mu.Unlock()
 			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg, Media: []hostclient.SlotMedia{{Unit: 0, Role: body.MediaRole, MediaID: body.MediaID}}})
+		case "/api/v1/library/core-entries/test-zx81/media-name":
+			json.NewEncoder(w).Encode(hostclient.CoreEntry{GameID: "test-zx81", PackageID: pkg})
 		default:
 			t.Errorf("unexpected lifecycle/catalog request: %s", r.URL.Path)
 			http.Error(w, "unexpected", 500)
@@ -272,6 +274,10 @@ func TestHardwareTapeRoleFollowsDeclaredPackage(t *testing.T) {
 			gotName := named
 			mu.Unlock()
 			switch {
+			case tc.starter && tc.role == "cassette":
+				if gotName["media_name"] != zx81tapes.Entries()[0].Filename {
+					t.Fatalf("starter media name = %+v", gotName)
+				}
 			case tc.starter || tc.oldHost:
 				if gotName != nil {
 					t.Fatalf("unexpected media name %+v", gotName)
@@ -319,27 +325,26 @@ func TestHardwarePickerOmitsZX81StartersForZX80(t *testing.T) {
 	if got != 1 {
 		t.Fatalf("ZX80 setup tape requests = %d, want the saved-program shelf", got)
 	}
-	if len(rows) != 2 || rows[0].Kind != "empty-tape" || rows[1].Kind != "import-tape" || rows[1].Name != "Import a .o cassette…" {
+	if len(rows) != 2 || rows[0].Kind != "empty-tape" || rows[1].Kind != "import-tape" || rows[1].Name != "Import a .p or .o cassette…" {
 		t.Fatalf("ZX80 cassette picker rows = %+v", rows)
 	}
 }
 
 func TestAdmitHardwareCassette(t *testing.T) {
-	if err := admitHardwareCassette("fes.zx80", "dragons-add.o", 645); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"dragons-add.o", "game.p", "GAME.P"} {
+		if err := admitHardwareCassette(name, 645); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
 	}
-	if err := admitHardwareCassette("fes.zx80", "game.p", 645); err == nil || !strings.Contains(err.Error(), ".o / .O") {
-		t.Fatalf("ZX80 .p = %v", err)
+	if err := admitHardwareCassette("game.tzx", 645); err == nil || !strings.Contains(err.Error(), ".p or .o") {
+		t.Fatalf("game.tzx = %v", err)
 	}
-	if err := admitHardwareCassette("fes.zx81", "game.p", 645); err != nil {
-		t.Fatal(err)
-	}
-	if err := admitHardwareCassette("fes.zx81", "dragons-add.o", 645); err == nil || !strings.Contains(err.Error(), ".p / .P") {
-		t.Fatalf("ZX81 .o = %v", err)
+	if err := admitHardwareCassette("game.p", 16385); err == nil {
+		t.Fatal("oversized cassette accepted")
 	}
 }
 
-func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
+func TestImportHardwareCassetteTakesZX80Program(t *testing.T) {
 	const driveID = "0123456789abcdef01234567"
 	pkg, mediaID := strings.Repeat("e", 64), strings.Repeat("f", 64)
 	payload := []byte("raw ZX80 O cassette")
@@ -373,7 +378,7 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 			json.NewEncoder(w).Encode(hostclient.CoreMedia{MediaID: mediaID, Size: int64(len(body))})
 		case "/api/v1/core-packages/" + pkg + "/media-capabilities":
 			json.NewEncoder(w).Encode(map[string]any{"package_id": pkg, "media": []any{map[string]any{
-				"role": "cassette", "format": "zx80-o", "extensions": []string{".o"},
+				"role": "cassette", "format": "zx81-p", "extensions": []string{".p", ".o"},
 				"interface": map[string]any{"id": "fes.media.zx81-tape", "major": 1, "minor": 0},
 			}}})
 		case "/api/v1/library/core-entries/test-zx80/media":
@@ -416,7 +421,6 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 	app.coreLibrary.HardwareMode = "tapes"
 	app.coreLibrary.HardwareGameID = "test-zx80"
 	app.coreLibrary.HardwarePackageID = pkg
-	app.coreLibrary.HardwareCoreID = "fes.zx80"
 	app.importHardwareFileLocked("host-drive:" + driveID + "/dragons-add.o")
 	app.mu.Unlock()
 
@@ -425,9 +429,6 @@ func TestImportHardwareCassetteUsesCapturedCoreID(t *testing.T) {
 	case <-time.After(testwait.Timeout):
 		t.Fatal("timed out waiting for the host storage request")
 	}
-	app.mu.Lock()
-	app.coreLibrary.HardwareCoreID = "fes.zx81"
-	app.mu.Unlock()
 	releaseFileResponse()
 	waitCoreLibrary(t, app)
 
