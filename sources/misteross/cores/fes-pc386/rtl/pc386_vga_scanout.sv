@@ -641,7 +641,7 @@ module pc386_vga_scanout #(
     wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_ready;
     wire [1:0] next_capture_buffer = (frame_buffer != 0 && present_buffer != 0) ? 2'd0 :
                                      (frame_buffer != 1 && present_buffer != 1) ? 2'd1 : 2'd2;
-    wire capture_pixel = capture_active && !line_close_wait && !beat_dropped &&
+    wire capture_pixel = frame_open && !frame_end_pending && capture_active && !line_close_wait && !beat_dropped &&
                          dot && b_valid && line_capturing && pixel_x < 10'd800;
     always @(posedge clk) begin
         beat_push <= 0;
@@ -684,13 +684,7 @@ module pc386_vga_scanout #(
                     capture_line <= capture_line + 10'd1;
                 end
                 pair <= 0; pixel_x <= 0;
-                if (vnext >= vde) begin
-                    // A modeset can raise VDE again before the next SOF.
-                    // Further pixels would overwrite the published slot and
-                    // leave beats without a line descriptor once it closes.
-                    capture_active <= 0;
-                    frame_end_pending <= 1;
-                end
+                if (vnext >= vde) frame_end_pending <= 1;
             end
             if (line_close_wait) begin
                 descriptor_data <= line_beats + {8'd0, beat_accepted};
@@ -707,6 +701,7 @@ module pc386_vga_scanout #(
             if (frame_end_pending && writer_idle) begin
                 frame_end_pending <= 0;
                 frame_open <= 0;
+                capture_active <= 0;
                 if (frame_valid) begin
                     frame_done <= 1;
                     frame_buffer <= capture_buffer;
