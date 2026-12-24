@@ -19,6 +19,12 @@ module pcp5_at_memory #(
     // Decode will transfer to this line of the page of pc.
     input logic fetch_target_valid,
     input logic [7:0] fetch_target,
+    // The next packet is guessed to jump to this line of the page of pc.
+    // guess_ready: guess_line is the line read for it on the clock before.
+    input logic guess_valid, guess_holds,
+    input logic [7:0] guess_target,
+    output logic guess_read, guess_ready,
+    output logic [127:0] guess_line,
     // code_store_hazard: an acknowledged store has yet to reach a fetched line.
     output logic fetch_page_fault, cpu_fault, fetch_invalidate, code_store_hazard,
     output logic [31:0] fault_linear,
@@ -150,6 +156,8 @@ module pcp5_at_memory #(
     logic [27:0] fetch_line, fetch_lookup_line;
     logic [RAM_LINE_BITS-1:0] store_line, ram_line;
     logic [127:0] cache_if_data, cache_if_beat_data;
+    logic [27:0] fetch_read_line;
+    logic cache_if_read_hit, read_line_cached;
     logic prior_a20;
     always_ff @(posedge clk) prior_a20 <= a20m;
     wire translation_flush = tlb_flush || prior_a20 != a20m;
@@ -377,6 +385,9 @@ module pcp5_at_memory #(
     // Speculative lookahead must never read side-effecting VGA registers.
     // The core exposes execution from that aperture as an unsupported fetch.
     wire if_cached = if_kind == RAM || if_kind == ROM;
+    // The guessed line lies in pc's page, which has one class throughout.
+    always_ff @(posedge clk) read_line_cached <= kind({head[31:4],4'd0}) == RAM || kind({head[31:4],4'd0}) == ROM;
+    assign guess_ready = cache_if_read_hit && read_line_cached;
     pcp5_fetch_window #(.LOCK_BYTES(0)) fetch (
         .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
 `ifdef PCP5_HIGH_CLOCK
@@ -385,6 +396,7 @@ module pcp5_at_memory #(
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line(28'(store_line)),
         .data_valid(cpu_fetch_hold),.data_ready(cpu_hold_ready),
         .target_valid(fetch_target_valid && !hold),.target(fetch_target),
+        .guess_valid(guess_valid && fetch_executable && !hold),.guess_holds,.guess(guess_target),.guess_read,.read_line(fetch_read_line),
         .if_valid(fetch_request),.requested_line(fetch_line),.lookup_line(fetch_lookup_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
         .if_data(if_cached ? cache_if_data : {128{1'b1}}),
@@ -722,6 +734,7 @@ module pcp5_at_memory #(
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line[RAM_LINE_BITS-1:0]),.if_lookup_line(fetch_lookup_line[RAM_LINE_BITS-1:0]),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .if_beat_data(cache_if_beat_data),.if_beat_exact(cache_if_beat_exact),
+        .if_read_line(fetch_read_line[RAM_LINE_BITS-1:0]),.if_read_data(guess_line),.if_read_hit(cache_if_read_hit),
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? request_lookup_addr : pa),.d_prefetch_line(lookup_addr[RAM_LINE_BITS+3:4]),
         .d_early_read(early_cpu_read || early_only_read),

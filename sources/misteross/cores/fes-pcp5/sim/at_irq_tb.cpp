@@ -2853,9 +2853,10 @@ void string_move_random(unsigned seed) {
 }
 
 // Clocks a warm loop takes per iteration, its first instruction at each
-// offset of a line in turn: one for each pair or lone instruction and one for
-// the taken branch, whichever line the bytes lie in. Offsets not named in
-// slower take that; those named take the clocks more given.
+// offset of a line in turn: one for each pair or lone instruction and none for
+// the taken branch, whose target is read ahead. Offsets not named in slower
+// take that; those named take the clocks more given. A loop of one packet has
+// no other before its branch to name the target, and takes one more.
 void warm_loop_clocks() {
     struct Shape { const char* name; unsigned clocks; std::vector<uint8_t> body; std::vector<std::array<unsigned,3>> slower; };
     const std::vector<uint8_t> add6={0x81,0xc3,1,0,0,0};             // ADD EBX,1
@@ -2867,9 +2868,9 @@ void warm_loop_clocks() {
     }
     const std::vector<Shape> shapes={
         {"alone",2,{},{}},
-        {"four adds",4,{0x01,0xd8,0x01,0xda,0x01,0xd8,0x01,0xda},{}},
-        {"a load",4,{0xa1,0,0x50,0,0,0x01,0xc3},{}},
-        {"seven-byte pairs",6,sevens,{{10,15,1}}},
+        {"four adds",3,{0x01,0xd8,0x01,0xda,0x01,0xd8,0x01,0xda},{{12,15,1}}},
+        {"a load",3,{0xa1,0,0x50,0,0,0x01,0xc3},{{11,15,1}}},
+        {"seven-byte pairs",5,sevens,{{0,1,1},{10,15,2}}},
         {"sixteen-byte pairs",6,sixteens,{{1,5,2},{6,6,1},{7,13,2},{14,15,3}}}};
     for (const auto& shape : shapes) for (unsigned offset=0;offset<16;++offset) {
         unsigned taken[2];

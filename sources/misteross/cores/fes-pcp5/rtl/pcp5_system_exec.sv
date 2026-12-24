@@ -33,6 +33,14 @@ module pcp5_system_exec (
     // The fast head will transfer to this line of the page of fetch_addr.
     output logic fetch_target_valid,
     output logic [7:0] fetch_target,
+    // The next packet is guessed to jump to this line of the page of
+    // fetch_addr; guess_holds while that packet is the head. guess_read: the
+    // instruction cache read the line for the guess on the clock before, and
+    // guess_ready says guess_line is it.
+    output logic guess_valid, guess_holds,
+    output logic [7:0] guess_target,
+    input logic guess_read, guess_ready,
+    input logic [127:0] guess_line,
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
@@ -181,10 +189,39 @@ module pcp5_system_exec (
     wire head_ends_line = front_matches && head_count == arriving_count;
     wire join_head = insn_arriving_ahead && head_ends_line && head_count != 5'd16;
     wire join_next = insn_arriving_ahead && head_ends_line;
+    // A jump leaves a head that is not at pc. The packet before it names its
+    // target from the last time, whose line is read while that packet
+    // decodes, and the head at the target is cut in place of the one at pc
+    // while the jump itself does. It is taken as the jump issues, on the word
+    // of the branch counter. Nothing checks the guess here: a head from a
+    // wrong one is not at pc and is replaced as any other. Its line is read
+    // for the page named beside it, within the code segment.
+    logic jump_valid, jump_always, jump_likely, guess_always, guess_room, code_aligned;
+    logic [11:0] jump_target, guess_low;
+    logic [19:0] guess_page;
+    wire take_guess = guess_holds && guess_read && guess_ready && guess_room && (guess_always || jump_likely);
+    wire [4:0] guess_count = 5'd16 - {1'b0,guess_low[3:0]};
+    assign guess_valid = flat_active && code_aligned && (guess_holds || jump_valid);
+    assign guess_target = guess_holds ? guess_low[11:4] : jump_target[11:4];
+    always_ff @(posedge clk) begin
+        code_aligned <= cs_base[11:0] == 0;
+        guess_page <= flat_fetch[31:12];
+        guess_room <= cs_limit[31:12] > flat_fetch[31:12];
+        if (!guess_holds) begin
+            guess_low <= jump_target;
+            guess_always <= jump_always;
+        end
+        // The jump is the packet that follows this one, and stays until it
+        // issues. A head that must be cut again needs the guess's place.
+        guess_holds <= !reset && !reclaim && guess_valid && !front_claimed && !flat_start &&
+                       (guess_holds ? !flat_finish && front_matches && head_count == 5'd16 :
+                                      flat_finish && !flat_target_valid);
+    end
     // The heads at pc, after this one, and after a pair, cut side by side
     // directly from the raw head/ahead lines in one byte-rotate each. Decode
     // says last whether it paired, so flat_pair only picks one at the head regs.
-    wire [127:0] tap0_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset});
+    wire [127:0] tap0_bytes = cut_line_bytes(guess_holds ? guess_line : next_head_line, next_ahead_line,
+                                             {1'b0, guess_holds ? guess_low[3:0] : arriving_offset});
     (* keep *) wire [127:0] single_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + {1'b0, step_one});
     (* keep *) wire [127:0] pair_head_bytes = cut_line_bytes(next_head_line, next_ahead_line, {1'b0, arriving_offset} + step_two);
     (* keep *) wire [31:0] single_head_eip = flat_fetch + 32'(step_one);
@@ -193,6 +230,12 @@ module pcp5_system_exec (
     wire [4:0] tap0_room = code_room >= 6'd16 ? 5'd16 : code_room[4:0];
     (* keep *) wire [4:0] single_head_count = remaining_at(insn_extent, {1'b0, step_one});
     (* keep *) wire [4:0] pair_head_count = remaining_at(insn_extent, step_two);
+    // The line holding pc may itself be arriving as a guessed head issues.
+    wire [5:0] arriving_extent = {insn_ahead_held, !insn_ahead_held, 4'd0} - {2'b0, arriving_offset};
+    wire [4:0] single_next_count = join_next ? 5'd16 : insn_arriving_head ? remaining_at(arriving_extent, {1'b0, step_one}) :
+                                                                            single_head_count;
+    wire [4:0] pair_next_count = join_next ? 5'd16 : insn_arriving_head ? remaining_at(arriving_extent, step_two) :
+                                                                          pair_head_count;
     (* keep *) wire [4:0] single_head_room = remaining_at(code_room, {1'b0, step_one});
     (* keep *) wire [4:0] pair_head_room = remaining_at(code_room, step_two);
     wire [3:0] tap0_length, single_head_length, pair_head_length;
@@ -201,16 +244,14 @@ module pcp5_system_exec (
     pcp5_u_length pair_predecode (.bytes(pair_head_bytes[39:0]), .u_length(pair_head_length));
     pcp5_fp_geometry_pkg::geometry_t tap0_fp_geometry, single_head_fp_geometry, pair_head_fp_geometry;
     if (STAGE_FP_GEOMETRY) begin : tap_x87
-        wire [4:0] tap0_fp_count = insn_arriving_head ? arriving_head_count : join_head ? 5'd16 : tap0_count;
-        wire [4:0] tap0_fp_room = join_head ? head_room : tap0_room;
-        wire [4:0] single_fp_count = join_next ? 5'd16 : single_head_count;
-        wire [4:0] pair_fp_count = join_next ? 5'd16 : pair_head_count;
+        wire [4:0] tap0_fp_count = guess_holds ? guess_count : insn_arriving_head ? arriving_head_count : join_head ? 5'd16 : tap0_count;
+        wire [4:0] tap0_fp_room = guess_holds ? 5'd16 : join_head ? head_room : tap0_room;
         pcp5_fp_geometry tap0_decode (.bytes(tap0_bytes[31:0]),
             .count(tap0_fp_count), .room(tap0_fp_room), .geometry(tap0_fp_geometry));
         pcp5_fp_geometry single_decode (.bytes(single_head_bytes[31:0]),
-            .count(single_fp_count), .room(single_head_room), .geometry(single_head_fp_geometry));
+            .count(single_next_count), .room(single_head_room), .geometry(single_head_fp_geometry));
         pcp5_fp_geometry pair_decode (.bytes(pair_head_bytes[31:0]),
-            .count(pair_fp_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
+            .count(pair_next_count), .room(pair_head_room), .geometry(pair_head_fp_geometry));
     end else begin : no_tap_x87
         assign tap0_fp_geometry = '0;
         assign single_head_fp_geometry = '0;
@@ -382,23 +423,33 @@ module pcp5_system_exec (
                     head_valid <= 0;
             end else if (flat_finish) begin
                 // The byte extent and x87 interpretation are one snapshot.
-                if (flat_pair) begin
+                if (take_guess) begin
+                    head_eip <= {guess_page, guess_low};
+                    head_valid <= 1;
+                    head_bytes <= tap0_bytes;
+                    head_count <= guess_count;
+                    head_room <= 5'd16;
+                    head_length <= tap0_length;
+                    if (STAGE_FP_GEOMETRY) head_fp_geometry <= tap0_fp_geometry;
+                end else if (flat_pair) begin
                     head_eip <= pair_head_eip;
-                    head_valid <= join_next || pair_head_count != 0;
+                    head_valid <= pair_next_count != 0;
                     head_bytes <= pair_head_bytes;
-                    head_count <= join_next ? 5'd16 : pair_head_count;
+                    head_count <= pair_next_count;
                     head_room <= pair_head_room;
                     head_length <= pair_head_length;
                     if (STAGE_FP_GEOMETRY) head_fp_geometry <= pair_head_fp_geometry;
                 end else begin
                     head_eip <= single_head_eip;
-                    head_valid <= join_next || single_head_count != 0;
+                    head_valid <= single_next_count != 0;
                     head_bytes <= single_head_bytes;
-                    head_count <= join_next ? 5'd16 : single_head_count;
+                    head_count <= single_next_count;
                     head_room <= single_head_room;
                     head_length <= single_head_length;
                     if (STAGE_FP_GEOMETRY) head_fp_geometry <= single_head_fp_geometry;
                 end
+            end else if (guess_holds) begin
+                // The head at pc is not cut on this clock.
             end else if (!front_claimed && !flat_start && insn_arriving_head) begin
                 head_valid <= 1;
                 head_eip <= flat_fetch;
@@ -444,15 +495,20 @@ module pcp5_system_exec (
     wire [127:0] ref_tap0_mask = ref_next_extent >= 6'd16 ? '1 :
                                  ~({128{1'b1}} << {ref_next_extent, 3'b000});
     wire head_updates = !reset && !reclaim && flat_active && !(front_block || fetch_invalidate);
+    // A guessed head that is at pc holds the bytes there.
+    logic head_guessed;
+    always_ff @(posedge clk) head_guessed <= head_updates && flat_finish && take_guess;
     always_ff @(posedge clk) begin
-        if (head_updates && !flat_finish && !front_claimed && !flat_start && (insn_arriving_head || join_head || !front_matches || head_count != tap0_count))
+        if (head_updates && !guess_holds && !flat_finish && !front_claimed && !flat_start && (insn_arriving_head || join_head || !front_matches || head_count != tap0_count))
             assert ((tap0_bytes & ref_tap0_mask) == (ref_tap0_bytes & ref_tap0_mask));
-        if (head_updates && flat_finish && !flat_pair)
+        if (head_updates && flat_finish && !flat_pair && !take_guess)
             assert ((single_head_bytes & ref_single_mask) == (ref_single_bytes & ref_single_mask));
-        if (head_updates && flat_finish && flat_pair)
+        if (head_updates && flat_finish && flat_pair && !take_guess)
             assert ((pair_head_bytes & ref_pair_mask) == (ref_pair_bytes & ref_pair_mask));
-        if (head_updates && flat_finish && flat_pair)
+        if (head_updates && flat_finish && flat_pair && (insn_any || insn_arriving_head))
             assert (second_step == single_head_length);
+        if (head_guessed && front_visible && (insn_any || insn_arriving_head))
+            assert (((head_bytes ^ ref_tap0_bytes) & ~({128{1'b1}} << {head_count, 3'b000})) == 0);
         if (head_updates && flat_finish)
             assert ((flat_pair ? step_two : {1'b0, step_one}) <= head_count);
         if (head_updates && flat_finish && join_next)
@@ -678,7 +734,8 @@ module pcp5_system_exec (
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
-        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
+        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,
+        .jump_valid,.jump_always,.jump_likely,.jump_target,.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),
         .mem_commit(flat_store_commit),.mem_store_busy,.mem_store_room,.mem_early_write,.mem_early_intent,.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
 .mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.announce_base(ds_base),.mem_announce_addr(flat_announce_addr),.mem_announce_be,

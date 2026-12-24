@@ -441,6 +441,11 @@ module pcp5_ram #(
     // if one is here, else the line read. if_beat_exact: it is if_data.
     output logic [127:0] if_beat_data,
     output logic if_beat_exact,
+    // The line read on the clock before, whether or not it was asked for:
+    // its data, and whether that is if_read_line's.
+    input logic [LINE_BITS-1:0] if_read_line,
+    output logic [127:0] if_read_data,
+    output logic if_read_hit,
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     // The line read on this clock for a later one to use. The second half
@@ -673,8 +678,12 @@ module pcp5_ram #(
     assign if_data = fetch_refill ? av_rdata : icache_data;
     assign if_beat_data = fetch_beat ? av_rdata : icache_data;
     assign if_beat_exact = fetch_refill || !fetch_beat;
+    // A store landing on the line on this clock is not in the data read.
+    wire i_read_match;
+    assign if_read_data = icache_data;
+    assign if_read_hit = i_read_match && !(store_pulse && store_line == if_read_line);
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS),.LINE_BITS(LINE_BITS)) icache (
-        .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(LINE_BITS'(0)),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
+        .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(if_read_line),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(i_read_match),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(16'd0),.store_data(128'd0)

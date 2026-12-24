@@ -40,6 +40,13 @@ module pcp5_uv #(
     // fetch_target, the line of its target within the page of pc.
     output logic fetch_target_valid,
     output logic [7:0] fetch_target,
+    // Where the packet after the one at pc jumped the last time it followed
+    // it, within their page. jump_likely: the packet at pc, if it ends in a
+    // conditional branch, will be predicted taken; jump_always: the packet
+    // jump_target was learned from jumps whatever that says. Any of them may
+    // be wrong.
+    output logic jump_valid, jump_always, jump_likely,
+    output logic [11:0] jump_target,
     output logic mem_valid, mem_write,
     // The store on the handshake is complete on this clock and waits for no
     // reply: none is given. Only a store promised by its early answer is
@@ -1068,6 +1075,40 @@ module pcp5_uv #(
                                             !(u.op inside {JCC, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT})));
         fetch_target = u_follows ? u_branch_target[11:4] : v_branch_target[11:4];
     end
+
+    // The packet at pc steps to the next one on this clock, in order or by a
+    // jump decode follows. The jump of each packet is kept at the address of
+    // the packet before it, in block RAM read at pc like the counters. It is
+    // written a clock after the jump, when pc is its target.
+    typedef struct packed { logic valid, always_taken; logic [11:0] target; } jump_t;
+    (* ramstyle = "M20K, no_rw_check" *) jump_t jump_after [1024];
+    initial for (int i = 0; i < 1024; i++) jump_after[i] = '0;
+    jump_t jump_q, jump_new;
+    logic prior_known, learn, learn_jumps, learn_always, learn_near;
+    logic [31:0] prior_pc, learn_from;
+    logic [9:0] learn_at;
+    wire breaks = kill || (enter && control);
+    wire steps = (enter || advance_external) && !breaks;
+    wire jumps_always = paired ? v.op inside {JMP, CALL_NEAR} : u.op inside {JMP, CALL_NEAR};
+    wire jumps = jumps_always || ((paired ? v.op == JCC : u.op == JCC) && predict_taken);
+    always_comb jump_new = '{valid: learn_jumps && learn_near && pc[31:12] == learn_from[31:12],
+                             always_taken: learn_always, target: pc[11:0]};
+    always_ff @(posedge clk) begin
+        jump_q <= jump_after[pc_next[9:0]];
+        if (learn) jump_after[learn_at] <= jump_new;
+        if (steps) begin
+            prior_pc <= pc;
+            learn_from <= pc;
+            learn_at <= prior_pc[9:0];
+            learn_near <= prior_pc[31:12] == pc[31:12];
+            learn_jumps <= enter && jumps;
+            learn_always <= jumps_always;
+        end
+        learn <= !reset && steps && prior_known;
+        prior_known <= !reset && !breaks && (steps || prior_known);
+    end
+    assign {jump_valid, jump_always, jump_target} = jump_q;
+    assign jump_likely = pc_counter[1];
 
     // Execute stage. Operands are read here, after every older packet has
     // committed; only the address was formed in decode.

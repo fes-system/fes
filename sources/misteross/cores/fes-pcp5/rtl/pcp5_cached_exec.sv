@@ -36,7 +36,7 @@ module pcp5_cached_exec (
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
-        .target_valid(1'b0),.target(8'd0),
+        .target_valid(1'b0),.target(8'd0),.guess_valid(1'b0),.guess_holds(1'b0),.guess(8'd0),.guess_read(),.read_line(),
         .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
@@ -55,7 +55,7 @@ module pcp5_cached_exec (
         .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
         .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),.fetch_target_valid(),.fetch_target(),
-        .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
+        .jump_valid(),.jump_always(),.jump_likely(),.jump_target(),.pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
         .mem_commit(),.mem_store_busy(1'b0),.mem_store_room(1'b0),.mem_early_write(),.mem_early_intent(),.mem_early(),.mem_early_dual(),.mem_early_addr(),
@@ -67,7 +67,7 @@ module pcp5_cached_exec (
 
     pcp5_ram ram (
         .clk,.reset,.flush(1'b0),.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
-        .if_beat_data(),.if_beat_exact(),
+        .if_beat_data(),.if_beat_exact(),.if_read_line(28'd0),.if_read_data(),.if_read_hit(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
         .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.store_room(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
@@ -93,6 +93,14 @@ module pcp5_fetch_window #(
     // is answered on the clock pc arrives there.
     input logic target_valid,
     input logic [7:0] target,
+    // The packet after the one at pc is guessed to jump to this line of the
+    // page. It is read ahead of need while both lines are held, and before
+    // anything else once that packet is at pc (guess_holds). guess_read: it
+    // was read on the clock before, as read_line.
+    input logic guess_valid, guess_holds,
+    input logic [7:0] guess,
+    output logic guess_read,
+    output logic [27:0] read_line,
     output logic if_valid,
     output logic [27:0] requested_line,
     // The line the instruction cache reads on this clock. It is the
@@ -143,10 +151,17 @@ module pcp5_fetch_window #(
     // A guess that is wrong, as at the end of a page, costs only the lookup.
     logic [27:0] looked_line;
     wire [27:0] after_ahead = {line_tag[!bank][27:8],line_tag[!bank][7:0] + 8'd1};
+    wire read_guess = have_head && guess_valid && (guess_holds || (!target_valid && have_ahead));
     assign lookup_line = !have_head ? (looked_line == head ? ahead : head) :
+                         guess_valid && guess_holds ? {head[27:8],guess} :
                          target_valid ? {head[27:8],target} :
-                         !have_ahead ? ahead : after_ahead;
-    always_ff @(posedge clk) looked_line <= lookup_line;
+                         !have_ahead ? ahead :
+                         guess_valid ? {head[27:8],guess} : after_ahead;
+    always_ff @(posedge clk) begin
+        looked_line <= lookup_line;
+        guess_read <= read_guess;
+    end
+    assign read_line = looked_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
     wire [127:0] window = 128'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :

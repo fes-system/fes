@@ -51,7 +51,9 @@ module pcp5_at_cpu #(
     logic [127:0] bytes;
     logic [4:0] count, fetch_required;
     logic fetch_target_valid;
-    logic [7:0] fetch_target;
+    logic [7:0] fetch_target, guess_target;
+    logic guess_valid, guess_holds, guess_read, guess_ready;
+    logic [127:0] guess_line;
 `ifdef PCP5_HIGH_CLOCK
     logic [4:0] scalar_fetch_low;
     logic [71:0] scalar_meta_bytes;
@@ -245,6 +247,7 @@ module pcp5_at_cpu #(
         .mem_commit(cpu_commit),.mem_store_busy(cpu_store_busy),.mem_store_room(cpu_store_room),
         .mem_early_write(cpu_early_write),.mem_early_intent(cpu_early_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,.fetch_target_valid,.fetch_target,
+        .guess_valid,.guess_holds,.guess_target,.guess_read,.guess_ready,.guess_line,
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),.mem_announce_write_intent(cpu_announce_write_intent),.mem_announce_void(cpu_announce_void),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
@@ -271,6 +274,7 @@ module pcp5_at_cpu #(
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,.insn_ahead_held,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,.fetch_target_valid,.fetch_target,
+        .guess_valid,.guess_holds,.guess_target,.guess_read,.guess_ready,.guess_line,
         .fetch_page_fault,.cpu_fault(memory_fault),.fetch_invalidate,.code_store_hazard,
         .fault_linear(memory_fault_linear),.fault_code(memory_fault_code),
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
