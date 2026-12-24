@@ -139,6 +139,9 @@ Continuation, parameter writes to that page and unsafe allocations also
 disable reuse until a fresh initialization.
 STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
+A list initialization or continuation clears the partial strip and retains
+the strip length set by the last polygon header with Group_En enabled.
+A TA reset restores the one-triangle limit.
 An explicit end-of-strip after one or two vertices produces no triangle.
 The TA clears those vertices and retains the polygon header for the next strip.
 An unsupported plain packed polygon can be discarded when every vertex

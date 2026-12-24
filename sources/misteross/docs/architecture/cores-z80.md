@@ -445,8 +445,9 @@ expansion socket as the machine and expansion simulations.
 `make sim-fes-zx81-openrom` builds the generated C++ model and support code
 with `OPT_FAST=-O3 OPT_GLOBAL=-O3`. Verilator's own `-O3` controls model
 generation; the separate Make flags select the C++ optimization. The
-`build/sim/fes-zx81-openrom-cxx-o3-{1,0,ts1000}` directories separate these
-objects from earlier size-optimized builds. The target retains all three full
+`build/sim/fes-zx81-openrom-cxx-o3` directory separates these objects from
+earlier size-optimized builds. The model is an input of the machine, so one
+build runs the 1 KiB, 16 KiB and TS1000 machines. The target retains all three full
 machine checks and both starter-tape loads when those tapes are available.
 It takes over an hour, so it is not part of `make sim-fes-zx81`: CI runs it when
 a ZX81 change lands on main (`scripts/long_simulations.py`).
