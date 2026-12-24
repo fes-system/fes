@@ -123,7 +123,9 @@ struct De25MachineInterface {
 constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
 constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
-constexpr std::array<De25MachineInterface, 27> kDe25MachineInterfaces = {{
+// The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
+constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
+constexpr std::array<De25MachineInterface, 28> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -166,6 +168,7 @@ constexpr std::array<De25MachineInterface, 27> kDe25MachineInterfaces = {{
 	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 	{{generated::FesComputerInterfaceMediaPcFloppyID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
+	{{kDe25PcFloppyAdfInterfaceID, 1, 0}, 1, {generated::FesComputerInterfaceMediaPcFloppyID}, true},
 	// The ATAPI CD-ROM on unit 3, served over the same window as the floppies.
 	{{generated::FesComputerInterfaceMediaAtapiCdID, 1, 0}, 1, {kDe25HpsWindowInterfaceID}, true},
 }};

@@ -182,6 +182,8 @@ public:
 	// fes.media.pc-floppy 1.0: drives A: (unit 1) and B: (unit 2) beside the
 	// ATA disk, on the same Disk operations, valid while execution runs.
 	bool PcFloppyCapable() const { return pc_floppy_; }
+	// fes.media.pc-floppy-adf 1.0: those drives hold ADF images, not PC disks.
+	bool PcFloppyAdf() const { return pc_floppy_adf_; }
 	Error FloppyControl(std::uint8_t unit, std::uint16_t argument, std::uint64_t deadline);
 	// DiskCommit words unit*8+0..7 (word 7 write-protect) and Commit, then
 	// DiskInfo until the core's CRC pass ends, as CommitAtaDisk.
@@ -286,6 +288,7 @@ private:
 	bool ata_disk_ = false;
 	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;
+	bool pc_floppy_adf_ = false;
 	bool atapi_cd_ = false;
 	bool firmware_upload_ = false;
 	// This session saw the endpoint report a ready image.

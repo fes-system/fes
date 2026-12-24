@@ -1025,6 +1025,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	ata_disk_ = false;
 	ata_disk_paged_ = false;
 	pc_floppy_ = false;
+	pc_floppy_adf_ = false;
 	atapi_cd_ = false;
 	keyboard_hid_ = false;
 	keyboard_events_ = false;
@@ -1056,6 +1057,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk_ = true;
 			if (interface.id == kDe25AtaPagedInterfaceID) ata_disk_paged_ = true;
 			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy_ = true;
+			if (interface.id == kDe25PcFloppyAdfInterfaceID) pc_floppy_adf_ = true;
 			if (interface.id == FesComputerInterfaceMediaAtapiCdID) atapi_cd_ = true;
 			if (interface.id == kFirmwareUploadInterfaceID) firmware_upload_ = true;
 			if (interface.id == FesComputerInterfaceMediaApple2FloppyID ||
@@ -1150,6 +1152,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 			ata_disk_ = false;
 			ata_disk_paged_ = false;
 			pc_floppy_ = false;
+			pc_floppy_adf_ = false;
 			atapi_cd_ = false;
 			firmware_upload_ = false;
 			media_units_.clear();

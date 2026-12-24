@@ -102,6 +102,7 @@ var de25MachineInterfaces = []DE25MachineInterface{
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceRtcWallClockID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePc386MachineID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcFloppyID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
+	{Contract: DE25StandardInterface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaPcFloppyID}, Window: true},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtapiCdID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
 }
 

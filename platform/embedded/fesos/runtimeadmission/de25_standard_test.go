@@ -4,6 +4,7 @@ package runtimeadmission
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) corepackage.Descriptor {
@@ -273,6 +275,21 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 	req.Interfaces = append(req.Interfaces, corepackage.Interface{ID: "fes.future.required", Major: 1, Minor: 0, Required: true})
 	if got := ErrorCode(CheckDE25StandardComputerContract(req)); got != "unsupported_interface" {
 		t.Fatalf("unknown required interface got %s want unsupported_interface", got)
+	}
+
+	// fes.media.pc-floppy-adf adds no capability and needs the drives.
+	adf := pcp5
+	adf.Interfaces = append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	if err := CheckDE25StandardComputerContract(adf); err != nil {
+		t.Fatalf("pc-floppy-adf: %v", err)
+	}
+	if _, adfCaps, ok := DE25StandardCoreDescriptorCapabilities(adf); !ok || adfCaps != caps {
+		t.Fatalf("pc-floppy-adf capabilities %#x, want %#x", adfCaps, caps)
+	}
+	noDrives := adf
+	noDrives.Interfaces = slices.DeleteFunc(slices.Clone(adf.Interfaces), func(i corepackage.Interface) bool { return i.ID == c.FesComputerInterfaceMediaPcFloppyID })
+	if got := ErrorCode(CheckDE25StandardComputerContract(noDrives)); got != "unsupported_interface" {
+		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
 	}
 
 	// fes.media.pc-floppy requires fes.fabric.de25-hps-window and ABI minor >= 1.
