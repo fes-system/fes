@@ -664,7 +664,8 @@ def retuned_capture_high(pll, sol, index):
     controller's and stays high for its phase, a whole number of VCO periods,
     and the wrapper inverts it: the core still gets a clock that rises there."""
     period = 1e6 / pll.outputs[index].frequency_mhz
-    high = round(pll.outputs[index].phase_ps % period * sol["vco_hz"] / 1e12)
+    # SCRATCH, never for a release: the Mega Drive's word 1.2 ns later than its fork asks for (6000 ps).
+    high = round((pll.outputs[index].phase_ps + 1200) % period * sol["vco_hz"] / 1e12)
     return min(max(high, 1), sol["c_divs"][index] - 1)
 
 
