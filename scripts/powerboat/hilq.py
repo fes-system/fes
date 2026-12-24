@@ -67,7 +67,7 @@ RUNNER = {"kit-sw": "hil-run.sh", "core": "hil-core.sh", "core+sw": "hil-core.sh
           "de25-core": "hil-de25-core.sh"}
 
 def sh(*a, check=False):
-    r = subprocess.run(a, capture_output=True, text=True); 
+    r = subprocess.run(a, capture_output=True, text=True);
     if check and r.returncode: raise RuntimeError(f"{a}: {r.stderr[:300]}")
     return r
 def unit_active(u): return sh("systemctl", "--user", "is-active", u).stdout.strip() in ("active", "activating")
