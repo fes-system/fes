@@ -199,16 +199,14 @@ module fes_sh4_integer (
             SWAPB: result = {rhs[31:16], rhs[7:0], rhs[15:8]};
             SWAPW: result = {rhs[15:0], rhs[31:16]};
             XTRCT: result = {rhs[15:0], lhs[31:16]};
-            ANDI: result = lhs & rhs;
-            XORI: result = lhs ^ rhs;
-            ORI: result = lhs | rhs;
+            // The core shares its truth table and shifts for the data.
+            // Rotations still update T here, including both carry forms.
+            ANDI, XORI, ORI: result = 0;
             ROTL, ROTCL: begin
-                result = {lhs[30:0], kind == ROTCL ? is_t : lhs[31]};
                 flag_mask[0] = 1'b1;
                 flag_value[0] = lhs[31];
             end
             ROTR, ROTCR: begin
-                result = {kind == ROTCR ? is_t : lhs[0], lhs[31:1]};
                 flag_mask[0] = 1'b1;
                 flag_value[0] = lhs[0];
             end

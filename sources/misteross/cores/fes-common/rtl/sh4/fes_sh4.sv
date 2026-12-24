@@ -1095,17 +1095,17 @@ module fes_sh4 #(
         {1'b0, pc_plus_four[9:2], pc_relative_lane} + {1'b0, direct_offset[9:0]};
 
     // Decode the four logic truth bits directly from the instruction.
-    // The full opcode and FP format paths are independent of these six
-    // integer operations. MOV includes STC through the direct operand.
+    // Register and immediate forms use the same per-bit truth table.
+    // MOV includes STC through the direct operand.
     function automatic logic [3:0] logic_opcode(input logic [15:0] insn);
         casez (insn)
             16'h0?02, 16'h0?12, 16'h0?22, 16'h0?32, 16'h0?42, 16'h0?3a, 16'h0?fa,
             16'b0000_????_1???_0010, 16'he???, 16'h6??3: return 4'b1010;
             16'h4?0e, 16'h4?1e, 16'h4?2e, 16'h4?3e, 16'h4?4e, 16'h4?fa,
             16'b0100_????_1???_1110: return 4'b1100;
-            16'h2??9: return 4'b1000;
-            16'h2??b: return 4'b1110;
-            16'h2??a: return 4'b0110;
+            16'h2??9, 16'hc9??: return 4'b1000;
+            16'h2??b, 16'hcb??: return 4'b1110;
+            16'h2??a, 16'hca??: return 4'b0110;
             16'h6??7: return 4'b0101;
             default:  return 4'b0000;
         endcase
@@ -1125,7 +1125,12 @@ module fes_sh4 #(
         endcase
     endfunction
     always @(posedge clk) if (!core_reset && decode_edge) begin
-        assert (logic_opcode(dec_ir) == (fp_format_error ? 4'b0 : logic_bits(decoded)));
+        case (dec_ir[15:8])
+            8'hc9: assert (logic_opcode(dec_ir) == logic_bits(AND_OP));
+            8'hca: assert (logic_opcode(dec_ir) == logic_bits(XOR_OP));
+            8'hcb: assert (logic_opcode(dec_ir) == logic_bits(OR_OP));
+            default: assert (logic_opcode(dec_ir) == (fp_format_error ? 4'b0 : logic_bits(decoded)));
+        endcase
         assert (((dec_ir & 16'hf0ff) == 16'h0029) == (decoded == MOV_T));
         assert (((dec_ir & 16'hf0ff) inside {16'h000a,16'h001a,16'h002a,16'h005a,16'h006a}) == (decoded == STS));
         assert (((dec_ir & 16'hf0df) == 16'h4000) == (decoded == SHLL));
@@ -1143,6 +1148,12 @@ module fes_sh4 #(
         assert (alu_recognized == (!fp_format_error && resolved_op == INTEGER));
     end
 `endif
+    // The integer decoder still owns the register choice, flags and
+    // completion cycle. Only the data for these direct operations uses
+    // the existing logic and single-bit shift paths.
+    wire immediate_logic = dec_ir[15:8] inside {8'hc9, 8'hca, 8'hcb};
+    wire rotate = (dec_ir & 16'hf0de) == 16'h4004;
+    logic result_rotate, result_through_t;
     logic [3:0] logic_table;
     logic result_t, result_system, result_left, result_right, result_sign;
     logic result_integer;
@@ -1150,27 +1161,52 @@ module fes_sh4 #(
         logic_table <= logic_opcode(dec_ir);
         result_t <= (dec_ir & 16'hf0ff) == 16'h0029;
         result_system <= (dec_ir & 16'hf0ff) inside {16'h000a,16'h001a,16'h002a,16'h005a,16'h006a};
-        result_left <= (dec_ir & 16'hf0df) == 16'h4000;
-        result_right <= (dec_ir & 16'hf0df) == 16'h4001;
+        result_left <= (dec_ir & 16'hf0db) == 16'h4000;
+        result_right <= (dec_ir & 16'hf0db) == 16'h4001;
         result_sign <= (dec_ir & 16'hf0ff) == 16'h4021;
-        result_integer <= alu_recognized;
+        result_rotate <= rotate;
+        result_through_t <= dec_ir[5];
+        result_integer <= alu_recognized && !(immediate_logic || rotate);
     end
     wire [31:0] logic_word;
     for (genvar nbit=0; nbit<32; ++nbit) begin : bit_logic
         assign logic_word[nbit] = logic_table[{a[nbit],b[nbit]}];
     end
+    wire rotate_low = result_rotate && (result_through_t ? t : a[31]);
+    wire rotate_high = result_rotate && (result_through_t ? t : a[0]);
     assign value = logic_word | {31'b0, result_t && t} |
                    ({32{result_system}} & sys_value) |
-                   ({32{result_left}} & {a[30:0],1'b0}) |
-                   {result_sign && a[31], {31{result_right}} & a[31:1]};
+                   ({32{result_left}} & {a[30:0],rotate_low}) |
+                   {(result_sign && a[31]) || (result_right && rotate_high), {31{result_right}} & a[31:1]};
     // The integer unit drives the same result bus on its extra cycle.
     wire select_integer = in_stage(stage, INTEGER_RESULT) || result_integer;
 `ifdef VERILATOR
     wire [31:0] execute_write_value = select_integer ? alu_result :
                                        chain_load ? prepared_word : value;
+    logic [15:0] reference_ir;
+    always_ff @(posedge clk) if (decode_edge)
+        reference_ir <= dec_ir;
     logic [31:0] reference_logic;
+    logic reference_shared;
     always_comb begin
+        reference_shared = 1'b0;
         case (op)
+            INTEGER: begin
+                reference_shared = 1'b1;
+                casez (reference_ir)
+                    16'hc9??: reference_logic = a & b;
+                    16'hca??: reference_logic = a ^ b;
+                    16'hcb??: reference_logic = a | b;
+                    16'h4?04: reference_logic = {a[30:0], a[31]};
+                    16'h4?05: reference_logic = {a[0], a[31:1]};
+                    16'h4?24: reference_logic = {a[30:0], t};
+                    16'h4?25: reference_logic = {t, a[31:1]};
+                    default: begin
+                        reference_logic = '0;
+                        reference_shared = 1'b0;
+                    end
+                endcase
+            end
             MOV: reference_logic = b;
             LDC: reference_logic = a;
             MOV_T: reference_logic = {31'b0, t};
@@ -1185,8 +1221,10 @@ module fes_sh4 #(
         endcase
     end
     always @(posedge clk) if (!core_reset && in_stage(stage, EXECUTE)) begin
-        assert (value == reference_logic && result_integer == (op == INTEGER));
-        assert (execute_write_value == (op == INTEGER ? alu_result :
+        assert (value == reference_logic && result_integer == (op == INTEGER && !reference_shared));
+        if (reference_shared)
+            assert (alu_direct && alu_write && !chain_load && execute_write_value == reference_logic);
+        assert (execute_write_value == (op == INTEGER && !reference_shared ? alu_result :
                 chain_load ? prepared_word : reference_logic));
     end
 `endif
