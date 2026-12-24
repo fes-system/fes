@@ -330,6 +330,9 @@ disk:
     mov [bp+saved_ax], bh
     jmp .result
 .reset:
+    mov dx, 0x1f6
+    mov al, 0xa0
+    out dx, al
     call ata_idle
     jc .io_error_reset
     jmp .ok
@@ -430,6 +433,11 @@ usable_cylinders:
 
 ; ESI = LBA, ES:DI = buffer. Carry means a timeout or device error.
 transfer:
+    ; Ensure primary master is selected before polling status; a driver that
+    ; probed primary slave (0xB0) leaves status reading 0x00.
+    mov dx, 0x1f6
+    mov al, 0xa0
+    out dx, al
     call ata_idle
     jc .end
     cmp byte [native_chs], 0
