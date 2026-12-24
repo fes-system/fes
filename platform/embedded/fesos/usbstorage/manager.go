@@ -32,7 +32,12 @@ type DriveStatus struct {
 
 // Config configures optional callbacks for Manager.
 type Config struct {
-	Now          func() time.Time
+	// Now returns an advancing (monotonic) clock used for USB transport deadlines.
+	// Defaults to time.Now when nil.
+	Now func() time.Time
+	// WallNow optionally returns UTC wall time for FAT32 file timestamps only.
+	// It may return the zero time when unsynced without affecting USB timeouts.
+	WallNow      func() time.Time
 	CacheSectors int
 	OnEvent      func(event string, status DriveStatus)
 }
@@ -58,6 +63,8 @@ type Manager struct {
 	cfg Config
 
 	mu        sync.Mutex
+	drainCond *sync.Cond
+	inFlight  int
 	gen       uint64
 	active    bool
 	addr      uint8
@@ -85,6 +92,7 @@ func NewManager(bus usb.BusHost, cfg Config) *Manager {
 		workCh: make(chan queuedEvent, 8),
 		doneCh: make(chan struct{}),
 	}
+	m.drainCond = sync.NewCond(&m.mu)
 	go m.worker()
 	return m
 }
@@ -215,8 +223,8 @@ func (m *Manager) handleAttach(gen uint64, busDev usb.BusDevice) {
 		m.setMountError(busDev.Address, err)
 		return
 	}
-	if m.cfg.Now != nil {
-		vol.SetClock(m.cfg.Now)
+	if m.cfg.WallNow != nil {
+		vol.SetClock(m.cfg.WallNow)
 	}
 	statsCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	fsStats, statsErr := vol.StatFS(statsCtx)
@@ -257,12 +265,20 @@ func (m *Manager) setMountError(addr uint8, err error) {
 	m.mu.Unlock()
 }
 
+func (m *Manager) waitDrainedLocked() {
+	for m.inFlight > 0 {
+		m.drainCond.Wait()
+	}
+}
+
 func (m *Manager) handleDetachCleanup(addr uint8) {
+	// Wait for any already-admitted RunWithMount call to finish before closing pipes.
 	m.mu.Lock()
 	if m.active && m.addr != addr {
 		m.mu.Unlock()
 		return
 	}
+	m.waitDrainedLocked()
 	dev := m.dev
 	m.dev = nil
 	if m.addr == addr {
@@ -280,6 +296,7 @@ func (m *Manager) handleDetachCleanup(addr uint8) {
 
 func (m *Manager) shutdownActive() {
 	m.mu.Lock()
+	m.waitDrainedLocked()
 	dev := m.dev
 	m.active = false
 	m.addr = 0
@@ -294,7 +311,40 @@ func (m *Manager) shutdownActive() {
 	}
 }
 
+// RunWithMount executes fn while holding an in-flight admission counter on the
+// currently mounted /usb0 volume so Eject, detach cleanup, and Close reject new
+// operations immediately and drain admitted mutations before flushing or closing.
+func (m *Manager) RunWithMount(ctx context.Context, fn func(context.Context, *fat.Volume) error) error {
+	if m == nil {
+		return ErrDetached
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	if m.closed || !m.active || m.ejected || m.vol == nil {
+		m.mu.Unlock()
+		return ErrDetached
+	}
+	m.inFlight++
+	vol := m.vol
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.inFlight--
+		if m.inFlight == 0 {
+			m.drainCond.Broadcast()
+		}
+		m.mu.Unlock()
+	}()
+	return fn(ctx, vol)
+}
+
 // MountedVolume returns the currently mounted FAT32 volume for /usb0, if any.
+// Callers performing filesystem I/O must wrap access in RunWithMount so Eject
+// drains in-flight operations before flushing and closing the device.
 func (m *Manager) MountedVolume() (*fat.Volume, bool) {
 	if m == nil {
 		return nil, false
@@ -317,8 +367,9 @@ func (m *Manager) Status() DriveStatus {
 	return m.status
 }
 
-// Eject flushes pending writes, unmounts /usb0, and closes pipes. The drive
-// remains ignored until it is physically detached and re-attached.
+// Eject rejects new /usb0 operations, drains all in-flight RunWithMount calls,
+// flushes pending writes, unmounts /usb0, and closes pipes. The drive remains
+// ignored until it is physically detached and re-attached.
 func (m *Manager) Eject(ctx context.Context) error {
 	if m == nil {
 		return errors.New("usbstorage: unavailable")
@@ -329,13 +380,16 @@ func (m *Manager) Eject(ctx context.Context) error {
 		m.mu.Unlock()
 		return errors.New("usbstorage: no mounted USB drive at /usb0")
 	}
-	dev := m.dev
-	m.vol = nil
 	m.ejected = true
 	m.status.Mounted = false
 	m.status.Ejected = true
 	m.status.Error = ""
 	st := m.status
+	// Wait for already-admitted RunWithMount operations before flushing/closing.
+	m.waitDrainedLocked()
+	dev := m.dev
+	m.dev = nil
+	m.vol = nil
 	m.mu.Unlock()
 
 	var firstErr error

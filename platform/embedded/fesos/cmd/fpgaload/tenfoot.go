@@ -740,7 +740,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 				var usbStorageMgr *usbstorage.Manager
 				if programBusHost != nil {
 					usbStorageMgr = usbstorage.NewManager(programBusHost, usbstorage.Config{
-						Now: func() time.Time {
+						WallNow: func() time.Time {
 							if t, ok := de25nano.WallTime(); ok {
 								return t
 							}

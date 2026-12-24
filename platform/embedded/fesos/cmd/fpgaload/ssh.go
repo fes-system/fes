@@ -475,6 +475,14 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 						RootMount:  "/usb0",
 						RootFSType: "fat32",
 						ReadOnly:   ro,
+						RunWithStorage: func(rCtx context.Context, fn func(context.Context) error) error {
+							return mgr.RunWithMount(rCtx, func(_ context.Context, cur *fat.Volume) error {
+								if cur != vol {
+									return usbstorage.ErrDetached
+								}
+								return fn(rCtx)
+							})
+						},
 					})
 					return cachedUSBFS
 				},

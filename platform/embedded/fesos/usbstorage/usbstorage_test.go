@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/block"
+	"github.com/fes-system/fes/platform/embedded/fesos/fat"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
 )
 
@@ -425,5 +426,64 @@ func TestManagerHotplugMountEjectReattach(t *testing.T) {
 	got, err := vol2.ReadFile("HELLO.TXT")
 	if err != nil || string(got) != "from-usb0" {
 		t.Fatalf("ReadFile after remount = (%q, %v), want from-usb0", string(got), err)
+	}
+}
+
+func TestManagerEjectDrainsInFlightAndIgnoresZeroWallClock(t *testing.T) {
+	disk := makeFAT32DiskBytes(t)
+	bus, busDev := newMockMSCBus(t, 512, disk)
+	events := make(chan string, 8)
+	mgr := NewManager(bus, Config{
+		// WallNow returns zero time (unsynced boot); transport timeouts must still use time.Now.
+		WallNow: func() time.Time { return time.Time{} },
+		OnEvent: func(ev string, _ DriveStatus) {
+			events <- ev
+		},
+	})
+	defer mgr.Close()
+
+	mgr.HandleBusEvent(usb.HostEvent{Kind: usb.DeviceAttached, Device: busDev})
+	select {
+	case got := <-events:
+		if got != "mounted" {
+			t.Fatalf("event = %q, want mounted", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for mount with zero WallNow")
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	opDone := make(chan error, 1)
+	go func() {
+		opDone <- mgr.RunWithMount(context.Background(), func(ctx context.Context, vol *fat.Volume) error {
+			close(entered)
+			<-release
+			return vol.ReplaceFile(ctx, "INFLIGHT.TXT", []byte("complete"))
+		})
+	}()
+	<-entered
+
+	ejectDone := make(chan error, 1)
+	go func() {
+		ejectDone <- mgr.Eject(context.Background())
+	}()
+
+	// Eject must block until the admitted RunWithMount finishes, and new ops must fail immediately.
+	select {
+	case err := <-ejectDone:
+		t.Fatalf("Eject returned before in-flight RunWithMount completed: %v", err)
+	case <-time.After(40 * time.Millisecond):
+	}
+	if err := mgr.RunWithMount(context.Background(), func(context.Context, *fat.Volume) error { return nil }); !errors.Is(err, ErrDetached) {
+		t.Fatalf("new RunWithMount during eject = %v, want ErrDetached", err)
+	}
+
+	close(release)
+	if err := <-opDone; err != nil {
+		t.Fatalf("in-flight RunWithMount failed: %v", err)
+	}
+	if err := <-ejectDone; err != nil {
+		t.Fatalf("Eject failed: %v", err)
 	}
 }
