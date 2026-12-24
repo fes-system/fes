@@ -4026,6 +4026,24 @@ int main(int argc, char** argv)
 		assert(saw_silence);
 	}
 	{
+		// The read that attaches finds the FIFO just emptied. The first block
+		// still comes from the FIFO, because a stream reports its first source.
+		Fixture f;
+		std::atomic<int> calls{0};
+		f.hardware.read_audio_capture_fifo = [&](std::int16_t* out, std::size_t max_frames,
+				std::size_t* got, bool clear_first) -> mister::Hardware::AudioCaptureFifoRead {
+			const int n = calls.fetch_add(1);
+			assert(clear_first == (n == 0));
+			*got = n == 0 ? 0 : std::min<std::size_t>(max_frames, 96);
+			std::fill(out, out + *got * 2, std::int16_t{7});
+			return mister::Hardware::AudioCaptureFifoRead::ok;
+		};
+		assert(f.runtime.Start().ok());
+		mister::CapturedAudioChunk first;
+		assert(f.runtime.CaptureAudio(0xffffffffu, &first).ok());
+		assert(first.first_sequence == 1 && first.source == "fpga_fifo");
+	}
+	{
 		// Samples lost to a full FIFO show as a sequence gap, after the frames
 		// it kept and before the ones that follow.
 		Fixture f;
