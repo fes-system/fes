@@ -238,6 +238,22 @@
       ],
       "role": "standalone"
     },
+    "fes-flash-setup": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-flash-setup",
+            "platform/internal/flashsetup"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
+    },
     "fes-kit-bundle": {
       "graphs": [
         {
