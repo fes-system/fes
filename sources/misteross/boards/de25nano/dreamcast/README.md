@@ -8,6 +8,10 @@ delivers input to Maple and services GD-ROM reads. The BIOS, settings
 flash and disc are separate inputs. No firmware or game data is part of
 the FPGA project.
 
+Maple port A identifies its pad as `Dreamcast Controller` in the 30-byte,
+space-padded DEVINFO product field. Sega Bass Fishing checks that name
+before it accepts controller input, even at the memory card prompt.
+
 To stage the hardware for inspection from the FES root, run
 
 ```sh
