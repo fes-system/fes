@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "b3106fb17f423f4fbaf57657ae2aea2f55947cf0e89e6b24f4e1f1f52fbf5d98"
-BURST_SAMPLER_SHA256 = "b5f5728180955a29c5cb91ff43e5d8bff3f26e1e3824e861183b0afd338a40cf"
+BURST_SAMPLER_PATCH_SHA256 = "33335ad419aab22af4db825a7aa0d1ad99295eb898862aa963fb18ba134808ed"
+BURST_SAMPLER_SHA256 = "228d8f21f83557e9c2fefdf07afe505eb87ce179cfac16bd5513cbe5cb382a22"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -510,7 +510,7 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
     HOLLY + "fes_holly_frame.sv": "c893c45af0eb7bcf6a506c49c10977254acdfd0da1678b88afb00656e1db2dfa",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
-    HOLLY + "fes_holly_opaque.sv": "73c4d8486988540530adf05aa2f01ad6b8a2b16a56bdfeb34fce918f0ab25e02",
+    HOLLY + "fes_holly_opaque.sv": "57793930804e0ca64d0d771eb45f8ea09046fc23b87200682ae5ae31a8de638c",
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
     HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
@@ -518,7 +518,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
-    HOLLY + "fes_holly_tile.sv": "59f3a3a7703c84fd725e0ff988c7b906d33af18e42dd22c8a4af9164be7ca438",
+    HOLLY + "fes_holly_tile.sv": "94fdf04c2bfe45770e1d7e4897b7c5cab7282d61477a3b4fe08058f174d11751",
     HOLLY + "fes_holly_triangle.sv": "d342b198391bc6a2a8dc2fa3d2c6ef0f70c9c54de00e15c44157496bd469f069",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
     HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",

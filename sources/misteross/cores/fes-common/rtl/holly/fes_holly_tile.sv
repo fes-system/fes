@@ -502,19 +502,24 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                              state == BLEND_WRITE ? blended : source_argb;
         wire [31:0] source = blend_mode == SECONDARY_SOURCE ? secondary : source_argb;
         wire [31:0] destination = !shadow_busy && blend_mode == SECONDARY_ADD ? secondary : read_color[draw_bank];
-        // A missing secondary lane has zero alpha. Expand the raw
-        // byte and its complement in parallel with the validity RAM.
+        // Expand each source alpha before selecting the layer. The RAM
+        // read and lane lookup run in parallel. Missing lanes have zero
+        // alpha, with a full-scale complement for the destination.
         wire [7:0] raw_alpha = blend_mode == SECONDARY_SOURCE ? secondary_q[31:24] : source_argb[31:24];
         wire missing_alpha = blend_mode == SECONDARY_SOURCE && !lanes[address[1:0]];
-        wire [8:0] alpha = missing_alpha ? 9'd0 :
-                           &raw_alpha ? 9'd256 : {1'b0, raw_alpha};
+        wire [7:0] primary_alpha = source_argb[31:24];
+        wire [8:0] alpha = &primary_alpha ? 9'd256 : {1'b0, primary_alpha};
+        wire [7:0] layer_alpha = secondary_q[31:24];
+        wire [8:0] secondary_alpha = &layer_alpha ? 9'd256 : {1'b0, layer_alpha};
         wire [8:0] inverse_alpha = missing_alpha ? 9'd256 :
                                    &raw_alpha ? 9'd0 : 9'd256 - {1'b0, raw_alpha};
         // ONE_DST_ALPHA cannot select the secondary accumulation buffer.
         wire [8:0] dst_alpha0 = &read_color[0][31:24] ? 9'd256 : {1'b0, read_color[0][31:24]};
         wire [8:0] dst_alpha1 = &read_color[1][31:24] ? 9'd256 : {1'b0, read_color[1][31:24]};
         wire [8:0] dst_alpha = draw_bank ? dst_alpha1 : dst_alpha0;
-        assign source_factor = (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, SECONDARY_LOAD,
+        assign source_factor = blend_mode == SECONDARY_SOURCE ?
+                               (lanes[address[1:0]] ? secondary_alpha : 9'd0) :
+                               (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, SECONDARY_LOAD,
                                                    SECONDARY_ADD}) ? 9'd256 : alpha;
         assign destination_factor = blend_mode == ONE_SRC_ALPHA ? alpha :
                                     blend_mode == SECONDARY_LOAD ? 9'd0 :

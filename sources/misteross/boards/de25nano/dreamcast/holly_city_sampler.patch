@@ -742,11 +742,11 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
      function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log, input logic half_axis);
 -        return 20'((29'(uv) <<< (size_log + 4'(half_axis))) >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
-+        logic signed [16:0] scale;
-+        (* multstyle = "dsp" *) logic signed [28:0] product;
-+        scale = 17'sd1 <<< (size_log + 4'(half_axis));
-+        product = uv * scale;
-+        return 20'(product >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
++        logic signed [28:0] shifted;
++        logic [3:0] amount; // Preserve four-bit wrap, including 15 + 1.
++        amount = size_log + 4'(half_axis);
++        shifted = 29'(uv) <<< amount;
++        return 20'(shifted >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
      endfunction
  
      function automatic logic [2:0] leading_empty(input logic [7:0] bits);

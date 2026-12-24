@@ -862,11 +862,15 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire signed [17:0] uv_first = $signed(uv_axis[0]);
         wire signed [17:0] uv_second = $signed(uv_axis[1]);
         wire signed [17:0] uv_third = $signed(uv_axis[2]);
+        // Compare the three signed vertices concurrently. Equal endpoints
+        // are interchangeable for both the midpoint and the span.
         wire ordered = uv_first <= uv_second;
-        wire signed [17:0] pair_lo = ordered ? uv_first : uv_second;
-        wire signed [17:0] pair_hi = ordered ? uv_second : uv_first;
-        wire signed [17:0] axis_lo = pair_lo < uv_third ? pair_lo : uv_third;
-        wire signed [17:0] axis_hi = pair_hi > uv_third ? pair_hi : uv_third;
+        wire first_low = uv_first < uv_third;
+        wire second_low = uv_second < uv_third;
+        wire signed [17:0] axis_lo = ordered && first_low ? uv_first :
+                                       !ordered && second_low ? uv_second : uv_third;
+        wire signed [17:0] axis_hi = ordered && !second_low ? uv_second :
+                                       !ordered && !first_low ? uv_first : uv_third;
         wire signed [17:0] axis_center = 18'((19'(axis_lo)+19'(axis_hi))>>>1);
         wire [18:0] axis_span = $unsigned(19'(axis_hi)-19'(axis_lo));
         wire [1:0] axis_shift = axis_span<=19'd65502 ? 2'd0 : axis_span<=19'd131004 ? 2'd1 :
