@@ -110,7 +110,7 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`, `option value="auto" selected`} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}
@@ -119,6 +119,7 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	assets := map[string]string{
 		"monitor.css":       "text/css; charset=utf-8",
 		"monitor.js":        "text/javascript; charset=utf-8",
+		"aspect.js":         "text/javascript; charset=utf-8",
 		"webgl_renderer.js": "text/javascript; charset=utf-8",
 		"fesf_stream.js":    "text/javascript; charset=utf-8",
 		"fesa_audio.js":     "text/javascript; charset=utf-8",
@@ -138,8 +139,15 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if strings.Contains(aRec.Body.String(), "innerHTML") {
 			t.Fatalf("asset %s must not use innerHTML", name)
 		}
-		if name == "monitor.css" && (!strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") || !strings.Contains(aRec.Body.String(), "[hidden] { display: none") || !strings.Contains(aRec.Body.String(), ".tile:fullscreen") || !strings.Contains(aRec.Body.String(), ".badge.lease-busy")) {
-			t.Fatalf("monitor.css missing required visibility, fullscreen, or lease rules")
+		if name == "monitor.css" && (!strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") || !strings.Contains(aRec.Body.String(), "[hidden] { display: none") || !strings.Contains(aRec.Body.String(), ".tile:fullscreen") || !strings.Contains(aRec.Body.String(), ".badge.lease-busy") || !strings.Contains(aRec.Body.String(), ".screen.aspect-auto") || !strings.Contains(aRec.Body.String(), "object-fit: fill")) {
+			t.Fatalf("monitor.css missing required visibility, fullscreen, lease, or aspect rules")
+		}
+		if name == "aspect.js" {
+			for _, token := range []string{"resolveDisplayAspect", "fitDisplayBox", `"320x400"`, `"720x400"`} {
+				if !strings.Contains(aRec.Body.String(), token) {
+					t.Fatalf("aspect.js missing %q", token)
+				}
+			}
 		}
 		if name == "webgl_renderer.js" && (!strings.Contains(aRec.Body.String(), "uRot") || !strings.Contains(aRec.Body.String(), "setRotation")) {
 			t.Fatalf("webgl_renderer.js must support rotation via uRot/setRotation")
@@ -159,6 +167,8 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 				"toggleFullscreen",
 				"formatSnapshotFilename",
 				"setRotation",
+				"resolveDisplayAspect",
+				"syncDisplayGeometry",
 			} {
 				if !strings.Contains(aRec.Body.String(), token) {
 					t.Fatalf("monitor.js missing %q", token)

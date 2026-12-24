@@ -179,6 +179,7 @@ button.is-listen {
   display: grid;
   gap: 12px;
   padding: 12px;
+  align-items: start;
 }
 
 .grid.layout-grid {
@@ -299,6 +300,7 @@ button.is-listen {
   cursor: default;
 }
 
+.screen.aspect-auto { aspect-ratio: 4 / 3; }
 .screen.aspect-4-3 { aspect-ratio: 4 / 3; }
 .screen.aspect-16-9 { aspect-ratio: 16 / 9; }
 .screen.aspect-native { aspect-ratio: 4 / 3; }
@@ -306,9 +308,14 @@ button.is-listen {
 
 .screen canvas,
 .screen img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  transform-origin: center center;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: fill;
   display: block;
 }
 
@@ -320,11 +327,6 @@ button.is-listen {
 .screen.aspect-fill canvas,
 .screen.aspect-fill img {
   object-fit: fill;
-}
-
-.screen.rot-90 img,
-.screen.rot-270 img {
-  flex: 0 0 auto;
 }
 
 .screen.filter-pixelated canvas,
@@ -341,6 +343,7 @@ button.is-listen {
 .screen .overlay-msg {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
