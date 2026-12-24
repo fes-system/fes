@@ -95,24 +95,23 @@ completion path; uncertain transfers retain their storage. Unknown frees warn
 without corrupting the global buffer list, and teardown leaves the DMA API's
 domain under framework ownership.
 
-The manager's four service buffers hold 4,194,240 bytes each in this profile,
-not the vendor's 512 KiB. That is what the SDM takes at once, four blocks of
-1,048,560 bytes, and the boot firmware sends it a core of up to this size in
-one secure call. In 512 KiB buffers a 2 MB core took four calls. Each came only
-after a copy and a thread switch to CPU 0, while the SDM can use up such a
-piece within a few milliseconds, so a busy CPU could leave it without data in
-the middle of a core. That can hang the SDM until the power is switched off
-(issue 96):
+The manager has two service buffers of 8 MiB in this profile, not the vendor's
+four of 512 KiB, so the boot firmware takes a core of up to 8 MiB in one secure
+call. In 512 KiB buffers a 2 MB core took four calls. Each came only after a
+copy and a thread switch to CPU 0, while the SDM can use up such a piece within
+a few milliseconds, so a busy CPU could leave it without data in the middle of a
+core. That can hang the SDM until the power is switched off (issue 96):
 [on J8G](../../../docs/validation/2026-12-24-de25-late-core-piece/summary.md)
 one piece that came 20 ms late did it, and 200 whole cores went through with a
 busy CPU.
 
-A larger core needs a second call, and its fifth block goes out when a poll
-finds the first one used up. The SDM still has three blocks then, for a time
-that has not been measured. In buffers of 4 MiB the fifth block would have only
-64 bytes, and the next real one would find two blocks left. The buffers take
-16 MiB at boot instead of 2 MiB. They are mapped through the SMMU, so they need
-no contiguous memory.
+The SDM takes four blocks of 1,048,560 bytes at once. The firmware sends the
+next one when the service asks which are finished, so a core above 4,194,240
+bytes depends on that loop too. The loop therefore runs at the lowest real-time
+priority, ahead of ordinary threads, and sleeps between two questions. How fast
+the SDM uses up a block has not been measured. The buffers take 16 MiB at boot
+instead of 2 MiB. They are mapped through the SMMU, so they need no contiguous
+memory.
 
 This adapts [Altera's upstream coherent-buffer support](https://github.com/torvalds/linux/commit/e71c3dea1f60fc9039120f62965bfa6b0bb5a2d1)
 to the locked Terasic driver's existing raw-IOVA completion lookup and SMC

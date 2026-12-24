@@ -24,7 +24,7 @@ def function(source):
 def buffer_parts(source):
     """The buffer size as the preprocessor picks it, and the function that fills a buffer with the write loop."""
     text = source.decode()
-    start = text.index('#define NUM_SVC_BUFS')
+    start = text.rindex('#if IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)', 0, text.index('#define NUM_SVC_BUFS'))
     size = text[start:text.index('\n/* Indicates buffer is in use', start)]
     start = text.index('static int s10_send_buf(struct')
     send = text[start:text.index('\n/*', start)]

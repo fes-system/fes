@@ -79,17 +79,24 @@
 +}
 +
 +
-@@ -552,0 +623,5 @@
+@@ -552,0 +623,12 @@
 +
 +	if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
++		/*
++		 * The SDM takes four blocks at once. The firmware sends the
++		 * next one only when this loop asks, so let no ordinary
++		 * thread delay it. The loop sleeps between two calls.
++		 */
++		sched_set_fifo_low(current);
 +		svc_thread_cmd_data_claim_bounded(ctrl, p_data, cb_data);
++		sched_set_normal(current, 0);
 +		return;
 +	}
-@@ -1855 +1930,2 @@
+@@ -1855 +1937,2 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
 +	bool guarded = IS_ENABLED(CONFIG_FES_DE25_SDM_CONTAINMENT);
-@@ -1876,0 +1953,7 @@
+@@ -1876,0 +1960,7 @@
 +	if (guarded) {
 +		spin_lock_irqsave(&controller->de25_admission_lock, admission_flags);
 +		if (controller->de25_block_started) {
@@ -97,13 +104,13 @@
 +			return ERR_PTR(-EIO);
 +		}
 +	}
-@@ -1878,0 +1962,2 @@
+@@ -1878,0 +1969,2 @@
 +		if (guarded)
 +			spin_unlock_irqrestore(&controller->de25_admission_lock, admission_flags);
-@@ -1886,0 +1972,2 @@
+@@ -1886,0 +1979,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&controller->de25_admission_lock, admission_flags);
-@@ -3138 +3225,11 @@
+@@ -3138 +3232,11 @@
 -	unsigned long flag;
 +	unsigned long flag, admission_flags;
 +	bool guarded = IS_ENABLED(CONFIG_FES_DE25_SDM_CONTAINMENT);
@@ -116,10 +123,10 @@
 +			return;
 +		}
 +	}
-@@ -3144,0 +3242,2 @@
+@@ -3144,0 +3249,2 @@
 +	if (guarded)
 +		spin_unlock_irqrestore(&chan->ctrl->de25_admission_lock, admission_flags);
-@@ -3291,0 +3391,39 @@
+@@ -3291,0 +3398,39 @@
 +/* Containment never takes sdm_lock, joins a worker or releases DMA storage. */
 +int stratix10_svc_block_dma(struct stratix10_svc_chan *chan)
 +{
@@ -159,7 +166,7 @@
 +}
 +EXPORT_SYMBOL_GPL(stratix10_svc_block_dma);
 +
-@@ -3319,0 +3458,28 @@
+@@ -3319,0 +3465,28 @@
 +
 +/* The DE25 profile uses the DMA API's IOVA allocator and coherent CPU mapping.
 + * Keep paddr as the vendor driver's raw IOVA lookup key: submit adds the
@@ -188,7 +195,7 @@
 +	pmem->size = size;
 +	return 0;
 +}
-@@ -3350 +3516,10 @@
+@@ -3350 +3523,10 @@
 -	if (chan->ctrl->is_smmu_enabled == true) {
 +	if (chan->ctrl->use_dma_mem) {
 +		ret = svc_alloc_coherent_memory(chan->ctrl, pmem, size);
@@ -200,29 +207,29 @@
 +		va = pmem->vaddr;
 +		s = pmem->size;
 +	} else if (chan->ctrl->is_smmu_enabled == true) {
-@@ -3420 +3595,4 @@
+@@ -3420 +3602,4 @@
 -			if (chan->ctrl->is_smmu_enabled) {
 +			if (chan->ctrl->use_dma_mem) {
 +				dma_free_coherent(chan->ctrl->dev, pmem->size,
 +						  pmem->vaddr, pmem->dma_addr);
 +			} else if (chan->ctrl->is_smmu_enabled) {
-@@ -3431,0 +3610,2 @@
+@@ -3431,0 +3617,2 @@
 +			if (chan->ctrl->use_dma_mem)
 +				devm_kfree(chan->ctrl->dev, pmem);
-@@ -3436 +3616 @@
+@@ -3436 +3623 @@
 -	list_del(&svc_data_mem);
 +	dev_warn(chan->ctrl->dev, "free of unknown service buffer %p\n", kaddr);
-@@ -3499,0 +3680 @@
+@@ -3499,0 +3687 @@
 +	spin_lock_init(&controller->de25_admission_lock);
-@@ -3503,0 +3685 @@
+@@ -3503,0 +3692 @@
 +	controller->use_dma_mem = false;
-@@ -3518,0 +3701,5 @@
+@@ -3518,0 +3708,5 @@
 +			} else if (IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)) {
 +				ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(29));
 +				if (ret)
 +					goto err_destroy_pool;
 +				controller->use_dma_mem = true;
-@@ -3537,6 +3724,8 @@
+@@ -3537,6 +3731,8 @@
 -			order = __ffs(controller->domain->pgsize_bitmap);
 -			init_iova_domain(&controller->carveout.domain, 1UL << order,
 -				 IOMMU_STARTING_ADDR);
@@ -237,10 +244,10 @@
 +				controller->carveout.shift = iova_shift(&controller->carveout.domain);
 +				controller->carveout.limit = IOMMU_LIMIT_ADDR - PAGE_SIZE;
 +			}
-@@ -3666 +3855 @@
+@@ -3666 +3862 @@
 -	if (ctrl->domain) {
 +	if (ctrl->domain && !ctrl->use_dma_mem) {
-@@ -3695,0 +3885 @@
+@@ -3695,0 +3892 @@
 +		.suppress_bind_attrs = IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM),
 --- a/drivers/fpga/of-fpga-region.c
 +++ b/drivers/fpga/of-fpga-region.c
@@ -250,15 +257,15 @@
 +++ b/drivers/fpga/stratix10-soc.c
 @@ -7,0 +8 @@
 +#include <linux/jiffies.h>
-@@ -20,0 +22,9 @@
+@@ -19,0 +21,9 @@
 +#if IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)
 +/*
-+ * The four blocks of 0xffff0 bytes that the SDM takes at once. The firmware
-+ * queues a core of up to this size in one secure call. In smaller buffers it
-+ * goes piece by piece, each copied and submitted just before it is needed: a
-+ * busy CPU can then leave the SDM without data in the middle of a core.
++ * One buffer holds a whole core, and the firmware takes it in one secure call.
++ * In pieces, each copied and submitted just before it is needed, a busy CPU can
++ * leave the SDM without data in the middle of a core.
 + */
-+#define SVC_BUF_SIZE	(4 * 0xffff0)
++#define NUM_SVC_BUFS	2
++#define SVC_BUF_SIZE	SZ_8M
 +#else
 @@ -21,0 +32 @@
 +#endif

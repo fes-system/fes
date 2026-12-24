@@ -37,7 +37,10 @@ struct stratix10_svc_controller {
 };
 static unsigned long jiffies;
 static unsigned int calls, sleeps, callbacks, stop_after;
-static bool stopped;
+static bool stopped, ahead, behind;
+#define current NULL
+static inline void sched_set_fifo_low(void *task) { (void)task; assert(!ahead); ahead = true; }
+static inline void sched_set_normal(void *task, int nice) { (void)task; assert(ahead && !nice); ahead = false; }
 static struct stratix10_svc_cb_data reply;
 static struct arm_smccc_res sequence[4004];
 static unsigned int sequence_count;
@@ -45,6 +48,7 @@ static inline bool kthread_should_stop(void) { return stopped || calls >= stop_a
 static inline void usleep_range(unsigned int low, unsigned int high)
 {
     assert(low == 1000 && high == 2000);
+    behind |= !ahead;
     ++sleeps;
     ++jiffies;
 }
@@ -60,6 +64,7 @@ static void invoke(unsigned long command, unsigned long a1, unsigned long a2,
                    unsigned long a6, unsigned long a7, struct arm_smccc_res *res)
 {
     assert(command == INTEL_SIP_SMC_FPGA_CONFIG_COMPLETED_WRITE);
+    behind |= !ahead;
     assert(!(a1 | a2 | a3 | a4 | a5 | a6 | a7));
     unsigned int index = calls < sequence_count ? calls : sequence_count - 1;
     *res = sequence[index];
@@ -69,7 +74,7 @@ static void invoke(unsigned long command, unsigned long a1, unsigned long a2,
 static void run_case(const char *name, unsigned long initial_time, unsigned int mode)
 {
     calls = sleeps = callbacks = 0;
-    stopped = false;
+    stopped = behind = false;
     stop_after = UINT_MAX;
     jiffies = initial_time;
     memset(&reply, 0xa5, sizeof(reply));
@@ -105,6 +110,7 @@ static void run_case(const char *name, unsigned long initial_time, unsigned int 
     struct stratix10_svc_cb_data result;
     memset(&result, 0xa5, sizeof(result));
     svc_thread_cmd_data_claim(&ctrl, &data, &result);
+    assert(!ahead && (!CONFIG_FES_DE25_DMA_PLATFORM || !behind));
     if (mode == 2 || mode == 3 || mode == 7) {
         assert(callbacks == 0);
         assert(calls == (mode == 2 ? 0 : (mode == 7 ? 1 : 3)));
