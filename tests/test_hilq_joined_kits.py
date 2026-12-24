@@ -77,11 +77,12 @@ class JoinedKitDispatchTests(unittest.TestCase):
         self.assertEqual(self.choose('network', J8G, NEW), NEW)
         self.assertEqual(self.choose('network', J8G), J8G)
 
-    def test_held_joined_kit_is_passed_over(self):
+    def test_kit_that_takes_no_jobs_is_passed_over(self):
         self.ran('461', 'CBL')
-        self.keep_out.return_value = 'held by the person at the kit'
+        self.keep_out.side_effect = lambda board: '' if board['short'] == 'CBL' else 'its Menu is not up'
         self.assertEqual(self.choose('network', J8G, CBL, NEW), CBL)
         self.assertIsNone(self.choose('network', NEW))
+        self.assertIsNone(self.choose('hdmi', J8G))
 
     def test_runner_entry(self):
         self.assertEqual(self.hilq.de25_run(NEW), {'label': '461', 'kit_arg': '461', 'runner': 'hil-de25-core.sh'})

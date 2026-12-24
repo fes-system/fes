@@ -84,6 +84,10 @@ DEFAULT_KSSH = Path("/home/deano/lander-hilq/kits/kssh")
 # Both paths belong to sources/FogCast/internal/kitdev.
 DEV_MODE_FILE = "/media/fat/fogcast/dev-mode.json"
 DEV_USER_FILE = "/run/fogcast/dev-user"
+# The kit's software writes the second one while its Menu is on the display (platform/internal/kitsoftware).
+KIT_SOFTWARE_DIR = "/run/fogcast/software"
+MENU_READY_FILE = KIT_SOFTWARE_DIR + "/launcher-ready.json"
+MENU_DOWN = "its Menu is not up"
 KIT_ANSWER_SECONDS = 5
 DEFAULT_CONDITIONS_DIR = Path("/home/deano/fes-hil/conditions")
 CONDITIONS_KEPT_PER_KIT = 60
@@ -566,24 +570,29 @@ def _on_kit(board: dict, command: str) -> str | None:
 
 
 def _keep_out(board: dict) -> str:
-    """Why the kit's own developer mode keeps new jobs off it, or "" to go on.
+    """Why the kit itself keeps new jobs off, or "" to go on: its developer mode, or a Menu that is down.
 
     The person at the kit sets this on its screen (docs/kit-sharing.md). A kit
     without the file predates developer mode and stays in the pool. A kit that
-    does not answer is left to the job's own identity check.
+    does not answer is left to the job's own identity check. The Menu can stop
+    while the ledger still says FREE; it is also down for some seconds while the
+    kit's software starts. An image without that software has no Menu to check.
 
     A joined kit is in the pool only because of its developer mode, so it must
     answer, from the recorded board: another one may have its address now.
     """
-    read = f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi"
+    read = (f"[ ! -d {KIT_SOFTWARE_DIR} ] || [ -e {MENU_READY_FILE} ] || echo menu-down; "
+            f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi")
     joined = board.get("joined")
     if joined:
-        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(joined["mac"])} ] && {read}'
+        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(joined["mac"])} ] && {{ {read}; }}'
     answer = _on_kit(board, read)
-    if not answer or not answer.strip():
-        if not joined:
-            return ""
-        return "it does not answer" if answer is None else "developer mode is off"
+    if answer is None:
+        return "it does not answer" if joined else ""
+    menu = MENU_DOWN if answer.startswith("menu-down\n") else ""
+    answer = answer.removeprefix("menu-down\n")
+    if not answer.strip():
+        return "developer mode is off" if joined else menu
     try:
         mode = json.loads(answer)
     except ValueError:
@@ -592,7 +601,7 @@ def _keep_out(board: dict) -> str:
         return "its developer mode file is unreadable"
     if mode.get("enabled") is not True:
         return "developer mode is off"
-    return "held by the person at the kit" if mode.get("hold") is True else ""
+    return "held by the person at the kit" if mode.get("hold") is True else menu
 
 
 def _note_keep_out(board: dict, reason: str) -> None:
@@ -1583,17 +1592,20 @@ def queue_status(qdir_override: str | os.PathLike | None = None) -> dict:
         for path in sorted(qdir.glob("*.json")):
             if _lock_held(path):
                 waiters.append(_read_ticket(path))
-    free = available_boards()
+    boards = _boards()
+    reasons = {name: _keep_out(boards[name]) for name in available_boards()}
     sw = hdmi_switch()
     return {
         "queue_dir": str(qdir),
         "hdmi_switch": _short_for(sw),
-        "available": free,
+        "available": tuple(name for name, reason in reasons.items() if not reason),
+        "not_taking_jobs": {_short_for(name): reason for name, reason in reasons.items() if reason},
         "waiters": waiters,
     }
 
 
-def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: list[dict]):
+def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: list[dict],
+                       menu_down_ok: bool = False):
     """Try to lock the first eligible unreserved FREE board; returns ``(name, board, fds)`` or ``None``."""
     active = _boards()
     sw = hdmi_switch(active)
@@ -1618,6 +1630,8 @@ def _try_acquire_board(names: tuple[str, ...], my_id: str | None, live_tickets: 
             if not _heading_free(board, _last_heading(board["status"])):
                 continue
             keep_out = _keep_out(board)
+            if keep_out == MENU_DOWN and menu_down_ok:
+                keep_out = ""
             _note_keep_out(board, keep_out)
             if keep_out:
                 continue
@@ -1655,7 +1669,8 @@ def _sigterm_as_system_exit():
 def run_job(needs_video: bool | None, command: list[str], only: str | None = None, *,
             wait: bool = False, wait_timeout: float = 0.0, owner: str | None = None,
             queue_dir_override: str | os.PathLike | None = None,
-            poll_seconds: float | None = None, quiet: bool = False, joined_kits: bool = False) -> int:
+            poll_seconds: float | None = None, quiet: bool = False, joined_kits: bool = False,
+            menu_down_ok: bool = False) -> int:
     """Claim the first eligible free board (or wait in FIFO queue when ``wait=True``) and run ``command``."""
     if not command:
         raise ValueError("--run requires a command after --")
@@ -1690,7 +1705,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
     if not wait:
         with _queue_mutex(qdir):
             live_tickets = _prune_dead_tickets(qdir)
-            claim = _try_acquire_board(initial_names, None, live_tickets)
+            claim = _try_acquire_board(initial_names, None, live_tickets, menu_down_ok)
         if claim is None:
             print("no free DE25 board satisfies the declared capabilities", file=sys.stderr)
             note = refusal(needs_video, available_boards())
@@ -1713,7 +1728,7 @@ def run_job(needs_video: bool | None, command: list[str], only: str | None = Non
                 names = _ticket_candidates(needs_video, only, joined_kits=joined_kits)
                 with _queue_mutex(qdir):
                     live_tickets = _prune_dead_tickets(qdir, own_id=ticket_id)
-                    claim = _try_acquire_board(names, ticket_id, live_tickets)
+                    claim = _try_acquire_board(names, ticket_id, live_tickets, menu_down_ok)
                     if claim is not None:
                         _drop_ticket(ticket_path, ticket_fd)
                         ticket_path = None
@@ -1842,6 +1857,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="for performance tests: the kit pauses monitor streams and background work until the job ends")
     parser.add_argument("--joined-kits", action="store_true",
                         help="the job may also use a kit that joined by itself: no serial console, no HDMI capture")
+    parser.add_argument("--menu-down-ok", action="store_true",
+                        help="the job repairs a kit: claim it even when its Menu is not up")
     parser.add_argument("--run", nargs=argparse.REMAINDER,
                         help="claim a board and run the command after --")
     args = parser.parse_args(raw_argv)
@@ -1864,7 +1881,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_job(
             need, run_cmd, args.kit,
             wait=args.wait, wait_timeout=args.wait_timeout, owner=args.owner, quiet=args.quiet,
-            joined_kits=args.joined_kits,
+            joined_kits=args.joined_kits, menu_down_ok=args.menu_down_ok,
         )
     free = available_boards()
     out = {

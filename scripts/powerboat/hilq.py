@@ -43,13 +43,15 @@ def de25_last_runs():
 def de25_choice(mode, free, switch=None):
     """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
     capture are equal, those that joined by themselves too: the one whose last run is oldest goes first, and the
-    capture kit takes the job only when none of them can. The person at a joined kit may hold it, so ask it."""
-    if mode not in ("network", "none"): return de25_choose(mode, free, switch)
+    capture kit takes the job only when none of them can. A kit may be held by its person or have no Menu, so ask it."""
+    if mode not in ("network", "none"):
+        board = de25_choose(mode, free, switch)
+        return board if board and not de25_keep_out(DE25_BOARDS[board]) else None
     boards = DE25_BOARDS.copy(); last = de25_last_runs()
     order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True) if b in free and de25_run(b)]
     capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
     order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
-    return next((b for b in order if not boards[b].get("joined") or not de25_keep_out(boards[b])), None)
+    return next((b for b in order if not de25_keep_out(boards[b])), None)
 # 2026-11-23 resume audit: manual jobs claim kits with the shared fes-hil lock set (the same paths as
 # ~/fes-hil/bin/release-stale-claim.py; DE10 manual holders take kit-status/kitX.lock + fes-hil/locks/lander-kitX.lock,
 # D25 jobs run hil-de25-core.sh which takes both STATUS locks). Dispatch treats a holder of ANY of these as busy.
