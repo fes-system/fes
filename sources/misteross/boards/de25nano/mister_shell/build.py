@@ -1588,11 +1588,15 @@ def check_reviewed(tree, core_id):
         if ddram is not None:
             pll = port.core_pll(tree)
             refused = fpga_ddr.problems(ddram, drives_ddram(tree), pll)
-            if not refused:
-                core_clocks({"pll": pll}, ddram=ddram)
             problems += refused
     except (PortSpecError, port.PortError) as error:
         problems.append(str(error))
+    if not problems:
+        # Both tables steer the clock plan, so only here is it the one a build gets.
+        try:
+            core_clocks(port.core_plls(tree), reconfig_profiles=load_reconfig_profiles(tree), ddram=ddram, sdram=sdram)
+        except (PortSpecError, port.PortError) as error:
+            problems.append(str(error))
     return problems
 
 
@@ -1776,6 +1780,23 @@ class CoreClock:
         return self.requests[self.module] if self.mode == "single" else self.requests
 
 
+def lost_phases(name, pll, plan):
+    """A message for each output of a PLL module whose phase the DE25 would drop.
+
+    Every plan but one IOPLL on CLK_50M has an HVIO IOPLL that recalibrates, after
+    start-up or at a retune. All its outputs then rise together, whatever phases
+    they were set, while the timing analysis still counts on them
+    (docs/de25-sdram.md). Only the SDRAM capture clock of a retuned PLL is built
+    without one (retuned_capture)."""
+    if plan["mode"] == "single":
+        return ()
+    built = plan["hvio_reconfig"]["capture"] if plan["mode"] == "hvio-reconfig" else None
+    return tuple(f"{name}'s outclk_{output.index} asks for a phase of {output.phase_ps:g} ps, which the DE25 drops when "
+                 f"it recalibrates this PLL ({plan['mode']}); ask for 0 ps"
+                 for output in pll.outputs
+                 if output.phase_ps and not (built is not None and output.index == built["index"]))
+
+
 def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None, ddram=None, sdram=None):
     """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
 
@@ -1793,6 +1814,8 @@ def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles
         if single and plan["single"]["max_err_ppm"] > limit:
             raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
                                 f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
+        if lost := lost_phases(name, pll, plan):
+            raise PortSpecError("; ".join(lost))
         module = CORE_PLL_MODULES[name]
         clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
     return tuple(clocks)

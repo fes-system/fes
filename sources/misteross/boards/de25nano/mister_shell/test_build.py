@@ -42,7 +42,7 @@ PLL_SETTINGS = """altera_pll #(
 \t\t.phase_shift0("0 ps"),
 \t\t.duty_cycle0(50),
 \t\t.output_clock_frequency1("42.954545 MHz"),
-\t\t.phase_shift1("5820 ps"),
+\t\t.phase_shift1("0 ps"),
 \t\t.duty_cycle1(50)
 \t) altera_pll_i ();
 """
@@ -195,6 +195,14 @@ def late_nets(text):
     return sorted(late)
 
 
+def set_phase(root, phase_ps):
+    """Give the fixture core's second clock a phase."""
+    path = root / "rtl/pll/pll_0002.v"
+    text = path.read_text()
+    assert text.count('.phase_shift1("0 ps")') == 1
+    path.write_text(text.replace('.phase_shift1("0 ps")', f'.phase_shift1("{phase_ps} ps")'))
+
+
 class ShellNetsTest(unittest.TestCase):
     def test_nets_are_declared_before_a_port_connection_uses_them(self):
         for path in sorted(HERE.glob("*.v")):
@@ -225,7 +233,9 @@ class PortSpecTest(unittest.TestCase):
 
     def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
+            root = tree(directory)
+            set_phase(root, 5820)
+            spec = build.port_spec(root, "mister.core", pll_mode="single")
         self.assertEqual(spec.clocks[0].mode, "single")
         self.assertEqual(spec.clocks[0].request["gui_use_coreclk"], "true")
         self.assertEqual(spec.clocks[0].request["gui_number_of_clocks"], "2")
@@ -239,6 +249,17 @@ class PortSpecTest(unittest.TestCase):
         self.assertFalse([key for key in request if key.startswith("gui_output_clock_frequency")])
         self.assertEqual(spec.clocks[0].request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
+
+    def test_a_phase_is_refused_on_a_pll_that_recalibrates(self):
+        refusal = r"pll's outclk_1 asks for a phase of -4365 ps.*\(cascade\)"
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            self.assertEqual(build.port_spec(root, "mister.core").clocks[0].mode, "cascade")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
+            set_phase(root, -4365)
+            with self.assertRaisesRegex(build.PortSpecError, refusal):
+                build.port_spec(root, "mister.core")
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), refusal)
 
     def test_a_generated_plls_frequency_is_compared_as_a_number(self):
         def ip(parameters):
@@ -1243,8 +1264,7 @@ class FpgaDdrTest(unittest.TestCase):
         def port(directory, extra):
             root = self.port(directory, self.TABLE + extra)
             path = root / "rtl/pll/pll_0002.v"
-            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "67.737600")
-                            .replace("5820 ps", "0 ps"))
+            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "67.737600"))
             return root
         with tempfile.TemporaryDirectory() as directory:
             root = port(directory, "")
@@ -2243,10 +2263,12 @@ class SdramCaptureTest(unittest.TestCase):
         self.assertAlmostEqual(timing.phase_ps, build.retuned_capture_ps(clock.plan))
         self.assertIn(f"outclk_1 is the SDRAM capture clock: 6000 ps asked for, {timing.phase_ps:.0f} ps built",
                       "\n".join(build._clock_report(clock, profiles)))
-        # Without a capture clock in the port's table every output is as the port has it.
-        (plain,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles)
-        self.assertEqual(plain.requests["fes_mister_core_pll_hvio"]["gui_phase_shift1"], "6000")
-        self.assertNotIn("capture", build.render_core_pll_wrapper(pll, plain.plan).decode())
+        # Without a capture clock in the port's table the phase would be lost: refused.
+        with self.assertRaisesRegex(build.PortSpecError, r"outclk_1 asks for a phase of 6000 ps.*\(hvio-reconfig\)"):
+            build.core_clocks({"pll": pll}, reconfig_profiles=profiles)
+        plain = capture_pll(107.38635, 0, retuned=True)
+        (clock,) = build.core_clocks({"pll": plain}, reconfig_profiles=profiles)
+        self.assertNotIn("capture", build.render_core_pll_wrapper(plain, clock.plan).decode())
 
     def test_a_tree_with_a_capture_plans_its_retunes_with_common_counters(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -2344,8 +2366,13 @@ class SdramCaptureTest(unittest.TestCase):
                 ((("rtl/scan.sv", instance, "fes_sdram_capture #(.FALLING(EDGE)) capture\n\t("),), None,
                  "FALLING written as 0 or 1"),
                 ((("rtl/scan.sv", "\t\t.capture_clock(clk_capture),\n", ""),), None, "its four ports"),
-                # The capture clock's phase is one IOPLL's.
-                ((("rtl/pll/pll_0002.v", "126.000000 MHz", "126.123456 MHz"),), None, "built as one IOPLL")):
+                # Two IOPLLs drop the capture clock's phase, and are refused for a capture without one.
+                ((("rtl/pll/pll_0002.v", "126.000000 MHz", "126.123456 MHz"),), None, "asks for a phase of 6349 ps"),
+                ((("rtl/pll/pll_0002.v", "126.000000 MHz", "126.123456 MHz"),
+                  ("rtl/pll/pll_0002.v", "6349 ps", "0 ps"),
+                  ("rtl/scan.sv", instance, "fes_sdram_capture #(.FALLING(1)) capture\n\t(")),
+                 (CAPTURE / build.PORT_SDRAM).read_text().replace("read_clock = 5", "read_clock = 5.5"),
+                 "built as one IOPLL")):
             with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
                 root = capture_port(directory, edits, table)
                 with self.assertRaisesRegex(build.PortSpecError, message):
