@@ -265,7 +265,6 @@ start:
     mov dl, 0x80
     int 0x13
     jc fail
-    mov si, slave_edd_error
     mov dx, 0x1f6
     mov al, 0xb0
     out dx, al
@@ -274,6 +273,7 @@ start:
     mov ah, 0x42
     mov dl, 0x80
     int 0x13
+    mov si, slave_edd_error
     jc fail
     mov si, 0x7c00
     mov di, 0x9000
@@ -298,6 +298,14 @@ start:
     repe cmpsw
     mov si, slave_chs_error
     jne fail
+    ; Regression: INT 4Bh (VDS) must point to a valid IRET stub rather than
+    ; 0000:0000 so UDVD2.SYS does not fault on CD-ROM reads.
+    clc
+    mov ax, 0x8103
+    xor dx, dx
+    int 0x4b
+    mov si, vds_error
+    jc fail
     mov si, invalid
     mov cx, 0                       ; CHS sector zero must be rejected
     mov ax, 0x0201
@@ -388,6 +396,7 @@ mismatch: db 'AT FAIL data',0
 slave_reset_error: db 'AT FAIL slave reset',0
 slave_edd_error: db 'AT FAIL slave edd',0
 slave_chs_error: db 'AT FAIL slave chs',0
+vds_error: db 'AT FAIL vds',0
 invalid: db 'AT FAIL bounds',0
 resume_error: db 'AT FAIL resume',0
 passed: db 'AT BIOS PASS',0

@@ -208,6 +208,10 @@ post:
     vector 0x1c, ignore
     vector 0x1e, floppy_dbt
     vector 0x4a, ignore
+    ; Default IRET stub for VDS (INT 4Bh) when no VDS manager is present;
+    ; drivers such as UDVD2.SYS invoke INT 4Bh unconditionally and check
+    ; the returned buffer address rather than probing the IVT for zero.
+    vector 0x4b, ignore
 
     stage 0x20
     ; 8259A cascade on IRQ2. Initially unmask only PIT, keyboard and cascade.
