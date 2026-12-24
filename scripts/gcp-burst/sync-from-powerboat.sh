@@ -313,6 +313,11 @@ echo "==> Building pinned Verilator 5.054 on $HOST (/data/fes-verilator)..."
 ssh -o BatchMode=yes "$HOST" 'bash -s -- /data/fes-verilator /data/fes-verilator-build' \
   < "$REPO_ROOT/scripts/ci_verilator.sh"
 
+if [ "$HOST" != "fes-gcp-burst" ]; then
+  echo "Sync complete. Save the Altera licence at ~/.altera.quartus/quartus2_lic.dat on $HOST."
+  exit 0
+fi
+
 echo "==> Checking burst wake config and Quartus probe..."
 python3 "$REPO_ROOT/sources/misteross/scripts/gcp_burst.py" status
 python3 "$REPO_ROOT/sources/misteross/scripts/quartus_jobs.py" pick --edition pro --json
