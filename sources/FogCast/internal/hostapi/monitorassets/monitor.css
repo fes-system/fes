@@ -14,6 +14,8 @@
 
 * { box-sizing: border-box; }
 
+[hidden] { display: none !important; }
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
@@ -115,6 +117,62 @@ button.is-listen {
   background: #14432a;
   border-color: var(--ok);
   color: #dcfce7;
+}
+
+.dock {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 0;
+}
+
+.dock-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.dock-pill.is-hidden {
+  opacity: 0.72;
+  background: #10141c;
+  border-style: dashed;
+}
+
+.dock-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dock-core {
+  color: var(--muted);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dock-pill button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.head-btn {
+  padding: 1px 6px;
+  font-size: 13px;
+  line-height: 1.2;
+  min-width: 22px;
+  color: var(--muted);
+}
+
+.head-btn:hover {
+  color: var(--text);
 }
 
 .grid {
