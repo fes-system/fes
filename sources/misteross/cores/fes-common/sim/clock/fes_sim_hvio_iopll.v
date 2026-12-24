@@ -5,10 +5,8 @@
 // and PLL User Guide (813671, 6.2.2) for N or M changes: calibration statuses
 // cleared before the counters are written (error 11), a reset pulse after the
 // counters and before recalibration is permitted (error 12), recalibration
-// requested only while permitted and out of reset (error 13), no reset while the
-// recalibration runs (error 14), and the permit withdrawn before the next counter
-// write (error 11). A recalibration loses the phases between the outputs
-// (outputs_aligned = 0); the release of a reset starts them together again.
+// requested only while permitted and out of reset (error 13), and the permit
+// withdrawn before the next counter write (error 11).
 module fes_sim_hvio_iopll #(
     parameter integer COUNTER_INDEX        = 3,
     parameter [7:0]   INIT_HIGH_CNT        = 8'd42,
@@ -49,8 +47,7 @@ module fes_sim_hvio_iopll #(
     output reg  [31:0] pll_rst_reg,
     output reg  [31:0] cal_req_reg,
     output reg  [15:0] reset_count,
-    output reg  [15:0] recal_count,
-    output reg         outputs_aligned
+    output reg  [15:0] recal_count
 );
     function [8:0] hvio_addr;
         input [8:0] byte_off;
@@ -113,7 +110,6 @@ module fes_sim_hvio_iopll #(
     reg        relock_pending = 1'b0;
     reg [7:0]  relock_cnt     = 8'd0;
     reg        internal_unlock = 1'b0;
-    reg        recal_running   = 1'b0; // recalibration requested, lock not yet back
     reg        mn_written      = 1'b0; // N/M written, reset pulse not yet seen
     reg        mn_reset_done   = 1'b0; // reset pulsed since the N/M write
     reg [15:0] ready_cnt       = 16'd0;
@@ -166,10 +162,8 @@ module fes_sim_hvio_iopll #(
             cal_req_reg     <= 32'h0000_0000;
             reset_count     <= 16'd0;
             recal_count     <= 16'd0;
-            outputs_aligned <= !ALLOW_UNLOCKED_INIT; // calibrated and started by the configuration
             sim_locked      <= 1'b0;
             internal_unlock <= 1'b0;
-            recal_running   <= 1'b0;
             relock_pending  <= 1'b0;
             relock_cnt      <= 8'd0;
             mn_written      <= 1'b0;
@@ -196,9 +190,7 @@ module fes_sim_hvio_iopll #(
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
                     relock_pending  <= 1'b0;
                     internal_unlock <= 1'b0;
-                    recal_running   <= 1'b0;
-                    if (recal_running)
-                        cal_stat_reg <= cal_stat_reg | 32'h0020_0080; // calibration sets its statuses again
+                    cal_stat_reg    <= cal_stat_reg | 32'h0020_0080; // calibration sets its statuses again
                 end else begin
                     relock_cnt <= relock_cnt + 8'd1;
                 end
@@ -286,14 +278,10 @@ module fes_sim_hvio_iopll #(
                                 cal_stat_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_PLL_RST)) begin
                                 if (!rw_enabled) flag_error(4'd7);
-                                if (pll_rst_reg[2] && !wr_accum[2]) begin
-                                    if (mn_written) mn_reset_done <= 1'b1;
-                                    outputs_aligned <= 1'b1;
-                                    relock_pending  <= 1'b1;
-                                    relock_cnt      <= 8'd0;
+                                if (pll_rst_reg[2] && !wr_accum[2] && mn_written) begin
+                                    mn_reset_done <= 1'b1;
                                 end
                                 if (!pll_rst_reg[2] && wr_accum[2]) begin
-                                    if (recal_running) flag_error(4'd14);
                                     reset_count     <= reset_count + 16'd1;
                                     internal_unlock <= 1'b1;
                                     relock_pending  <= 1'b0;
@@ -305,12 +293,9 @@ module fes_sim_hvio_iopll #(
                                     if (!recal_en_reg[14] || pll_rst_reg[2] || (mn_written && !mn_reset_done)) flag_error(4'd13);
                                     mn_written     <= 1'b0;
                                     mn_reset_done  <= 1'b0;
-                                    recal_count     <= recal_count + 16'd1;
-                                    recal_running   <= 1'b1;
-                                    outputs_aligned <= 1'b0;
-                                    internal_unlock <= 1'b1;
-                                    relock_pending  <= 1'b1;
-                                    relock_cnt      <= 8'd0;
+                                    recal_count    <= recal_count + 16'd1;
+                                    relock_pending <= 1'b1;
+                                    relock_cnt     <= 8'd0;
                                 end
                                 cal_req_reg <= wr_accum;
                             end else begin

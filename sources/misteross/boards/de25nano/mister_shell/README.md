@@ -363,9 +363,8 @@ A port must meet all of these:
   clock network, as for an HVIO first stage below. The second stage is an
   HVIO IOPLL too: with `permit_cal` it has no placement that takes a core
   reference (PSX), so it leaves configuration uncalibrated, and
-  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets,
-  recalibrates and resets it again once the first has locked, holding
-  `locked` until then.
+  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets and
+  recalibrates it once the first has locked, holding `locked` until then.
   PSX's 1x/2x/3x clocks come to 1.1 ppm.
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
@@ -383,8 +382,7 @@ A port must meet all of these:
   halves it and drives `u_hvio.refclk` over the core clock network. Because `u_hvio` leaves
   configuration before `u_s1` locks, `u_reconfig` (`RECAL_ON_INIT=1`) runs a
   full reset and recalibration on `u_hvio` once `s1_ready` rises (and on any
-  `s1_ready` re-assertion), resets it once more so that its outputs start in
-  step, each at its own phase, and gates `locked` behind `init_done`. The first
+  `s1_ready` re-assertion) and gates `locked` behind `init_done`. The first
   stage uses normal compensation and the HVIO IOPLL direct, which keeps the
   core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
   24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
