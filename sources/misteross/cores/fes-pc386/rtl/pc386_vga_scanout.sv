@@ -684,7 +684,13 @@ module pc386_vga_scanout #(
                     capture_line <= capture_line + 10'd1;
                 end
                 pair <= 0; pixel_x <= 0;
-                if (vnext >= vde) frame_end_pending <= 1;
+                if (vnext >= vde) begin
+                    // A modeset can raise VDE again before the next SOF.
+                    // Further pixels would overwrite the published slot and
+                    // leave beats without a line descriptor once it closes.
+                    capture_active <= 0;
+                    frame_end_pending <= 1;
+                end
             end
             if (line_close_wait) begin
                 descriptor_data <= line_beats + {8'd0, beat_accepted};

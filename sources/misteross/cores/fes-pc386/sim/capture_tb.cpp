@@ -112,6 +112,7 @@ int main(int argc, char **argv) {
     try {
         Bench bench;
         bench.top.reset = 1;
+        bench.top.extend_display = 0;
         bench.top.cap_waitrequest = 0;
         for (unsigned i = 0; i < 8; ++i) bench.step();
         bench.top.reset = 0;
@@ -139,6 +140,14 @@ int main(int argc, char **argv) {
         const unsigned before = bench.commits;
         bench.top.reset = 0;
         bench.run_until([&]{ return bench.commits > before; }, 100000, "capture failed after hold");
+        // #955: the BIOS can raise vertical display end during blanking.
+        // Line 3 is already blank, but line 4 becomes visible again before SOF.
+        // The published surface must stay immutable until the next capture.
+        bench.top.extend_display = 1;
+        const unsigned starts = bench.frame_starts.size();
+        bench.run_until([&]{ return bench.frame_starts.size() > starts; }, 100000, "missing next SOF");
+        bench.top.extend_display = 0;
+        bench.run_until([&]{ return bench.commits >= before + 3; }, 150000, "capture stuck after mode change");
         std::printf("PASS capture drop recovery, frame ownership, CRC and timestamps: %u completed frames\n", bench.commits);
     } catch (const std::exception &error) {
         std::printf("FAIL %s\n", error.what());
