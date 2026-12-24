@@ -133,12 +133,16 @@ module pcp5_fetch_window #(
     output logic [127:0] arriving_line,
     // The line after pc's is held as well as pc's own.
     output logic ahead_held,
-    output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
+    // Physical tags of both banks, valid or not, and the line last read for
+    // a guess. A head may be cut from that one before a bank holds it, so a
+    // store must be kept from it as from the others.
+    output logic [2:0][27:0] held_lines
 );
     logic [127:0] line_buf [2];
     logic [27:0] line_tag [2];
     logic [1:0] line_valid;
-    assign held_lines = {line_tag[1],line_tag[0]};
+    logic [27:0] guess_line;
+    assign held_lines = {guess_line,line_tag[1],line_tag[0]};
     wire bank = pc[4];
     wire ahead_bank = !bank;
     wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
@@ -160,6 +164,7 @@ module pcp5_fetch_window #(
     always_ff @(posedge clk) begin
         looked_line <= lookup_line;
         guess_read <= read_guess;
+        if (read_guess) guess_line <= lookup_line;
     end
     assign read_line = looked_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};

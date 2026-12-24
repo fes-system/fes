@@ -163,15 +163,16 @@ module pcp5_at_memory #(
     wire translation_flush = tlb_flush || prior_a20 != a20m;
     // All accepted RAM writes share store_pulse, including DMA and the page
     // walker. Unissued snapshots are taken from the two held lines at the
-    // current pc, so a write to any other line leaves them intact. A write
-    // to a held line drops them. The fetch window itself withholds a line
+    // current pc, or from the line read for a jump, so a write to any other
+    // line leaves them intact. A write to one of these drops them. The fetch
+    // window itself withholds a line
     // written as it arrives, so the requested line, which follows the live
     // translation, is not compared here. An issued group owns its snapshot
     // until reply.
     // An acknowledged store may still be in the write buffer. No
     // instruction issues from a line one of them is about to change.
     logic ram_store_pending, ram_store_taken;
-    logic [1:0][27:0] held_lines;
+    logic [2:0][27:0] held_lines;
     logic detached_store;
     // Four stores in the write buffer, merging same-line stores: more than the P5's two,
     // for DE25's dearer DDR writes.
@@ -182,11 +183,9 @@ module pcp5_at_memory #(
     logic [WB_CAP:0] acked_pending;
     logic commit_held;
     logic [WB_CAP:0][RAM_LINE_BITS-1:0] acked_line;
-    wire held0_in_ram = held_lines[0][27:RAM_LINE_BITS] == '0;
-    wire held1_in_ram = held_lines[1][27:RAM_LINE_BITS] == '0;
     function automatic logic at_code(input logic [RAM_LINE_BITS-1:0] line);
-        return (held0_in_ram && line == held_lines[0][RAM_LINE_BITS-1:0]) ||
-               (held1_in_ram && line == held_lines[1][RAM_LINE_BITS-1:0]);
+        at_code = 0;
+        for (int n = 0; n < 3; n++) at_code |= held_lines[n] == 28'(line);
     endfunction
     wire store_at_code = at_code(store_line);
     always_comb begin
@@ -230,7 +229,8 @@ module pcp5_at_memory #(
     // arriving, on any clock up to its grant, is acknowledged once the write
     // holding register has it. Any other store completes on the bus first.
     function automatic logic near_code(input logic [7:0] slot);
-        return slot == held_lines[0][7:0] || slot == held_lines[1][7:0] || slot == fetch_line[7:0];
+        return slot == held_lines[0][7:0] || slot == held_lines[1][7:0] || slot == held_lines[2][7:0] ||
+               slot == fetch_line[7:0];
     endfunction
     logic request_detach, request_near;
     logic request_data_live;

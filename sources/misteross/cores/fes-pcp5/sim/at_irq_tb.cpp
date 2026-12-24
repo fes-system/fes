@@ -2897,6 +2897,31 @@ void warm_loop_clocks() {
     }
 }
 
+// A loop stores a new immediate into the instruction its own jump goes back
+// to, a varied distance before the jump and several lines away from it. The
+// target read ahead of the jump must not be the one from before the store.
+void jump_target_rewritten(unsigned gap, unsigned offset) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=12;
+    string_entry(m,start);
+    std::vector<uint8_t> code={0x31,0xdb,0xb9,passes,0,0,0};         // XOR EBX,EBX; MOV ECX,passes
+    code.insert(code.end(),16+offset-code.size(),0x90);
+    const unsigned top=code.size();
+    code.insert(code.end(),{0x81,0xc3,0,0,0,0});                     // top: ADD EBX,imm32
+    code.insert(code.end(),64,0x90);
+    const unsigned at=start+top+2;
+    code.insert(code.end(),{0x88,0x0d,uint8_t(at),uint8_t(at>>8),0,0}); // MOV [imm32],CL
+    code.insert(code.end(),gap,0x90);
+    code.push_back(0x49);                                            // DEC ECX; JNZ top; HLT
+    code.insert(code.end(),{0x0f,0x85});
+    const unsigned back=top-(code.size()+4);
+    code.insert(code.end(),{uint8_t(back),uint8_t(back>>8),uint8_t(back>>16),uint8_t(back>>24),0xf4});
+    put_code(m,start,code);
+    while (!m.cpu.stopped) m.tick();
+    check(m.reg(3)==passes*(passes+1)/2-1,"a loop ran its jump's target from before a store into it");
+}
+
 // A committed x87 store has no reply. The instruction after it runs into a
 // page not yet translated, which must still be asked for.
 void x87_commit_before_page_end(unsigned bytes) {
@@ -5266,6 +5291,7 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         warm_loop_clocks();
+        for (unsigned gap=0;gap<40;++gap) for (unsigned offset : {0u,5u,11u}) jump_target_rewritten(gap,offset);
         for (unsigned bytes=1;bytes<5;++bytes) x87_commit_before_page_end(bytes);
         for (unsigned seed=1;seed<=60;++seed) fetch_random(seed);
         x87_instruction_clocks();
