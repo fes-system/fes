@@ -198,6 +198,33 @@ python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
 When all jobs finish, `fes-gcp-burst` powers itself off automatically after
 ~15 minutes of inactivity.
 
+### Monthly hour limit
+
+The VM may be on for 60 hours in a calendar month (UTC). Time the machine is on
+is counted, busy or idle, because that is what Google bills.
+[`burst_hours.py`](../scripts/gcp-burst/burst_hours.py) does this in two places:
+
+- **On the VM**, `fes-burst-hours.timer` adds up the hours every 5 minutes in
+  `/var/lib/fes-burst-hours/state.json`. At the limit the VM powers off once no
+  build has run for two checks, and two hours later in any case.
+  `fes-burst-hours-shutdown.service` adds the last few minutes when the VM stops.
+- **On Powerboat**, the user timer `fes-burst-hours-watch.timer` reads that total.
+  At the limit it renames `~/.config/fes/gcp-burst.toml` to
+  `gcp-burst.toml.over-monthly-limit` on Powerboat and `chip-30x0-ai-dev`, so no
+  checkout can start the VM. It puts the file back when the next month starts.
+
+A caller elsewhere with its own copy of the wake config must be added to
+`CALLERS`. Install or update both parts from a checkout on Powerboat:
+
+```sh
+bash scripts/gcp-burst/install-hour-limit.sh
+ssh fes-gcp-burst python3 /usr/local/lib/fes/burst_hours.py status
+```
+
+To change the limit, edit `limit` in the VM's state file. If the VM is already
+held back for the month, also edit `limit` in
+`~/.local/state/fes-burst-hours/last-seen.json` on Powerboat.
+
 ### Quartus run retention
 
 The Quartus wrapper automatically prunes completed directories under

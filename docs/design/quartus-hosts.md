@@ -139,9 +139,9 @@ must match) and sets `fit_peak_gib`, the booking after IP generation. When
 `fit_peak_gib` is omitted it is 12 GiB, or the ipgen peak when that is
 smaller. One job's ipgen peak must fit in `ram_gib - reserve_gib`, and one
 edition's slots at that peak must fit in `ram_gib`. Historical slot 0 is
-rejected in the list: it is not a pool slot. Powerboat's two Pro slots stay
-as they are, with Lander's lock last. No flock wraps every Pro job; the
-memory booking is what admits a second compile.
+rejected in the list: it is not a pool slot. Powerboat's list keeps
+Lander's lock last. No flock wraps every Pro job; the
+memory booking is what admits another compile.
 
 fes-gcp-burst, two Pro slots and three Lite slots:
 
@@ -164,24 +164,30 @@ Powerboat. The last path of each edition is the lock Lander already takes:
 ```toml
 hostname = "powerboat"
 ram_gib = 62
-reserve_gib = 20
+reserve_gib = 10
 
 [peak_rss_gib]
-pro = 26
+pro = 20
 lite = 6
 
 [pro]
-ipgen_peak_gib = 26
-fit_peak_gib = 12
+ipgen_peak_gib = 20
+fit_peak_gib = 10
 
 [slots]
-pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
+pro = ["/tmp/fes-quartus-pro-1.lock", "/tmp/fes-quartus-pro-2.lock", "/tmp/lander-quartus-powerboat-pro.lock"]
 lite = [
   "/tmp/fes-quartus-lite-1.lock",
   "/tmp/fes-quartus-lite-2.lock",
   "/tmp/lander-quartus-lite.lock",
 ]
 ```
+
+Powerboat has run three Pro slots since 24 December 2026, set in this file only;
+the in-repo table above still lists two for a dispatcher on another host. DE25
+builds measured that day peaked at 17 to 20 GiB for about a minute of IP
+generation and then stayed near or below 10 GiB. A Dreamcast fit has reached
+26 GiB, more than this booking, so do not start one beside two other Pro jobs.
 
 chip-30x0-ai-dev keeps the in-repo Pro reservation of 9 GiB (its measured
 fits, and a 26 GiB reservation cannot be admitted on 23 GB). Its pool file,
@@ -292,7 +298,8 @@ the new job.
 | DE25 Quartus Pro on Powerboat and fes-gcp-burst, during `quartus_ipgenerate` | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026; the peak sits in IP generation |
 | DE25 Quartus Pro after IP generation (synthesis, fit, compile) | **9–12 GiB RSS** | the same runs; admission books 12 GiB for that stage |
 
-Powerboat keeps 20 GB back because it also carries Deano's harness, the
+Powerboat keeps memory back (10 GB in its pool file, 20 GB in the in-repo
+table) because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
 no Quartus job ran 14–23 GB used, of which the harness processes were about
 1.3 GiB resident; the host-owned pool file remains authoritative.
