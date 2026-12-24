@@ -181,6 +181,7 @@ def read_anchored(frame, font, anchor, dimensions):
         raise ValueError('capture dimensions changed')
     fg, bg = anchor['foreground_rgb'], anchor['background_rgb']
     dx, dy = anchor['alignment_dx'], anchor['alignment_dy']
+    native = dimensions == (640, 200)
     glyphs = {code: int.from_bytes(font[code*16:code*16+8], 'big') for code in range(32,127)}
     lines = []
     for row in range(25):
@@ -190,8 +191,11 @@ def read_anchored(frame, font, anchor, dimensions):
             for gy in range(8):
                 for gx in range(8):
                     sx, sy = col*8+gx, row*8+gy
-                    x = round((160+(sx+0.5)*1.5)*width/1280)+dx
-                    y = round((sy+0.5)*height/200)+dy
+                    if native:
+                        x, y = sx, sy
+                    else:
+                        x = round((160+(sx+0.5)*1.5)*width/1280)+dx
+                        y = round((sy+0.5)*height/200)+dy
                     value = _pixel(rgb,width,x,y)
                     df = sum((a-b)**2 for a,b in zip(value,fg))
                     db = sum((a-b)**2 for a,b in zip(value,bg))
