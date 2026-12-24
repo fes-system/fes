@@ -320,8 +320,8 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        (early_fire || full_fire) && geom_uv_shift[2] |->
 +            geom_uv_shift[1] && geom_road && geom_small && !geom_sorted && geom_mate &&
 +            width_base==7 && uv_half==0 && vq && texture_format==1);
-+`endif
-+`ifdef VERILATOR
++    assert property (@(posedge clk) disable iff (reset) fast_done |-> project_context && bilinear_stream);
++    assert property (@(posedge clk) disable iff (reset) stream_advance && bilinear_stream |-> prep_uv_local==fast_pick[4]);
 +    assert property (@(posedge clk) disable iff (reset)
 +        qtrack && legacy_fragment && geom_sorted && !geom_clear |=> q_position==$past(project_quad));
 +    // The setup pipeline must keep an uncommitted first word from
@@ -348,15 +348,18 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        .clk,.clear(vote_reset),.claim(full_fire || early_fire),.consume(project_take || fast_push),.enable(geom_sorted),
 +        .position({qhead[29:26],qhead[21],qhead[25:22],qhead[20]}),
 +        .trusted(wide_exact),.local_level(fast_raw),.affine(mip_drop),.selected_level(selected_level));
-+    // Resolve anchor reuse at retirement, before entering the fast FIFO.
-+    // The full divider consumes the same result directly.
++    // Only the projected stream can have a queued vote. UV scaling
++    // uses that occupancy directly. A required vote stalls until present.
      wire [4:0] fast_pick={need_fast&&fast_level!=mip_drop,fast_level};
 -    wire [4:0] full_pick={full_owned&&project_level!=mip_drop,project_level};
 +    wire [4:0] full_pick={full_owned&&selected_level!=mip_drop,selected_level};
  `ifdef VERILATOR
      int unsigned cnt_early,cnt_late,cnt_serial,cnt_serial_block,cnt_late_block;
      int unsigned cnt_early_wait,cnt_qfull,cnt_fast_full,cnt_held_tail,cnt_context,peak_fast;
-@@ -258,20 +423,35 @@
+@@ -256,22 +421,37 @@
+-    wire prep_uv_local = TOKEN_MIP && fast_pick[4];
++    wire prep_uv_local = TOKEN_MIP && fast_done && bilinear_valid[1] && fast_level!=mip_drop;
+     wire prep_wrap_local = TOKEN_MIP && bilinear_stream && prepared_lod[0][4];
      wire prep_index_local = TOKEN_MIP && bilinear_stream && prepared_lod[1][4];
      wire head_local = TOKEN_MIP && head_lod[4];
      wire fetch_token_local = TOKEN_MIP && fetch_local;

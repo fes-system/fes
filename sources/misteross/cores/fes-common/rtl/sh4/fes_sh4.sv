@@ -489,7 +489,7 @@ module fes_sh4 #(
     endfunction
     // Capture these class bits with op. The operand, refill and FR write
     // enables then need no late comparison of the shared opcode bus.
-    logic op_integer, op_memory, op_load, op_vector;
+    logic op_integer, op_memory, op_load, op_long_store, op_vector;
     logic read_successor, simple_integer;
     always_ff @(posedge clk)
         if (decode_edge) begin
@@ -1432,6 +1432,9 @@ module fes_sh4 #(
             op_integer <= !fp_format_error && resolved_op == INTEGER;
             op_memory <= !fp_format_error && (resolved_op == LOAD || resolved_op == STORE);
             op_load <= !fp_format_error && resolved_op == LOAD;
+            // Keep the opcode and width compares off the next issue enable.
+            // Bank availability and protection still use the live request.
+            op_long_store <= !fp_format_error && resolved_op == STORE && dec_size == LONGWORD;
             op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
@@ -1452,6 +1455,7 @@ module fes_sh4 #(
         assert (op_integer == (op == INTEGER));
         assert (op_memory == (op == LOAD || op == STORE));
         assert (op_load == (op == LOAD));
+        assert (op_long_store == (op == STORE && size == LONGWORD));
         assert ((op_vector && fp_vector_matrix) == fp_matrix_op);
     end
 `endif
@@ -2243,7 +2247,7 @@ module fes_sh4 #(
     assign sq_tap_data = |sq_tap_index[2:0] ? sq_following : mem_wdata;
     wire sq_bank_available = !POST_TA_SQ || !sq_draining || sq_tap_index[3] != data_addr[5];
     wire direct_sq_store = sq_bank_available && !mmu_enabled && !ubc_enabled && sq_region &&
-                           op == STORE && size == LONGWORD;
+                           op_long_store;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     // On a direct PREF the bank and word zero can be read on
     // the same edge as the QACR address. An older queue store has
