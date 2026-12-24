@@ -550,7 +550,7 @@ func retainSelection(ctx context.Context, files fs.FS, request Request) (selecti
 			}
 		}
 	}
-	if inspection.Descriptor.Format == 2 {
+	if inspection.Descriptor.Format == 2 || inspection.Descriptor.Format == 6 {
 		if len(request.Sources) != 0 || len(request.Parts) != 0 || request.ReceiptSHA256 != "" {
 			return nil, ErrState
 		}

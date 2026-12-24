@@ -323,7 +323,10 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos) return differ();
 	if (static_profile && !De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeID)) return differ();
 	const bool firmware = DeclaresFirmwareUpload(descriptor);
-	if (descriptor.format != (static_profile ? 5u : firmware ? 3u : 2u) || descriptor.core.id.empty() ||
+	const bool format_ok = static_profile ? descriptor.format == 5u :
+		firmware ? descriptor.format == 3u :
+		(descriptor.format == 2u || descriptor.format == 6u);
+	if (!format_ok || descriptor.core.id.empty() ||
 		!descriptor.core.system.empty() || descriptor.abi.id != FesComputerABIID ||
 		descriptor.abi.major != 1 || descriptor.abi.minor < abi_minor ||
 		descriptor.abi.minor > FesComputerABIMinor)
@@ -358,7 +361,7 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 		descriptor.target.device != kDe25NanoProgrammingDevice ||
 		descriptor.target.programming_profile != "de25-mister-shell-v1")
 		return {ErrorCode::unsupported_target, "DE25 MiSTer shell target/profile differs", "compatibility"};
-	if (descriptor.format != 2 || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
+	if ((descriptor.format != 2 && descriptor.format != 6) || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
 		descriptor.core.id.size() == 7 || !descriptor.core.system.empty() ||
 		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||
 		descriptor.abi.minor > FesMisterShellABIMinor)
@@ -395,7 +398,7 @@ inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
 inline Error CheckDe25ComputerContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
-	if (descriptor.format != 2 || descriptor.core.id.empty() || !descriptor.core.system.empty() ||
+	if ((descriptor.format != 2 && descriptor.format != 6) || descriptor.core.id.empty() || !descriptor.core.system.empty() ||
 		descriptor.abi.id != FesComputerABIID || descriptor.abi.major != 1 ||
 		descriptor.abi.minor != 0 || descriptor.interfaces.size() != 3)
 		return {ErrorCode::unsupported_abi, "DE25 driver requires the exact BRAM computer contract", "compatibility"};

@@ -316,7 +316,7 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "ntp":
 		return s.cmdNTP(ctx, rest, stdout, stderr)
 	case "usb", "lsusb":
-		return s.cmdUSB(stdout, stderr)
+		return s.cmdUSB(ctx, rest, stdout, stderr)
 	case "hdmi":
 		return s.cmdHDMI(ctx, rest, stdout, stderr)
 	case "bt":
@@ -393,7 +393,7 @@ var builtinDocs = []builtinDoc{
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
-	{"usb", "usb", "List USB input devices (alias: lsusb)"},
+	{"usb", "usb [status|eject]", "List USB devices or eject /usb0 (alias: lsusb)"},
 	{"hdmi", "hdmi [status|reinit]", "Inspect or re-initialize HDMI output"},
 	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
 	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},

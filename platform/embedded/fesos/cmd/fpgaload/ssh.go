@@ -37,6 +37,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
+	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -69,6 +70,7 @@ type programShellRuntime struct {
 	mu           sync.RWMutex
 	hub          *usbhub.Hub
 	busHost      usb.BusHost
+	usbStorage   *usbstorage.Manager
 	frameCapture *shell.FrameCapture
 	directFrame  func() (*image.RGBA, string)
 	backend      *nativefabric.ProgramBackend
@@ -93,6 +95,25 @@ func (r *programShellRuntime) getHub() *usbhub.Hub {
 	h := r.hub
 	r.mu.RUnlock()
 	return h
+}
+
+func (r *programShellRuntime) setUSBStorage(m *usbstorage.Manager) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.usbStorage = m
+	r.mu.Unlock()
+}
+
+func (r *programShellRuntime) getUSBStorage() *usbstorage.Manager {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	m := r.usbStorage
+	r.mu.RUnlock()
+	return m
 }
 
 func (r *programShellRuntime) setFrameCapture(fc *shell.FrameCapture, directFn func() (*image.RGBA, string)) {
@@ -422,6 +443,51 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			ExtraStatFS:    extraStatFS,
 			ProtectedRoots: []string{nativefabric.FESData3MountPrefix},
 		})
+		if deps.runtime != nil {
+			var usbFSMu sync.Mutex
+			var cachedUSBVol *fat.Volume
+			var cachedUSBRO bool
+			var cachedUSBFS shell.FS
+			vfs = shell.NewMountFS(vfs, shell.DynamicMount{
+				Name: "usb0",
+				Resolve: func() shell.FS {
+					mgr := deps.runtime.getUSBStorage()
+					if mgr == nil {
+						return nil
+					}
+					vol, ok := mgr.MountedVolume()
+					if !ok || vol == nil {
+						usbFSMu.Lock()
+						cachedUSBVol = nil
+						cachedUSBFS = nil
+						usbFSMu.Unlock()
+						return nil
+					}
+					ro := !mgr.Status().Writable
+					usbFSMu.Lock()
+					defer usbFSMu.Unlock()
+					if cachedUSBVol == vol && cachedUSBRO == ro && cachedUSBFS != nil {
+						return cachedUSBFS
+					}
+					cachedUSBVol = vol
+					cachedUSBRO = ro
+					cachedUSBFS = shell.NewVolumeFS(vol, shell.VolumeFSOptions{
+						RootMount:  "/usb0",
+						RootFSType: "fat32",
+						ReadOnly:   ro,
+						RunWithStorage: func(rCtx context.Context, fn func(context.Context) error) error {
+							return mgr.RunWithMount(rCtx, func(_ context.Context, cur *fat.Volume) error {
+								if cur != vol {
+									return usbstorage.ErrDetached
+								}
+								return fn(rCtx)
+							})
+						},
+					})
+					return cachedUSBFS
+				},
+			})
+		}
 	}
 
 	var listPackages func(context.Context) ([]shell.PackageSummary, error)
@@ -747,6 +813,33 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				}
 			}
 			return out, true
+		},
+		USBStorageStatus: func() (shell.USBStorageStatus, bool) {
+			mgr := deps.runtime.getUSBStorage()
+			if mgr == nil {
+				return shell.USBStorageStatus{}, false
+			}
+			ds := mgr.Status()
+			return shell.USBStorageStatus{
+				Present:    ds.Present,
+				Mounted:    ds.Mounted,
+				Ejected:    ds.Ejected,
+				Address:    ds.Address,
+				Vendor:     ds.Vendor,
+				Product:    ds.Product,
+				Label:      ds.Label,
+				TotalBytes: ds.TotalBytes,
+				FreeBytes:  ds.FreeBytes,
+				Writable:   ds.Writable,
+				Error:      ds.Error,
+			}, true
+		},
+		USBStorageEject: func(eCtx context.Context) error {
+			mgr := deps.runtime.getUSBStorage()
+			if mgr == nil {
+				return errors.New("USB storage manager unavailable")
+			}
+			return mgr.Eject(eCtx)
 		},
 		BTStatus: func() (shell.BTSummary, bool) {
 			hub := deps.runtime.getHub()

@@ -223,7 +223,7 @@ func TestCoreMediaSelectionRejectsIncompleteOrMalformedCAS(t *testing.T) {
 		{"null media", "expected_media_id", nil, false},
 		{"numeric media", "expected_media_id", 1, false},
 		{"bad expected media", "expected_media_id", "bad", false},
-		{"bad role", "media_role", "cartridge", false},
+		{"bad role", "media_role", "unknown", false},
 		{"missing role", "media_role", nil, true},
 		{"missing id", "media_id", nil, true},
 		{"bad id", "media_id", "bad", false},

@@ -138,9 +138,11 @@ type programService struct {
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
-	audioMu        sync.Mutex
-	audioTap       *audiotap.Tap
-	audioPCM1      audiotap.PCM1Source
+	audioMu           sync.Mutex
+	audioTap          *audiotap.Tap
+	audioPCM1         audiotap.PCM1Source
+	audioDriverMu     sync.Mutex
+	misterShellDriver *mistershell.Driver
 	ataServer      *atapaged.Server
 	atapiCdServer  *atapicd.Service
 
@@ -612,6 +614,7 @@ func (p *programService) fail(err error) error {
 	p.activeMediaPaths = [2]string{}
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
+	p.clearMisterShellAudio()
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if p.computer != nil && !p.closed {
@@ -900,7 +903,8 @@ func (s *ProgramService) launchWithRetainer(
 	} else {
 		p.capabilities = 0
 	}
-	p.misterShellActive = p.computer.MisterShell() != nil
+	ms := p.computer.MisterShell()
+	p.misterShellActive = ms != nil
 	p.scanoutDMAReady = p.computer != nil && p.computer.port != nil &&
 		p.computer.port.want.ResetMask&scanoutDataBridgeResetBit == 0
 	p.devMode = development
@@ -911,6 +915,7 @@ func (s *ProgramService) launchWithRetainer(
 	}
 	p.activeROMLink = romLink
 	p.viewMu.Unlock()
+	p.setMisterShellAudio(ms)
 	return ProgramSession{p, view.Generation}, nil
 }
 
@@ -1140,6 +1145,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.activeTrackPaths = nil
 	p.viewMu.Unlock()
 
+	p.clearMisterShellAudio()
 	if p.window != nil {
 		p.clearAudioPCM1()
 		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {

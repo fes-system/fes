@@ -615,6 +615,21 @@ Active status retains the receipt until retirement; library ROM loads preserve
 core-scoped persistence. This path has host software coverage only and adds no
 hardware acceptance claim.
 
+Format-6 packages (`format = 6`, domain `FES-CORE-PACKAGE-6\n`) use the same
+two-member closed `manifest.toml` + `core.rbf` archive layout as format 2 with
+optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables (ADR 0016).
+`OpenCorePackage` and `RecheckCorePackage` validate both tables, the DE25
+contracts (`de25-linux-menu-v1`, `de25-linux-computer-v1`, `de25-mister-shell-v1`)
+admit format 6 alongside format 2, and Protocol-2 inspection JSON echoes the
+declared slots. For non-PSX/non-NeoGeo/non-N64 MiSTer shell cores, `NativeHardware`
+also budgets up to 4 MiB (`kMisterBootOverheadBytes`) ahead of the 32 MiB game
+payload for `FESBOOT1` boot-ROM envelopes: capabilities advertise 36 MiB,
+`ComputerMediaSnapshot::Prepare` accepts up to 36 MiB when requested by the
+MiSTer shell, and `LoadMisterShellMedia` enforces the 4 MiB envelope and 32 MiB
+payload limits separately so raw streams and game payloads past 32 MiB stay
+refused. This path has host software coverage only and adds no hardware
+acceptance claim.
+
 A DE25 firmware-upload package is format 3 without a linker: `load_rom_core`
 and `load_rom_library_core` take `firmware_path`, the ROM source file, in place
 of `programmed_path`, with the same closed `rom_link`. Its programmed digest

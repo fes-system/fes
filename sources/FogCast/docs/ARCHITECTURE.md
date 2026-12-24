@@ -440,7 +440,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
   `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
   `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
-  (`restore "<path>"`).
+  (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
+  `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
+  safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -515,9 +517,12 @@ or PVC programs in memory, as MAME's cartridge devices do. The result is the
 same bytes a `.neo` holds; nothing is written to disk. Bootleg,
 KOF2002-family and KOF98 sets are refused. The set table is generated from
 the pinned MAME `neogeo.cpp` (`third_party/mameneogeo/upstream.json`). The
-host joins the cartridge with the user's own BIOS from
-`firmware.neogeo_bios` into one FESNEO1 stream (`catalog/neogeo.go`); the
-runtime loads it through Main_MiSTer's `.neo` ioctl order. The BIOS stays on the user's host. The
+host joins the cartridge with the user's own BIOS into one FESNEO1 stream
+(`catalog/neogeo.go`); the runtime loads it through Main_MiSTer's `.neo` ioctl
+order. Format-6 packages declare that BIOS slot in `[[firmware.slots]]`
+(`delivery = "mister-neogeo-pack"`, e.g. `neogeo_bios` with candidate filenames
+and sizes) and resolve it from `[firmware.mister]`; pre-format-6 sealed packages
+fall back to legacy `firmware.neogeo_bios`. The BIOS stays on the user's host. The
 launch binds the stream to its library game (`protocol.MisterShellActive`),
 as every MiSTer port's does; here that only lets the container pass the unbound
 stream's 32 MiB. The runtime advertises 128 MiB for `mister.neogeo` and keeps no
@@ -549,29 +554,40 @@ to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
-A MiSTer port's library launch can also carry the user's own boot ROMs,
-named under `[firmware.mister]` for the ports `fogcast/mister_boot.go`
-declares (`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios`, for `.fds`
-files only and required there; `mister.svi328`: `svi328_basic`, required, and
-`svi328_sv806_font`). `readCoreEntrySlot` puts them ahead
-of the streamed file as one FESBOOT1 stream, and the runtime's
-`MisterBootPlan` sends each to its download index before the file, as
-Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream
-is the file alone and the core keeps its built-in firmware. The ROMs count
-against the stream's 32 MiB limit, so a file that fills it is refused with
-them configured. See [your own boot ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
+Format-6 `.fcore` packages declare their media and firmware slots directly in
+the manifest (`[[media.slots]]` and `[[firmware.slots]]`, ADR 0016). A MiSTer
+port's library launch resolves user-supplied boot ROMs from `[firmware.mister]`
+by any valid slot identifier declared by the package, accepting either a single
+file or a folder searched using the slot's `candidates` and `sizes` metadata and
+gated by `when_extensions`. `readCoreEntrySlot` puts matching `mister-ioctl`
+boot ROMs ahead of the streamed file as one `FESBOOT1` stream, and the
+runtime's `MisterBootPlan` sends each to its download index before the file, as
+Main_MiSTer sends a core's `boot.rom`. Without a configured ROM the stream is
+the file alone and the core keeps its built-in firmware. Boot ROM overhead is
+budgeted separately from the 32 MiB game stream limit
+(`MaxMisterBootOverheadBytes`, 4 MiB, mirrored by `kMisterBootOverheadBytes` in
+`libmister-runtime`), so a 32 MiB cartridge such as GBA launches alongside its
+BIOS while raw non-`FESBOOT1` streams and game payloads past 32 MiB are still
+refused. For pre-format-6 sealed packages without `[[firmware.slots]]`,
+`fogcast/mister_boot.go` retains legacy `misterBootROMs` defaults
+(`mister.gba`: `gba_bios`; `mister.nes`: `nes_fds_bios` for `.fds`;
+`mister.svi328`: `svi328_basic` and `svi328_sv806_font`). See [your own boot
+ROM](core-package-library.md#your-own-boot-rom-for-a-mister-port).
 
 A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
-(`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
-picked, and the kit host when it prepares a scanned game (a ZIP's with its
-member's extension); from the command line, `core-entry` takes `MEDIA_ID=NAME` and
-`core-media-name` names a selected file. A file without a known name goes as
-the core's first type. Kit software that reads the extension reports
-`media_extension` in `GET /v1/capabilities`; before a launch of a type listed
-in `misterTypedFiles`, the host checks it and refuses a kit without it, since
-that kit would load the file as the core's first type.
+(`X-FogCast-Media-Extension`). Format-6 `[[media.slots]]` declare those
+extensions directly (projected to `CoreMediaCapability` roles including
+`cartridge`, `cd`, `hard-disk`, and `romset`); pre-format-6 packages fall back
+to `misterTypedFiles`. Tenfoot records the name when a file is picked, and the
+kit host when it prepares a scanned game (a ZIP's with its member's extension);
+from the command line, `core-entry` takes `MEDIA_ID=NAME` and `core-media-name`
+names a selected file. A file without a known name goes as the core's first
+type. Kit software that reads the extension reports `media_extension` in
+`GET /v1/capabilities`; before a launch of a typed slot (or a type listed in
+`misterTypedFiles`), the host checks it and refuses a kit without it, since that
+kit would load the file as the core's first type.
 
 Writable PC/XT library floppy launches (any package requiring
 `fes.media.pcxt-floppy` and `fes.media.pcxt-floppy-write` 1.0; the core ID is
