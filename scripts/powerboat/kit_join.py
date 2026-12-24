@@ -155,7 +155,7 @@ def _object(parts: dict[str, str], key: str) -> dict:
 
 
 def read_state(parts: dict[str, str], target_id: str) -> dict:
-    """The record fields of an idle DE25 kit in developer mode."""
+    """The record fields, MAC and native text of an idle DE25 kit in developer mode."""
     if parts.get("machine", "").strip() != "aarch64":
         raise Unusable("it is not a DE25 kit running Linux")
     if parts.get("target_id", "").strip() != target_id:
@@ -174,6 +174,7 @@ def read_state(parts: dict[str, str], target_id: str) -> dict:
         "boot_id": str(health.get("boot_id")),
         "baseline_state_sha256": hashlib.sha256(native.encode()).hexdigest(),
         "mac": fields.get("mac", ""),
+        "native": native,
     }
     if not (SHA256_RE.fullmatch(state["image_sha256"]) and SHA256_RE.fullmatch(state["kit_sw"])
             and MAC_RE.fullmatch(state["mac"]) and fields.get("boot_id") == state["boot_id"]):
@@ -209,16 +210,21 @@ def _write(path: Path, text: str) -> None:
         raise
 
 
-def _differs(old: dict, new: dict) -> bool:
-    """Whether more than a restart separates the kit from its record."""
-    return any(old.get(key) != new[key] for key in ("image_sha256", "kit_sw")) or (
-        old.get("boot_id") == new["boot_id"] and old.get("baseline_state_sha256") != new["baseline_state_sha256"])
+def _differs(old: dict, new: dict, native: str) -> bool:
+    """Whether more than a restart separates the kit from its record.
+
+    Like de25_restore.py: only the boot ID in the native state may have changed.
+    """
+    recorded = native.replace(f"boot_id={new['boot_id']}\n", f"boot_id={old.get('boot_id')}\n", 1)
+    return (any(old.get(key) != new[key] for key in ("image_sha256", "kit_sw"))
+            or old.get("baseline_state_sha256") != hashlib.sha256(recorded.encode()).hexdigest())
 
 
 def join(target_id: str, address: str, old: dict | None) -> str:
     """Add or refresh one kit. Returns what changed, or ""."""
-    state = read_state(probe(address), target_id)
-    mac = state.pop("mac")
+    seen = read_state(probe(address), target_id)
+    state = {key: seen[key] for key in STATE_KEYS}
+    mac = seen["mac"]
     if old is not None and old["joined"].get("mac") != mac:
         raise Unusable(f"its network address {mac} is not the recorded {old['joined'].get('mac')}")
     # A kit cannot read its board's USB serial number, so it gets one from its MAC.
@@ -236,7 +242,7 @@ def join(target_id: str, address: str, old: dict | None) -> str:
             fds.append(os.open(lock, os.O_RDWR | os.O_CREAT, 0o664))
             fcntl.flock(fds[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
         # A job may have come and gone since the kit was read.
-        if read_state(probe(address), target_id) != {**state, "mac": mac}:
+        if read_state(probe(address), target_id) != seen:
             raise Unusable("it changed while it was read")
         now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         status = board["status"]
@@ -244,7 +250,7 @@ def join(target_id: str, address: str, old: dict | None) -> str:
         free = not heading or pool._heading_free(board, heading)
         if re.search(r"\bKIT \S+ (HELD|HOLD)\b", heading):
             raise Unusable("its status file holds it")
-        if not free and _differs(old or {}, state):
+        if not free and _differs(old or {}, state, seen["native"]):
             raise Unusable("its last job left it in another state than the record")
         address_file = Path(os.environ.get("DE25_JOINED_DIR") or DEFAULT_ADDRESS_DIR) / short
         if not address_file.is_file() or address_file.read_text().strip() != address:

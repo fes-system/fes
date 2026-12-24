@@ -366,7 +366,7 @@ one over SSH, and writes the restore record, the status file and
   answer, or whose address another board now has, takes no job.
 - **Its record** is how its person left it. While the kit is free and idle, each
   pass brings it up to date. After a failed restore the kit stays out until its
-  image and software match the record again. To accept its present state instead,
+  image, software, kernel and mounts match the record again. To accept its present state instead,
   delete its `de25-NET…-STATUS.md`; the next pass adds it again.
 
 `kssh` on Powerboat must accept a plain IPv4 address as the kit name, and look up

@@ -41,11 +41,11 @@ class Kit:
     def __init__(self) -> None:
         self.mode = {"enabled": True, "hold": False}
         self.machine, self.mac, self.boot = "aarch64", MAC, "boot-1"
-        self.image, self.software = "a" * 64, "b" * 64
+        self.image, self.software, self.kernel = "a" * 64, "b" * 64, "6.12"
         self.state, self.lease = "idle", "free"
 
     def native(self) -> str:
-        return f"boot_id={self.boot}\n\nkernel=6.12\n\nmac={self.mac}\n\nmounts\n/dev/loop0 / ext4 ro 0 0\n"
+        return f"boot_id={self.boot}\n\nkernel={self.kernel}\n\nmac={self.mac}\n\nmounts\n/dev/loop0 / ext4 ro 0 0\n"
 
     def output(self) -> str:
         parts = {
@@ -205,7 +205,11 @@ class KitJoinTest(unittest.TestCase):
         self.kit.software = "c" * 64
         self.assertIn("another state than the record", self.join())
         self.assertEqual(self.job(joined_kits=True)[0], 3)
-        self.kit.software, self.kit.boot = "b" * 64, "boot-2"
+        self.kit.software, self.kit.boot, self.kit.kernel = "b" * 64, "boot-2", "6.13"
+        before = self.record_file.read_text()
+        self.assertIn("another state than the record", self.join())
+        self.assertEqual(self.record_file.read_text(), before)
+        self.kit.kernel = "6.12"
         self.assertIn("is free again", self.join())
         self.assertEqual(self.job(joined_kits=True)[0], 0)
         pool._append_status(self.status, "\n## KIT D25 HELD — test\n")
