@@ -1639,6 +1639,9 @@ void TestAnArcadeGameKeepsItsHighScores()
 		fake.game_ram = scores;
 		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores);
 		assert(!fake.osd && !fake.uploading && fake.osd_commands == 4);
+		// A later blank reply gives those, not what the launch had.
+		fake.game_ram.assign(5, 0);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores && fake.osd_commands == 6);
 
 		// The next launch sends them back in reset, after the game's files.
 		save = scores;
@@ -1651,7 +1654,7 @@ void TestAnArcadeGameKeepsItsHighScores()
 		assert(fake.files.size() == 8 && (fake.files[4] == std::vector<std::uint16_t>{0x55, 4}) && fake.files[6] == sent);
 		assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
 		// A core with nothing to give keeps the old scores, even at once.
-		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores && fake.osd_commands == 6);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores && fake.osd_commands == 8);
 
 		// Without a place to keep them, or once held, there is nothing to read.
 		assert(driver.LoadMedia(stream, ~0ull).ok());

@@ -1782,7 +1782,8 @@ Error De25MisterShellCoreDriver::ReadNvram(std::vector<std::uint8_t>* bytes, std
 	}
 	image.resize(nvram_->size);
 	// The core has copied nothing yet, or the game's table is still blank.
-	if (std::any_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte != 0; })) *bytes = std::move(image);
+	if (std::any_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte != 0; }))
+		*bytes = nvram_->saved = std::move(image);
 	return {};
 }
 

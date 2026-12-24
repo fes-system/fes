@@ -354,7 +354,7 @@ private:
 	// The save disk_ was launched with; empty for none.
 	std::vector<std::uint8_t> disk_save_;
 	// The running arcade game's NVRAM, when it is kept: where the core takes
-	// it, what the launch had saved and when the game started.
+	// it, the last scores it gave or was given, and when the game started.
 	struct ArcadeNvram {
 		std::uint8_t index;
 		std::size_t size;
