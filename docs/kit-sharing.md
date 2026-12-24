@@ -90,6 +90,9 @@ A kit offers itself to the test pool only in developer mode, which is off by
 default. Turn it on in Settings → About → Developer mode. Home then has
 **Hold kit** in its header, and its footer says who has the kit.
 
+A DE25 kit running Linux then joins the pool by itself within a few minutes
+([kits that join by themselves](ops/kit-provisioning.md#kits-that-join-by-themselves)).
+
 Holding keeps new test jobs off the kit until **Release kit**. It does not stop
 a job that already has the kit; the footer shows that job until it finishes.
 The hold survives a restart.
