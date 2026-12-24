@@ -25,7 +25,7 @@ subshells, globs, or scripting.
 - **Hardware & core control:** `usb [status|eject]` (`lsusb`; shows `/usb0`
   Mass Storage FAT32 mount status and safely unmounts), `hdmi [status|reinit]`,
   `bt [status|pair [secs]|stop|forget <mac>]`, `core [status|media|stop]`,
-  `packages [list|select <core> <pkg>|rm <pkg>]`.
+  `packages [list|install [--select] <path.fcore>|select <core> <pkg>|rm <pkg>|refresh]`.
 - **System & recovery:** `help`, `dmesg [-n]`, `status` (`diag`),
   `ssh [status|enable <user> <pw> [port]|password <pw>|port <p>|disable]`,
   `devmode [status|on|off|hold on|hold off]`,

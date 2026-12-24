@@ -72,7 +72,7 @@ class CardDownloadTest(unittest.TestCase):
         self.assertNotIn('{', readme)
         # The README must keep naming what the flash setup really shows.
         page = (ROOT / 'platform/internal/flashsetup/page.go').read_text()
-        for words in ('Set up this board', 'Done and checked'):
+        for words in ('Set up this board', 'Done and checked', 'HPS_LED'):
             self.assertIn(words, page)
             self.assertIn(words, readme)
         setup = (ROOT / 'platform/cmd/fes-flash-setup/main_linux.go').read_text()

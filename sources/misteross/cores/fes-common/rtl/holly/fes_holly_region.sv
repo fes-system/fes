@@ -84,7 +84,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [31:0] isp,tsp,tcw;
     logic [4:0] texture_stride;
     logic [2:0][31:0] colors;
-    logic signed [2:0][31:0] x,y;
+    logic signed [2:0][33:0] x,y;
     logic [2:0] wide_x, wide_y;
     logic [31:0] batch_vertex_data;
     // X/Y, UV and depth arrive on different vertex fields. Share one
@@ -123,31 +123,33 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Exponent 118 starts at exactly half of one grid unit. Fold sign
     // into the rounding carry so both signs need only one addition.
     // For a negative magnitude m and increment r, -(m+r) = ~m + (1-r).
-    wire [25:0] grid_floor = decode_exponent <= 8'd118 ? 26'd0 : vertex_twice[26:1];
+    wire [27:0] grid_floor = decode_exponent <= 8'd118 ? 28'd0 : vertex_twice[28:1];
     wire grid_increment = decode_exponent == 8'd118 ? |decode_word[22:0] :
                           decode_exponent > 8'd118 && round_up;
     wire negative = decode_word[31];
-    wire [25:0] signed_grid = (grid_floor ^ {26{negative}}) + 26'(grid_increment ^ negative);
-    wire signed [31:0] screen_coordinate = decode_exponent >= 8'd144 ?
-        (negative ? 32'sh80000000 : 32'sh7fffffc0) : $signed({signed_grid,6'd0});
+    wire [27:0] signed_grid = (grid_floor ^ {28{negative}}) + 28'(grid_increment ^ negative);
+    wire signed [33:0] screen_coordinate = decode_exponent >= 8'd146 ?
+        (negative ? 34'sh200000000 : 34'sh1ffffffc0) : $signed({signed_grid,6'd0});
 `else
     // Within each consumer's unclamped range the shift fits five bits.
     // At screen E=112 the old shift of 32 rounded the magnitude to one.
     wire [4:0] vertex_shift = (decode_field == 3'd2 ? 5'd6 : 5'd16) - decode_exponent[4:0];
     wire [32:0] vertex_twice = {1'b1, decode_word[22:0], 9'b0} >> vertex_shift;
-    wire signed [31:0] vertex_rounded = decode_exponent == 8'd112 ? 32'sd1 :
-        32'((vertex_twice + 1'b1) >> 1);
-    wire signed [31:0] screen_coordinate = decode_exponent < 112 ? 32'sd0 :
-        decode_exponent >= 144 ? (decode_word[31] ? 32'sh80000000 : 32'sh7fffffff) :
+    // At E=145 the unshifted significand is already in Q20.14.
+    wire signed [33:0] vertex_rounded = decode_exponent == 112 ? 34'sd1 :
+        decode_exponent == 145 ? $signed({2'b01,decode_word[22:0],9'b0}) :
+        $signed({2'b0,vertex_twice[32:1]}) + 34'(vertex_twice[0]);
+    wire signed [33:0] screen_coordinate = decode_exponent < 112 ? 34'sd0 :
+        decode_exponent >= 146 ? (decode_word[31] ? 34'sh200000000 : 34'sh1ffffffff) :
         decode_word[31] ? -vertex_rounded : vertex_rounded;
 `endif
     wire [24:0] vertex_uv_magnitude = decode_exponent < 113 ? 25'd0 :
         decode_exponent > 136 ? 25'h100_0000 : vertex_twice[25:1];
     wire [31:0] vertex_depth = decode_word[31] || decode_exponent < 103 ? 32'd0 :
         decode_exponent > 134 ? 32'hffff_ffff : vertex_twice[32:1];
-    localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
-    localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
-    localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
+    localparam logic signed [33:0] NORMAL_MAX = (1 << 25)-1;
+    localparam logic signed [33:0] NORMAL_MIN_X = -(1 << 25) + ((34'(TILES_X)-1) << 19);
+    localparam logic signed [33:0] NORMAL_MIN_Y = -(1 << 25) + ((34'(TILES_Y)-1) << 19);
     logic [2:0][25:0] wide_u, wide_v;
     logic [2:0] over_u, over_v;
     logic uv_axis;
@@ -315,12 +317,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic [2:0][31:0] clip_q;
     wire clip_draw = MODIFIER_VOLUMES && state == MOD_CLIP_NEXT && clip_valid;
     // One scale for both axes and every tile of a triangle. Large triangles
-    // trade six subpixel bits for range without growing the edge multipliers.
+    // trade eight subpixel bits for range without growing the edge multipliers.
     assign wide_coordinates = !bg && !clip_draw && (|wide_x || |wide_y);
     wire [2:0][25:0] raster_x, raster_y;
     for (genvar i = 0; i < 3; i++) begin : raster_coord
-        assign raster_x[i] = wide_coordinates ? x[i][31:6] : x[i][25:0];
-        assign raster_y[i] = wide_coordinates ? y[i][31:6] : y[i][25:0];
+        assign raster_x[i] = wide_coordinates ? x[i][33:8] : x[i][25:0];
+        assign raster_y[i] = wide_coordinates ? y[i][33:8] : y[i][25:0];
     end
     // A depth-only triangle can enter DRAW immediately after Z2.
     // Forward it for that cycle, then the stored copy covers backpressure.

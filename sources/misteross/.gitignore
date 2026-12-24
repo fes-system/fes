@@ -17,6 +17,7 @@ __pycache__/
 !cores/fes-common/generated/computer-exchanges.json
 !cores/fes-common/generated/computer-exchanges-1.1.json
 !cores/fes-common/generated/menu-blitter-exchanges.json
+!cores/fes-common/generated/core-v2-exchanges.json
 !cores/fes-pong/generated/exchanges.json
 !cores/fes-pong/generated/persistence-exchanges.json
 !cores/fes-zx81/generated/exchanges.json

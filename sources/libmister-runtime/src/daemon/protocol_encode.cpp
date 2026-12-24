@@ -409,9 +409,10 @@ void AppendCapabilities(BoundedOutput* output, const Status& status)
 		output->Append(std::to_string(media.chunk_bytes));
 		output->Append("}");
 	}
-	// Present for every active fes.computer generation, empty without media.
+	// Present for every active fes.computer or fes.core 2.0 generation, empty without media.
 	if (status.generation != 0 && !status.active_package.package_id.empty() &&
-		status.active_package.descriptor.abi.id == native::generated::FesComputerABIID) {
+		(status.active_package.descriptor.abi.id == native::generated::FesComputerABIID ||
+		 status.active_package.descriptor.abi.id == "fes.core")) {
 		output->Append(",\"media_units\":[");
 		for (std::size_t index = 0; index < status.capabilities.media_units.size(); ++index) {
 			const MediaUnitCapability& unit = status.capabilities.media_units[index];

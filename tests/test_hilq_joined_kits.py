@@ -77,11 +77,34 @@ class JoinedKitDispatchTests(unittest.TestCase):
         self.assertEqual(self.choose('network', J8G, NEW), NEW)
         self.assertEqual(self.choose('network', J8G), J8G)
 
-    def test_held_joined_kit_is_passed_over(self):
+    def test_kit_that_takes_no_jobs_is_passed_over(self):
         self.ran('461', 'CBL')
-        self.keep_out.return_value = 'held by the person at the kit'
+        self.keep_out.side_effect = lambda board: '' if board['short'] == 'CBL' else 'its Menu is not up'
         self.assertEqual(self.choose('network', J8G, CBL, NEW), CBL)
         self.assertIsNone(self.choose('network', NEW))
+        self.assertIsNone(self.choose('hdmi', J8G))
+
+    def test_untied_run_counts_for_the_kit_it_got(self):
+        self.ran('CBL', '461')
+        run = self.home / 'runs/2-0123abcd-POOL-20261224-090000'
+        run.mkdir()
+        self.assertEqual(self.choose('network', CBL, NEW), CBL)
+        (run / 'claimed-kit').write_text('CBL\n')
+        self.assertEqual(self.choose('network', CBL, NEW), NEW)
+
+    def test_untied_run_records_its_kit_and_baseline(self):
+        run = self.home / 'run'
+        run.mkdir()
+        entry = {'kit': 'POOL', 'run_dir': str(run), 'baseline': None, 'baseline_id': 'unrecorded'}
+        self.hilq.settle_kit(entry)
+        self.assertEqual(entry['kit'], 'POOL')
+        (run / 'baseline.json').write_text('{"bundle": "x"}')
+        for token, label in (('D25', 'J8G'), ('CBL', 'CBL'), ('461', '461')):
+            entry['kit'] = 'POOL'
+            (run / 'claimed-kit').write_text(token + '\n')
+            self.hilq.settle_kit(entry)
+            self.assertEqual((entry['kit'], entry['baseline']), (label, {'bundle': 'x'}))
+            self.assertEqual(entry['baseline_id'], self.hilq.baseline_id({'bundle': 'x'}))
 
     def test_runner_entry(self):
         self.assertEqual(self.hilq.de25_run(NEW), {'label': '461', 'kit_arg': '461', 'runner': 'hil-de25-core.sh'})
@@ -99,7 +122,7 @@ class PoolAdapterTests(unittest.TestCase):
         return run.call_args.args
 
     def test_kits_and_their_runner_labels(self):
-        for kit, label in (('J8G', 'D25'), ('CBL', 'CBL'), ('461', '461')):
+        for kit, label in (('J8G', 'D25'), ('CBL', 'CBL'), ('461', '461'), ('POOL', 'POOL')):
             self.assertEqual(self.call(kit, label)[2:5], (kit, 'network', label))
 
     def test_no_video_job_reaches_the_pool_in_its_own_word(self):
@@ -112,8 +135,30 @@ class PoolAdapterTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[command.index('--needs-video') + 1], 'no')
 
+    def test_untied_job_names_no_kit_and_takes_joined_ones(self):
+        adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(adapter.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            adapter.run('pool', 'watch', 'POOL', 'network', 'POOL', '1', 'f' * 40, '/build', tmp)
+        command = run.call_args.args[0]
+        self.assertNotIn('--kit', command)
+        self.assertLess(command.index('--joined-kits'), command.index('--run'))
+
+    def test_untied_job_keeps_the_baseline_of_its_kit(self):
+        adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp, 'CBL.json')
+            baseline.write_text('{"bundle": "x"}')
+            run_dir = Path(tmp, 'run')
+            run_dir.mkdir()
+            argv = ['hilq-de25-pool.py', '--claimed', 'true', 'POOL', '1', 'f' * 40, '/build', str(run_dir)]
+            with mock.patch.object(sys, 'argv', argv), \
+                    mock.patch.dict(os.environ, {'DE25_RESTORE_BASELINE': str(baseline)}):
+                self.assertEqual(adapter.main(), 0)
+            self.assertEqual((run_dir / 'baseline.json').read_text(), baseline.read_text())
+
     def test_wrong_label_is_refused(self):
-        for kit, label in (('J8G', 'J8G'), ('461', 'CBL'), ('CBL', 'D25'), ('../x', '../x')):
+        for kit, label in (('J8G', 'J8G'), ('461', 'CBL'), ('CBL', 'D25'), ('POOL', 'D25'), ('461', 'POOL'), ('../x', '../x')):
             with self.assertRaises(SystemExit):
                 self.call(kit, label)
 
