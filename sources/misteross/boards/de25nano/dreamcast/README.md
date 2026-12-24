@@ -1221,10 +1221,10 @@ BGRX8888 uses `FVC1`, and
 packed BGR888 uses `FV24`. The latter keeps the three native bytes per
 pixel and lets the runtime expand them before scaling. The first prototype
 copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
-and 240-line fields. It also accepts the 231-line interleaved RGB565 fields
-used by Street Fighter III 3rd Strike. Short fields are padded with black
-to 240 rows. The PVR's
-latched field address and source stride determine which lines are copied.
+and 240-line fields. It also accepts the 227- and 231-line interleaved
+RGB565 fields used by Street Fighter III 3rd Strike. Short fields are padded
+with black to 240 rows. The PVR's latched field address and source stride
+determine which lines are copied.
 
 The writer publishes completed slots only. It clears the old sequence before
 reuse, uses one buffer for the outbound burst, and waits for each response.

@@ -236,6 +236,9 @@ int main()
     struct Scene { unsigned depth, height, base; bool woven, allow239; };
     const Scene scenes[] = {
         // 3rd Strike alternates pages and interleaved RGB565 fields.
+        {1, 227, 0x00200000, true, false},
+        {1, 227, 0x00200500, true, false},
+        {1, 227, 0x00600000, true, false},
         {1, 231, 0x00200000, true, false},
         {1, 231, 0x00200500, true, false},
         {1, 231, 0x00600500, true, false},
