@@ -59,6 +59,8 @@ func (c *Client) coreData(ctx context.Context, size int64, body io.Reader, id, g
 			request.Header.Set(protocol.MachineSettingsHeader, u.Machine.String())
 		} else if u.PcxtMachine != nil {
 			request.Header.Set(protocol.PcxtMachineSettingsHeader, u.PcxtMachine.String())
+		} else if u.MachineModel != nil {
+			request.Header.Set(protocol.MachineModelSettingsHeader, u.MachineModel.String())
 		} else {
 			request.Header.Set("X-FogCast-Paddle-Speed", strconv.Itoa(int(u.PaddleSpeed)))
 		}
@@ -106,7 +108,8 @@ func decodeCoreDataInspection(raw json.RawMessage, result *protocol.CoreDataInsp
 	keys := []string{"package_id", "core_id", "mode", "revision", "paddle_speed", "best_rally", "descriptor"}
 	_, hasMachine := fields["machine"]
 	_, hasPcxt := fields["pcxt_machine"]
-	if hasMachine && hasPcxt {
+	_, hasModel := fields["machine_model"]
+	if hasMachine && hasPcxt || hasModel && (hasMachine || hasPcxt) {
 		return invalid
 	}
 	if hasMachine {
@@ -115,6 +118,8 @@ func decodeCoreDataInspection(raw json.RawMessage, result *protocol.CoreDataInsp
 		keys = append(keys, "game_id", "machine")
 	} else if hasPcxt {
 		keys = append(keys, "game_id", "pcxt_machine")
+	} else if hasModel {
+		keys = append(keys, "game_id", "machine_model")
 	}
 	if len(fields) != len(keys)+1 {
 		return invalid

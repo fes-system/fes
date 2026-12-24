@@ -136,7 +136,21 @@ func (h *devHandler) handleUpdateCoreSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var update protocol.CoreSettingsUpdate
-	if settings := r.Header.Values(protocol.PcxtMachineSettingsHeader); len(settings) != 0 {
+	if settings := r.Header.Values(protocol.MachineModelSettingsHeader); len(settings) != 0 {
+		revisions, games := r.Header.Values("X-FogCast-Expected-Revision"), r.Header.Values(protocol.LibraryGameHeader)
+		model, parsed := protocol.ParseMachineModelSettings(settings[0])
+		update = protocol.CoreSettingsUpdate{ExpectedPackageID: pkgID, MachineModel: &model}
+		if len(settings) == 1 && len(revisions) == 1 && len(games) == 1 &&
+			len(r.Header.Values(protocol.MachineSettingsHeader)) == 0 &&
+			len(r.Header.Values(protocol.PcxtMachineSettingsHeader)) == 0 &&
+			len(r.Header.Values("X-FogCast-Paddle-Speed")) == 0 && parsed {
+			update.ExpectedRevision, update.GameID = revisions[0], games[0]
+		}
+		if !update.Valid() {
+			writeProtocolBadRequest(w, "machine model settings, revision or game are invalid")
+			return
+		}
+	} else if settings := r.Header.Values(protocol.PcxtMachineSettingsHeader); len(settings) != 0 {
 		revisions, games := r.Header.Values("X-FogCast-Expected-Revision"), r.Header.Values(protocol.LibraryGameHeader)
 		pcxtMachine, parsed := protocol.ParsePcxtMachineSettings(settings[0])
 		update = protocol.CoreSettingsUpdate{ExpectedPackageID: pkgID, PcxtMachine: &pcxtMachine}

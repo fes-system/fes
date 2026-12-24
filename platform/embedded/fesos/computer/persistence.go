@@ -25,6 +25,14 @@ var PcxtMachineLayout = DataLayout{
 	WordCount: uint16(g.FesComputerPcxtMachineWordCount),
 }
 
+// MachineModelLayout is the fes.machine.model 1.0 persistence layout.
+var MachineModelLayout = DataLayout{
+	Tag:       uint16(g.FesComputerMachineModelTag),
+	Major:     1,
+	Minor:     0,
+	WordCount: uint16(g.FesComputerMachineModelWordCount),
+}
+
 // Pc386MachineLayout is the fes.pc386.machine 1.0 persistence layout.
 var Pc386MachineLayout = DataLayout{
 	Tag:       uint16(g.FesComputerPc386MachineTag),
@@ -45,6 +53,21 @@ func ValidPcxtMachine(w []uint16) bool {
 // PcxtMachineDefaults returns the default fes.pcxt.machine 1.0 settings words.
 func PcxtMachineDefaults() []uint16 {
 	return make([]uint16, g.FesComputerPcxtMachineWordCount)
+}
+
+// ValidMachineModel checks a fes.machine.model 1.0 word slice against
+// machine_model.hpp. The core itself refuses a model or memory size it lacks.
+func ValidMachineModel(w []uint16) bool {
+	return len(w) == int(g.FesComputerMachineModelWordCount) &&
+		uint32(w[g.FesComputerMachineModelModelIndex]) <= g.FesComputerMachineModelModelMax &&
+		uint32(w[g.FesComputerMachineModelMemoryIndex]) <= g.FesComputerMachineModelMemoryMax &&
+		w[g.FesComputerMachineModelReserved0Index] == 0 &&
+		w[g.FesComputerMachineModelReserved1Index] == 0
+}
+
+// MachineModelDefaults returns a family's first model with its first memory size.
+func MachineModelDefaults() []uint16 {
+	return make([]uint16, g.FesComputerMachineModelWordCount)
 }
 
 // ValidPc386Machine checks a fes.pc386.machine 1.0 word slice against pc386_machine.hpp.
@@ -68,7 +91,7 @@ func ValidPc386Machine(w []uint16) bool {
 	}
 	base := uint32(w[g.FesComputerPc386SbBaseIndex])
 	return (base == g.FesComputerPc386SbBase220 || base == g.FesComputerPc386SbBase240) &&
-		irq < 16 && ((g.FesComputerPc386SbIrqMask >> irq) & 1) != 0
+		irq < 16 && ((g.FesComputerPc386SbIrqMask>>irq)&1) != 0
 }
 
 // Pc386MachineDefaults returns the default fes.pc386.machine 1.0 settings + CMOS words.
@@ -156,6 +179,8 @@ func validMachineWords(layout DataLayout, words []uint16) bool {
 	switch layout.Tag {
 	case uint16(g.FesComputerPcxtMachineTag):
 		return ValidPcxtMachine(words)
+	case uint16(g.FesComputerMachineModelTag):
+		return ValidMachineModel(words)
 	case uint16(g.FesComputerPc386MachineTag):
 		return ValidPc386Machine(words)
 	default:

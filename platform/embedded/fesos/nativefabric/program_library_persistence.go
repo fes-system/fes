@@ -216,15 +216,16 @@ func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Rea
 	desc := insp.Descriptor
 	pc386 := protocol.DeclaresPc386Machine(desc)
 	pcxt := protocol.DeclaresPcxtMachine(desc)
+	model := protocol.DeclaresMachineModel(desc)
 	pong := hasPongPersistence(desc)
-	if (pc386 || pcxt) != (gameID != "") {
+	if (pc386 || pcxt || model) != (gameID != "") {
 		return protocol.CoreDataInspection{}, &protocol.APIError{
 			Code:    protocol.CodeBadRequest,
 			Message: "core data request does not match the package's record",
 			Phase:   "request",
 		}
 	}
-	if !pong && !pc386 && !pcxt {
+	if !pong && !pc386 && !pcxt && !model {
 		return protocol.CoreDataInspection{
 			CoreData: protocol.CoreData{
 				PackageID:   insp.PackageID,
@@ -280,6 +281,24 @@ func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Rea
 				Revision:  rec.Revision,
 				GameID:    gameID,
 				Machine:   &settings,
+			},
+			Descriptor: desc,
+		}, nil
+	case model:
+		rec, err := store.ReadGameCoreData(ctx, desc.Core.ID, gameID, cg.FesComputerInterfaceMachineModelID)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		settings := packagestore.SettingsFromMachineModelWords(rec.Words)
+		return protocol.CoreDataInspection{
+			CoreData: protocol.CoreData{
+				PackageID:    insp.PackageID,
+				CoreID:       desc.Core.ID,
+				Layout:       descriptorContract(desc, cg.FesComputerInterfaceMachineModelID),
+				Mode:         "persistent",
+				Revision:     rec.Revision,
+				GameID:       gameID,
+				MachineModel: &settings,
 			},
 			Descriptor: desc,
 		}, nil
@@ -383,14 +402,15 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 	desc := insp.Descriptor
 	pc386 := protocol.DeclaresPc386Machine(desc)
 	pcxt := protocol.DeclaresPcxtMachine(desc)
+	model := protocol.DeclaresMachineModel(desc)
 	pong := hasPongPersistence(desc)
-	if (pc386 != (update.Machine != nil)) || (pcxt != (update.PcxtMachine != nil)) || ((pc386 || pcxt) != (update.GameID != "")) {
-		if !pong && !pc386 && !pcxt {
+	if (pc386 != (update.Machine != nil)) || (pcxt != (update.PcxtMachine != nil)) || (model != (update.MachineModel != nil)) || ((pc386 || pcxt || model) != (update.GameID != "")) {
+		if !pong && !pc386 && !pcxt && !model {
 			return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package has no persistent settings record", Phase: "request"}
 		}
 		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core data request does not match the package's record", Phase: "request"}
 	}
-	if !pong && !pc386 && !pcxt {
+	if !pong && !pc386 && !pcxt && !model {
 		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package has no persistent settings record", Phase: "request"}
 	}
 
@@ -488,6 +508,35 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 				Revision:  updated.Revision,
 				GameID:    update.GameID,
 				Machine:   &settings,
+			},
+			Descriptor: desc,
+		}, nil
+	case model:
+		cur, err := store.ReadGameCoreData(ctx, desc.Core.ID, update.GameID, cg.FesComputerInterfaceMachineModelID)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		if cur.Revision != update.ExpectedRevision {
+			return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeStaleRevision, Message: packagestore.ErrStaleRevision.Error(), Phase: "request"}
+		}
+		words, err := packagestore.MachineModelWords(*update.MachineModel)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		updated, err := store.WriteGameCoreData(ctx, desc.Core.ID, update.GameID, cg.FesComputerInterfaceMachineModelID, update.ExpectedRevision, words)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		settings := packagestore.SettingsFromMachineModelWords(updated.Words)
+		return protocol.CoreDataInspection{
+			CoreData: protocol.CoreData{
+				PackageID:    insp.PackageID,
+				CoreID:       desc.Core.ID,
+				Layout:       descriptorContract(desc, cg.FesComputerInterfaceMachineModelID),
+				Mode:         "persistent",
+				Revision:     updated.Revision,
+				GameID:       update.GameID,
+				MachineModel: &settings,
 			},
 			Descriptor: desc,
 		}, nil
