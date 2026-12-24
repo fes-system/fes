@@ -2,6 +2,7 @@
 #include "Vat_span_probe.h"
 #include "span_fixture.h"
 #include "span16_fixture.h"
+#include "refill.h"
 #include <deque>
 #include <array>
 #include <map>
@@ -24,8 +25,6 @@ constexpr std::array<const char*,CycleCount> cycle_names{
 };
 // pcp5_uv's gap_t.
 enum Gap { NoGap, GapHeld, GapFetch, GapForeign, GapControl, GapAddress, GapDropped };
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 constexpr uint32_t span_base=0x10000000, directory=0x36000, identity_table=0x37000, span_tables=0x38000;
 #ifndef PCP5_SPAN_MACHINE_HZ
 #define PCP5_SPAN_MACHINE_HZ 61437908
@@ -180,7 +179,7 @@ struct Machine : GuestMemory {
             const unsigned at=(rtl.av_address-0x3400000)<<4;
             if (rtl.av_read) {
                 check(beats.empty(),"second outstanding DDR read");
-                check(rtl.av_burst==group_lines && at%group_bytes==0 && at+group_bytes<=mem.size(),"refill is not one aligned group");
+                check(whole_groups(rtl.av_burst,at,mem.size()),"refill is not whole groups of one block");
                 for (unsigned n=0;n<rtl.av_burst;++n) {
                     beats.emplace_back();
                     for (unsigned i=0;i<16;++i) beats.back()[i/4]|=uint32_t(ddr.at(at+16*n+i))<<(8*(i%4));

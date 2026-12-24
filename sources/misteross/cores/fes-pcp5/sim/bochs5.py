@@ -243,11 +243,12 @@ def main() -> None:
             receipt['disk_sha256'] = digest(disk)
             receipt['kernel_sha256'] = digest(kernel)
         receipt['test_sha256']['bochs5_boot_video.h'] = digest(HERE/'bochs5_boot_video.h')
+        receipt['test_sha256']['refill.h'] = digest(HERE/'refill.h')
         receipt['test_sha256']['pc386_ddr_model.h'] = digest(ROOT/'cores/fes-pc386/sim/pc386_ddr_model.h')
         receipt['bios_sha256'] = digest(rom)
         receipt['vgabios_sha256'] = digest(vga)
     elif at_test:
-        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h', 'bochs5_dos_helpers.h', 'bochs5_mode_helpers.h', 'bochs5_v86.h', 'bochs5_census.h'):
+        for header in ('bochs5_bios_helpers.h', 'bochs5_divide_cases.h', 'bochs5_memory_alu.h', 'bochs5_kernel.h', 'bochs5_frame_helpers.h', 'bochs5_dos_helpers.h', 'bochs5_mode_helpers.h', 'bochs5_v86.h', 'bochs5_census.h', 'refill.h'):
             receipt['test_sha256'][header] = digest(HERE/header)
     elif not (args.fp32 or args.compare or args.descriptor):
         receipt['test_sha256']['uv_sim.h'] = digest(HERE/'uv_sim.h')
