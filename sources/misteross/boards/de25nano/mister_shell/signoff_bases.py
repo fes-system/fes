@@ -36,10 +36,9 @@ MIN_SCANOUT_SDC = (
 )
 # The core's clocks are its own IOPLLs' outputs, as the shell names each PLL
 # module's IOPLL (pll, and pll2 when the core has one) in the plan build.py
-# picks: the single IOPLL, the cascade's second stage (u_s2) or the HVIO IOPLL
-# of divider modulation and reconfiguration (u_hvio).
-CORE = E + (r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_s2\|fes_mister_core_pll2?_s2|u_hvio\|fes_mister_core_pll2?_hvio)'
-            r'_outclk\d+')
+# picks: the plain IOPLL, or the HVIO one of divider modulation and
+# reconfiguration (u_hvio).
+CORE = E + r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_hvio\|fes_mister_core_pll2?_hvio)_outclk\d+'
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
 
