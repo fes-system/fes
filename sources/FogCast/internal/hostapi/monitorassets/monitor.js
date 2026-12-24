@@ -294,6 +294,7 @@ function updateTileLeaseBadge(tile, conn) {
   const msg = c && c.message ? String(c.message) : "";
   const owned = Boolean(c && c.lease_owned);
 
+  const connected = state === "connected" || state === "ready" || state === "active" || state === "connecting";
   if (state === "busy") {
     tile.leaseBadge.textContent = owner ? ("busy: " + owner) : "busy";
     tile.leaseBadge.className = "badge lease lease-busy";
@@ -304,12 +305,12 @@ function updateTileLeaseBadge(tile, conn) {
     tile.leaseBadge.className = "badge lease error";
     tile.leaseBadge.title = msg || "Kit requires recovery";
     tile.leaseBadge.hidden = false;
-  } else if (state === "connected" && owner && !owned) {
+  } else if (connected && owner && !owned) {
     tile.leaseBadge.textContent = "held: " + owner;
     tile.leaseBadge.className = "badge lease lease-busy";
     tile.leaseBadge.title = msg || ("Kit lease held by " + owner);
     tile.leaseBadge.hidden = false;
-  } else if (state === "connected" && owned) {
+  } else if (connected && owned) {
     tile.leaseBadge.textContent = "leased";
     tile.leaseBadge.className = "badge lease lease-own";
     tile.leaseBadge.title = owner ? ("Lease owned by " + owner) : "Lease owned by this host";
@@ -1117,9 +1118,14 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
 function pollTileStatus(tile) {
   if (tile.disposed || tile.viewState === "hidden") return;
   fetch("/api/v1/status" + query({ target: tile.name }), { cache: "no-store" })
-    .then((resp) => {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.json();
+    .then(async (resp) => {
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        const err = new Error("HTTP " + resp.status);
+        err.connection = body && body.connection ? body.connection : null;
+        throw err;
+      }
+      return body;
     })
     .then((data) => {
       if (tile.disposed) return;
@@ -1162,7 +1168,7 @@ function pollTileStatus(tile) {
       tile.badge.textContent = "offline";
       tile.badge.className = "badge error";
       tile.core.textContent = err && err.message ? err.message : "unavailable";
-      updateTileLeaseBadge(tile, null);
+      updateTileLeaseBadge(tile, err && err.connection);
       syncDockStatus(tile);
     });
 }
