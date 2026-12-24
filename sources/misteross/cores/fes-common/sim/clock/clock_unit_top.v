@@ -74,6 +74,7 @@ module clock_unit_top (
     output wire [31:0] reconf_cal_stat_reg,
     output wire [15:0] reconf_reset_count,
     output wire [15:0] reconf_recal_count,
+    output wire        reconf_outputs_aligned,
     output wire        reconf_protocol_error,
     output wire [3:0]  reconf_error_code,
 
@@ -98,6 +99,7 @@ module clock_unit_top (
     output wire [31:0] reconf2_recal_en_reg,
     output wire [15:0] reconf2_reset_count,
     output wire [15:0] reconf2_recal_count,
+    output wire        reconf2_outputs_aligned,
     output wire        reconf2_protocol_error,
     output wire [3:0]  reconf2_error_code,
 
@@ -206,7 +208,8 @@ module clock_unit_top (
         .pll_rst_reg(),
         .cal_req_reg(),
         .reset_count(),
-        .recal_count()
+        .recal_count(),
+        .outputs_aligned()
     );
 
     wire        nat_req, nat_updn_out, nat_ack, nat_busy;
@@ -354,7 +357,8 @@ module clock_unit_top (
         .pll_rst_reg(),
         .cal_req_reg(),
         .reset_count(),
-        .recal_count()
+        .recal_count(),
+        .outputs_aligned()
     );
 
     wire [8:0] reconf_avl_addr;
@@ -452,7 +456,8 @@ module clock_unit_top (
         .pll_rst_reg(),
         .cal_req_reg(),
         .reset_count(reconf_reset_count),
-        .recal_count(reconf_recal_count)
+        .recal_count(reconf_recal_count),
+        .outputs_aligned(reconf_outputs_aligned)
     );
 
     wire [8:0] reconf2_avl_addr;
@@ -540,6 +545,7 @@ module clock_unit_top (
         .pll_rst_reg(),
         .cal_req_reg(),
         .reset_count(reconf2_reset_count),
-        .recal_count(reconf2_recal_count)
+        .recal_count(reconf2_recal_count),
+        .outputs_aligned(reconf2_outputs_aligned)
     );
 endmodule

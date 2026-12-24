@@ -316,17 +316,24 @@ int main(int argc, char **argv) {
     mgmt_write(0x02, 0);
     require(mgmt_read(0x01) == 0, "Polling mode status must read 0 while recalibrating");
     bool done_poll = false;
+    bool init_fell = false;
     for (int i = 0; i < 600; ++i) {
         rsim.step_ref_cycle();
         require(rsim.top->reconf_protocol_error == 0, "Polling reconfig triggered protocol error");
+        require(!rsim.top->reconf_init_done || (rsim.top->reconf_sim_locked && rsim.top->reconf_outputs_aligned),
+                "init_done must wait until the PLL has locked with its outputs in step");
+        init_fell |= !rsim.top->reconf_init_done;
         if (mgmt_read(0x01) == 1) {
             done_poll = true;
             break;
         }
     }
     require(done_poll, "Polling mode status did not return to 1");
-    require(rsim.top->reconf_reset_count == 1 && rsim.top->reconf_recal_count == 1,
-            "N+M reconfig must assert 1 reset and 1 recalibration");
+    require(init_fell, "init_done must fall for a recalibrating retune");
+    require(rsim.top->reconf_reset_count == 2 && rsim.top->reconf_recal_count == 1,
+            "N+M reconfig must assert a reset on either side of 1 recalibration");
+    require(rsim.top->reconf_init_done == 1 && rsim.top->reconf_outputs_aligned == 1,
+            "N+M reconfig must end with the outputs in step");
     require(rsim.top->reconf_sim_locked == 1 && rsim.top->reconf_lock_timeout == 0,
             "PLL must relock cleanly after recalibration");
     require((rsim.top->reconf_recal_en_reg & 0x4000u) == 0u, "0x48[14] permit_cal must be withdrawn after the relock");
@@ -343,8 +350,9 @@ int main(int argc, char **argv) {
             "Profile 0 (NTSC K) should match index 0");
     require(rsim.top->reconf_cdiv_enable == 1 && rsim.top->reconf_cdiv_num == 12 && rsim.top->reconf_cdiv_den == 100,
             "Profile 0 cdiv metadata mismatch");
-    require(rsim.top->reconf_reset_count == 2 && rsim.top->reconf_recal_count == 2,
+    require(rsim.top->reconf_reset_count == 4 && rsim.top->reconf_recal_count == 2,
             "Returning N/M from (3,40) back to (2,21) must recalibrate");
+    require(rsim.top->reconf_outputs_aligned == 1, "Profile 0 must end with the outputs in step");
     require(rsim.top->reconf_mn_reg == 0x21580201u, "Profile 0 failed to restore N=2, M=21");
     require(rsim.top->reconf_c2_reg == 0x0A400C14u, "Profile 0 C2=40 mismatch");
 
@@ -352,7 +360,7 @@ int main(int argc, char **argv) {
     mgmt_write(0x02, 0);
     require(rsim.top->reconf_unmapped_k == 0 && rsim.top->reconf_active_profile == 1,
             "Profile 1 (PAL K) should match index 1");
-    require(rsim.top->reconf_cdiv_enable == 0 && rsim.top->reconf_reset_count == 3,
+    require(rsim.top->reconf_cdiv_enable == 0 && rsim.top->reconf_recal_count == 3,
             "Profile 1 should disable cdiv and recalibrate N/M");
     require(rsim.top->reconf_c0_reg == 0x84400C09u && rsim.top->reconf_c2_reg == 0x11400C22u,
             "Profile 1 C0=17 / C2=68 mismatch");
@@ -369,25 +377,26 @@ int main(int argc, char **argv) {
     // in another encoding (high/low split, or a bypassed divide-by-1) must not
     // reset or recalibrate the PLL.
     const uint32_t resets_before = rsim.top->reconf_reset_count;
+    const uint32_t recals_before = rsim.top->reconf_recal_count;
     const uint32_t mn_before = rsim.top->reconf_mn_reg;
     mgmt_write(0x00, 0);
     mgmt_write(0x03, (1u << 17) | (2u << 8) | 3u);   // N = 5 as high=2 low=3 (PLL holds high=3 low=2)
     mgmt_write(0x04, (17u << 8) | 15u);              // M = 32 as high=17 low=15
     mgmt_write(0x02, 0);
     require(rsim.top->reconf_protocol_error == 0, "Same-value N/M update triggered protocol error");
-    require(rsim.top->reconf_reset_count == resets_before && rsim.top->reconf_recal_count == resets_before,
+    require(rsim.top->reconf_reset_count == resets_before && rsim.top->reconf_recal_count == recals_before,
             "Same-value N/M in another encoding must not reset or recalibrate");
     require(rsim.top->reconf_mn_reg == mn_before,
             "Same-value N/M must leave the PLL words untouched");
     mgmt_write(0x03, (1u << 16) | (1u << 8) | 1u);   // N = 1, bypassed
     mgmt_write(0x02, 0);
-    require(rsim.top->reconf_reset_count == resets_before + 1, "N 5 -> 1 must recalibrate once");
+    require(rsim.top->reconf_recal_count == recals_before + 1, "N 5 -> 1 must recalibrate once");
     require((rsim.top->reconf_mn_reg & 0x100u) != 0u, "N = 1 must set the HVIO bypass bit [8]");
     require(((rsim.top->reconf_mn_reg >> 20) & 0x1FFu) == ((mn_before >> 20) & 0x1FFu),
             "An N-only change must keep M's total in the shared word");
     mgmt_write(0x03, (1u << 16));                    // N = 1, bypassed, with high=low=0
     mgmt_write(0x02, 0);
-    require(rsim.top->reconf_reset_count == resets_before + 1,
+    require(rsim.top->reconf_recal_count == recals_before + 1,
             "A bypassed N = 1 in another encoding must not recalibrate");
 
     // 10. Test fes_pll_reconfig_hvio with RECAL_ON_INIT=1 (stage1 cascade startup & ref_ready drop recovery)
@@ -427,10 +436,12 @@ int main(int argc, char **argv) {
             std::cerr << "r2sim error code=" << unsigned(r2sim.top->reconf2_error_code) << " at cycle " << i << "\n";
         }
         require(r2sim.top->reconf2_protocol_error == 0, "RECAL_ON_INIT startup triggered protocol error");
+        require(!r2sim.top->reconf2_init_done || (r2sim.top->reconf2_sim_locked && r2sim.top->reconf2_outputs_aligned),
+                "RECAL_ON_INIT must hold init_done until the PLL has locked with its outputs in step");
     }
     require(r2sim.top->reconf2_init_done == 1, "RECAL_ON_INIT startup did not reach init_done");
-    require(r2sim.top->reconf2_reset_count == 1 && r2sim.top->reconf2_recal_count == 1,
-            "RECAL_ON_INIT startup must assert 1 full reset and 1 recalibration");
+    require(r2sim.top->reconf2_reset_count == 2 && r2sim.top->reconf2_recal_count == 1,
+            "RECAL_ON_INIT startup must assert a full reset on either side of 1 recalibration");
     require(r2sim.top->reconf2_sim_locked == 1 && r2sim.top->reconf2_lock_timeout == 0,
             "RECAL_ON_INIT PLL must lock cleanly after startup recalibration");
     require((r2sim.top->reconf2_recal_en_reg & 0x4000u) == 0u,
@@ -443,8 +454,10 @@ int main(int argc, char **argv) {
     mgmt2_write(0x02, 0);
     require(r2sim.top->reconf2_protocol_error == 0 && r2sim.top->reconf2_active_profile == 1,
             "RECAL_ON_INIT PAL retune failed");
-    require(r2sim.top->reconf2_reset_count == 2 && r2sim.top->reconf2_recal_count == 2,
-            "RECAL_ON_INIT PAL retune must reset and recalibrate once");
+    require(r2sim.top->reconf2_reset_count == 4 && r2sim.top->reconf2_recal_count == 2,
+            "RECAL_ON_INIT PAL retune must recalibrate once, with a reset on either side");
+    require(r2sim.top->reconf2_init_done == 1 && r2sim.top->reconf2_outputs_aligned == 1,
+            "RECAL_ON_INIT PAL retune must end with the outputs in step");
     require(r2sim.top->reconf2_c0_reg == 0x84400C09u && r2sim.top->reconf2_c2_reg == 0x11400C22u,
             "RECAL_ON_INIT PAL C0/C2 mismatch");
 
@@ -459,8 +472,9 @@ int main(int argc, char **argv) {
     }
     require(r2sim.top->reconf2_init_done == 1 && r2sim.top->reconf2_sim_locked == 1,
             "RECAL_ON_INIT recovery did not reach init_done + locked");
-    require(r2sim.top->reconf2_reset_count == 3 && r2sim.top->reconf2_recal_count == 3,
-            "RECAL_ON_INIT recovery must reset and recalibrate once");
+    require(r2sim.top->reconf2_reset_count == 6 && r2sim.top->reconf2_recal_count == 3,
+            "RECAL_ON_INIT recovery must recalibrate once, with a reset on either side");
+    require(r2sim.top->reconf2_outputs_aligned == 1, "RECAL_ON_INIT recovery must end with the outputs in step");
 
     std::cout << "PASS: clock_unit_top (cascade, HVIO AVL DPS, C-div mod, reconfig bridge, native DPS, freq meter)\n";
     return 0;

@@ -16,6 +16,11 @@
 //     counters, pulse the PLL reset (0x80[2]), permit recalibration (0x48[14]),
 //     request it (0x88[11]), wait for lock, then withdraw the permit (0x48[14]=0)
 //     so the next reconfiguration can recalibrate again.
+//   - Recalibration loses the phases between the outputs: on the DE25 an output
+//     set 5.5 ns late, for an SDRAM read capture, came back at another phase. The
+//     reset is therefore pulsed once more after it, which starts the C counters
+//     together, each from its own preset and phase tap, and only the lock after
+//     that pulse counts. init_done stays low from the first pulse to that lock.
 //   - For a while after the first lock the HVIO core_avl interface ignores
 //     writes and reads all ones (seen on DE25). The init polls the N/M word
 //     until it reads back real before writing the enable bit, and any other read
@@ -189,13 +194,15 @@ module fes_pll_reconfig_hvio #(
                      FSM_APPLY_PRE      = 5'd22,
                      FSM_RECAL_DIS_RD   = 5'd23,
                      FSM_RECAL_DIS_WR   = 5'd24,
-                     FSM_INIT_RETRY     = 5'd25;
+                     FSM_INIT_RETRY     = 5'd25,
+                     FSM_RELOCKED       = 5'd26;
 
     reg [4:0]  fsm_state = FSM_WAIT_INIT_LOCK;
     reg [2:0]  c_idx     = 3'd0;
     reg [31:0] wait_cnt  = 32'd0;
     reg        saw_unlock = 1'b0;
     reg        init_recal_active = 1'b0;
+    reg        realign = 1'b0; // this reset pulse follows the recalibration
 
     // Management register shadow & pending updates
     reg        polling_mode = 1'b0;
@@ -306,6 +313,7 @@ module fes_pll_reconfig_hvio #(
             wait_cnt           <= 32'd0;
             saw_unlock         <= 1'b0;
             init_recal_active  <= 1'b0;
+            realign            <= 1'b0;
 
             polling_mode       <= 1'b0;
             pend_k             <= 32'd0;
@@ -561,6 +569,7 @@ module fes_pll_reconfig_hvio #(
                 end
 
                 FSM_APPLY_PRE: begin
+                    init_done <= !need_recal;
                     fsm_state <= need_recal ? FSM_CAL_CLR_RD : FSM_APPLY_MN_WR;
                 end
 
@@ -716,7 +725,9 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        fsm_state <= FSM_RECAL_EN_RD;
+                        wait_cnt   <= 32'd0;
+                        saw_unlock <= 1'b0;
+                        fsm_state  <= realign ? FSM_WAIT_RELOCK : FSM_RECAL_EN_RD;
                     end
                 end
 
@@ -756,12 +767,10 @@ module fes_pll_reconfig_hvio #(
                     end
                     if ((wait_cnt >= 32'd4) && locked_s && (saw_unlock || (wait_cnt >= 32'd16))) begin
                         lock_timeout <= 1'b0;
-                        need_recal   <= 1'b0;
-                        fsm_state    <= FSM_RECAL_DIS_RD;
+                        fsm_state    <= realign ? FSM_RELOCKED : FSM_RECAL_DIS_RD;
                     end else if (wait_cnt >= LOCK_TIMEOUT_CYCLES) begin
                         lock_timeout <= 1'b1;
-                        need_recal   <= 1'b0;
-                        fsm_state    <= FSM_RECAL_DIS_RD;
+                        fsm_state    <= realign ? FSM_RELOCKED : FSM_RECAL_DIS_RD;
                     end else begin
                         wait_cnt <= wait_cnt + 32'd1;
                     end
@@ -791,14 +800,17 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc            <= 3'd0;
                         bus_state          <= BUS_WR;
                     end else if (bus_done) begin
-                        if (init_recal_active) begin
-                            init_recal_active <= 1'b0;
-                            init_done         <= 1'b1;
-                            fsm_state         <= FSM_READY;
-                        end else begin
-                            fsm_state <= polling_mode ? FSM_READY : FSM_WR_ACK;
-                        end
+                        realign   <= 1'b1;
+                        fsm_state <= FSM_RST_RD;
                     end
+                end
+
+                FSM_RELOCKED: begin
+                    realign           <= 1'b0;
+                    need_recal        <= 1'b0;
+                    init_recal_active <= 1'b0;
+                    init_done         <= 1'b1;
+                    fsm_state         <= (init_recal_active || polling_mode) ? FSM_READY : FSM_WR_ACK;
                 end
 
                 FSM_WR_ACK: begin
