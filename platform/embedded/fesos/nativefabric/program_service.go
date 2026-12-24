@@ -178,7 +178,7 @@ type programService struct {
 	pendingFlushMu       sync.Mutex
 	pendingCoreCaptures  []pendingCoreCapture
 	pendingMediaCaptures []pendingMediaCapture
-	mediaUnits           [4]programMediaUnitState
+	mediaUnits           [cg.FesCoreMediaUnitCount]programMediaUnitState
 	skipPersistence   bool
 	devMode           bool
 	devPersistent     bool
@@ -663,7 +663,7 @@ func (p *programService) fail(err error) error {
 	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
-	p.mediaUnits = [4]programMediaUnitState{}
+	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
@@ -1192,7 +1192,7 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.settings = launchSettings{}
 	p.pendingZX81Tape = nil
 	p.pendingZX81Frozen = false
-	p.mediaUnits = [4]programMediaUnitState{}
+	p.mediaUnits = [cg.FesCoreMediaUnitCount]programMediaUnitState{}
 	p.skipPersistence = false
 	p.viewMu.Lock()
 	p.devMode = false
@@ -1345,7 +1345,17 @@ func (s *ProgramService) Activity(ctx context.Context, session ProgramSession) (
 	return activity, err
 }
 func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, run bool) error {
-	return s.control(ctx, session, func(c *computer.Computer) error {
+	return s.controlService(ctx, session, func(p *programService) error {
+		if v2 := p.computer.CoreV2(); v2 != nil {
+			if run {
+				return v2.Run(ctx)
+			}
+			return v2.Hold(ctx)
+		}
+		c := p.computer.Computer()
+		if c == nil {
+			return computer.ErrArgument
+		}
 		if run {
 			return c.Run(ctx)
 		}

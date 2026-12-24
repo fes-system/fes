@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"hash/crc32"
 	"net/http"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
+	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
@@ -31,25 +33,19 @@ type fakeCoreV2Endpoint struct {
 	lastPad   uint16
 
 	media0State     uint16
-	media0Total     uint32
-	media0WantCRC   uint32
-	media0ChunkOff  uint32
-	media0ChunkLen  uint32
 	media0Data      []byte
 	media0Committed bool
-	media0Begin     [4]uint16
-	media0Chunk     [4]uint16
 
-	mediaState     [2]uint16
-	mediaTotal     [2]uint32
-	mediaWantCRC   [2]uint32
-	mediaChunkOff  [2]uint32
-	mediaChunkLen  [2]uint32
-	mediaData      [2][]byte
-	mediaCommitted [2]bool
-	mediaEjected   [2]bool
-	mediaBegin     [2][4]uint16
-	mediaChunk     [2][4]uint16
+	mediaState     [cg.FesCoreMediaUnitCount]uint16
+	mediaTotal     [cg.FesCoreMediaUnitCount]uint32
+	mediaWantCRC   [cg.FesCoreMediaUnitCount]uint32
+	mediaChunkOff  [cg.FesCoreMediaUnitCount]uint32
+	mediaChunkLen  [cg.FesCoreMediaUnitCount]uint32
+	mediaData      [cg.FesCoreMediaUnitCount][]byte
+	mediaCommitted [cg.FesCoreMediaUnitCount]bool
+	mediaEjected   [cg.FesCoreMediaUnitCount]bool
+	mediaBegin     [cg.FesCoreMediaUnitCount][4]uint16
+	mediaChunk     [cg.FesCoreMediaUnitCount][4]uint16
 	lastChunkUnit  uint32
 }
 
@@ -132,7 +128,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 	case cg.FesCoreOpcodeMediaInfo:
 		unit := idx / cg.FesCoreMediaInfoStride
 		field := idx % cg.FesCoreMediaInfoStride
-		if unit == 0 || unit == 1 {
+		if unit < cg.FesCoreMediaUnitCount {
 			switch field {
 			case cg.FesCoreMediaInfoMinLoField:
 				resp = 1024
@@ -158,7 +154,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 	case cg.FesCoreOpcodeMediaBegin:
 		unit := idx / cg.FesCoreMediaHeaderStride
 		w := idx % cg.FesCoreMediaHeaderStride
-		if unit < 2 {
+		if unit < cg.FesCoreMediaUnitCount {
 			f.mediaBegin[unit][w] = arg
 			if w == 3 {
 				f.mediaTotal[unit] = uint32(f.mediaBegin[unit][0]) | uint32(f.mediaBegin[unit][1])<<16
@@ -175,7 +171,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 	case cg.FesCoreOpcodeMediaChunk:
 		unit := idx / cg.FesCoreMediaHeaderStride
 		w := idx % cg.FesCoreMediaHeaderStride
-		if unit < 2 && w < 3 {
+		if unit < cg.FesCoreMediaUnitCount && w < 3 {
 			f.mediaChunk[unit][w] = arg
 			if w == 2 {
 				f.lastChunkUnit = unit
@@ -193,7 +189,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			f.mediaData[u][off+1] = byte(arg >> 8)
 		}
 	case cg.FesCoreOpcodeMediaCommit:
-		if idx < 2 && uint32(len(f.mediaData[idx])) == f.mediaTotal[idx] && crc32.ChecksumIEEE(f.mediaData[idx]) == f.mediaWantCRC[idx] {
+		if idx < cg.FesCoreMediaUnitCount && uint32(len(f.mediaData[idx])) == f.mediaTotal[idx] && crc32.ChecksumIEEE(f.mediaData[idx]) == f.mediaWantCRC[idx] {
 			f.mediaCommitted[idx] = true
 			f.mediaState[idx] = uint16(cg.FesCoreMediaStateReady)
 			if idx == 0 {
@@ -203,7 +199,7 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			}
 		}
 	case cg.FesCoreOpcodeMediaEject:
-		if idx < 2 {
+		if idx < cg.FesCoreMediaUnitCount {
 			f.mediaEjected[idx] = true
 			f.mediaCommitted[idx] = false
 			f.mediaState[idx] = uint16(cg.FesCoreMediaStateEmpty)
@@ -274,6 +270,7 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 			Slots: []corepackage.MediaSlotDescriptor{
 				{ID: "cart", Kind: "cartridge", Transport: "rom-load", TargetIndex: 0, Required: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".col"}},
 				{ID: "disk0", Kind: "disk", Transport: "removable", TargetIndex: 1, HotSwap: true, Writable: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".dsk"}},
+				{ID: "disk5", Kind: "disk", Transport: "removable", TargetIndex: 5, HotSwap: true, Writable: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".dsk"}},
 			},
 		},
 		Build: corepackage.Build{
@@ -394,13 +391,15 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 		t.Fatalf("expected unit-0 cartridge committed with exact bytes, committed=%v len=%d", ep.media0Committed, len(ep.media0Data))
 	}
 	cps := buildCorePackageStatus(r.f.s, r.f.s.Status())
-	if cps == nil || len(cps.MediaUnits) != 2 ||
+	if cps == nil || len(cps.MediaUnits) != 3 ||
 		cps.MediaUnits[0].Unit != 0 || cps.MediaUnits[0].Interface != protocol.StorageRomLoadInterface() || cps.MediaUnits[0].State != protocol.MediaUnitReady ||
-		cps.MediaUnits[1].Unit != 1 || cps.MediaUnits[1].Interface != protocol.StorageRemovableInterface() || cps.MediaUnits[1].State != protocol.MediaUnitEmpty {
+		cps.MediaUnits[1].Unit != 1 || cps.MediaUnits[1].Interface != protocol.StorageRemovableInterface() || cps.MediaUnits[1].State != protocol.MediaUnitEmpty ||
+		cps.MediaUnits[2].Unit != 5 || cps.MediaUnits[2].Interface != protocol.StorageRemovableInterface() || cps.MediaUnits[2].State != protocol.MediaUnitEmpty {
 		t.Fatalf("unexpected CoreV2 MediaUnits status: %+v", cps)
 	}
-	// Insert and eject removable disk on unit 1 through the target API.
+	// Insert and eject removable disks on units 1 and 5 through the target API.
 	diskBytes := bytes.Repeat([]byte{0x44, 0x49, 0x53, 0x4b}, 256)
+	disk5Bytes := bytes.Repeat([]byte{0x44, 0x53, 0x4b, 0x35}, 256)
 	target := controllableProgramTarget{
 		programTarget: programTarget{service: r.f.s, owner: r.f.s.Status().Owner, bootID: testProgramBootID},
 		backend:       backend,
@@ -424,6 +423,30 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	if cps.MediaUnits[1].State != protocol.MediaUnitReady {
 		t.Fatalf("expected unit-1 ready after insert, got %+v", cps.MediaUnits[1])
 	}
+	bind5 := protocol.MediaUnitBinding{PackageID: insp.PackageID, Generation: sess2.Generation(), Unit: 5}
+	if _, apiErr := target.InsertMedia(ctx, int64(len(disk5Bytes)), bytes.NewReader(disk5Bytes), bind5); apiErr != nil {
+		t.Fatalf("target.InsertMedia(unit 5): %v", apiErr)
+	}
+	if !ep.mediaCommitted[5] || !bytes.Equal(ep.mediaData[5], disk5Bytes) {
+		t.Fatalf("expected unit-5 removable disk committed, committed=%v len=%d", ep.mediaCommitted[5], len(ep.mediaData[5]))
+	}
+	cps = buildCorePackageStatus(r.f.s, r.f.s.Status())
+	if cps.MediaUnits[2].State != protocol.MediaUnitReady {
+		t.Fatalf("expected unit-5 ready after insert, got %+v", cps.MediaUnits[2])
+	}
+	liveUnits := r.f.s.MediaUnits()
+	if len(liveUnits) != 3 || liveUnits[0].Unit != 0 || liveUnits[1].Unit != 1 || liveUnits[2].Unit != 5 {
+		t.Fatalf("expected live MediaUnits() for units 0, 1, 5, got %+v", liveUnits)
+	}
+	if err := r.f.s.SwapMedia(ctx, sess2, 5, "", []byte{1, 2, 3}); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected computer.ErrArgument for undersized CoreV2 SwapMedia, got %v", err)
+	}
+	if st := r.f.s.Status(); st.State != ProgramRunning {
+		t.Fatalf("expected CoreV2 session still running after ErrArgument SwapMedia, got %+v", st)
+	}
+	if _, _, err := r.f.s.SaveMedia(ctx, sess2, 1); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("expected computer.ErrArgument for CoreV2 SaveMedia without panic, got %v", err)
+	}
 	if _, apiErr := target.EjectMedia(ctx, bind1); apiErr != nil {
 		t.Fatalf("target.EjectMedia(unit 1): %v", apiErr)
 	}
@@ -433,6 +456,20 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	cps = buildCorePackageStatus(r.f.s, r.f.s.Status())
 	if cps.MediaUnits[1].State != protocol.MediaUnitEmpty {
 		t.Fatalf("expected unit-1 empty after eject, got %+v", cps.MediaUnits[1])
+	}
+	if _, apiErr := target.EjectMedia(ctx, bind5); apiErr != nil {
+		t.Fatalf("target.EjectMedia(unit 5): %v", apiErr)
+	}
+	if !ep.mediaEjected[5] {
+		t.Fatal("expected unit-5 ejected through CoreV2.EjectMedia")
+	}
+	cps = buildCorePackageStatus(r.f.s, r.f.s.Status())
+	if cps.MediaUnits[2].State != protocol.MediaUnitEmpty {
+		t.Fatalf("expected unit-5 empty after eject, got %+v", cps.MediaUnits[2])
+	}
+	liveUnits = r.f.s.MediaUnits()
+	if len(liveUnits) != 1 || liveUnits[0].Unit != 0 {
+		t.Fatalf("expected only unit 0 mounted after ejecting 1 and 5, got %+v", liveUnits)
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return(core-v2 + cart): %v", err)

@@ -190,7 +190,7 @@ func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bo
 	desc, pkgID, gen, disk := p.prShellDesc, p.prShellPackageID, p.prShellGen, p.prShellAtaState
 	p.viewMu.Unlock()
 	cps := buildPRShellCorePackageStatus(desc, pkgID, gen)
-	var states [4]programMediaUnitState
+	var states [cg.FesCoreMediaUnitCount]programMediaUnitState
 	states[protocol.AtaDiskUnit] = disk
 	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
 	for _, iface := range cps.ActiveInterfaces {
@@ -282,7 +282,7 @@ func buildMediaUnitStatuses(
 	iface protocol.RuntimeInterface,
 	abi protocol.RuntimeContract,
 	hasSTGeom, hasAtaPaged bool,
-	states [4]programMediaUnitState,
+	states [cg.FesCoreMediaUnitCount]programMediaUnitState,
 ) []protocol.MediaUnitStatus {
 	unitState := func(u uint8) string {
 		if u < uint8(len(states)) && states[u].mounted {

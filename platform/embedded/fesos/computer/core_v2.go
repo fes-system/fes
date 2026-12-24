@@ -234,16 +234,18 @@ func (v *CoreV2) InsertMedia(ctx context.Context, unit uint8, data []byte, deadl
 			return ErrLimit
 		}
 	}
-	defer func() { o.finish(err) }()
-	info, err := o.readCoreMediaInfo(unit)
-	if err != nil {
-		return err
+	info, infoErr := o.readCoreMediaInfo(unit)
+	if infoErr != nil {
+		o.finish(infoErr)
+		return infoErr
 	}
 	if uint32(info.State) < g.FesCoreMediaStateEmpty || uint32(info.State) > g.FesCoreMediaStateReady ||
 		uint32(info.ChunkBytes) != g.FesCoreMediaChunkMaxBytes ||
 		uint32(len(data)) < info.Minimum || uint32(len(data)) > info.Maximum {
+		o.finish(nil)
 		return ErrArgument
 	}
+	defer func() { o.finish(err) }()
 	crc := crc32.ChecksumIEEE(data)
 	headerBase := uint32(unit) * g.FesCoreMediaHeaderStride
 	for i, word := range [...]uint16{uint16(len(data)), uint16(len(data) >> 16), uint16(crc), uint16(crc >> 16)} {
@@ -292,10 +294,15 @@ func (v *CoreV2) EjectMedia(ctx context.Context, unit uint8) (err error) {
 	if err != nil {
 		return err
 	}
-	defer func() { o.finish(err) }()
-	if err := o.mutate(g.FesCoreOpcodeMediaEject, uint32(unit), 0); err != nil {
+	if err = o.mutate(g.FesCoreOpcodeMediaEject, uint32(unit), 0); err != nil {
+		if IsInvalidState(err) {
+			o.finish(nil)
+			return err
+		}
+		o.finish(err)
 		return err
 	}
+	defer func() { o.finish(err) }()
 	state, err := o.exchange(g.FesCoreOpcodeMediaInfo, uint32(unit)*g.FesCoreMediaInfoStride+g.FesCoreMediaInfoStateField, 0)
 	if err != nil {
 		return err
