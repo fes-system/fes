@@ -503,11 +503,13 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire [31:0] source = blend_mode == SECONDARY_SOURCE ? secondary : source_argb;
         wire [31:0] destination = !shadow_busy && blend_mode == SECONDARY_ADD ? secondary : read_color[draw_bank];
         wire [8:0] alpha = {1'b0, source[31:24]} + 9'(&source[31:24]);
-        wire [8:0] dst_alpha = {1'b0, destination[31:24]} + 9'(&destination[31:24]);
+        // ONE_DST_ALPHA cannot select the secondary accumulation buffer.
+        wire [8:0] dst_alpha0 = &read_color[0][31:24] ? 9'd256 : {1'b0, read_color[0][31:24]};
+        wire [8:0] dst_alpha1 = &read_color[1][31:24] ? 9'd256 : {1'b0, read_color[1][31:24]};
+        wire [8:0] dst_alpha = draw_bank ? dst_alpha1 : dst_alpha0;
         assign source_factor = (blend_mode inside {ONE_SRC_ALPHA, ONE_DST_ALPHA, SECONDARY_LOAD,
                                                    SECONDARY_ADD}) ? 9'd256 : alpha;
         assign destination_factor = blend_mode == ONE_SRC_ALPHA ? alpha :
-                                    blend_mode == ONE_DST_ALPHA ? dst_alpha :
                                     blend_mode == SECONDARY_LOAD ? 9'd0 :
                                     (blend_mode inside {SRC_ALPHA_ONE, SECONDARY_ADD}) ? 9'd256 : 9'd256 - alpha;
 
@@ -530,6 +532,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                                     9'd256 - ({1'b0,dst} + 9'(&dst)) : source_factor;
             wire [8:0] color_factor = {1'b0,src} + 9'(&src);
             wire [8:0] dst_factor = (i < 3 && shadow_busy) ? {1'b0,shadow_factor} :
+                                    blend_mode == ONE_DST_ALPHA ? dst_alpha :
                                     (blend_mode inside {ZERO_INV_SRC_COLOR, INV_DST_INV_SRC}) ? 9'd256 - color_factor :
                                     blend_mode == ZERO_SRC_COLOR ? color_factor :
                                     blend_mode == ZERO_ZERO ? 9'd0 : destination_factor;
