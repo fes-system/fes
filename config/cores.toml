@@ -161,6 +161,6 @@ release_scope = "held-back"
 core_id = "mister.megadrive"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaDrive_MiSTer"
-commit = "1606f941240324d4d882e1b0502d702a3c3c5458"
+commit = "59628fc69b43fcde894c3129c65dc50ece171283"
 boards = ["de25-nano"]
 release_scope = "held-back"
