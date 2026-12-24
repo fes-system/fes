@@ -151,8 +151,8 @@ For a command-line check a disk copy used `PROTSHELL=C:\OS2\CMD.EXE`,
 `PROTECTONLY=YES`, no swapping and no DOS or PM drivers. `VER` reported
 1.30 and `DIR OS2\CMD.EXE` listed the file and returned to the prompt.
 
-The private media and probe are outside the regression suite. Protected
-mode timing remains unqualified against physical 286 silicon.
+These functional probes are separate from the full-system regressions below.
+Protected mode timing remains unqualified against physical 286 silicon.
 
 ### Protected AT system simulation
 
@@ -165,6 +165,48 @@ BIOS data area and reads the controller's sense result. The ordinary
 system assertions still check VGA output, audio, keyboard, disk writes,
 save acknowledgement and DDR hold. This exercises the protected-capable
 machine in real mode. The CPU tests above exercise protected instructions.
+
+#### Automated Windows and OS/2 regression
+
+From the repository root, point the runner at the two private installed
+fixtures used for the desktop results below. Use absolute paths.
+
+```sh
+export PC286_WINDOWS_DISK=/private/win.img
+export PC286_OS2_DISK=/private/os2-reboot.img
+python3 sources/misteross/scripts/pc286_guests.py
+```
+
+With those variables set, `make test-changed TEST_CHANGED_ARGS="--base origin/main"`
+also runs the pair when PC286 is affected. Unset both to leave the long
+guest run out of ordinary development tests. Setting only one is an error.
+Public tests exercise the driver with synthetic frames. No guest media
+is downloaded or included.
+
+The [runner](../../scripts/pc286_guests.py) checks both sizes and SHA-256
+digests before building the protected system. The fixtures are the original
+MS-DOS 6.22 / Windows 3.11 OEM disk with automatic `WIN /S` and the OS/2
+1.30 EE UK FAT disk after first-boot setup. A different installation,
+including a disk modified by a save test, needs independent validation
+of the expected desktop layout before changing these checks.
+
+The two cold boots run in parallel. Each has a 550 million CPU tick limit
+and an eight-hour wall limit (override in seconds with `--timeout`).
+The runner matches SHA-256 digests of RGB rectangles in 640×480 VGA
+captures. It waits for the correct desktop with File Manager selected,
+sends Enter through the GP keyboard mailbox, and checks the Windows
+directory or the OS/2 directory tree. On OS/2 it also sends Down and
+checks the new selection. A pass requires the last view in the final
+capture, a clean bench exit including protected execution and a drained
+key queue, and an unchanged disk digest. A missing checkpoint fails even
+when the bench exits successfully.
+
+The printed private run directory contains one JSON result, log, key
+inbox and frame directory per guest. Keep these out of Git. The bench
+discards writes in simulated DDR. These tests cover boot and interaction,
+and the physical save and cold relaunch checks remain separate.
+
+#### Interactive diagnostic
 
 For a private boot, use an installed raw ATA disk of exactly 260 cylinders,
 16 heads and 63 sectors per track (134,184,960 bytes). The diagnostic BIOS

@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +66,23 @@ class DiagnosticChecks(unittest.TestCase):
                 self.assertEqual(receipt['capture']['serial'], serial)
                 self.assertTrue(receipt['native']['passed'])
         self.assertEqual(self.selectors, ['D25', 'CBL', 'D25', 'CBL'])
+
+    def test_a_joined_kit_is_read_from_its_restore_record(self):
+        record = self.args.out / 'record.json'
+        record.write_text(json.dumps(dict(serial='NET254461', kit_id='de25-461', mac='02:63:08:25:44:61')))
+        reply = subprocess.CompletedProcess([], 0, self.image, json.dumps(
+            dict(source='menu', package=self.package, build=self.build)).encode())
+        with patch.dict(os.environ, DE25_RESTORE_BASELINE=str(record)), \
+                patch.object(fb.subprocess, 'run', return_value=reply) as run:
+            fb.read_frame('NET254461', b'reader', 'menu', self.args.out / 'joined')
+            self.assertEqual(run.call_args.args[0][1], '461')
+            self.assertIn('02:63:08:25:44:61', run.call_args.args[0][-1])
+            with self.assertRaisesRegex(ValueError, 'wrong restore baseline'):
+                fb.read_frame('NET254462', b'reader', 'menu', self.args.out / 'other')
+            record.write_text(json.dumps(dict(serial='NET254461', kit_id='de25-461', mac='$(reboot)')))
+            with self.assertRaisesRegex(ValueError, 'invalid MAC'):
+                fb.read_frame('NET254461', b'reader', 'menu', self.args.out / 'bad')
+            self.assertEqual(run.call_count, 1)
 
     def test_reject_wrong_kit_and_failed_lease_check_before_read(self):
         other = dict(self.baseline, serial='TRWU8CBL')

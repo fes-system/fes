@@ -12,10 +12,10 @@ catalog spec and this qualification job to `fes-system/fes-distribution`.
 Its nightly runs fes's own scripts in a clean fes checkout at the fes commit
 it pins (`config/fes.toml`), with `FES_DISTRIBUTION` naming its own checkout:
 `scripts/cores.py` then reads `config/cores.toml` and `nightly_catalog.py`
-the catalog spec from there. fes's nightly keeps running fes's regression
-and the PC/XT COM simulation; `scripts.nightly_simulations --fes-run` takes
-the fpga-simulation rows from fes's nightly at the pinned commit and the
-native-simulation rows from the distribution run. The receipt's `run_url`
+the catalog spec from there. fes's nightly keeps running fes's regression;
+`scripts.nightly_simulations --fes-run` takes the fpga-simulation rows from
+fes's nightly at the pinned commit, the long simulations from fes's main and
+the native-simulation rows from the distribution run. The receipt's `run_url`
 is the distribution run and `fes_run_url` the fes run; the kit worker checks
 that the distribution commit pins the main it tests.
 
@@ -35,7 +35,7 @@ those trees (#668).
   `[]`. Each job assembles the family at its pin
   (`scripts/native_core.py assemble`) and runs the full target in the
   assembled tree with the pinned Verilator from the regression.
-- `qualification` needs `regression`, `pcxt-com`, `native-plan` and
+- `qualification` needs `regression`, `native-plan` and
   `native-simulation`. It passes the plan matrix as `NATIVE_MATRIX` into
   `scripts.nightly_simulations --native-matrix`.
 - `report` treats a `native-plan` or `native-simulation` failure as a
@@ -115,12 +115,25 @@ simulation family's result from the run (`scripts/nightly_simulations.py`), and
 a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
-family). A stale DE25 combined proof receipt fails the `de25-combined` family,
-which holds back only the DE25 ZX81-family cells. The PC/XT COM run gates only
-`fes.pcxt-dos`. A held-back cell keeps its previous qualified object, and the
+family). The `de25-combined` family runs the DE25 ZX81 client proof with its
+native and AArch64 clients, and holds back only the DE25 ZX81-family cells.
+A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
 is kept.
+
+Simulations of over an hour do not run in the nightly or on pull requests.
+Each runs once on GitHub's machines, when a change to its inputs lands on main
+(`.github/workflows/long-simulations.yml`, `scripts/long_simulations.py`), and
+the receipt reports the newest run with the inputs of tonight's SHA:
+
+| Simulation | Holds back |
+| --- | --- |
+| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
+| `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
+
+A result that is missing, unfinished or failed holds its cells back. Rerun the
+failed job, or start the workflow by hand on main.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
 A prepared candidate survives a failed or delayed kit run, and later nights
@@ -131,7 +144,7 @@ files needs PyYAML on the qualification runner.
 
 ## Configure the worker
 
-The self-hosted `pcxt-com` and `qualification` jobs run only when the Actions
+The self-hosted `qualification` job runs only when the Actions
 variable `FES_LOCAL_RUNNERS` is `true`. It is unset on fes-system/fes for now:
 the local runners are not part of GitHub CI yet, so the nightly runs only the
 GitHub-hosted regression and no core is qualified.
@@ -266,6 +279,11 @@ on the requested package and requires a verified restore before staging.
 The worker builds a private FogCast client from the recorded policy revision,
 checks that it accepts the exact package before claiming a kit, and records
 the client revision and digest with the smoke evidence.
+The PC/XT cells add a DOS program to their smoke:
+`scripts/powerboat/nightly-pcxt-dos-smoke.py` boots the pinned FESCOM floppy,
+types the program's name, presses the key it waits for and requires its
+result and a new DOS prompt on the picture (HDMI on a DE10, the unscaled frame
+API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
@@ -286,33 +304,46 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
   --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
 ```
 
-`stage` does not start from the live index: the feed it writes holds only
-qualified cells and the kept kit software and OS image histories. Some live
-nightly entries were published by hand after a kit trial, before the store
-had a qualified cell for them (as of 2026-12-21: `mister.snes`,
-`mister.neogeo` and `mister.nes`'s current package on the DE25). Do not
-upload a staged feed while the live index lists a core, kit software bundle
-or OS image that the staged feed lacks or lists at an older object. Compare
-the two indexes first. Until those cells qualify, publish by hand on top of
-the live index.
+`stage` builds the cores from the qualified cells and the kit software and
+OS images from a history on Powerboat,
+`~/.local/share/fes-catalog/nightly/{kit-software,os-images}`. It first reads
+the live channel, checks its signature and copies every kit software bundle
+and OS image listed there into the history, so an entry published by hand is
+kept too.
 
-Kit software reaches nightly from the HIL baseline. The auto-promoter
-promotes a kit software bundle only after it passes kit smoke on the kits,
-and `kit-software` keeps a copy of the promoted bundle (promotion builds are
-pruned). `stage --kit-software` then publishes the newest ten kept bundles
-as `kit_software` entries. A kit moves forward on its own only from an entry
-the index still lists
-([kit software releases](kit-software-releases.md)):
+`stage` refuses a feed that lacks a row the live index lists: a core, kit
+software bundle, OS image, room, theme, firmware or starter game. Only a
+bundle or image pushed out by newer ones of its platform may go. Some live
+cores were published by hand after a kit trial, before the store had a
+qualified cell for them. Until those cells qualify, publish by hand on top of
+the live index. `--drop ROW` (for example `cores/de25_nano/mister.snes`)
+removes a row on purpose. A dropped bundle or image stays out of later feeds;
+a dropped core comes back while its cell is qualified, so also take its row
+out of the official spec or its port pin. `upload` repeats the check against the index that is
+live at that moment and takes the same `--drop`.
+
+A live core whose package changes is allowed and listed under `replaced`.
+`stage` cannot tell which package is newer, so check there that no
+hand-published core goes back to an older object.
+
+Kit software reaches the history only after it passes kit smoke. For the
+DE10, the auto-promoter promotes a bundle to the HIL baseline once it passes,
+and `kit-software --baseline` keeps a copy (promotion builds are pruned). A
+DE25 bundle has no such baseline, so keep it with its passing kit test
+record, a JSON object with `"result": "PASS"`, the `platform`, the
+`bundle_id` and the bundle's `bundle_sha256`:
 
 ```sh
-python3 scripts/nightly_catalog.py kit-software --baseline ~/lander-hilq/current.json \
-  --history ~/fes-scratch/nightly-catalog/kit-software
+python3 scripts/nightly_catalog.py kit-software --baseline ~/lander-hilq/current.json
+python3 scripts/nightly_catalog.py kit-software --bundle bundle.tar --evidence KIT-TEST.json
 ```
 
-and add `--kit-software ~/fes-scratch/nightly-catalog/kit-software` to
-`stage`. Each bundle is built over the baseline image, so kits on another
-base image download it, find it is not for them and pass over it. The
-entries carry no `base_contract` yet.
+`stage` publishes the newest ten kept bundles of each platform as
+`kit_software` entries. A kit moves forward on its own only from an entry the
+index still lists ([kit software releases](kit-software-releases.md)). Each
+bundle is built over one base image, so kits on another base image download
+it, find it is not for them and pass over it. The entries carry no
+`base_contract` yet.
 
 OS images reach nightly only after a kit test of that exact image
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
@@ -322,14 +353,12 @@ then keep the image with the passing kit test record:
 
 ```sh
 python3 scripts/nightly_catalog.py os-image --descriptor DESCRIPTOR.json --payload IMAGE \
-  --evidence KIT-TEST.json --history ~/fes-scratch/nightly-catalog/os-images
+  --evidence KIT-TEST.json
 ```
 
 The kit test record is a JSON object with `"result": "PASS"`, the
 `platform` and the payload's `image_sha256`; any other record, or a second
-image under a version already kept, is refused. Then add
-`--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
-It publishes the newest three images of each platform (`de10-nano.linux`,
+image under a version already kept, is refused. `stage` publishes the newest three images of each platform (`de10-nano.linux`,
 `de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 
@@ -376,9 +405,16 @@ A request may name one kit (`D25` or `TRWU8J8G`, `CBL` or `TRWU8CBL`, `A`,
 digest-specific run directory retains the raw kit evidence and verified sealed
 package for retries.
 
-Builds run one after another. Each finished package goes to its board's kit
-line while the next one builds: one DE10 test at a time, two for DE25. The
-batch starts no build after 20 hours and stops waiting for kits after 22, so
+One DE10 core and two DE25 cores build at once. DE10 builds share the farm's
+checkout, so they take turns. A DE25 build runs through
+`sources/misteross/scripts/quartus_jobs.py remote`, which picks a local Quartus
+host with a free Pro slot, builds there in a checkout of its own and copies the
+package back. Two builds leave one of the three local Pro slots to pull
+requests, and the paid cloud host is never used. A DE25 build that has not
+finished 9 hours after it started waiting for a slot fails for the night.
+
+Each finished package goes to its board's kit line while other cores build:
+one DE10 test at a time, two for DE25. The batch starts no build after 20 hours and stops waiting for kits after 22, so
 releases are published before the job's 24-hour limit. Unfinished cells carry
 on the next night from their built package.
 

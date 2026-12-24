@@ -73,6 +73,8 @@ PY
     ;;
 esac
 STATUS=$KS/de25-$SERIAL-STATUS.md
+# A kit that joined the pool by itself (kit_join.py) has its ledger under another name.
+[ -f "$STATUS" ] || STATUS=$KS/joined-de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
 TARGET=de25
 export KIT KIT_ID SERIAL TARGET_ID ADDR MAC
@@ -1089,7 +1091,7 @@ PY
   # hook unset and follows the same smoke and restore path as before.
   if [ -n "${FES_NIGHTLY_CORE:-}" ]; then
     if ! C_KIT="$KIT" C_HEAD="$HEAD" C_PKG="$PKG" C_PKG_SHA256="${PKG_SHAS[$i]}" C_OUT="$OUT" \
-      C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" \
+      C_VID=/dev/v4l/by-id/fes-ms2109-hil C_API="http://$API" C_TARGET=de25 C_FOGCAST="$PRIVATE_FOGCAST" \
       python3 "$POLICY_DIR/nightly-de25-smoke.py" \
       >"$D/logs/nightly-adapter-${SLUG}.log" 2>&1; then
       fail "$SLUG nightly evidence adapter failed"

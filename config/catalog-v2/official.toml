@@ -1383,3 +1383,32 @@ options_file = "../../sources/misteross/cores/fes-pc386/fes/options.json"
   model = "386"
   media = "Hard disk .img"
   hint = "Choose a machine setup and hard disk image"
+
+[[cores]]
+core_id = "fes.pcp5"
+label = "PC Pentium"
+system = "pcp5"
+family_id = "fes.pcp5"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v2"
+license = "GPL-3.0-only"
+archive = "fcore/de25_nano/fes.pcp5.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+  [cores.presentation]
+  maker = "PC compatible"
+  year = "1993"
+  family_label = "PC Pentium"
+  order = 175
+  mark = "P5"
+  model = "Pentium"
+  media = "Hard disk .img"
+  hint = "Choose a machine setup and hard disk image"

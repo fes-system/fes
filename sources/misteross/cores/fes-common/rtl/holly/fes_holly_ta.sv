@@ -237,9 +237,14 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // textured polygons. PCW bit 7 requests a shadow independently of
     // the vertex format, and is carried into the object pointer.
     wire untextured_depth = (words[1][31:29] inside {3'd4, 3'd6}) && (list == 2 || !words[1][26]);
+    // Virtua Tennis uses SRCALPHA/INVSRCALPHA on untextured packed
+    // Gouraud strips. With UseAlpha clear, alpha is one and RGB replaces
+    // the destination. Only table fog and disabled fog preserve this.
+    wire opaque_gouraud_replace = words[0][6:0] == 7'h02 &&
+                                  (words[2] & 32'hff50_0000) == 32'h9400_0000;
     assign opaque_mode = list == 0 && untextured_depth &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h6, 32'h12, 32'h22}) &&
-                        opaque_replace;
+                        (opaque_replace || opaque_gouraud_replace);
     // Both textured and untextured source-alpha blends can use the fog
     // table (00) or disabled fog (10). Other fog selections stay gated.
     wire source_alpha_blend = (words[2] & 32'hff40_0000) inside {32'h9400_0000, 32'h8400_0000};
@@ -250,7 +255,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     wire keep_color = (words[2] & 32'hff40_0000) == 32'h0400_0000;
     assign translucent_mode = list == 2 && untextured_depth &&
                               (words[0][6:0] inside {7'h00, 7'h02, 7'h10, 7'h12}) &&
-                              (keep_color || clear_color || inverse_source_color || one_one ||
+                              (opaque_replace || keep_color || clear_color || inverse_source_color || one_one ||
                                (source_alpha_blend && words[2][20]) ||
                                // ONE/SRCALPHA with vertex fog. No offset
                                // colour means no vertex fog contribution.
@@ -278,8 +283,19 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // The single-sample path also handles bilinear sprite textures
     // requesting SupSample. Preserve the existing polygon and mip gates.
     wire sprite_single_sample = sprite_header && words[2][14:13] == 1 && !words[3][31];
+    // MODULATE uses texture alpha. IgnoreTexA makes SRCALPHA unity,
+    // including the opaque Power Stone selection backdrop.
+    wire unity_modulate = modulate && words[2][19];
+    wire opaque_modulate = unity_modulate && (words[2] & 32'hff40_0000) == 32'h9400_0000;
+    wire color_blend = !words[2][22] &&
+        (words[2][31:24] inside {8'h30, 8'h38, 8'h6c} ||
+         (words[2][31:24] == 8'h98 && unity_modulate));
+    // Power Stone uses two single-level passes to populate the secondary
+    // accumulator, then reads it as the source for a primary alpha blend.
+    wire accumulator = modulate && !words[3][31] && words[2][23:22] == 2 &&
+                       words[2][31:24] inside {8'h21, 8'h25, 8'h96};
     wire translucent_texture = (!words[2][12] || sprite_single_sample) &&
-        (source_alpha_blend || inverse_source_color || unity_add || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
+        (color_blend || accumulator || source_alpha_blend || inverse_source_color || unity_add || multiply_color || (vertex_fog && words[2][31:24] inside {8'h94, 8'h84}));
     // Punch-through tests texture alpha before applying table fog.
     wire punch_texture = (words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000} ||
                          (modulate && (words[2] & 32'hff78_1000) == 32'h9400_0000);
@@ -287,7 +303,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
     // other PT polygons, the raster forces GEQUAL and writes accepted Z.
     wire punch_decal = list == 4 && !sprite_header && indexed_texture &&
                        words[2][7:6] == 0 && (words[2] & 32'hfff8_1000) == 32'h9480_0000;
-    assign texture_mode = ((list == 0 && opaque_replace) ||
+    assign texture_mode = ((list == 0 && (opaque_replace || opaque_modulate)) ||
                            (list == 2 && translucent_texture) ||
                            (list == 4 && punch_texture) || punch_decal) &&
                           texture_object &&
@@ -606,10 +622,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                 uv16 <= words[0][0];
                 if (sprite_header) begin
                     // Sprite colours belong to the header and apply to all four corners.
-                    // The translucent raster uses SRCALPHA/INVSRCALPHA for
-                    // flat sprites. A source alpha of one implements ONE/ZERO.
-                    decoded_argb <= list == 2 && !words[0][3] && sprite_replace ?
-                        {8'hff,words[4][23:0]} : words[4];
+                    decoded_argb <= words[4];
                     decoded_offset <= words[0][2] ? words[5] : 32'd0;
                 end
                 float_color_mode <= words[0][5:4] == 1;

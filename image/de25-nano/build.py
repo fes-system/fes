@@ -439,6 +439,8 @@ def main(argv=None):
     parser.add_argument("--kernel", type=Path, help="verified matching owner kernel for managed base or factory")
     parser.add_argument("--sdk", type=Path, help="AArch64 SDK archive pinned by the owner-kernel source lock")
     parser.add_argument("--artifacts", type=Path, help="selected DE25 image-artifact set for managed-factory")
+    parser.add_argument("--flash-setup", type=Path,
+                        help="directory from flash_setup.py for managed-factory; without it the image has no flash setup")
     parser.add_argument("--image-profile", choices=("managed-base", "managed-factory"),
                         help="explicit managed image selection for boot-smoke")
     parser.add_argument("--boot-output", type=Path, help="new evidence directory for boot-smoke")
@@ -470,8 +472,8 @@ def main(argv=None):
             return managed_factory.publish(args)
         except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"de25-managed-factory: {error}\n")
-    if args.artifacts is not None:
-        parser.error("--artifacts applies only to managed-factory")
+    if args.artifacts is not None or args.flash_setup is not None:
+        parser.error("--artifacts and --flash-setup apply only to managed-factory")
     if args.action in ("managed-base", "verify-base"):
         import managed_base
         try:

@@ -1,0 +1,15 @@
+obj-m := fes_flash_setup.o
+ccflags-y := -Wall -Wextra -Werror -Wno-unused-parameter -Wno-sign-compare -Wno-missing-field-initializers
+
+# The build ID of the kernel in this tree goes into the driver, because all FES
+# kernels have the same version name. It must come from the kernel itself: a
+# tree without a built vmlinux can't build the driver.
+quiet_cmd_kernel_notes = NOTES   $@
+      cmd_kernel_notes = $(OBJCOPY) -O binary --only-section=.notes $< $(obj)/kernel-notes.bin; \
+	test -s $(obj)/kernel-notes.bin; \
+	set -- $$(sha256sum $(obj)/kernel-notes.bin); \
+	echo "$(pound)define FES_KERNEL_NOTES \"$$1\"" > $@
+targets += fes_kernel_notes.h
+$(obj)/fes_kernel_notes.h: $(objtree)/vmlinux FORCE
+	$(call if_changed,kernel_notes)
+$(obj)/fes_flash_setup.o: $(obj)/fes_kernel_notes.h
