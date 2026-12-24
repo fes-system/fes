@@ -220,6 +220,18 @@ module fes_holly_ta_float_tb;
             init_list(1);
             expect_fault = 0;
         end
+        // SRCALPHA/DSTALPHA can only reuse ONE/DSTALPHA if texture
+        // alpha is ignored. Reject real texture alpha on both lists.
+        for (int list = 0; list <= 2; list += 2) begin
+            init_list(1);
+            packet('{list == 0 ? 32'h808c000a : 32'h828c000a, ISP,
+                     list == 0 ? 32'h94800440 : 32'h9801a476, TCW, 0, 0, 0, 0});
+            expect_fault = 1;
+            packet('{32'he0000000, X, Y, Z, 0, 0, Z, 0});
+            assert (fault && !strip_valid);
+            init_list(1);
+            expect_fault = 0;
+        end
         // An unsupported strip cannot be discarded on its first vertex.
         init_list(1);
         packet('{32'h80020000, 32'hd0000000, 32'h94880400, 0, 0, 0, 0, 0});

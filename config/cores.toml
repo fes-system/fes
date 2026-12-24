@@ -156,3 +156,11 @@ repo = "https://github.com/fes-system/N64_MiSTer"
 commit = "2ea9253168c9fbeb0ffff7a71b456ad4249df82d"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.megadrive"
+origin = "mister-port"
+repo = "https://github.com/fes-system/MegaDrive_MiSTer"
+commit = "59628fc69b43fcde894c3129c65dc50ece171283"
+boards = ["de25-nano"]
+release_scope = "held-back"
