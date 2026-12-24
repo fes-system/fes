@@ -38,6 +38,16 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def kit_identity(serial):
+    """kit_id, kssh name and MAC. Any other kit's come from its restore record, as in hil-de25-core.sh."""
+    if serial in KITS:
+        return KITS[serial]
+    record = json.loads(Path(os.environ['DE25_RESTORE_BASELINE']).read_text())
+    require(record['serial'] == serial, 'wrong restore baseline')
+    require(re.fullmatch(r'[0-9a-f]{2}(:[0-9a-f]{2}){5}', record['mac']), 'invalid MAC in the restore baseline')
+    return record['kit_id'], serial[-3:].upper(), record['mac']
+
+
 def menu_screen(ocr):
     """Recognize the launcher, including first-run setup in the pale Retro theme.
 
@@ -94,7 +104,7 @@ def capture_menu_ocr(serial, reader, prefix):
 
 
 def read_frame(serial, reader, source, prefix):
-    _, kit, mac = KITS[serial]
+    _, kit, mac = kit_identity(serial)
     digest = hashlib.sha256(reader).hexdigest()
     cmd = f'set -- {mac} {digest} {source}\n' + REMOTE
     result = subprocess.run([KSSH, kit, '-i', cmd], input=reader, capture_output=True, timeout=30)
@@ -146,7 +156,7 @@ def capture_menu(serial, reader, directory):
 
 
 def run(args, serial, baseline):
-    kit_id, _, _ = KITS[serial]
+    kit_id, _, _ = kit_identity(serial)
     require(baseline['serial'] == serial and baseline['kit_id'] == kit_id, 'wrong restore baseline')
     root = args.out / serial
     root.mkdir(exist_ok=True, parents=True)
@@ -193,7 +203,7 @@ def main():
     elif args.package or not args.snapshot:
         parser.error('MENU requires --snapshot only')
     serial = os.environ.get('DE25_SERIAL')
-    if serial not in KITS or not os.environ.get('DE25_RESTORE_BASELINE'):
+    if not serial or not os.environ.get('DE25_RESTORE_BASELINE'):
         parser.error('run inside the selected DE25 claim with DE25_SERIAL and DE25_RESTORE_BASELINE')
     baseline = json.loads(Path(os.environ['DE25_RESTORE_BASELINE']).read_text())
     print(run(args, serial, baseline))
