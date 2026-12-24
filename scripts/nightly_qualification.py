@@ -39,7 +39,7 @@ DE10_PC386_CHECK_INPUTS = (
     "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
     "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
 )
-DE10_PCXT_PROGRAM_INPUTS = (
+PCXT_PROGRAM_INPUTS = (
     "scripts/powerboat/nightly-pcxt-dos-smoke.py", "scripts/pcxt_dos_hil_acceptance.py",
     "scripts/de25_conformance.py", "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
 )
@@ -326,11 +326,13 @@ def hil_requirements(recipe):
             if recipe.core_id == "fes.pc386":
                 adapters += DE10_PC386_CHECK_INPUTS
             elif recipe.core_id == "fes.pcxt-dos":
-                adapters += DE10_PCXT_PROGRAM_INPUTS
+                adapters += PCXT_PROGRAM_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
                 adapters += (DE25_MENU_SMOKE_PATH,)
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += PCXT_PROGRAM_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)

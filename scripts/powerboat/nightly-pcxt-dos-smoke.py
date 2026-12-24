@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Run a DOS program on the claimed DE10 PC/XT package and see it return to DOS.
+"""Run a DOS program on the claimed PC/XT package and see it return to DOS.
 
-nightly-de10-smoke.py starts this after the ordinary core smoke and the boot
-prompt check. It boots the pinned FESCOM floppy, types the program's name,
-presses the key the program waits for and reads its result off the HDMI
-picture. The floppy is built here and must match its pinned SHA-256.
+nightly-de10-smoke.py and nightly-de25-smoke.py start this after the ordinary
+core smoke and the boot prompt check, and name the JSON file in the run's
+output that its result joins. It boots the pinned FESCOM floppy, types the
+program's name, presses the key the program waits for and reads its result off
+the picture: HDMI on a DE10, the unscaled frame API on a DE25. The floppy is
+built here and must match its pinned SHA-256.
 """
 import json
 import os
@@ -158,8 +160,7 @@ def main():
         receipt.update(Check(os.environ).run(), verdict="PASS")
     except Exception as error:  # noqa: BLE001 - every failure belongs in the receipt
         receipt["error"] = f"{type(error).__name__}: {error}"
-    # The boot prompt check wrote hil-check.json; the program's result joins it.
-    output = Path(os.environ["C_OUT"]) / "hil-check.json"
+    output = Path(os.environ["C_OUT"]) / sys.argv[1]
     output.write_text(json.dumps({**json.loads(output.read_text()), "dos_program": receipt}, indent=2) + "\n")
     print("PC/XT DOS program", receipt["verdict"], receipt.get("error", ""), flush=True)
     return 0 if receipt["verdict"] == "PASS" else 1

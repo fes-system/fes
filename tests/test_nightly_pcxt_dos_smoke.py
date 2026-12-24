@@ -69,6 +69,7 @@ class NightlyPcxtDosSmokeTest(unittest.TestCase):
         env = {"C_OUT": str(self.out), "C_PKG": f"/pkg/{self.package}.fcore", "C_TARGET": "kit-a",
                "C_VID": "video", "C_API": "http://127.0.0.1:1", "C_FOGCAST": "fogcast"}
         with patch.dict(smoke.os.environ, env), \
+                patch.object(smoke.sys, "argv", ["smoke", "hil-check.json"]), \
                 patch.object(smoke, "build_floppy", side_effect=lambda path: path), \
                 patch.object(smoke.conformance, "Host", return_value=host), \
                 patch.object(smoke.conformance, "grab", return_value=True), \
@@ -108,10 +109,26 @@ class NightlyPcxtDosSmokeTest(unittest.TestCase):
         self.assertEqual(smoke.program_result([*READY, smoke.PASS]), "ready")
         self.assertEqual(smoke.program_result([*READY, smoke.PASS, PROMPT]), "pass")
 
-    def test_the_de10_cell_binds_the_program_check(self):
-        adapters = nq.hil_requirements(nq.recipes.recipe_for("fes.pcxt-dos"))["smoke_adapters"]
-        self.assertTrue(set(nq.DE10_PCXT_PROGRAM_INPUTS) <= set(adapters))
-        self.assertNotIn(nq.DE10_PCXT_PROGRAM_INPUTS[0],
+    def test_reads_an_unscaled_frame(self):
+        font, screen = smoke.visual.load_font(), ["", *READY, "k", smoke.PASS, "", PROMPT]
+        pixels = bytearray(640 * 200 * 3)
+        for row, line in enumerate(screen):
+            for column, character in enumerate(line):
+                for y in range(8):
+                    for x in range(8):
+                        if font[ord(character) * 16 + y] & (0x80 >> x):
+                            at = ((row * 8 + y) * 640 + column * 8 + x) * 3
+                            pixels[at:at + 3] = b"\xaa\xaa\xaa"
+        frame = (640, 200, bytes(pixels))
+        lines = smoke.visual.read_anchored(frame, font, smoke.visual.find_prompt(*frame, font), frame[:2])
+        self.assertEqual([line.rstrip() for line in lines[:len(screen)]], screen)
+        self.assertEqual(smoke.program_result(lines), "pass")
+
+    def test_both_boards_bind_the_program_check(self):
+        for board in ("de10-nano", "de25-nano"):
+            recipe = nq.recipes.recipe_for("fes.pcxt-dos", board=board)
+            self.assertTrue(set(nq.PCXT_PROGRAM_INPUTS) <= set(nq.hil_requirements(recipe)["smoke_adapters"]))
+        self.assertNotIn(nq.PCXT_PROGRAM_INPUTS[0],
                          nq.hil_requirements(nq.recipes.recipe_for("fes.pong"))["smoke_adapters"])
 
 
