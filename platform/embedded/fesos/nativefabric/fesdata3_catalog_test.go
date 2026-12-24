@@ -755,9 +755,9 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 		t.Fatalf("NewProgramBackend: %v", err)
 	}
 
-	// Add two FESDATA3 user games: one for zx81 (has base core) and one for zx80 (no base core yet).
+	// Add two FESDATA3 user games: one ZX81 .p, one ZX80 .o in its own folder.
 	f.r.f.files.files["fesdata3/games/zx81/Manic.p"] = &fstest.MapFile{Data: []byte("manic-bytes")}
-	f.r.f.files.files["fesdata3/games/zx80/Quirks.p"] = &fstest.MapFile{Data: []byte("quirks-bytes")}
+	f.r.f.files.files["fesdata3/games/zx80/Quirks.o"] = &fstest.MapFile{Data: []byte("quirks-bytes")}
 
 	var scanned []FESData3UserGame
 	if err := f.s.RunWithStorage(ctx, func(runCtx context.Context) error {
@@ -785,18 +785,20 @@ func TestFESData3SystemsValidateAndScanAndRefresh(t *testing.T) {
 	if err := json.NewDecoder(gamesResp.Body).Decode(&list); err != nil {
 		t.Fatal(err)
 	}
-	var sawManic bool
+	var sawManic, sawQuirks bool
 	for _, g := range list.Games {
 		if g.ID == "zx81-manic" {
 			sawManic = true
 		}
+		sawQuirks = sawQuirks || g.ID == "zx81-quirks"
 	}
-	if !sawManic {
-		t.Fatalf("expected zx81-manic after RefreshFESData3Games, got %+v", list.Games)
+	if !sawManic || !sawQuirks {
+		t.Fatalf("expected zx81-manic and zx81-quirks after RefreshFESData3Games, got %+v", list.Games)
 	}
 
-	// Remove Manic.p and refresh: stale user entry must disappear while base entry stays.
+	// Remove both and refresh: stale user entries must disappear while base entry stays.
 	delete(f.r.f.files.files, "fesdata3/games/zx81/Manic.p")
+	delete(f.r.f.files.files, "fesdata3/games/zx80/Quirks.o")
 	if err := f.s.RunWithStorage(ctx, func(runCtx context.Context) error {
 		return b.RefreshFESData3Games(runCtx, f.r.f.store)
 	}); err != nil {

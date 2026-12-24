@@ -48,17 +48,16 @@ func roomsBackendFixture(t *testing.T) (*serviceFixture, *ProgramBackend, *hostc
 	if !ok {
 		t.Fatal("missing fes.zx81 spec")
 	}
-	zx80Spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx80")
-	if !ok {
-		t.Fatal("missing fes.zx80 spec")
-	}
+	// A second machine the kit admits by its interfaces alone.
+	otherSpec := zx81Spec
+	otherSpec.ID, otherSpec.StaticBus = "fes.jupiter", ""
 
 	zx81Req, zx81Files, _, _ := standardPackageFixture(t, loader, zx81Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
 	for k, v := range zx81Files {
 		f.files.files[k] = &fstest.MapFile{Data: v}
 	}
-	zx80Req, zx80Files, _, _ := standardPackageFixture(t, loader, zx80Spec, 1, packagestore.TapeRequest{}, packagestore.TapeRequest{})
-	for k, v := range zx80Files {
+	jupiterReq, jupiterFiles, _, _ := standardPackageFixture(t, loader, otherSpec, 1, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	for k, v := range jupiterFiles {
 		f.files.files[k] = &fstest.MapFile{Data: v}
 	}
 
@@ -88,13 +87,13 @@ func roomsBackendFixture(t *testing.T) (*serviceFixture, *ProgramBackend, *hostc
 	}
 	f.files.files[otherReq.Tape.Path] = &fstest.MapFile{Data: tapeData}
 
-	// Same title on ZX80 to exercise grouped=game & /api/v1/library/releases.
+	// Same title on another machine to exercise grouped=game & /api/v1/library/releases.
 	dupTape := packagestore.TapeRequest{
-		Path:   "fesdata3/games/zx80/Manic_Miner.p",
+		Path:   "fesdata3/games/jupiter/Manic_Miner.p",
 		SHA256: tapeDigest,
 		Size:   int64(len(tapeData)),
 	}
-	dupReq, dupFiles, _, _ := standardPackageFixture(t, loader, zx80Spec, 4, dupTape, packagestore.TapeRequest{})
+	dupReq, dupFiles, _, _ := standardPackageFixture(t, loader, otherSpec, 4, dupTape, packagestore.TapeRequest{})
 	for k, v := range dupFiles {
 		f.files.files[k] = &fstest.MapFile{Data: v}
 	}
@@ -102,9 +101,9 @@ func roomsBackendFixture(t *testing.T) (*serviceFixture, *ProgramBackend, *hostc
 
 	entries := []ProgramEntry{
 		{ID: "zx81", Title: "Sinclair ZX81", System: "zx81", Request: zx81Req},
-		{ID: "zx80", Title: "Sinclair ZX80", System: "zx80", Request: zx80Req},
+		{ID: "jupiter", Title: "Jupiter Ace", System: "jupiter", Request: jupiterReq},
 		{ID: "zx81-manic-miner", Title: "Manic Miner", System: "zx81", Request: zx81TapeReq},
-		{ID: "zx80-manic-miner", Title: "Manic Miner", System: "zx80", Request: dupReq},
+		{ID: "jupiter-manic-miner", Title: "Manic Miner", System: "jupiter", Request: dupReq},
 		{ID: "zx81-3d-maze", Title: "3D Maze", System: "zx81", Request: otherReq},
 	}
 	b, err := NewProgramBackend(f.s, entries)
@@ -121,7 +120,7 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 	// 1. Machines vs titles filtering + core_entry_kind echo.
 	machines, _, err := c.ListGames(ctx, hostclient.GameListQuery{
 		Platforms:     []string{"fpga"},
-		CoreIDs:       []string{"fes.zx81", "fes.zx80"},
+		CoreIDs:       []string{"fes.zx81", "fes.jupiter"},
 		CoreEntryKind: "machine",
 	})
 	if err != nil {

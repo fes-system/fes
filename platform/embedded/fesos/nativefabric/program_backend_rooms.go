@@ -593,7 +593,7 @@ func (b *ProgramBackend) handleLibrarySettings(r *http.Request) (*http.Response,
 	return programResponse(r, http.StatusOK, next)
 }
 
-// DefaultDE25CoreRecords returns built-in catalog metadata for the 13 DE25
+// DefaultDE25CoreRecords returns built-in catalog metadata for the 10 DE25
 // standard cores so Tenfoot Rooms UI shows families, labels, makers and hints
 // even when FES/COREREC.JSN is not staged on the card.
 func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
@@ -602,52 +602,17 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 			CoreID: "fes.zx81", Label: "Sinclair ZX81", System: "zx81", FamilyID: "zx81",
 			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
 			Standing: corecatalog.StandingSupported, ReleaseScope: corecatalog.ReleaseV1,
-			Description:  "PAL · 8 KiB BASIC · 1 KiB RAM",
+			Description:  "ZX81, ZX80, TS1000 and TS1500 · 16 KiB RAM, or as sold",
 			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 BASIC ROM"},
 			Presentation: &corecatalog.PresentationV2{
 				FamilyLabel: "Sinclair ZX81", Order: 10, Mark: "ZX81", Model: "ZX81",
-				Media: "Cassette .p", Hint: "Type LOAD \"\", then RUN.",
+				Media: "Cassette .p or .o", Hint: "ZX81: type LOAD \"\", then RUN. ZX80 (.o): press W, then Enter.",
 				Maker: "Sinclair", Year: "1981", Room: "example.core",
 				Facts: []corecatalog.FactV2{
-					{Label: "Memory", Value: "1K, or 16K with the RAM pack"},
+					{Label: "Models", Value: "ZX81, ZX80, Timex 1000 and Timex 1500"},
+					{Label: "Memory", Value: "16K, or what each model was sold with"},
 					{Label: "Saves", Value: "SAVE keeps your program as a new cassette"},
 				},
-			},
-		},
-		{
-			CoreID: "fes.zx80", Label: "Sinclair ZX80", System: "zx81", FamilyID: "zx81",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			Description:  "PAL · 4 KiB BASIC · 1 KiB RAM",
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 4 KiB ZX80 BASIC ROM"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "Sinclair ZX81", Order: 20, Mark: "ZX80", Model: "ZX80",
-				Media: "Cassette .p", Hint: "Choose a saved program before starting.",
-				Maker: "Sinclair", Year: "1980", Room: "example.core",
-			},
-		},
-		{
-			CoreID: "fes.ts1000", Label: "Timex Sinclair 1000", System: "zx81", FamilyID: "zx81",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			Description:  "NTSC · 8 KiB BASIC · 2 KiB RAM",
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB ZX81 or TS1000 ROM"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "Sinclair ZX81", Order: 30, Mark: "TS1000", Model: "TS1000",
-				Media: "Cassette .p", Hint: "Type LOAD \"\", then RUN.",
-				Maker: "Sinclair", Year: "1982", Room: "example.core",
-			},
-		},
-		{
-			CoreID: "fes.ts1500", Label: "Timex Sinclair 1500", System: "zx81", FamilyID: "zx81",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			Description:  "NTSC · 8 KiB BASIC · 16 KiB RAM",
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "an 8 KiB TS1500 ROM"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "Sinclair ZX81", Order: 40, Mark: "TS1500", Model: "TS1500",
-				Media: "Cassette .p", Hint: "Type LOAD \"\", then RUN.",
-				Maker: "Sinclair", Year: "1983", Room: "example.core",
 			},
 		},
 		{

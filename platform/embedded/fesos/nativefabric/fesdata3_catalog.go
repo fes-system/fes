@@ -47,9 +47,6 @@ type fesData3SelectionFile struct {
 var de25CoreTitles = map[string]string{
 	protocol.DreamcastCore: "Dreamcast",
 	"fes.zx81":           "ZX81",
-	"fes.zx80":           "ZX80",
-	"fes.ts1000":         "Timex Sinclair 1000",
-	"fes.ts1500":         "Timex Sinclair 1500",
 	"fes.spectrum":       "ZX Spectrum",
 	"fes.spectrum128":    "ZX Spectrum 128",
 	"fes.spectrum-plus3": "ZX Spectrum +3",
@@ -240,23 +237,11 @@ var fesData3SystemScans = []fesData3SystemScan{
 	},
 	{
 		system: "zx81",
-		dirs:   []string{FESData3GamesRoot + "/zx81"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "zx80",
-		dirs:   []string{FESData3GamesRoot + "/zx80"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "ts1000",
-		dirs:   []string{FESData3GamesRoot + "/ts1000"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
-	},
-	{
-		system: "ts1500",
-		dirs:   []string{FESData3GamesRoot + "/ts1500"},
-		rules:  []fesData3MediaRule{{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape}},
+		dirs:   []string{FESData3GamesRoot + "/zx81", FESData3GamesRoot + "/zx80", FESData3GamesRoot + "/ts1000", FESData3GamesRoot + "/ts1500"},
+		rules: []fesData3MediaRule{
+			{ext: ".p", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape},
+			{ext: ".o", minBytes: 1, maxBytes: packagestore.MaxRetainedTapeBytes, slot: fesMediaSlotTape},
+		},
 	},
 	{
 		system: "spectrum",

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
@@ -204,6 +205,34 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 		s.originals[o.Word] = words[o.Word]
 		words[o.Word] = choice.Value
 	}
+	return words
+}
+
+// zx81TapeModel starts the machine that can load the tape: a ZX80 program (a
+// .o file, or anything in the zx80 folder) needs the ZX80, and a .p file any
+// other model. Stop puts the player's own model back.
+func (s *launchSettings) zx81TapeModel(tape string, words []uint16) []uint16 {
+	const zx80 = 1
+	index := int(cg.FesComputerMachineModelModelIndex)
+	model := words[index]
+	if tape == "" {
+		return words
+	} else if strings.EqualFold(path.Ext(tape), ".o") || path.Dir(tape) == FESData3GamesRoot+"/zx80" {
+		model = zx80
+	} else if model == zx80 {
+		model = 0
+	}
+	if model == words[index] {
+		return words
+	}
+	words = slices.Clone(words)
+	if s.originals == nil {
+		s.originals = make(map[int]uint16)
+	}
+	if _, kept := s.originals[index]; !kept {
+		s.originals[index] = words[index]
+	}
+	words[index] = model
 	return words
 }
 

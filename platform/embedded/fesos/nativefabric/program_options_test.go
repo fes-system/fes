@@ -139,6 +139,20 @@ func TestMachineModelOptions(t *testing.T) {
 			t.Fatalf("%s: Stop kept the overrides: %v", game, words)
 		}
 	}
+	for tape, want := range map[string]uint16{
+		"": 1, "fesdata3/games/zx81/Maze.O": 1, "fesdata3/games/zx80/maze.p": 1, "fesdata3/games/zx81/maze.p": 0,
+	} {
+		s := launchSettings{target: target, profiles: profiles}
+		s.target.GameID = "maze"
+		saved := []uint16{2, 0, 0, 0}
+		words := s.zx81TapeModel(tape, s.machineWords(schema.Layout, saved))
+		if !slices.Equal(words, []uint16{want, 1, 0, 0}) {
+			t.Errorf("tape %q: words %v, want model %d", tape, words, want)
+		}
+		if s.removeOverrides(words); !slices.Equal(words, saved) {
+			t.Errorf("tape %q: Stop kept %v", tape, words)
+		}
+	}
 	for name, mutate := range map[string]func(*coreoptions.Schema){
 		"reserved word":   func(s *coreoptions.Schema) { s.Options[1].Word = 2 },
 		"value past 15":   func(s *coreoptions.Schema) { s.Options[0].Choices[1].Value = 16 },
