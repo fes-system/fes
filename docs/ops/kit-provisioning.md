@@ -367,7 +367,9 @@ one over SSH, and writes the restore record, the status file and
 - **Its record** is how its person left it. While the kit is free and idle, each
   pass brings it up to date. After a failed restore the kit stays out until its
   image, software, kernel and mounts match the record again. To accept its present state instead,
-  delete its `de25-NET…-STATUS.md`; the next pass adds it again.
+  delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
+- **Its status file** has the `joined-` prefix so that older copies of
+  `de25_pool.py`, which know nothing of joined kits, do not see the kit.
 
 `kssh` on Powerboat must accept a plain IPv4 address as the kit name, and look up
 a name it does not know in `kits/joined/`. Install `kit_join.py` next to
