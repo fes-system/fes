@@ -41,10 +41,11 @@ README = '''FES {version} for the {board}
    the card.
 2. Put the card in the board, connect HDMI and Ethernet, and switch it on.
 3. The first start sets up the card and takes a little longer.
-
-To check the download first, compare its SHA-256 with {name}.sha256.
+{first_start}To check the download first, compare its SHA-256 with {name}.sha256.
 Source code: https://github.com/fes-system/fes/tree/{revision}
 '''
+# What only one board's user has to do at the first start. The card has it too.
+FIRST_START = {'de10-nano': None, 'de25-nano': Path(__file__).resolve().parents[1] / 'image/de25-nano/START-HERE.txt'}
 VERSION = re.compile(r'[0-9A-Za-z][0-9A-Za-z.+-]{0,63}')
 REVISION = re.compile(r'[0-9a-f]{40}')
 
@@ -165,7 +166,9 @@ def pack(image, board, version, revision, output, *, level=6):
                    'download': {'file': name, 'size': packed.stat().st_size, 'sha256': packed_sha256},
                    'boot_volume_sha256': files}
         (bundle / 'release.json').write_text(json.dumps(release, indent=2, sort_keys=True) + '\n')
-        (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision))
+        first_start = f'\n{FIRST_START[board].read_text()}\n' if FIRST_START[board] else '\n'
+        (bundle / 'README.txt').write_text(README.format(version=version, board=board, name=name, revision=revision,
+                                                         first_start=first_start))
         bundle.rename(output)
     return release
 

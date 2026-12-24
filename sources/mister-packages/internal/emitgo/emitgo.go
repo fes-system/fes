@@ -57,7 +57,12 @@ func GenerateABI(abi *pack.ABIFile) (string, error) {
 		fmt.Fprintf(&b, "\t%sInterface%sID = %q\n", prefix, suffix, iface.ID)
 		fmt.Fprintf(&b, "\t%sInterface%sMajor uint16 = %d\n", prefix, suffix, iface.Major)
 		fmt.Fprintf(&b, "\t%sInterface%sMinor uint16 = %d\n", prefix, suffix, iface.Minor)
-		fmt.Fprintf(&b, "\t%sCapability%s uint32 = 0x%x\n", prefix, suffix, uint32(1)<<iface.CapabilityBit)
+		if abi.Major >= 2 {
+			fmt.Fprintf(&b, "\t%sCapability%s uint64 = 0x%x\n", prefix, suffix, uint64(1)<<iface.CapabilityBit)
+			fmt.Fprintf(&b, "\t%sCapability%sBit uint8 = %d\n", prefix, suffix, iface.CapabilityBit)
+		} else {
+			fmt.Fprintf(&b, "\t%sCapability%s uint32 = 0x%x\n", prefix, suffix, uint32(1)<<iface.CapabilityBit)
+		}
 	}
 	b.WriteString(")\n")
 	formatted, err := format.Source([]byte(b.String()))
@@ -89,7 +94,11 @@ func validateABISymbols(abi *pack.ABIFile) error {
 	}
 	for _, iface := range abi.Interfaces {
 		suffix := abiGoInterfaceSuffix(iface.ID)
-		for _, name := range []string{prefix + "Interface" + suffix + "ID", prefix + "Interface" + suffix + "Major", prefix + "Interface" + suffix + "Minor", prefix + "Capability" + suffix} {
+		names := []string{prefix + "Interface" + suffix + "ID", prefix + "Interface" + suffix + "Major", prefix + "Interface" + suffix + "Minor", prefix + "Capability" + suffix}
+		if abi.Major >= 2 {
+			names = append(names, prefix+"Capability"+suffix+"Bit")
+		}
+		for _, name := range names {
 			if err := add(name); err != nil {
 				return err
 			}

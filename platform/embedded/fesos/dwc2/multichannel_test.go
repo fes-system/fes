@@ -5413,3 +5413,107 @@ func TestMultiHostShortPacketXferComplWinsOverTrailingNAK(t *testing.T) {
 		t.Fatalf("(b) PollInto = (%x, %v), want %x", buf[:n], err, pktB)
 	}
 }
+
+func TestMultiHostBulkStallReturnsErrStall(t *testing.T) {
+	sim := newMultiChannelSim(1024, 16)
+	msc := &multiSimDevice{
+		speed: usb.SpeedHigh,
+		deviceDesc: []byte{
+			18, 1, 0, 2, 0, 0, 0, 64, 0xcd, 0xab, 0x34, 0x12, 0, 1, 0, 0, 0, 1,
+		},
+		configDesc: []byte{
+			9, 2, 32, 0, 1, 1, 0, 0x80, 50,
+			9, 4, 0, 0, 2, 0x08, 0x06, 0x50, 0,
+			7, 5, 0x81, 2, 0x00, 0x02, 0, // EP1 Bulk-IN 512B
+			7, 5, 0x02, 2, 0x00, 0x02, 0, // EP2 Bulk-OUT 512B
+		},
+		inQueues:       map[uint8][][]byte{},
+		outLog:         map[uint8][][]byte{},
+		stallEP:        map[uint8]bool{},
+		clearHaltCount: map[uint8]int{},
+	}
+	sim.attachRoot(msc)
+	host, err := OpenMulti(sim, Config{PHYClockHz: 60000000})
+	if err != nil {
+		t.Fatalf("OpenMulti: %v", err)
+	}
+	ev, ok := host.NextEvent()
+	if !ok || ev.Kind != usb.DeviceAttached {
+		t.Fatalf("expected MSC attach event, got %+v ok=%v", ev, ok)
+	}
+	addr := ev.Device.Address
+	iface, ok := ev.Device.Config.FindInterface(0x08, 0x06, 0x50)
+	if !ok {
+		t.Fatal("missing MSC interface")
+	}
+	inEP, _ := iface.FindEndpoint(usb.TransferBulk, true)
+	outEP, _ := iface.FindEndpoint(usb.TransferBulk, false)
+
+	// 1. Bulk-IN STALL wraps usb.ErrStall without faulting MultiHost.
+	msc.stallEP[1] = true
+	inPipe, err := host.OpenPipe(addr, inEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(in): %v", err)
+	}
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(in stall arm): %v", err)
+	}
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(in stall complete): %v", err)
+	}
+	var buf [512]byte
+	if _, err := inPipe.PollInto(buf[:]); !errors.Is(err, usb.ErrStall) {
+		t.Fatalf("Bulk-IN PollInto err = %v, want usb.ErrStall", err)
+	}
+	if host.fault != nil {
+		t.Fatalf("Bulk-IN STALL unexpectedly faulted host: %v", host.fault)
+	}
+	if err := inPipe.Close(); err != nil {
+		t.Fatalf("inPipe.Close: %v", err)
+	}
+	msc.stallEP[1] = false
+	if _, err := host.ControlTransfer(addr, 0x02, 0x01, 0, uint16(inEP.Address), nil); err != nil {
+		t.Fatalf("CLEAR_FEATURE(in): %v", err)
+	}
+	inPipe, err = host.OpenPipe(addr, inEP)
+	if err != nil {
+		t.Fatalf("reopen inPipe: %v", err)
+	}
+	sim.mu.Lock()
+	msc.inQueues[1] = append(msc.inQueues[1], []byte("USBSok"))
+	sim.mu.Unlock()
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(in recover arm): %v", err)
+	}
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(in recover complete): %v", err)
+	}
+	n, err := inPipe.PollInto(buf[:])
+	if err != nil || string(buf[:n]) != "USBSok" {
+		t.Fatalf("recovered Bulk-IN PollInto = (%q, %v), want USBSok", string(buf[:n]), err)
+	}
+	_ = inPipe.Close()
+
+	// 2. Bulk-OUT STALL wraps usb.ErrStall without faulting MultiHost.
+	msc.stallEP[2] = true
+	outPipe, err := host.OpenPipe(addr, outEP)
+	if err != nil {
+		t.Fatalf("OpenPipe(out): %v", err)
+	}
+	if err := outPipe.Write([]byte("hello")); err != nil {
+		t.Fatalf("outPipe.Write: %v", err)
+	}
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(out stall arm): %v", err)
+	}
+	if err := host.Service(); err != nil {
+		t.Fatalf("Service(out stall complete): %v", err)
+	}
+	if _, err := outPipe.WriteDone(); !errors.Is(err, usb.ErrStall) {
+		t.Fatalf("Bulk-OUT WriteDone err = %v, want usb.ErrStall", err)
+	}
+	if host.fault != nil {
+		t.Fatalf("Bulk-OUT STALL unexpectedly faulted host: %v", host.fault)
+	}
+	_ = outPipe.Close()
+}

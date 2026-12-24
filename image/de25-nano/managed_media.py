@@ -32,6 +32,8 @@ FAT_LABEL = 'FESDATA'
 # Keep the 2 GiB partition and require its exact 16-sector zero tail.
 FAT_FS_SECTORS = (FAT_BYTES // SECTOR) // 63 * 63
 FAT_FS_BYTES = FAT_FS_SECTORS * SECTOR
+FLASH_SETUP = '/usr/share/fes-flash-setup/manifest.json'  # in the factory image
+START_HERE = Path(__file__).resolve().parent / 'START-HERE.txt'
 
 
 @dataclass(frozen=True)
@@ -160,6 +162,10 @@ def owned_files(inputs, manifest, *, boot_script_path=None):
              '/idle.rbf': inputs.idle,
              f'/fogcast/releases/images/{identity}.img': inputs.factory,
              f'/fogcast/releases/manifests/{identity}.json': inputs.manifest}
+    # The first thing a user of a new board sees on a computer. The factory image
+    # says if it has the flash setup that this text explains.
+    if 'Type: regular' in media.run('debugfs', '-R', 'stat ' + FLASH_SETUP, inputs.factory):
+        owned['/' + START_HERE.name] = START_HERE
     if inputs.boot_splash is not None:
         owned['/' + boot_script.SPLASH_FILENAME] = inputs.boot_splash
     if inputs.agent_config:

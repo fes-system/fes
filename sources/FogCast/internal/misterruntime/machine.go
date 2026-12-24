@@ -38,8 +38,7 @@ type floppyRequest struct {
 }
 
 func (f floppyRequest) valid() bool {
-	drive, ok := protocol.PcFloppyDrive(f.Size)
-	return ok && drive == f.Unit && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
+	return protocol.PcFloppyUnitTakes(f.Unit, f.Size) && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
 }
 
 type cdImageRequest struct {

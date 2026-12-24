@@ -1306,6 +1306,10 @@ game and its own base image, whichever drive holds it; the runtime saves it
 before a swap or eject and at Stop. A write-protected disk binds no saved
 image.
 
+A package that also declares `fes.media.pc-floppy-adf` has an Amiga's drives,
+DF0: and DF1: on the same units. Both take an `.adf` of exactly 901,120 bytes
+and no PC image, and a PC's drives take no ADF.
+
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-entry 'MS-DOS 6.22 setup' PACKAGE_ID floppy DISK1_MEDIA_ID
 fogcast --api http://127.0.0.1:8787 --json insert-floppy A GAME_ID BASE_MEDIA_ID

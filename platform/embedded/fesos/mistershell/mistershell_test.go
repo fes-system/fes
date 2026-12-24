@@ -72,6 +72,11 @@ type fakeShellIO struct {
 	displayCrop960   bool
 	displaySlot      uint16
 	displaySeq       uint32
+
+	audioCapMagic    uint32
+	audioCapOverflow bool
+	audioCapFIFO     []uint32
+	audioCapClears   int
 }
 
 func newFakeShellIO(config string, wide bool) *fakeShellIO {
@@ -126,6 +131,19 @@ func (f *fakeShellIO) Read32(offset uint32) (uint32, error) {
 		v := f.uart[0]
 		f.uart = f.uart[1:]
 		return v, nil
+	case g.FesMisterShellAudioCapCsrOffset:
+		csr := (f.audioCapMagic << 16) | uint32(len(f.audioCapFIFO))&g.FesMisterShellAudioCapLevelMask
+		if f.audioCapOverflow {
+			csr |= g.FesMisterShellAudioCapOverflow
+		}
+		return csr, nil
+	case g.FesMisterShellAudioCapPopOffset:
+		if len(f.audioCapFIFO) == 0 {
+			return 0, nil
+		}
+		v := f.audioCapFIFO[0]
+		f.audioCapFIFO = f.audioCapFIFO[1:]
+		return v, nil
 	default:
 		return 0, errors.New("unexpected read offset")
 	}
@@ -145,6 +163,13 @@ func (f *fakeShellIO) Write32(offset, value uint32) error {
 		return f.writeGpoLocked(value)
 	case g.FesMisterShellDisplayOffset:
 		return f.writeDisplayLocked(value)
+	case g.FesMisterShellAudioCapCsrOffset:
+		if value&g.FesMisterShellAudioCapClear != 0 {
+			f.audioCapClears++
+			f.audioCapFIFO = nil
+			f.audioCapOverflow = false
+		}
+		return nil
 	default:
 		return errors.New("unexpected write offset")
 	}

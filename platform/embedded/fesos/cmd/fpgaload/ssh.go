@@ -30,6 +30,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
@@ -37,6 +38,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/fesos/usb"
+	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	"github.com/fes-system/fes/platform/embedded/fesos/wdt"
 	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/sources/software/ui/tenfoot"
@@ -69,6 +71,7 @@ type programShellRuntime struct {
 	mu           sync.RWMutex
 	hub          *usbhub.Hub
 	busHost      usb.BusHost
+	usbStorage   *usbstorage.Manager
 	frameCapture *shell.FrameCapture
 	directFrame  func() (*image.RGBA, string)
 	backend      *nativefabric.ProgramBackend
@@ -93,6 +96,25 @@ func (r *programShellRuntime) getHub() *usbhub.Hub {
 	h := r.hub
 	r.mu.RUnlock()
 	return h
+}
+
+func (r *programShellRuntime) setUSBStorage(m *usbstorage.Manager) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.usbStorage = m
+	r.mu.Unlock()
+}
+
+func (r *programShellRuntime) getUSBStorage() *usbstorage.Manager {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	m := r.usbStorage
+	r.mu.RUnlock()
+	return m
 }
 
 func (r *programShellRuntime) setFrameCapture(fc *shell.FrameCapture, directFn func() (*image.RGBA, string)) {
@@ -151,13 +173,21 @@ func (r *programShellRuntime) sshStatus() (bool, string) {
 	return running, addr
 }
 
-func (r *programShellRuntime) stopSession(ctx context.Context) error {
+func (r *programShellRuntime) getBackend() *nativefabric.ProgramBackend {
 	if r == nil {
-		return errors.New("backend unavailable")
+		return nil
 	}
 	r.mu.RLock()
 	b := r.backend
 	r.mu.RUnlock()
+	return b
+}
+
+func (r *programShellRuntime) stopSession(ctx context.Context) error {
+	if r == nil {
+		return errors.New("backend unavailable")
+	}
+	b := r.getBackend()
 	if b == nil {
 		return errors.New("backend unavailable")
 	}
@@ -180,6 +210,7 @@ type programShellDeps struct {
 	lease          *sdcontrol.Session
 	storageMetrics *block.Metrics
 	pkgStore       *agentapi.FATPackageStore
+	store          *packagestore.Store
 	g              *gic.Controller
 	wdtSup         *wdt.Supervisor
 	hdmiCtrl       *adv7513.HDMIController
@@ -422,6 +453,65 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			ExtraStatFS:    extraStatFS,
 			ProtectedRoots: []string{nativefabric.FESData3MountPrefix},
 		})
+		if deps.runtime != nil {
+			var usbFSMu sync.Mutex
+			var cachedUSBVol *fat.Volume
+			var cachedUSBRO bool
+			var cachedUSBFS shell.FS
+			vfs = shell.NewMountFS(vfs, shell.DynamicMount{
+				Name: "usb0",
+				Resolve: func() shell.FS {
+					mgr := deps.runtime.getUSBStorage()
+					if mgr == nil {
+						return nil
+					}
+					vol, ok := mgr.MountedVolume()
+					if !ok || vol == nil {
+						usbFSMu.Lock()
+						cachedUSBVol = nil
+						cachedUSBFS = nil
+						usbFSMu.Unlock()
+						return nil
+					}
+					ro := !mgr.Status().Writable
+					usbFSMu.Lock()
+					defer usbFSMu.Unlock()
+					if cachedUSBVol == vol && cachedUSBRO == ro && cachedUSBFS != nil {
+						return cachedUSBFS
+					}
+					cachedUSBVol = vol
+					cachedUSBRO = ro
+					cachedUSBFS = shell.NewVolumeFS(vol, shell.VolumeFSOptions{
+						RootMount:  "/usb0",
+						RootFSType: "fat32",
+						ReadOnly:   ro,
+						RunWithStorage: func(rCtx context.Context, fn func(context.Context) error) error {
+							return mgr.RunWithMount(rCtx, func(_ context.Context, cur *fat.Volume) error {
+								if cur != vol {
+									return usbstorage.ErrDetached
+								}
+								return fn(rCtx)
+							})
+						},
+					})
+					return cachedUSBFS
+				},
+			})
+		}
+	}
+
+	refreshLibrary := func(rCtx context.Context) error {
+		if deps.store == nil || deps.runtime == nil {
+			return errors.New("library refresh unavailable")
+		}
+		backend := deps.runtime.getBackend()
+		if backend == nil {
+			return errors.New("library refresh unavailable")
+		}
+		return backend.RefreshCorePackages(rCtx, deps.store)
+	}
+	canRefreshLibrary := func() bool {
+		return deps.store != nil && deps.runtime != nil && deps.runtime.getBackend() != nil
 	}
 
 	var listPackages func(context.Context) ([]shell.PackageSummary, error)
@@ -456,10 +546,39 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			return out, err
 		}
 		pkgOps = &shell.PackageOps{
+			Install: func(pCtx context.Context, data []byte, selectAfter bool) (shell.PackageInstallResult, error) {
+				var res shell.PackageInstallResult
+				err := runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					insp, created, err := deps.pkgStore.Install(rCtx, int64(len(data)), bytes.NewReader(data))
+					if err != nil {
+						return err
+					}
+					res.CoreID = insp.Descriptor.Core.ID
+					res.Version = insp.Descriptor.Core.Version
+					res.PackageID = insp.PackageID
+					res.Created = created
+					if selectAfter {
+						if apiErr := deps.pkgStore.Select(rCtx, res.CoreID, protocol.KitCoreSelectionRequest{PackageID: res.PackageID}); apiErr != nil {
+							return errors.New(apiErr.Message)
+						}
+						res.Selected = true
+					}
+					if canRefreshLibrary() {
+						if refErr := refreshLibrary(rCtx); refErr != nil {
+							res.RefreshWarning = refErr.Error()
+						}
+					}
+					return nil
+				})
+				return res, err
+			},
 			Select: func(pCtx context.Context, coreID, packageID string) error {
 				return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 					if apiErr := deps.pkgStore.Select(rCtx, coreID, protocol.KitCoreSelectionRequest{PackageID: packageID}); apiErr != nil {
 						return errors.New(apiErr.Message)
+					}
+					if canRefreshLibrary() {
+						_ = refreshLibrary(rCtx)
 					}
 					return nil
 				})
@@ -478,9 +597,22 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 					if apiErr := deps.pkgStore.Remove(rCtx, packageID, protected); apiErr != nil {
 						return errors.New(apiErr.Message)
 					}
+					if canRefreshLibrary() {
+						_ = refreshLibrary(rCtx)
+					}
 					return nil
 				})
 			},
+		}
+	}
+	if deps.store != nil && deps.runtime != nil {
+		if pkgOps == nil {
+			pkgOps = &shell.PackageOps{}
+		}
+		pkgOps.Refresh = func(pCtx context.Context) error {
+			return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				return refreshLibrary(rCtx)
+			})
 		}
 	}
 
@@ -747,6 +879,33 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				}
 			}
 			return out, true
+		},
+		USBStorageStatus: func() (shell.USBStorageStatus, bool) {
+			mgr := deps.runtime.getUSBStorage()
+			if mgr == nil {
+				return shell.USBStorageStatus{}, false
+			}
+			ds := mgr.Status()
+			return shell.USBStorageStatus{
+				Present:    ds.Present,
+				Mounted:    ds.Mounted,
+				Ejected:    ds.Ejected,
+				Address:    ds.Address,
+				Vendor:     ds.Vendor,
+				Product:    ds.Product,
+				Label:      ds.Label,
+				TotalBytes: ds.TotalBytes,
+				FreeBytes:  ds.FreeBytes,
+				Writable:   ds.Writable,
+				Error:      ds.Error,
+			}, true
+		},
+		USBStorageEject: func(eCtx context.Context) error {
+			mgr := deps.runtime.getUSBStorage()
+			if mgr == nil {
+				return errors.New("USB storage manager unavailable")
+			}
+			return mgr.Eject(eCtx)
 		},
 		BTStatus: func() (shell.BTSummary, bool) {
 			hub := deps.runtime.getHub()
@@ -1421,6 +1580,11 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopService
 		data, err := vfs.ReadFile(sRel)
 		if err != nil {
 			return err
+		}
+		if dir := path.Dir(dRel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
 		}
 		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
 			return err

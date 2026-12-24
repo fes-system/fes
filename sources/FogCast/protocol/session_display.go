@@ -97,15 +97,16 @@ func SessionDisplayCapable(p *CorePackageStatus) bool {
 	if p == nil {
 		return false
 	}
+	coreV2 := activeCoreV2(p)
 	simple := p.ABI == (RuntimeContract{ID: "fes.simple-computer", Major: 1})
 	computer := ComputerMediaABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor))
 	misterShell := misterShellMachine(p)
-	if !simple && !computer && !applicationMachine(p) && !misterShell {
+	if !coreV2 && !simple && !computer && !applicationMachine(p) && !misterShell {
 		return false
 	}
 	ddr, display, allocated, plane := false, false, false, false
 	for _, i := range p.ActiveInterfaces {
-		if (computer || misterShell) && i.ID == "fes.fabric.de25-scanout" && i.Major == 1 && i.Minor == 3 {
+		if (coreV2 || computer || misterShell) && i.ID == "fes.fabric.de25-scanout" && i.Major == 1 && i.Minor == 3 {
 			allocated = true
 		}
 		if i.Major != 1 || i.Minor != 0 {
@@ -115,7 +116,9 @@ func SessionDisplayCapable(p *CorePackageStatus) bool {
 		case "fes.memory.hps-ddr":
 			ddr = true
 		case "fes.video.session-display":
-			display = true
+			display = display || !coreV2
+		case "fes.video.overlay":
+			display = display || coreV2
 		case "fes.fabric.video.display-plane":
 			plane = true
 		}
@@ -143,8 +146,8 @@ func (b DevelopmentMediaBinding) MatchesSessionDisplay(s Status) bool {
 	if !SessionDisplayCapable(s.CorePackage) {
 		return false
 	}
-	// A cartridge machine or MiSTer shell has no unit-0 computer medium; its plane is the whole contract.
-	if applicationMachine(s.CorePackage) || misterShellMachine(s.CorePackage) {
+	// A cartridge machine, MiSTer shell, or fes.core 2.0 session has no unit-0 computer medium; its plane is the whole contract.
+	if applicationMachine(s.CorePackage) || misterShellMachine(s.CorePackage) || activeCoreV2(s.CorePackage) {
 		return true
 	}
 	// Preserve the existing blob and ZX81 tape paths. Other supported computers

@@ -589,6 +589,9 @@ module fes_i486dx_x87_trans (
                         end
                         U_PREM: begin
                             pc <= pc;
+                            // Load b_val unconditionally (S_SEC never reads it) and compare xe < ye directly
+                            // so prem_d / xm_above_q stay off b_val's 80-bit clock-enable and data-mux paths.
+                            b_val[64:0] <= (xe < ye) ? {ym, 1'b0} : {1'b0, ym};
                             if (ye == 18'sd16384 || prem_d < -18'sd1 || (prem_d == -18'sd1 && !(u_a[0] && xm_above_q))) begin
                                 fin_zero <= 1'b0;
                                 sign_r <= xs;
@@ -599,7 +602,6 @@ module fes_i486dx_x87_trans (
                                 prem <= 1'b1;
                                 p_one <= u_a[0] && prem_d < 18'sd64;
                                 prem_part <= prem_d >= 18'sd64;
-                                b_val[64:0] <= prem_d < 18'sd0 ? {ym, 1'b0} : {1'b0, ym};
                                 exp_r <= exp_add2 - {11'd0, prem_n};
                                 acc <= 67'd0;
                                 a_val[63:0] <= xm;
@@ -618,8 +620,8 @@ module fes_i486dx_x87_trans (
                         U_FIN: begin
                             pc <= pc;
                             second_mode <= u_secm;
+                            b_val <= b_now;
                             if (fin_backend) begin
-                                b_val <= b_now;
                                 state <= S_ISSUE;
                             end else begin
                                 fin_zero <= is_zero(a_val);

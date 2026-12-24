@@ -1,13 +1,16 @@
 """Kit families. Kits of one type are interchangeable.
 
 DE10-Nano kits are A and B. DE25-Nano kits are J8G (serial TRWU8J8G) and
-CBL (serial TRWU8CBL). A receipt from any kit of the required type satisfies
-that type. DE10 and DE25 are not substitutes for each other.
+CBL (serial TRWU8CBL), and those that joined the pool by themselves
+(scripts/powerboat/kit_join.py), whose serial is NET and six digits of their
+network address. A receipt from any kit of the required type satisfies that type. DE10 and DE25 are not substitutes for each other.
 
 The HIL planner's ``kit_targets`` lists the type name and the historical
 individual names (A, B, D25) so readers that still match those strings keep
 working. ``kit_types`` is the type list alone.
 """
+
+import re
 
 DE10 = "DE10"
 DE25 = "DE25"
@@ -24,6 +27,7 @@ _DE25 = frozenset({
     "TRWU8J8G", "TRWU8CBL",
     "DE25-J8G", "DE25-CBL",
 })
+JOINED_SERIAL = re.compile(r"NET[0-9A-F]{6}")
 
 
 def kit_type(name):
@@ -33,7 +37,7 @@ def kit_type(name):
     token = name.strip().upper().replace("_", "-")
     if token in _DE10:
         return DE10
-    if token in _DE25:
+    if token in _DE25 or JOINED_SERIAL.fullmatch(token):
         return DE25
     return None
 

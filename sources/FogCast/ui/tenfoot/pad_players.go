@@ -157,6 +157,9 @@ func (a *App) forgetPadLocked(player uint8, now time.Time) {
 		}
 	}
 	a.playPadPair.drop(player, &a.playPadChordSince, now)
+	if int(player) < len(a.playPadSetupSince) {
+		a.playPadSetupSince[player] = time.Time{}
+	}
 }
 
 // suppressPadLocked swallows the rest of one pad's held buttons once its

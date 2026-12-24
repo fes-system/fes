@@ -20,6 +20,8 @@ profiles:
         major: 1
       - id: fes.computer
         major: 1
+      - id: fes.core
+        major: 2
   - id: mister-megadrive-v1
     diagnostic_only: false
     abis:

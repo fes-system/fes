@@ -457,6 +457,10 @@ public:
 	}
 	bool KeyboardPending() override { return hardware_->KeyboardPending(); }
 	Error ServiceKeyboard() override { return hardware_->ServiceKeyboard(); }
+	Error ServiceConsole(std::vector<ConsoleLine>* lines) override
+	{
+		return hardware_->ServiceConsole(lines);
+	}
 	Error InsertComputerMedia(std::uint8_t unit, const std::string& path,
 		std::uint32_t size) override
 	{
