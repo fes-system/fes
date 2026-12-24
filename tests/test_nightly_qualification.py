@@ -267,6 +267,17 @@ class NightlyTest(unittest.TestCase):
         self.run_batch()
         self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
 
+    def test_distribution_nightly_requests_name_their_pins_for_the_kit(self):
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all("distribution" not in r for _b, r in self.requests()))
+        for path in (self.store / "requests").iterdir():
+            path.unlink()
+        self.patch(nightly, "distribution_commit", return_value="d" * 40)
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all(r["distribution"] == "d" * 40 for _b, r in self.requests()))
+
     def pin_family(self, commit="c" * 40, assembled="a" * 40, fes_ref="1" * 40):
         """Pin a native family 'demo' whose one core builds in a fake assembled tree."""
         self.natives = [nightly.cores.Native("demo", "https://github.com/fes-system/fes-demo", commit)]

@@ -450,6 +450,13 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
+def distribution_commit():
+    """The distribution commit whose pins this run qualifies, or None in fes's own nightly."""
+    if cores.DISTRIBUTION == ROOT:
+        return None
+    return subprocess.check_output(["git", "-C", cores.DISTRIBUTION, "rev-parse", "HEAD"], text=True).strip()
+
+
 def distribution_checkout():
     """Shell lines that check this distribution's commit out on a build host (ADR 0015)."""
     if cores.DISTRIBUTION == ROOT:
@@ -462,7 +469,7 @@ def distribution_checkout():
         raise ValueError("a DE25 build needs a clean distribution checkout")
     return ["git init -q {run}/distribution",
             shlex.join(["git", "-C", "{run}/distribution", "fetch", "-q", "--depth=1",
-                        ask("remote", "get-url", "origin"), ask("rev-parse", "HEAD")]),
+                        ask("remote", "get-url", "origin"), distribution_commit()]),
             "git -C {run}/distribution checkout -q --detach FETCH_HEAD",
             "export FES_DISTRIBUTION={run}/distribution"]
 
@@ -587,6 +594,10 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    # The kit reads this cell's recipe from the same pins (ADR 0015).
+    distribution = distribution_commit()
+    if distribution is not None:
+        request["distribution"] = distribution
     if native:
         request["native"] = request_native(native)
         if result["sources"]["misteross"] != native["assembled"]:
