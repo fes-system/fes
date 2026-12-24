@@ -95,6 +95,19 @@ completion path; uncertain transfers retain their storage. Unknown frees warn
 without corrupting the global buffer list, and teardown leaves the DMA API's
 domain under framework ownership.
 
+The manager's four service buffers hold 4 MiB each in this profile, not the
+vendor's 512 KiB, so a whole DE25 core fits one (the largest so far has
+4,161,536 bytes). The boot firmware then queues all of it for the SDM in one
+secure call, as four blocks of up to 1,048,560 bytes. In 512 KiB buffers a
+2 MB core took four calls. Each came only after a copy and a thread switch to
+CPU 0, while the SDM uses up such a piece in about 4 ms, so a busy CPU could
+leave it without data in the middle of a core. In the three failed loads that
+the kits have logged (issue 96), the pieces ended 10 to 20 ms later than usual.
+A core above 4,194,240 bytes still needs another call, which is due once the
+SDM has taken the first block and has about 24 ms of data left. The buffers
+take 16 MiB at boot, before 2 MiB. They are mapped through the SMMU, so they
+need no contiguous memory.
+
 This adapts [Altera's upstream coherent-buffer support](https://github.com/torvalds/linux/commit/e71c3dea1f60fc9039120f62965bfa6b0bb5a2d1)
 to the locked Terasic driver's existing raw-IOVA completion lookup and SMC
 offset convention. The source hashes bind both suppliers together. The
