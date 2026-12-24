@@ -10,11 +10,10 @@
 // video is scanned in the 74.25 MHz HDMI domain; audio leaves through the
 // shared 12.288 MHz I2S serializer. Socket 1 is the ROM window and socket 2
 // is the I/O window. Both are vacant here; a linked card replaces the
-// vacant response.
+// vacant response. The fes.machine.model setting chooses the machine: bits
+// [1:0] are the video region (C64_REGION_*) and bit [2] fits the MOS8580.
 module top #(
-    parameter [127:0] BUILD_ID = `FES_C64_BUILD_ID,
-    parameter integer NTSC = 0,
-    parameter bit SID_8580 = 0
+    parameter [127:0] BUILD_ID = `FES_C64_BUILD_ID
 ) (
     input  wire        FPGA_CLK1_50,
     output wire        HDMI_TX_CLK,
@@ -67,9 +66,15 @@ module top #(
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, display_response_data;
+    wire storage_request, storage_response_valid, storage_response_error, execution_accepted;
+    wire [6:0] storage_opcode;
+    wire [7:0] storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire [3:0] model;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_C64_DISK(1),
         .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
         .MEDIA_AW(18),
         .UNIT0_MIN(`FES_COMPUTER_C64_DISK_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_C64_DISK_BYTES)
@@ -88,9 +93,19 @@ module top #(
         .display_response_valid(display_response_valid),
         .display_response_error(display_response_error),
         .display_response_data(display_response_data), .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
-        .execution_accepted()
+        .storage_request(storage_request), .storage_opcode(storage_opcode),
+        .storage_index(storage_index), .storage_argument(storage_argument),
+        .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error),
+        .storage_response_data(storage_response_data),
+        .execution_accepted(execution_accepted)
+    );
+    fes_machine_model #(.MODEL_MAX(4'd5), .MEMORY_MAX(4'd0)) settings (
+        .clk(clk_sys), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+        .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .model(model), .memory()
     );
 
     wire [`C64_BUS_REQ-1:0] slot1_request, slot2_request;
@@ -99,8 +114,9 @@ module top #(
     wire de, hsync, vsync;
     wire signed [15:0] audio_sample;
     /* verilator lint_off PINCONNECTEMPTY */
-    c64_machine #(.NTSC(NTSC), .SID_8580(SID_8580)) machine (
+    c64_machine machine (
         .clk_sys(clk_sys), .reset(exec_reset),
+        .region(model[1:0]), .sid_8580(model[2]),
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
         .media_write_addr(media_write_addr), .media_write_data(media_write_data),
         .media_write_enable(media_write_enable),

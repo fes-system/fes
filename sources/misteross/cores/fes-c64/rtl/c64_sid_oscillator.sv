@@ -20,10 +20,11 @@ module c64_sid_oscillator #(
     // Phi still advances the accumulator, noise shift and hard sync. The
     // caller must keep writes and the next Phi out of the stage window and
     // leave one idle edge after every finish before the next Phi.
-    parameter bit SEQUENCED = 1'b0,
-    parameter bit SID_8580 = 1'b0
+    parameter bit SEQUENCED = 1'b0
 ) (
     input wire clk, reset, phi, we, stage,
+    // The die: 0 is the MOS6581 and 1 the MOS8580. It changes only in reset.
+    input wire sid_8580,
     output wire lookup_request,
     output wire [11:0] lookup_index,
     output wire lookup_ring_xor,
@@ -38,8 +39,6 @@ module c64_sid_oscillator #(
     output reg [11:0] clocked_waveform,
     output wire [7:0] osc
 );
-    localparam integer RESET_BITS = SID_8580 ? 22 : 16;
-    localparam integer FADE_BITS = SID_8580 ? 23 : 18;
     typedef struct packed {
         logic [23:0] phase;
         logic msb_rising;
@@ -48,8 +47,8 @@ module c64_sid_oscillator #(
         logic [7:0] control;
         logic [22:0] lfsr;
         logic [1:0] shift_pipe;
-        logic [RESET_BITS-1:0] reset_count;
-        logic [FADE_BITS-1:0] fade_count;
+        logic [21:0] reset_count;
+        logic [22:0] fade_count;
         logic [11:0] pulse;
         logic [11:0] wave;
         logic [11:0] tri_saw_pipeline, osc3;
@@ -88,7 +87,7 @@ module c64_sid_oscillator #(
     assign msb_rising=q.control[3] ? q.msb_rising : (!q.phase[23] && phase_advanced[23]);
     assign sync_enabled=q.control[1];
     assign waveform=q.wave;
-    assign osc=SID_8580 ? q.osc3[11:4] : q.wave[11:4];
+    assign osc=sid_8580 ? q.osc3[11:4] : q.wave[11:4];
     function automatic [11:0] noise_bits(input [22:0] sr);
         noise_bits={sr[20],sr[18],sr[14],sr[11],sr[9],sr[5],sr[2],sr[0],4'b0};
     endfunction
@@ -106,7 +105,7 @@ module c64_sid_oscillator #(
                     if(t.reset_count==0) begin
                         t.lfsr=t.lfsr|23'd1;
                         t.lfsr=t.lfsr|(t.lfsr<<1);
-                        if(t.lfsr!=23'h7fffff) t.reset_count=RESET_BITS'(SID_8580 ? 315000 : 1000);
+                        if(t.lfsr!=23'h7fffff) t.reset_count=sid_8580 ? 22'd315000 : 22'd1000;
                     end
                 end
                 t.pulse=12'hfff;
@@ -134,7 +133,7 @@ module c64_sid_oscillator #(
         end
     endfunction
     function automatic pre_writeback(input [3:0] before_wave, after_wave);
-        if (SID_8580)
+        if (sid_8580)
             pre_writeback = before_wave > 8 && (before_wave != 12 || after_wave == 9 || after_wave == 14);
         else
             pre_writeback = before_wave > 8 && before_wave != 12 &&
@@ -166,7 +165,7 @@ module c64_sid_oscillator #(
         begin
             output_wave = gated_wave(s,base);
             if(s.control[7:6]==2'b11) begin
-                if (SID_8580)
+                if (sid_8580)
                     output_wave = output_wave < 12'hfc0 ? output_wave & (output_wave << 1) : 12'hfc0;
                 else
                     output_wave = output_wave < 12'hf00 ? 12'h000 :
@@ -177,19 +176,21 @@ module c64_sid_oscillator #(
     // Single-edge selection with local table lookups (direct mode).
     function automatic [11:0] selected_wave(input state_t s, input source_high);
         reg ring_active;
+        reg [11:0] ring_index;
         begin
             ring_active=s.control[2] && !source_high;
+            ring_index=s.phase[23:12] ^ (ring_active ? 12'h800 : 12'h000);
             selected_wave=table_wave(s,ring_active,
-                model_combined_triangle_saw(s.phase[23:12]),
-                model_combined_pulse_triangle(s.phase[23:12] ^ (ring_active ? 12'h800 : 12'h000)),
-                model_combined_pulse_saw(s.phase[23:12]),
-                model_combined_pulse_triangle_saw(s.phase[23:12]));
+                sid_8580 ? mos8580_combined_triangle_saw(s.phase[23:12]) : combined_triangle_saw(s.phase[23:12]),
+                sid_8580 ? mos8580_combined_pulse_triangle(ring_index) : combined_pulse_triangle(ring_index),
+                sid_8580 ? mos8580_combined_pulse_saw(s.phase[23:12]) : combined_pulse_saw(s.phase[23:12]),
+                sid_8580 ? mos8580_combined_pulse_triangle_saw(s.phase[23:12]) : combined_pulse_triangle_saw(s.phase[23:12]));
         end
     endfunction
     function automatic [23:0] feedback_phase(input [23:0] phase_value,
         input [3:0] selector, input [11:0] wave);
         feedback_phase=phase_value;
-        if(!SID_8580 && selector[1] && (selector[3] || selector[2] || selector[0]))
+        if(!sid_8580 && selector[1] && (selector[3] || selector[2] || selector[0]))
             feedback_phase[23]=phase_value[23] & wave[11];
     endfunction
     // Saw-selected feedback is independent of ring modulation. Expose this
@@ -212,7 +213,7 @@ module c64_sid_oscillator #(
             t=s;
             if(t.control[7:4]!=0) begin
                 t.wave=output_wave(t,base);
-                if (SID_8580 && t.control[5:4] != 0) begin
+                if (sid_8580 && t.control[5:4] != 0) begin
                     t.osc3 = gated_wave(t,t.tri_saw_pipeline);
                     t.tri_saw_pipeline = base;
                 end else t.osc3 = t.wave;
@@ -225,7 +226,7 @@ module c64_sid_oscillator #(
                 if(t.fade_count==0) begin
                     t.wave=t.wave&(t.wave>>1);
                     t.osc3=t.wave;
-                    if(t.wave!=0) t.fade_count=FADE_BITS'(SID_8580 ? 50000 : 1500);
+                    if(t.wave!=0) t.fade_count=sid_8580 ? 23'd50000 : 23'd1500;
                 end
             end
             t.pulse=t.phase[23:12]>=t.pw ? 12'hfff : 12'h000;
@@ -264,7 +265,7 @@ module c64_sid_oscillator #(
         4:begin
             n.control=din;
             if(!q.control[3] && din[3]) begin
-                n.phase=0; n.shift_pipe=0; n.reset_count=RESET_BITS'(SID_8580 ? 2519864 : 35000); n.pulse=12'hfff;
+                n.phase=0; n.shift_pipe=0; n.reset_count=sid_8580 ? 22'd2519864 : 22'd35000; n.pulse=12'hfff;
             end else if(q.control[3] && !din[3]) begin
                 if(pre_writeback(q.control[7:4],din[7:4]))
                     n.lfsr=noise_writeback(n.lfsr,n.wave);
@@ -273,7 +274,7 @@ module c64_sid_oscillator #(
             if(din[7:4]!=0) begin
                 if(SEQUENCED) write_request=1;
                 else n=waveform_stage(n,selected_wave(n,source_write_msb),1'b0);
-            end else if(q.control[7:4]!=0) n.fade_count=FADE_BITS'(SID_8580 ? 4400000 : 182000);
+            end else if(q.control[7:4]!=0) n.fade_count=sid_8580 ? 23'd4400000 : 23'd182000;
         end
         default:;
         endcase

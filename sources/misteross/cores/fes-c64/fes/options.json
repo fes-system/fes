@@ -1,0 +1,21 @@
+{
+  "layout": "fes.machine.model",
+  "options": [
+    {
+      "group": "Machine",
+      "key": "model",
+      "word": 0,
+      "label": "Model",
+      "help": "The computer to run. Most games were made for the PAL or NTSC Commodore 64 of their country. The 64C has the later 8580 sound chip.",
+      "default": "pal",
+      "choices": [
+        {"id": "pal", "label": "Commodore 64 (PAL)", "value": 0},
+        {"id": "ntsc", "label": "Commodore 64 (NTSC)", "value": 1},
+        {"id": "early-ntsc", "label": "Commodore 64 (early NTSC)", "value": 2},
+        {"id": "pal-n", "label": "Drean Commodore 64 (PAL-N)", "value": 3},
+        {"id": "c64c-pal", "label": "Commodore 64C (PAL)", "value": 4},
+        {"id": "c64c-ntsc", "label": "Commodore 64C (NTSC)", "value": 5}
+      ]
+    }
+  ]
+}

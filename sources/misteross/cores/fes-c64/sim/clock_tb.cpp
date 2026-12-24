@@ -72,8 +72,10 @@ int main(int argc,char **argv) {
         sid_results += top.sid_done;
         top.clk=1;top.eval();top.clk=0;top.eval();
     }
-    if (paln_cycles!=1023440 || count[0]!=985248 || drive_cycles!=1000000 || active_cycles!=1022730-15 ||
-        sid_results+1!=active_cycles) {
+    // The first PAL step leaves the NTSC and PAL-N second one Phi short, about
+    // 50 edges after the last one: enough for its SID result.
+    if (paln_cycles!=1023440-1 || count[0]!=985248 || drive_cycles!=1000000 || active_cycles!=1022730-16 ||
+        sid_results!=active_cycles) {
         std::fprintf(stderr, "NTSC active Phi %u, SID results %u, drive Phi %u\n",
                      active_cycles, sid_results, drive_cycles);
         return 1;

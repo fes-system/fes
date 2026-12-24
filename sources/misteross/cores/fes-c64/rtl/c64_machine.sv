@@ -9,8 +9,7 @@
 module c64_machine #(
     parameter integer SYSTEM_CLOCK_HZ = 52_224_000,
     // Simulations may fix the CPU clock; 0 follows the region.
-    parameter integer CPU_CLOCK_HZ = 0,
-    parameter bit SID_8580 = 0
+    parameter integer CPU_CLOCK_HZ = 0
 ) (
 `ifdef FES_C64_EXTERNAL_MEDIUM_SIM
     // Explicit simulation oracle; normal builds use the internal RTL medium.
@@ -20,6 +19,8 @@ module c64_machine #(
     input  wire        reset,
     // C64_REGION_* (c64_timing.vh); changes only while reset is held.
     input  wire [1:0]  region,
+    // 0 fits the MOS6581 and 1 the MOS8580; changes only while reset is held.
+    input  wire        sid_8580,
     input  wire [143:0] keyboard_rows,
     input  wire [15:0] controller_buttons,
     input  wire [17:0] media_write_addr,
@@ -54,7 +55,9 @@ module c64_machine #(
     endfunction
     reg [PHASE_BITS-1:0] cpu_step = PHASE_BITS'(region_cpu_hz(`C64_REGION_PAL));
     reg [PHASE_BITS-1:0] cpu_enable_at = PHASE_BITS'(SYSTEM_CLOCK_HZ - 2 * region_cpu_hz(`C64_REGION_PAL));
+    reg sid_8580_q = 1'b0;
     always @(posedge clk_sys) begin
+        sid_8580_q <= sid_8580;
         cpu_step <= PHASE_BITS'(region_cpu_hz(region));
         cpu_enable_at <= PHASE_BITS'(SYSTEM_CLOCK_HZ - 2 * region_cpu_hz(region));
     end
@@ -455,10 +458,9 @@ module c64_machine #(
         .PREPARE_ENVELOPE(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 2),
         .SEQUENCE_VOICES(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 31),
         .FILTER_AUDIO(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 51),
-        .RESID_FILTER(1'b0),
-        .SID_8580(SID_8580)
+        .RESID_FILTER(1'b0)
     ) sid (
-        .clk(clk_sys), .phi(cpu_ce), .reset(system_reset), .cs(sel_sid),
+        .clk(clk_sys), .sid_8580(sid_8580_q), .phi(cpu_ce), .reset(system_reset), .cs(sel_sid),
         .we(bus_strobe && bus_we && sel_sid), .addr(bus_addr[4:0]), .din(bus_wdata),
         .dout(sid_dout), .sample(sid_sample)
     );

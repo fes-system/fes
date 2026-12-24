@@ -87,14 +87,14 @@ def main():
                     else:
                         # The 8580 measurements are denser. Pack sixteen 12-bit samples
                         # per line, with phase zero in the least significant slice.
-                        lines += [f'function automatic [11:0] model_{function}(input [11:0] index);',
+                        lines += [f'function automatic [11:0] mos8580_{function}(input [11:0] index);',
                                   ' reg [191:0] row;', ' begin', '  case(index[11:4])']
                         for i in range(0, 4096, 16):
                             row = sum(value << (12 * j) for j, value in enumerate(values[i:i+16]))
                             if row:
                                 lines.append(f"   8'h{i//16:02x}: row = 192'h{row:048x};")
                         lines += ["   default: row = 0;", "  endcase",
-                                  f'  model_{function} = SID_8580 ? row[12 * index[3:0] +: 12] : {function}(index);',
+                                  f'  mos8580_{function} = row[12 * index[3:0] +: 12];',
                                   ' end', 'endfunction']
                 result='\n'.join(lines)+'\n'
                 name = 'c64_sid_8580_waves.vh' if model == '8580' else 'c64_sid_combined_waves.vh'

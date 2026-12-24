@@ -198,7 +198,7 @@ help:
 		"  fetch-fes-atari-st-emutos  Fetch the pinned free 192 KiB EmuTOS test ROM" \
 		"  sim-fes-atari-st-emutos-memory  Boot EMUTOS_ROM through SDRAM and capture HDMI RGB" \
 		"  atari-st-diagnostic  Generate two original 192 KiB 68000 firmware inputs" \
-		"  build-fes-c64 / build-fes-c64-ntsc  Seal PAL / NTSC Commodore 64 packages (CACHE_ROOT=)" \
+		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
@@ -1835,12 +1835,9 @@ build-fes-sg1000:
 build-fes-apple2:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_apple2_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: build-fes-c64 build-fes-c64-ntsc
+.PHONY: build-fes-c64
 build-fes-c64:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-c64-ntsc:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)" --model ntsc$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 .PHONY: sms-diagnostic
 sms-diagnostic:
@@ -2739,7 +2736,7 @@ sim-fes-c64-sid-8580:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-sid-8580
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -O2 $(C64_VERILATOR_FLAGS) \
-		--top-module c64_sid -GSID_8580=1 -GFILTER_AUDIO=1 \
+		--top-module c64_sid -GFILTER_AUDIO=1 \
 		-GSEQUENCE_VOICES=1 -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-8580" \
 		cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv \

@@ -48,9 +48,10 @@ module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0
     assign medium_byte_addr=machine.medium_byte_addr;
     assign medium_byte=machine.medium_byte;
 `endif
-    assign sid_model = machine.sid.SID_8580 ? 16'd8580 : 16'd6581;
+    assign sid_model = machine.sid.sid_8580 ? 16'd8580 : 16'd6581;
     assign cpu_clock_hz = {5'd0, machine.cpu_step};
-    c64_machine #(.SID_8580(SID_8580)) machine (
+    c64_machine machine (
+        .sid_8580(SID_8580),
         .region(REGION),
 `ifdef FES_C64_EXTERNAL_MEDIUM_SIM
         .drive_flux(drive_flux),

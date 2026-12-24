@@ -34,6 +34,7 @@ int main(int argc, char **argv) {
     auto *input = std::fopen(argv[1], "rb");
     if (!input) { std::perror(argv[1]); return 2; }
     Vc64_sid sid;
+    sid.sid_8580 = 1;
     auto edge = [&](bool phi, bool write, unsigned address, unsigned value) {
         sid.phi = phi;
         sid.cs = sid.we = write;

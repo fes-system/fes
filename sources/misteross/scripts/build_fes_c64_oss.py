@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Build and seal the OSS HIP nextpnr/Mistral FES Commodore 64 package.
 
-The package is format 3: the thirty-six blank 1024x10 firmware lanes (column 5,
-rows 32-51 and column 14, rows 32-47) are described by a sealed ROM map for the 36,864-byte
-`c64-firmware` image that FogCast links at download time. The shell reserves
-the two named cartridge-socket rectangles of `fes.c64-bus.sockets/1` and pins
-each socket's boundary flip-flops and their verified route-throughs; no other
-shell cell may sit in a socket and no firmware destination may fall in a socket's CRAM rectangle.
+One core runs as a C64 or C64C for PAL, NTSC, early NTSC or PAL-N: the
+fes.machine.model setting (cores/fes-c64/fes/options.json) chooses. The package
+is format 3: the thirty-six blank 1024x10 firmware lanes (column 5, rows 32-51
+and column 14, rows 32-47) are described by a sealed ROM map for the
+36,864-byte `c64-firmware` image that FogCast links at download time. The shell
+reserves the two named cartridge-socket rectangles of `fes.c64-bus.sockets/1`
+and pins each socket's boundary flip-flops and their verified route-throughs;
+no other shell cell may sit in a socket and no firmware destination may fall in
+a socket's CRAM rectangle.
 
 Memory-cell totals are not pinned here. A seal records the synthesized M10K
 counts; guessing them before that run would reject a correct netlist.
@@ -20,7 +23,7 @@ import math
 import re
 import sys
 from pathlib import Path
-from typing import Mapping, NamedTuple, Sequence
+from typing import Mapping, Sequence
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -46,6 +49,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGET = "5CSEBA6U23I7"
 TOP = "top"
 RECIPE = "scripts/build_fes_c64_oss.py"
+CORE_ID = "fes.c64"
+NAME = "FES Commodore 64"
 OUTPUT_RELATIVE = Path("build/fes-c64-oss")
 C64_TOOLCHAIN_LOCK = "cores/fes-c64/toolchain.lock"
 C64_TOOLCHAIN_ROOT = "build/toolchain/fes-c64"
@@ -56,11 +61,11 @@ C64_TOOLCHAIN_CONFIGURATION = (
     f"gpu-router={C64_GPU_ROUTER}; hip-architectures={C64_GPU_ARCHITECTURES}"
 )
 # The published PAL replay harness imports these default recipe values.
-PNR = pnr_recipe.recipe_for("fes.c64")
+PNR = pnr_recipe.recipe_for(CORE_ID)
 PLACER_SEEDS = tuple(PNR["seeds"])
 PLACER_WEIGHT = PNR["timing_weights"][0]
 PLACER_CRITICALITY_EXPONENT = PNR["critexp"]
-PLACER_QOR_CLOCKS = pnr_recipe.required_clocks("fes.c64")
+PLACER_QOR_CLOCKS = pnr_recipe.required_clocks(CORE_ID)
 ROUTE_TIMEOUT_SECONDS = PNR["timeout_s"]
 # nextpnr #136 (1656e473 and later) logs ref->VCO + fractional-N + M/N/K + counters and
 # one requested/achieved line per output. VCO 417.792 MHz: C6 /8 = 52.224 MHz
@@ -125,6 +130,7 @@ RTL_SOURCES = (
     "cores/fes-c64/rtl/c64_system_pll.v",
     "cores/fes-c64/rtl/c64_pixel_pll.v",
     "cores/fes-common/rtl/fes_computer_mailbox.v",
+    "cores/fes-common/rtl/fes_machine_model.sv",
     "cores/fes-common/rtl/fes_audio_output.v",
     "cores/fes-common/rtl/fes_audio_i2s.v",
     "cores/fes-c64/rtl/c64_machine.sv",
@@ -188,38 +194,6 @@ HEX32_RE = re.compile(r"[0-9a-f]{32}\Z")
 BEL_RE = re.compile(r"[A-Z0-9_]+\.(\d+)\.(\d+)\.")
 
 
-class Model(NamedTuple):
-    core_id: str
-    name: str
-    output: Path
-    ntsc: int
-
-
-MODELS = {
-    "pal": Model("fes.c64", "FES Commodore 64", OUTPUT_RELATIVE, 0),
-    "ntsc": Model("fes.c64-ntsc", "FES Commodore 64 (NTSC)", Path("build/fes-c64-ntsc-oss"), 1),
-    "pal-n": Model("fes.c64-pal-n", "FES Drean Commodore 64 (PAL-N)", Path("build/fes-c64-pal-n-oss"), 3),
-    "early-ntsc": Model("fes.c64-early-ntsc", "FES Commodore 64 (early NTSC)", Path("build/fes-c64-early-ntsc-oss"), 2),
-}
-
-
-def model_for(model: str, sid_model: str = "6581") -> Model:
-    try:
-        machine = MODELS[model]
-    except KeyError:
-        raise BuildError(f"C64 model must be one of {', '.join(MODELS)}") from None
-    if sid_model == "6581":
-        return machine
-    if model in ("early-ntsc", "pal-n"):
-        raise BuildError(f"{model} profile requires the 6581 SID")
-    if sid_model != "8580":
-        raise BuildError("SID model must be 6581 or 8580")
-    core_id = "fes.c64c" if model == "pal" else "fes.c64c-ntsc"
-    name = "FES Commodore 64C (PAL)" if model == "pal" else "FES Commodore 64C (NTSC)"
-    return machine._replace(core_id=core_id, name=name,
-                            output=machine.output.with_name(f"{machine.output.name}-8580"))
-
-
 def gpu_choice(gpu_router: str) -> tuple[str, str, str]:
     """Return backend name, architecture string, and toolchain configuration."""
 
@@ -253,14 +227,10 @@ def _authenticate_c64_tools(root: Path, cache_root: Path | None = None,
         hip_architectures=architectures,
         cache_root=cache_root,
     )
-    # Shared lock authentication selects the first registered core. Canonical
-    # package preparation calls this hook before supplying its model option.
-    # Bind every C64 family recipe to the same binary before any record is made.
+    # Shared lock authentication selects the first registered core.
+    # Bind the C64 recipe to the same binary before any record is made.
     try:
-        for region in MODELS:
-            for sid_model in (("6581",) if region in ("early-ntsc", "pal-n") else ("6581", "8580")):
-                machine = model_for(region, sid_model)
-                pnr_recipe.validate_nextpnr_tool(machine.core_id, tools["nextpnr-mistral"].path)
+        pnr_recipe.validate_nextpnr_tool(CORE_ID, tools["nextpnr-mistral"].path)
     except pnr_recipe.RecipeError as exc:
         raise BuildError(f"nextpnr recipe option validation failed: {exc}") from exc
     return tools
@@ -281,11 +251,9 @@ def validate_memory_clocks(cells: dict) -> None:
                 raise BuildError(f"C64 memory {name} needs a live {port}")
 
 
-def _require_clean_source(root: Path, *, identity_version: int = 2, model: str = "pal",
-                          sid_model: str = "6581") -> tuple[str, str]:
+def _require_clean_source(root: Path, *, identity_version: int = 2) -> tuple[str, str]:
     if identity_version != 2:
         raise BuildError("unsupported build identity version")
-    model_for(model, sid_model)
     return require_clean_source(root, pinned_inputs=PINNED_INPUTS, identity_version=identity_version)
 
 
@@ -298,15 +266,12 @@ def create_build_record(
     *,
     identity_version: int = 2,
     execution: dict | None = None,
-    model: str = "pal",
-    sid_model: str = "6581",
     gpu_backend: str = C64_GPU_BACKEND,
     gpu_architectures: str = C64_GPU_ARCHITECTURES,
 ) -> bytes:
     if identity_version != 2:
         raise BuildError("unsupported build identity version")
-    machine = model_for(model, sid_model)
-    pnr = pnr_recipe.recipe_for(machine.core_id)
+    pnr = pnr_recipe.recipe_for(CORE_ID)
     fields = {
         "format": 1,
         "repository": repository,
@@ -320,10 +285,7 @@ def create_build_record(
         "parameters": {
             "device": TARGET,
             "top": TOP,
-            "core_id": machine.core_id,
-            "model": model,
-            "ntsc": machine.ntsc,
-            "sid_model": sid_model,
+            "core_id": CORE_ID,
             "router": pnr["router"],
             "gpu_backend": gpu_backend,
             "gpu_architectures": gpu_architectures,
@@ -365,15 +327,13 @@ def socket_qsf(base: str) -> str:
 
 
 def build_commands(root: Path, output: Path, build_id: str,
-                   tools: Mapping[str, Path], seed: int | None = None, *,
-                   model: str = "pal", sid_model: str = "6581") -> tuple[tuple[str, ...], tuple[str, ...]]:
-    machine = model_for(model, sid_model)
-    pnr = pnr_recipe.recipe_for(machine.core_id)
-    relative = machine.output.as_posix()
+                   tools: Mapping[str, Path], seed: int | None = None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    pnr = pnr_recipe.recipe_for(CORE_ID)
+    relative = OUTPUT_RELATIVE.as_posix()
     if seed is None:
         seed = pnr["seeds"][0]
-    if output != root / machine.output:
-        raise BuildError(f"{machine.name} OSS output must be {root / machine.output}")
+    if output != root / OUTPUT_RELATIVE:
+        raise BuildError(f"{NAME} OSS output must be {root / OUTPUT_RELATIVE}")
     if HEX32_RE.fullmatch(build_id) is None:
         raise BuildError("build ID must be 32 lowercase hexadecimal characters")
     if set(tools) != {"yosys", "nextpnr-mistral"}:
@@ -382,7 +342,7 @@ def build_commands(root: Path, output: Path, build_id: str,
         f"read_verilog -lib {DDR_ATOM}; "
         "read_verilog -sv -I cores/fes-c64/rtl -I cores/fes-common/generated "
         f"{' '.join(RTL_SOURCES)}; "
-        f"chparam -set NTSC {machine.ntsc} -set SID_8580 {int(sid_model == '8580')} -set BUILD_ID 128'h{build_id} {TOP}; "
+        f"chparam -set BUILD_ID 128'h{build_id} {TOP}; "
         # Map only the plane products before coarse flattening. The C64
         # machine keeps the existing -nodsp implementation and resource budget.
         f"synth_intel_alm -nolutram -nodsp -top {TOP} -run begin:begin; "
@@ -410,7 +370,7 @@ def build_commands(root: Path, output: Path, build_id: str,
 
 
 def validate_routed_shell(
-    routed: dict, *, nextpnr_commit: str = pnr_recipe.nextpnr_pin("fes.c64")
+    routed: dict, *, nextpnr_commit: str = pnr_recipe.nextpnr_pin(CORE_ID)
 ) -> dict:
     """Every socket holds only pinned boundary FFs and verified paired buffers."""
     top = routed.get("modules", {}).get(TOP, {})
@@ -702,26 +662,26 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str,
               tools: Mapping[str, str]) -> bytes:
     rbf = evidence["rbf"]
     record_fields = json.loads(record)
-    parameters = record_fields["parameters"]
-    machine = model_for(parameters["model"], parameters.get("sid_model", "6581"))
     toolchain = "; ".join(f"{name} {tools[name]}" for name in sorted(tools))
     required = [
         "fes.video.fixed-720p60", "fes.keyboard.hid", "fes.gamepad.ports",
         "fes.audio.pcm-s16-stereo-48k", "fes.media.c64-disk",
         "fes.memory.hps-ddr", "fes.video.session-display", "fes.fabric.video.display-plane",
+        "fes.persistence.words", "fes.machine.model",
     ]
     fields = {
         "format": 3,
         "core": {
-            "id": machine.core_id,
-            "name": machine.name,
-            "description": "Commodore 64 pathfinder with a linked 36 KiB C64/1541 firmware image, "
-                           "a read-only 1541 and two cartridge sockets",
-            "version": "0.5.0",
+            "id": CORE_ID,
+            "name": NAME,
+            "description": "Commodore 64 or 64C for PAL, NTSC, early NTSC or PAL-N by setting: MOS6581 or "
+                           "MOS8580 sound, linked 36 KiB C64/1541 firmware, a read-only 1541 and two "
+                           "cartridge sockets",
+            "version": "1.0.0",
         },
         "target": {"platform": "de10_nano", "device": TARGET, "programming_profile": "fes-gp-v1"},
         "payload": {"file": "core.rbf", "size": rbf["size"], "sha256": rbf["sha256"]},
-        "abi": {"id": "fes.computer", "major": 1, "minor": 0},
+        "abi": {"id": "fes.computer", "major": 1, "minor": 1},
         "interfaces": [{"id": interface, "major": 1, "minor": 0, "required": True} for interface in required] +
                       [{"id": c64_slots.INTERFACE, "major": 1, "minor": 0, "required": False}],
         "build": {
@@ -738,16 +698,15 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str,
 
 @guard_functional_source
 def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: Path | None = None,
-          identity_version: int = 2, gpu_device: int = 0, model: str = "pal", gpu_router: str = C64_GPU_ROUTER,
-          toolchain_root: Path | None = None, sid_model: str = "6581") -> Path:
-    machine = model_for(model, sid_model)
+          identity_version: int = 2, gpu_device: int = 0, gpu_router: str = C64_GPU_ROUTER,
+          toolchain_root: Path | None = None) -> Path:
     root = Path(root).resolve()
     package_store = (root / "build/packages" if package_store is None else Path(package_store)).resolve()
     if package_store != root / "build/packages":
         raise BuildError(f"FES Commodore 64 package store must be {root / 'build/packages'}")
     backend, architectures, _configuration = gpu_choice(gpu_router)
-    pnr = pnr_recipe.recipe_for(machine.core_id)
-    repository, revision = _require_clean_source(root, identity_version=identity_version, model=model, sid_model=sid_model)
+    pnr = pnr_recipe.recipe_for(CORE_ID)
+    repository, revision = _require_clean_source(root, identity_version=identity_version)
     authenticated = _authenticate_c64_tools(
         root, cache_root=cache_root, toolchain_root=toolchain_root, gpu_router=gpu_router)
     identities = {name: tool.identity for name, tool in authenticated.items()}
@@ -756,17 +715,17 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
     extra_env = execution_extra(gpu_router)
     invocation = FunctionalInvocation(authenticated, gpu_device, extra_env=extra_env)
     record = create_build_record(root, repository, revision, identities,
-                                 identity_version=identity_version, execution=invocation.inputs, model=model, sid_model=sid_model,
+                                 identity_version=identity_version, execution=invocation.inputs,
                                  gpu_backend=backend, gpu_architectures=architectures)
-    output = _prepare_output(root, relative=machine.output, build_outputs=BUILD_OUTPUTS)
+    output = _prepare_output(root, relative=OUTPUT_RELATIVE, build_outputs=BUILD_OUTPUTS)
     _write_atomic(output / "build-inputs.json", record)
     _write_atomic(output / "socket.qsf", socket_qsf((root / QSF).read_text()).encode())
     try:
         build_id = build_identity(record)
         yosys, _route = build_commands(root, output, build_id, {
-            name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")}, model=model, sid_model=sid_model)
+            name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")})
         _run_tool(yosys, root, output / "yosys.log", env=invocation.env,
-                  audit_source_root=root, output_relative=machine.output)
+                  audit_source_root=root, output_relative=OUTPUT_RELATIVE)
         if not (output / "synth.json").is_file():
             raise BuildError("Yosys did not produce synthesis evidence")
         validate_synth_evidence(output, source_root=root)
@@ -778,8 +737,8 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
                 seeds=tuple(pnr["seeds"]), weights=(pnr["timing_weights"][0],),
                 critexp=pnr["critexp"], budget=len(pnr["seeds"]),
                 mode="first-pass", extra=(), timeout=pnr["timeout_s"],
-                required=pnr_recipe.required_clocks(machine.core_id), gpu_devices=(gpu_device,),
-                env=invocation.env, audit_source_root=root, core_id=machine.core_id,
+                required=pnr_recipe.required_clocks(CORE_ID), gpu_devices=(gpu_device,),
+                env=invocation.env, audit_source_root=root, core_id="fes.c64",
             )
         except SearchError as exc:
             raise BuildError(str(exc)) from exc
@@ -812,13 +771,13 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
             root, cache_root=cache_root, toolchain_root=toolchain_root, gpu_router=gpu_router)
         if {name: tool.identity for name, tool in final_tools.items()} != identities:
             raise BuildError("authenticated tool identity changed during build")
-        if _require_clean_source(root, identity_version=identity_version, model=model, sid_model=sid_model) != (repository, revision):
+        if _require_clean_source(root, identity_version=identity_version) != (repository, revision):
             raise BuildError("source identity changed during build")
         invocation.verify()
         if rom_map.read_database(database_root, ROM_DATABASE_SHA256) != database:
             raise BuildError("ROM database changed during build")
         if create_build_record(root, repository, revision, identities,
-                               identity_version=identity_version, execution=invocation.inputs, model=model, sid_model=sid_model,
+                               identity_version=identity_version, execution=invocation.inputs,
                                gpu_backend=backend, gpu_architectures=architectures) != record:
             raise BuildError("functional source inputs changed during build")
         return export_package(manifest, output / "core.rbf", package_store,
@@ -833,22 +792,20 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
         invocation.close()
 
 
-def synth(root: Path = ROOT, *, cache_root: Path | None = None, model: str = "pal",
-          sid_model: str = "6581") -> dict:
+def synth(root: Path = ROOT, *, cache_root: Path | None = None) -> dict:
     """Run Yosys only. Does not require a clean tree and does not seal a package."""
-    machine = model_for(model, sid_model)
     root = Path(root).resolve()
     for relative in PINNED_INPUTS:
         _regular_input(root, relative)
     authenticated = _authenticate_c64_tools(root, cache_root=cache_root)
-    output = _prepare_output(root, relative=machine.output, build_outputs=BUILD_OUTPUTS)
+    output = _prepare_output(root, relative=OUTPUT_RELATIVE, build_outputs=BUILD_OUTPUTS)
     yosys, _route = build_commands(root, output, "0" * 32, {
-        name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")}, model=model, sid_model=sid_model)
-    _run_tool(yosys, root, output / "yosys.log", output_relative=machine.output)
+        name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")})
+    _run_tool(yosys, root, output / "yosys.log", output_relative=OUTPUT_RELATIVE)
     if not (output / "synth.json").is_file():
         raise BuildError("Yosys did not produce synthesis evidence")
     evidence = validate_synth_evidence(output, source_root=root)
-    evidence.update({"build_id": "0" * 32, "sealed": False, "model": model, "sid_model": sid_model,
+    evidence.update({"build_id": "0" * 32, "sealed": False,
                      "tools": {name: tool.identity for name, tool in authenticated.items()}})
     _write_atomic(output / "build-summary.json",
                   (json.dumps(evidence, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode())
@@ -857,9 +814,6 @@ def synth(root: Path = ROOT, *, cache_root: Path | None = None, model: str = "pa
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=tuple(MODELS), default="pal")
-    parser.add_argument("--sid-model", choices=("6581", "8580"), default="6581",
-                        help="select the SID revision independently of PAL/NTSC")
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--package-output", type=Path)
     parser.add_argument("--cache-root", type=Path)
@@ -872,16 +826,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         if arguments.synth_only:
-            cells = synth(arguments.root, cache_root=arguments.cache_root, model=arguments.model,
-                          sid_model=arguments.sid_model)["synthesis_cells"]
+            cells = synth(arguments.root, cache_root=arguments.cache_root)["synthesis_cells"]
             print(f"synth-only MISTRAL_M10K={cells.get('MISTRAL_M10K', 0)} "
                   f"MISTRAL_M10K_TDP={cells.get('MISTRAL_M10K_TDP', 0)} "
                   f"MISTRAL_FF={cells.get('MISTRAL_FF', 0)}")
             return 0
         print(build(arguments.root, arguments.package_output, cache_root=arguments.cache_root,
                     identity_version=arguments.identity_version, gpu_device=arguments.gpu_device,
-                    gpu_router=arguments.gpu_router, toolchain_root=arguments.toolchain_root, model=arguments.model,
-                    sid_model=arguments.sid_model))
+                    gpu_router=arguments.gpu_router, toolchain_root=arguments.toolchain_root))
     except (BuildError, OSError, ValueError) as exc:
         print(f"build-fes-c64-oss: {exc}", file=sys.stderr)
         return 1
