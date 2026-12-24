@@ -2,14 +2,17 @@
 
 `fes-gcp-burst` is an optional, on-demand Google Compute Engine VM (`c3d-standard-16`,
 16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
-(`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
+(`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy. It costs money, so
+nothing goes there unless a caller asks with `--burst` or `--host fes-gcp-burst`.
+`--no-burst` states the default; older checkouts need it to stay local.
 
 - **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
   first. Quartus DE25 jobs that declare the vendor archive also check that each
   candidate host has the lock-matched archive installed. They use a ready local
-  slot with that archive; if none is ready, an eligible burst host may be probed.
-- **Auto-wake on overflow:** When all local hosts are full and
+  slot with that archive; if none is ready, they wait, or with `--burst` probe an
+  eligible burst host.
+- **Wake on overflow with `--burst`:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
   `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
   account (no `gcloud` SDK needed on `powerboat` or `chip-30x0-ai-dev`).
@@ -183,16 +186,16 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
 python3 sources/misteross/scripts/gcp_burst.py status
 python3 sources/misteross/scripts/gcp_burst.py wake
 
-# Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
+# Quartus compiles: local slots only, unless --burst allows fes-gcp-burst on overflow
 cd sources/misteross
 python3 scripts/quartus_jobs.py pick --edition pro
 python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
-python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
+python3 scripts/quartus_jobs.py remote --edition pro --burst -- ...   # paid cloud time when local is full
 
-# Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst
+# Parallel Verilator simulations: local hosts, unless --burst allows fes-gcp-burst
 python3 scripts/sim_jobs.py status
 python3 scripts/sim_jobs.py remote --core pcxt pc386
-python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
+python3 scripts/sim_jobs.py remote --burst -- sim-fes-pcxt-dos sim-fes-de25-x87
 ```
 
 When all jobs finish, `fes-gcp-burst` powers itself off automatically after
