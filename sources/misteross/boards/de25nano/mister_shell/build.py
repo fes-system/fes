@@ -46,7 +46,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 # core has its clock. "auto": as "hold", and nobody asks for a recalibration: the second PLL stays in reset
 # until the first has settled, and then calibrates itself, as Altera's guide says that it does.
 # "patient": as "none", but an attempt may take 2 s instead of 50 ms before the next one breaks it off.
-PLL_START = "none"
+PLL_START = "hold"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
