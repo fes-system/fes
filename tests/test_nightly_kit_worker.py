@@ -84,6 +84,9 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self._patch(worker, "candidate_arguments", side_effect=self.candidate_arguments)
         self._patch(worker.subprocess, "run", side_effect=self.subprocess_run)
         self._patch(worker.subprocess, "check_output", side_effect=self.check_output)
+        # Every DE10 run builds its FogCast client; tests stand in for the Go build.
+        self.real_stage_fogcast_client = worker.stage_fogcast_client
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
 
     def _patch(self, obj, name, **kwargs):
         p = patch.object(obj, name, **kwargs)
@@ -769,7 +772,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
@@ -784,7 +787,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        staged = self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        staged = self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
         result = json.loads(raw)
@@ -794,6 +797,17 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
                          {"revision": "b" * 40, "sha256": worker.sha(client.read_bytes())})
         self.assertEqual(self.driver_calls, ["A"])
 
+    def test_every_de10_cell_installs_with_the_policy_client(self):
+        self.configure(board="de10-nano", kits=("B",), core="fes.pc286")
+        self.set_status("B", "## KIT B FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        result = json.loads(raw)
+        client = Path(self.driver_envs[0]["HILQ_FOGCAST_BIN"])
+        self.assertEqual(result["smoke"]["fogcast_client"],
+                         {"revision": self.request["main"], "sha256": worker.sha(client.read_bytes())})
+        self.assertEqual(self.driver_calls, ["B"])
+
     def test_pc386_client_rejects_another_package_before_claim(self):
         folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
         self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
@@ -801,14 +815,14 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         self.client_inspected_package = "0" * 64
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
         self.assertIn("inspected a different package", str(error))
         self.assertEqual(self.driver_calls, [])
 
-    def test_pc386_client_build_uses_committed_policy_source(self):
+    def test_fogcast_client_build_uses_committed_policy_source(self):
         self.repo.mkdir()
         app = self.repo / "sources/FogCast"
         command = app / "cmd/fogcast/main.go"
@@ -827,7 +841,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
                             "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
             revision = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"]).decode().strip()
             command.write_text('package main\nfunc main() { println("uncommitted") }\n')
-            client = worker.stage_pc386_client(revision, self.base / "client")
+            client = self.real_stage_fogcast_client(revision, self.base / "client")
             result = subprocess.run([client], check=True, capture_output=True, text=True)
         self.assertEqual(result.stderr.strip(), "committed")
 
