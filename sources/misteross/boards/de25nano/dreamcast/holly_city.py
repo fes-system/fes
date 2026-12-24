@@ -471,7 +471,7 @@ BURST_RTL = {
     BOARD + "fes_aica_wave_store_queue.sv": "7ef7a104538771e8bc5273104f06eef40cb65eda333631a044f33bdfefe8285a",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
-    BOARD + "fes_dreamcast_vram_axi.sv": "a3f093df32ea2725fdfa41fbd0056cc7d3b349005978ef1b8914e8177f748b52",
+    BOARD + "fes_dreamcast_vram_axi.sv": "331a4fe43fd2b7236f8bd2ff5053e1f0fff100b6586a56d93545235469214f6a",
     HOLLY + "fes_holly_frame.sv": "37944ec406f6dc7475abc7d171de66f593170b051deac8fa96f8b100b0316548",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "dd7bc1a62a73bbabd5b4cbc8effaaf701d4e814372206984d3fe39c1fa7b5188",
