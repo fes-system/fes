@@ -487,6 +487,9 @@ module fes_sh4 #(
             default: return 1'b0;
         endcase
     endfunction
+    // Capture these class bits with op. The operand, refill and FR write
+    // enables then need no late comparison of the shared opcode bus.
+    logic op_integer, op_memory, op_load, op_vector;
     logic read_successor, simple_integer;
     always_ff @(posedge clk)
         if (decode_edge) begin
@@ -494,11 +497,10 @@ module fes_sh4 #(
             read_successor <= simple_opcode(dec_ir) || other_reader(dec_ir, fpscr[19]);
         end
     wire advance_operands = !ubc_enabled && !ubc_wait &&
-        ((in_stage(stage, EXECUTE) && (read_successor || (op == INTEGER && alu_direct))) ||
+        ((in_stage(stage, EXECUTE) && (read_successor || (op_integer && alu_direct))) ||
          (in_stage(stage, INTEGER_RESULT) && !(|alu_flag_mask[3:1])) ||
          (in_stage(stage, FP_WAIT)) ||
-         ((in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_WAIT)) &&
-          (op == LOAD || op == STORE)));
+         ((in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_WAIT)) && op_memory));
     wire operand_capture = in_stage(stage, DECODE) || advance_operands ||
         (ONE_HOT_STAGE ? stage[STAGE_CAPTURE_BIT] : in_stage(stage, ISSUE) || in_stage(stage, COMMIT));
     // Qualify reset once. The write-side collision also includes reset
@@ -1427,6 +1429,10 @@ module fes_sh4 #(
     always_ff @(posedge clk) begin
         if (decode_edge) begin
             op <= fp_format_error ? BAD : resolved_op;
+            op_integer <= !fp_format_error && resolved_op == INTEGER;
+            op_memory <= !fp_format_error && (resolved_op == LOAD || resolved_op == STORE);
+            op_load <= !fp_format_error && resolved_op == LOAD;
+            op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
             // Keep the opcode comparison off the registered FR read path.
@@ -1440,6 +1446,15 @@ module fes_sh4 #(
                  (fp_decoded == FLOAT_OP && !(dec_ir[3:0] == 4'hd && (dec_ir[7:4] inside {4'h1, 4'hf}))));
         end
     end
+`ifdef VERILATOR
+    always @(posedge clk) if (!core_reset && (in_stage(stage, EXECUTE) ||
+            in_stage(stage, DATA_TRANSLATE) || in_stage(stage, DATA_WAIT) || in_stage(stage, COMMIT))) begin
+        assert (op_integer == (op == INTEGER));
+        assert (op_memory == (op == LOAD || op == STORE));
+        assert (op_load == (op == LOAD));
+        assert ((op_vector && fp_vector_matrix) == fp_matrix_op);
+    end
+`endif
     // DECODE registers FRm. EXECUTE delivers FRn (FR0 for FMAC)
     // directly to the arithmetic input registers. A rejected or held
     // EXECUTE must not leave the unit busy for the next instruction.
@@ -1542,7 +1557,7 @@ module fes_sh4 #(
                          (fetch_instruction[3:1] == 3'b100 ||
                           (fetch_instruction[7:0] inside {8'h8d,8'h9d}));
     wire scalar_port = (pipe_commit && pipe_fr) ||
-                       (in_stage(stage, COMMIT) && fp_commit_register && !fp_matrix_op);
+                       (in_stage(stage, COMMIT) && fp_commit_register && !(op_vector && fp_vector_matrix));
     wire matrix_port = matrix_pending && !scalar_port;
     wire matrix_low = matrix_port && !matrix_upper_due && fp_dot_done;
     wire matrix_high = matrix_upper_due && !scalar_port;
@@ -2674,7 +2689,7 @@ gapc_cpu_roles gapc_roles (
     wire next_fmov = (ir & 16'hf00f) == 16'hf009 && (fetch_instruction & 16'hf00e) == 16'hf008 && !fpscr[20];
     wire next_mov = ir[15:12] == 4'h5 && n != ir[7:4] && fetch_instruction[15:12] == 4'h5 &&
                     ir[3:0] != 15 && fetch_instruction[3:0] == ir[3:0] + 4'd1;
-    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && op == LOAD &&
+    wire critical_load = critical_word && in_stage(stage, DATA_WAIT) && op_load &&
         !ubc_enabled && !mmu_enabled && !oc_ram_mode && !oc_index_mode && oc_enable &&
         !in_slot && !(fp_mem && fp_pair) && !control_transfer && !sys_load &&
         data_wait_memory;

@@ -339,8 +339,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign retiring = older!=0;
         assign swap_ready = !retiring && !mip_pending && !geom_requested &&
             !active_material[70] && !material[70] && !caption_direct && !caption_commit;
-        wire [4:0] older_after = swap ? pending - 5'(dequeue) :
-            older - 5'(retiring && dequeue);
+        wire [4:0] at_swap = pending - 5'(dequeue);
+        wire [4:0] continuing = older - 5'(retiring && dequeue);
+        wire [4:0] older_after = swap ? at_swap : continuing;
         always_ff @(posedge clk) begin
             if(reset) begin older<=0; bank_id<=0; end
             else begin
@@ -374,7 +375,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 a[78]==b[78] && (!a[78] || a[77:72]==b[77:72]);
         endfunction
         logic compatible;
-        wire compatible_after = swap ? share_filter(active_material, material[84:0]) : compatible;
+        wire next_compatible = share_filter(active_material, material[84:0]);
         // Predecode each material at load. A VQ book occupies 2048 bytes,
         // so only bits 19:8 of its eight-byte base need incrementing.
         typedef struct packed {
@@ -394,7 +395,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             end
             if (swap) begin
                 saved_ctrl <= active_ctrl;
-                compatible <= compatible_after;
+                compatible <= next_compatible;
             end
         end
 `ifdef VERILATOR
@@ -412,7 +413,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         logic joined_launch;
         // Select the sampler context on the same edge as both queue counts.
         // A simultaneous push and pop leaves the filter count unchanged.
-        logic sampler_old;
+        (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic sampler_old;
 `ifdef VERILATOR
         wire reuse_filter = retiring && compatible && in_filter>=older;
         always_ff @(posedge clk) if (!reset)
@@ -429,6 +430,12 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         end
         assign sampler_ctrl = sampler_old ? saved_ctrl : active_ctrl;
         logic [4:0] filter_after;
+        // Count both tails before the region grant. Only the choice
+        // between the two sampler owners needs the swap decision.
+        (* keep *) wire owner_on_swap = at_swap!=0 &&
+            (!next_compatible || filter_after<at_swap);
+        (* keep *) wire owner_on_hold = continuing!=0 &&
+            (!compatible || filter_after<continuing);
         always_comb begin
             case ({footprint_push,dequeue && filter_stream(back.mat)})
                 2'b10: filter_after = in_filter+1'b1;
@@ -442,8 +449,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 sampler_old <= 0;
             end else begin
                 in_filter <= filter_after;
-                sampler_old <= older_after!=0 &&
-                    (!compatible_after || filter_after<older_after);
+                sampler_old <= swap ? owner_on_swap : owner_on_hold;
             end
         end
 `ifdef VERILATOR

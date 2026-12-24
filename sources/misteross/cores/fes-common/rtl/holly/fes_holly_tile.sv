@@ -535,8 +535,11 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
             (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
             wire [7:0] src = source[i*8+:8];
             wire [7:0] dst = destination[i*8+:8];
+            // INV_DST_INV_SRC always targets the primary framebuffer.
+            // Keep the secondary accumulation valid mask off this path.
+            wire [7:0] primary_dst = read_color[draw_bank][i*8+:8];
             wire [8:0] src_factor = blend_mode == INV_DST_INV_SRC ?
-                                    9'd256 - ({1'b0,dst} + 9'(&dst)) : source_factor;
+                                    9'd256 - ({1'b0,primary_dst} + 9'(&primary_dst)) : source_factor;
             // Color-factor modes always read the primary source.
             wire [7:0] primary_color = source_argb[i*8+:8];
             wire [8:0] color_factor = {1'b0,primary_color} + 9'(&primary_color);

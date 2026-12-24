@@ -37,8 +37,17 @@ module fes_holly_quad_lod (
 
     // A write always belongs to an anchor, which ignores the RAM output.
     (* ramstyle = "MLAB, no_rw_check" *) logic [3:0] levels[16];
-    wire [3:0] level_head = levels[cx];
-    always_ff @(posedge clk) if (store) levels[cx] <= trusted ? local_level : affine;
+    wire [3:0] anchor_level = trusted ? local_level : affine;
+    // Read the next column alongside its hit bit. Forward the retiring
+    // anchor on a collision so a RAM read during write is never observed.
+    logic [3:0] level_head;
+    always_ff @(posedge clk) begin
+        if (store) levels[cx] <= anchor_level;
+        if (store && next_head[4:1] == cx)
+            level_head <= anchor_level;
+        else
+            level_head <= levels[next_head[4:1]];
+    end
 
     assign selected_level = !enable ? local_level :
                             !anchor && hit ? level_head :
