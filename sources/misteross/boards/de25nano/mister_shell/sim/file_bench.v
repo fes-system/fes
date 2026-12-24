@@ -36,7 +36,8 @@ module file_bench #(
     output wire [13:0] sd_buff_addr,
     output wire [15:0] sd_buff_dout,
     input  wire [15:0] sd_buff_din,
-    output wire        sd_buff_wr
+    output wire        sd_buff_wr,
+    output wire        osd_status
 );
     wire run, gpo_write, gpo_busy, file_data_write, file_commit_write, file_ready, file_busy, file_fault;
     wire [31:0] gpo_data, gpi;
@@ -88,6 +89,7 @@ module file_bench #(
         .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
+        .osd_status(osd_status),
         .out_vs(1'b0), .core_vs(1'b0)
     );
     assign hps_bus[45:38] = 8'd0;

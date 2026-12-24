@@ -70,6 +70,14 @@ boards = ["de25-nano"]
 release_scope = "v2"
 
 [[cores]]
+core_id = "mister.gameboy"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Gameboy_MiSTer"
+commit = "96c266bd86cc44075b1926c67d53733512ac4b0b"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
@@ -121,7 +129,7 @@ release_scope = "held-back"
 core_id = "mister.psx"
 origin = "mister-port"
 repo = "https://github.com/fes-system/PSX_MiSTer"
-commit = "0d96a64f0f455582dd8caa93af67b8b22b41b7d6"
+commit = "ab7c0ba7bf503635ad1da7edcbc9a570c14f5e7a"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -137,7 +145,7 @@ release_scope = "held-back"
 core_id = "mister.pacman"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-Pacman_MiSTer"
-commit = "14b4da538db324b42e616f0b8c5b8a7339c04262"
+commit = "9319fed97a8d793819cfe245c4da41e6a45a0350"
 boards = ["de25-nano"]
 release_scope = "held-back"
 

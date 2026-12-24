@@ -45,7 +45,9 @@ description: >-
   and AUDIO_CAP_POP (0x3c, read packed signed-16 {L[15:0], R[15:0]}, or 0 when
   empty), matching the PR shell's capture registers. 1.11 lets the 1.6
   burst carry sector data too: the shell strobes a committed bank while the
-  host holds the user target selected after a 0x17 command word. CLK_AUDIO,
+  host holds the user target selected after a 0x17 command word. 1.12 adds the OSD
+  target's enable command: 0x41 and 0x40, with only gp_out[19] selected, set
+  and clear the core's OSD_STATUS. CLK_AUDIO,
   SD-SPI, UART's other pins, the user port, the ADC and the framebuffer are not
   offered yet; a minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
@@ -53,14 +55,14 @@ description: >-
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 11
+minor: 12
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x0001000b
+    value: 0x0001000c
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
