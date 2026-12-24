@@ -6,11 +6,12 @@ source [file join [file dirname [info script]] clocks.sdc]
 unset fes_de25_min_scanout_base
 set base {soc_inst|subsys_periph|fes_scanout|fes_scanout}
 
+# drained (display|quiesced_source -> quiesced_sync) is omitted because
+# fes_core_mailbox has no display_quiesced input and the observation port is
+# terminated in Qsys, so synthesis prunes the entire dead chain.
 foreach {label source expected head second} {
     execution {core_mailbox|exec_reset} 1
         {display|execution_sync[0]} {display|execution_sync[1]}
-    drained {display|quiesced_source} 1
-        {display|quiesced_sync[0]} {display|quiesced_sync[1]}
     request {display|crossing|request_tag} 1
         {display|crossing|request_sync[0]} {display|crossing|request_sync[1]}
     response {display|crossing|response_tag} 1
