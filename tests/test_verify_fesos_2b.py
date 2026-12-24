@@ -728,6 +728,149 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             srv.server_close()
             thread.join(timeout=2)
 
+    def test_core_pilot_fcore_http_checks(self) -> None:
+        zx_pkg = "030f3c26dd3527ab95494faba4898194f8bb6b992b8fb689ed25c95520770f23"
+        cp_pkg = "1111111111111111111111111111111111111111111111111111111111111111"
+        cp_bytes = b"core-pilot-fcore-bytes"
+        srv, thread, token, state = _mock_fesos_server(boot_next="")
+        orig_get = srv.RequestHandlerClass.do_GET
+        orig_post = srv.RequestHandlerClass.do_POST
+
+        def do_get(handler):
+            if handler.path == "/v1/status":
+                if handler.headers.get("Authorization") != f"Bearer {token}":
+                    handler._json(401, {"error": {"code": "unauthorized"}})
+                    return
+                handler._json(200, {"state": state["status"]})
+                return
+            orig_get(handler)
+
+        def do_post(handler):
+            if handler.headers.get("Authorization") != f"Bearer {token}":
+                orig_post(handler)
+                return
+            if handler.path == "/v1/development/core/inspect":
+                n = int(handler.headers.get("Content-Length", "0"))
+                body = handler.rfile.read(n) if n > 0 else b""
+                if body == cp_bytes:
+                    handler._json(
+                        200,
+                        {
+                            "compatible": True,
+                            "package_id": cp_pkg,
+                            "descriptor": {
+                                "format": 6,
+                                "abi": {"id": "fes.core", "major": 2, "minor": 0},
+                                "core": {"id": "fes.core-pilot"},
+                                "media": {
+                                    "slots": [
+                                        {"target_index": 0, "transport": "rom-load"},
+                                        {"target_index": 1, "transport": "removable"},
+                                    ]
+                                },
+                            },
+                        },
+                    )
+                    return
+                handler._json(200, {"compatible": True, "package_id": zx_pkg, "descriptor": {"core": {"id": "fes.zx81"}}})
+                return
+            if handler.path == "/v1/development/core":
+                n = int(handler.headers.get("Content-Length", "0"))
+                body = handler.rfile.read(n) if n > 0 else b""
+                if body == cp_bytes:
+                    state["status"] = "active"
+                    state["gen"] += 1
+                    handler._json(
+                        200,
+                        {
+                            "state": "active",
+                            "development": True,
+                            "core_package": {
+                                "package_id": cp_pkg,
+                                "core_id": "fes.core-pilot",
+                                "persistence_mode": "volatile",
+                                "generation": state["gen"],
+                            },
+                        },
+                    )
+                    return
+                state["status"] = "active"
+                state["gen"] += 1
+                state["logs"] += "loaded fes.zx81\n"
+                handler._json(
+                    200,
+                    {
+                        "state": "active",
+                        "development": True,
+                        "core_package": {
+                            "package_id": zx_pkg,
+                            "core_id": "fes.zx81",
+                            "persistence_mode": "volatile",
+                            "generation": state["gen"],
+                        },
+                    },
+                )
+                return
+            if handler.path in ("/v1/development/insert-media", "/v1/development/eject-media"):
+                pkg = handler.headers.get("X-FogCast-Package-ID")
+                unit = handler.headers.get("X-FogCast-Media-Unit")
+                if pkg == cp_pkg and unit == "0":
+                    n = int(handler.headers.get("Content-Length", "0"))
+                    if n > 0:
+                        handler.rfile.read(n)
+                    handler._json(409, {"error": {"code": "invalid_state"}})
+                    return
+                if pkg == cp_pkg and unit == "1":
+                    n = int(handler.headers.get("Content-Length", "0"))
+                    if n > 0:
+                        handler.rfile.read(n)
+                    new_state = "ready" if handler.path.endswith("insert-media") else "empty"
+                    handler._json(200, {"state": "active", "core_package": {"media_units": [{"unit": 1, "state": new_state}]}})
+                    return
+            orig_post(handler)
+
+        srv.RequestHandlerClass.do_GET = do_get
+        srv.RequestHandlerClass.do_POST = do_post
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                art = tmp_path / "u-boot.itb"
+                fcore = tmp_path / "core.fcore"
+                cp_fcore = tmp_path / "fes.core-pilot.fcore"
+                art.write_bytes(b"fit")
+                fcore.write_bytes(b"fcore")
+                cp_fcore.write_bytes(cp_bytes)
+                runner = v2b.Runner(
+                    tmp_path / "run-cp",
+                    art,
+                    fcore,
+                    profile=v2b.select_kit_profile("TRWU8J8G"),
+                    core_pilot_fcore=cp_fcore,
+                )
+                try:
+                    res = runner.exercise_fesos_http(
+                        f"http://127.0.0.1:{srv.server_port}",
+                        token,
+                        b"fcore",
+                        zx_pkg,
+                        core_pilot_fcore_bytes=cp_bytes,
+                    )
+                    cp = res["checks"]["core_pilot"]
+                    self.assertEqual(cp["package_id"], cp_pkg)
+                    self.assertEqual(cp["format"], 6)
+                    self.assertEqual(cp["unit0_live_insert_status"], 409)
+                    self.assertEqual(cp["unit0_live_eject_status"], 409)
+                    self.assertEqual(cp["unit1_insert_state"], "ready")
+                    self.assertEqual(cp["unit1_swap_state"], "ready")
+                    self.assertEqual(cp["unit1_eject_state"], "empty")
+                    self.assertEqual(cp["stop_state"], "idle")
+                finally:
+                    runner.logf.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

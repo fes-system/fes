@@ -399,6 +399,7 @@ class Runner:
         restore_py: Path = DEFAULT_RESTORE_PY,
         rerecord_py: Path = DEFAULT_RERECORD_PY,
         audio_fcore: Path | None = None,
+        core_pilot_fcore: Path | None = None,
         audio_min_rms: float = 500.0,
         audio_tone_hz: float | None = None,
         audio_tolerance: float = 0.05,
@@ -418,6 +419,7 @@ class Runner:
         self.restore_py = restore_py
         self.rerecord_py = rerecord_py
         self.audio_fcore = audio_fcore
+        self.core_pilot_fcore = core_pilot_fcore
         self.audio_min_rms = audio_min_rms
         self.audio_tone_hz = audio_tone_hz
         self.audio_tolerance = audio_tolerance
@@ -864,6 +866,7 @@ class Runner:
         expected_pkg_id: str,
         *,
         audio_fcore_bytes: bytes | None = None,
+        core_pilot_fcore_bytes: bytes | None = None,
     ) -> dict:
         res: dict = {"base_url": base_url, "fcore_pkg_id": expected_pkg_id, "checks": {}}
         lease_tok = self.claim_lease(base_url, tok, "verify-fesos-2b")
@@ -1080,6 +1083,144 @@ class Runner:
         }
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
+        if core_pilot_fcore_bytes is not None:
+            st_ci, _, raw_ci = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core/inspect",
+                body=core_pilot_fcore_bytes,
+                headers={"Content-Type": "application/octet-stream"},
+                timeout=90.0,
+            )
+            assert st_ci == 200, f"core-pilot inspect status={st_ci} body={raw_ci[:300]!r}"
+            ci = json.loads(raw_ci)
+            assert ci.get("compatible") is True, f"core-pilot inspect incompatible: {ci}"
+            ci_desc = ci.get("descriptor") or {}
+            assert ci_desc.get("format") == 6, f"core-pilot bad format: {ci_desc}"
+            assert ci_desc.get("abi") == {"id": "fes.core", "major": 2, "minor": 0}, f"core-pilot bad abi: {ci_desc}"
+            assert (ci_desc.get("core") or {}).get("id") == "fes.core-pilot", f"core-pilot bad core id: {ci_desc}"
+            ci_slots = (ci_desc.get("media") or {}).get("slots") or []
+            assert (
+                len(ci_slots) == 2
+                and ci_slots[0].get("transport") == "rom-load"
+                and ci_slots[0].get("target_index") == 0
+                and ci_slots[1].get("transport") == "removable"
+                and ci_slots[1].get("target_index") == 1
+            ), f"core-pilot bad media slots: {ci_slots}"
+            cp_pkg_id = str(ci.get("package_id") or "")
+            assert re.fullmatch(r"[0-9a-f]{64}", cp_pkg_id), f"core-pilot bad package_id: {cp_pkg_id!r}"
+
+            st_cl, _, raw_cl = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/core",
+                body=core_pilot_fcore_bytes,
+                headers={**lease_hdr, "Content-Type": "application/octet-stream"},
+                timeout=180.0,
+            )
+            assert st_cl == 200, f"core-pilot load status={st_cl} body={raw_cl[:400]!r}"
+            cl_st = json.loads(raw_cl)
+            cl_info = cl_st.get("core_package") or {}
+            assert cl_st.get("state") == "active" and cl_st.get("development") is True, f"core-pilot bad load status: {cl_st}"
+            assert cl_info.get("package_id") == cp_pkg_id and cl_info.get("core_id") == "fes.core-pilot", f"core-pilot bad core_package: {cl_info}"
+            cp_gen = int(cl_info.get("generation", 0))
+            assert cp_gen >= 1, f"core-pilot bad generation: {cl_info}"
+
+            cp_u0_hdrs = {
+                **lease_hdr,
+                "X-FogCast-Package-ID": cp_pkg_id,
+                "X-FogCast-Core-Generation": str(cp_gen),
+                "X-FogCast-Media-Unit": "0",
+            }
+            st_u0_ins, _, raw_u0_ins = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x55" * 256,
+                headers={**cp_u0_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=30.0,
+            )
+            assert st_u0_ins >= 400, f"expected unit 0 rom-load live insert rejection, got {st_u0_ins} {raw_u0_ins[:300]!r}"
+            st_s0, _, raw_s0 = self.http_req(base_url, tok, "GET", "/v1/status")
+            assert st_s0 == 200 and json.loads(raw_s0).get("state") == "active", f"session did not stay active after u0 insert reject: {st_s0} {raw_s0[:200]!r}"
+
+            st_u0_ej, _, raw_u0_ej = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/eject-media",
+                body=None,
+                headers=cp_u0_hdrs,
+                timeout=30.0,
+            )
+            assert st_u0_ej >= 400, f"expected unit 0 rom-load live eject rejection, got {st_u0_ej} {raw_u0_ej[:300]!r}"
+            st_s1, _, raw_s1 = self.http_req(base_url, tok, "GET", "/v1/status")
+            assert st_s1 == 200 and json.loads(raw_s1).get("state") == "active", f"session did not stay active after u0 eject reject: {st_s1} {raw_s1[:200]!r}"
+
+            cp_u1_hdrs = {
+                **lease_hdr,
+                "X-FogCast-Package-ID": cp_pkg_id,
+                "X-FogCast-Core-Generation": str(cp_gen),
+                "X-FogCast-Media-Unit": "1",
+            }
+            st_u1_a, _, raw_u1_a = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x11" * 512,
+                headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=30.0,
+            )
+            assert st_u1_a == 200, f"core-pilot u1 insert-a status={st_u1_a} body={raw_u1_a[:300]!r}"
+            u1_a = [u for u in (json.loads(raw_u1_a).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_a and u1_a[0].get("state") == "ready", f"core-pilot u1 insert-a not ready: {raw_u1_a[:300]!r}"
+
+            st_u1_b, _, raw_u1_b = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/insert-media",
+                body=b"\x22" * 768,
+                headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
+                timeout=30.0,
+            )
+            assert st_u1_b == 200, f"core-pilot u1 swap-b status={st_u1_b} body={raw_u1_b[:300]!r}"
+            u1_b = [u for u in (json.loads(raw_u1_b).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_b and u1_b[0].get("state") == "ready", f"core-pilot u1 swap-b not ready: {raw_u1_b[:300]!r}"
+
+            st_u1_ej, _, raw_u1_ej = self.http_req(
+                base_url,
+                tok,
+                "POST",
+                "/v1/development/eject-media",
+                body=None,
+                headers=cp_u1_hdrs,
+                timeout=30.0,
+            )
+            assert st_u1_ej == 200, f"core-pilot u1 eject status={st_u1_ej} body={raw_u1_ej[:300]!r}"
+            u1_ej = [u for u in (json.loads(raw_u1_ej).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
+            assert u1_ej and u1_ej[0].get("state") == "empty", f"core-pilot u1 eject not empty: {raw_u1_ej[:300]!r}"
+
+            st_cs, _, raw_cs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+            assert st_cs == 200 and json.loads(raw_cs).get("state") == "idle", f"core-pilot stop failed: {st_cs} {raw_cs[:300]!r}"
+            res["checks"]["core_pilot"] = {
+                "package_id": cp_pkg_id,
+                "core_id": "fes.core-pilot",
+                "format": 6,
+                "generation": cp_gen,
+                "unit0_live_insert_status": st_u0_ins,
+                "unit0_live_eject_status": st_u0_ej,
+                "unit1_insert_state": u1_a[0]["state"],
+                "unit1_swap_state": u1_b[0]["state"],
+                "unit1_eject_state": u1_ej[0]["state"],
+                "stop_state": "idle",
+            }
+            self.log(f"HTTP core-pilot Format 6 check PASS pkg={cp_pkg_id[:12]} u0_reject=({st_u0_ins},{st_u0_ej})")
+
         if audio_fcore_bytes is not None:
             effective_audio_mode = self._effective_audio_mode()
             kit_alias = self.profile["alias"]
@@ -1194,6 +1335,10 @@ class Runner:
         if self.audio_fcore is not None:
             audio_fcore_bytes = self.audio_fcore.read_bytes()
             images[self.audio_fcore.name] = sha_bytes(audio_fcore_bytes)
+        core_pilot_fcore_bytes: bytes | None = None
+        if self.core_pilot_fcore is not None:
+            core_pilot_fcore_bytes = self.core_pilot_fcore.read_bytes()
+            images[self.core_pilot_fcore.name] = sha_bytes(core_pilot_fcore_bytes)
         self.log(f"Kit={self.profile['serial']} ({self.profile['kit_id']}) Artifact={self.artifact} sha={art_sha[:12]} size={len(art_bytes)}")
         self.log(f"Test core: {self.fcore} sha={fcore_sha[:12]} size={len(fcore_bytes)}")
 
@@ -1338,6 +1483,7 @@ class Runner:
                 fcore_bytes,
                 self.fcore.stem,
                 audio_fcore_bytes=audio_fcore_bytes,
+                core_pilot_fcore_bytes=core_pilot_fcore_bytes,
             )
             results["boot_cfg_cleared_by"] = cleared_by
 
@@ -1475,6 +1621,7 @@ def main() -> int:
     ap.add_argument("--kssh", default=DEFAULT_KSSH)
     ap.add_argument("--host-bin", default="")
     ap.add_argument("--audio-fcore", default="")
+    ap.add_argument("--core-pilot-fcore", default="")
     ap.add_argument("--audio-min-rms", type=float, default=500.0)
     ap.add_argument("--audio-tone-hz", type=float, default=None)
     ap.add_argument("--audio-tolerance", type=float, default=0.05)
@@ -1492,6 +1639,7 @@ def main() -> int:
         kssh=args.kssh,
         host_bin=resolve_host_bin(args.host_bin or None),
         audio_fcore=Path(args.audio_fcore) if args.audio_fcore else None,
+        core_pilot_fcore=Path(args.core_pilot_fcore) if args.core_pilot_fcore else None,
         audio_min_rms=args.audio_min_rms,
         audio_tone_hz=args.audio_tone_hz,
         audio_tolerance=args.audio_tolerance,
