@@ -3,6 +3,8 @@ package fogcast
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -129,5 +131,41 @@ func TestMisterTypedMediaFormat6FromMediaSlots(t *testing.T) {
 	}
 	if !misterTypedMedia(d, []*coreEntryMedia{{stream: true, extension: "fds"}}) {
 		t.Fatal("second extension on index 0 should require MediaExtension")
+	}
+}
+
+func TestWithMisterBootROMsFormat6RejectsMoreThanFourROMs(t *testing.T) {
+	dir := t.TempDir()
+	var files []corepackage.FirmwareFileDescriptor
+	for i := range 5 {
+		name := fmt.Sprintf("rom%d.bin", i)
+		if err := os.WriteFile(filepath.Join(dir, name), bytes.Repeat([]byte{byte(i + 1)}, 1024), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, corepackage.FirmwareFileDescriptor{
+			Role:        fmt.Sprintf("r%d", i),
+			TargetIndex: int64(i),
+			Candidates:  []string{name},
+			Sizes:       []int64{1024},
+		})
+	}
+	d := corepackage.Descriptor{
+		Format: 6,
+		Core:   corepackage.Core{ID: "mister.fiveboot"},
+		ABI:    corepackage.Contract{ID: "fes.mister-shell", Major: 1, Minor: 9},
+		Firmware: &corepackage.FirmwareDeclaration{
+			Slots: []corepackage.FirmwareSlotDescriptor{{
+				ID:       "five_roms",
+				Required: true,
+				Delivery: "mister-ioctl",
+				Files:    files,
+			}},
+		},
+	}
+	media := &coreEntryMedia{ReadCloser: io.NopCloser(bytes.NewReader([]byte{1})), size: 1, stream: true, extension: "bin"}
+	_, err := withMisterBootROMs(d, map[string]string{"five_roms": dir}, media)
+	var apiErr *protocol.APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != protocol.CodeBadRequest {
+		t.Fatalf("expected BAD_REQUEST for 5 resolved boot ROMs, got %v", err)
 	}
 }

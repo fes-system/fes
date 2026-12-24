@@ -170,6 +170,11 @@ func withMisterBootROMs(descriptor corepackage.Descriptor, files map[string]stri
 	if len(roms) == 0 {
 		return media, nil
 	}
+	const maxMisterBootROMs = 4
+	if len(roms) > maxMisterBootROMs {
+		return nil, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "prepare",
+			Message: fmt.Sprintf("%s resolved %d boot ROM files; FESBOOT1 accepts at most %d", descriptor.Core.ID, len(roms), maxMisterBootROMs)}
+	}
 	prefix := append([]byte(misterBootMagic), binary.LittleEndian.AppendUint32(nil, uint32(len(roms)))...)
 	prefix = append(prefix, header.Bytes()...)
 	for _, data := range roms {

@@ -26,7 +26,7 @@ lease.
 
 ## Core package boundary
 
-`scripts/core_package.py` is the host inspector for format-2/3/4 package
+`scripts/core_package.py` is the host inspector for format-2/3/4/5/6 package
 directories and `.fcore` archives. Its public Python API is
 `read_package(path: Path) -> CorePackage`,
 `encode_manifest(fields: dict) -> bytes`, and
@@ -62,6 +62,15 @@ snapshotted, validated, sealed read-only and compared during reuse alongside the
 manifest and RBF. Format-3 exporters are ZX81, SMS, SG-1000, Apple II, C64,
 Spectrum and Atari ST. The factory Coleco and Coleco MegaCart development
 producers export format 4. ROM-less producers export format 2.
+
+Format 6 (`format = 6`, domain `FES-CORE-PACKAGE-6\n`, ADR 0016) keeps the
+same two-member closed `manifest.toml` + `core.rbf` archive layout as format 2
+and adds optional declarative `[[media.slots]]` and `[[firmware.slots]]` tables.
+`scripts/core_package.py` and `boards/de25nano/package/core_package.py` validate
+both tables during inspection and encoding, and
+`boards/de25nano/mister_shell/build.py` emits format 6 whenever a port's
+metadata declares media or firmware slots while keeping format 2 when neither is
+declared. Non-declarative ROM-less producers continue exporting format 2.
 
 Repository URI syntax uses the host-only vendored
 `rfc3986-validator` 0.1.1 module from
