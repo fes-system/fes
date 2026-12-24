@@ -5,6 +5,8 @@
                          machine was on to this month's total (UTC months).
                          Over the limit it powers off once no build is running,
                          and whatever is running GRACE_HOURS later.
+  burst_hours.py count   On the VM, as root, at shutdown. Adds the time since
+                         the last tick, which the next boot could not see.
   burst_hours.py watch   On a build host that can start the VM, every 5
                          minutes. Reads the VM's total and, over the limit,
                          moves each caller's gcp-burst.toml aside, so no
@@ -85,16 +87,29 @@ def decide(state: dict, busy: bool) -> tuple[bool, dict]:
     return idle >= IDLE_TICKS or over >= GRACE_HOURS, {**state, "idle_ticks": idle}
 
 
-def tick() -> int:
+def counted() -> dict:
     uptime = float(Path("/proc/uptime").read_text().split()[0])
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    state = account(load(VM_STATE), time.time(), uptime, boot)
+    return account(load(VM_STATE), time.time(), uptime, boot)
+
+
+def keep(state: dict) -> None:
+    save(VM_STATE, state)
+    VM_STATE.chmod(0o644)
+
+
+def count() -> int:
+    keep(counted())
+    return 0
+
+
+def tick() -> int:
+    state = counted()
     busy = subprocess.run(["pgrep", "-f", BUSY], stdout=subprocess.DEVNULL).returncode == 0
     off, state = decide(state, busy)
     if off:
         state["idle_ticks"] = 0
-    save(VM_STATE, state)
-    VM_STATE.chmod(0o644)
+    keep(state)
     line = f"{state['hours']:.1f} of {state['limit']:g} h used in {state['month']}"
     print(line + ("; powering off" if off else "; over the limit, waiting for builds"
                   if state["hours"] >= state["limit"] else ""))
@@ -140,6 +155,8 @@ def main(argv: list[str]) -> int:
     action = argv[0] if len(argv) == 1 else ""
     if action == "tick":
         return tick()
+    if action == "count":
+        return count()
     if action == "watch":
         return watch()
     if action == "status":

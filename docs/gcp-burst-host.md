@@ -206,6 +206,7 @@ is counted, busy or idle, because that is what Google bills.
 - **On the VM**, `fes-burst-hours.timer` adds up the hours every 5 minutes in
   `/var/lib/fes-burst-hours/state.json`. At the limit the VM powers off once no
   build has run for two checks, and two hours later in any case.
+  `fes-burst-hours-shutdown.service` adds the last few minutes when the VM stops.
 - **On Powerboat**, the user timer `fes-burst-hours-watch.timer` reads that total.
   At the limit it renames `~/.config/fes/gcp-burst.toml` to
   `gcp-burst.toml.over-monthly-limit` on Powerboat and `chip-30x0-ai-dev`, so no

@@ -32,6 +32,21 @@ class Hours(unittest.TestCase):
         s = bh.account({}, t, 0, "a")
         self.assertAlmostEqual(bh.account(s, t + 7200, 7200, "a")["hours"], 2, places=3)
 
+    def test_shutdown_count_keeps_the_time_after_the_last_tick(self):
+        with tempfile.TemporaryDirectory() as home:
+            state = Path(home, "state.json")
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            now = at(2027, 1, 5, 10)
+            bh.save(state, {"month": "2027-01", "hours": 1.0, "limit": 60.0, "last": now, "boot": boot, "idle_ticks": 1})
+            with mock.patch.object(bh, "VM_STATE", state), mock.patch.object(bh.time, "time", return_value=now + 240):
+                self.assertEqual(bh.main(["count"]), 0)
+            kept = bh.load(state)
+            self.assertAlmostEqual(kept["hours"], 1 + 240 / 3600, places=3)
+            self.assertEqual(kept["idle_ticks"], 1)
+            # The next boot adds only its own time.
+            s = bh.account(kept, now + 90000, 60, "next")
+            self.assertAlmostEqual(s["hours"], 1 + 300 / 3600, places=3)
+
     def test_new_month_starts_from_its_first_minute(self):
         s = {"month": "2026-12", "hours": 75.0, "limit": 60.0, "last": at(2026, 12, 31, 23, 58), "boot": "a"}
         s = bh.account(s, at(2027, 1, 1, 0, 3), 9e5, "a")

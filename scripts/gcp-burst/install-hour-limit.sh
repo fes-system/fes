@@ -6,14 +6,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 vm=${FES_BURST_HOST:-fes-gcp-burst}
 
-tar -C "$here" -cf - burst_hours.py systemd/fes-burst-hours.service systemd/fes-burst-hours.timer |
+tar -C "$here" -cf - burst_hours.py systemd/fes-burst-hours{,-shutdown}.service systemd/fes-burst-hours.timer |
   ssh -o BatchMode=yes "$vm" 'set -e
     d=$(mktemp -d); tar -C "$d" -xf -
     sudo install -D -m 0755 "$d/burst_hours.py" /usr/local/lib/fes/burst_hours.py
-    sudo install -m 0644 "$d"/systemd/fes-burst-hours.* /etc/systemd/system/
+    sudo install -m 0644 "$d"/systemd/fes-burst-hours* /etc/systemd/system/
     rm -r "$d"
     sudo systemctl daemon-reload
-    sudo systemctl enable --now fes-burst-hours.timer
+    sudo systemctl enable --now fes-burst-hours.timer fes-burst-hours-shutdown.service
     sudo systemctl start fes-burst-hours.service
     python3 /usr/local/lib/fes/burst_hours.py status'
 

@@ -164,7 +164,7 @@ Powerboat. The last path of each edition is the lock Lander already takes:
 ```toml
 hostname = "powerboat"
 ram_gib = 62
-reserve_gib = 14
+reserve_gib = 10
 
 [peak_rss_gib]
 pro = 20
@@ -298,7 +298,7 @@ the new job.
 | DE25 Quartus Pro on Powerboat and fes-gcp-burst, during `quartus_ipgenerate` | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026; the peak sits in IP generation |
 | DE25 Quartus Pro after IP generation (synthesis, fit, compile) | **9–12 GiB RSS** | the same runs; admission books 12 GiB for that stage |
 
-Powerboat keeps memory back (14 GB in its pool file, 20 GB in the in-repo
+Powerboat keeps memory back (10 GB in its pool file, 20 GB in the in-repo
 table) because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
 no Quartus job ran 14–23 GB used, of which the harness processes were about
