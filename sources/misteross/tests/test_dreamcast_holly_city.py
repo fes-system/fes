@@ -150,7 +150,7 @@ class HollyCityTest(unittest.TestCase):
         self.assertEqual(direct[ta], ranged[ta])
         strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
         self.assertNotEqual(ranged[ta], strips[ta])
-        self.assertEqual(strips, ranged | {ta: sources[ta]})
+        self.assertEqual(strips, ranged | {ta: strips[ta]})
         self.assertIsNone(holly_city.soul_combat_sources(sources | {ta: ranged[ta]}))
         changed = {path for path in tennis if tennis[path] != blends[path]}
         self.assertEqual(changed, {holly_city.HOLLY + f"fes_holly_{component}.sv"
@@ -167,6 +167,24 @@ class HollyCityTest(unittest.TestCase):
                         holly_city.record_fields(mixed, preserve_ta_reset=True)
                     with self.assertRaisesRegex(ValueError, "burst renderer source set"):
                         holly_city.burst_sampler(mixed)
+
+    def test_tile_sort_requires_matching_ta_and_region(self):
+        sources = self.burst_sources()
+        ta = holly_city.HOLLY + "fes_holly_ta.sv"
+        region = holly_city.HOLLY + "fes_holly_region.sv"
+        strips = holly_city.BURST_STRIP_LENGTH_CPU_HDMI_SOURCES
+        sorted_tiles = holly_city.BURST_TILE_SORT_CPU_HDMI_SOURCES
+        self.assertEqual(sorted_tiles, strips | {ta: sources[ta], region: sorted_tiles[region]})
+        self.assertIs(holly_city.soul_combat_sources(sources | sorted_tiles), sorted_tiles)
+        for path in (ta, region):
+            with self.subTest(path=path):
+                self.assertNotEqual(sorted_tiles[path], strips[path])
+                mixed = sources | sorted_tiles | {path: strips[path]}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.burst_sampler(mixed)
+        self.assertNotEqual(sources[region], sorted_tiles[region])
+        self.assertIsNone(holly_city.soul_combat_sources(sources | {region: sorted_tiles[region]}))
 
     def test_projected_range_sources_select_all_three_stages_together(self):
         paths = {holly_city.HOLLY + f"fes_holly_{stage}.sv"

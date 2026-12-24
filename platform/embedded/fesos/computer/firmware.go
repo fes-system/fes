@@ -28,7 +28,7 @@ type FirmwareDataBatcher interface {
 
 // ValidFirmwareUploadSize reports the size envelope of the DE25 mailbox ROM map.
 func ValidFirmwareUploadSize(size int64) bool {
-	return size >= 1024 && size <= 256<<10 && size%1024 == 0
+	return size >= 1024 && size <= int64(g.FesFirmwareUploadMaxBytes) && size%1024 == 0
 }
 
 // LoadInitialFirmware uploads an already admitted format-3 firmware source

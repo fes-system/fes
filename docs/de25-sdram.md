@@ -186,9 +186,10 @@ scan about every two seconds, stayed green (every scan matching) for
 ### On a PLL the core retunes
 
 An output of a retuned PLL cannot be such a clock. The HVIO IOPLL recalibrates
-when a retune changes N or M, and behind a first stage once after start-up, and
-then all its outputs rise together, whatever phases its IP set. The timing
-analysis does not know that: it signs off a phase that is not there.
+when a retune changes N or M, and then all its outputs rise together, whatever
+phases its IP set. The timing analysis does not know that: it signs off a phase
+that is not there. This is rule 3 of the
+[PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores).
 
 The Mega Drive showed it on kit J8G (24 December 2026). Its controller runs at
 107.386 MHz (NTSC) or 106.407 MHz (PAL), and its capture clock was a fourth
@@ -204,7 +205,9 @@ clock, stays high for the phase asked for, to the nearest whole VCO period, and
 is inverted on its way to the capture registers. With 9 of 14 periods, 5.99 ns
 at the NTSC rate, the kit read every word right in all 11 launches of seven test
 cartridges, NTSC and PAL, whose program compares the whole cartridge over and
-over.
+over. That build's PLL ran from another IOPLL. Now that the shell runs every PLL
+from the board's 50 MHz, each setting has its own count: 14 of 22 periods
+(5.93 ns) in NTSC and 8 of 13 (5.78 ns) in PAL.
 
 Worst slack over the four corners in that build, Quartus Pro 26.3, a 9.311 ns
 clock:

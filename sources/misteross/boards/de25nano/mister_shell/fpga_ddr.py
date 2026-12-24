@@ -30,12 +30,10 @@ SHELL = BOARD + "mister_shell/"
 #   memory = "fpga"   the board's 1 GiB of LPDDR4 on the FPGA's own pins
 #   clock = N         the core PLL output that is DDRAM_CLK; the memory
 #                     controller's port runs on it, so it is never retuned
-#   single_pll_ppm = N  optional: build the core's pll as one IOPLL, with every
-#                     output within N ppm of the core's own setting
-# One IOPLL has half the clock uncertainty of the shell's two-stage plan (0.070
-# ns against 0.140), and the controller's own hold limit in the DDRAM_CLK
-# domain leaves no room for the difference. Only a review can say that a core
-# runs right that far off its clock, so the shell never chooses it by itself.
+#   single_pll_ppm = N  optional: how far off the core's own setting an output of
+#                     its pll may be, in place of the shell's own limit
+# Only a review can say that a core runs right further off its clock than
+# build.py's PLL_LIMIT_PPM.
 TABLE = "fes/ddram.toml"
 KEYS = {"version", "memory", "clock"}
 SINGLE_PLL = "single_pll_ppm"

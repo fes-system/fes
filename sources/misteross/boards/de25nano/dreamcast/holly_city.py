@@ -477,7 +477,13 @@ BURST_STRIP_LENGTH_CPU_HDMI_SOURCES = {
     **BURST_DIRECT_RANGE_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_ta.sv": "f8f9a15135a0f10042badced687cab4267fc1a16dbec50c9c48001730809e987",
 }
+BURST_TILE_SORT_CPU_HDMI_SOURCES = {
+    **BURST_STRIP_LENGTH_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_region.sv": "a521c54ec2dde8dd6a7c9631492fd14e34d1fef19c0c38550efe1542b545b4e9",
+    HOLLY + "fes_holly_ta.sv": "d39622f60c090e602384e603aba843d26db514a53f49933eace592a0bb975408",
+}
 PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_TILE_SORT_CPU_HDMI_SOURCES,
     BURST_STRIP_LENGTH_CPU_HDMI_SOURCES,
     BURST_DIRECT_RANGE_CPU_HDMI_SOURCES,
     BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES,
@@ -502,7 +508,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
     HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
-    HOLLY + "fes_holly_ta.sv": BURST_STRIP_LENGTH_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
+    HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
     HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
     BOARD + "fes_dreamcast_frame_export.sv": "e980c8939fba9bfe204b78dfa8519781ff7fd88dc569254a171478fce588ca14",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
@@ -521,7 +527,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
     HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
-    HOLLY + "fes_holly_region.sv": "9cc47c147c851fe9df364f67a007c6cbfa24dbb010a18351cbeae3dc47abc1b9",
+    HOLLY + "fes_holly_region.sv": "d911ba8d88973c4674e2e3b637ecd6b86f0feb6739686f2e4cfd3511abcb25b1",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
