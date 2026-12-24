@@ -3,6 +3,8 @@
 /dist/
 /bin/
 /mister-agent
+/fogcast-tenfoot
+/cmd/fogcast-tenfoot/fogcast-tenfoot
 /build/cache/
 /build/output/
 /.cache/

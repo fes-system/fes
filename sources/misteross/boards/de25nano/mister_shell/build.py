@@ -166,6 +166,9 @@ SDRAM_TOH_NS = 2.5
 # past what that figure leaves at the pins, is timed against the chips on the
 # board (docs/de25-sdram.md). Hold is 1.0 ns in every grade.
 SDRAM_CAPTURE_SETUP_NS = 1.5
+# What the fitter adds to the name of a register it copied: signoff_bases.COPY,
+# which test_build.py keeps equal.
+FITTER_COPY = r"(?:~DUPLICATE|~_Duplicate(?:_?\d+)?(?:DUPLICATE)?)?"
 # What a reviewed port SDC may not name: the shell times the SDRAM pins.
 PORT_SDC_SDRAM = re.compile(r"\bDRAM_(?:CLK|DQ)\b")
 # The shell's read capture (sys/fes_sdram_capture.v), which a port whose
@@ -1478,6 +1481,9 @@ foreach {{check pins handoff}} {{
 # {how}.{made}
 # Only the capture registers read DRAM_DQ, and only the hand-off register
 # reads them. No path here is cut or given a delay of its own.
+# The router may copy a bit of the hand-off register beside what reads it,
+# under the bit's name and a suffix. A copy takes the same word on the same
+# edge, so it gets every check the bit gets.
 # The outputs' setup is the fitted -6 grade's {SDRAM_CAPTURE_SETUP_NS:.1f} ns (same table) in place of
 # the shell's worst-of-grades figure above, for a port read this way only;
 # their hold stays as the shell set it.
@@ -1487,9 +1493,16 @@ if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM con
 set sdram_capture_clock [get_clocks -nowarn "${{base}}|emu|pll|*_outclk{index}"]
 if {{[get_collection_size $sdram_capture_clock] != 1}} {{error "{core_id} SDRAM capture clock not found"}}
 set sdram_capture [get_registers -nowarn "${{base}}|emu|*fes_sdram_dq_capture\\[*\\]"]
-set sdram_word [get_registers -nowarn "${{base}}|emu|*fes_sdram_dq_{word}\\[*\\]"]
-if {{[get_collection_size $sdram_capture] != 16 || [get_collection_size $sdram_word] != 16}} {{
-    error "{core_id} SDRAM capture registers changed"
+set sdram_word [get_registers -nowarn "${{base}}|emu|*fes_sdram_dq_{word}\\[*\\]*"]
+set sdram_bits {{}}
+foreach_in_collection register $sdram_word {{
+    if {{![regexp {{fes_sdram_dq_{word}\\[(\\d+)\\]{FITTER_COPY}$}} [get_node_info -name $register] name bit]}} {{
+        error "{core_id} SDRAM hand-off register has a name the shell does not know: [get_node_info -name $register]"
+    }}
+    dict set sdram_bits $bit 1
+}}
+if {{[get_collection_size $sdram_capture] != 16 || [dict size $sdram_bits] != 16}} {{
+    error "{core_id} SDRAM capture registers changed: [get_collection_size $sdram_capture] of 16 in the pins, [dict size $sdram_bits] of 16 bits handed on"
 }}
 foreach_in_collection load [get_fanouts $sdram_data] {{
     if {{![string match {{*fes_sdram_dq_capture\\[*\\]}} [get_node_info -name $load]]}} {{
@@ -1497,7 +1510,7 @@ foreach_in_collection load [get_fanouts $sdram_data] {{
     }}
 }}
 foreach_in_collection load [get_fanouts $sdram_capture] {{
-    if {{![string match {{*fes_sdram_dq_{word}\\[*\\]}} [get_node_info -name $load]]}} {{
+    if {{![string match {{*fes_sdram_dq_{word}\\[*\\]*}} [get_node_info -name $load]]}} {{
         error "{core_id} reads the SDRAM capture registers outside the shell's hand-off: [get_node_info -name $load]"
     }}
 }}
