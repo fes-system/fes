@@ -230,14 +230,7 @@ module fes_de25_zx81_min_standard #(
         .FIRMWARE_INIT(FIRMWARE_INIT),
         .CLOCK_NUMERATOR(13),
         .CLOCK_DENOMINATOR(200),
-`ifdef ZX81_MODEL_ZX80
-`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES
-`error "FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined; UNIT0_MAX would underflow"
-`endif
-        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)
-`else
         .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)
-`endif
     ) core (
         .clk_sys(clk_sys), .reset_hold(core_reset_hold),
         .gpo(gpo), .gpi(gpi), .exec_reset(exec_reset),

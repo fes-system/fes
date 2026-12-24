@@ -49,7 +49,7 @@ def run(verilator, standard_core, bounded_reader):
     sources = (
         'boards/de25nano/sim/session_harness.v', 'cores/fes-zx81/rtl/fes_computer_gp.v',
         'cores/fes-common/rtl/fes_display_cdc.v', 'boards/de25nano/shared-rtl/fes_display_plane.v',
-        'boards/de25nano/shared-rtl/zx81_machine_clock.v', 'boards/de25nano/shared-rtl/zx81_machine.sv',
+        'boards/de25nano/shared-rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
         'cores/fes-zx81/rtl/zx81_video_720p.v', 'cores/fes-zx81/rtl/zx81_dpram.v',
         'cores/fes-common/rtl/z80/fes_z80_alu.sv', 'cores/fes-common/rtl/z80/fes_z80_engine.sv',
         'cores/fes-common/rtl/z80/fes_z80_bus.sv', 'cores/fes-common/rtl/z80/fes_z80_nmos.sv',

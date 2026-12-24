@@ -17,10 +17,13 @@ class FirmwareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "firmware"
             files, record = F.generate(sources, output)
-            rom = (output / "assembled/zx81-openrom.bin").read_bytes()
+            zx81 = (output / "assembled/zx81-openrom.bin").read_bytes()
+            zx80 = (output / "assembled/zx80-openrom.bin").read_bytes()
+            self.assertEqual((len(zx81), len(zx80)), (8192, 4096))
+            # The machine reads a ZX80's ROM at image offset 8192.
+            rom = zx81 + zx80
             words = bytes(int(word, 16) for word in files["zx8x.hex"].split())
-            self.assertEqual(words, rom + b"\xff" * 8192)
-            self.assertEqual(len(rom), 8192)
+            self.assertEqual(words, rom + b"\xff" * 4096)
             self.assertEqual(record["rom_sha256"], F.hashlib.sha256(rom).hexdigest())
             # Parse every explicit MIF row independently of the HEX serializer.
             rows = files["zx8x.mif"].decode().partition("CONTENT BEGIN\n")[2].splitlines()[:-1]
@@ -39,23 +42,6 @@ class FirmwareTests(unittest.TestCase):
             self.assertNotEqual(other["zx8x.hex"], files["zx8x.hex"])
             self.assertNotEqual(other_record["rom_sha256"], record["rom_sha256"])
         self.assertEqual(sources[font], (F.ROOT / font).read_bytes())
-
-    def test_models_select_their_open_rom(self):
-        sources = {name: (F.ROOT / name).read_bytes() for name in F.INPUTS}
-        with tempfile.TemporaryDirectory() as tmp:
-            zx80, record = F.generate(sources, Path(tmp) / "zx80", "zx80")
-            rom = (Path(tmp) / "zx80/assembled/zx80-openrom.bin").read_bytes()
-            self.assertEqual(len(rom), 4096)
-            self.assertEqual(bytes(int(word, 16) for word in zx80["zx8x.hex"].split()), rom + b"\xff" * 12288)
-            self.assertEqual((record["kind"], record["model"]), ("zx80-openrom", "zx80"))
-            self.assertIn(b"Zx81Newline", F.simulation_header(record))
-            zx81, _ = F.generate(sources, Path(tmp) / "zx81")
-            for model in ("ts1000", "ts1500"):
-                files, record = F.generate(sources, Path(tmp) / model, model)
-                self.assertEqual(files, zx81)
-                self.assertEqual(record["model"], model)
-            with self.assertRaisesRegex(ValueError, "unknown"):
-                F.generate(sources, Path(tmp) / "other", "zx82")
 
     def test_current_capture_excludes_removed_rom_and_historical_capture_keeps_it(self):
         current = {path.relative_to(F.ROOT).as_posix() for path in F.source_paths()}

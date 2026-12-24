@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
+`include "zx81_model.vh"
 // Standard ZX81 machine, control and capture. Board wrappers own clocks,
 // HPS transport, HDMI, audio serialization, expansion placement and the
 // session plane's memory adapter. No FPGA-family primitive belongs here.
@@ -58,12 +59,7 @@ module fes_zx81_core #(
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
         .ENABLE_ZX81_TAPE(1),
-        // ZX80's cassette entry is the ZX81 SAVE completion address.
-`ifdef ZX81_MODEL_ZX80
-        .ENABLE_ZX81_TAPE_WRITE(0),
-`else
         .ENABLE_ZX81_TAPE_WRITE(1),
-`endif
         .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(HPS_DDR_WINDOW), .MEDIA_AW(14),
         .UNIT0_MIN(`FES_COMPUTER_ZX81_TAPE_MIN_BYTES),
         .UNIT0_MAX(UNIT0_MAX)
@@ -104,6 +100,8 @@ module fes_zx81_core #(
         .CLOCK_NUMERATOR(CLOCK_NUMERATOR), .CLOCK_DENOMINATOR(CLOCK_DENOMINATOR)) machine (
         .clk_sys(clk_sys),
         .reset(machine_reset),
+        .model(`ZX81_MODEL_ID_ZX81), .ram_16k(1'b0),
+        .rom_address(), .external_rom_data(8'd0),
         .keyboard(keyboard),
         .tape_ready(tape_ready),
         .tape_size(tape_size),

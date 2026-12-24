@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Standalone DE25 ZX81 diagnostic. No HPS, external DDR or runtime ABI.
+`include "zx81_model.vh"
+
 module de25nano_zx81 (
     input wire CLOCK0_50,
     input wire [1:0] KEY,
@@ -52,7 +54,9 @@ module de25nano_zx81 (
 `endif
     zx81_machine #(.EXTERNAL_RAM(0), .FIRMWARE_INIT(FIRMWARE_INIT),
         .CLOCK_NUMERATOR(26), .CLOCK_DENOMINATOR(297)) machine (
-        .clk_sys(clk_sys), .reset(machine_reset), .keyboard(keyboard),
+        .clk_sys(clk_sys), .reset(machine_reset), .model(`ZX81_MODEL_ID_ZX81), .ram_16k(1'b0),
+        .rom_address(), .external_rom_data(8'd0),
+        .keyboard(keyboard),
         .tape_ready(1'b0), .tape_size(15'd0), .tape_data(8'd0), .tape_addr_out(), .tape_busy(),
         .save_ready(), .save_busy(), .save_changed(), .save_size(),
         .save_addr(14'd0), .save_q(),

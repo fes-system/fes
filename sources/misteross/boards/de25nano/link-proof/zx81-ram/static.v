@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "zx81_bus_pack.vh"
+`include "zx81_model.vh"
 module fes_de25_zx81_static (
     input wire clk, running,
     input wire [7:0] diagnostic_address,
@@ -27,7 +28,9 @@ module fes_de25_zx81_static (
 `endif
     zx81_machine #(.EXTERNAL_RAM(1), .FIRMWARE_INIT(FIRMWARE),
         .CLOCK_NUMERATOR(13), .CLOCK_DENOMINATOR(200)) machine (
-        .clk_sys(clk), .reset(!running), .keyboard(40'hffffffffff),
+        .clk_sys(clk), .reset(!running), .model(`ZX81_MODEL_ID_ZX81), .ram_16k(1'b0),
+        .rom_address(), .external_rom_data(8'd0),
+        .keyboard(40'hffffffffff),
         .tape_ready(1'b0), .tape_size(15'd0), .tape_data(8'd0), .tape_addr_out(), .tape_busy(),
         .save_ready(), .save_busy(), .save_changed(), .save_size(), .save_addr(14'd0), .save_q(),
         .ce_6m5(), .video_pixel(), .hblank(), .vblank(), .hsync_out(), .vsync_out(), .halt_n(),

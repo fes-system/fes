@@ -57,16 +57,20 @@ module fes_zx81_min_core #(
     always @(posedge clk_sys) save_read_ready <= media_read_req;
     wire ce_6m5, video_pixel, hblank, vblank;
 
+    wire storage_request, storage_response_valid, storage_response_error, execution_accepted;
+    wire [6:0] storage_opcode;
+    wire [7:0] storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire [3:0] model, memory_size;
+
     /* verilator lint_off PINCONNECTEMPTY */
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
         .ENABLE_ZX81_TAPE(1),
-        // ZX80's cassette entry is the ZX81 SAVE completion address.
-`ifdef ZX81_MODEL_ZX80
-        .ENABLE_ZX81_TAPE_WRITE(0),
-`else
+        // The machine never reports a save as a ZX80, whose cassette entry is
+        // the ZX81 SAVE completion address.
         .ENABLE_ZX81_TAPE_WRITE(1),
-`endif
+        .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
         .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(1), .MEDIA_AW(14),
         .UNIT0_MIN(`FES_COMPUTER_ZX81_TAPE_MIN_BYTES),
         .UNIT0_MAX(UNIT0_MAX)
@@ -89,9 +93,21 @@ module fes_zx81_min_core #(
         .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
-        .execution_accepted()
+        .storage_request(storage_request), .storage_opcode(storage_opcode),
+        .storage_index(storage_index), .storage_argument(storage_argument),
+        .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error),
+        .storage_response_data(storage_response_data),
+        .execution_accepted(execution_accepted)
+    );
+    // Values are named in cores/fes-zx81/fes/options.json. Memory 0 fits
+    // 16 KiB to every model and 1 leaves the model's stock RAM.
+    fes_machine_model #(.MODEL_MAX(4'd3), .MEMORY_MAX(4'd1)) settings (
+        .clk(clk_sys), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+        .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .model(model), .memory(memory_size)
     );
     zx81_keyboard keyboard_map (
         .clk(clk_sys), .reset(machine_reset), .rows(keyboard_rows), .matrix(keyboard)
@@ -107,6 +123,8 @@ module fes_zx81_min_core #(
         .CLOCK_NUMERATOR(CLOCK_NUMERATOR), .CLOCK_DENOMINATOR(CLOCK_DENOMINATOR)) machine (
         .clk_sys(clk_sys),
         .reset(machine_reset),
+        .model(model[1:0]), .ram_16k(memory_size == 4'd0),
+        .rom_address(), .external_rom_data(8'd0),
         .keyboard(keyboard),
         .tape_ready(tape_ready),
         .tape_size(tape_size),

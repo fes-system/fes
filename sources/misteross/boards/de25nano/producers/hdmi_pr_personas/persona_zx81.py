@@ -45,6 +45,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v",
         "boards/de25nano/shared-rtl/fes_de25_hps_window_capture.v",
         "cores/fes-common/rtl/fes_hps_ddr_guard.v",
+        "cores/fes-common/rtl/fes_machine_model.sv",
     ))
     return roots
 
@@ -56,7 +57,7 @@ def stage_sources(project: Path, output: Path) -> str:
     fw = load(BOARD / "zx81/firmware.py", "explore_zx81_fw")
     zx81_bld = load(BOARD / "zx81/build.py", "explore_zx81_build")
     fw_sources = {name: (ROOT / name).read_bytes() for name in fw.INPUTS}
-    fw_files, _ = fw.generate(fw_sources, output / "firmware_zx81", model="zx81")
+    fw_files, _ = fw.generate(fw_sources, output / "firmware_zx81")
     for fname, data in fw_files.items():
         (dst / fname).write_bytes(data)
         if fname == "zx8x.mif":
@@ -68,11 +69,12 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
-        BOARD / "shared-rtl/zx81_machine.sv",
+        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
         BOARD / "shared-rtl/zx81_machine_clock.v",
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_keyboard.v",
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_model.vh",
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_bus_pack.vh",
+        ROOT / "sources/misteross/cores/fes-common/rtl/fes_machine_model.sv",
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
         BOARD / "zx81-hps/generated/fes_de25_computer.vh",
         ROOT / "sources/misteross/cores/fes-common/rtl/z80/fes_z80_alu.sv",
@@ -98,7 +100,8 @@ def stage_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
         'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
     ]
-    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
+    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv",
+               "fes_machine_model.sv", "fes_computer_mailbox.v"):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')
     for v in (
         "zx81_machine_clock.v", "zx81_keyboard.v",

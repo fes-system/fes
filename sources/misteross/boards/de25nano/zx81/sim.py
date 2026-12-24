@@ -35,7 +35,7 @@ def main():
     sources = [HERE / "top.v", HERE / "sim_models.v",
                HERE.parent / "hps/fes_de25_top_reset.v",
                HERE / "keyboard.v", SHARED_RTL / "zx81_machine_clock.v",
-               SHARED_RTL / "zx81_machine.sv", ram, video]
+               ZX81 / "zx81_machine.sv", ram, video]
     sources += [Z80 / (name + ".sv") for name in
                 ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")]
     # QUARTUS is deliberately absent: the real RAM's matching registered-read

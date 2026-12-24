@@ -1,7 +1,8 @@
 """Closed first-party ZX81-family firmware inputs for the DE25 builders.
 
-Current builds assemble the shared open ROM: the ZX80's 4 KiB image for
-`zx80`, the ZX81's 8 KiB image for every other model. Historical captures
+Current builds assemble the shared open ROMs into the one image that
+zx81_machine.sv banks by model: the 8 KiB ZX81 ROM, which the Timex models
+also run, then the 4 KiB ZX80 ROM. Historical captures
 retain their original tracked ROM inputs; their receipts are never rebound to
 new bytes.
 """
@@ -27,13 +28,11 @@ INPUTS = tuple(PREFIX + name for name in (
     *('cores/fes-zx81/openrom-zx80/' + name for name in (
         'core.asm', 'edit.asm', 'expr.asm', 'hw.asm', 'openrom.asm', 'print.asm',
         'stmt.asm', 'sysvars.inc', 'tables.asm'))))
-# Machine model -> the open ROM it runs and that image's exact size. The
-# TS1000 and TS1500 run the ZX81 image, which reads the 50/60 Hz link itself.
-ROMS = {'zx81': ('zx81', 8192), 'ts1000': ('zx81', 8192), 'ts1500': ('zx81', 8192),
-        'zx80': ('zx80', 4096)}
+# Each open ROM and its exact size, in image order.
+ROMS = (('zx81', 8192), ('zx80', 4096))
 STORAGE_BYTES = 16384
-# Editor entry points a simulation observes, per open ROM.
-SIMULATION_SYMBOLS = {'zx81': ('get_key_raw', 'edit_line.enter'), 'zx80': ('wait_key', 'edit_line.enter')}
+# ZX81 editor entry points a simulation observes.
+SIMULATION_SYMBOLS = ('get_key_raw', 'edit_line.enter')
 
 
 def source_paths(revision=None):
@@ -47,11 +46,8 @@ def source_paths(revision=None):
     return [ROOT / name for name in (LEGACY if tracked else INPUTS)]
 
 
-def generate(sources, output, model='zx81'):
-    """Assemble the model's ROM from captured source bytes in a new private output directory."""
-    if model not in ROMS:
-        raise ValueError('unknown ZX81-family firmware model: ' + str(model))
-    image, size = ROMS[model]
+def generate(sources, output):
+    """Assemble the family ROM image from captured source bytes in a new private output directory."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     snapshot = output / 'source'
@@ -63,24 +59,27 @@ def generate(sources, output, model='zx81'):
     assembled = output / 'assembled'
     # A fresh interpreter prevents a previously imported assembler from another
     # checkout replacing the captured module selected for this build.
-    subprocess.run([sys.executable, str(module / 'scripts/build_zx81_openrom.py'),
-                    '--model', image, '--out', str(assembled)], cwd=module, check=True)
-    rom = (assembled / (image + '-openrom.bin')).read_bytes()
-    if len(rom) != size:
-        raise ValueError(f'open {image.upper()} firmware must be exactly {size} bytes')
-    padded = rom + bytes([255]) * (STORAGE_BYTES - size)
+    rom = b''
+    for image, size in ROMS:
+        subprocess.run([sys.executable, str(module / 'scripts/build_zx81_openrom.py'),
+                        '--model', image, '--out', str(assembled)], cwd=module, check=True)
+        part = (assembled / (image + '-openrom.bin')).read_bytes()
+        if len(part) != size:
+            raise ValueError(f'open {image.upper()} firmware must be exactly {size} bytes')
+        rom += part
+    padded = rom + bytes([255]) * (STORAGE_BYTES - len(rom))
     hexadecimal = ''.join(f'{byte:02x}\n' for byte in padded).encode()
     rows = ''.join(f'{address:04X}: {byte:02X};\n' for address, byte in enumerate(padded))
     mif = ('DEPTH = 16384;\nWIDTH = 8;\nADDRESS_RADIX = HEX;\nDATA_RADIX = HEX;\n'
            'CONTENT BEGIN\n' + rows + 'END;\n').encode()
     files = {'zx8x.hex': hexadecimal, 'zx8x.mif': mif}
     symbols = {name: int(address, 16) for address, name in
-               (line.split() for line in (assembled / (image + '-openrom.sym')).read_text().splitlines())}
+               (line.split() for line in (assembled / 'zx81-openrom.sym').read_text().splitlines())}
     sha = lambda data: hashlib.sha256(data).hexdigest()
-    poll, newline = SIMULATION_SYMBOLS[image]
-    record = {'kind': image + '-openrom', 'model': model, 'rom_bytes': len(rom), 'storage_bytes': len(padded),
+    poll, newline = SIMULATION_SYMBOLS
+    record = {'kind': 'zx81-family-openrom', 'rom_bytes': len(rom), 'storage_bytes': len(padded),
               'rom_sha256': sha(rom),
-              'unreachable_padding': f'0xff above the {size // 1024} KiB {image.upper()} window',
+              'unreachable_padding': '0xff above the 12 KiB image',
               'simulation_symbols': {'poll': symbols[poll], 'newline': symbols[newline]},
               'source_sha256': {name: sha(sources[name]) for name in INPUTS},
               'generated_sha256': {name: sha(data) for name, data in files.items()}}

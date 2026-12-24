@@ -22,7 +22,7 @@ foreach file {fes_de25_computer.v fes_zx81_min_core.v fes_zx81_raw_capture.v zx8
     add_fileset_file $file VERILOG PATH $file
 }
 # The portable .v display/control sources use SystemVerilog sized casts too.
-foreach file {zx81_machine.sv fes_computer_mailbox.v fes_de25_min_session_display.v fes_display_plane.v
+foreach file {zx81_machine.sv fes_machine_model.sv fes_computer_mailbox.v fes_de25_min_session_display.v fes_display_plane.v
     fes_menu_control.v fes_z80_alu.sv fes_z80_engine.sv fes_z80_bus.sv fes_z80_nmos.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }

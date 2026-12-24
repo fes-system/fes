@@ -31,17 +31,7 @@ LOCAL = ("build.py", "board.v", "clocks.sdc", "integrate.tcl",
 CORE_FILES = ("zx81_machine.sv", "zx81_machine_clock.v", "zx81_dpram.v",
               "zx81_model.vh", "zx81_bus_pack.vh", "zx81_keyboard.v",
               "zx81_tape_store.v", "fes_zx81_core.v", "top.v")
-SHARED_CORE_FILES = frozenset(("zx81_machine.sv", "zx81_machine_clock.v",
-                               "fes_zx81_core.v", "top.v"))
-# The standard machine's model and the zx81_model.vh define that selects it.
-# The Sinclair ZX81 is the machine with no define.
-MODEL_DEFINES = {"zx81": None, "zx80": "ZX81_MODEL_ZX80",
-                 "ts1000": "ZX81_MODEL_TS1000", "ts1500": "ZX81_MODEL_TS1500"}
-
-
-def model_macros(qsf):
-    """The ZX81-family model defines a QSF selects, in order."""
-    return re.findall(r"(?m)^set_global_assignment -name VERILOG_MACRO (ZX81_MODEL_[A-Z0-9]+)=1$", qsf)
+SHARED_CORE_FILES = frozenset(("zx81_machine_clock.v", "fes_zx81_core.v", "top.v"))
 
 
 def core_source_path(name):

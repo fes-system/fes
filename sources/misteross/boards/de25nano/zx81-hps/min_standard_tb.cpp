@@ -261,7 +261,7 @@ int main(int argc, char** argv) {
         board.run_sys(1);
     require(board.root.fes_de25_zx81_min_standard__DOT__transport_ready, "transport never became ready");
 
-    // Verify magic, BUILD_ID, and fes.computer 1.0 capabilities (including HPS DDR window).
+    // Verify magic, BUILD_ID, and fes.computer 1.1 capabilities (including HPS DDR window).
     require(board.ok(regs::FesComputerOpcodeIdentity, regs::FesComputerIdentityMagic0Index, 0, "magic0") ==
                 regs::FesComputerIdentityMagic0,
             "unexpected identity magic0");
@@ -279,7 +279,9 @@ int main(int argc, char** argv) {
         regs::FesComputerCapabilityMediaZx81Tape |
         regs::FesComputerCapabilityMemoryHpsDdr |
         regs::FesComputerCapabilityVideoSessionDisplay |
-        regs::FesComputerCapabilityMediaZx81TapeWrite;
+        regs::FesComputerCapabilityMediaZx81TapeWrite |
+        regs::FesComputerCapabilityPersistenceWords |
+        regs::FesComputerCapabilityMachineModel;
     require((caps & expected_caps) == expected_caps, "missing ZX81/HPS window capability bit");
 
     // Release execution & exercise MENU_CONTROL index=1 (CPU-HDMI take-over + crop_960).

@@ -23,8 +23,8 @@ interface = {
 CORE = MISTEROSS / "cores/fes-zx81/rtl"
 SHARED_RTL = MISTEROSS / "boards/de25nano/shared-rtl"
 Z80 = MISTEROSS / "cores/fes-common/rtl/z80"
-FILES = {name: SHARED_RTL / name for name in ("zx81_machine.sv", "zx81_machine_clock.v")}
-FILES.update({name: CORE / name for name in ("zx81_dpram.v",
+FILES = {"zx81_machine_clock.v": SHARED_RTL / "zx81_machine_clock.v"}
+FILES.update({name: CORE / name for name in ("zx81_machine.sv", "zx81_dpram.v",
     "zx81_ram_pack.v", "zx81_bus_pack.vh", "zx81_model.vh")}
 )
 FILES.update({name: Z80 / name for name in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv")})
@@ -78,7 +78,7 @@ def prepare(local, project, frozen):
         (local / name).write_bytes(data)
     (local / "zx81_firmware.hpp").write_bytes(firmware.simulation_header(record))
     machine = selected(FILES["zx81_machine.sv"])
-    if machine.count(b".address_a({1'b0, rom_a[12], rom_a[11:0]}),") != 1:
+    if machine.count(b"wire [13:0] image_address = {zx80, rom_address};") != 1:
         raise ValueError("ZX81 8 KiB reachable firmware window changed")
     static = selected(HERE / "static.v")
     # These exact drivers justify the six optional constant ingress FFs.
