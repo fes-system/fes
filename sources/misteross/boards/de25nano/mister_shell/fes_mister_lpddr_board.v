@@ -14,6 +14,7 @@ module fes_mister_lpddr_board (
     input  wire         ddram_clk,
     output wire         calibrated,
     output wire         controller_ready,
+    output wire         ref166, // SCRATCH: the memory's own 166.67 MHz reference, for the core's PLL
 
     input  wire         awvalid,
     output wire         awready,
@@ -47,6 +48,7 @@ module fes_mister_lpddr_board (
     input  wire         LPDDR4B_RZQ,
     input  wire         LPDDR4B_REFCLK_p
 );
+    assign ref166 = LPDDR4B_REFCLK_p; // SCRATCH
     wire port_reset_n;
     fes_de25_top_reset port_reset (
         .clk(ddram_clk), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(port_reset_n)

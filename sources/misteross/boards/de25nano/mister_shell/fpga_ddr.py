@@ -58,7 +58,8 @@ CONDUIT = (("clk", "Output", 1), ("calibrated", "Input", 1), ("controller_ready"
            ("wvalid", "Output", 1), ("wready", "Input", 1), ("wdata", "Output", 256), ("wstrb", "Output", 32),
            ("wlast", "Output", 1), ("bvalid", "Input", 1), ("bready", "Output", 1),
            ("arvalid", "Output", 1), ("arready", "Input", 1), ("araddr", "Output", 30), ("arlen", "Output", 8),
-           ("rvalid", "Input", 1), ("rready", "Output", 1), ("rdata", "Input", 256))
+           ("rvalid", "Input", 1), ("rready", "Output", 1), ("rdata", "Input", 256),
+           ("ref166", "Input", 1))  # SCRATCH
 PINS = ("CS_n", "CA", "CKE", "DQ", "DQS", "DQS_n", "DM", "CK", "CK_n", "RESET_n", "RZQ", "REFCLK_p")
 
 
@@ -131,7 +132,8 @@ def shell_rtl(source):
     text = replace_once(text, "    inout wire [15:0] dram_dq\n);", "    inout wire [15:0] dram_dq" + ports + "\n);")
     old = between(text, "    wire ddram_flush, ddram_flushing,", "    fes_mister_window window (\n")
     core = between(old, "        .ddram_clk(ddram_clk)", ".ddram_we(ddram_we),\n")
-    axi = [name for name, _, _ in CONDUIT[4:]]
+    axi = [name for name, _, _ in CONDUIT[4:] if name != "ref166"]  # SCRATCH
+    text = replace_once(text, ".CLK_50M(machine_clk),", ".CLK_50M(machine_clk), .CLK_REF166(fpga_ddr_ref166),")  # SCRATCH
     text = text.replace(old, (
         "    wire ddram_flush, ddram_drained, window_master_idle;\n"
         "    assign fpga_ddr_clk = ddram_clk;\n"

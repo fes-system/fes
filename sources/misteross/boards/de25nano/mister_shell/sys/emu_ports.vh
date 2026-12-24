@@ -1,5 +1,6 @@
 //Master input clock
 input         CLK_50M,
+input         CLK_REF166, // SCRATCH
 
 //Async reset from top-level module.
 //Can be used as initial reset.

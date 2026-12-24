@@ -324,6 +324,12 @@ def rename_pll_instances(files, modules=("pll",)):
             raise PortSpecError(f"fes.mister-shell needs exactly one instance of module {module}; found " +
                                 str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
         where[module] = renamed[0]
+    # SCRATCH: PSX's main PLL only; pll2 and pll_cfg keep CLK_50M.
+    kind, data = result[where["pll"]]
+    data, count = re.subn(rb"(fes_mister_core_pll\s+pll\s*\(\s*\.refclk\()CLK_50M(\))", rb"\1CLK_REF166\2", data)
+    if count != 1:
+        raise PortSpecError("SCRATCH: this shell builds PSX only")
+    result[where["pll"]] = (kind, data)
     return result, where
 
 
@@ -599,13 +605,18 @@ def check_pll_reference(pll):
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
 
 
+# SCRATCH, never for a release: PSX's main PLL on the 166.67 MHz reference of the FPGA's own LPDDR4, to see if the
+# fitter can take that pin to both the memory and a core PLL.
+REF166_HZ = 500_000_000.0 / 3
+
+
 def pll_request(pll, solution):
     """The single-IOPLL parameters that stand in for the core's altera_pll.
 
     They name the plan's dividers, not only its rates: Quartus picks its own
     for a rate, and rounds one that its VCO does not reach, with a warning.
     """
-    parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
+    parameters = {"gui_reference_clock_frequency": "166.666667", "gui_use_coreclk": "true",  # SCRATCH
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
                   "gui_use_locked": "true" if "locked" in pll.ports else "false",
@@ -734,7 +745,7 @@ def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None):
         }
     if mode == "hvio-reconfig":
         raise PortSpecError("pll_mode='hvio-reconfig' requires reconfig_to_pll and reconfig_from_pll on module pll")
-    plan = pll_calc.choose_mister_pll_plan(targets, PLL_LIMIT_PPM, ref_hz=50_000_000.0, mode=mode)
+    plan = pll_calc.choose_mister_pll_plan(targets, PLL_LIMIT_PPM, ref_hz=REF166_HZ, mode=mode)  # SCRATCH
     if mode == "auto" and plan["mode"] == "single" and plan["single"]["max_err_ppm"] > PLL_LIMIT_PPM:
         raise PortSpecError(f"one IOPLL is {plan['single']['max_err_ppm']:.1f} ppm off the core's clocks; "
                             f"the shell refuses more than {PLL_LIMIT_PPM:g} ppm")
@@ -771,7 +782,7 @@ def _clock_report(clock, profiles):
     lines = [f"{clock.name} mode: {mode}"]
     if mode == "single":
         sol = plan["single"]
-        lines.append(f"  one IOPLL from CLK_50M: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+        lines.append(f"  one IOPLL from the LPDDR4 reference, 166.67 MHz: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")  # SCRATCH
         lines += _plan_lines("setting 0", targets, sol)
         worst = sol["max_err_ppm"]
     elif mode == "hvio-cdiv":
