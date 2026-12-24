@@ -489,7 +489,7 @@ module fes_sh4 #(
     endfunction
     // Capture these class bits with op. The operand, refill and FR write
     // enables then need no late comparison of the shared opcode bus.
-    logic op_integer, op_memory, op_load, op_long_store, op_float_arith, op_vector;
+    logic op_integer, op_memory, op_load, op_long_store, op_vector;
     logic read_successor, simple_integer;
     always_ff @(posedge clk)
         if (decode_edge) begin
@@ -1396,13 +1396,16 @@ module fes_sh4 #(
     // Decode and the active instruction use separate asynchronous
     // addresses. Only registered controls feed the arithmetic read.
     logic fp_mac_first;
+    // Use the registered vector decode for both address and bank. This
+    // keeps the full opcode comparison ahead of the asynchronous FR read.
+    wire fp_matrix_read = op_vector && fp_vector_matrix;
     always_ff @(posedge clk)
         fp_mac_first <= in_stage(stage, EXECUTE) && fp_transfer == 3'd7 && op == FLOAT_ARITH;
     wire fp_addend_read = in_stage(stage, FP_WAIT) && fp_mac_first;
     always_comb begin
         unique case (1'b1)
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = {ir[9:8], 2'b10};
-            in_stage(stage, FP_START): fp_read_number = fp_matrix_op ?
+            in_stage(stage, FP_START): fp_read_number = fp_matrix_read ?
                 {fp_vector_lane, fp_matrix_upper, 1'b0} :
                 {ir[11:10], !fp_vector_lane[1], 1'b0};
             fp_addend_read: fp_read_number = n;
@@ -1412,6 +1415,7 @@ module fes_sh4 #(
 `ifdef VERILATOR
     always @(posedge clk) if (!core_reset) begin
         assert (fp_candidate_pair == (dec_fp_pair || fp_decoded == FLOAT_VECTOR));
+        if (in_stage(stage, FP_START)) assert (fp_matrix_read == fp_matrix_op);
         if (in_stage(stage, FP_START) || in_stage(stage, FP_VECTOR_RHS) ||
             (in_stage(stage, EXECUTE) && (op == FLOAT_ARITH || op == FLOAT_VECTOR)) ||
             fp_addend_read) assert (!decode_edge);
@@ -1435,9 +1439,6 @@ module fes_sh4 #(
             // Keep the opcode and width compares off the next issue enable.
             // Bank availability and protection still use the live request.
             op_long_store <= !fp_format_error && resolved_op == STORE && dec_size == LONGWORD;
-            // Decode once before the FPU operand registers fan out. The
-            // execute stage still checks the live UBC and FPU disable bits.
-            op_float_arith <= !fp_format_error && resolved_op == FLOAT_ARITH;
             op_vector <= !fp_format_error && resolved_op == FLOAT_VECTOR;
             fp_instruction <= fp_opcode;
             fp_pair <= dec_fp_pair;
@@ -1459,7 +1460,6 @@ module fes_sh4 #(
         assert (op_memory == (op == LOAD || op == STORE));
         assert (op_load == (op == LOAD));
         assert (op_long_store == (op == STORE && size == LONGWORD));
-        assert (op_float_arith == (op == FLOAT_ARITH));
         assert ((op_vector && fp_vector_matrix) == fp_matrix_op);
     end
 `endif
@@ -1824,7 +1824,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .read_number(fp_read_number),
         .read_pair(fp_read_pair_q), .read_value(fp_read_value),
         .decode_number(fp_decode_register), .decode_pair(fp_candidate_pair), .decode_value(fp_decode_value),
-        .read_other_bank(in_stage(stage, FP_START) && fp_matrix_op),
+        .read_other_bank(in_stage(stage, FP_START) && fp_matrix_read),
         .write_register(fp_write_register),
         .write_number(matrix_port ? {matrix_target, matrix_high, 1'b0} :
                                        pipe_commit ? pipe_number : fp_write_number),
@@ -1838,7 +1838,7 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_arithmetic fp_arithmetic (
-        .clk, .reset(core_reset), .start(fp_scalar_launch && op_float_arith), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
+        .clk, .reset(core_reset), .start(fp_scalar_launch && op == FLOAT_ARITH), .wide(fp_pair), .subtract(ir[3:0] == 4'h1),
         .multiply(ir[3:0] == 4'h2), .divide(ir[3:0] == 4'h3), .square_root(ir[7:0] == 8'h6d),
         .reciprocal_root(ir[7:0] == 8'h7d), .transfer(fp_transfer),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]), .lhs(fp_arith_lhs), .rhs(fp_source), .addend(fp_addend),
