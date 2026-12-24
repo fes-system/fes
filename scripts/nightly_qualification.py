@@ -699,12 +699,12 @@ SIMULATION_FAMILIES = {
     "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
     "fes.apple2": ("apple2", *_AUDIO),
     "fes.atari-st": ("atari-st", *_AUDIO),
-    "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    **{core: ("zx81", "z80", *_AUDIO) for core in _ZX81},
+    **{core: ("zx81", "zx81-openrom", "z80", *_AUDIO) for core in _ZX81},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},
     **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
@@ -715,7 +715,7 @@ BOARD_SIMULATION_FAMILIES = {
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
     # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    **{("de25-nano", core): ("zx81", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
+    **{("de25-nano", core): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
 }
 
 
@@ -744,8 +744,6 @@ def simulation_blocker(receipt, recipe, native=None):
               if families.get(family) != "success"]
     if failed:
         return "full simulations did not pass for " + ", ".join(failed)
-    if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
-        return "PC/XT COM simulation did not pass"
     return None
 
 
@@ -777,7 +775,7 @@ def record_simulations(store, sha, receipt):
     if (value.get("main") != sha or value.get("producers_sha") != sha or
             not isinstance(families, dict) or not families or
             any(status not in ("success", "failure") for status in families.values()) or
-            not isinstance(value.get("pcxt_com"), str) or not simulation_runs_valid(value)):
+            not simulation_runs_valid(value)):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for
     # the same SHA may replace a failing one; a fully passing one is kept
@@ -789,8 +787,7 @@ def record_simulations(store, sha, receipt):
 
 
 def passed(receipt):
-    return (all(status == "success" for status in receipt["families"].values()) and
-            receipt["pcxt_com"] == "success")
+    return all(status == "success" for status in receipt["families"].values())
 
 
 # One cell's failure; the other cells go on.
