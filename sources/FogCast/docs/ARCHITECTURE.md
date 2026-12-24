@@ -440,7 +440,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
   `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
   `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
-  (`restore "<path>"`).
+  (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
+  `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
+  safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
