@@ -118,9 +118,10 @@ Results on 24 December 2026, with NES and SNES running together:
 | DE25 SNES package | 14 min | 20 min | identical |
 | DE25 NES package | 13 min | 40 min | identical |
 | DE10 ZX81 | 8 min | not compared | |
+| DE25 PCP5 package (run alone) | 27 min | 33 min | identical |
 
 Powerboat was also doing other work, so its times are not a clean comparison.
-Both DE25 builds peaked at about 19 GiB, in IP generation.
+The DE25 builds peaked at 18 to 19 GiB, in IP generation.
 
 Four Pro builds started together (two SNES, two NES) each finished in 14 to 15
 minutes with the same `core.rbf`. The lowest `MemAvailable` was 70 GiB of 125.
