@@ -47,7 +47,7 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 	mustComplete(t, scan)
 
 	page, err := store.QueryWindow(ctx, catalog.WindowQuery{
-		Query: catalog.Query{Platform: protocol.SystemMegaDrive, Limit: 24},
+		Query: catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive}, Limit: 24},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 
 	// Jump directly to "M".
 	mPage, err := store.QueryWindow(ctx, catalog.WindowQuery{
-		Query:  catalog.Query{Platform: protocol.SystemMegaDrive, Limit: 24},
+		Query:  catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive}, Limit: 24},
 		Letter: "m",
 	})
 	if err != nil {
@@ -86,10 +86,10 @@ func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
 	// Verify grouped mode collapses the 3 Mega Sonic editions into 1 row with VariantCount == 3.
 	grouped, err := store.QueryWindow(ctx, catalog.WindowQuery{
 		Query: catalog.Query{
-			Platform: protocol.SystemMegaDrive,
-			Text:     "Mega Sonic",
-			Grouped:  true,
-			Limit:    24,
+			Platforms: []protocol.System{protocol.SystemMegaDrive},
+			Text:      "Mega Sonic",
+			Grouped:   true,
+			Limit:     24,
 		},
 	})
 	if err != nil {

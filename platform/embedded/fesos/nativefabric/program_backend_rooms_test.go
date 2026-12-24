@@ -120,7 +120,7 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 
 	// 1. Machines vs titles filtering + core_entry_kind echo.
 	machines, _, err := c.ListGames(ctx, hostclient.GameListQuery{
-		Platform:      "fpga",
+		Platforms:     []string{"fpga"},
 		CoreIDs:       []string{"fes.zx81", "fes.zx80"},
 		CoreEntryKind: "machine",
 	})
@@ -135,7 +135,7 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 	}
 
 	titles, nextCursor, err := c.ListGames(ctx, hostclient.GameListQuery{
-		Platform:      "fpga",
+		Platforms:     []string{"fpga"},
 		CoreIDs:       []string{"fes.zx81"},
 		CoreEntryKind: "title",
 	})
@@ -148,7 +148,7 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 
 	// Cursor pagination when limit truncates results, plus invalid cursor rejection.
 	page1, cursor1, err := c.ListGames(ctx, hostclient.GameListQuery{
-		Platform:      "fpga",
+		Platforms:     []string{"fpga"},
 		CoreIDs:       []string{"fes.zx81"},
 		CoreEntryKind: "title",
 		Limit:         1,
@@ -157,7 +157,7 @@ func TestProgramBackendRoomsAndSettingsEndpoints(t *testing.T) {
 		t.Fatalf("ListGames page1 = %+v cursor=%q err=%v", page1, cursor1, err)
 	}
 	page2, cursor2, err := c.ListGames(ctx, hostclient.GameListQuery{
-		Platform:      "fpga",
+		Platforms:     []string{"fpga"},
 		CoreIDs:       []string{"fes.zx81"},
 		CoreEntryKind: "title",
 		Cursor:        cursor1,

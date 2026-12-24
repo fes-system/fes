@@ -55,7 +55,7 @@ func TestClientLibraryOperationsPreservePublicHTTPContract(t *testing.T) {
 
 	transport := &identityTransport{base: server.Client().Transport}
 	client := NewClient(server.URL+"/", &http.Client{Transport: transport, Timeout: 5 * time.Second})
-	games, next, err := client.ListGames(context.Background(), GameListQuery{Limit: 2, Platform: " megadrive", CoreIDs: []string{"fes.zx81", " fes.c64 "}, Sort: "system"})
+	games, next, err := client.ListGames(context.Background(), GameListQuery{Limit: 2, Platforms: []string{" megadrive"}, CoreIDs: []string{"fes.zx81", " fes.c64 "}, Sort: "system"})
 	if err != nil || len(games) != 1 || games[0].ID != "pong" || next != "next" {
 		t.Fatalf("games = %#v next=%q err=%v", games, next, err)
 	}

@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestRemoveCoreEntryRetainsSavesAndHidesEveryLibraryView(t *testing.T) {
@@ -85,11 +87,11 @@ func TestRemoveCoreEntryRetainsSavesAndHidesEveryLibraryView(t *testing.T) {
 			}
 		}
 	}
-	page, err := s.QueryGames(ctx, Query{Platform: CorePlatform, CoreIDs: []string{"fes.zx81"}, Text: "Retained", Grouped: true})
+	page, err := s.QueryGames(ctx, Query{Platforms: []protocol.System{CorePlatform}, CoreIDs: []string{"fes.zx81"}, Text: "Retained", Grouped: true})
 	if err != nil || len(page.Games) != 0 {
 		t.Fatalf("query = %+v %v", page, err)
 	}
-	page, err = s.QueryGames(ctx, Query{Platform: CorePlatform, Text: "Retained"})
+	page, err = s.QueryGames(ctx, Query{Platforms: []protocol.System{CorePlatform}, Text: "Retained"})
 	if err != nil || len(page.Games) != 0 {
 		t.Fatalf("ungrouped FTS query = %+v %v", page, err)
 	}

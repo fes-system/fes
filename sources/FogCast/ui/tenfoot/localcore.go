@@ -3,6 +3,7 @@ package tenfoot
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -230,7 +231,7 @@ func (a *App) HandleLocalPad(e remoteinput.Event, now time.Time) bool {
 
 // cartridgeCoreLocked picks the installed core that plays a scanned
 // cartridge's system: one that boots a single cartridge image (the
-// inventory's cartridge flag) and whose catalog entry names that system, native
+// inventory's cartridge flag) and plays that system by its catalog entry, native
 // cores before MiSTer ports, then by core id. It returns that core's selected
 // package. The Master System core, which the catalog does not list yet, plays
 // "sms" without an entry.
@@ -248,8 +249,8 @@ func (a *App) cartridgeCoreLocked(system string) (string, bool) {
 		if pkg == "" {
 			continue
 		}
-		sys, port := a.cartridgeSystemLocked(id)
-		if sys == system {
+		played, port := a.cartridgeSystemsLocked(id)
+		if slices.Contains(played, protocol.System(system)) {
 			picks = append(picks, pick{id, pkg, port})
 		}
 	}
@@ -277,24 +278,25 @@ func (a *App) cartridgePackageLocked(coreID, system string) (string, bool) {
 	if pkg == "" {
 		return "", false
 	}
-	if sys, _ := a.cartridgeSystemLocked(coreID); sys != system {
+	if played, _ := a.cartridgeSystemsLocked(coreID); !slices.Contains(played, protocol.System(system)) {
 		return "", false
 	}
 	return pkg, true
 }
 
-// cartridgeSystemLocked is the system an installed cartridge core plays, from
+// cartridgeSystemsLocked is the systems an installed cartridge core plays, from
 // its catalog entry, and whether it is not FES-native (a port).
-func (a *App) cartridgeSystemLocked(id string) (system string, port bool) {
+func (a *App) cartridgeSystemsLocked(id string) (played []protocol.System, port bool) {
 	if a.coreInfo != nil {
 		if e, ok, err := a.coreInfo.Get(id); err == nil && ok {
-			system, port = strings.ToLower(strings.TrimSpace(e.Core.System)), e.Core.Origin != corecatalog.OriginFESNative
+			system := protocol.System(strings.ToLower(strings.TrimSpace(e.Core.System)))
+			played, port = systems.Played(system, e.Core.MediaProfile.Extensions), e.Core.Origin != corecatalog.OriginFESNative
 		}
 	}
-	if system == "" && id == "fes.sms" {
-		system = "sms"
+	if len(played) == 0 && id == "fes.sms" {
+		played = []protocol.System{"sms"}
 	}
-	return system, port
+	return played, port
 }
 
 // systemLabel is a system's display name, such as "Master System" for sms.

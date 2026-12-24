@@ -142,6 +142,12 @@ func (c *staleFailMenu) Present(context.Context, uint64, []byte) (menudisplay.Re
 	return menudisplay.Result{Generation: 4, DisplayedSequence: uint64(c.calls)}, nil
 }
 
+func (c *staleFailMenu) refuse(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail = err
+}
+
 func (c *staleFailMenu) snapshot() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

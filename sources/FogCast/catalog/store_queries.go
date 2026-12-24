@@ -162,9 +162,14 @@ func gameFilterSQL(query Query, gameAlias, libraryAlias string) (string, []any) 
 	builder.WriteString(" WHERE NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = " + gameAlias + ".game_id)")
 	builder.WriteString(" AND " + visibleGameSQL(gameAlias))
 	args := make([]any, 0, 16)
-	if query.Platform != "" {
-		builder.WriteString(" AND " + gameAlias + ".system = ?")
-		args = append(args, query.Platform)
+	if len(query.Platforms) > 0 {
+		platforms := make([]string, len(query.Platforms))
+		for i, platform := range query.Platforms {
+			platforms[i] = string(platform)
+		}
+		clause, platformArgs := idListSQL(gameAlias+".system", platforms, false)
+		builder.WriteString(clause)
+		args = append(args, platformArgs...)
 	}
 	if len(query.CoreIDs) > 0 {
 		clause, coreArgs := idListSQL("core_id", query.CoreIDs, false)

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1086,6 +1087,14 @@ func TestCoreEntryKindFilterIsValidatedAndAcknowledged(t *testing.T) {
 	response = serve(t, hostapi.New(&fakeService{}), http.MethodGet, "/api/v1/games?core_entry_kind=machine")
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("fallback must not claim filter support: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestGamesTakeMoreThanOnePlatform(t *testing.T) {
+	service := &queryCaptureFake{}
+	response := serve(t, hostapi.New(service), http.MethodGet, "/api/v1/games?platform=gb&platform=gbc")
+	if response.Code != http.StatusOK || !slices.Equal(service.last.Platforms, []protocol.System{protocol.SystemGameBoy, protocol.SystemGameBoyColor}) {
+		t.Fatalf("code=%d query=%+v body=%s", response.Code, service.last, response.Body.String())
 	}
 }
 
