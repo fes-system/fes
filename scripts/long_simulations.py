@@ -30,6 +30,9 @@ class LongSimulation:
     paths: tuple  # In the repository; a directory ends in '/'.
 
 
+COMPILER = 'scripts/ci_verilator.sh'
+
+
 def _misteross(*paths):
     return tuple('sources/misteross/' + path for path in paths)
 
@@ -39,8 +42,8 @@ LONG_SIMULATIONS = {
     'zx81-openrom': LongSimulation(
         ('sim-fes-zx81-openrom', 'sim-fes-zx80-openrom'),
         _misteross('cores/fes-zx81/', 'cores/fes-common/rtl/z80/',
-                   'scripts/build_zx81_openrom.py', 'scripts/z80asm.py')
-        + ('sources/FogCast/internal/zx81tapes/assets/',)),
+                   'scripts/build_zx81_openrom.py', 'scripts/verilator_waivers.py', 'scripts/z80asm.py')
+        + ('sources/FogCast/internal/zx81tapes/assets/', COMPILER)),
     # A DOS program on the whole PC/XT.
     'pcxt-com': LongSimulation(
         ('sim-fes-pcxt-com',),
@@ -50,8 +53,10 @@ LONG_SIMULATIONS = {
                    'cores/fes-common/rtl/fes_dma8237.sv', 'cores/fes-common/rtl/fes_video_part_direct.v',
                    'cores/fes-common/rtl/fes_video_part_scanlines.v',
                    'cores/fes-ramtest/rtl/sdram_addon_port.v', 'cores/fes-ramtest/rtl/sdram_cas3_capture.v',
-                   'scripts/build_pcxt_freedos_image.py', 'scripts/pcxt_acceptance_media.py', 'scripts/pcxt_bios.py',
-                   'scripts/sim_fes_pcxt.py', 'scripts/sim_fes_pcxt_dos.py', 'scripts/verilator_config.py')),
+                   'scripts/build_fes_xt_bios.py', 'scripts/build_pcxt_freedos_image.py',
+                   'scripts/pcxt_acceptance_media.py', 'scripts/pcxt_bios.py',
+                   'scripts/sim_fes_pcxt.py', 'scripts/sim_fes_pcxt_dos.py', 'scripts/verilator_config.py')
+        + (COMPILER,)),
 }
 
 

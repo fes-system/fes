@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 import subprocess
 import sys
@@ -64,6 +65,24 @@ class LongSimulationTest(unittest.TestCase):
         paths = LONG_SIMULATIONS['pcxt-com'].paths
         for source in (*sim_fes_pcxt.SYSTEM_SOURCES, 'cores/fes-common/rtl/fes_computer_mailbox.v'):
             self.assertTrue(('sources/misteross/' + source).startswith(paths), source)
+
+    def test_paths_cover_the_compiler_and_every_script_the_simulations_import(self):
+        scripts = ROOT / 'sources/misteross/scripts'
+        for name, todo in (('pcxt-com', ['sim_fes_pcxt_dos']),
+                           ('zx81-openrom', ['build_zx81_openrom', 'verilator_waivers'])):
+            paths, seen = LONG_SIMULATIONS[name].paths, set()
+            self.assertIn('scripts/ci_verilator.sh', paths)
+            while todo:
+                module = todo.pop()
+                if module in seen or not (scripts / f'{module}.py').is_file():
+                    continue
+                seen.add(module)
+                self.assertIn(f'sources/misteross/scripts/{module}.py', paths)
+                for node in ast.walk(ast.parse((scripts / f'{module}.py').read_text())):
+                    if isinstance(node, ast.Import):
+                        todo += [alias.name for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom):
+                        todo.append(node.module)
 
 
 if __name__ == '__main__':
