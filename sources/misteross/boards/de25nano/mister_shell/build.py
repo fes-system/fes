@@ -45,7 +45,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 # until the board's reset is over. "again": as "none", but both PLLs and both sequencers start again until the
 # core has its clock. "auto": as "hold", and nobody asks for a recalibration: the second PLL stays in reset
 # until the first has settled, and then calibrates itself, as Altera's guide says that it does.
-PLL_START = "hold"
+PLL_START = "again"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
