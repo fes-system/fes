@@ -157,6 +157,7 @@ Current SDRAM tables:
 | `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
 | `mister.snes` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
+| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
 | `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 

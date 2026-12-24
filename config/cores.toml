@@ -140,3 +140,11 @@ repo = "https://github.com/fes-system/Arcade-Pacman_MiSTer"
 commit = "14b4da538db324b42e616f0b8c5b8a7339c04262"
 boards = ["de25-nano"]
 release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.megadrive"
+origin = "mister-port"
+repo = "https://github.com/fes-system/MegaDrive_MiSTer"
+commit = "1606f941240324d4d882e1b0502d702a3c3c5458"
+boards = ["de25-nano"]
+release_scope = "held-back"
