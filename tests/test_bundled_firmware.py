@@ -179,10 +179,9 @@ class BundledFirmwareTests(unittest.TestCase):
         # 1 November 2026). ZX81 family, Pentagon and C64 stay user-supplied.
         firmware = [e for e in fw.FIRMWARE if e['kind'] == 'firmware' and not e.get('open_rom')]
         self.assertEqual(sorted(e['core_id'] for e in firmware),
-                         ['fes.atari-st', 'fes.spectrum', 'fes.spectrum-plus3', 'fes.spectrum128'])
+                         ['fes.atari-st', 'fes.spectrum'])
         sizes = {e['core_id']: e['size'] for e in firmware}
-        self.assertEqual(sizes, {'fes.spectrum': 16384, 'fes.spectrum128': 32768,
-                                 'fes.spectrum-plus3': 65536, 'fes.atari-st': 196608})
+        self.assertEqual(sizes, {'fes.spectrum': 163840, 'fes.atari-st': 196608})
         for entry in firmware:
             self.assertTrue(entry['notice'])
             self.assertIn(entry['archive'], fw.ARCHIVES)

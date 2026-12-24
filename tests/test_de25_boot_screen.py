@@ -239,7 +239,6 @@ class RamtestScreenTests(unittest.TestCase):
 FRAMES = {
     "fes.zx81": "zx81-k-cursor",
     "fes.spectrum": "spectrum-48k",
-    "fes.spectrum128": "spectrum-128k-menu",
     "fes.c64": "c64-basic-ready",
     "fes.pcxt-dos": "pcxt-glabios-post",
     "fes.atari-st": "atari-st-emutos-desktop",
@@ -254,6 +253,7 @@ class BootScreenTests(unittest.TestCase):
         frames["fes.ramtest"] = resize(RamtestScreenTests.result_frame(), (WIDTH, HEIGHT), boot.RAMTEST_SIZE)
         self.assertEqual(set(frames), set(boot.CHECKS))
         frames["home"] = frame("home")
+        frames["spectrum-128k-menu"] = frame("spectrum-128k-menu")
         for core, check in boot.CHECKS.items():
             for other, raw in frames.items():
                 with self.subTest(core=core, frame=other):
@@ -315,11 +315,6 @@ class BootScreenTests(unittest.TestCase):
             i = ((HEIGHT - 20) * WIDTH + x) * 3
             raw[i:i + 3] = b"\0\0\0"
         self.assertFalse(boot.spectrum_48k(bytes(raw))[0])
-
-    def test_spectrum_128k_menu_needs_its_rainbow_stripes(self):
-        def plain(x, y, p):
-            return (0, 0, 0) if 88 <= y <= 98 and max(p) - min(p) > 100 and p[0] > 150 else p
-        self.assertFalse(boot.spectrum_128k_menu(edit(frame("spectrum-128k-menu"), plain))[0])
 
     def test_c64_refuses_text_lower_down_the_field(self):
         def text(x, y, p):
@@ -392,7 +387,7 @@ class CommandLineTests(unittest.TestCase):
         return code, json.loads(out.getvalue())
 
     def test_a_core_without_a_check_says_so(self):
-        code, result = self.run_main("--core", "fes.pentagon", "unused.png")
+        code, result = self.run_main("--core", "fes.pc386", "unused.png")
         self.assertEqual((code, result["checked"]), (3, False))
 
     def test_an_unreadable_frame_is_an_error_not_a_pass(self):
