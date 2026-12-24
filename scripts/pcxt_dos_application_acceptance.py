@@ -114,10 +114,8 @@ def capture(device, path, phase):
 def prompt(frame, font):
     try:
         return visual.find_prompt(*frame, font)
-    except ValueError as exc:
-        if str(exc) == r'final framebuffer does not contain the FreeDOS A:\> CGA glyph sequence':
-            return None
-        raise
+    except visual.PromptMissing:
+        return None
 
 
 def change(a, b):
@@ -126,47 +124,18 @@ def change(a, b):
     return visual.measure_frame_change(a[2], b[2], a[0], a[1])
 
 
-def read_anchored(frame, font, anchor, dimensions):
-    width, height, rgb = frame
-    if (width, height) != dimensions:
-        raise ValueError('capture dimensions changed')
-    fg, bg = anchor['foreground_rgb'], anchor['background_rgb']
-    dx, dy = anchor['alignment_dx'], anchor['alignment_dy']
-    glyphs = {code: int.from_bytes(font[code*16:code*16+8], 'big') for code in range(32,127)}
-    lines = []
-    for row in range(25):
-        chars = []
-        for col in range(80):
-            observed = 0
-            for gy in range(8):
-                for gx in range(8):
-                    sx, sy = col*8+gx, row*8+gy
-                    x = round((160+(sx+0.5)*1.5)*width/1280)+dx
-                    y = round((sy+0.5)*height/200)+dy
-                    value = visual._pixel(rgb,width,x,y)
-                    df = sum((a-b)**2 for a,b in zip(value,fg))
-                    db = sum((a-b)**2 for a,b in zip(value,bg))
-                    observed = (observed << 1) | (df < db)
-            distances = [(observed ^ pattern).bit_count() for pattern in glyphs.values()]
-            best = min(distances)
-            matches = [code for code,distance in zip(glyphs,distances) if distance == best]
-            chars.append(chr(matches[0]) if best <= 3 and len(matches) == 1 else '?')
-        lines.append(''.join(chars))
-    return lines
-
-
 def marker_row(lines, marker):
     return next((i for i,line in enumerate(lines) if marker in line), None)
 
 
 def ensure_fresh_before(frame, font, anchor):
-    lines = read_anchored(frame, font, anchor, frame[:2])
+    lines = visual.read_anchored(frame, font, anchor, frame[:2])
     if any(marker_row(lines, marker) is not None for marker in (READY, PASS, FAIL)):
         raise pa.AcceptanceError('pre-input screen already contains COM output')
 
 
 def ready_check(frame, font, anchor, dimensions):
-    lines = read_anchored(frame, font, anchor, dimensions)
+    lines = visual.read_anchored(frame, font, anchor, dimensions)
     if marker_row(lines, PASS) is not None or marker_row(lines, FAIL) is not None:
         raise pa.AcceptanceError('unexpected COM result before key press')
     row = marker_row(lines, READY)
@@ -176,7 +145,7 @@ def ready_check(frame, font, anchor, dimensions):
 
 
 def pass_check(frame, font, anchor, dimensions):
-    lines = read_anchored(frame, font, anchor, dimensions)
+    lines = visual.read_anchored(frame, font, anchor, dimensions)
     if marker_row(lines, FAIL) is not None:
         raise pa.AcceptanceError('COM program reported failure')
     ready, passed = marker_row(lines, READY), marker_row(lines, PASS)

@@ -21,6 +21,7 @@ import (
 type arcadeStream struct {
 	names, defaults       string
 	nvramIndex, nvramSize uint32
+	turn                  uint32
 	downloads             []arcadeDownload
 }
 
@@ -37,7 +38,7 @@ func openArcadeText(t *testing.T, root, text string) (arcadeStream, error) {
 	if err := os.WriteFile(filepath.Join(root, "game.mra"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	image, err := OpenArcade(context.Background(), root, "game.mra", "")
+	image, err := OpenArcade(context.Background(), root, "game.mra", true)
 	if err != nil {
 		return arcadeStream{}, err
 	}
@@ -52,7 +53,7 @@ func openArcadeText(t *testing.T, root, text string) (arcadeStream, error) {
 	}
 	word := func(at int) int { return int(binary.LittleEndian.Uint32(data[at:])) }
 	at := arcadeHeaderBytes + 8*word(8)
-	stream := arcadeStream{names: string(data[at : at+word(12)]), nvramIndex: uint32(word(20)), nvramSize: uint32(word(24))}
+	stream := arcadeStream{names: string(data[at : at+word(12)]), nvramIndex: uint32(word(20)), nvramSize: uint32(word(24)), turn: uint32(word(28))}
 	at += word(12)
 	stream.defaults = string(data[at : at+word(16)])
 	at += word(16)
@@ -134,6 +135,32 @@ func TestMRAInterleavesPartsByTheirMaps(t *testing.T) {
 	}
 }
 
+func TestMRATurnsThePictureOnlyForACoreThatAsks(t *testing.T) {
+	root := t.TempDir()
+	for tag, want := range map[string]uint32{
+		"<rotation>horizontal</rotation>":        1,
+		"<rotation>vertical (cw)</rotation>":     2,
+		"<rotation> Vertical (CCW)\n</rotation>": 3,
+		"<rotation>horizontal (180)</rotation>":  4,
+		"<rotation>vertical</rotation>":          0,
+		"<rotation/>":                            0,
+		"":                                       0,
+	} {
+		stream, err := openArcadeText(t, root, "<x>"+tag+`<rom index="0"><part>00</part></rom></x>`)
+		if err != nil || stream.turn != want {
+			t.Errorf("%q: turn %d, want %d, %v", tag, stream.turn, want, err)
+		}
+		image, err := OpenArcade(context.Background(), root, "game.mra", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(image)
+		if err != nil || binary.LittleEndian.Uint32(data[28:]) != 0 {
+			t.Errorf("%q: header % x for a core that does not ask, %v", tag, data[:arcadeHeaderBytes], err)
+		}
+	}
+}
+
 func TestMRAUsesTheFirstWholeSet(t *testing.T) {
 	root := t.TempDir()
 	writeArcadeZip(t, filepath.Join(root, "mame", "new.zip"), zipMember{"a", []byte("new")})
@@ -178,7 +205,7 @@ func TestMRAFindsItsZipsAsMiSTerLaysThemOut(t *testing.T) {
 	}
 	writeArcadeZip(t, filepath.Join(root, "_Arcade", "mame", "set.zip"), zipMember{"a", []byte("A")})
 	writeArcadeZip(t, filepath.Join(root, "hbmame", "set.zip"), zipMember{"b", []byte("B")})
-	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), "")
+	image, err := OpenArcade(context.Background(), root, filepath.ToSlash(mra), false)
 	if err != nil {
 		t.Fatal(err)
 	}

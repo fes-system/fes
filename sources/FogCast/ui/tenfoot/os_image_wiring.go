@@ -12,6 +12,7 @@ import (
 
 	"github.com/fes-system/fes/sources/software/appliance"
 	"github.com/fes-system/fes/sources/software/internal/catalogmanager"
+	"github.com/fes-system/fes/sources/software/internal/kitquiet"
 )
 
 // The OS image follows the channel like kit software: a first check soon
@@ -126,6 +127,10 @@ func (l *launcherOSImage) followChannel(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
+		}
+		if kitquiet.Job() != "" {
+			timer.Reset(quietRecheck)
+			continue
 		}
 		refresh := refreshed.IsZero() || l.clock().Sub(refreshed) >= osImageInterval
 		if refresh {

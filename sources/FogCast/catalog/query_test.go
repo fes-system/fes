@@ -92,11 +92,21 @@ func TestQueryGamesPaginatesAndFilters(t *testing.T) {
 	}
 	assertGameIDs(t, next.Games, []string{"snes-zulu"})
 
-	filtered, err := store.QueryGames(ctx, catalog.Query{Platform: protocol.SystemMegaDrive, Limit: 10})
+	filtered, err := store.QueryGames(ctx, catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive}, Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertGameIDs(t, filtered.Games, []string{"megadrive-sonic"})
+	both, err := store.QueryGames(ctx, catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive, protocol.SystemSNES}, Text: "u", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, both.Games, []string{"snes-zulu"})
+	both, err = store.QueryGames(ctx, catalog.Query{Platforms: []protocol.System{protocol.SystemMegaDrive, protocol.SystemSNES}, Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertGameIDs(t, both.Games, []string{"snes-alpha", "megadrive-sonic", "snes-zulu"})
 
 	restricted, err := store.QueryGames(ctx, catalog.Query{Restrict: true, RestrictIDs: []string{"snes-zulu"}, Limit: 10})
 	if err != nil {

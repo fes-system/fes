@@ -2,6 +2,8 @@ package rooms
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +39,16 @@ func playOnPresentations() []corecatalog.CoreV2 {
 		}
 	}
 	return out
+}
+
+// gameBoyPresentations is one Game Boy core that takes Game Boy Color files.
+func gameBoyPresentations() []corecatalog.CoreV2 {
+	return []corecatalog.CoreV2{{
+		CoreID: "mister.gameboy", FamilyID: "mister-gameboy", Label: "Game Boy", System: "gb",
+		CoreClass: corecatalog.ClassHandheld, Origin: corecatalog.OriginMiSTerPort,
+		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".gbc", ".gb"}, RequiresMedia: true},
+		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Game Boy", Media: "Cartridge"},
+	}}
 }
 
 func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
@@ -100,6 +112,41 @@ func TestPlayOnPairsReleasesWithCoresAndRemembersPick(t *testing.T) {
 	r.Step(time.Now())
 }
 
+// A core whose catalog entry takes a second system's file types plays that
+// system's releases as well.
+func TestPlayOnPairsASecondSystemsReleases(t *testing.T) {
+	svc := &releaseFakeServices{releases: map[string][]hostclient.Game{"links": {
+		{ID: "gb-links", Title: "Links", System: "gb", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "gbc-links", Title: "Links DX", System: "gbc", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+		{ID: "gba-links", Title: "Links Advance", System: "gba", GameKey: "links", Launchable: true, RootOnline: true, State: "available"},
+	}}}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			play_on.load("links", function(rows, err)
+				assert(not err, err)
+				local seen = {}
+				for i, row in ipairs(rows) do seen[i] = row.game.id .. ">" .. row.core_id .. ":" .. row.system end
+				table.sort(seen)
+				store.set("done", { rows = table.concat(seen, ",") })
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	r := newRoom(t, memPack(t, "test.play-on-two", script, nil), Options{Services: svc, Width: 640, Height: 480, CorePresentations: gameBoyPresentations})
+	if err := r.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, r, func(Frame) bool { return r.store.values["done"] != nil || r.Err() != nil })
+	if r.Err() != nil {
+		t.Fatal(r.Err())
+	}
+	want := "gb-links>mister.gameboy:gb,gba-links>:gba,gbc-links>mister.gameboy:gbc"
+	if got := r.store.values["done"].(map[string]any)["rows"]; got != want {
+		t.Fatalf("rows = %v\nwant   %v", got, want)
+	}
+}
+
 func TestLibraryReleasesWithoutGroupingReportsError(t *testing.T) {
 	script := `
 		function load()
@@ -158,5 +205,90 @@ func TestPlayOnCountsKitCartridgesOnlyOnCartridgeCores(t *testing.T) {
 	}
 	if got, want := r.store.values["done"].(map[string]any)["rows"], "fes.sms:Ready,mister.sms:Unavailable"; got != want {
 		t.Fatalf("rows = %v, want %v", got, want)
+	}
+}
+
+// heldLocalCores answers once release is closed.
+type heldLocalCores struct {
+	fakeLocalCores
+	release chan struct{}
+	lists   atomic.Int32
+}
+
+func (f *heldLocalCores) List(ctx context.Context) ([]localcores.Core, error) {
+	select {
+	case <-f.release:
+		f.lists.Add(1)
+		return f.fakeLocalCores.List(ctx)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Home loads a page of games at once. Each kit cartridge among them waits for
+// the one read of the kit's core list, and a game without one does not.
+func TestPlayOnKitCartridgesWaitForTheCoreList(t *testing.T) {
+	cartridge := func(key string) []hostclient.Game {
+		return []hostclient.Game{{ID: "sms-" + key, Title: key, System: "sms", GameKey: key, RootOnline: true, State: "available"}}
+	}
+	svc := &releaseFakeServices{releases: map[string][]hostclient.Game{
+		"alex": cartridge("alex"), "wonder": cartridge("wonder"), "zool": cartridge("zool"),
+		"elite": {{ID: "fpga-elite", Title: "Elite", System: "fpga", CoreID: "fes.spectrum", GameKey: "elite", Launchable: true, RootOnline: true, State: "available"}},
+	}}
+	script := `
+		local play_on = require "play_on"
+		function load()
+			for _, key in ipairs({ "alex", "wonder", "zool", "elite" }) do
+				play_on.load(key, function(rows, err)
+					assert(not err, err)
+					local seen = {}
+					for i, row in ipairs(rows) do seen[i] = row.core_id .. ":" .. row.word end
+					store.set(key, { rows = table.concat(seen, ",") })
+				end)
+			end
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+	for _, tc := range []struct {
+		name    string
+		listErr error
+		want    string
+	}{
+		{"list read", nil, "fes.sms:Ready,mister.sms:Unavailable"},
+		{"list failed", errors.New("no list"), "fes.sms:Unavailable,mister.sms:Unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			local := &heldLocalCores{release: make(chan struct{}), fakeLocalCores: fakeLocalCores{listErr: tc.listErr, cores: []localcores.Core{
+				{CoreID: "fes.sms", PackageID: coreZXID, Cartridge: true},
+				{CoreID: "mister.sms", PackageID: coreZXID},
+			}}}
+			r := newRoom(t, memPack(t, "test.play-on-wait", script, nil), Options{Services: svc, Local: local, Width: 640, Height: 480, CorePresentations: playOnPresentations})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			rows := func(key string) any {
+				if done, ok := r.store.values[key].(map[string]any); ok {
+					return done["rows"]
+				}
+				return nil
+			}
+			stepUntil(t, r, func(Frame) bool { return rows("elite") != nil })
+			for _, key := range []string{"alex", "wonder", "zool"} {
+				if got := rows(key); got != nil {
+					t.Fatalf("%s rows = %v before the core list was read", key, got)
+				}
+			}
+			close(local.release)
+			stepUntil(t, r, func(Frame) bool { return rows("alex") != nil && rows("wonder") != nil && rows("zool") != nil })
+			for _, key := range []string{"alex", "wonder", "zool"} {
+				if got := rows(key); got != tc.want {
+					t.Errorf("%s rows = %v, want %v", key, got, tc.want)
+				}
+			}
+			if n := local.lists.Load(); n != 1 {
+				t.Errorf("core list read %d times", n)
+			}
+		})
 	}
 }

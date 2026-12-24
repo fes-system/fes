@@ -33,7 +33,7 @@ func (e *lnetoEngine) listenTCP(port uint16) (*tcp.Listener, *pinnedTCPPool, net
 	if err != nil {
 		return nil, nil, netip.AddrPort{}, err
 	}
-	pinned := newPinnedTCPPool(pool)
+	pinned := newPinnedTCPPool(pool, e.nanotime)
 	ln := new(tcp.Listener)
 
 	e.mu.Lock()
@@ -76,6 +76,8 @@ func (e *lnetoEngine) dialTCP(ctx context.Context, remote netip.AddrPort, reques
 			RxBuf:             make([]byte, plcfg.RxBufSize),
 			TxPacketQueueSize: plcfg.QueueSize,
 			RWBackoff:         plcfg.NewBackoff(),
+			LossRecovery:      new(tcp.RTO),
+			Nanotime:          e.nanotime,
 		})
 		if err != nil {
 			return nil, netip.AddrPort{}, 0, err

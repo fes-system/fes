@@ -2,6 +2,7 @@ package hostapi_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -109,7 +110,7 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn"} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}
@@ -137,8 +138,14 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if strings.Contains(aRec.Body.String(), "innerHTML") {
 			t.Fatalf("asset %s must not use innerHTML", name)
 		}
-		if name == "monitor.css" && !strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") {
-			t.Fatalf("monitor.css must explicitly hide [hidden] canvas/img elements")
+		if name == "monitor.css" && (!strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") || !strings.Contains(aRec.Body.String(), "[hidden] { display: none")) {
+			t.Fatalf("monitor.css must explicitly hide [hidden] elements")
+		}
+		if (name == "fesf_stream.js" || name == "fesa_audio.js") && !strings.Contains(aRec.Body.String(), "UNSUPPORTED_OPERATION") {
+			t.Fatalf("%s must stop retrying on UNSUPPORTED_OPERATION", name)
+		}
+		if name == "monitor.js" && (!strings.Contains(aRec.Body.String(), "videoUnsupported") || !strings.Contains(aRec.Body.String(), "probeMjpegUnsupported") || !strings.Contains(aRec.Body.String(), "setTileViewState") || !strings.Contains(aRec.Body.String(), "fogcast.monitor.tilePrefs.v1")) {
+			t.Fatalf("monitor.js must handle unsupported capture and tile visibility controls")
 		}
 	}
 
@@ -242,6 +249,54 @@ func TestNewMonitorServerHandlerReadOnlyAndLANHost(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 		if rec.Code != tc.want {
 			t.Fatalf("%s %s status = %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+	}
+}
+
+type quietKitService struct{ displayFrameTestService }
+
+func (*quietKitService) Status(context.Context) (protocol.Status, error) {
+	return protocol.Status{State: protocol.StateActive, QuietJob: "psx-frames"}, nil
+}
+
+func (*quietKitService) OpenDisplayStream(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error) {
+	return nil, &protocol.APIError{Code: protocol.CodeKitQuiet, Message: "remote text"}
+}
+
+type startingKitService struct{ displayFrameTestService }
+
+func (*startingKitService) OpenDisplayStream(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error) {
+	return nil, &protocol.APIError{Code: protocol.CodeKitStarting, Message: "remote text"}
+}
+
+func TestMonitorPassesOnAStartingKit(t *testing.T) {
+	svc := &startingKitService{displayFrameTestService{displayHostService: displayHostService{
+		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{{Name: "kit-a", TargetID: launcherID, Enabled: true}}},
+	}}}
+	rec := httptest.NewRecorder()
+	hostapi.NewMonitorServerHandler(svc, hostapi.NewStreamHub()).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/api/v1/session/stream?target=kit-a", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"KIT_STARTING"`) {
+		t.Fatalf("stream of a starting kit = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMonitorPassesOnAQuietKit(t *testing.T) {
+	svc := &quietKitService{displayFrameTestService{displayHostService: displayHostService{
+		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{{Name: "kit-a", TargetID: launcherID, Enabled: true}}},
+	}}}
+	handler := hostapi.NewMonitorServerHandler(svc, hostapi.NewStreamHub())
+	for path, want := range map[string]struct {
+		status int
+		text   string
+	}{
+		"/api/v1/status?target=kit-a":         {http.StatusOK, `"quiet_job":"psx-frames"`},
+		"/api/v1/session/stream?target=kit-a": {http.StatusServiceUnavailable, `"code":"KIT_QUIET"`},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != want.status || !strings.Contains(rec.Body.String(), want.text) {
+			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
 		}
 	}
 }

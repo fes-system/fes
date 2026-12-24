@@ -135,6 +135,8 @@ struct FakeCaptureRig {
 	std::atomic<bool> closed{false};
 	std::atomic<bool> fail_present{false};
 	std::atomic<bool> race_next_back_slot{false};
+	std::atomic<bool> hold_present{false};
+	std::atomic<bool> present_held{false};
 	std::atomic<unsigned> present_calls{0};
 	std::atomic<std::uint32_t> next_present_underflows{0};
 	std::mutex publish_mutex;
@@ -290,6 +292,10 @@ public:
 		(void)poll_us;
 		if (rig_.fail_present.load())
 			return {ErrorCode::io_failed, "simulated scanout fault", "menu"};
+		while (rig_.hold_present.load()) {
+			rig_.present_held.store(true);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		const std::uint32_t seq = rig_.displayed_sequence.fetch_add(1) + 1u;
 		rig_.back_slot.store(slot ^ 1u);
@@ -1986,6 +1992,33 @@ void TestQueueFrameCaptureFormatsAndCoalescing()
 		assert(worker.Stop().state == "stopped");
 	}
 
+	// 1b. A turned picture: raw stays as the core drew it, auto is as shown.
+	for (const CpuHdmiRotation rotation : {CpuHdmiRotation::clockwise, CpuHdmiRotation::anticlockwise,
+			CpuHdmiRotation::upside_down}) {
+		FakeCaptureRig rig;
+		rig.rotation.store(rotation);
+		CpuHdmiWorker worker;
+		start_worker(rig, worker, true);
+		for (unsigned y = 0; y < kH; ++y)
+			std::memcpy(rig.capture_mem.data() + y * CpuHdmiScaler::kCaptureStrideWords, src.data() + y * kW, kW * 4u);
+		rig.CommitCapture(0, 1, kW, kH, kCaptureMagic);
+		std::future<mister::CapturedFrame> raw, shown;
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::raw, &raw).ok());
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::auto_select, &shown).ok());
+		const auto r = raw.get();
+		const auto a = shown.get();
+		assert(r.error.ok() && r.width == kW && r.height == kH && r.rgb24 == expected_rgb24);
+		const bool quarter = rotation != CpuHdmiRotation::upside_down;
+		assert(a.error.ok() && a.width == (quarter ? kH : kW) && a.height == (quarter ? kW : kH));
+		assert(a.stride == a.width * 3u && a.rgb24.size() == expected_rgb24.size());
+		std::vector<std::uint32_t> turned;
+		CpuHdmiScaler().RotateFrame(src.data(), kW, kW, kH, CpuHdmiCaptureFormat::bgrx8888, nullptr, rotation, &turned);
+		for (std::size_t i = 0; i < turned.size(); ++i)
+			for (unsigned c = 0; c < 3; ++c)
+				assert(static_cast<unsigned char>(a.rgb24[i * 3u + c]) == ((turned[i] >> (16u - 8u * c)) & 0xFFu));
+		assert(worker.Stop().state == "stopped");
+	}
+
 	// 2. FV56 (rgb565)
 	{
 		FakeCaptureRig rig;
@@ -2066,6 +2099,98 @@ void TestQueueFrameCaptureFormatsAndCoalescing()
 		const auto got = f.get();
 		assert(got.error.ok() && got.capture_format == "fv24" && got.width == kW && got.height == kH);
 		assert(got.rgb24 == expected_rgb24);
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
+void TestDisplayCaptureLeavesThePresenterAlone()
+{
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.stripes = 8;
+	req.scale = CpuHdmiScaleMode::nearest;
+	req.crt = CpuHdmiCrtMode::none;
+	req.realtime = false;
+	req.poll_us = 25;
+	CpuHdmiStatus status;
+	auto pixel = [](const mister::CapturedFrame& frame, unsigned x, unsigned y) {
+		const auto* p = reinterpret_cast<const unsigned char*>(frame.rgb24.data()) + (y * 1280u + x) * 3u;
+		return static_cast<std::uint32_t>(p[0]) << 16 | static_cast<std::uint32_t>(p[1]) << 8 | p[2];
+	};
+
+	// The picture on screen is captured while the presenter is busy with the next.
+	{
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		CpuHdmiWorker worker;
+		req.mode = CpuHdmiDeliveryMode::frame;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::future<mister::CapturedFrame> shown;
+		// Asked for before there is a picture, it waits for the first.
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &shown).ok());
+		assert(shown.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout);
+		rig.PublishCapture(0, 1, 320, 240, 0x00112233u);
+		assert(pixel(shown.get(), 640, 300) == 0x112233u);
+		rig.hold_present.store(true);
+		rig.PublishCapture(1, 2, 320, 240, 0x00445566u);
+		while (!rig.present_held.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &shown).ok());
+		assert(shown.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+		const auto first = shown.get();
+		assert(first.error.ok() && pixel(first, 640, 300) == 0x112233u && pixel(first, 100, 300) == 0u);
+		rig.hold_present.store(false);
+		for (int i = 0; i < 1000 && worker.Status().last_source_sequence < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &shown).ok());
+		assert(pixel(shown.get(), 640, 300) == 0x445566u);
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// A capture still waiting for a picture ends with the worker, which can start again.
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		for (int run = 0; run < 2; ++run) {
+			assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+			std::future<mister::CapturedFrame> never;
+			for (int i = 0; i < 16; ++i)
+				assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &never).ok());
+			std::future<mister::CapturedFrame> refused;
+			assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &refused).code == ErrorCode::busy);
+			assert(worker.Stop().state == "stopped");
+			assert(!never.get().error.ok());
+		}
+	}
+
+	// Every capture of a moving picture is one whole frame, also when frames
+	// are drawn straight into the slot on screen.
+	for (CpuHdmiDeliveryMode mode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		req.mode = mode;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+		std::atomic<bool> done{false};
+		std::thread core([&] {
+			for (std::uint32_t sequence = 1; !done.load(); ++sequence) {
+				const unsigned slot = sequence % 3u;
+				rig.PublishCapture(slot, sequence, 320, 240, sequence * 0x00010307u);
+				rig.SetCaptureProgress(slot, sequence, true, 320, 240, 240);
+				std::this_thread::sleep_for(std::chrono::milliseconds(40));
+			}
+		});
+		for (int i = 0; i < 20; ++i) {
+			std::future<mister::CapturedFrame> shown;
+			assert(worker.QueueFrameCapture(mister::FrameCaptureSource::display, &shown).ok());
+			const auto frame = shown.get();
+			assert(frame.error.ok());
+			const std::uint32_t colour = pixel(frame, 160, 0);
+			for (unsigned y = 0; y < 720; ++y)
+				for (unsigned x = 160; x < 1120; ++x) assert(pixel(frame, x, y) == colour);
+		}
+		done.store(true);
+		core.join();
 		assert(worker.Stop().state == "stopped");
 	}
 }
@@ -2410,6 +2535,7 @@ int main()
 	TestWorkerTurnsThePicture();
 	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	TestQueueFrameCaptureFormatsAndCoalescing();
+	TestDisplayCaptureLeavesThePresenterAlone();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

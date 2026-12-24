@@ -84,6 +84,9 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self._patch(worker, "candidate_arguments", side_effect=self.candidate_arguments)
         self._patch(worker.subprocess, "run", side_effect=self.subprocess_run)
         self._patch(worker.subprocess, "check_output", side_effect=self.check_output)
+        # Every DE10 run builds its FogCast client; tests stand in for the Go build.
+        self.real_stage_fogcast_client = worker.stage_fogcast_client
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
 
     def _patch(self, obj, name, **kwargs):
         p = patch.object(obj, name, **kwargs)
@@ -352,7 +355,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIn("3 kit runs did not start", str(error))
         self.assertEqual(self.driver_calls, ["CBL"] * 3)
 
-    def test_de25_cell_runs_through_the_real_pool_and_watcher(self):
+    def run_real_pool(self, core_script):
+        """Run a DE25 cell through the real pool and watcher around a stand-in kit runner."""
         self.configure(board="de25-nano", kits=("CBL",), core="fes.pc386")
         root = Path(self.temporary.name) / "pool"
         for name in ("status", "locks", "baselines", "queue", "watch"):
@@ -362,14 +366,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         lw_start = root / "lw-start"
         lw_start.write_text(f'#!/bin/bash\nshift 3\n"$@"\necho OK > {root}/watch/result.txt\necho {root}/watch\n')
         core = root / "core.sh"
-        core.write_text('''#!/bin/bash
-set -e
-[ "$DE25_POOL_HELD $DE25_SERIAL $C_KIT" = "1 TRWU8CBL $1" ]
-mkdir -p "$5/out"
-printf '{"verdict":"PASS","kit":"%s","head":"%s","package_id":"%s"}' "$1" "$3" "$TEST_PACKAGE" > "$5/out/result.json"
-echo PASS > "$5/verdict"
-echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
-''')
+        core.write_text(core_script)
         for script in (lw_start, core):
             script.chmod(0o755)
 
@@ -384,12 +381,29 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
             return self.subprocess_run(argv, **kwargs)
         with patch.object(worker.subprocess, "run", side_effect=run):
             raw, error, _, stderr = self.invoke()
+        self.assertEqual(list((root / "queue").glob("*.json")), [])
+        return raw, error, stderr, ledger
+
+    def test_de25_cell_runs_through_the_real_pool_and_watcher(self):
+        raw, error, stderr, ledger = self.run_real_pool('''#!/bin/bash
+set -e
+[ "$DE25_POOL_HELD $DE25_SERIAL $C_KIT" = "1 TRWU8CBL $1" ]
+mkdir -p "$5/out"
+printf '{"verdict":"PASS","kit":"%s","head":"%s","package_id":"%s"}' "$1" "$3" "$TEST_PACKAGE" > "$5/out/result.json"
+echo PASS > "$5/verdict"
+echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
+''')
         self.assertIsNone(error, stderr)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
         self.assertIn("requested_by=nightly-fes.pc386", ledger.read_text())
         # The pool must accept the run's evidence and leave the kit released.
         self.assertTrue(ledger.read_text().rstrip().endswith("FREE (baseline verified) — restored"), ledger.read_text())
-        self.assertEqual(list((root / "queue").glob("*.json")), [])
+
+    def test_de25_run_that_never_started_releases_the_kit(self):
+        _, error, _, ledger = self.run_real_pool('#!/bin/bash\necho NOTSTARTED > "$5/verdict"\nexit 3\n')
+        self.assertIn("3 kit runs did not start", str(error))
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger.read_text())
+        self.assertIn("FREE (baseline verified)", ledger.read_text().rstrip().splitlines()[-1])
 
     def test_result_is_kept_when_the_farm_hangs_up(self):
         self.configure(board="de25-nano", kits=("DE25",), core="fes.pc386")
@@ -456,6 +470,20 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(self.driver_calls, ["B"])
 
+    def test_de10_overlay_links_every_installed_driver_helper(self):
+        self.configure(kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self.queue.mkdir()
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh", "hil_private.sh.bak-1", "hilcore.py"):
+            (self.queue / name).write_text(name)
+        _, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        overlay = Path(self.driver_envs[0]["HILQ_HOME"])
+        for name in ("hil_host.py", "hil_private.py", "hil_private.sh"):
+            self.assertEqual((overlay / name).read_text(), name)
+        self.assertFalse((overlay / "hil_private.sh.bak-1").is_symlink())
+        self.assertEqual((overlay / "hilcore.py").resolve().name, "nightly-de10-smoke.py")
+
     def test_notstarted_keeps_waiting_and_driver_time_uses_same_deadline(self):
         self.configure(kits=("B",))
         self.set_status("B", "## KIT B FREE")
@@ -475,6 +503,82 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "B")
         self.assertEqual(self.driver_calls, ["B", "B"])
         self.assertEqual(self.clock.sleeps, [2])
+
+    def not_started_because(self, reason):
+        def driver(kit, evidence, call_number):
+            (evidence / "logs").mkdir()
+            (evidence / "logs/driver.log").write_text(f"2026-12-23 DONE verdict=NOTSTARTED {reason}\n")
+            return self.write_driver_result(evidence, verdict="NOTSTARTED", returncode=3)
+        return driver
+
+    def test_de10_setup_error_stops_after_three_runs_and_names_the_reason(self):
+        self.configure(kits=("B", "A"))
+        self.set_status("B", "## KIT B FREE")
+        self.set_status("A", "## KIT A FREE")
+        self.driver_effect = self.not_started_because("private host helper unavailable")
+        _, error, _, _ = self.invoke()
+        self.assertIn("3 kit runs did not start: private host helper unavailable", str(error))
+        self.assertEqual(self.driver_calls, ["B", "A", "B"])
+
+    def test_de10_kit_taken_by_another_job_is_waited_for(self):
+        self.configure(kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        reasons = ["kit B lock held", "kit B paired lock held (/x)", "kit B not FREE: ## KIT B IN USE"] * 3
+
+        def driver(kit, evidence, call_number):
+            if call_number <= len(reasons):
+                return self.not_started_because(reasons[call_number - 1])(kit, evidence, call_number)
+            return self.write_driver_result(evidence, identity=kit)
+
+        self.driver_effect = driver
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "B")
+        self.assertEqual(len(self.driver_calls), 10)
+
+    def test_de10_menu_needs_an_image_that_holds_it_and_claims_no_kit(self):
+        self.configure(core="fes.menu", kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self._patch(worker, "baseline_menu_package", return_value=("1" * 64, "f" * 64))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIsInstance(error, worker.NeedsImage)
+        self.assertIn("needs image: the DE10 kits' baseline image 11111111 boots MENU ffffffffffff", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_de10_menu_runs_when_the_baseline_image_holds_it(self):
+        self.configure(core="fes.menu", kits=("B",))
+        self.set_status("B", "## KIT B FREE")
+        self._patch(worker, "baseline_menu_package", return_value=("1" * 64, self.request["package_id"]))
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "B")
+        self.assertEqual(self.driver_calls, ["B"])
+
+    def test_baseline_menu_is_read_from_the_baseline_rootfs(self):
+        image = "2" * 64
+        self.queue.mkdir(parents=True)
+        rootfs = self.home / "baselines" / ("image-" + image[:8]) / "rootfs.img"
+        (self.queue / "current.json").write_text(json.dumps(dict(image_good=image, image_rootfs=str(rootfs))))
+        selection = f'core_id = "fes.menu"\npackage_id = "{"3" * 64}"\n'.encode()
+        reads = []
+
+        def debugfs(argv, **kwargs):
+            reads.append(argv)
+            return selection
+        worker.subprocess.check_output.side_effect = debugfs
+        self.assertEqual(worker.baseline_menu_package(), (image, "3" * 64))
+        self.assertEqual(reads, [["/sbin/debugfs", "-R", "cat " + worker.DE10_MENU_SELECTION, str(rootfs)]])
+        for name, value, message in (("image_rootfs", str(self.home / "image-99999999/rootfs.img"), "not the baseline"),
+                                     (None, None, "no readable MENU")):
+            with self.subTest(message=message):
+                if name:
+                    (self.queue / "current.json").write_text(json.dumps({"image_good": image, name: value}))
+                else:
+                    (self.queue / "current.json").write_text(json.dumps(dict(image_good=image, image_rootfs=str(rootfs))))
+                    selection = b""
+                with self.assertRaisesRegex(ValueError, message):
+                    worker.baseline_menu_package()
 
     def test_real_driver_failure_is_not_retried(self):
         for verdict, returncode in (("FAIL", 0), ("PASS", 1)):
@@ -668,7 +772,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         self.checker_result = {"verdict": "PASS", "package_id": "0" * 64}
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
@@ -683,7 +787,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        staged = self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        staged = self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         raw, error, _, _ = self.invoke()
         self.assertIsNone(error)
         result = json.loads(raw)
@@ -693,6 +797,17 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
                          {"revision": "b" * 40, "sha256": worker.sha(client.read_bytes())})
         self.assertEqual(self.driver_calls, ["A"])
 
+    def test_every_de10_cell_installs_with_the_policy_client(self):
+        self.configure(board="de10-nano", kits=("B",), core="fes.pc286")
+        self.set_status("B", "## KIT B FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        result = json.loads(raw)
+        client = Path(self.driver_envs[0]["HILQ_FOGCAST_BIN"])
+        self.assertEqual(result["smoke"]["fogcast_client"],
+                         {"revision": self.request["main"], "sha256": worker.sha(client.read_bytes())})
+        self.assertEqual(self.driver_calls, ["B"])
+
     def test_pc386_client_rejects_another_package_before_claim(self):
         folder, _build = self.configure(board="de10-nano", kits=("A",), core="fes.pc386")
         self.request["hil"].update(check=nq.DE10_PC386_CHECK_PATH, sha256="f" * 64)
@@ -700,14 +815,14 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         folder.rename(self.base / "runs" / self.binding)
         self.set_status("A", "## KIT A FREE")
         self._patch(worker, "stage_hil_check", return_value=Path("/frozen/nightly-pc386-smoke.py"))
-        self._patch(worker, "stage_pc386_client", side_effect=self.stage_client)
+        self._patch(worker, "stage_fogcast_client", side_effect=self.stage_client)
         self.client_inspected_package = "0" * 64
         raw, error, _, _ = self.invoke()
         self.assertIsNone(raw)
         self.assertIn("inspected a different package", str(error))
         self.assertEqual(self.driver_calls, [])
 
-    def test_pc386_client_build_uses_committed_policy_source(self):
+    def test_fogcast_client_build_uses_committed_policy_source(self):
         self.repo.mkdir()
         app = self.repo / "sources/FogCast"
         command = app / "cmd/fogcast/main.go"
@@ -726,7 +841,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
                             "user.email=test@example.invalid", "commit", "-qm", "fixture"], check=True)
             revision = subprocess.check_output(["git", "-C", self.repo, "rev-parse", "HEAD"]).decode().strip()
             command.write_text('package main\nfunc main() { println("uncommitted") }\n')
-            client = worker.stage_pc386_client(revision, self.base / "client")
+            client = self.real_stage_fogcast_client(revision, self.base / "client")
             result = subprocess.run([client], check=True, capture_output=True, text=True)
         self.assertEqual(result.stderr.strip(), "committed")
 

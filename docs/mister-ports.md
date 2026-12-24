@@ -29,10 +29,12 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on
-   Actions; add topics `mister-port` and `de25`.
+   Actions; add topics `mister-port` and `de25`; create the lane labels
+   ([Repositories](../AGENTS.md#repositories)).
 3. **Scaffold.** `make port-init` on the `fes` checkout writes `fes/port.toml`
    (name and media extensions seeded from `CONF_STR`), `fes/licenses.json`,
-   `fes/README.md` and the three workflow callers. Fill every `"todo"`, check
+   `fes/README.md`, the three workflow callers, and `AGENTS.md` and `CLAUDE.md`,
+   which tell Lander and other agents how PRs merge in the fork. Fill every `"todo"`, check
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
@@ -41,6 +43,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
    such a port runs, a keyboard types into the core. Leave it out of a console
    port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   An arcade core whose own rotation is missing or wrong for some of its games
+   lists `{ id = "fes.arcade.rotation", major = 1, minor = 0 }`: each picture is
+   then turned as the game's MRA says in its `rotation` tag. The core still gives
+   the shape of the upright picture, and its menu should offer no turn of its
+   own. Kit software from before this interface refuses the package.
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -49,6 +56,14 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with
    `` `include "sys/emu_ports.vh" ``, as newer upstream cores have it.
+   Quartus Pro also changes three things silently, which no simulation shows. A
+   net inside the FPGA with a `tri0` or `tri1` pull becomes a selector that
+   ignores the pull (Warning 13048): while no driver is on, it carries the value
+   of one that is off. Read such a net only while something drives it. A Verilog
+   value given to a VHDL `std_logic` generic elaborates as `'X'`: make that
+   generic an integer. A negative `real` parameter turned into a vector
+   (`localparam [31:0] y0 = coeff_y0 * 2097152.0;`) comes out rounded, a 32-bit
+   one to a multiple of 4096: turn it into an `integer` first.
    `build_mister_port_package.py --check-only` runs the fetch, the licence gate, the shell's port check and the parse of the port's reviewed signoff
    table (`fes/signoff.toml` in the fork) and, for a core that drives
    `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
@@ -142,13 +157,16 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
 the fork PR that changes them and again in the pin PR that moves to it:
 `fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
-constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
+for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
+`fes/ddram.toml` (the shell's README says which cores may ask for it).
 Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
 | --- | --- | --- | --- |
 | `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
 | `mister.snes` | 2 | 3 | 0 |
+| `mister.gameboy` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
 | `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
@@ -219,7 +237,8 @@ or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
 BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
-BIOS files. Stop returns to MENU.
+BIOS files; N64 `.z64`, `.n64` or `.v64` plus the owner's console boot ROMs
+(FogCast `[firmware] n64_boot`). Stop returns to MENU.
 
 A cartridge's battery save is kept per game and written at Stop. It works for
 any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"

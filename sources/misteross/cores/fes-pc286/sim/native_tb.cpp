@@ -1084,7 +1084,7 @@ void Topbench(Vfes_286 &dut, const char *path) {
 }
 
 
-void DescriptorStores(Vfes_286 &dut) {
+void DescriptorStores(Vfes_286 &dut, bool protected_entry) {
     // Include 0F 01 05 (SGDT [DI]) so a displaced ModR/M can never
     // alias 0F 05 (LOADALL). Exercise a split 6-byte operand and the
     // last legal offset with stalls at every word.
@@ -1125,20 +1125,1117 @@ void DescriptorStores(Vfes_286 &dut) {
             if (!offset) baseline = mem.tick - 1;
         }
     }
-    for (unsigned modrm : {0x06, 0x0e, 0x26, 0xc0, 0xc8, 0xf0}) {
+    for (unsigned modrm : {0x06, 0x0e, 0x16, 0x26, 0xc0, 0xc8, 0xf0}) {
         // A table extending beyond FFFFh, SMSW at FFFFh, register
-        // table destinations and LMSW all stop before the first beat.
+        // table destinations and disabled system instructions stop before the first beat.
         mem.bytes[0] = 0x0f;
         mem.bytes[1] = 1;
         mem.bytes[2] = modrm;
-        mem.bytes[3] = modrm == 0x26 ? 0xff : 0xfb;
+        mem.bytes[3] = modrm == 0xf0 ? 0xf4 : modrm == 0x26 ? 0xff : modrm == 0x16 ? 0 : 0xfb;
         mem.bytes[4] = 0xff;
         mem.bytes[5] = 0xf4;
         mem.operands.clear();
         Begin(dut, true, 0, 0, 0);
-        for (unsigned i = 0; i < 64 && !dut.unsupported; ++i) mem.Step(dut);
-        Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
+        for (unsigned i = 0; i < 64 && !dut.unsupported && !dut.halted; ++i) mem.Step(dut);
+        if (protected_entry && modrm == 0x16)
+            Require(dut.halted && dut.ip == 6 && mem.operands.size() == 3, "LGDT [ff00] failed");
+        else if (protected_entry && modrm == 0xf0)
+            Require(dut.halted && dut.ip == 4 && mem.operands.empty(), "LMSW AX failed");
+        else Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system operand issued");
     }
+}
+
+bool Shutdown(const Vfes_286 &dut) {
+    return dut.halted && !dut.unsupported && dut.phase == Ts &&
+           dut.status == Halt && !(dut.address & 2) && !dut.lanes;
+}
+
+void ProtectedEntry(Vfes_286 &dut) {
+    // All three bases are above 1 MiB. Odd addresses exercise split
+    // pseudo-descriptor and descriptor reads, plus a split data word.
+    constexpr unsigned gdt = 0x110001, code = 0x120001, data = 0x130001;
+    constexpr uint8_t bootstrap[]{
+        0xfa,                              // CLI
+        0x0f,0x01,0x16,0x01,0x02,         // LGDT [0201]
+        0x0f,0x01,0x06,0x10,0x02,         // SGDT [0210]
+        0x0f,0x01,0xe0,0x0d,1,0,          // SMSW AX / OR AX,1
+        0x0f,0x01,0xf0,                   // LMSW AX
+        0xea,3,0,8,0,                     // JMP 0008:0003
+        0xf4                              // stale prefetch
+    };
+    constexpr uint8_t body[]{
+        0xb8,0x10,0,0x8e,0xd8,             // MOV AX,10h / MOV DS,AX
+        0x8e,0xc0,0x8e,0xd0,              // MOV ES,AX / MOV SS,AX
+        0xb8,0x31,0x28,0xa3,0x20,0,       // MOV [20h],AX
+        0xb8,0,0,0x0f,0x01,0xf0,          // LMSW cannot return to real mode
+        0x0f,0x01,0xe1,                   // SMSW CX
+        0x26,0xa1,0x20,0,                 // MOV AX,ES:[20h]
+        0xbc,0x20,0,0x50,0x5b,            // MOV SP,20h / PUSH AX / POP BX
+        0xf4
+    };
+    const unsigned limit = 3 + sizeof(body) - 1;
+    Memory mem;
+    mem.extended_write_end = 0x140000;
+    auto word = [&](unsigned a, unsigned v) {
+        mem.bytes[a] = uint8_t(v);
+        mem.bytes[a + 1] = uint8_t(v >> 8);
+    };
+    auto descriptor = [&](unsigned index, unsigned base, unsigned last, unsigned rights) {
+        word(gdt + index, last);
+        word(gdt + index + 2, base);
+        word(gdt + index + 4, (rights << 8) | (base >> 16));
+    };
+    auto prepare = [&] {
+        std::copy(std::begin(bootstrap), std::end(bootstrap), mem.bytes.begin());
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + code + 3);
+        word(0x201, 23);
+        word(0x203, gdt);
+        word(0x205, 0xab00 | (gdt >> 16)); // reserved byte ignored
+        descriptor(8, code, limit, 0x9a);
+        descriptor(16, data, 0x21, 0x92);
+        word(data + 0x20, 0);
+        word(data + 0x1e, 0);
+        mem.tick = 0;
+        mem.operands.clear();
+        Begin(dut, true, 0, 0, 0);
+    };
+    auto run = [&](unsigned offset) {
+        const unsigned last = mem.bytes[gdt + 8] | (unsigned(mem.bytes[gdt + 9]) << 8);
+        BusHold request{offset};
+        while (mem.tick < 1024 && (!dut.halted || request.Pending()) && !dut.unsupported) {
+            request.Drive(dut, mem.tick);
+            if (dut.phase == Ts && dut.status == Code && dut.address >= code)
+                Require(dut.address + (dut.lanes == 3) <= code + last, "fetch beyond CS limit");
+            mem.Step(dut);
+        }
+        Require(mem.tick < 1024, "protected entry stalled");
+    };
+    for (unsigned waits : {0u, 2u}) {
+        mem.data_waits = waits;
+        mem.code_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            prepare();
+            run(offset);
+            Require(dut.halted && !dut.unsupported && dut.cs == 8 && dut.ip == limit + 1 &&
+                    dut.register_image[0] == 0xfff12831, "protected far jump or sticky PE");
+            Require((dut.register_image[1] >> 16) == 0x2831 && (dut.register_image[2] & 0xffff) == 0x20,
+                    "protected stack round trip");
+            Require(std::equal(&mem.bytes[0x201], &mem.bytes[0x206], &mem.bytes[0x210]) &&
+                    mem.bytes[0x215] == 0xff, "LGDT/SGDT round trip");
+            Require(mem.bytes[gdt + 13] == 0x9b && mem.bytes[gdt + 21] == 0x93 &&
+                    mem.bytes[data + 0x1e] == 0x31 && mem.bytes[data + 0x1f] == 0x28 &&
+                    mem.bytes[data + 0x20] == 0x31 && mem.bytes[data + 0x21] == 0x28,
+                    "descriptor access bits or segment bases");
+            Require(std::count_if(mem.operands.begin(), mem.operands.end(),
+                    [](const Beat &b) { return b.status == MemWrite; }) == 9,
+                    "missing or repeated write across HOLD");
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+
+    for (unsigned modrm : {0x16u, 0x36u, 0xd0u}) {
+        prepare();
+        mem.bytes[2] = modrm;
+        word(3, modrm == 0x36 ? 0xffff : 0xfffb);
+        // Skip CLI in this isolated operand test.
+        mem.bytes[0] = 0x0f;
+        mem.bytes[1] = 1;
+        run(0);
+        Require(dut.unsupported && dut.ip == 0 && mem.operands.empty(), "invalid system load");
+    }
+    for (unsigned selector : {0u, 4u, 24u, 0xfff8u}) {
+        prepare();
+        word(sizeof(bootstrap) - 3, selector);
+        run(0);
+        Require(Shutdown(dut) && dut.cs == 0 && dut.ip == sizeof(bootstrap) - 6 &&
+                mem.operands.size() > 9 &&
+                std::all_of(mem.operands.begin() + 9, mem.operands.end(), [](const Beat &b) {
+                    // With SS still usable, #GP and then #DF read the empty IDT.
+                    return b.status == MemRead && ((b.addr & ~7u) == 0x68 || (b.addr & ~7u) == 0x40);
+                }), "bad selector issued a descriptor read");
+    }
+    prepare();
+    word(sizeof(bootstrap) - 3, 9); // RPL requires knowing whether this is a gate
+    run(0);
+    Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "direct jump RPL");
+    for (unsigned rights : {0x1au, 0x92u, 0xbau, 0x82u}) {
+        prepare();
+        descriptor(8, code, limit, rights);
+        run(0);
+        Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == rights,
+                "invalid code descriptor installed");
+    }
+    prepare();
+    word(gdt + 8, 2);
+    run(0);
+    Require(Shutdown(dut) && dut.cs == 0 && mem.bytes[gdt + 13] == 0x9a, "far jump beyond limit");
+    prepare();
+    word(gdt + 16, 0x20);
+    run(0);
+    Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 15 && mem.bytes[data + 0x20] == 0,
+            "word straddling data limit");
+    for (unsigned rights : {0x12u, 0x98u, 0x86u, 0x82u}) {
+        prepare();
+        descriptor(16, data, 0x21, rights);
+        run(0);
+        Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 6 && mem.bytes[gdt + 21] == rights,
+                "invalid or unsupported data descriptor installed");
+    }
+    prepare();
+    word(gdt + 8, 3); // MOV AX,imm16 straddles the CS limit
+    run(0);
+    Require(Shutdown(dut) && dut.cs == 8 && dut.ip == 3, "partial instruction at CS limit");
+    prepare();
+    word(code + limit - 4, 0x23); // PUSH would span 21h..22h
+    run(0);
+    Require(Shutdown(dut) && dut.ip == limit - 2 && mem.bytes[data + 0x22] == 0xcc,
+            "stack write beyond SS limit");
+    prepare();
+    BeginRegisters(dut, true, 0, 0, {0,0,0,0,1}, 0, 0, 0, 0);
+    mem.bytes[code + 3] = 0x60; // PUSHA must not issue its fast stack write
+    run(0);
+    Require(Shutdown(dut) && dut.ip == 3 &&
+            std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr < 0x10000 && (b.addr < 0x210 || b.addr > 0x215);
+            }),
+            "unchecked protected stack operation");
+
+    // OS/2 enters PE inside a procedure and executes LEAVE before
+    // reloading SS. Keep distinct real-mode DS, ES and SS bases alive.
+    constexpr uint8_t inherited[]{
+        0xb8,1,0,0x0f,1,0xf0,         // LMSW AX
+        0xa1,0x20,0,0x26,0xa3,0x30,0, // MOV AX,[20h] / MOV ES:[30h],AX
+        0xc9,0xc3,0xf4                // LEAVE / RET / HLT
+    };
+    prepare();
+    std::copy(std::begin(inherited), std::end(inherited), mem.bytes.begin());
+    word(0x1020, 0x3128);
+    word(0x2040, 0x1234);
+    word(0x2042, sizeof(inherited) - 1);
+    BeginRegisters(dut, true, 0, 0, {0,0,0,0,0x38,0x40}, 0, 0x100, 0x200, 0x300);
+    run(0);
+    Require(dut.halted && dut.ip == sizeof(inherited) && dut.register_image[2] == 0x12340044 &&
+            mem.bytes[0x3030] == 0x28 && mem.bytes[0x3031] == 0x31, "LMSW lost real-mode caches");
+
+    // Memory-form LMSW and reset after an unsupported protected opcode.
+    constexpr uint8_t memory_form[]{0x0f,1,0x36,0x01,0x02, 0x0f,1,0xe1, 0xf4};
+    prepare();
+    std::copy(std::begin(memory_form), std::end(memory_form), mem.bytes.begin());
+    word(0x201, 0x000b);
+    run(0);
+    Require(dut.halted && dut.cx == 0xfffb, "memory LMSW");
+    prepare();
+    mem.bytes[0] = 0x0f; mem.bytes[1] = 1; mem.bytes[2] = 0xe1; mem.bytes[3] = 0xf4;
+    run(0);
+    Require(dut.halted && dut.cx == 0xfff0, "reset did not clear PE");
+    std::cout << "PASS PC286 protected entry, GDT, segment limits, READY and HOLD\n";
+}
+
+void ProtectedInterrupts(Vfes_286 &dut) {
+    // All table bases, the stack and the handler use odd addresses above
+    // 1 MiB. Real-mode vector lookup or a selector << 4 cannot reach them.
+    constexpr unsigned gdt = 0x110001, idt = 0x120003, code = 0x130000;
+    constexpr unsigned stack = 0x140001, handler = 0x150003;
+    constexpr uint8_t boot[]{
+        0xfa,                             // CLI
+        0x0f,1,0x16,1,2,                 // LGDT [0201]
+        0x0f,1,0x1e,7,2,                 // LIDT [0207]
+        0x0f,1,0x0e,0x11,2,              // SIDT [0211]
+        0xb8,1,0,0x0f,1,0xf0,            // LMSW AX
+        0xea,0,0,8,0                     // JMP 0008:0000
+    };
+    constexpr uint8_t setup[]{
+        0xb8,0x10,0,0x8e,0xd8,0x8e,0xd0, // load DS and SS
+        0xbc,0,1,                        // MOV SP,0100h
+        0xfb,0x90                        // STI / NOP
+    };
+    constexpr unsigned at = sizeof(setup);
+    Memory mem;
+    mem.extended_write_end = 0x160000;
+    auto put = [&](unsigned a, unsigned v) {
+        mem.bytes[a] = uint8_t(v);
+        mem.bytes[a + 1] = uint8_t(v >> 8);
+    };
+    auto word = [&](unsigned a) { return mem.bytes[a] | (unsigned(mem.bytes[a + 1]) << 8); };
+    auto descriptor = [&](unsigned a, unsigned base, unsigned limit, unsigned access) {
+        put(a, limit);
+        put(a + 2, base);
+        put(a + 4, (access << 8) | (base >> 16));
+    };
+    auto gate = [&](unsigned vector, unsigned access = 0x86, unsigned selector = 24) {
+        const unsigned a = idt + 8 * vector;
+        put(a, 0x41);
+        put(a + 2, selector);
+        put(a + 4, access << 8);
+    };
+    auto prepare = [&](std::initializer_list<uint8_t> instruction, unsigned vector,
+                       std::initializer_list<uint8_t> routine) {
+        std::copy(std::begin(boot), std::end(boot), mem.bytes.begin());
+        std::copy(std::begin(setup), std::end(setup), mem.bytes.begin() + code);
+        std::copy(instruction.begin(), instruction.end(), mem.bytes.begin() + code + at);
+        mem.bytes[code + at + instruction.size()] = 0xf4;
+        std::fill_n(mem.bytes.begin() + idt, 2048, 0);
+        std::fill_n(mem.bytes.begin() + stack, 0x110, 0xcc);
+        descriptor(0x201, gdt, 31, 0x55);
+        descriptor(0x207, idt, 0x107, 0xaa); // vector 20h is the last valid slot
+        descriptor(gdt + 8, code, 0x3f, 0x9a);
+        descriptor(gdt + 16, stack, 0xff, 0x92);
+        descriptor(gdt + 24, handler, 0xff, 0x9a);
+        gate(vector);
+        std::copy(routine.begin(), routine.end(), mem.bytes.begin() + handler + 0x41);
+        mem.tick = 0;
+        mem.operands.clear();
+        Begin(dut, true, 0, 0, 0);
+    };
+    struct PortCycle { unsigned status, addr, lanes, value; };
+    std::vector<PortCycle> ports;
+    auto run = [&](unsigned hold_at = 0, bool external = false, unsigned budget = 2000) {
+        BusHold request{hold_at};
+        ports.clear();
+        unsigned port_waits = 0;
+        unsigned acknowledgements = 0;
+        while (mem.tick < budget && !dut.unsupported) {
+            if (dut.halted && external && !acknowledgements) dut.intr = 1;
+            else if (dut.halted && !request.Pending() && !dut.intr) break;
+            request.Drive(dut, mem.tick);
+            if (dut.phase == Ts && dut.status == Inta) {
+                Require(external && dut.lanes == acknowledgements, "protected INTA order");
+                ++acknowledgements;
+                dut.intr = 0;
+            }
+            if (dut.phase == Tc && (dut.status == Read || dut.status == Write)) {
+                dut.ready = port_waits++ == 2;
+                dut.rdata = 0xa531;
+                if (dut.ready) {
+                    ports.push_back({dut.status, dut.address, dut.lanes, dut.wdata});
+                    port_waits = 0;
+                }
+                Clock(dut);
+                ++mem.tick;
+            } else if (dut.phase == Tc && dut.status == Inta) {
+                dut.ready = 1;
+                dut.rdata = dut.lanes ? 0x9320 : 0xffff;
+                Clock(dut);
+                ++mem.tick;
+            } else mem.Step(dut);
+        }
+        Require(mem.tick < budget && acknowledgements == (external ? 2 : 0), "event delivery stalled");
+    };
+    auto returned = [&](unsigned ip) {
+        Require(dut.halted && !dut.unsupported && dut.cs == 8 && dut.ip == ip &&
+                (dut.register_image[2] & 0xffff) == 0x100 && (dut.flags & 0x200),
+                "protected IRET did not restore CS:IP, SP and IF");
+    };
+    for (unsigned waits : {0u, 2u}) {
+        mem.code_waits = mem.data_waits = waits;
+        unsigned baseline = 0;
+        for (unsigned offset = 0; offset <= baseline; ++offset) {
+            prepare({0xcd,0x20}, 0x20, {0xbb,0x31,0x28,0xcf}); // MOV BX,2831h / IRET
+            run(offset);
+            returned(at + 3);
+            Require((dut.register_image[1] >> 16) == 0x2831 && word(stack + 0xfa) == at + 2 &&
+                    word(stack + 0xfc) == 8 && word(stack + 0xfe) == 0x202 &&
+                    word(0x211) == 0x107 && word(0x213) == 3 && word(0x215) == 0xff12 &&
+                    mem.bytes[gdt + 29] == 0x9b, "LIDT/SIDT, interrupt frame or accessed bit");
+            Require(std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr >= stack && b.addr < stack + 0x100;
+            }) == 6, "duplicate or missing split frame write");
+            if (!offset) baseline = mem.tick - 1;
+        }
+    }
+
+    for (unsigned type : {0x86u, 0xe7u}) {
+        prepare({0xcc}, 3, {0xf4});
+        gate(3, type);
+        run();
+        Require(dut.halted && dut.cs == 24 && dut.ip == 0x42 && word(stack + 0xfa) == at + 1 &&
+                dut.flags == (type == 0x86 ? 2 : 0x202), "INT3 interrupt/trap gate flags");
+    }
+    prepare({0xf4,0xb0,0x77}, 0x20, {0xcf});
+    run(0, true);
+    returned(at + 4);
+    Require(dut.al == 0x77 && word(stack + 0xfa) == at + 1, "INTR wake from protected HLT");
+
+    // Before PE, LIDT moves the real-mode four-byte vector table too.
+    constexpr uint8_t real[]{
+        0xbc,0,4,0x0f,1,0x1e,7,2, // MOV SP,0400h / LIDT [0207]
+        0xcc,0xf4
+    };
+    prepare({}, 3, {});
+    std::copy(std::begin(real), std::end(real), mem.bytes.begin());
+    put(0x207, 15);
+    put(idt + 12, 0x80);
+    put(idt + 14, 0);
+    mem.bytes[0x80] = 0xb0;
+    mem.bytes[0x81] = 0x75;
+    mem.bytes[0x82] = 0xcf;
+    run();
+    Require(dut.halted && dut.cs == 0 && dut.ip == sizeof(real) && dut.al == 0x75 &&
+            word(0x3fa) == 9, "relocated real-mode interrupt vector");
+    constexpr uint8_t reset_idtr[]{0x0f,1,0x0e,0x11,2,0xf4};
+    prepare({}, 3, {});
+    std::copy(std::begin(reset_idtr), std::end(reset_idtr), mem.bytes.begin());
+    run();
+    Require(dut.halted && word(0x211) == 0x3ff && word(0x213) == 0 &&
+            word(0x215) == 0xff00, "IDTR did not reset");
+
+    // Reload IDTR through protected DS. Make the startup IDT unusable
+    // so the handler can only be reached through the newly loaded table.
+    prepare({0x0f,1,0x1e,0x21,0, 0x0f,1,0x0e,0x31,0, 0xcc}, 3, {0xcf});
+    descriptor(0x207, 0, 0, 0);
+    descriptor(stack + 0x21, idt, 31, 0);
+    run();
+    returned(at + 12);
+    Require(word(stack + 0x31) == 31 && word(stack + 0x33) == 3 && word(stack + 0x35) == 0xff12,
+            "protected IDTR readback");
+
+    // Nest a software interrupt in a trap handler, then unwind both frames.
+    prepare({0xcc}, 3, {0xcd,0x20,0xcf});
+    gate(3, 0x87);
+    gate(0x20);
+    put(idt + 0x100, 0x60);
+    mem.bytes[handler + 0x60] = 0xcf;
+    run();
+    returned(at + 2);
+    Require(word(stack + 0xf4) == 0x43 && word(stack + 0xf6) == 24 &&
+            word(stack + 0xf8) == 0x202 && word(stack + 0xfa) == at + 1,
+            "nested gate frame or return IP");
+
+    // IRET loads TF and IOPL, leaves IF clear and jumps to a single NOP.
+    // The debug trap saves the next IP and clears TF in the handler.
+    prepare({0xbc,0x80,0,0xcf,0x90}, 1, {0xf4});
+    put(stack + 0x80, at + 4);
+    put(stack + 0x82, 8);
+    put(stack + 0x84, 0x3103);
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 0x3003 &&
+            word(stack + 0x80) == at + 5 && word(stack + 0x84) == 0x3103,
+            "IRET flags or single-step boundary");
+
+    prepare({0xb8,5,0,0x0f,1,0xf0,0xd9,0xe3}, 7, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xfa) == at + 6, "#NM saved IP");
+
+    // Divide by zero faults at DIV, not the following HLT. Repair CL and retry.
+    prepare({0xb8,8,0,0xf6,0xf1}, 0, {0xb1,2,0xcf});
+    run();
+    returned(at + 6);
+    Require(dut.al == 4 && word(stack + 0xfa) == at + 3, "#DE did not restart DIV");
+
+    // Recover from a non-present gate. Pop the error and replace the saved
+    // fault IP with the address after the INT before executing IRET.
+    prepare({0xcd,0x20}, 11, {0x5a,0x5b,0xb8,at+2,0,0x50,0xcf});
+    gate(0x20, 6);
+    run();
+    returned(at + 3);
+    Require(dut.register_image[1] == (at << 16 | 0x102), "#NP error code or fault IP");
+
+    auto fault_frame = [&](unsigned error, unsigned ip) {
+        Require(dut.halted && dut.cs == 24 && (dut.register_image[2] & 0xffff) == 0xf8 &&
+                word(stack + 0xf8) == error && word(stack + 0xfa) == ip &&
+                word(stack + 0xfc) == 8 && word(stack + 0xfe) == 0x202, "fault frame");
+    };
+    prepare({0xf4}, 13, {0xf4});
+    put(0x207, 0xff); // IRQ 20h is outside the IDT, so #GP has EXT set
+    run(0, true);
+    fault_frame(0x103, at + 1);
+    prepare({0xcd,0x21}, 13, {0xf4});
+    run();
+    fault_frame(0x10a, at);
+    prepare({0xcd,0x20}, 13, {0xf4});
+    gate(0x20, 0x8e); // 386 gate is invalid on a 286
+    run();
+    fault_frame(0x102, at);
+    prepare({0xcd,0x20}, 13, {0xf4});
+    gate(0x20, 0x86, 16); // data segment as handler
+    run();
+    fault_frame(16, at);
+    prepare({0x36,0xa3,0xff,0}, 12, {0xf4});
+    run();
+    fault_frame(0, at);
+    Require(mem.bytes[stack + 0x100] == 0xcc, "faulting store reached memory");
+    prepare({0xa3,0xff,0}, 8, {0xf4}); // #GP during #GP
+    run();
+    fault_frame(0, at);
+    prepare({0x8e,0xc8}, 6, {0xf4}); // MOV CS,AX
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xfa) == at, "#UD saved IP");
+
+    // IRET must leave its entire frame in place on an invalid return CS.
+    prepare({0xbc,0x80,0,0xcf}, 13, {0xf4});
+    put(stack + 0x80, 5);
+    put(stack + 0x82, 16);
+    put(stack + 0x84, 2);
+    run();
+    Require(dut.halted && dut.cs == 24 && (dut.register_image[2] & 0xffff) == 0x78 &&
+            word(stack + 0x78) == 16 && word(stack + 0x7a) == at + 3 &&
+            word(stack + 0x7e) == 0x202 && word(stack + 0x80) == 5, "IRET partially committed");
+
+    // The top five bytes fit but the last flags byte is out of range.
+    // Deliver #SS before consuming even the first word of the return frame.
+    prepare({0xbc,0xfb,0,0xcf}, 12, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xf3) == 0 &&
+            word(stack + 0xf5) == at + 3 && word(stack + 0xfb) == 0xcccc &&
+            std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemRead && b.addr >= stack && b.addr < stack + 0x110;
+            }), "IRET read beyond stack limit");
+
+    prepare({0xbc,5,0,0xcc}, 3, {0xf4});
+    gate(12);
+    gate(8);
+    run();
+    Require(Shutdown(dut) && (dut.register_image[2] & 0xffff) == 5 &&
+            mem.bytes[gdt + 29] == 0x9a && word(stack + 3) == 0xcccc,
+            "unserviceable #DF changed the stack or target");
+    // A shutdown notification takes no READY and cannot wake on INTR.
+    dut.intr = 1;
+    dut.ready = 0;
+    for (unsigned n = 0; n < 32; ++n) {
+        Clock(dut);
+        Require(dut.phase == Ti && dut.halted && !dut.unsupported, "shutdown resumed without reset");
+    }
+    dut.intr = 0;
+    std::cout << "PASS PC286 protected gates, faults, INTR, IRET, READY and HOLD\n";
+
+    // IRET from ring 0 to a local code segment at LDT index zero. A
+    // software gate switches to SS0:SP0, returns, then CLI faults back
+    // through the same TSS. Use distinct stacks and odd physical bases.
+    constexpr unsigned ldt = 0x151001, tss = 0x152003, user = 0x153001;
+    constexpr unsigned outer = 0x154003, data = 0x155001;
+    auto task = [&](unsigned ring) {
+        prepare({0xb8,32,0, 0x0f,0,0xd0,        // LLDT AX
+                 0x0f,0,0x1e,0x20,0,            // LTR [0020]
+                 0x0f,0,0x06,0x22,0,            // SLDT [0022]
+                 0x0f,0,0xc9,                   // STR CX
+                 0xbc,0x80,0,0xcf}, 13, {0xf4});
+        put(0x201, 47);
+        descriptor(gdt + 32, ldt, 23, 0x82);
+        descriptor(gdt + 40, tss, 43, 0x81);
+        descriptor(ldt, user, 0xff, 0x9a | (ring << 5));
+        descriptor(ldt + 8, outer, 0xff, 0x92 | (ring << 5));
+        descriptor(ldt + 16, data, 0xff, 0x92 | (ring << 5));
+        put(stack + 0x20, 40);
+        put(stack + 0x80, 0);
+        put(stack + 0x82, 4 + ring);
+        put(stack + 0x84, 0x202);
+        put(stack + 0x86, 0x70);
+        put(stack + 0x88, 12 + ring);
+        put(tss + 2, 0xe0);
+        put(tss + 4, 16);
+        gate(0x20, 0xe6);
+        put(idt + 0x100, 0x60);
+        mem.bytes[handler + 0x60] = 0xcf;
+        const uint8_t guest[]{
+            0x8c,0xdb,                          // MOV BX,DS (must have been cleared)
+            0xb8,uint8_t(20 + ring),0,0x8e,0xd8,// load local DS
+            0xb8,0x31,0x28,0x50,                // push a marker on the outer stack
+            0xcd,0x20,0x58,0xa3,1,0,0xfa        // INT / POP AX / store / CLI
+        };
+        std::copy(std::begin(guest), std::end(guest), mem.bytes.begin() + user);
+        put(outer + 0x6e, 0);
+        put(data + 1, 0);
+    };
+    auto outer_fault = [&](unsigned ring, unsigned error, unsigned ip, unsigned saved_flags = 0x202) {
+        Require(dut.halted && !dut.unsupported && dut.cs == 24 && dut.ip == 0x42 &&
+                (dut.register_image[2] & 0xffff) == 0xd4 && word(stack + 0xd4) == error &&
+                word(stack + 0xd6) == ip && word(stack + 0xd8) == 4 + ring &&
+                word(stack + 0xda) == saved_flags && word(stack + 0xdc) == 0x70 &&
+                word(stack + 0xde) == 12 + ring, "privilege fault frame");
+    };
+    for (unsigned ring : {1u, 2u, 3u}) {
+        unsigned last = 0;
+        for (unsigned hold = 0; hold <= last; ++hold) {
+            task(ring);
+            run(hold);
+            if (!hold) last = mem.tick - 1;
+            outer_fault(ring, 0, 17);
+            Require(word(stack + 0x22) == 32 && (dut.register_image[0] >> 16) == 40 &&
+                    mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 37] == 0x82 &&
+                    (dut.register_image[1] >> 16) == 0 && word(outer + 0x6e) == 0x2831 &&
+                    word(data + 1) == 0x2831 && word(tss + 2) == 0xe0 && word(tss + 4) == 16,
+                    "system selector readback, busy bit, DS invalidation or outer IRET");
+        }
+    }
+    // OS/2 calls shared conforming code through an LDT selector.
+    // The target DPL is 2 but the caller must remain in ring 3.
+    for (unsigned access : {0xdeu, 0x5eu, 0xdau}) {
+        task(3);
+        descriptor(ldt + 16, data, 0xff, access);
+        const uint8_t call[]{0x9a,0x20,0,22,0,0xfa};
+        const uint8_t body[]{0x8c,0xcb,0xcb}; // MOV BX,CS / RETF
+        std::copy(std::begin(call), std::end(call), mem.bytes.begin() + user);
+        std::copy(std::begin(body), std::end(body), mem.bytes.begin() + data + 0x20);
+        if (access == 0x5e) gate(11, 0x86);
+        run();
+        if (access == 0xde) {
+            outer_fault(3, 0, 5);
+            Require((dut.register_image[1] >> 16) == 23 && mem.bytes[ldt + 21] == 0xdf,
+                    "conforming CALL changed CPL or missed accessed bit");
+        } else {
+            outer_fault(3, 20, 0);
+        }
+    }
+    task(3);
+    mem.bytes[user] = 0xcd;
+    mem.bytes[user + 1] = 0x20;
+    gate(0x20, 0x86);
+    run();
+    outer_fault(3, 0x102, 0); // software gate DPL
+    for (unsigned sel : {16u, 31u}) {
+        task(3);
+        mem.bytes[user + 3] = sel; // kernel DS or outside LDT
+        run();
+        outer_fault(3, sel & ~3u, 5);
+    }
+    task(3);
+    put(stack + 0x88, 12); // wrong RPL in outer SS
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0x78) == 12 &&
+            word(stack + 0x80) == 0 && word(stack + 0x88) == 12, "invalid outer SS committed");
+    task(3);
+    mem.bytes[gdt + 45] = 0x83;
+    run();
+    fault_frame(40, at + 6); // LTR rejects a busy task
+    task(3);
+    put(stack + 0x20, 12);
+    run();
+    fault_frame(12, at + 6); // system selectors must use the GDT
+    // Route INT 20h via an intermediate privilege level. Only its own
+    // ring-specific TSS pair can reach this stack. A trap gate preserves IF
+    // because this handler lacks the IOPL to restore it with IRET.
+    constexpr unsigned middle = 0x156001;
+    auto intermediate = [&](unsigned ring) {
+        task(3);
+        put(0x201, 63);
+        descriptor(gdt + 48, handler, 0xff, 0x9a | (ring << 5));
+        descriptor(gdt + 56, middle, 0xff, 0x92 | (ring << 5));
+        put(tss + 2 + ring * 4, 0x90);
+        put(tss + 4 + ring * 4, 56 + ring);
+        gate(0x20, 0xe7, 48);
+        put(idt + 0x100, 0x60);
+        std::fill_n(mem.bytes.begin() + middle, 0x100, 0xcc);
+    };
+    for (unsigned ring : {1u, 2u}) {
+        intermediate(ring);
+        run();
+        outer_fault(3, 0, 17);
+        Require(word(middle + 0x86) == 13 && word(middle + 0x88) == 7 &&
+                word(middle + 0x8a) == 0x202 && word(middle + 0x8c) == 0x6e &&
+                word(middle + 0x8e) == 15 && mem.bytes[gdt + 61] == (0x93 | (ring << 5)),
+                "wrong intermediate stack or frame");
+    }
+    for (unsigned failure : {0u, 1u, 2u, 3u}) {
+        intermediate(2);
+        gate(failure < 2 ? 10 : 12);
+        if (failure == 0) put(gdt + 40, 12);       // truncated SS2
+        if (failure == 1) put(tss + 12, 57);       // SS2 has RPL 1
+        if (failure == 2) mem.bytes[gdt + 61] = 0x52; // not present
+        if (failure == 3) put(tss + 10, 9);        // frame would wrap
+        run();
+        Require(dut.halted && dut.cs == 24 && word(stack + 0xd4) == (failure ? 56 : 40) &&
+                word(stack + 0xd6) == 11 && word(stack + 0xd8) == 7 &&
+                word(stack + 0xdc) == 0x6e && word(stack + 0xde) == 15 && mem.bytes[gdt + 53] == 0xda &&
+                std::all_of(mem.bytes.begin() + middle, mem.bytes.begin() + middle + 0x100,
+                            [](uint8_t v) { return v == 0xcc; }),
+                "invalid TSS or stack committed a partial switch");
+    }
+    for (unsigned modrm : {0xd0u, 0xd8u}) {
+        task(3);
+        put(user, 0x000f);
+        mem.bytes[user + 2] = modrm; // LLDT / LTR outside ring zero
+        run();
+        outer_fault(3, 0, 0);
+    }
+    task(3);
+    put(code + at + 1, 0); // LLDT with a null selector disables local lookup
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0x22) == 0 &&
+            word(stack + 0x78) == 4 && mem.bytes[ldt + 5] == 0xfa, "null LDTR accepted local CS");
+    std::cout << "PASS PC286 LDT, TSS, interrupt stack switches and outer IRET\n";
+
+    auto emit = [&](unsigned a, std::initializer_list<uint8_t> bytes) {
+        std::copy(bytes.begin(), bytes.end(), mem.bytes.begin() + a);
+    };
+    auto call_gate = [&](unsigned a, unsigned rights, unsigned count) {
+        put(a, 0x60);
+        put(a + 2, 27); // handler selector RPL is ignored
+        put(a + 4, rights << 8 | count);
+    };
+    // Two words copied in order. The callee reads them through SS before
+    // RETF 4 removes the copies and advances the caller's saved SP.
+    for (bool indirect : {false, true}) {
+        task(3);
+        put(gdt + 32, 31);
+        call_gate(ldt + 24, 0xe4, 2);
+        emit(user, {0xb8,0x78,0x56,0x50,0xb8,0x34,0x12,0x50,0x9a,0xff,0xff,31,0,0xfa});
+        if (indirect) {
+            emit(user + 8, {0x36,0xff,0x1e,0x30,0});
+            put(outer + 0x30, 0xffff);
+            put(outer + 0x32, 31);
+        }
+        emit(handler + 0x60, {0x36,0xa1,0xd8,0,0x50,0x5b,0x36,0xa1,0xda,0,0xca,4,0});
+        run();
+        outer_fault(3, 0, 13);
+        Require((dut.register_image[1] >> 16) == 0x1234 && (dut.register_image[0] & 0xffff) == 0x5678 &&
+                mem.bytes[ldt + 29] == 0xe4, "call gate parameters or gate overwritten");
+    }
+    prepare({0x9a,0,0,35,0}, 13, {0xf4});
+    put(0x201, 39);
+    call_gate(gdt + 32, 0xe4, 31); // same ring ignores count
+    emit(handler + 0x60, {0xcb});
+    run();
+    returned(at + 6);
+    Require(word(stack + 0xfc) == at + 5 && word(stack + 0xfe) == 8, "same-ring gate frame");
+    prepare({0x9a,0,0,35,0}, 13, {0xf4});
+    put(0x201, 39);
+    call_gate(gdt + 32, 0x84, 0);
+    run();
+    fault_frame(32, at);
+    // Neither an overlong parameter list nor a truncated memory pointer
+    // may start writing the privilege stack. Use a separate #SS handler.
+    for (bool indirect : {false, true}) {
+        task(3);
+        gate(12);
+        put(gdt + 32, 31);
+        call_gate(ldt + 24, 0xe4, 2);
+        // Keep the frame of the resulting #SS within SS0:SP0.
+        put(ldt + 8, 0x72);
+        if (indirect) emit(user, {0x36,0xff,0x1e,0x70,0});
+        else emit(user, {0x9a,0,0,31,0});
+        run();
+        outer_fault(3, 0, 0);
+        Require(std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+            return b.status == MemRead && b.addr >= outer && b.addr < outer + 0x100;
+        }), "faulting CALL read beyond outer SS");
+    }
+    prepare({0x9a,0x60,0,24,0}, 13, {0xf4});
+    emit(handler + 0x60, {0xcb});
+    run();
+    returned(at + 6);
+    std::cout << "PASS PC286 direct and indirect call gates, parameter copy and RETF\n";
+
+    constexpr unsigned child = 0x157001, grandchild = 0x158003;
+    auto image = [&](unsigned selector, unsigned address, unsigned entry) {
+        descriptor(gdt + selector, address, 43, 0x81);
+        std::fill_n(mem.bytes.begin() + address, 44, 0);
+        put(address + 14, entry);
+        put(address + 16, 3);
+        for (unsigned i = 0; i < 8; i++) put(address + 18 + 2*i, 0x3100 + i);
+        put(address + 26, 0x90);
+        put(address + 36, 24);
+        put(address + 38, 12);
+        put(address + 40, 4);
+        put(address + 42, 32);
+    };
+    constexpr unsigned transfer = at + 6;
+    auto switch_setup = [&] {
+        prepare({0xb8,40,0,0x0f,0,0xd8,       // LTR AX
+                 0x9a,0xff,0xff,48,0,         // CALL child TSS
+                 0x0f,1,0xe1,0x0f,6,          // SMSW CX / CLTS
+                 0x0f,1,0xe2,0x0f,0,0xc8},    // SMSW DX / STR AX
+                13, {0xf4});
+        put(0x201, 71);
+        descriptor(gdt + 32, ldt, 15, 0x82);
+        descriptor(ldt, data, 0xff, 0x92);
+        descriptor(ldt + 8, outer, 0xff, 0x92);
+        descriptor(gdt + 40, tss, 43, 0x81);
+        std::fill_n(mem.bytes.begin() + tss, 44, 0);
+        image(48, child, 0x60);
+        image(64, grandchild, 0x80);
+        put(gdt + 58, 64);
+        put(gdt + 60, 0x8500);
+        emit(handler + 0x60, {0xa3,1,0,0x0f,0,0xc8,0xcf}); // save marker / STR AX / IRET
+        emit(handler + 0x80, {0xb8,0xef,0xbe,0xcf});
+        put(data + 1, 0);
+    };
+    auto resumed = [&] {
+        returned(transfer + 17);
+        Require(dut.register_image[0] == 0xfff90028 && dut.register_image[1] == 0xfff1 &&
+                word(tss + 14) == transfer + 5 && word(tss + 16) == 0x202 &&
+                word(tss + 18) == 40 && word(tss + 26) == 0x100 && word(tss + 36) == 8 &&
+                word(tss + 38) == 16 && word(tss + 40) == 16 && word(tss + 42) == 0 &&
+                word(child) == 40 && word(child + 16) == 3 && word(child + 42) == 32 &&
+                mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 53] == 0x81,
+                "task return registers, busy bits, NT, TS or saved context");
+    };
+    // Sweep HOLD through the TSS reads, context writes and both busy changes.
+    for (unsigned waits : {0u, 2u}) {
+        mem.code_waits = mem.data_waits = waits;
+        unsigned last = 0;
+        for (unsigned hold = 0; hold <= last; ++hold) {
+            switch_setup();
+            run(hold);
+            if (!hold) last = mem.tick - 1;
+            resumed();
+            Require(word(data + 1) == 0x3100 && word(child + 14) == 0x67 && word(child + 18) == 48 &&
+                    word(child + 32) == 0x3107 && word(child + 38) == 12 && word(child + 40) == 4,
+                    "incoming LDT, TR or dynamic TSS words");
+        }
+    }
+    // A second CALL through a GDT task gate must preserve the middle
+    // task's NT while suspended, so both IRETs follow their own links.
+    switch_setup();
+    emit(handler + 0x60, {0x9a,0,0,56,0,0xcf});
+    run(0, false, 5000);
+    resumed();
+    Require(word(grandchild) == 48 && word(grandchild + 18) == 0xbeef &&
+            word(grandchild + 14) == 0x84 && word(child + 14) == 0x66 &&
+            mem.bytes[gdt + 69] == 0x81, "nested task gate backlink chain");
+
+    switch_setup();
+    mem.bytes[code + transfer] = 0xea; // JMP releases the old TSS
+    mem.bytes[handler + 0x60] = 0xf4;
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 3 && word(child) == 0 &&
+            mem.bytes[gdt + 45] == 0x81 && mem.bytes[gdt + 53] == 0x83, "task JMP nested");
+
+    switch_setup();
+    gate(0x20, 0x85, 48);
+    emit(code + transfer, {0xcd,0x20,0xf4});
+    run();
+    returned(transfer + 3);
+    Require(word(tss + 14) == transfer + 2 && word(child) == 40, "IDT task gate return");
+
+    switch_setup();
+    gate(13, 0x85, 48);
+    emit(code + transfer, {0xcd,0x21});
+    mem.bytes[handler + 0x60] = 0xf4;
+    run();
+    Require(dut.halted && dut.cs == 24 && dut.flags == 0x4003 && word(tss + 14) == transfer &&
+            word(outer + 0x8e) == 0x10a && (dut.register_image[2] & 0xffff) == 0x8e,
+            "task gate exception error or restart IP");
+
+    switch_setup();
+    mem.bytes[gdt + 53] = 0x83;
+    run();
+    fault_frame(48, transfer);
+    switch_setup();
+    gate(10);
+    put(gdt + 48, 42);
+    run();
+    fault_frame(48, transfer);
+    Require(word(tss + 14) == 0 && word(child) == 0 && mem.bytes[gdt + 53] == 0x81,
+            "short task modified context");
+    // Overwrite the backlink from inside the child. An available target
+    // must fault on the current stack, leaving both running tasks busy.
+    switch_setup();
+    gate(10);
+    descriptor(ldt, child, 43, 0x92);
+    emit(handler + 0x60, {0xb8,64,0,0xa3,0,0,0xcf});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(outer + 0x88) == 64 &&
+            word(outer + 0x8a) == 0x66 && word(outer + 0x8e) == 0x4003 &&
+            mem.bytes[gdt + 45] == 0x83 && mem.bytes[gdt + 53] == 0x83 &&
+            mem.bytes[gdt + 69] == 0x81, "IRET accepted a non-busy backlink");
+
+    // An invalid incoming data selector faults after the task switch.
+    switch_setup();
+    gate(10);
+    put(child + 40, 20);
+    run();
+    Require(dut.halted && dut.cs == 24 && word(outer + 0x88) == 20 &&
+            word(outer + 0x8a) == 0x60 && word(outer + 0x8e) == 0x4003 &&
+            mem.bytes[gdt + 53] == 0x83, "incoming #TS used the outgoing context");
+
+    // A task gate can recover even when the incoming SS is invalid.
+    switch_setup();
+    gate(10, 0x85, 64);
+    put(child + 38, 20);
+    mem.bytes[handler + 0x80] = 0xf4;
+    put(outer + 0x8e, 0);
+    run(0, false, 3500);
+    Require(dut.halted && dut.ip == 0x81 && word(grandchild) == 48 &&
+            word(outer + 0x8e) == 20 && word(child + 14) == 0x60,
+            "task gate recovery without a valid SS");
+
+    // Ring 3 may call a DPL-3 task gate targeting a DPL-0 TSS. The
+    // outgoing task's static LDT field is supplied by the operating system.
+    task(3);
+    put(0x201, 63);
+    put(tss + 42, 32);
+    image(48, child, 0x60);
+    put(child + 38, 16);
+    put(child + 40, 16);
+    put(child + 42, 0);
+    put(gdt + 58, 48);
+    put(gdt + 60, 0xe500);
+    emit(user, {0x9a,0,0,59,0,0xfa});
+    mem.bytes[handler + 0x60] = 0xcf;
+    run(0, false, 3500);
+    outer_fault(3, 0, 5);
+    Require(word(tss + 36) == 7 && word(tss + 38) == 15 && word(child) == 40 &&
+            word(child + 14) == 0x61, "task gate privilege or local segment restore");
+    std::cout << "PASS PC286 hardware task CALL/JMP, task gates, nested IRET, TS, READY and HOLD\n";
+    // Exercise all five count bits with independently aligned inner and
+    // outer stacks. Save the copied words before #GP reuses the frame.
+    for (unsigned parity = 0; parity < 4; ++parity) {
+        for (unsigned n = 0; n < 32; ++n) {
+            task(3);
+            put(gdt + 32, 31);
+            call_gate(ldt + 24, 0xe4, n);
+            const unsigned inn = 0xe0 + (parity & 1), out = 0x70 + (parity >> 1);
+            put(tss + 2, inn);
+            put(stack + 0x86, out);
+            emit(user, {0x9a,0,0,31,0,0xfa});
+            unsigned cursor = handler + 0x60;
+            put(gdt + 24, 0x200);
+            for (unsigned j = 0; j < n; ++j) {
+                put(outer + out + 2*j, 0x7900 + j);
+                emit(cursor, {0x36,0xa1,uint8_t(inn - 4 - 2*n + 2*j),0,0x36,0xa3,uint8_t(0x30 + 2*j),0});
+                cursor += 8;
+            }
+            emit(cursor, {0xca,uint8_t(2*n),0});
+            run(0, false, 10000);
+            Require(dut.halted && dut.ip == 0x42 && word(stack + inn - 10) == 5 &&
+                    word(stack + inn - 4) == out + 2*n, "gate count sweep return");
+            for (unsigned j = 0; j < n; ++j)
+                Require(word(stack + 0x30 + 2*j) == 0x7900 + j, "gate count sweep order");
+        }
+    }
+    std::cout << "PASS 128 call gate argument counts and stack alignments\n";
+
+    // Ring 3 must fault at the opcode (or REP prefix), before a
+    // device read, write or OUTS source read, even at IOPL 2.
+    for (unsigned op : {0xe4,0xe5,0xe6,0xe7,0xec,0xed,0xee,0xef,0x6c,0x6d,0x6e,0x6f}) {
+        task(3);
+        put(stack + 0x84, 0x2202);
+        emit(user, {0xb8,23,0,0x8e,0xd8,0x8e,0xc0,0xb9,2,0,0xba,0x70,0});
+        if (op == 0x6d || op == 0x6f) emit(user + 13, {0xf3,uint8_t(op)});
+        else emit(user + 13, {uint8_t(op),0x70});
+        run();
+        outer_fault(3, 0, 13, 0x2202);
+        Require(ports.empty() && dut.cx == 2 && dut.register_image[3] == 0 &&
+                std::none_of(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                    return b.addr >= data - 1 && b.addr < data + 2;
+                }), "denied I/O touched memory, a port or string registers");
+    }
+    // Equal privilege permits both immediate and DX forms. HLT still
+    // faults at ring 3, providing a checked end to the sequence.
+    task(3);
+    put(stack + 0x84, 0x3202);
+    emit(user, {0xb0,0x8f,0xe6,0x70,0xe4,0x71,0xba,0x72,0,0xed,0xef,0xf4});
+    run();
+    outer_fault(3, 0, 11, 0x3202);
+    Require(ports.size() == 4 && ports[0].status == Write && ports[0].addr == 0x70 &&
+            (ports[0].value & 255) == 0x8f && ports[1].status == Read && ports[1].addr == 0x71 &&
+            ports[2].status == Read && ports[2].addr == 0x72 && ports[2].lanes == 3 &&
+            ports[3].status == Write && ports[3].addr == 0x72 && ports[3].value == 0xa531,
+            "permitted protected IN/OUT");
+    // Only the first word fits. No second port access is allowed even
+    // for INS, whose device read precedes the destination write.
+    for (uint8_t op : {0x6d,0x6f}) {
+        prepare({0xb8,32,0,0x8e,0xc0,0x8e,0xd8,0xba,0x70,0,0xb9,2,0,
+                 0xbe,0x20,0,0xbf,0x20,0,0xf3,op}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, 0x21, 0x92);
+        put(data + 0x20, 0x286);
+        run();
+        fault_frame(0, at + 19);
+        Require(ports.size() == 1 && ports[0].addr == 0x70 && ports[0].lanes == 3 && dut.cx == 1 &&
+                (op == 0x6d ? ports[0].status == Read && word(data + 0x20) == 0xa531 &&
+                              dut.register_image[3] == 0x00220020 :
+                              ports[0].status == Write && ports[0].value == 0x286 &&
+                              dut.register_image[3] == 0x00200022), "REP port fault boundary");
+    }
+    prepare({0xb8,32,0,0x8e,0xc0,0x6c}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xff, 0x90);
+    run();
+    fault_frame(0, at + 5);
+    Require(ports.empty(), "INS consumed input before ES write check");
+    std::cout << "PASS PC286 protected ports, IOPL and REP I/O fault boundaries\n";
+
+    // A selector probe can see a non-present descriptor. It never sets
+    // the accessed bit. Invalid probes preserve their destination.
+    for (unsigned access : {0x92u, 0x10u, 0x9au, 0x98u, 0x9eu, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u}) {
+        for (unsigned query = 0; query < 4; ++query) {
+            prepare({0xb8,32,0,0xbb,0x55,0xaa,0x0f,0,0,0xf4}, 13, {0xf4});
+            put(0x201, 39);
+            descriptor(gdt + 32, data, 0x2345, access);
+            mem.bytes[code + at + 7] = query < 2 ? 0 : query;
+            mem.bytes[code + at + 8] = query < 2 ? 0xe0 + 8*query : 0xd8;
+            run();
+            returned(at + 10);
+            const bool valid = query == 0 ? (access & 0x10) && access != 0x98 :
+                               query == 1 ? access == 0x92 :
+                               (access & 0x10) || access <= (query == 2 ? 0x85u : 0x83u);
+            const unsigned expected = !valid || query < 2 ? 0xaa55 : query == 2 ? access << 8 : 0x2345;
+            Require(bool(dut.flags & 0x40) == valid && (dut.register_image[1] >> 16) == expected &&
+                    mem.bytes[gdt + 37] == access, "VERR/VERW/LAR/LSL type or destination");
+        }
+    }
+    prepare({0xb8,0,0,0x0f,2,0xc0,0x74,0x15,             // null LAR
+             0x0f,3,0x16,0x21,0,0x75,0x0e,               // LSL DX,[21h]
+             0xb9,3,0,0x63,0x0e,0x21,0,0x75,6,            // ARPL [21h],CX
+             0x0f,0,0x26,0x21,0}, 13, {0xf4});           // VERR now fails RPL
+    put(stack + 0x21, 16);
+    run();
+    returned(at + 30);
+    Require((dut.register_image[1] & 0xffff) == 0xff && word(stack + 0x21) == 19 &&
+            !(dut.flags & 0x40), "memory selector query or ARPL");
+    prepare({0xb8,16,0,0xbb,3,0,0x63,0xd8,0x75,2,0x63,0xd8}, 13, {0xf4});
+    run();
+    returned(at + 13);
+    Require(dut.al == 19 && !(dut.flags & 0x40), "ARPL must only raise RPL");
+    task(3);
+    emit(user, {0xb8,16,0,0x0f,2,0xd8,0x74,8,            // LAR BX,AX denied by CPL
+                0xb8,7,0,0x0f,3,0xd0,0x75,1,0xfa});
+    run();
+    Require(dut.halted && word(stack + 0xd6) == 16 && dut.register_image[1] == 0xff,
+            "ring 3 GDT denial or local LSL");
+    std::cout << "PASS PC286 selector queries and ARPL\n";
+
+    // Odd BP+SI accesses, RMW operations, a taken branch, a counted
+    // loop and a near procedure using a memory-indirect CALL.
+    prepare({0xbd,0x30,0,0xbe,3,0,0xc7,0x42,0xfe,5,0,   // [BP+SI-2] = 5
+             0xb9,3,0,0x83,0x42,0xfe,2,0xe2,0xfa,       // add 2 three times
+             0x8b,0x42,0xfe,0x3d,11,0,0x75,6,
+             0xff,0x16,0x20,0,0xeb,1,0xcc}, 3, {0xf4});
+    put(stack + 0x20, 0x32);
+    emit(code + 0x32, {0xd1,0xe0,0x40,0x50,0x5b,0xc3}); // SHL / INC / PUSH / POP / RET
+    run();
+    returned(at + 36);
+    Require(word(stack + 0x31) == 11 && dut.register_image[0] == 23 &&
+            (dut.register_image[1] >> 16) == 23, "protected ALU, CALL or loop");
+    prepare({0xe8,2,0,0xeb,6,0x6a,0xff,0x58,0xc2,0,0}, 13, {0xf4});
+    run();
+    returned(at + 12);
+    Require((dut.register_image[0] & 0xffff) == 0xffff, "near relative CALL and RET imm");
+    prepare({0xc5,0x1e,0x21,0,0x1e,0x07,0x26,0x89,0x1e,3,0,0x36,0x8e,0x1e,0x27,0}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xff, 0x92);
+    put(stack + 0x21, 0x1234);
+    put(stack + 0x23, 32);
+    put(stack + 0x27, 16);
+    run();
+    returned(at + 17);
+    Require(word(data + 3) == 0x1234 && mem.bytes[gdt + 37] == 0x93, "LDS, POP ES or segment override");
+
+    prepare({0x83,0x06,0xff,0,1}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    Require(word(stack + 0x100) == 0xcccc, "out-of-limit RMW wrote memory");
+    prepare({0x2e,0x89,0x06,0,0}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xe8,0x70,0}, 13, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xb9,2,0,0xe2,0x60}, 13, {0xf4});
+    run();
+    fault_frame(0, at + 3);
+    Require(dut.cx == 2, "faulting LOOP decremented CX");
+    prepare({0x68,0x80,0,0xc3}, 13, {0xf4});
+    run();
+    Require(dut.halted && word(stack + 0xf8) == at + 3 && word(stack + 0xfe) == 0x80,
+            "RET popped invalid target");
+    prepare({0xbb,0x34,0x12,0xc4,0x1e,0x20,0}, 13, {0xf4});
+    put(stack + 0x20, 0xdead);
+    put(stack + 0x22, 32);
+    run();
+    Require(dut.halted && word(stack + 0xf8) == 32 && (dut.register_image[1] >> 16) == 0x1234,
+            "LES exposed the offset before validating ES");
+    prepare({0x68,32,0,0x1f}, 13, {0xf4});
+    run();
+    Require(dut.halted && word(stack + 0xf6) == 32 && word(stack + 0xfe) == 32,
+            "POP DS committed an invalid selector");
+    prepare({0xb8,0x21,0,0xbb,0x10,0,0x60,0x31,0xc0,0x31,0xdb,0x61,
+             0xc8,6,0,0,0x89,0x46,0xfe,0xc9,0xd7}, 13, {0xf4});
+    mem.bytes[stack + 0x31] = 0x86;
+    run();
+    returned(at + 22);
+    Require(dut.al == 0x86 && word(stack + 0xfc) == 0x21 && (dut.register_image[2] >> 16) == 0,
+            "PUSHA, POPA, ENTER, LEAVE or XLAT");
+    prepare({0xc8,0xff,0,0}, 12, {0xf4});
+    run();
+    fault_frame(0, at);
+    prepare({0xbc,0xf2,0,0x61}, 12, {0xf4});
+    run();
+    Require(dut.halted && dut.cs == 24 && word(stack + 0xea) == 0 && word(stack + 0xec) == at + 3 &&
+            (dut.register_image[0] & 0xffff) == 16, "POPA partially restored registers");
+    std::cout << "PASS PC286 protected address, integer, stack and near control operations\n";
+
+    // DOS extenders can probe invalid instructions with an installed
+    // #UD handler. Save the original IP, skip the two bytes and resume.
+    prepare({0x0f,0xff,0xb0,0x28}, 6, {0x5b,0x83,0xc3,2,0x53,0xcf});
+    run();
+    returned(at + 5);
+    Require(dut.al == 0x28 && (dut.register_image[1] >> 16) == at + 2, "invalid opcode return");
+    prepare({0xb0,0x99,0x04,1,0x27,0x73,0x02,0xb0,0x42,0xd4,10,0xd5,10}, 13, {0xf4});
+    run();
+    returned(at + 14);
+    Require(dut.al == 0x42, "protected decimal adjust");
+
+    mem.extended_write_end = data + 0x10000;
+    // Expand-down limits exclude the limit byte itself. OS/2 accesses
+    // the stack through ES before installing the same descriptor in SS.
+    prepare({0xb8,32,0,0x8e,0xc0,0x26,0xa3,0xfe,0xff,
+             0x26,0xa0,0xfd,0xff}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xfffd, 0x96);
+    run();
+    fault_frame(0, at + 9);
+    Require(word(data + 0xfffe) == 32 && mem.bytes[gdt + 37] == 0x97, "expand-down upper word");
+    prepare({0xb8,32,0,0x8e,0xd0,0xbc,0,0,0x60,0x61,0xf4}, 13, {0xf4});
+    put(0x201, 39);
+    descriptor(gdt + 32, data, 0xffef, 0x96);
+    run();
+    Require(dut.halted && dut.cs == 8 && dut.ip == at + 11 && (dut.register_image[2] & 0xffff) == 0 &&
+            word(data + 0xfffe) == 32, "expand-down stack round trip");
+    for (unsigned limit : {0xfffeu,0xffffu}) {
+        prepare({0xb8,32,0,0x8e,0xd8,0xa1,0xff,0xff}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, limit, 0x94);
+        if (limit == 0xffff) mem.bytes[code + at + 5] = 0xa0;
+        run();
+        fault_frame(0, at + 5);
+    }
+    std::cout << "PASS PC286 protected decimal adjust, #UD and expand-down segments\n";
+
+    // A readable code alias and read-only data are both legal sources.
+    // The following ADD must fault before the read-modify-write.
+    for (unsigned access : {0x90u, 0x9au}) {
+        prepare({0xb8,32,0,0x8e,0xd8,0xa1,1,0,0x83,0x06,1,0,1}, 13, {0xf4});
+        put(0x201, 39);
+        descriptor(gdt + 32, data, 0xff, access);
+        put(data + 1, 0x3128);
+        run();
+        fault_frame(0, at + 8);
+        Require((dut.register_image[0] & 0xffff) == 0x3128 && word(data + 1) == 0x3128,
+                "read-only alias load or write protection");
+    }
+    // ES is one word too short. Repair ES in #GP, discard the error
+    // word, retry the REP prefix and verify that word one ran only once.
+    prepare({0xb8,32,0,0x8e,0xc0,0xbe,0x20,0,0xbf,0x30,0,0xb9,2,0,0xf3,0xa5},
+            13, {0x5b,0xb8,40,0,0x8e,0xc0,0xcf});
+    put(0x201, 47);
+    descriptor(gdt + 32, data, 0x31, 0x92);
+    descriptor(gdt + 40, data, 0x33, 0x92);
+    put(stack + 0x20, 0x1234);
+    put(stack + 0x22, 0x5678);
+    put(data + 0x30, 0);
+    put(data + 0x32, 0);
+    run();
+    returned(at + 17);
+    Require(dut.cx == 0 && dut.register_image[3] == 0x00340024 &&
+            word(data + 0x30) == 0x1234 && word(data + 0x32) == 0x5678 &&
+            word(stack + 0xfa) == at + 14 &&
+            std::count_if(mem.operands.begin(), mem.operands.end(), [](const Beat &b) {
+                return b.status == MemWrite && b.addr >= data + 0x2f && b.addr <= data + 0x33;
+            }) == 4, "REP MOVSW did not restart at its first uncommitted word");
+    prepare({0xb8,0,0,0x8e,0xc0,0xb9,0,0,0xf3,0xab,0xf3,0x6d}, 13, {0xf4});
+    run();
+    returned(at + 13);
+    Require(ports.empty(), "zero-length REP touched a port with null ES");
+    prepare({0x1e,0x07,0xbf,0x23,0,0xb9,2,0,0xb8,0x21,0x43,0xfd,0xf3,0xab,
+             0xfc,0xbf,0x21,0,0xb9,2,0,0xf3,0xaf}, 13, {0xf4});
+    run();
+    returned(at + 24);
+    Require(word(stack + 0x21) == 0x4321 && word(stack + 0x23) == 0x4321 &&
+            dut.cx == 0 && (dut.flags & 0x40), "STD/STOSW or REPE SCASW");
+    std::cout << "PASS PC286 read-only aliases and restartable protected strings\n";
 }
 
 void RealModeLoadall(Vfes_286 &dut) {
@@ -2934,7 +4031,8 @@ std::vector<GuestKey> ReadGuestKeys(const char *path, unsigned game_clocks) {
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path,
                       const char *fixed_path, const char *vga_path, const char *frame_path,
-                      const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys) {
+                      const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys,
+                      bool protected_dos) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
     const char *requested_program = fixed_path ? std::getenv("PC286_GAME_PROGRAM") : nullptr;
     const std::string program = requested_program && *requested_program ? requested_program : "ULTIMA6";
@@ -3169,6 +4267,18 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     Require(returned_to_prompt && disk.requests > reads_at_prompt && disk.cursor == disk.transfer_size,
             "FreeCOM did not read and TYPE FESXT.TXT then return to the prompt at " + guest_pc());
     std::cout << "PC286 native: FreeDOS A:\\> accepted TYPE FESXT.TXT and returned to the prompt\n";
+    if (protected_dos) {
+        const unsigned reads_before = disk.requests;
+        for (auto key : {0x1950, 0x324d, 0x1c0d}) mem.QueueBiosKey(key); // PM + Enter
+        for (unsigned i = 0; i < 5'000'000 && !dut.halted && !dut.unsupported; ++i)
+            mem.Step(dut);
+        Require(disk.requests > reads_before && dut.halted && !dut.unsupported && dut.cs == 8 &&
+                (dut.register_image[0] & 0xffff) == 0x286 && (dut.register_image[1] >> 16) == 0x3100,
+                "FreeDOS PM.COM failed at " + guest_pc() + " console " + disk.console);
+        std::cout << "PASS PC286 FreeDOS loaded PM.COM and completed protected checksum at "
+                  << guest_pc() << '\n';
+        return;
+    }
 #ifdef FES_PC286_VGA
     if (mem.use_at_timer) {
         Require(audio.interrupts > 0, "FreeDOS boot did not run with AT timer interrupts");
@@ -3401,6 +4511,11 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 
 int main(int argc, char **argv) {
     std::cout << std::unitbuf;
+    const bool protected_dos = argc == 6 && std::string_view(argv[1]) == "--protected-dos";
+    if (protected_dos) {
+        --argc;
+        ++argv;
+    }
 #ifdef FES_PC286_VGA
     const bool game = argc == 10 || argc == 11;
     const bool at_boot = argc == 6;
@@ -3420,8 +4535,11 @@ int main(int argc, char **argv) {
                         mode == "--branch-sample" ? Suite::BranchSample :
                         mode == "--ports" ? Suite::Ports :
                         mode == "--port-sample" ? Suite::PortSample : Suite::Basic;
-    if (argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
-        std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
+    const bool protected_entry = argc == 2 && std::string_view(argv[1]) == "--protected-entry";
+    if (!protected_entry && argc != 5 && !game && !at_boot && !topbench && suite == Suite::Basic) {
+        std::cerr << "usage: Vfes_286 --protected-entry\n"
+                     "       Vfes_286 --protected-dos capture-table probe-floppy bootstrap-rom extracted-kernel\n"
+                     "       Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
                      " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n"
                      "       Vfes_286 --mov-sample|--mov-rm|--mov-imm|--dos-ops|--dos-sample capture-table\n"
                      "       Vfes_286 --port-sample|--ports|--branch-sample|--branches capture-table\n"
@@ -3433,6 +4551,12 @@ int main(int argc, char **argv) {
         const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
         const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
+        if (protected_entry) {
+            ProtectedEntry(dut);
+            ProtectedInterrupts(dut);
+            dut.final();
+            return 0;
+        }
         if (topbench || suite != Suite::Basic) {
             if (topbench) Topbench(dut, argv[2]);
             else Replay(dut, argv[2], suite);
@@ -3449,7 +4573,7 @@ int main(int argc, char **argv) {
         QueuedXlat(dut);
         EmptyCoprocessor(dut);
         WarmLoop(dut);
-        DescriptorStores(dut);
+        DescriptorStores(dut, protected_dos);
         RealModeLoadall(dut);
         WarmShortBranches(dut);
         CountBranches(dut);
@@ -3494,7 +4618,7 @@ int main(int argc, char **argv) {
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4], game ? argv[5] : nullptr,
                          game ? argv[6] : at_boot ? argv[5] : nullptr,
                          game ? argv[7] : nullptr, game ? argv[8] : nullptr,
-                         game_clocks, game_keys);
+                         game_clocks, game_keys, protected_dos);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
     } catch (const std::exception &error) {

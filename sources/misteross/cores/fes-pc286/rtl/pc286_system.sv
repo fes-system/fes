@@ -4,7 +4,9 @@
 // DE10 system. DDR0 serves one 286 local bus beat at a time,
 // DDR1 serves VGA, and DDR2 shares the frame buffers, display plane and
 // ATA image. Only the presenter and display cross into the pixel domain.
-module pc286_system (
+module pc286_system #(
+    parameter bit PROTECTED_ENTRY = 0
+) (
     input wire clk, pixel_clk, pixel_locked,
     // The HPS's GP mailbox
     input wire [31:0] gpo,
@@ -149,7 +151,7 @@ module pc286_system (
     wire [15:0] frame_sequence;
     wire speaker;
     /* verilator lint_off PINCONNECTEMPTY */
-    pc286_machine machine (
+    pc286_machine #(.PROTECTED_ENTRY(PROTECTED_ENTRY)) machine (
         .clk(clk), .reset(reset), .stop_cpu(exec_reset), .bus_held(bus_held),
         .cpu_tick(), .halted(), .unsupported(), .debug_valid(), .debug_byte(), .speaker(speaker),
         .ram_valid(ram_valid), .mem_write(mem_write), .mem_address(mem_address),

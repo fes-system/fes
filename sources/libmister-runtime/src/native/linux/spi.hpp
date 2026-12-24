@@ -15,6 +15,8 @@ namespace native {
 
 constexpr std::uint8_t kFileIoTarget = 0;
 constexpr std::uint8_t kUserIoTarget = 1;
+// The menu target (osd.v); only the DE25 MiSTer shell takes it, from 1.12.
+constexpr std::uint8_t kOsdTarget = 2;
 using generated::kSpiGpoAddress;
 using generated::kSpiGpiAddress;
 using generated::kSpiCoreIdStrobeMask;
@@ -37,6 +39,13 @@ public:
 		std::uint64_t deadline)
 	{
 		return Exchange(kFileIoTarget, request, nullptr, deadline);
+	}
+	// One UIO_SECTOR_RD to a core whose sector buffer takes a word on every
+	// strobe: an SD slot has no wait of its own to hold them back.
+	virtual Error WriteSectorBurst(const std::vector<std::uint16_t>& request,
+		std::uint64_t deadline)
+	{
+		return Exchange(kUserIoTarget, request, nullptr, deadline);
 	}
 	// Some stock cores stretch the received file strobe inside their
 	// own clock domain and need time to see it fall between words.

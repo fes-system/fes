@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -185,6 +186,81 @@ type programShellDeps struct {
 	sntpSyncer     *network.SNTPSyncer
 	serialPlatform *nativefabric.ProgramSerialPlatform
 	runtime        *programShellRuntime
+	devMode        *programDevModeController
+}
+
+type programDevModeController struct {
+	mu      sync.Mutex
+	vol     *storagepolicy.Volume
+	service *nativefabric.ProgramService
+	lease   *sdcontrol.Session
+	cached  storagepolicy.DevModeSettings
+	sshMgr  *programSSHManager
+}
+
+func newProgramDevModeController(
+	vol *storagepolicy.Volume,
+	service *nativefabric.ProgramService,
+	lease *sdcontrol.Session,
+	initial storagepolicy.DevModeSettings,
+) *programDevModeController {
+	return &programDevModeController{
+		vol:     vol,
+		service: service,
+		lease:   lease,
+		cached:  initial,
+	}
+}
+
+func (c *programDevModeController) SetSSHManager(m *programSSHManager) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.sshMgr = m
+	c.mu.Unlock()
+}
+
+func (c *programDevModeController) Get(context.Context) (storagepolicy.DevModeSettings, error) {
+	if c == nil {
+		return storagepolicy.DevModeSettings{}, errors.New("developer mode unavailable")
+	}
+	c.mu.Lock()
+	cur := c.cached
+	c.mu.Unlock()
+	return cur, nil
+}
+
+func (c *programDevModeController) Set(ctx context.Context, enabled, hold bool) (storagepolicy.DevModeSettings, error) {
+	if c == nil || c.vol == nil {
+		return storagepolicy.DevModeSettings{}, errors.New("read-only storage")
+	}
+	c.mu.Lock()
+	before := c.cached
+	mgr := c.sshMgr
+	next := storagepolicy.DevModeSettings{Enabled: enabled, Hold: hold}
+	if _, err := storagepolicy.EncodeDevMode(next); err != nil {
+		c.mu.Unlock()
+		return storagepolicy.DevModeSettings{}, err
+	}
+	var saved storagepolicy.DevModeSettings
+	err := runWithShellStorage(ctx, c.service, c.lease, func(rCtx context.Context) error {
+		var wErr error
+		saved, wErr = c.vol.WriteDevMode(rCtx, next)
+		return wErr
+	})
+	if err != nil {
+		c.mu.Unlock()
+		return storagepolicy.DevModeSettings{}, err
+	}
+	c.cached = saved
+	c.mu.Unlock()
+	if before.Enabled != saved.Enabled && mgr != nil {
+		if syncErr := mgr.Sync(saved.Enabled); syncErr != nil {
+			fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", syncErr)
+		}
+	}
+	return saved, nil
 }
 
 // loadProgramSSHProvisioning reads optional FES/SSH.JSON while SD storage is open.
@@ -802,6 +878,12 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 					Running:    running,
 					ListenAddr: addr,
 				}
+				if deps.devMode != nil {
+					if dm, dmErr := deps.devMode.Get(sCtx); dmErr == nil {
+						out.DevMode = dm.Enabled
+						out.DevModeKnown = true
+					}
+				}
 				err := runWithShellStorage(sCtx, deps.service, deps.lease, func(context.Context) error {
 					prov, loadErr := loadProgramSSHProvisioning(rootVol)
 					if loadErr != nil {
@@ -946,6 +1028,69 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				fmt.Printf("FES_NATIVE_BOOT_SWITCH_REBOOT target=%s\n", target)
 				return de25nano.Reset()
 			},
+			Rollback: func(bCtx context.Context, rebootNow bool) (shell.BootRollbackResult, error) {
+				if programWritableVol == nil {
+					return shell.BootRollbackResult{}, errors.New("read-only storage")
+				}
+				var res shell.BootRollbackResult
+				err := runWithShellStorage(bCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					if !programWritableVol.HasValidDualBootBackup() {
+						return storagepolicy.ErrBootBackupMissing
+					}
+					digest, rErr := programWritableVol.RestoreDualBootBackup(rCtx)
+					if rErr != nil {
+						return rErr
+					}
+					cleared, cErr := bootconfig.ClearTrial(rCtx, programWritableVol)
+					if cErr != nil {
+						return cErr
+					}
+					if fErr := programWritableVol.Flush(); fErr != nil {
+						return fErr
+					}
+					res = shell.BootRollbackResult{
+						SHA256:       hex.EncodeToString(digest[:]),
+						TrialCleared: cleared,
+						Rebooting:    rebootNow,
+					}
+					return nil
+				})
+				if err != nil {
+					return shell.BootRollbackResult{}, err
+				}
+				if rebootNow {
+					if deps.serialPlatform != nil {
+						go func() {
+							time.Sleep(250 * time.Millisecond)
+							fmt.Printf("FES_NATIVE_BOOT_ROLLBACK_REBOOT sha256=%s\n", res.SHA256)
+							deps.serialPlatform.RequestBootSwitch(bootconfig.OSFesOS, false)
+						}()
+					} else if err := rebootFn(); err != nil {
+						return res, err
+					}
+				}
+				return res, nil
+			},
+		}
+	}
+
+	var devModeOps *shell.DevModeOps
+	if deps.devMode != nil {
+		devModeOps = &shell.DevModeOps{
+			Get: func(dCtx context.Context) (shell.DevModeStatus, error) {
+				st, err := deps.devMode.Get(dCtx)
+				if err != nil {
+					return shell.DevModeStatus{}, err
+				}
+				return shell.DevModeStatus{Enabled: st.Enabled, Hold: st.Hold}, nil
+			},
+			Set: func(dCtx context.Context, enabled, hold bool) (shell.DevModeStatus, error) {
+				st, err := deps.devMode.Set(dCtx, enabled, hold)
+				if err != nil {
+					return shell.DevModeStatus{}, err
+				}
+				return shell.DevModeStatus{Enabled: st.Enabled, Hold: st.Hold}, nil
+			},
 		}
 	}
 
@@ -1057,6 +1202,7 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			Core:          coreOps,
 			Packages:      pkgOps,
 			SSH:           sshOps,
+			DevMode:       devModeOps,
 			SystemInfo: func() []shell.InfoRow {
 				var ms runtime.MemStats
 				runtime.ReadMemStats(&ms)

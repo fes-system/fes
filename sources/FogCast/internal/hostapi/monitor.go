@@ -48,7 +48,7 @@ func registerMonitorStatusRoutes(mux *http.ServeMux, service Service) {
 			}
 			connection = &fogcast.TargetConnection{TargetID: targetID, State: state}
 		}
-		result := statusResult{State: status.State, GameID: status.GameID, System: status.System, Connection: connection}
+		result := statusResult{State: status.State, GameID: status.GameID, System: status.System, Connection: connection, QuietJob: status.QuietJob}
 		if status.ObservedCore != nil {
 			result.Core = status.ObservedCore
 		} else {

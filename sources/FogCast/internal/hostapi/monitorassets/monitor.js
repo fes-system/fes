@@ -3,6 +3,7 @@ import { FESFStreamClient } from "./fesf_stream.js";
 import { FESAAudioClient } from "./fesa_audio.js";
 
 const grid = document.getElementById("grid");
+const dock = document.getElementById("dock");
 const targetCount = document.getElementById("targetCount");
 const focusBackdrop = document.getElementById("focusBackdrop");
 const modeSelect = document.getElementById("modeSelect");
@@ -15,7 +16,10 @@ const volumeRange = document.getElementById("volumeRange");
 const volumeVal = document.getElementById("volumeVal");
 const metersAllBtn = document.getElementById("metersAllBtn");
 const pauseAllBtn = document.getElementById("pauseAllBtn");
+const showAllBtn = document.getElementById("showAllBtn");
 const refreshBtn = document.getElementById("refreshBtn");
+
+const TILE_PREFS_KEY = "fogcast.monitor.tilePrefs.v1";
 
 let globalPaused = false;
 let metersAll = false;
@@ -24,6 +28,176 @@ let focusedTile = null;
 let tiles = [];
 let pollTimer = null;
 let telemetryTimer = null;
+
+function loadTilePrefs() {
+  try {
+    const raw = window.localStorage.getItem(TILE_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const key of Object.keys(parsed)) {
+      const v = parsed[key];
+      if (v === "full" || v === "minimized" || v === "hidden") {
+        out[key] = v;
+      }
+    }
+    return out;
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveTilePref(name, state) {
+  try {
+    const prefs = loadTilePrefs();
+    prefs[name] = state;
+    window.localStorage.setItem(TILE_PREFS_KEY, JSON.stringify(prefs));
+  } catch (_) {}
+}
+
+function clearTilePrefs() {
+  try {
+    window.localStorage.removeItem(TILE_PREFS_KEY);
+  } catch (_) {}
+}
+
+function reconcileChildren(container, desired) {
+  for (let i = container.children.length - 1; i >= 0; i--) {
+    const child = container.children[i];
+    if (!desired.includes(child)) {
+      container.removeChild(child);
+    }
+  }
+  desired.forEach((node, idx) => {
+    if (container.children[idx] !== node) {
+      container.insertBefore(node, container.children[idx] || null);
+    }
+  });
+}
+
+function syncLayout() {
+  const fullCards = [];
+  const dockPills = [];
+  let hiddenOrMin = 0;
+
+  tiles.forEach((tile) => {
+    if (tile.viewState === "full") {
+      fullCards.push(tile.card);
+    } else {
+      hiddenOrMin += 1;
+      const isHidden = tile.viewState === "hidden";
+      tile.dockPill.classList.toggle("is-hidden", isHidden);
+      tile.dockCore.hidden = isHidden;
+      tile.dockBadge.hidden = isHidden;
+      tile.dockHideBtn.hidden = isHidden;
+      tile.dockExpandBtn.textContent = isHidden ? "Show" : "Expand";
+      dockPills.push(tile.dockPill);
+    }
+  });
+
+  reconcileChildren(grid, fullCards);
+  reconcileChildren(dock, dockPills);
+  dock.hidden = dockPills.length === 0;
+  showAllBtn.hidden = hiddenOrMin === 0;
+
+  const total = tiles.length;
+  if (total === 0) {
+    targetCount.textContent = "0 kits";
+  } else if (hiddenOrMin > 0) {
+    targetCount.textContent = fullCards.length + "/" + total + " kits";
+  } else {
+    targetCount.textContent = total === 1 ? "1 kit" : (total + " kits");
+  }
+}
+
+function setTileViewState(tile, nextState, savePref) {
+  if (tile.disposed) return;
+  if (nextState !== "full" && nextState !== "minimized" && nextState !== "hidden") return;
+  const prev = tile.viewState;
+  if (savePref) {
+    tile.hasExplicitPref = true;
+    saveTilePref(tile.name, nextState);
+  }
+  if (prev === nextState) {
+    syncLayout();
+    return;
+  }
+
+  tile.viewState = nextState;
+  if (nextState !== "full") {
+    if (focusedTile === tile) setFocus(null);
+    tile.streamGen += 1;
+    tile.streamFailed = false;
+    tile.fesf.stop();
+    clearMjpegRetry(tile);
+    tile.img.removeAttribute("src");
+    tile.canvas.hidden = true;
+    tile.img.hidden = true;
+    tile.heldAudioMode = tile.quietJob ? "off" : null;
+    if (listeningTile === tile) listeningTile = null;
+    tile.audio.stop();
+    updateTileAudioButtons(tile);
+    syncLayout();
+    return;
+  }
+
+  syncLayout();
+  updateTileVideo(tile, true);
+  if (metersAll && chosenAudioMode(tile) === "off" && !tile.quietJob) {
+    applyTileAudioMode(tile, "meters");
+  }
+  if (prev === "hidden") {
+    pollTileStatus(tile);
+  }
+}
+
+function syncDockStatus(tile) {
+  tile.dockBadge.textContent = tile.badge.textContent;
+  tile.dockBadge.className = tile.badge.className;
+  tile.dockCore.textContent = tile.core.textContent;
+}
+
+function isPaused(tile) {
+  return globalPaused || tile.paused || tile.quietJob !== "";
+}
+
+// A performance test on the kit pauses its streams until the test's job ends.
+function setTileQuiet(tile, job) {
+  if (job === tile.quietJob) return;
+  tile.quietJob = job;
+  if (tile.viewState !== "full") {
+    if (job) {
+      if (tile.heldAudioMode === null) tile.heldAudioMode = "off";
+    } else {
+      tile.heldAudioMode = null;
+    }
+    return;
+  }
+  if (job) {
+    if (tile.heldAudioMode === null) tile.heldAudioMode = tile.audio.mode;
+    tile.audio.setMode("off").then(() => updateTileAudioButtons(tile));
+  } else {
+    const mode = tile.heldAudioMode || "off";
+    tile.heldAudioMode = null;
+    setTileAudioMode(tile, mode);
+  }
+  updateTileVideo(tile, true);
+}
+
+// The audio mode the user chose, which a quiet tile holds until the job ends.
+function chosenAudioMode(tile) {
+  return tile.heldAudioMode === null ? tile.audio.mode : tile.heldAudioMode;
+}
+
+async function setTileAudioMode(tile, mode) {
+  if (tile.quietJob) {
+    tile.heldAudioMode = mode;
+  } else {
+    await tile.audio.setMode(mode);
+  }
+  updateTileAudioButtons(tile);
+}
 
 function query(params) {
   const out = [];
@@ -81,10 +255,14 @@ function clearMjpegRetry(tile) {
     clearTimeout(tile.mjpegRetryTimer);
     tile.mjpegRetryTimer = null;
   }
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+    tile.mjpegProbeAbort = null;
+  }
 }
 
 function scheduleMjpegRetry(tile) {
-  if (tile.disposed || globalPaused || tile.paused || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
+  if (tile.disposed || isPaused(tile) || tile.videoUnsupported || modeSelect.value !== "mjpeg" || tile.mjpegRetryTimer) {
     return;
   }
   tile.streamFailed = true;
@@ -94,10 +272,70 @@ function scheduleMjpegRetry(tile) {
   tile.overlay.hidden = false;
   tile.mjpegRetryTimer = setTimeout(() => {
     tile.mjpegRetryTimer = null;
-    if (!tile.disposed && !globalPaused && !tile.paused && modeSelect.value === "mjpeg") {
+    if (!tile.disposed && !isPaused(tile) && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
       updateTileVideo(tile, true);
     }
   }, delay);
+}
+
+async function probeMjpegUnsupported(tile) {
+  if (tile.disposed || isPaused(tile) || modeSelect.value !== "mjpeg") return;
+  const gen = tile.streamGen;
+  const src = srcSelect.value;
+  if (tile.mjpegProbeAbort) {
+    tile.mjpegProbeAbort.abort();
+  }
+  const abort = new AbortController();
+  tile.mjpegProbeAbort = abort;
+  const isStale = () => (
+    tile.disposed ||
+    gen !== tile.streamGen ||
+    isPaused(tile) ||
+    modeSelect.value !== "mjpeg" ||
+    abort.signal.aborted
+  );
+  try {
+    const resp = await fetch("/api/v1/session/frame" + query({ target: tile.name, source: src, format: "raw" }), {
+      cache: "no-store",
+      signal: abort.signal,
+    });
+    if (isStale()) return;
+    if (resp.ok) {
+      abort.abort();
+      if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
+      scheduleMjpegRetry(tile);
+      return;
+    }
+    let errCode = "";
+    try {
+      const payload = await resp.json();
+      errCode = payload && payload.error && payload.error.code ? String(payload.error.code) : "";
+    } catch (_) {}
+    if (isStale()) return;
+    if (errCode === "UNSUPPORTED_OPERATION" || resp.status === 422 || resp.status === 501) {
+      tile.videoUnsupported = true;
+      tile.unsupportedCore = tile.lastCoreKey;
+      tile.streamFailed = false;
+      clearMjpegRetry(tile);
+      tile.img.removeAttribute("src");
+      tile.img.hidden = true;
+      tile.canvas.hidden = true;
+      tile.overlay.textContent = "Capture unsupported on this kit";
+      tile.overlay.hidden = false;
+      tile.videoState = "unsupported";
+      if (tile.viewState === "full" && !tile.hasExplicitPref) {
+        setTileViewState(tile, "minimized", false);
+      }
+      return;
+    }
+  } catch (_) {
+    if (isStale()) return;
+  } finally {
+    if (tile.mjpegProbeAbort === abort) tile.mjpegProbeAbort = null;
+  }
+  if (!isStale()) {
+    scheduleMjpegRetry(tile);
+  }
 }
 
 function updateTileLinks(tile) {
@@ -112,22 +350,39 @@ function updateTileVideo(tile, forceRetry) {
   const mode = modeSelect.value;
   const src = srcSelect.value;
   const fps = fpsSelect.value;
-  const active = !globalPaused && !tile.paused;
+  const active = !isPaused(tile);
 
+  tile.streamGen += 1;
   clearMjpegRetry(tile);
   updateTileLinks(tile);
   tile.pauseBtn.textContent = tile.paused ? "Resume" : "Pause";
   applyAspectAndFilter(tile);
 
+  if (forceRetry) {
+    tile.videoUnsupported = false;
+    tile.unsupportedCore = "";
+  }
   if (!active) {
     tile.streamFailed = false;
     tile.fesf.stop();
     tile.img.removeAttribute("src");
     tile.canvas.hidden = true;
     tile.img.hidden = true;
-    tile.overlay.textContent = "Paused";
+    tile.overlay.textContent = tile.quietJob
+      ? "Paused for a performance test until this job ends: " + tile.quietJob
+      : "Paused";
     tile.overlay.hidden = false;
     tile.videoState = "paused";
+    return;
+  }
+  if (tile.videoUnsupported) {
+    tile.fesf.stop();
+    tile.img.removeAttribute("src");
+    tile.canvas.hidden = true;
+    tile.img.hidden = true;
+    tile.overlay.textContent = "Capture unsupported on this kit";
+    tile.overlay.hidden = false;
+    tile.videoState = "unsupported";
     return;
   }
 
@@ -149,7 +404,6 @@ function updateTileVideo(tile, forceRetry) {
     tile.overlay.hidden = false;
     const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
     if (forceRetry) {
-      tile.streamGen += 1;
       params.r = String(tile.streamGen);
     }
     tile.img.src = "/api/v1/session/stream" + query(params);
@@ -157,12 +411,12 @@ function updateTileVideo(tile, forceRetry) {
 }
 
 function updateTileAudioButtons(tile) {
-  const mode = tile.audio.mode;
+  const mode = chosenAudioMode(tile);
   tile.listenBtn.textContent = mode === "listen" ? "Mute" : "Listen";
   tile.listenBtn.classList.toggle("is-listen", mode === "listen");
   tile.metersBtn.textContent = mode === "meters" || mode === "listen" ? "Meters On" : "Meters";
   tile.metersBtn.classList.toggle("is-on", mode === "meters" || mode === "listen");
-  if (mode === "off") {
+  if (tile.audio.mode === "off") {
     tile.audioBadge.textContent = "OFF";
     tile.audioBadge.className = "badge silent";
     tile.audioSrcBadge.hidden = true;
@@ -176,27 +430,29 @@ function updateTileAudioButtons(tile) {
 
 async function applyTileAudioMode(tile, mode) {
   if (tile.disposed) return;
+  if (tile.viewState !== "full" && mode !== "off") return;
   if (mode === "listen") {
     if (listeningTile && listeningTile !== tile) {
       const prev = listeningTile;
       listeningTile = null;
-      await prev.audio.setMode(metersAll ? "meters" : "off");
-      updateTileAudioButtons(prev);
+      await setTileAudioMode(prev, metersAll ? "meters" : "off");
     }
     listeningTile = tile;
   } else if (listeningTile === tile) {
     listeningTile = null;
   }
-  await tile.audio.setMode(mode);
-  updateTileAudioButtons(tile);
+  await setTileAudioMode(tile, mode);
 }
 
 function renderTileTelemetry(tile) {
+  if (tile.viewState !== "full") return;
   const parts = [];
   const vs = tile.videoStats || {};
   const as = tile.audioStats;
 
-  if (modeSelect.value === "raw") {
+  if (tile.videoState === "unsupported") {
+    parts.push("capture unsupported");
+  } else if (modeSelect.value === "raw") {
     if (vs.width > 0 && vs.height > 0) {
       parts.push(vs.width + "x" + vs.height);
     }
@@ -242,7 +498,7 @@ function renderTileTelemetry(tile) {
   tile.telemetry.textContent = parts.length ? parts.join(" · ") : (tile.videoState || "idle");
 }
 
-function buildTile(name) {
+function buildTile(name, initialState, hasExplicitPref) {
   const card = document.createElement("section");
   card.className = "tile";
 
@@ -256,9 +512,45 @@ function buildTile(name) {
   const badge = document.createElement("span");
   badge.className = "badge";
   badge.textContent = "checking";
+  const reduceBtn = document.createElement("button");
+  reduceBtn.type = "button";
+  reduceBtn.className = "head-btn";
+  reduceBtn.textContent = "−";
+  reduceBtn.title = "Reduce to status bar";
+  reduceBtn.setAttribute("aria-label", "Reduce " + (name || "default"));
+  const hideBtn = document.createElement("button");
+  hideBtn.type = "button";
+  hideBtn.className = "head-btn";
+  hideBtn.textContent = "×";
+  hideBtn.title = "Hide kit";
+  hideBtn.setAttribute("aria-label", "Hide " + (name || "default"));
   head.appendChild(title);
   head.appendChild(core);
   head.appendChild(badge);
+  head.appendChild(reduceBtn);
+  head.appendChild(hideBtn);
+
+  const dockPill = document.createElement("div");
+  dockPill.className = "dock-pill";
+  const dockName = document.createElement("span");
+  dockName.className = "dock-name";
+  dockName.textContent = name || "default";
+  const dockCore = document.createElement("span");
+  dockCore.className = "dock-core";
+  const dockBadge = document.createElement("span");
+  dockBadge.className = "badge";
+  dockBadge.textContent = "checking";
+  const dockExpandBtn = document.createElement("button");
+  dockExpandBtn.type = "button";
+  dockExpandBtn.textContent = "Expand";
+  const dockHideBtn = document.createElement("button");
+  dockHideBtn.type = "button";
+  dockHideBtn.textContent = "Hide";
+  dockPill.appendChild(dockName);
+  dockPill.appendChild(dockCore);
+  dockPill.appendChild(dockBadge);
+  dockPill.appendChild(dockExpandBtn);
+  dockPill.appendChild(dockHideBtn);
 
   const screen = document.createElement("div");
   screen.className = "screen aspect-" + aspectSelect.value + " filter-" + filterSelect.value;
@@ -367,11 +659,19 @@ function buildTile(name) {
   const tile = {
     name,
     disposed: false,
+    viewState: initialState || "full",
+    hasExplicitPref: Boolean(hasExplicitPref),
     paused: false,
+    quietJob: "",
+    heldAudioMode: null,
     wasOffline: false,
     streamFailed: false,
+    videoUnsupported: false,
+    unsupportedCore: "",
+    lastCoreKey: "",
     streamGen: 0,
     mjpegRetryTimer: null,
+    mjpegProbeAbort: null,
     mjpegRetryDelayMs: 1500,
     mjpegRes: "",
     videoState: "connecting",
@@ -380,6 +680,11 @@ function buildTile(name) {
     card,
     core,
     badge,
+    dockPill,
+    dockCore,
+    dockBadge,
+    dockExpandBtn,
+    dockHideBtn,
     screen,
     canvas,
     img,
@@ -426,8 +731,20 @@ function buildTile(name) {
         tile.overlay.hidden = false;
       } else if (state === "reconnecting") {
         tile.streamFailed = true;
-        tile.overlay.textContent = reason ? "Reconnecting (" + reason + ")" : "Reconnecting...";
+        tile.overlay.textContent = reason.endsWith(" KIT_STARTING")
+          ? "Waiting for the kit's software to start..."
+          : (reason ? "Reconnecting (" + reason + ")" : "Reconnecting...");
         tile.overlay.hidden = false;
+      } else if (state === "unsupported") {
+        tile.videoUnsupported = true;
+        tile.unsupportedCore = tile.lastCoreKey;
+        tile.streamFailed = false;
+        tile.canvas.hidden = true;
+        tile.overlay.textContent = reason || "Capture unsupported on this kit";
+        tile.overlay.hidden = false;
+        if (tile.viewState === "full" && !tile.hasExplicitPref) {
+          setTileViewState(tile, "minimized", false);
+        }
       }
     },
   });
@@ -442,6 +759,11 @@ function buildTile(name) {
       if (state === "reconnecting" && tile.audio.mode !== "off") {
         tile.audioBadge.textContent = "WAIT";
         tile.audioBadge.className = "badge mono";
+      } else if (state === "unsupported") {
+        if (listeningTile === tile) listeningTile = null;
+        updateTileAudioButtons(tile);
+        tile.audioBadge.textContent = "N/A";
+        tile.audioBadge.className = "badge silent";
       }
     },
   });
@@ -462,65 +784,97 @@ function buildTile(name) {
   });
   img.addEventListener("error", () => {
     if (tile.disposed) return;
-    scheduleMjpegRetry(tile);
+    if (!tile.videoUnsupported) {
+      probeMjpegUnsupported(tile);
+    }
   });
 
   screen.addEventListener("click", () => setFocus(tile));
   focusBtn.addEventListener("click", () => setFocus(tile));
+  reduceBtn.addEventListener("click", () => setTileViewState(tile, "minimized", true));
+  hideBtn.addEventListener("click", () => setTileViewState(tile, "hidden", true));
+  dockExpandBtn.addEventListener("click", () => setTileViewState(tile, "full", true));
+  dockHideBtn.addEventListener("click", () => setTileViewState(tile, "hidden", true));
   pauseBtn.addEventListener("click", () => {
     tile.paused = !tile.paused;
     updateTileVideo(tile, false);
   });
   listenBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "listen" ? (metersAll ? "meters" : "off") : "listen";
+    const next = chosenAudioMode(tile) === "listen" ? (metersAll ? "meters" : "off") : "listen";
     applyTileAudioMode(tile, next);
   });
   metersBtn.addEventListener("click", () => {
-    const next = tile.audio.mode === "off" ? "meters" : "off";
+    const next = chosenAudioMode(tile) === "off" ? "meters" : "off";
     applyTileAudioMode(tile, next);
   });
 
-  updateTileVideo(tile, false);
-  if (metersAll) {
-    applyTileAudioMode(tile, "meters");
+  if (tile.viewState === "full") {
+    updateTileVideo(tile, false);
+    if (metersAll) {
+      applyTileAudioMode(tile, "meters");
+    } else {
+      updateTileAudioButtons(tile);
+    }
   } else {
+    updateTileLinks(tile);
     updateTileAudioButtons(tile);
   }
   return tile;
 }
 
+function pollTileStatus(tile) {
+  if (tile.disposed || tile.viewState === "hidden") return;
+  fetch("/api/v1/status" + query({ target: tile.name }), { cache: "no-store" })
+    .then((resp) => {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    })
+    .then((data) => {
+      if (tile.disposed) return;
+      setTileQuiet(tile, data && data.quiet_job ? String(data.quiet_job) : "");
+      const st = data && data.state ? String(data.state) : "unknown";
+      tile.badge.textContent = st;
+      tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
+      const metaParts = [];
+      if (data && data.core) metaParts.push(typeof data.core === "object" ? (data.core.id || "") : String(data.core));
+      if (data && data.game_id) metaParts.push(String(data.game_id));
+      const coreName = metaParts.filter(Boolean).join(" · ");
+      tile.core.textContent = coreName;
+      syncDockStatus(tile);
+      const nextCoreKey = st + "|" + coreName;
+      const coreChanged = tile.lastCoreKey !== "" && tile.lastCoreKey !== nextCoreKey;
+      tile.lastCoreKey = nextCoreKey;
+      if (tile.videoUnsupported && coreChanged) {
+        tile.videoUnsupported = false;
+        tile.unsupportedCore = "";
+        tile.mjpegRetryDelayMs = 1500;
+        if (tile.viewState === "full" && !isPaused(tile)) {
+          updateTileVideo(tile, true);
+        }
+      } else if (tile.viewState === "full" && !tile.videoUnsupported && (tile.wasOffline || tile.streamFailed) && !isPaused(tile)) {
+        tile.wasOffline = false;
+        tile.streamFailed = false;
+        tile.mjpegRetryDelayMs = 1500;
+        updateTileVideo(tile, true);
+      } else {
+        tile.wasOffline = false;
+      }
+    })
+    .catch((err) => {
+      if (tile.disposed) return;
+      tile.wasOffline = true;
+      tile.badge.textContent = "offline";
+      tile.badge.className = "badge error";
+      tile.core.textContent = err && err.message ? err.message : "unavailable";
+      syncDockStatus(tile);
+    });
+}
+
 function pollStatuses() {
   tiles.forEach((tile) => {
-    fetch("/api/v1/status" + query({ target: tile.name }), { cache: "no-store" })
-      .then((resp) => {
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        return resp.json();
-      })
-      .then((data) => {
-        if (tile.disposed) return;
-        const st = data && data.state ? String(data.state) : "unknown";
-        tile.badge.textContent = st;
-        tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
-        const metaParts = [];
-        if (data && data.core) metaParts.push(typeof data.core === "object" ? (data.core.id || "") : String(data.core));
-        if (data && data.game_id) metaParts.push(String(data.game_id));
-        tile.core.textContent = metaParts.filter(Boolean).join(" · ");
-        if ((tile.wasOffline || tile.streamFailed) && !globalPaused && !tile.paused) {
-          tile.wasOffline = false;
-          tile.streamFailed = false;
-          tile.mjpegRetryDelayMs = 1500;
-          updateTileVideo(tile, true);
-        } else {
-          tile.wasOffline = false;
-        }
-      })
-      .catch((err) => {
-        if (tile.disposed) return;
-        tile.wasOffline = true;
-        tile.badge.textContent = "offline";
-        tile.badge.className = "badge error";
-        tile.core.textContent = err && err.message ? err.message : "unavailable";
-      });
+    if (tile.viewState !== "hidden") {
+      pollTileStatus(tile);
+    }
   });
 }
 
@@ -537,6 +891,9 @@ function cleanupTiles() {
   });
   tiles = [];
   grid.textContent = "";
+  dock.textContent = "";
+  dock.hidden = true;
+  showAllBtn.hidden = true;
 }
 
 function loadTargets() {
@@ -545,6 +902,7 @@ function loadTargets() {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  const prefs = loadTilePrefs();
   fetch("/api/v1/targets", { cache: "no-store" })
     .then((resp) => {
       if (!resp.ok) throw new Error("HTTP " + resp.status);
@@ -553,12 +911,12 @@ function loadTargets() {
     .then((data) => {
       const list = (data && Array.isArray(data.targets)) ? data.targets.filter((t) => t && t.enabled) : [];
       const names = list.length ? list.map((t) => String(t.name || "")).filter(Boolean) : [""];
-      targetCount.textContent = list.length === 1 ? "1 kit" : (list.length + " kits");
       names.forEach((name) => {
-        const tile = buildTile(name);
+        const hasPref = Object.prototype.hasOwnProperty.call(prefs, name);
+        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref);
         tiles.push(tile);
-        grid.appendChild(tile.card);
       });
+      syncLayout();
       pollStatuses();
       pollTimer = setInterval(pollStatuses, 3000);
     })
@@ -571,9 +929,9 @@ function loadTargets() {
     });
 }
 
-modeSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
-srcSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
-fpsSelect.addEventListener("change", () => tiles.forEach((t) => updateTileVideo(t, false)));
+modeSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); }));
+srcSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); }));
+fpsSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, false); }));
 aspectSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
 filterSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
 layoutSelect.addEventListener("change", () => {
@@ -590,9 +948,10 @@ metersAllBtn.addEventListener("click", () => {
   metersAllBtn.textContent = metersAll ? "Meters All: On" : "Meters All: Off";
   metersAllBtn.classList.toggle("is-on", metersAll);
   tiles.forEach((t) => {
-    if (metersAll && t.audio.mode === "off") {
+    if (t.viewState !== "full") return;
+    if (metersAll && chosenAudioMode(t) === "off") {
       applyTileAudioMode(t, "meters");
-    } else if (!metersAll && t.audio.mode === "meters") {
+    } else if (!metersAll && chosenAudioMode(t) === "meters") {
       applyTileAudioMode(t, "off");
     }
   });
@@ -601,7 +960,18 @@ pauseAllBtn.addEventListener("click", () => {
   globalPaused = !globalPaused;
   pauseAllBtn.textContent = globalPaused ? "Resume All" : "Pause All";
   pauseAllBtn.classList.toggle("is-on", globalPaused);
-  tiles.forEach((t) => updateTileVideo(t, false));
+  tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, false); });
+});
+showAllBtn.addEventListener("click", () => {
+  clearTilePrefs();
+  tiles.forEach((t) => {
+    if (t.viewState !== "full") {
+      setTileViewState(t, "full", true);
+    } else {
+      t.hasExplicitPref = true;
+      saveTilePref(t.name, "full");
+    }
+  });
 });
 refreshBtn.addEventListener("click", loadTargets);
 focusBackdrop.addEventListener("click", () => setFocus(null));

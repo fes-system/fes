@@ -108,6 +108,57 @@ the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
 (`DE25_POOL_HELD=1`) writes its own ledger claim. Optional
 `--wait-timeout` seconds returns exit 124; `0` waits indefinitely.
 
+### Conditions of every DE25 job
+
+While a job has the kit, the pool runs
+[`hil_conditions.py`](../../scripts/powerboat/hil_conditions.py) beside it. It
+samples, every five seconds, the kit's CPU, load, busiest processes and network
+traffic, and each connection from Powerboat to the kit with the program that
+owns it. So a skipped frame or lost sound block can be checked against what
+else was using the kit, such as a live monitor page.
+
+- The pool prints a one-line summary at the end of the job.
+- `conditions.json` (means, peaks, connections) goes to the job's run directory
+  when it names one with `DE25_RUN_DIR` or `--run-dir`.
+- `~/fes-hil/conditions/<KIT>/<UTC time>/` has the same file and
+  `samples.jsonl`, with a timestamp on every sample. The newest 60 per kit are
+  kept.
+
+It reads only, over one SSH session, and its trouble never changes a job's
+result. A kit running FesOS, or one that is rebooting, gives no samples of its
+own for that time; the connections from Powerboat are still recorded once the
+kit has answered over SSH in that job. A stream opened straight from another
+machine shows as a connection, without its rate.
+
+Keep `hil_conditions.py` next to an installed copy of `de25_pool.py`; without
+it, jobs run as before and nothing is recorded.
+
+### Quiet mode for performance tests
+
+Add `--quiet` when a job measures frame rate, sound or speed:
+
+```sh
+~/lander-hilq/de25_pool.py --owner <name> --needs-video network --quiet --wait --run -- <command>
+```
+
+While the job has the kit, the kit closes and refuses live monitor streams and
+puts off its folder watch, its search for other kits and its update checks. The
+monitor page says that it is paused, and for which job. Single frame captures
+and HDMI capture keep working. The job sees `DE25_QUIET=1`, and the recorded
+conditions say in how many samples the kit was quiet.
+
+- **It ends with the job**, also after a crash or a lost connection: at the
+  latest 90 seconds later, or at once when the kit restarts.
+- **It needs kit software that knows it.** Older software keeps streaming. If
+  the kit does not confirm the mode, the pool prints a warning and runs the job
+  anyway. FesOS has no quiet mode.
+- **It is the best case.** A feature that people use while something streams,
+  such as network audio, also needs a normal run.
+
+`--quiet` does not change who gets the kit: a held kit takes no job, quiet or
+not. [`hil_quiet.py`](../../scripts/powerboat/hil_quiet.py) goes next to an
+installed copy of `de25_pool.py`, like `hil_conditions.py`.
+
 ### HELD versus RESTORE_INCOMPLETE
 
 Set and clear a keep-out only with
@@ -292,6 +343,38 @@ in place ([DE25 kit HIL](../de25-kit-hil.md#adding-de25-kits-to-the-pool)):
 J8G still accepts the legacy name `current-restore-de25.json` when the
 serial-bound file is absent. Do not reuse another kit's baseline. J8G's
 promotion runner does not update other kits' records.
+
+### Kits that join by themselves
+
+A DE25 kit running Linux joins the pool when its person turns developer mode on
+([developer mode](../kit-sharing.md#developer-mode-and-holding-a-kit)). Nobody
+registers it. Powerboat runs
+[`scripts/powerboat/kit_join.py`](../../scripts/powerboat/kit_join.py) every few
+minutes. It finds the kits that announce themselves on the network, reads each
+one over SSH, and writes the restore record, the status file and
+`~/lander-hilq/kits/joined/<SHORT>`, which holds the kit's address.
+
+- **Name:** the kit cannot read its board's USB serial number, so it gets
+  `NET` and the last six digits of its MAC. `02:63:08:25:44:61` becomes
+  `NET254461`, short name `461`.
+- **Jobs:** a joined kit has no serial console and no HDMI capture. It takes only
+  jobs that pass `--joined-kits`, or name it with `--kit`. Pass the flag only for
+  a job that reads the kit's identity from `DE25_SERIAL` and
+  `DE25_RESTORE_BASELINE`, and never one that changes the image, the boot files
+  or the flash: nobody has a backup of that card.
+- **Hold:** the pool reads the hold before every job. A joined kit that does not
+  answer, or whose address another board now has, takes no job.
+- **Its record** is how its person left it. While the kit is free and idle, each
+  pass brings it up to date. After a failed restore the kit stays out until its
+  image, software, kernel and mounts match the record again. To accept its present state instead,
+  delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
+- **Its status file** has the `joined-` prefix so that older copies of
+  `de25_pool.py`, which know nothing of joined kits, do not see the kit.
+
+`kssh` on Powerboat must accept a plain IPv4 address as the kit name, and look up
+a name it does not know in `kits/joined/`. Install `kit_join.py` next to
+`de25_pool.py`, with a systemd user timer like `lander-hilq.timer` and a
+`TimeoutStartSec`. `kit_join.py --list` shows the kits that answer.
 
 Current tooling limits for a newly added serial:
 

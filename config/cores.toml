@@ -70,10 +70,34 @@ boards = ["de25-nano"]
 release_scope = "v2"
 
 [[cores]]
+core_id = "mister.gameboy"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Gameboy_MiSTer"
+commit = "96c266bd86cc44075b1926c67d53733512ac4b0b"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
 commit = "be3b47e8b0c00517220a6770b8478c7524e9045f"
+boards = ["de25-nano"]
+release_scope = "v2"
+
+[[cores]]
+core_id = "mister.pengo"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Arcade-Pengo_MiSTer"
+commit = "6c204c20a075afe221c45cd89c66d909a5a3be39"
+boards = ["de25-nano"]
+release_scope = "v2"
+
+[[cores]]
+core_id = "mister.taitosj"
+origin = "mister-port"
+repo = "https://github.com/fes-system/Arcade-TaitoSystemSJ_MiSTer"
+commit = "28a347bf9dbac32397cfc4fff5ead083efb020c1"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -83,7 +107,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-TimePilot_MiSTer"
 commit = "f72a3665bbdfe9fb31b77353c8fcceb6aec4a3ee"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.ladybug"
@@ -91,7 +115,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-LadyBug_MiSTer"
 commit = "015ad07a76d8daf92167c69348efa38389f491ab"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.arkanoid"
@@ -99,13 +123,13 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-Arkanoid_MiSTer"
 commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.psx"
 origin = "mister-port"
 repo = "https://github.com/fes-system/PSX_MiSTer"
-commit = "0d96a64f0f455582dd8caa93af67b8b22b41b7d6"
+commit = "ab7c0ba7bf503635ad1da7edcbc9a570c14f5e7a"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -121,6 +145,14 @@ release_scope = "held-back"
 core_id = "mister.pacman"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-Pacman_MiSTer"
-commit = "14b4da538db324b42e616f0b8c5b8a7339c04262"
+commit = "9319fed97a8d793819cfe245c4da41e6a45a0350"
+boards = ["de25-nano"]
+release_scope = "held-back"
+
+[[cores]]
+core_id = "mister.n64"
+origin = "mister-port"
+repo = "https://github.com/fes-system/N64_MiSTer"
+commit = "2ea9253168c9fbeb0ffff7a71b456ad4249df82d"
 boards = ["de25-nano"]
 release_scope = "held-back"

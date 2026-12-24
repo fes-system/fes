@@ -39,6 +39,10 @@ DE10_PC386_CHECK_INPUTS = (
     "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
     "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
 )
+PCXT_PROGRAM_INPUTS = (
+    "scripts/powerboat/nightly-pcxt-dos-smoke.py", "scripts/pcxt_dos_hil_acceptance.py",
+    "scripts/de25_conformance.py", "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
+)
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
@@ -202,6 +206,10 @@ class AwaitingEvidence(ValueError):
     pass
 
 
+class NeedsImage(Exception):
+    """The kit image cannot test this package; the cell is skipped, never qualified."""
+
+
 class IncompatibleSelection(ValueError):
     pass
 
@@ -246,6 +254,8 @@ LAST_BUILD_SECONDS = BATCH_SECONDS - 2 * 3600
 # Kit tests in flight per board. de25_pool shares its two kits by queue; DE10
 # cells look for a free kit themselves, so they go one at a time.
 KIT_TESTS = {"de10-nano": 1, "de25-nano": 2}
+# Lines of a failed build's own log to repeat in the job log.
+BUILD_LOG_TAIL = 80
 
 
 def gate(store, executable, request, *, deadline=None, **locations):
@@ -268,6 +278,8 @@ def gate(store, executable, request, *, deadline=None, **locations):
             raise AwaitingEvidence("no farm verdict yet for " + binding) from None
         if result.returncode == 4:
             raise AwaitingEvidence("awaiting release-matched kit evidence for " + binding)
+        if result.returncode == 5:
+            raise NeedsImage(result.stdout.decode(errors="replace").strip() or "needs image")
         result.check_returncode()
         receipt = json.loads(result.stdout)
     else:
@@ -313,10 +325,14 @@ def hil_requirements(recipe):
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
             if recipe.core_id == "fes.pc386":
                 adapters += DE10_PC386_CHECK_INPUTS
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += PCXT_PROGRAM_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
                 adapters += (DE25_MENU_SMOKE_PATH,)
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += PCXT_PROGRAM_INPUTS
         if recipe.board == "de10-nano" and recipe.core_id == "fes.menu":
             adapters += (MENU_SMOKE_ADAPTER_PATH,)
         requirements["smoke_adapters"] = source_identities(adapters)
@@ -426,10 +442,25 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def prepare_native(native, recipe, output):
-    """Prepare a native cell with its assembled tree's own core_dev."""
-    subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
-                    "--core", recipe.core_id, "--output", str(output)], cwd=native["tree"], check=True)
+def build_package(recipe, output, log, native=None):
+    """Prepare a cell with core_dev, a native cell with its assembled tree's own.
+
+    Kit tests print to the job log while this runs, so the build writes to its
+    own file. A failure repeats the end of that file in the job log."""
+    log.parent.mkdir(exist_ok=True)
+    with log.open("wb") as stream:
+        result = subprocess.run([sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
+                                 "--core", recipe.core_id, "--output", str(output)],
+                                cwd=native["tree"] if native else ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                # Unbuffered, so messages and errors keep their order in the file.
+                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+    if result.returncode:
+        lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
+        name = recipe.board + "/" + recipe.core_id
+        print("\n".join(f"{name} build| {line}" for line in lines), file=sys.stderr, flush=True)
+        failure = output / "failure.json"
+        reason = read(failure)["error"] if failure.is_file() else f"build ended with {result.returncode}"
+        raise ValueError(f"{reason}; build log {log}")
     return read(output / "prepared.json")
 
 
@@ -456,10 +487,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
             raise ValueError("staged qualification candidate missing")
         with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
             root = Path(tmp) / "result"
-            if native is None:
-                result = core_dev.prepare(recipe.core_id, root, board=recipe.board)
-            else:
-                result = prepare_native(native, recipe, root)
+            result = build_package(recipe, root, store / "logs" / f"{recipe.board}-{recipe.core_id}.log", native)
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
@@ -679,12 +707,12 @@ SIMULATION_FAMILIES = {
     "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
     "fes.apple2": ("apple2", *_AUDIO),
     "fes.atari-st": ("atari-st", *_AUDIO),
-    "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pcxt-dos": ("pcxt", "pcxt-com", *_AUDIO),
     "fes.pc286": ("pc286", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
     # The P5 on the pc386 AT motherboard, with the shared x87.
     "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
-    **{core: ("zx81", "z80", *_AUDIO) for core in _ZX81},
+    **{core: ("zx81", "zx81-openrom", "z80", *_AUDIO) for core in _ZX81},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},
     **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
@@ -695,7 +723,7 @@ BOARD_SIMULATION_FAMILIES = {
     ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
     # The runtime's DE25 computer client is proved against the ZX81 RTL.
-    **{("de25-nano", core): ("zx81", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
+    **{("de25-nano", core): ("zx81", "zx81-openrom", "z80", "de25-combined", *_AUDIO) for core in _ZX81},
 }
 
 
@@ -724,8 +752,6 @@ def simulation_blocker(receipt, recipe, native=None):
               if families.get(family) != "success"]
     if failed:
         return "full simulations did not pass for " + ", ".join(failed)
-    if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
-        return "PC/XT COM simulation did not pass"
     return None
 
 
@@ -757,7 +783,7 @@ def record_simulations(store, sha, receipt):
     if (value.get("main") != sha or value.get("producers_sha") != sha or
             not isinstance(families, dict) or not families or
             any(status not in ("success", "failure") for status in families.values()) or
-            not isinstance(value.get("pcxt_com"), str) or not simulation_runs_valid(value)):
+            not simulation_runs_valid(value)):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for
     # the same SHA may replace a failing one; a fully passing one is kept
@@ -769,8 +795,7 @@ def record_simulations(store, sha, receipt):
 
 
 def passed(receipt):
-    return (all(status == "success" for status in receipt["families"].values()) and
-            receipt["pcxt_com"] == "success")
+    return all(status == "success" for status in receipt["families"].values())
 
 
 # One cell's failure; the other cells go on.
@@ -822,6 +847,14 @@ def batch(store, sha, config, simulations=None, requested=()):
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             failed = True
 
+        def skip(name, key, error):
+            # Not a failure and not qualified: the cell keeps its previous
+            # object and is tried again the next night.
+            cell = state["cells"][name]
+            cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error), needs_image=True,
+                                   **({"inputs": key} if key else {}))
+            print(f"{name}: skipped, {error}", flush=True)
+
         def qualified(name, key, base, identity):
             state["cells"][name] = dict(key=key, object=identity, main=sha,
                                         previous_main=state["cells"][name].get("main"), **base)
@@ -832,6 +865,8 @@ def batch(store, sha, config, simulations=None, requested=()):
                 name, key, base = testing.pop(future)
                 try:
                     qualified(name, key, base, future.result())
+                except NeedsImage as error:
+                    skip(name, key, error)
                 except CELL_ERRORS as error:
                     fail(name, key, error)
                 write(state_path, encoded(state))

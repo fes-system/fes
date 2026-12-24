@@ -183,6 +183,37 @@ writes and reads back the whole first chip for ever in bursts of four, a
 scan about every two seconds, stayed green (every scan matching) for
 139 s or more, the whole of each run, in each of four runs.
 
+### On a PLL the core retunes
+
+An output of a retuned PLL cannot be such a clock. The HVIO IOPLL recalibrates
+when a retune changes N or M, and behind a first stage once after start-up, and
+then all its outputs rise together, whatever phases its IP set. The timing
+analysis does not know that: it signs off a phase that is not there.
+
+The Mega Drive showed it on kit J8G (24 December 2026). Its controller runs at
+107.386 MHz (NTSC) or 106.407 MHz (PAL), and its capture clock was a fourth
+output, 5.5 ns after the controller's in the IP. Timing closed, but every word
+read was the word of the read before it, in every launch: what a simulation of
+the core shows with the capture clock moved to 0 ns. Another PLL reset after the
+recalibration changed nothing, nor did writing every C counter word back,
+preset and VCO tap included, before that reset.
+
+What survives is an output's high time, a count of VCO periods. The shell
+therefore gives the capture clock no phase: it rises with the controller's
+clock, stays high for the phase asked for, to the nearest whole VCO period, and
+is inverted on its way to the capture registers. With 9 of 14 periods, 5.99 ns
+at the NTSC rate, the kit read every word right in all 11 launches of seven test
+cartridges, NTSC and PAL, whose program compares the whole cartridge over and
+over.
+
+Worst slack over the four corners in that build, Quartus Pro 26.3, a 9.311 ns
+clock:
+
+| Path | Setup | Hold |
+| --- | --- | --- |
+| `DRAM_DQ` to the capture registers | +0.940 ns | +2.292 ns |
+| Capture registers to the controller's falling edge, 7.98 ns later | +1.482 ns | +3.321 ns |
+
 ## Where the figures live
 
 - [`parts.toml`](../sources/misteross/cores/fes-common/rtl/sdram/parts.toml):

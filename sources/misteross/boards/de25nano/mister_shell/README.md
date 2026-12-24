@@ -1,4 +1,4 @@
-# DE25 MiSTer shell (`fes.mister-shell` 1.9)
+# DE25 MiSTer shell (`fes.mister-shell` 1.12)
 
 This shell runs an upstream-shaped MiSTer core on the DE25-Nano. The core
 keeps its own `emu` module and its `hps_io`. The shell stands in for
@@ -14,7 +14,10 @@ records why ports are forks behind one versioned shell. The contract is
   which cores instantiate inside `emu`, is compiled from Template_MiSTer
   d6324f2 (`build.SYS_HELPERS`), with its nets and variables declared before
   their first use: Quartus Pro otherwise keeps `tap0`-`tap2` as one-bit
-  implicit nets (Warning 16746). It is built into the package, so
+  implicit nets (Warning 16746). Its negative coefficients become integers, not
+  vectors: Quartus Pro rounds a negative real in a 32-bit vector to a multiple
+  of 4096 without a message, and the Mega Drive's PSG filter ran away with that.
+  `sim.py --audio` has its bench. It is built into the package, so
   it needs no runtime minor. Upstream's video helpers (`video_mixer`,
   `video_freak` and the scandoubler and effects under them) are not offered:
   FES scales and places the picture itself, so a port gives the shell its
@@ -38,6 +41,9 @@ records why ports are forks behind one versioned shell. The contract is
   registers, FAULT, PICTURE, UART, and from 1.6 FILE_DATA and FILE_COMMIT.
   From 1.7 STATUS bit 7 says the image drives both SDRAM chips, and from 1.8
   ASPECT holds the picture shape, and from 1.9 the rotation.
+  From 1.10 `AUDIO_CAP_CSR` (0x38) and `AUDIO_CAP_POP` (0x3c) expose a 48 kHz
+  stereo `0x4143` audio capture FIFO (`fes_audio_capture_fifo`) matching the
+  PR shell's capture registers.
   A GPO write while one is in flight is dropped and recorded in FAULT, so
   the host polls `GPO_BUSY` first. Nothing here can hold the bus.
 - **File data burst (1.6).** Over GP each 16-bit word of a file costs the
@@ -59,6 +65,13 @@ records why ports are forks behind one versioned shell. The contract is
   zero or past the words written) changes nothing and sets FAULT bit 4. A
   word costs about seven core clocks, so the host's MMIO writes set the
   pace. `sim.py --file` is its bench.
+  From 1.11 the shell also drains a bank while the user target is selected,
+  so the words behind a `0x17` (`UIO_SECTOR_RD`) can go the same way. A PSX
+  disc needs it: double speed is 0.35 MB/s of raw sectors, and the core stops
+  the machine whenever a sector is late. An SD slot has no
+  wait of its own, so the runtime bursts them only for a slot whose core stores a
+  word on every strobe. The NES writes a save to SDRAM as it arrives, so its
+  saves stay on GP.
 - **Video (1.3 CPU-HDMI capture).** `fes_mister_capture.v` measures the core's
   native picture in `clk_vid` (up to `800x600`, packed as RGB565 `FV56` into a
   2-bank M20K line buffer) and streams lines in `machine_clk` into
@@ -88,6 +101,9 @@ records why ports are forks behind one versioned shell. The contract is
   makes to its running level when its game starts: sound begins 84 ms after
   the core's output first moves.
   `sim.py --audio` runs their benches.
+  From 1.10 the final stereo pair also crosses into `clk_sys` through a
+  closed-loop toggle handshake and feeds a 2048-deep 48 kHz `0x4143` capture
+  FIFO (`AUDIO_CAP_CSR` `0x38`, `AUDIO_CAP_POP` `0x3c`) for network audio.
 - **Clocks.** `CLK_50M` is the board's 50 MHz `CLOCK1_50` itself, as a
   core clock. The machine PLL (`machine_pll.ip`) on that pin makes the
   12.288136 MHz audio master clock (+11 ppm). The core's own `altera_pll`
@@ -207,9 +223,8 @@ records why ports are forks behind one versioned shell. The contract is
   126 MHz does not leave at the pins; their hold, and every other port's
   outputs, stay as the shell's SDC has them.
   It refuses a `capture_clock` beside a `forwarded_clock` (the sample point
-  is worked out for a pin clock that is the controller's, inverted), on a
-  retuned PLL or one the plan does not
-  build as a single IOPLL, an output that is not the controller's rate at
+  is worked out for a pin clock that is the controller's, inverted), a PLL
+  the plan does not build with both clocks on one IOPLL, an output that is not the controller's rate at
   half duty, a capture edge within 2% of a clock of an edge it is timed
   against, a core and a table that do not agree (no instance or more than
   one, an instance without the key, `FALLING` against `read_clock`), and, in
@@ -222,6 +237,31 @@ records why ports are forks behind one versioned shell. The contract is
   fixture's hand-off is 5 clocks after READ where an upstream controller
   reads at 4, so the fork's state machine waits one clock more.
   `sim.py --capture` is its bench; the fixture is `sim/sdram_capture`.
+
+  The PLL may be one the core retunes between NTSC and PAL (Mega Drive's
+  107.386 and 106.407 MHz). Such a PLL is an HVIO IOPLL, and it recalibrates
+  at the end of every clock change and, behind a first stage, once after
+  start-up. All its outputs then rise together: a phase set in its IP is gone,
+  while the timing analysis still counts on it
+  ([what the kit showed](../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)).
+  So the shell gives this capture clock no phase. The output rises with the
+  controller's clock and stays high for the phase the core's `altera_pll` asks
+  for, to the nearest whole VCO period, and the PLL wrapper inverts it: the
+  core still gets a clock that rises there. `build.py plan` prints the phase
+  asked for and the one built. The analysis takes a duty cycle in whole
+  percents, so the generated constraints give the difference up in both steps
+  of the read, in setup and in hold.
+
+  That high time is a count of VCO periods in the output's C counter word, so
+  the plan gives every setting of `fes/pll_reconfig_profiles.json` the same C
+  counters: a retune moves only N and M, and the bridge never writes a C word.
+  Every period, and the high time, is then longer by one ratio in the slower
+  setting. The fit times the PLL's own setting, which must be the fastest, and
+  every check of the read gains time in the slower ones except the hold at the
+  pins, whose loss the generated constraints take off tOH. `build.py` refuses
+  settings without common counters, a setting faster than the PLL's own, a
+  controller clock with a phase, and a hand-off more than a clock after the
+  capture edge (its hold would shrink too; use the edge half a clock earlier).
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a
@@ -255,6 +295,49 @@ records why ports are forks behind one versioned shell. The contract is
   line's other words at once. Each kept word is given once, a write to the line
   drops it, and it lasts 511 `DDRAM_CLK` clocks at most, so a core that polls a
   word the HPS writes still sees the change. `sim.py --ddram` is its bench.
+- **DDRAM on the FPGA's own memory.** The board has 1 GiB of LPDDR4 wired to
+  the FPGA alone. A port whose core waits on every DDRAM read (N64) asks for
+  it with a reviewed `fes/ddram.toml` in its fork:
+
+  ```toml
+  version = 1
+  memory = "fpga"
+  clock = 2      # the core PLL output that is DDRAM_CLK
+  ```
+
+  Its optional `single_pll_ppm = N` builds the core's `pll` as one IOPLL, with
+  every output within N ppm of the core's setting. The two-stage plan the
+  shell picks for exact clocks (PSX) has twice the clock uncertainty, which can
+  fail the memory controller's own hold limit in the `DDRAM_CLK` domain. The
+  number is a reviewed statement that the core runs right that far off; a plan
+  further off is refused. `build.py plan` prints the result. Clock names change
+  with the plan (`pll|fes_mister_core_pll_outclkN` in place of
+  `pll|u_s2|fes_mister_core_pll_s2_outclkN`), so rows of the port's
+  `fes/signoff.toml` that name them change with it.
+
+  [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
+  [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
+  It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
+  straight to the vendor's memory controller in the board top
+  ([`fes_mister_lpddr_board.v`](fes_mister_lpddr_board.v)), so a read crosses
+  no clock and no interconnect. A read waits only for earlier writes to the
+  same beats, and a write only for earlier reads of them. The core's port is
+  the same; its byte address below 1 GiB is the memory's. `DDRAM_BUSY` stays
+  high until the memory has calibrated, and a hold completes what the core has
+  sent before the shell reports itself drained. `DDRAM_CLK` must come from a
+  PLL that is never retuned.
+  [`fes_mister_lpddr_calibration.v`](fes_mister_lpddr_calibration.v) reads the
+  controller's calibration status until it is set. It runs in `machine_clk` on
+  the machine's reset, which the component passes out with the conduit, so the
+  board gains no second reset synchronizer in that clock.
+
+  **The HPS cannot reach this memory.** A core whose host loads files straight
+  into DDRAM, or reads them back, must not ask for it. Capture keeps the HPS
+  window either way. A port without the file has none of this in its build: the
+  same sources, pins and constraints as before. `sim.py --fpga-ddr` runs
+  the benches. The one Design Assistant finding the memory controller brings
+  (its own minimum-delay constraint) is in the shell's reviewed table,
+  [`signoff_bases.py`](signoff_bases.py), which no other port's report matches.
 
 ## What a port may contain
 
@@ -270,11 +353,23 @@ A port must meet all of these:
   `VHDL_INPUT_VERSION`, it names one, `VHDL_1993` or `VHDL_2008`. The shell
   compiles the project's VHDL to that standard, as upstream's Quartus does;
   with none named, Quartus reads VHDL-93.
+- Active `VERILOG_MACRO` assignments in that project file are checked:
+  `MISTER_FB` (with `screen_rotate`) enables the shell's framebuffer ports;
+  upstream `sys/`-only options (`MISTER_DEBUG_NOHDMI`,
+  `MISTER_DISABLE_ADAPTIVE`, `MISTER_DISABLE_ALSA`, `MISTER_DISABLE_HQ2X`,
+  `MISTER_DISABLE_YC`, `MISTER_DOWNSCALE_NN`, `MISTER_ENABLE_YC`,
+  `MISTER_SMALL_VBUF`) are ignored because the shell replaces `sys/`;
+  `MISTER_FB_PALETTE`, `MISTER_DUAL_SDRAM`, `MISTER_FB`/`QUARTUS` values other
+  than `1`, conflicting definitions, and unsupported Tcl expressions are
+  refused by `check_port`. Any other active macro (such as a core's own
+  `MISTER_K503=1`) is passed through to Quartus and Verilator and recorded in
+  the build's external identity (`port-project/VERILOG_MACRO`).
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,
   `build.py` keeps a single integer-N IOPLL when all outputs fit within
-  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), and otherwise selects either two
+  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), with the plan's own dividers so
+  that clock ratios stay exact, and otherwise selects either two
   cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
   `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
   The DE25 has one IOPLL location that drives another over the dedicated
@@ -333,6 +428,9 @@ A port must meet all of these:
   `datain_l` 1, enabled and never cleared: the form every upstream SDRAM
   controller has.
 - A port that drives `SDRAM_*` has a reviewed SDRAM table (above).
+- No `always` block declares a variable with an initial value. Quartus Pro
+  26.3 applies that value on every clock, with or without `static`, so the
+  register holds nothing. Declare it at module level instead.
 - The port's own SDC says nothing beyond `derive_pll_clocks` and
   `derive_clock_uncertainty`. Upstream constraints name `sys_top` paths and
   cut clock groups wholesale. Every crossing the shell adds is named in
@@ -371,7 +469,7 @@ The farm producer is `../producers/build_mister_port_package.py`. It reads
 `fes/port.toml` and the licence gate, and calls `authenticate`,
 `create_build_record(..., port=...)` and `build_port` here. The build
 record's `parameters.port` is the port's provenance. The package manifest
-names ABI `fes.mister-shell` 1.7 and the shell's interfaces. Its build
+names ABI `fes.mister-shell` 1.12 and the shell's interfaces. Its build
 record's `guest_memory` is `board-sdram` for a core that drives `SDRAM_*` and
 `core-block-ram` otherwise. The runtime runs a package on any image of the
 same major whose VERSION minor is at least the one the package declares.
@@ -443,5 +541,8 @@ Start sets RUN and clears that bit. Quiesce clears RUN. While the core
 runs, the runtime drains the UART register every 20 ms and emits each line
 as an `fpga` `core.uart` diagnostic event (`/run/mister-runtime.events.json`).
 On an image of 1.6 or later, the data words of each `0x54` file command
-go through the file burst; on an older image, a word a GP handshake. The
-shell's OSD menus are not driven yet.
+go through the file burst; on an older image, a word a GP handshake. FES draws
+no OSD menu. On an image of 1.12 or later the runtime opens and closes it
+(the OSD target's `0x41` and `0x40`, which drive `OSD_STATUS`) to read an
+arcade game's high scores: MiSTer's `hiscore.v` copies them out of game RAM
+when the menu opens.

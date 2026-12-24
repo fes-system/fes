@@ -1,16 +1,16 @@
 {
   "source": {
     "repository": "fes-system/fes",
-    "runtime_base_commit": "f3fe966e55f7f16d7c61b34a6fd9e18d67c3157c",
-    "note": "Reviewed fes.mister-shell 1.9 ABI contract (the rotation in the ASPECT register) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
-    "header_sha256": "a8fdacff3b02b9a937d2104be991fa90a70c38a9e20e98160a3cceeb3ac6860c"
+    "runtime_base_commit": "03b2fe6a2058ac0401a55a080828a40265159466",
+    "note": "Reviewed fes.mister-shell 1.12 ABI contract (the OSD target drives the core's OSD_STATUS) and generated runtime consumer in the same FES change; base identifies preceding runtime. DE25 hardware acceptance recorded in runtime support matrix.",
+    "header_sha256": "207abed91aac11281704bef5748d423fe0ba163cc7cf4ecec08649e8f39de5e1"
   },
   "abi_major": 1,
-  "abi_minor": 9,
+  "abi_minor": 12,
   "abi_tag": 5,
   "constants": {
     "FesMisterShellIdentity": 1144147283,
-    "FesMisterShellVersion": 65545,
+    "FesMisterShellVersion": 65548,
     "FesMisterShellPeripheralOffset": 66304,
     "FesMisterShellSpan": 64,
     "FesMisterShellAddressBits": 6,
@@ -28,8 +28,14 @@
     "FesMisterShellFileDataOffset": 44,
     "FesMisterShellFileCommitOffset": 48,
     "FesMisterShellAspectOffset": 52,
+    "FesMisterShellAudioCapCsrOffset": 56,
+    "FesMisterShellAudioCapPopOffset": 60,
+    "FesMisterShellAudioCapMagic": 16707,
+    "FesMisterShellAudioCapClear": 1,
+    "FesMisterShellAudioCapLevelMask": 4095,
+    "FesMisterShellAudioCapOverflow": 16384,
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.9 rotation on mister.pacman; 1.8 picture shape on mister.gba, mister.nes and mister.psx; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "1.12: high scores on mister.pacman de25-cbl kit PASS; pending: 1.11 sector burst on mister.psx; 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }

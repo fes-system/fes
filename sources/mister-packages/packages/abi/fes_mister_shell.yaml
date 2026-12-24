@@ -19,7 +19,9 @@ description: >-
   core's 64-bit word addresses from upstream's 0x30000000 are window offsets,
   bursts and byte enables as upstream, over the 250 MiB from 0x30000000 to
   0x3F9FFFFF (the window less the capture slots, whose span of DDRAM offsets
-  the shell moves to the window's top). 1.5 builds a second core PLL module,
+  the shell moves to the window's top). A port may instead ask, in its
+  reviewed fes/ddram.toml, for the board's FPGA-only LPDDR4: its DDRAM_* is
+  then not in the window, and the host can neither read nor write it. 1.5 builds a second core PLL module,
   pll2, beside pll, either of them retunable through the core's one pll_cfg
   (PSX's video clock). 1.6 adds the file data burst: the host writes a file
   transfer's data words in pairs into one of two 1024-word banks
@@ -37,22 +39,30 @@ description: >-
   pixels), for the CPU HDMI presenter to shape the picture by. 1.9 adds the
   rotation a core asks for with upstream's screen_rotate to that register (0
   none, 1 a quarter turn clockwise, 2 anticlockwise, 3 upside down), and the
-  presenter turns the picture; earlier images read 0 there. CLK_AUDIO, SD-SPI,
-  UART's other pins, the user port, the ADC and the framebuffer are not
+  presenter turns the picture; earlier images read 0 there. 1.10 adds the
+  48 kHz stereo 0x4143 audio capture FIFO at AUDIO_CAP_CSR (0x38, read
+  {16'h4143, 1'b0, overflow, full, empty, level[11:0]}, write bit 0 to clear)
+  and AUDIO_CAP_POP (0x3c, read packed signed-16 {L[15:0], R[15:0]}, or 0 when
+  empty), matching the PR shell's capture registers. 1.11 lets the 1.6
+  burst carry sector data too: the shell strobes a committed bank while the
+  host holds the user target selected after a 0x17 command word. 1.12 adds the OSD
+  target's enable command: 0x41 and 0x40, with only gp_out[19] selected, set
+  and clear the core's OSD_STATUS. CLK_AUDIO,
+  SD-SPI, UART's other pins, the user port, the ADC and the framebuffer are not
   offered yet; a minor adds each. The
   VERSION register gives the minor the image offers, which is at least the
   minor its package declares. Every port declares the major it was
   built against, and a major bump rebuilds every port. The tag is this ABI's
   registry number; the wire carries no FES identity words.
 major: 1
-minor: 9
+minor: 12
 tag: 5
 constants:
   # The DE25 MMIO block, peripheral-relative.
   - name: FesMisterShellIdentity
     value: 0x44324d53
   - name: FesMisterShellVersion
-    value: 0x00010009
+    value: 0x0001000c
   - name: FesMisterShellPeripheralOffset
     value: 0x00010300
   - name: FesMisterShellSpan
@@ -88,8 +98,19 @@ constants:
   # ASPECT (1.8): [30:29] the rotation (1.9), [28:16] VIDEO_ARX, [12:0] VIDEO_ARY.
   - name: FesMisterShellAspectOffset
     value: 0x34
-  # 0x38 and 0x3c are taken by the audio capture FIFO (PR 891, minor 1.10);
-  # [30:29] of ASPECT by the rotation (PR 850, 1.9). The block is then full.
+  # 1.10: 48 kHz stereo audio capture FIFO (magic 0x4143). The block is then full.
+  - name: FesMisterShellAudioCapCsrOffset
+    value: 0x38
+  - name: FesMisterShellAudioCapPopOffset
+    value: 0x3c
+  - name: FesMisterShellAudioCapMagic
+    value: 0x4143
+  - name: FesMisterShellAudioCapClear
+    value: 0x00000001
+  - name: FesMisterShellAudioCapLevelMask
+    value: 0x00000fff
+  - name: FesMisterShellAudioCapOverflow
+    value: 0x00004000
   # CONTROL: RUN releases the core's RESET.
   - name: FesMisterShellControlRun
     value: 0x00000001

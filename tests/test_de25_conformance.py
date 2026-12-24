@@ -4,12 +4,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import math
+import shutil
 import struct
 import subprocess
 import tarfile
 import tempfile
 import threading
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -950,6 +952,35 @@ class Frames(unittest.TestCase):
         self.assertIsNone(conf.frame_delta(a, bytes(3)))
         self.assertIsNone(conf.frame_delta(b"", b""))
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_picture_change_across_a_display_mode_change(self):
+        def png(path, width, height, colour):
+            rows = b"".join(b"\0" + b"".join(bytes(colour(x / width, y / height)) for x in range(width))
+                            for y in range(height))
+            chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                        + struct.pack(">I", zlib.crc32(kind + data)))
+            path.write_bytes(conf.PNG_MAGIC + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+            return path
+
+        def picture(x, y):  # a bright box with fine stripes in it, on black
+            inside = 0.25 < x < 0.75 and 0.25 < y < 0.75
+            return (255, 255, 0) if inside and int(x * 96) % 2 else (0, 0, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            shell = png(tmp / "shell.png", 768, 280, picture)
+            same = png(tmp / "same.png", 720, 240, picture)
+            title = png(tmp / "title.png", 720, 240, lambda x, y: (0, 0, 255) if y < 0.5 else (0, 0, 0))
+            self.assertEqual(conf.picture_change(shell, same), (0.0, " (768x280 to 720x240)"))
+            delta, note = conf.picture_change(shell, title)
+            self.assertGreater(delta, 0.3)
+            self.assertEqual(note, " (768x280 to 720x240)")
+            self.assertEqual(conf.picture_change(same, same), (0.0, ""))
+            truncated = tmp / "truncated.png"
+            truncated.write_bytes(title.read_bytes()[:40])
+            self.assertIsNone(conf.picture_change(shell, truncated)[0])
+
     def test_normalise(self):
         self.assertIn(conf.normalise("blocks free"), conf.normalise("664 BLOCKS\nFREE."))
 
@@ -1403,6 +1434,30 @@ class Main(unittest.TestCase):
             self.assertEqual(seen_width, [352])
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray", filters)
             self.assertIn("scale=iw*2:ih*2:flags=neighbor,format=gray,negate", filters)
+
+    def test_ocr_reads_double_width_frames_at_displayed_height(self) -> None:
+        def filters_for(width: int, height: int) -> list[str]:
+            filters = []
+
+            def fake_run(cmd, **_kw):
+                if "-vf" in cmd:
+                    filters.append(cmd[cmd.index("-vf") + 1])
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"" if "rawvideo" in cmd else "")
+
+            with tempfile.TemporaryDirectory() as tmp, \
+                 mock.patch("scripts.de25_conformance.subprocess.run", side_effect=fake_run), \
+                 mock.patch("scripts.de25_conformance.tesseract", return_value=""):
+                png = Path(tmp) / "frame.png"
+                png.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
+                                + struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0) + b"\x00" * 120)
+                conf.ocr(png)
+            return filters
+
+        tall = ["scale=iw:ih*2:flags=neighbor,format=gray", "scale=iw:ih*2:flags=neighbor,format=gray,negate"]
+        self.assertEqual(filters_for(512, 224)[-2:], tall)
+        for size in ((256, 224), (384, 272), (1280, 720)):
+            with self.subTest(size=size):
+                self.assertFalse(set(tall) & set(filters_for(*size)))
 
     def test_ocr_small_and_hd_frames(self) -> None:
         def make_png(width: int, height: int) -> bytes:

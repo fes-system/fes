@@ -9,7 +9,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import nightly_qualification as nightly
@@ -21,6 +21,45 @@ COMPATIBLE = {"abi": {"id": "fes.application", "major": 1, "minor": 0}, "interfa
 
 def SOURCE_KEY(source, recipe):
     return nightly.acceptance_key("a fixed package build", recipe)
+
+
+class BuildLogTest(unittest.TestCase):
+    """Each build runs the tree's own core_dev and writes to its own log."""
+
+    def build(self, script):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "tree/scripts").mkdir(parents=True)
+        (root / "tree/scripts/core_dev.py").write_text(
+            "import json, pathlib, sys\nout = pathlib.Path(sys.argv[-1])\nout.mkdir()\n" + script)
+        self.log = root / "logs/de10-nano-fes.pong.log"
+        self.stderr = io.StringIO()
+        with redirect_stderr(self.stderr):
+            return nightly.build_package(nightly.recipes.recipe_for("fes.pong"), root / "result", self.log,
+                                         {"tree": root / "tree"})
+
+    def test_output_goes_to_the_log_and_not_the_job(self):
+        result = self.build("print('route ok', sys.argv[1:6])\n"
+                            "(out / 'prepared.json').write_text(json.dumps({'core_id': 'fes.pong'}))\n")
+        self.assertEqual(result, {"core_id": "fes.pong"})
+        self.assertIn("route ok ['prepare', '--board', 'de10-nano', '--core', 'fes.pong']", self.log.read_text())
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_failure_names_its_reason_and_repeats_the_end_of_the_log(self):
+        with self.assertRaisesRegex(ValueError, "recipe failed; build log .*de10-nano-fes.pong.log"):
+            self.build("for n in range(200): print('line', n)\nprint('setup slack -0.561', file=sys.stderr)\n"
+                       "(out / 'failure.json').write_text(json.dumps({'error': 'selected fes.pong recipe failed'}))\n"
+                       "sys.exit(1)\n")
+        shown = self.stderr.getvalue()
+        self.assertIn("de10-nano/fes.pong build| setup slack -0.561", shown)
+        self.assertIn("build| line 199", shown)
+        self.assertNotIn("build| line 5\n", shown)
+        self.assertIn("line 5\n", self.log.read_text())
+
+    def test_failure_without_a_recorded_reason_gives_the_exit_code(self):
+        with self.assertRaisesRegex(ValueError, "build ended with 3"):
+            self.build("sys.exit(3)\n")
 
 
 class NightlyTest(unittest.TestCase):
@@ -52,7 +91,8 @@ class NightlyTest(unittest.TestCase):
             "owned@" + change for change in self.changes.get(recipe.core_id, ()) if built < change <= head])
         self.manifest = dict(COMPATIBLE)
         self.patch(nightly, "package_manifest", side_effect=self.package_manifest)
-        self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
+        self.build = self.prepare
+        self.patch(nightly, "build_package", side_effect=self.build_package)
         self.natives = []
         self.patch(nightly.cores, "natives", side_effect=lambda: self.natives)
 
@@ -64,6 +104,15 @@ class NightlyTest(unittest.TestCase):
         p = patch.object(obj, name, **kwargs)
         self.addCleanup(p.stop)
         return p.start()
+
+    def build_package(self, recipe, output, log, native=None):
+        main = self.sha
+        if native:
+            self.sha = native["assembled"]
+        try:
+            return self.build(recipe.core_id, output, recipe.board)
+        finally:
+            self.sha = main
 
     def prepare(self, core, folder, board):
         self.built.append((self.sha, core))
@@ -92,7 +141,7 @@ class NightlyTest(unittest.TestCase):
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families, pcxt_com="success",
+                                                 families=self.families,
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
@@ -175,14 +224,6 @@ class NightlyTest(unittest.TestCase):
             "fes.demo": demo} if board == "de10-nano" else {})
         self.patch(nightly.cores.core_family, "load", return_value=dict(
             cores=("fes.demo",), simulations={"demo": {"full": ("sim-fes-demo",)}}))
-
-        def prepare_native(native, recipe, output):
-            main, self.sha = self.sha, native["assembled"]
-            try:
-                return self.prepare(recipe.core_id, output, recipe.board)
-            finally:
-                self.sha = main
-        self.patch(nightly, "prepare_native", side_effect=prepare_native)
         self.families["demo"] = "success"
         return demo
 
@@ -345,7 +386,7 @@ class NightlyTest(unittest.TestCase):
                 self.assertEqual(state["pending"]["error"], "kit test in progress")
                 second_built.set()
             return result
-        nightly.core_dev.prepare.side_effect = prepare
+        self.build = prepare
         self.run_batch()
         self.assertEqual(tested, [core for _, core in self.built])
         self.assertEqual(len(tested), 2)
@@ -364,6 +405,26 @@ class NightlyTest(unittest.TestCase):
         self.assertIn("base", cells["de10-nano/fes.menu"]["pending"])
         self.assertIn("object", cells["de10-nano/fes.pong"])
 
+    def test_needs_image_skips_the_cell_without_failing_or_qualifying_it(self):
+        self.farm()
+        passing = nightly.subprocess.run.side_effect
+
+        def run(argv, **kwargs):
+            if argv[0] != "git" and nightly.json.loads(kwargs["input"])["core"] == "fes.menu":
+                return subprocess.CompletedProcess(argv, 5, stdout=b"needs image: the kit image boots another MENU\n")
+            return passing(argv, **kwargs)
+        nightly.subprocess.run.side_effect = run
+        self.patch(nightly, "publish_releases", return_value=False)
+        self.assertEqual(self.run_batch(), 0)
+        cells = self.cells()
+        menu = cells["de10-nano/fes.menu"]
+        self.assertNotIn("object", menu)
+        self.assertTrue(menu["pending"]["needs_image"])
+        self.assertEqual(menu["pending"]["error"], "needs image: the kit image boots another MENU")
+        self.assertIn("base", menu["pending"])
+        self.assertIn("object", cells["de10-nano/fes.pong"])
+        self.assertFalse(list((self.store / "verdicts").glob("*")))
+
     def test_late_batch_starts_no_build_and_still_publishes(self):
         clock = self.patch(nightly.time, "monotonic", return_value=0.0)
         self.farm()
@@ -371,7 +432,7 @@ class NightlyTest(unittest.TestCase):
         def prepare(core, folder, board):
             clock.return_value = nightly.LAST_BUILD_SECONDS + 1.0
             return self.prepare(core, folder, board)
-        nightly.core_dev.prepare.side_effect = prepare
+        self.build = prepare
         publish = self.patch(nightly, "publish_releases", return_value=False)
         self.assertEqual(self.run_batch(), 1)
         self.assertEqual(len(self.built), 1)
@@ -453,7 +514,7 @@ class NightlyTest(unittest.TestCase):
         dist = "https://github.com/fes-system/fes-distribution/actions/runs/{}/attempts/1"
         def receipt(n, pins, status):
             path = self.store / f"receipt-{n}.json"
-            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, pcxt_com="success",
+            path.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
                                                   families=dict(self.families, demo=status), run_url=dist.format(n),
                                                   fes_run_url=fes, distribution=pins)))
             return path
@@ -480,18 +541,11 @@ class NightlyTest(unittest.TestCase):
 
     def test_de10_ramtest_gates_on_its_shared_unit_families(self):
         recipe = nightly.recipes.recipe_for("fes.ramtest", board="de10-nano")
-        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"),
-                       pcxt_com="success")
+        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"))
         self.assertIsNone(nightly.simulation_blocker(receipt, recipe))
         for family in ("application", "pong"):
             failing = dict(receipt, families=dict(receipt["families"], **{family: "failure"}))
             self.assertIn(family, nightly.simulation_blocker(failing, recipe))
-
-    def test_pcxt_com_gates_only_the_pcxt_cell(self):
-        receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
-                       pcxt_com="failure")
-        self.assertIsNone(nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.menu")))
-        self.assertIn("COM", nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.pcxt-dos")))
 
     def test_new_software_needs_its_own_admission_and_corruption_fails_closed(self):
         previous = self.seed()
@@ -564,12 +618,11 @@ class NightlyTest(unittest.TestCase):
         self.sha = "2" * 40
         self.changes["fes.pong"] = [self.sha]
         self.keys["fes.pong"] = "new pong"
-        prepare = nightly.core_dev.prepare.side_effect
-        nightly.core_dev.prepare.side_effect = RuntimeError("route failed")
+        self.build = Mock(side_effect=ValueError("route failed"))
         self.assertEqual(self.run_batch(), 1)
         cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]
         self.assertIn("route failed", cell["pending"]["error"])
-        nightly.core_dev.prepare.side_effect = prepare
+        self.build = self.prepare
         self.sha = "3" * 40
         self.assertEqual(self.run_batch(), 1)  # Prepared again, now awaiting its kit verdict.
         self.assertEqual(self.built[-1], ("3" * 40, "fes.pong"))
@@ -586,7 +639,6 @@ class NightlyTest(unittest.TestCase):
         self.sha = "3" * 40
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
-                                                 pcxt_com="success",
                                                  run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)

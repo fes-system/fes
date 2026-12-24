@@ -4,6 +4,7 @@
 #include "i386_oracle.h"
 #include "bochs5_boot_video.h"
 #include "bochs5_boot_disk.h"
+#include "refill.h"
 #include <deque>
 #include <algorithm>
 #include <array>
@@ -18,8 +19,6 @@
 namespace {
 using namespace fes_i386;
 using Bytes = std::vector<uint8_t>;
-// One refill burst: the aligned group of cache lines the RAM unit reads.
-constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 bool device_port(unsigned port) {
     return port==0x60 || port==0x64 || port==0x92 || port==0x80 || (port>=0x3b0 && port<=0x3df) ||
            (port>=0x1f0 && port<=0x1f7) || port==0x3f6;
@@ -843,15 +842,15 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3400000+BusModel::ram_bytes/16,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
-            // A refill reads its whole group. Only the line the CPU asked
+            // A refill reads whole groups. Only the line the CPU asked
             // for counts as a read of operand memory; a store names its own.
-            const unsigned demanded=dut.av_read ? base+16*dut.av_demand : base;
+            const unsigned demanded=dut.av_read ? base/block_bytes*block_bytes+16*dut.av_demand : base;
             if (near && near->mod!=3 && dut.fetch_addr==0xf0000+near->ip && dut.av_read &&
                 demanded==(near->source&~15u)) ++near_reads;
             if (fixture==Fixture::LimitFault) require(demanded!=0xfff0 && demanded!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
                 require(beats.empty(),"multiple outstanding Avalon reads");
-                require(dut.av_burst==group_lines && base%group_bytes==0 && base+group_bytes<=dutbus.ram.size(),"refill is not one aligned group");
+                require(whole_groups(dut.av_burst,base,dutbus.ram.size()),"refill is not whole groups of one block");
                 return_tick=tick+3;
                 for (unsigned n=0;n<dut.av_burst;++n) {
                     beats.emplace_back();

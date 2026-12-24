@@ -46,7 +46,9 @@ module pc286_pipeline (
             if (commit) initialized <= 1;
             if (cpu_tick) begin
                 hlda <= grantable;
-                sampled_reset <= 0;
+                // Ts status 4 with A1 clear is shutdown, not HLT. Sample
+                // CPU reset in place of that guest edge, preserving AT state.
+                sampled_reset <= phase == TS && status == HALT && !address[1];
                 sampled_ready <= ready;
                 sampled_intr <= intr;
                 sampled_hold <= hold;

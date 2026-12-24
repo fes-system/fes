@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -199,8 +200,8 @@ func TestColecoArcadeResolvesInstalledPackageEntriesAndSkipsMissing(t *testing.T
 	}
 	wantQ := map[string]bool{"Donkey Kong": true, "Carnival": true, "Zaxxon": true, "Congo Bongo": true, "Frogger": true}
 	for _, q := range svc.recorded() {
-		if q.Platform != string(catalog.CorePlatform) {
-			t.Fatalf("query platform %q want %s", q.Platform, catalog.CorePlatform)
+		if !slices.Equal(q.Platforms, []string{string(catalog.CorePlatform)}) {
+			t.Fatalf("query platforms %q want %s", q.Platforms, catalog.CorePlatform)
 		}
 		if len(q.CoreIDs) != 1 || q.CoreIDs[0] != "fes.coleco" {
 			t.Fatalf("query core IDs %v want [fes.coleco]", q.CoreIDs)

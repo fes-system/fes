@@ -266,6 +266,30 @@ uses for Hold kit. Turning the mode on or off runs the image's
 `/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
 says `"enabled": true`. A kit host without the route shows none of this.
 
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
+The agent also refuses both streams, with 503 `KIT_STARTING`, while the kit's
+software starts (`internal/kitstarting`): until the launcher has been ready for
+eight seconds in one piece, or for 200 seconds when it never is. The supervisor
+accepts a start after ten such seconds and gives up after 180, so an open
+monitor page cannot make a start or an install fail. The page shows "Waiting for
+the kit's software to start" and connects by itself. Single frames keep working,
+to see what a kit that does not start shows.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -362,7 +386,8 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   titlebar drag, bottom-right resize corner (`320×180` minimum), and
   mouse-wheel scrolling (`App.PointerWheel`, SDL3 `SDL_EVENT_MOUSE_WHEEL`):
   - **Shell Terminal:** opens by default running the live `LocalShell` session
-    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons.
+    over the 74×30 VT100-subset `termScreen` with quick toolbar buttons
+    (including `Type...`, which opens the inline command prompt with OSK).
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
@@ -387,7 +412,7 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
     (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
     `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, and attached pad list alongside `usb`).
+    command, attached pad list, and gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -404,7 +429,18 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   controller is attached, `handleDesktopCommandLocked` provides Gamepad Pointer
   Mode (D-pad/stick moves the cursor with repeat acceleration, `A` clicks, `B`
   backs out of prompts/menus/Workbench, `RB`/`LB` cycle windows, `X` toggles
-  zoom, and `Y` toggles the `Workbench` menu).
+  zoom, and `Y` toggles the `Workbench` menu). All inline text prompts
+  (including Shell `Type...`) embed an interactive On-Screen Keyboard
+  navigable by gamepad (`D-pad` focus, `A` type key, `X` backspace, `LB`/`RB`
+  letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
+  confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
+  `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
+  **Settings → Developer Mode** whenever SSH is configured but not running, and
+  exposes live `Dev On`/`Dev Off` controls (`devmode on`/`off`). `Prefs -> Boot`
+  adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
+  `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
+  `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
+  (`restore "<path>"`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -490,6 +526,13 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
+on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
+console's byte order and joins it with the user's own console boot ROMs from
+`firmware.n64_boot` into one FESBOOT1 stream. The runtime loads both and sets
+the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
+database (`src/native/mister_n64.cpp`).
+
 The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
 zips they read. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
@@ -498,8 +541,11 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
@@ -519,7 +565,8 @@ A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
-picked; from the command line, `core-entry` takes `MEDIA_ID=NAME` and
+picked, and the kit host when it prepares a scanned game (a ZIP's with its
+member's extension); from the command line, `core-entry` takes `MEDIA_ID=NAME` and
 `core-media-name` names a selected file. A file without a known name goes as
 the core's first type. Kit software that reads the extension reports
 `media_extension` in `GET /v1/capabilities`; before a launch of a type listed
@@ -1850,6 +1897,9 @@ mtime changed. Unchanged rows bump `seen_generation` and do not rebuild the
 search index. A long scan waits a full interval before the next poll, so the
 watcher cannot run back-to-back.
 
+`platform` on `GET /api/v1/games` and `GET /api/v1/games/window` may be given
+more than once and keeps the games of any system named.
+
 The `core_ids` catalog filter resolves installed entries through their
 `core_entries` identities. Recents and continue apply it to play-history
 candidates and grouped editions before selecting a representative; recents
@@ -2038,8 +2088,8 @@ are its games; the drive row names the cartridge). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
-lists the family's models and then other installed cores of the same
-`system` from other families, ports after native cores, a `mister-port` model
+lists the family's models and then other installed cores of a `system` the
+family's models play from other families, ports after native cores, a `mister-port` model
 tagged PRT. The machine card on the left has the mark, label, an FES or PORT
 badge from the core's origin, the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
@@ -3080,10 +3130,19 @@ The host session service owns lifecycle mutations; the kit launcher never
 creates a second hostless owner when the configured host is unavailable.
 
 Renew and release use empty POST bodies at `/v1/kit/renew` and
-`/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
+`/v1/kit/release`. `POST /v1/kit/release` acknowledges revocation while cleanup
+runs asynchronously (`revoking`). `POST /v1/kit/claim` and
+`POST /v1/kit/local/claim` wait up to 2 seconds (bounded by the request
+context) when the lease is transiently `revoking` and retry once after cleanup
+settles to `free`, while still rejecting a `held` lease immediately with
+`409 KIT_LEASE_BUSY`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+runtime Stop. When `Stop` returns `BUSY` because another brief transition
+(such as unleased `InspectCore`) holds the coordinator lock, lease cleanup
+retries until the lock clears or the cleanup deadline expires rather than
+blocking the lease, and `InspectCore` waits up to 2 seconds for a brief
+in-flight transition to finish before returning `BUSY`. If initial peripheral neutralization fails before Stop and Stop
 then reaches idle, lease cleanup retries peripheral neutralization once against
 that idle state before blocking the lease; unconfirmed input or unrecovered
 close failures still block. Ownership becomes available only after successful
@@ -3694,15 +3753,19 @@ catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image (the kit inventory's
-`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
-matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
-`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+`cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
+system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. A core plays its catalog `system`, and also a system whose row in
+`internal/systems` names that one in `PlayedBy` when the core's catalog
+`media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
+core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
+same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
 `cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
-view of such a core lists its system's scanned games (library rows by
-`system`, not core entries) and starts the focused one on the chosen model
+view of such a core lists the scanned games of the systems it plays (library
+rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
@@ -5785,7 +5848,8 @@ Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
 - **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
-  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`; for a
+  running core `auto` is the raw frame, turned the way up it is shown), receives
   a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
   over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
   count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).
@@ -5863,7 +5927,24 @@ transition lock:
   and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
   `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
   meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
-  offset. Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
+  status bar with live status polling and zero media streams) and Hide (`×`,
+  removing it from the grid and stopping both streams and status polling); kits
+  without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
+  is observed. Visibility preferences persist in `localStorage` under
+  `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
+  reduced or hidden kits to the grid.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only

@@ -63,7 +63,11 @@ module native_fabric_tb;
 
     wire hlda;
     always @(posedge clk) if (!reset) assert (!hlda);
-    pc286_native_cpu dut (
+    pc286_native_cpu
+`ifdef PC286_CHECK_PROTECTED
+        #(.PROTECTED_ENTRY(1))
+`endif
+        dut (
         .clk(clk), .reset(reset), .intr(intr), .hold(1'b0), .hlda(hlda), .cpu_tick(cpu_tick), .phase(phase),
         .status(status), .address(address), .lanes(lanes), .wdata(wdata),
         .target_valid(target_valid), .target_done(target_done), .target_rdata(target_rdata),

@@ -45,7 +45,11 @@ module native_at_bus_tb;
     wire board_hold, test_hold, hlda, ram_wait;
     wire hold = sweeping ? test_hold : board_hold;
     wire [1:0] rom_waits;
-    pc286_at_bus bus (
+    pc286_at_bus
+`ifdef PC286_CHECK_PROTECTED
+        #(.PROTECTED_ENTRY(1))
+`endif
+        bus (
         .hold(hold), .hlda(hlda), .ram_wait(ram_wait), .rom_waits(rom_waits),
         .clk(clk), .reset(reset), .intr(intr), .a20m(a20m),
         .cpu_tick(cpu_tick), .halted(halted), .unsupported(unsupported),
