@@ -17,6 +17,9 @@ import types
 import xml.etree.ElementTree as ET
 
 BOARD = Path(__file__).resolve().parent
+if str(BOARD.parents[2]) not in sys.path:
+    sys.path.insert(0, str(BOARD.parents[2]))
+from scripts.quartus_tools import hold_quartus_lease  # noqa: E402
 DEVICE = "A5EB013BB23BE4SCS"
 PROJECT = "fes_link_proof"
 PROFILE = None
@@ -533,9 +536,6 @@ def collect(output: Path, tools: dict[str, Path], version: str) -> Path:
 def run(command: list[str], cwd: Path, log: str) -> None:
     environment = dict(os.environ)
     environment.pop("QUARTUS_ROOTDIR_OVERRIDE", None)
-    misteross = BOARD.parents[2]
-    if str(misteross) not in sys.path:
-        sys.path.insert(0, str(misteross))
     from scripts.qsys_java import launch
     command, environment = launch(command, environment)
     with (cwd / "commands.jsonl").open("ab") as commands:
@@ -562,6 +562,7 @@ def toolchain(root: Path) -> tuple[dict[str, Path], str]:
     version = result.stdout.strip()
     if result.returncode or not re.search(r"\bVersion 26\.3\.0 Build 114\b", version) or "SC Pro Edition" not in version:
         raise BuildError(f"requires Quartus 26.3.0 Build114 SC Pro Edition; got {version}")
+    hold_quartus_lease("pro", label="link-proof")
     return tools, version
 
 
