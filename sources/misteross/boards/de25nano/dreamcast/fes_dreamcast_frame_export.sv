@@ -48,7 +48,9 @@ module fes_dreamcast_frame_export (
     logic [127:0] write_data;
 
     wire [9:0] last_source_row = fb_size[19:10];
-    wire field_mode = last_source_row == 10'd236 || last_source_row == 10'd237 ||
+    // 231 interleaved RGB565 rows use the normal 240-row slot with nine black rows.
+    wire short_rgb565 = last_source_row == 10'd230 && fb_depth == 2'd1 && fb_size[29:20] == 10'd321;
+    wire field_mode = short_rgb565 || last_source_row == 10'd236 || last_source_row == 10'd237 ||
                       last_source_row == 10'd239 ||
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
