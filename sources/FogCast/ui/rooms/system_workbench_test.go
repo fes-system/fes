@@ -156,6 +156,42 @@ func TestSystemWorkbenchNamesSavedMediaByRole(t *testing.T) {
 	}
 }
 
+// A port's catalog presentation names no media and no hint. The workbench
+// opens over its running game all the same (it failed on a DE25 kit when
+// Select was pressed in a Game Boy game).
+func TestSystemWorkbenchOpensOverARunningPort(t *testing.T) {
+	// The kit host's entry for a scanned cartridge is not in library pages.
+	entry := preparedComputer("fpga-cartridge", "Scanned cartridge", "mister.nes")
+	entry.Media = []hostclient.SlotMedia{{Unit: 0, Role: "blob", MediaID: strings.Repeat("b", 64)}}
+	open := func(t *testing.T, svc Services, gameID string) *Instance {
+		r := newRoom(t, examplePack(t, "example.system"), Options{
+			Services: svc, Width: 1280, Height: 720, InitialGameID: gameID, InitialCoreID: entry.CoreID, CorePresentations: presentationsWithPort,
+		})
+		r.SetSessionState("active")
+		r.SetOverlay(true)
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	host := &c64Host{fakeServices: fakeServices{details: map[string]hostclient.Game{entry.ID: entry}}}
+	host.snap.Session = &hostclient.SessionResult{ID: "port-session", State: "active", GameID: entry.ID}
+	r := open(t, host, entry.ID)
+	frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Stop machine") })
+	for _, want := range []string{"NES SETUP", "Scanned cartridge", "Media  ·  bbbbbbbb"} {
+		if !frameHas(frame, want) {
+			t.Fatalf("in-game menu of a port lacks %q:\n%s", want, frameText(frame))
+		}
+	}
+	r.Activate("resume")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionResumeSession {
+		t.Fatalf("resume %+v", acts)
+	}
+	// Without an entry the page still says what the system would take.
+	r = open(t, c64ServicesWithEmptyHardware{Services: &fakeServices{}}, "")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Media  ·  none saved") && frameHas(f, "Return to play") })
+}
+
 func TestSystemWorkbenchShowsMultipleSavedMediaSlots(t *testing.T) {
 	game := preparedComputer("multi-slot", "Multi PC", "fes.pc386")
 	game.PackageID = strings.Repeat("a", 64)

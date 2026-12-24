@@ -631,6 +631,230 @@ void overlap_directed() {
         b.snapshot();
     }
 }
+
+void store_and_unary_directed() {
+    constexpr Instruction fnstsw_ax{0x7e0, 0, 0, true};  // FNSTSW AX (DF E0)
+    constexpr Instruction fnstsw_m16{0x53d, 4, 0, true}; // FNSTSW m16 (DD /7)
+    constexpr Instruction fnstcw{0x13d, 4, 0, true};     // FNSTCW m16 (D9 /7)
+    constexpr Instruction fchs{0x1e0};
+    constexpr Instruction fabs_op{0x1e1};
+    constexpr Instruction fstp_st0{0x5d8};
+    // 1. stsw-nonblock: FCOM -> FNSTSW AX -> immediate FMUL/FLD/FXCH + FNSTSW m16 + FNSTCW + opcode invariance + flush
+    {
+        Bus b("stsw-nonblock");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.issue({0x0d1});          // FCOM ST(1)
+        const unsigned c0 = b.cycle;
+        b.issue(fnstsw_ax);
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL m32 4.0 (issues immediately behind QK_NOP)
+        b.issue(fld(0x3f800000u)); // 1.0
+        b.issue(fxch(1));
+        b.issue(fnstcw);
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_m16);
+        b.snapshot();
+        std::printf("STSW-NONBLOCK cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("stsw-flush");
+        b.issue(fld(0x40800000u));
+        b.drain();
+        const unsigned op_before = b.top.opcode_o;
+        b.issue(fnstsw_ax);
+        for (unsigned k = 0; k < 2; ++k) b.tick();
+        b.squash(fnstcw);
+        b.snapshot();
+        if (b.top.opcode_o != op_before)
+            throw std::runtime_error("FNSTSW/flush altered opcode");
+    }
+    {
+        Bus b("stsw-opcode-invariance");
+        b.issue(fld(0x40000000u));
+        b.issue(fnstsw_ax);
+        b.issue(fnstcw);
+        b.issue(fnstsw_m16);
+        b.snapshot();
+        // opcode must stay FLD m32 (0x105), never FNSTSW/FNSTCW
+        if (b.top.opcode_o != 0x105)
+            throw std::runtime_error("FNSTSW/FNSTCW overwrote opcode");
+    }
+    // 2. store-back2back: back-to-back FISTP, FSTP, FST+FXCH+FMUL, 5x FSTP, empty, flushes, unmasked fallback
+    {
+        Bus b("store-back2back-fistp");
+        for (uint32_t v : {0x40a00000u, 0xc0400000u, 0x3fc00000u, 0x41200000u, 0x41c80000u})
+            b.issue(fld(v));
+        b.drain();
+        const unsigned c0 = b.cycle;
+        for (int i = 0; i < 5; ++i) b.issue(fistp_m32); // fills QUEUE_DEPTH=4 + 5th
+        b.snapshot();
+        std::printf("STORE-B2B-FISTP cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("store-back2back-fstp");
+        for (uint32_t v : {0x3f800000u, 0x40000000u, 0x40400000u, 0x40800000u, 0x40a00000u})
+            b.issue(fld(v));
+        b.drain();
+        const unsigned c0 = b.cycle;
+        for (int i = 0; i < 5; ++i) b.issue(fstp);
+        b.snapshot();
+        std::printf("STORE-B2B-FSTP cycles=%u\n", b.cycle - c0);
+    }
+    {
+        Bus b("store-fst-fxch-fmul");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.drain();
+        b.issue(fst_m32);
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL 2.0
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        Bus b("store-empty-b2b");
+        b.issue(fld(0x40000000u));
+        b.drain();
+        b.issue(fstp);
+        b.issue(fstp); // empty stack
+        b.issue(fstp); // empty stack
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // Flush speculative 2nd store while 1st store commits at WB (sweep delay)
+        for (unsigned delay = 0; delay < 6; ++delay) {
+            Bus b("store-flush-mid-" + std::to_string(delay));
+            b.issue(fld(0x41200000u)); // 10.0
+            b.issue(fld(0x40400000u)); // 3.0
+            b.drain();
+            b.issue(fstp);
+            for (unsigned k = 0; k < delay; ++k) b.tick();
+            b.tick(&fstp);
+            b.squash(fistp_m32, delay == Bus::wb_delay - 1);
+            b.issue(fnstsw_ax);
+            b.snapshot();
+        }
+    }
+    {
+        // Unmasked CW store fallback (IM=0, PE=0)
+        Bus b("store-unmasked-cw");
+        b.issue(fld(0x3fc00000u)); // 1.5 (inexact as int)
+        b.issue({0x12d, 4, 0x035eu}); // FLDCW IM=0, PE=0
+        b.drain();
+        b.issue(fistp_m32);
+        b.snapshot();
+    }
+    // 3. store-pretake: FMUL->FISTP, FILD->FST, FXCH->FISTP, FSTP ST0->FSTP, FLD ST0->FST, FCOMP->FST
+    {
+        Bus b("store-pretake");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40000000u)); // 2.0
+        b.drain();
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL 4.0 -> 8.0
+        b.issue(fistp_m32);
+        b.issue(fild_m32(7u));
+        b.issue(fst_m32);
+        b.issue(fxch(1));
+        b.issue(fistp_m32);
+        b.issue(fld(0x41100000u)); // 9.0
+        b.issue(fld(0x41300000u)); // 11.0
+        b.issue(fstp_st0);
+        b.issue(fstp);
+        b.issue({0x1c0}); // FLD ST(0)
+        b.issue(fst_m32);
+        b.issue(fcomp_m32(0x41100000u));
+        b.issue(fst_m32);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    // 4. unary-p1-and-div: FLD ST(i)->FMUL (NORM/ZERO/NaN/Inf/Denorm), FCHS/FABS->FADD, p4_rf_wr collision, FSTP ST0, DC/DE FDIV/FDIVR
+    {
+        Bus b("unary-p1-normal-zero");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x00000000u)); // +0.0
+        b.issue({0x1c1});          // FLD ST(1) (3.0)
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL 2.0
+        b.issue(fchs);
+        b.issue({0x005, 1, 0x3f800000u}); // FADD 1.0
+        b.issue(fabs_op);
+        b.issue({0x005, 1, 0x40000000u}); // FADD 2.0
+        b.issue({0x1c1});          // FLD ST(1) (+0.0)
+        b.issue({0x00d, 1, 0x40800000u}); // FMUL 4.0 -> +0.0
+        b.issue(fchs);             // -0.0
+        b.issue({0x005, 1, 0x00000000u}); // FADD +0.0
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        Bus b("unary-p1-specials");
+        for (uint32_t bits : {0x7fc00000u, 0x7f800000u, 0x00000001u, 0xff800000u}) {
+            b.issue(fld(bits));
+            b.issue(fchs);
+            b.issue({0x005, 1, 0x3f800000u}); // FADD 1.0
+            b.issue(fabs_op);
+            b.issue({0x1c0}); // FLD ST(0)
+            b.issue(fstp);
+            b.issue(fstp);
+        }
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // Trigger p4_rf_wr colliding with p1.is_pass (FMUL/FADD in flight when FCHS enters p1)
+        Bus b("unary-p1-p4-collision");
+        b.issue(fld(0x40400000u)); // 3.0
+        b.issue(fld(0x40800000u)); // 4.0
+        b.issue(fld(0x40a00000u)); // 5.0
+        b.drain();
+        b.issue({0x00d, 1, 0x40000000u}); // FMUL m32 -> enters p1..p4
+        b.tick();
+        b.tick();
+        b.issue(fchs); // p1.is_pass collides with p4_rf_wr
+        b.issue(fabs_op);
+        b.issue({0x0c1}); // FADD ST(0), ST(1)
+        b.issue(fstp);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // FSTP ST(0) after FMUL and during FDIV
+        Bus b("unary-fstp0-overlap");
+        b.setup();
+        b.issue(div_st1);
+        b.issue(fstp_st0);
+        b.issue(fxch(1));
+        b.issue({0x00d, 1, 0x40000000u});
+        b.issue(fstp_st0);
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+    {
+        // DC F8..FF (FDIVR/FDIV ST(i), ST) and DE F8..FF (FDIVRP/FDIVP ST(i), ST) overlap + FXCH bypass
+        Bus b("dc-de-div-overlap");
+        b.setup();
+        b.issue({0x4f1}); // DC F1: FDIVR ST(1), ST
+        b.issue(fxch(2));
+        b.issue(fld(0x40400000u));
+        b.issue({0x00d, 1, 0x40000000u});
+        b.issue({0x6f9}); // DE F9: FDIVRP ST(1), ST
+        b.issue(fxch(1));
+        b.issue(fstp);
+        b.issue({0x4f9}); // DC F9: FDIV ST(1), ST
+        b.issue(fxch(2));
+        b.issue({0x6f1}); // DE F1: FDIVP ST(1), ST
+        b.issue(fstp);
+        b.issue(fnstsw_ax);
+        b.snapshot();
+    }
+}
 }
 
 int main(int argc, char **argv) {
@@ -642,6 +866,7 @@ int main(int argc, char **argv) {
         squashes();
         exceptions();
         overlap_directed();
+        store_and_unary_directed();
         for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
     } catch (const std::exception &error) {
         std::fprintf(stderr, "FAIL %s\n", error.what());

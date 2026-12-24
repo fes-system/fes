@@ -63,7 +63,7 @@ func TestHomeFamilyQueryPreservesMachinesAndReportsActualCap(t *testing.T) {
 			}))
 			defer server.Close()
 			svc := roomServices{client: NewClient(server.URL, server.Client())}
-			games, more, err := svc.QueryGames(context.Background(), hostclient.GameListQuery{Platform: "fpga", CoreIDs: []string{"fes.zx81"}, HomeFamily: true}, tc.max)
+			games, more, err := svc.QueryGames(context.Background(), hostclient.GameListQuery{Platforms: []string{"fpga"}, CoreIDs: []string{"fes.zx81"}, HomeFamily: true}, tc.max)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("err = %v", err)
 			}

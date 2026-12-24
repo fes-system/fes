@@ -17,8 +17,8 @@ namespace mister { namespace native {
 // count, the sizes of the button names and defaults, the NVRAM index and size,
 // and the picture's turn; {u32 index, u32 size} per download; the names; the
 // defaults; and the downloads in Main_MiSTer's order, ROMs then DIP switches (index 254).
-// The NVRAM words say where the core keeps high scores and settings; the
-// runtime does not save them yet.
+// The NVRAM words are the index the core takes its high scores or settings back
+// at and their size; no size means the core keeps none.
 // The turn is zero, or one more than a fes.mister-shell ASPECT rotation (0 to
 // 3). The host takes it from the MRA's rotation tag, and sends it only to a
 // core whose package declares fes.arcade.rotation.
@@ -35,6 +35,8 @@ struct MisterArcadeLoad {
 	std::string button_names, button_defaults;
 	std::vector<MisterArcadeDownload> downloads;
 	std::uint8_t turn = 0;
+	std::uint8_t nvram_index = 0;
+	std::size_t nvram_size = 0;
 };
 bool MisterArcadeStream(const std::vector<std::uint8_t>& stream);
 Error MisterArcadePlan(const std::vector<std::uint8_t>& stream, MisterArcadeLoad* load);

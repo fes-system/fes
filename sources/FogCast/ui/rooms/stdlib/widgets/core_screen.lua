@@ -39,7 +39,7 @@ local function variants()
   for _, v in ipairs(fam.variants) do
     out[#out + 1] = v
     seen[v.id] = true
-    if v.system and v.system ~= "" then sys[v.system] = true end
+    for _, s in ipairs(v.systems or {}) do sys[s] = true end
   end
   local extra = {}
   for _, row in ipairs(systems.rows) do
@@ -129,14 +129,14 @@ local games = {}
 --   kit_cores: core id -> installed kit core row (kit.cores), read with
 --     the machine rows; a core with no library entry starts from its package
 local lst = {PAGE = 50, KEEP = 6, machine_rows = {}, title_total = nil, pages = {}, letters = {}, seek = nil, row_at = {}, generation = 0}
--- cart_system is the system whose scanned cartridges the selected model
+-- cart_systems is the systems whose scanned cartridges the selected model
 -- lists: set only for a kit core that boots one cartridge image. Its games
--- are the library's rows of that system (the folders the kit scans), not
+-- are the library's rows of those systems (the folders the kit scans), not
 -- core entries, and they start through session.launch_cartridge.
-lst.cart_system = function()
+lst.cart_systems = function()
   if not (lst.carts and lst.carts[selected_core]) then return nil end
-  local sys = spec().system
-  return (sys and sys ~= "") and sys or nil
+  local played = spec().systems
+  return (played and played[1]) and played or nil
 end
 -- package_core is the selected model's installed kit core when it starts
 -- on its own: no library entry names it and it boots no cartridge.
@@ -655,7 +655,7 @@ local function readiness()
   end
   if c or game then return "Ready", "" end
   -- A cartridge console needs no set-up: only games in its folder.
-  if lst.cart_system() then return "No games yet", "Add games to its folder in Settings › Games folders." end
+  if lst.cart_systems() then return "No games yet", "Add games to its folder in Settings › Games folders." end
   return "Unavailable", "Not set up on this kit yet."
 end
 
@@ -934,7 +934,7 @@ local function left_buttons()
   if running_game() then
     out[#out + 1] = {id = "stop", label = "Stop the " .. name, enabled = true, fn = function() if live then session.stop(live) end end}
     out[#out + 1] = {id = "start", label = "Return to play", enabled = true, primary = true, fn = function() session.resume() end}
-  elseif game_count() == 0 and lst.cart_system() then
+  elseif game_count() == 0 and lst.cart_systems() then
     out[#out + 1] = {id = "start", label = "No games yet", enabled = false, primary = true}
   elseif lst.package_core() and not hardware_unavailable and state ~= "active" then
     local k = lst.package_core()
@@ -1147,7 +1147,7 @@ local function drive_part()
   else
     local role = drive_role(game)
     local lead = role == "disk" and (spec().drive or "Drive") or (role == "cassette" and "Cassette")
-      or ((role == "cartridge" or lst.cart_system()) and "Cartridge")
+      or ((role == "cartridge" or lst.cart_systems()) and "Cartridge")
       or (spec().disk and "Media" or spec().drive or "Cassette")
     local name = drive_name(game)
     -- Only a medium in the drive is tagged; an empty drive has nothing to save.
@@ -1503,10 +1503,10 @@ end
 -- for a game asked for by id the window of its title's letter.
 read_window = function(p)
   lst.pages[p] = "reading"
-  local generation, core, cart = lst.generation, selected_core, lst.cart_system()
+  local generation, core, cart = lst.generation, selected_core, lst.cart_systems()
   local q = {platform = "fpga", core_ids = {core}, core_entry_kind = "title", sort = "title",
     editions = true, limit = lst.PAGE, offset = p * lst.PAGE}
-  if cart then q = {platform = cart, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
+  if cart then q = {platforms = cart, sort = "title", editions = true, limit = lst.PAGE, offset = p * lst.PAGE} end
   library.window(q, function(page, err)
     if generation ~= lst.generation then return end
     library_loaded = true

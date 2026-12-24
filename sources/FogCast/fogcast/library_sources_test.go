@@ -182,7 +182,7 @@ func TestRemoteSourceIndexesThenLaunchesAndReplaysOffline(t *testing.T) {
 	if err != nil || !found || !origin.Pending || origin.MediaID != f.mediaID || origin.SourceID != "home" {
 		t.Fatalf("origin = %+v, %v, %v", origin, found, err)
 	}
-	page, err := f.store.QueryGames(ctx, catalog.Query{Platform: catalog.CorePlatform, Limit: 20})
+	page, err := f.store.QueryGames(ctx, catalog.Query{Platforms: []protocol.System{catalog.CorePlatform}, Limit: 20})
 	visible := false
 	for _, game := range page.Games {
 		visible = visible || game.ID == entry.GameID

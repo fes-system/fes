@@ -216,6 +216,11 @@ Error De25MisterShellSpi::WriteSectorBurst(const std::vector<std::uint16_t>& req
 	return Transfer(kUserIoTarget, request, nullptr, minor_ >= 11 && request.size() > 1, deadline);
 }
 
+Error De25MisterShellSpi::SetOsd(bool open, std::uint64_t deadline)
+{
+	return Exchange(kOsdTarget, {std::uint16_t(open ? 0x41 : 0x40)}, nullptr, deadline);
+}
+
 Error De25MisterShellSpi::Transfer(std::uint8_t target,
 	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
 	bool burst, std::uint64_t deadline)
@@ -224,6 +229,7 @@ Error De25MisterShellSpi::Transfer(std::uint8_t target,
 	std::uint32_t select = 0;
 	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
 	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
+	else if (target == kOsdTarget && HasOsd()) select = FesMisterShellGpOsdSelectMask;
 	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
 	// A burst sends the command word over GP, then the data words in banks the
 	// shell strobes into hps_io itself, with the target held selected.
@@ -1022,6 +1028,7 @@ void De25MisterShellCoreDriver::StopSd()
 	psx_.reset();
 	save_.reset();
 	disk_.reset();
+	nvram_.reset();
 }
 
 void De25MisterShellCoreDriver::StartSd()
@@ -1342,6 +1349,11 @@ void De25MisterShellCoreDriver::NameMedia(const std::string& extension)
 bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	if (MisterArcadeStream(bytes)) {
+		MisterArcadeLoad arcade;
+		return identified_ && shell_.HasOsd() && MisterArcadePlan(bytes, &arcade).ok() && arcade.nvram_size &&
+			arcade.nvram_size <= kMisterSaveMaximumBytes;
+	}
 	MisterMountEntry drive;
 	if (identified_ && Mounts(0, &drive)) {
 		MisterBootLoad boot;
@@ -1416,9 +1428,10 @@ Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, st
 	error = SendGame(bytes, save, deadline);
 	if (!error.ok()) {
 		disk_.reset();
+		nvram_.reset();
 		return error;
 	}
-	if (save && !disk_) save_.reset(new MisterSaveImage(*save));
+	if (save && !disk_ && !nvram_) save_.reset(new MisterSaveImage(*save));
 	if (save_ || disk_) StartSd();
 	return {};
 }
@@ -1463,7 +1476,7 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	file_sent_ = true;
 	turn_ = 0;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
-	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
+	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, save, deadline);
 	MisterBootLoad boot;
 	Error error = MisterBootPlan(bytes, &boot);
 	if (error.ok()) error = SendTime(deadline);
@@ -1640,7 +1653,8 @@ Error De25MisterShellCoreDriver::LoadNeoGeo(const std::vector<std::uint8_t>& con
 	return error;
 }
 
-Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& stream, std::uint64_t deadline)
+Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& stream,
+	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
 	MisterArcadeLoad load;
 	Error error = MisterArcadePlan(stream, &load);
@@ -1654,7 +1668,14 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 		if (!error.ok()) return error;
 		error = SendFile(download.index, stream.data() + download.offset, download.size, deadline);
 	}
-	return error.ok() ? Status(false, deadline) : error;
+	// The NVRAM goes last, as Main_MiSTer sends it. The core puts high scores
+	// into game RAM itself, once the game has set up its table there.
+	if (error.ok() && save && !save->empty())
+		error = SendFile(load.nvram_index, save->data(), std::min(save->size(), load.nvram_size), deadline);
+	if (error.ok()) error = Status(false, deadline);
+	if (error.ok() && save)
+		nvram_.reset(new ArcadeNvram{load.nvram_index, load.nvram_size, *save, shell_.NowMs()});
+	return error;
 }
 
 Error De25MisterShellCoreDriver::LoadPsxDisc(const std::vector<std::uint8_t>& bios,
@@ -1685,6 +1706,7 @@ Error De25MisterShellCoreDriver::ReadBackup(std::vector<std::uint8_t>* bytes, st
 	if (psx_) return ReadPsxCard(bytes, deadline);
 	if (save_) return ReadCartridgeSave(bytes, deadline);
 	if (disk_ && !disk_->read_only()) return ReadDisk(bytes, deadline);
+	if (nvram_) return ReadNvram(bytes, deadline);
 	return {ErrorCode::unsupported_interface, "cartridge backup unavailable", "media_data"};
 }
 
@@ -1725,6 +1747,46 @@ Error De25MisterShellCoreDriver::ReadDisk(std::vector<std::uint8_t>* bytes, std:
 	// A disk nobody has written has no save of its own.
 	if (error.ok()) *bytes = writes ? disk_->image() : disk_save_;
 	return error;
+}
+
+Error De25MisterShellCoreDriver::ReadNvram(std::vector<std::uint8_t>* bytes, std::uint64_t deadline)
+{
+	// Until a game has written its first table its RAM holds what its self
+	// test left there. With a save the core itself waits for the table.
+	constexpr std::uint64_t kFirstTableMs = 10000;
+	*bytes = nvram_->saved;
+	if (nvram_->saved.empty() && shell_.NowMs() - nvram_->started_ms < kFirstTableMs) return {};
+	// hiscore.v copies the scores out of game RAM when the menu opens, two
+	// passes of a few core clocks a byte with the game held.
+	const std::uint64_t copied = shell_.NowMs() + 20 + nvram_->size / 1024;
+	Error error = shell_.SetOsd(true, deadline);
+	while (error.ok() && shell_.NowMs() < copied) {
+		if (shell_.NowMs() >= deadline) error = Deadline();
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	const Error closed = shell_.SetOsd(false, deadline);
+	if (error.ok()) error = closed;
+	// Main_MiSTer's upload: the index, 0xaa for the direction, then a word out
+	// for each word in.
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x55, nvram_->index}, nullptr, deadline);
+	if (error.ok()) error = shell_.Exchange(kFileIoTarget, {0x53, 0xaa}, nullptr, deadline);
+	if (!error.ok()) return error;
+	std::vector<std::uint16_t> request(1 + (wide_ ? (nvram_->size + 1) / 2 : nvram_->size)), words;
+	request[0] = 0x54;
+	error = shell_.Exchange(kFileIoTarget, request, &words, deadline);
+	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
+	if (error.ok()) error = ended;
+	if (!error.ok()) return error;
+	std::vector<std::uint8_t> image;
+	for (std::size_t i = 1; i < words.size(); ++i) {
+		image.push_back(std::uint8_t(words[i]));
+		if (wide_) image.push_back(std::uint8_t(words[i] >> 8));
+	}
+	image.resize(nvram_->size);
+	// The core has copied nothing yet, or the game's table is still blank.
+	if (std::any_of(image.begin(), image.end(), [](std::uint8_t byte) { return byte != 0; }))
+		*bytes = nvram_->saved = std::move(image);
+	return {};
 }
 
 Error De25MisterShellCoreDriver::SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline)

@@ -39,7 +39,7 @@ func TestSystemBoundLibrarySurvivesCoreSwap(t *testing.T) {
 	mustComplete(t, scan)
 
 	win, err := store.QueryWindow(ctx, catalog.WindowQuery{
-		Query: catalog.Query{Platform: protocol.SystemGameBoy, Limit: 24},
+		Query: catalog.Query{Platforms: []protocol.System{protocol.SystemGameBoy}, Limit: 24},
 	})
 	if err != nil || win.Total != 1 || len(win.Games) != 1 {
 		t.Fatalf("QueryWindow = %+v, %v", win, err)

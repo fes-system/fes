@@ -819,6 +819,35 @@ func TestCartridgeCoreSkipsCoresWithoutACartridge(t *testing.T) {
 	}
 }
 
+// A Game Boy core whose catalog entry takes .gbc files plays the games of the
+// Game Boy Color folder too; one that takes .gb alone does not.
+func TestCartridgeCorePlaysASecondSystemByItsFileTypes(t *testing.T) {
+	pkg := strings.Repeat("a", 64)
+	for _, tc := range []struct {
+		extensions []string
+		color      bool
+	}{{[]string{".gbc", ".gb"}, true}, {[]string{".gb"}, false}} {
+		app := newTestApp(nil, 1280, 720)
+		app.SetCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{
+			CoreID: "mister.gameboy", System: "gb", Origin: corecatalog.OriginMiSTerPort,
+			MediaProfile: corecatalog.MediaProfileV2{Extensions: tc.extensions},
+		}}})
+		app.mu.Lock()
+		app.localInstallKnown = true
+		app.localInstalled = map[string]string{"mister.gameboy": pkg}
+		app.localCartridges = map[string]string{"mister.gameboy": pkg}
+		mono, monoOK := app.cartridgeCoreLocked("gb")
+		_, color := app.cartridgeCoreLocked("gbc")
+		_, named := app.cartridgePackageLocked("mister.gameboy", "gbc")
+		_, other := app.cartridgeCoreLocked("gba")
+		app.mu.Unlock()
+		app.Stop()
+		if !monoOK || mono != pkg || color != tc.color || named != tc.color || other {
+			t.Fatalf("%v: gb=%v gbc=%v named=%v gba=%v", tc.extensions, monoOK, color, named, other)
+		}
+	}
+}
+
 // The system view's Start names its model: that core's package plays a
 // cartridge only when it boots one and its catalog system is the game's.
 func TestCartridgePackageNamesTheChosenCore(t *testing.T) {

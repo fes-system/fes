@@ -833,10 +833,10 @@ func TestClientListsGamesWithPlatformSortAndSearch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	_, _, err := NewClient(server.URL, server.Client()).ListGames(context.Background(), hostclient.GameListQuery{
-		Limit:    50,
-		Platform: "snes",
-		Sort:     "system",
-		Q:        "mario & luigi",
+		Limit:     50,
+		Platforms: []string{"snes"},
+		Sort:      "system",
+		Q:         "mario & luigi",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -867,7 +867,7 @@ func TestListGamesEncodesFacetsAndHideFlags(t *testing.T) {
 		HidePrerelease: true,
 		HideHacks:      true,
 		Collection:     "continue",
-		Platform:       "snes",
+		Platforms:      []string{"snes"},
 	})
 	if err != nil {
 		t.Fatal(err)
