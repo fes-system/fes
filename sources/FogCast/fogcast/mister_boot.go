@@ -37,7 +37,9 @@ type misterBootROM struct {
 
 var misterBootROMs = map[string][]misterBootROM{
 	"mister.gba": {{ID: "gba_bios", Index: 0, Size: 16 << 10}},
-	"mister.nes": {{ID: "nes_fds_bios", Index: 0, Size: 8 << 10, Required: true, Extension: "fds"}},
+	// Kit test only, never merged: our probe boot ROM for the Mega Drive core.
+	"mister.megadrive": {{ID: "megadrive_probe", Index: 0, Size: 2 << 10}},
+	"mister.nes":       {{ID: "nes_fds_bios", Index: 0, Size: 8 << 10, Required: true, Extension: "fds"}},
 	"mister.svi328": {
 		{ID: "svi328_basic", Index: 0, Size: 32 << 10, Required: true},
 		{ID: "svi328_sv806_font", Index: 0x40, Size: 4 << 10},

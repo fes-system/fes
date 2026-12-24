@@ -1492,6 +1492,16 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 		error = SendFile(rom.index, bytes.data() + rom.offset, rom.size, deadline);
 		if (!error.ok()) return error;
 	}
+	// Kit test only, never merged: the Mega Drive core takes its TMSS setting
+	// (status bit 12) at reset, so turn it on before the cartridge resets it.
+	if (!boot.roms.empty() && CaseEqual(MisterCoreName(config_), "MegaDrive")) {
+		MisterOption boot_rom;
+		boot_rom.low = 12;
+		boot_rom.width = 1;
+		SetField(&status_, boot_rom, 1);
+		error = Status(false, deadline);
+		if (!error.ok()) return error;
+	}
 	std::uint16_t mask = 0;
 	error = OsdMask(&mask, deadline);
 	if (!error.ok()) return error;
