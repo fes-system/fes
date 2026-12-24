@@ -492,7 +492,7 @@ func drawPrefsWindowBody(dev gfx.Device, body wbRect, w *desktopWindow, ws Deskt
 		dev.FillRect(gfx.Rect{X: float32(body.X), Y: float32(body.Y), W: float32(body.W), H: float32(barH)}, wbPanelBG)
 		for _, btn := range buttons {
 			bg := wbPanelBG
-			if btn.ID == "pa-reboot" || btn.ID == "pa-poweroff" || btn.ID == "pa-ssh-disable" {
+			if btn.ID == "pa-reboot" || btn.ID == "pa-poweroff" || btn.ID == "pa-ssh-disable" || btn.ID == "pa-boot-rollback" {
 				bg = wbWarn
 			}
 			drawOutlinedBevel(dev, btn.Rect.X, btn.Rect.Y, btn.Rect.W, btn.Rect.H, bg, true)
