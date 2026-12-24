@@ -986,18 +986,18 @@ void FesGpCoreDriver::BeginSession()
 	keypad_ports_ = false;
 	observed_capabilities_ = 0;
 	observed_capabilities64_ = 0;
-	core_v2_ = false;
-	core_v2_overlay_ = false;
-	core_v2_gamepad_ = false;
-	core_v2_keypad_ = false;
-	core_v2_pointer_ = false;
-	core_v2_rom_load_ = false;
-	core_v2_removable_ = false;
-	core_v2_block_ = false;
-	core_v2_persist_ = false;
-	core_v2_wall_clock_ = false;
-	core_v2_video_info_ = {};
-	core_v2_unit_flags_ = {};
+	fes_core_ = false;
+	fes_core_overlay_ = false;
+	fes_core_gamepad_ = false;
+	fes_core_keypad_ = false;
+	fes_core_pointer_ = false;
+	fes_core_rom_load_ = false;
+	fes_core_removable_ = false;
+	fes_core_block_ = false;
+	fes_core_persist_ = false;
+	fes_core_wall_clock_ = false;
+	fes_core_video_info_ = {};
+	fes_core_unit_flags_ = {};
 	stream_info_ = {};
 	stream_verified_ = false;
 	stream_pending_ = false;
@@ -1023,7 +1023,7 @@ CoreDriverResult FesGpCoreDriver::Quiesce(const CoreDriverContext&,
 		(computer_ && (observed_capabilities_ & FesSimpleComputerCapabilityVideoSessionDisplay)) ||
 		(home_computer_ && (observed_capabilities_ & FesComputerCapabilityVideoSessionDisplay)) ||
 		(application_ && (observed_capabilities_ & FesApplicationCapabilityVideoSessionDisplay)) ||
-		(core_v2_ && core_v2_overlay_);
+		(fes_core_ && fes_core_overlay_);
 	if ((application_ && (observed_capabilities_ & FesApplicationCapabilityVideoMenuDisplay)) ||
 		session_plane) {
 		if ((computer_ || home_computer_ || session_plane) && gp_.Poisoned()) {
@@ -1047,8 +1047,8 @@ CoreDriverResult FesGpCoreDriver::Quiesce(const CoreDriverContext&,
 		static_cast<std::uint16_t>(FesGpGameplayHoldReset), deadline);
 	if (result.error.ok()) {
 		reset_held_ = true;
-		if (core_v2_ || home_computer_) {
-			// A computer/core v2 hold neutralizes every key row and all ports in
+		if (fes_core_ || home_computer_) {
+			// A computer/fes.core 2.0 hold neutralizes every key row and all ports in
 			// the core itself; the host input state is neutral from here on.
 			hid_rows_ = {};
 			hid_rows_known_ = true;
@@ -1063,7 +1063,7 @@ CoreDriverResult FesGpCoreDriver::Quiesce(const CoreDriverContext&,
 
 bool FesGpCoreDriver::OwnsAudio() const
 {
- return fpga_video_ && (core_v2_ ?
+ return fpga_video_ && (fes_core_ ?
   (observed_capabilities64_ & FesCoreCapabilityAudioPcmS16Stereo48k) != 0 :
   (observed_capabilities_ & FesComputerCapabilityAudioPcmS16Stereo48k) != 0);
 }
@@ -1087,18 +1087,18 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	stream_info_ = {};
 	Error error = gp_.Identify(*context.descriptor, deadline, &safe_to_quiesce,
 		&observed_capabilities_, &observed_capabilities64_);
-	core_v2_ = error.ok() && context.descriptor->abi.id == FesCoreABIID;
-	core_v2_overlay_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityVideoOverlay) != 0;
-	core_v2_gamepad_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityInputGamepad) != 0;
-	core_v2_keypad_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityInputKeypad) != 0;
-	core_v2_pointer_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityInputPointer) != 0;
-	core_v2_rom_load_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityStorageRomLoad) != 0;
-	core_v2_removable_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityStorageRemovable) != 0;
-	core_v2_block_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityStorageBlock) != 0;
-	core_v2_persist_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityPersistState) != 0;
-	core_v2_wall_clock_ = core_v2_ && (observed_capabilities64_ & FesCoreCapabilityRtcWallClock) != 0;
-	core_v2_video_info_ = {};
-	core_v2_unit_flags_ = {};
+	fes_core_ = error.ok() && context.descriptor->abi.id == FesCoreABIID;
+	fes_core_overlay_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityVideoOverlay) != 0;
+	fes_core_gamepad_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputGamepad) != 0;
+	fes_core_keypad_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputKeypad) != 0;
+	fes_core_pointer_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityInputPointer) != 0;
+	fes_core_rom_load_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityStorageRomLoad) != 0;
+	fes_core_removable_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityStorageRemovable) != 0;
+	fes_core_block_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityStorageBlock) != 0;
+	fes_core_persist_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityPersistState) != 0;
+	fes_core_wall_clock_ = fes_core_ && (observed_capabilities64_ & FesCoreCapabilityRtcWallClock) != 0;
+	fes_core_video_info_ = {};
+	fes_core_unit_flags_ = {};
 	computer_ = error.ok() && context.descriptor->abi.id == FesSimpleComputerABIID;
 	application_ = error.ok() && context.descriptor->abi.id == FesApplicationABIID;
 	media_ = computer_;
@@ -1120,7 +1120,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
  fpga_video_=error.ok()&&context.descriptor->target.platform=="de25_nano"&&
   ((home_computer_&&(context.descriptor->target.programming_profile=="de25-linux-computer-v1" ||
     (De25StaticEnabled() && context.descriptor->target.programming_profile=="de25-linux-static-computer-v1"))) ||
-   (core_v2_&&context.descriptor->target.programming_profile=="de25-core-v2"));
+   (fes_core_&&context.descriptor->target.programming_profile=="de25-core-v2"));
 	wall_clock_ = false;
 	pc386_machine_ = false;
 	pcxt_machine_ = false;
@@ -1140,15 +1140,15 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 	hid_rows_ = {};
 	hid_rows_known_ = false;
 	media_units_.clear();
-	if (core_v2_) {
-		controller_ports_ = core_v2_gamepad_;
-		keypad_ports_ = core_v2_keypad_;
+	if (fes_core_) {
+		controller_ports_ = fes_core_gamepad_;
+		keypad_ports_ = fes_core_keypad_;
 		keyboard_hid_ = (observed_capabilities64_ & FesCoreCapabilityInputKeyboard) != 0;
-		mouse_relative_ = core_v2_pointer_;
-		wall_clock_ = core_v2_wall_clock_;
+		mouse_relative_ = fes_core_pointer_;
+		wall_clock_ = fes_core_wall_clock_;
 		for (std::uint8_t idx = 0; idx < FesCoreVideoInfoWordCount && error.ok(); ++idx)
-			error = gp_.Exchange(FesCoreOpcodeVideoInfo, idx, 0, deadline, &core_v2_video_info_[idx]);
-		if (error.ok() && context.descriptor->has_media && (core_v2_rom_load_ || core_v2_removable_)) {
+			error = gp_.Exchange(FesCoreOpcodeVideoInfo, idx, 0, deadline, &fes_core_video_info_[idx]);
+		if (error.ok() && context.descriptor->has_media && (fes_core_rom_load_ || fes_core_removable_)) {
 			for (const auto& slot : context.descriptor->media.slots) {
 				if (slot.transport != "rom-load" && slot.transport != "removable") continue;
 				if (slot.target_index >= FesCoreMediaUnitCount) {
@@ -1181,7 +1181,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 						"HotSwap", std::to_string(flags));
 					break;
 				}
-				core_v2_unit_flags_[slot.target_index] = flags;
+				fes_core_unit_flags_[slot.target_index] = flags;
 				MediaUnitCapability unit;
 				unit.unit = slot.target_index;
 				unit.interface = slot.transport == "rom-load" ?
@@ -1198,7 +1198,7 @@ CoreDriverResult FesGpCoreDriver::Identify(const CoreDriverContext& context,
 				[](const MediaUnitCapability& a, const MediaUnitCapability& b) { return a.unit < b.unit; });
 		}
 		if (!error.ok()) {
-			core_v2_ = false;
+			fes_core_ = false;
 			media_units_.clear();
 		}
 	}
@@ -1428,21 +1428,21 @@ CoreDriverResult FesGpCoreDriver::SetButtons(const CoreDriverContext&,
 Error FesGpCoreDriver::SetController(std::uint8_t port, std::uint16_t buttons,
 	std::uint16_t keypad, std::uint64_t deadline)
 {
-	if (core_v2_) {
-		if (!core_v2_gamepad_ && buttons != 0)
+	if (fes_core_) {
+		if (!fes_core_gamepad_ && buttons != 0)
 			return {ErrorCode::unsupported_interface, "gamepad interface is inactive", "input"};
-		if (!core_v2_keypad_ && keypad != 0)
+		if (!fes_core_keypad_ && keypad != 0)
 			return {ErrorCode::unsupported_interface, "keypad interface is inactive", "input"};
 		if (port >= FesCoreGamepadPortCount)
 			return {ErrorCode::invalid_request, "invalid controller port", "input"};
-		if (core_v2_gamepad_) {
+		if (fes_core_gamepad_) {
 			std::uint16_t response = 0;
 			Error error = gp_.Exchange(FesCoreOpcodeGamepadButtons, port, buttons, deadline, &response);
 			if (error.ok() && response != 0)
 				error = {ErrorCode::io_failed, "invalid controller acknowledgement", "input"};
 			if (!error.ok()) return WithPhase(error, "input");
 		}
-		if (core_v2_keypad_) {
+		if (fes_core_keypad_) {
 			std::uint16_t response = 0;
 			Error error = gp_.Exchange(FesCoreOpcodeKeypadState, port, keypad, deadline, &response);
 			if (error.ok() && response != 0)
@@ -2223,12 +2223,12 @@ Error FesGpCoreDriver::CheckZx81SnapshotSaved(std::uint64_t deadline)
 Error FesGpCoreDriver::SendMouseRelative(std::int16_t dx, std::int16_t dy,
 	std::uint8_t buttons, std::uint64_t deadline)
 {
-	if ((!home_computer_ && !core_v2_) || !mouse_relative_)
+	if ((!home_computer_ && !fes_core_) || !mouse_relative_)
 		return {ErrorCode::unsupported_interface, "relative mouse is inactive", "input"};
-	if (buttons > (core_v2_ ? FesCorePointerButtonMask : FesComputerMouseButtonMask))
+	if (buttons > (fes_core_ ? FesCorePointerButtonMask : FesComputerMouseButtonMask))
 		return {ErrorCode::invalid_request, "invalid mouse buttons", "input"};
 	std::int32_t x = dx, y = dy;
-	const std::uint8_t op = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodePointerRelative) :
+	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodePointerRelative) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMouseRelative);
 	do {
 		const auto step_x = std::max(-128, std::min(127, x));
@@ -2263,7 +2263,7 @@ Error FesGpCoreDriver::ServiceKeyboard(std::uint64_t deadline, bool* pending)
 
 Error FesGpCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t deadline)
 {
-	if ((!home_computer_ && !core_v2_) || (!keyboard_hid_ && !keyboard_events_))
+	if ((!home_computer_ && !fes_core_) || (!keyboard_hid_ && !keyboard_events_))
 		return {ErrorCode::unsupported_interface, "keyboard HID is inactive", "input"};
 	if ((rows[0] & FesComputerKeyboardReservedRow0Mask) != 0 ||
 		(rows[FesComputerKeyboardModifierRow] & ~FesComputerKeyboardModifierMask) != 0)
@@ -2282,7 +2282,7 @@ Error FesGpCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t
 	// If the previous state is unknown, first neutralize keys then modifiers:
 	// a failed transaction can have reached the core despite the error.
 	hid_rows_known_ = false;
-	const std::uint8_t kbd_op = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeKeyboardHid) :
+	const std::uint8_t kbd_op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeKeyboardHid) :
 		static_cast<std::uint8_t>(FesComputerOpcodeKeyboardHid);
 	auto write_row = [&](std::uint8_t row, std::uint16_t value) -> Error {
 		std::uint16_t response = 0;
@@ -2327,7 +2327,7 @@ Error FesGpCoreDriver::SetKeyboardHid(const KeyboardHidRows& rows, std::uint64_t
 
 MediaUnitCapability* FesGpCoreDriver::FindMediaUnit(std::uint8_t unit)
 {
-	if (!home_computer_ && !core_v2_) return nullptr;
+	if (!home_computer_ && !fes_core_) return nullptr;
 	for (auto& candidate : media_units_)
 		if (candidate.unit == unit) return &candidate;
 	return nullptr;
@@ -2347,7 +2347,7 @@ Error FesGpCoreDriver::ComputerCommand(std::uint8_t opcode, std::uint8_t index,
 Error FesGpCoreDriver::ReadMediaInfo(std::uint8_t unit, std::uint64_t deadline,
 	LiveMediaInfo* info)
 {
-	const std::uint8_t op = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaInfo) :
+	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaInfo) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMediaInfo);
 	std::uint16_t words[FesComputerMediaInfoStateField + 1] = {};
 	for (std::uint8_t field = 0; field <= FesComputerMediaInfoStateField; ++field) {
@@ -2368,7 +2368,7 @@ Error FesGpCoreDriver::ReadMediaInfo(std::uint8_t unit, std::uint64_t deadline,
 Error FesGpCoreDriver::ReadMediaState(std::uint8_t unit, std::uint64_t deadline,
 	std::uint16_t* state)
 {
-	const std::uint8_t op = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaInfo) :
+	const std::uint8_t op = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaInfo) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMediaInfo);
 	return WithPhase(gp_.Exchange(op,
 		static_cast<std::uint8_t>(unit * FesComputerMediaInfoStride + FesComputerMediaInfoStateField),
@@ -2425,10 +2425,10 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 		static_cast<std::uint16_t>(media.size() >> 16),
 		static_cast<std::uint16_t>(media.crc32()),
 		static_cast<std::uint16_t>(media.crc32() >> 16)};
-	const std::uint8_t op_begin = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaBegin) : static_cast<std::uint8_t>(FesComputerOpcodeMediaBegin);
-	const std::uint8_t op_chunk = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaChunk) : static_cast<std::uint8_t>(FesComputerOpcodeMediaChunk);
-	const std::uint8_t op_data = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaData) : static_cast<std::uint8_t>(FesComputerOpcodeMediaData);
-	const std::uint8_t op_commit = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaCommit) : static_cast<std::uint8_t>(FesComputerOpcodeMediaCommit);
+	const std::uint8_t op_begin = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaBegin) : static_cast<std::uint8_t>(FesComputerOpcodeMediaBegin);
+	const std::uint8_t op_chunk = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaChunk) : static_cast<std::uint8_t>(FesComputerOpcodeMediaChunk);
+	const std::uint8_t op_data = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaData) : static_cast<std::uint8_t>(FesComputerOpcodeMediaData);
+	const std::uint8_t op_commit = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaCommit) : static_cast<std::uint8_t>(FesComputerOpcodeMediaCommit);
 	for (std::uint8_t word = 0; word < 4 && error.ok(); ++word) {
 		error = ComputerCommand(op_begin,
 			static_cast<std::uint8_t>(unit.unit * FesComputerMediaHeaderStride + word),
@@ -2468,7 +2468,7 @@ Error FesGpCoreDriver::TransferMediaUnit(MediaUnitCapability& unit,
 
 Error FesGpCoreDriver::AbandonMediaUnit(MediaUnitCapability& unit, std::uint64_t deadline)
 {
-	const std::uint8_t op_eject = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaEject) :
+	const std::uint8_t op_eject = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaEject) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMediaEject);
 	Error error = RecoverComputerMailbox(deadline);
 	if (error.ok())
@@ -2509,7 +2509,7 @@ Error FesGpCoreDriver::EjectMedia(std::uint8_t unit, std::uint64_t deadline)
 			"media unit is not declared by the active computer", "request"};
 	Error error = RecoverComputerMailbox(deadline);
 	if (!error.ok()) return error;
-	const std::uint8_t op_eject = core_v2_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaEject) :
+	const std::uint8_t op_eject = fes_core_ ? static_cast<std::uint8_t>(FesCoreOpcodeMediaEject) :
 		static_cast<std::uint8_t>(FesComputerOpcodeMediaEject);
 	error = ComputerCommand(op_eject, unit, 0, deadline);
 	// A completed rejection changes no endpoint state; an ambiguous one might.
@@ -2645,9 +2645,9 @@ Error FesGpCoreDriver::SetWallClock(const std::tm& local, std::uint64_t deadline
 	// An unsynced kit clock starts the machine at the floor; a leap second is
 	// held at 59.
 	const std::tm time = WallClockSynced(local) ? local : WallClockSyncedFloor();
-	const std::uint32_t max_year = core_v2_ ? FesCoreWallClockMaxYear : FesComputerWallClockMaxYear;
-	const std::uint32_t word_count = core_v2_ ? FesCoreWallClockWordCount : FesComputerWallClockWordCount;
-	const std::uint8_t opcode = static_cast<std::uint8_t>(core_v2_ ? FesCoreOpcodeWallClock : FesComputerOpcodeWallClock);
+	const std::uint32_t max_year = fes_core_ ? FesCoreWallClockMaxYear : FesComputerWallClockMaxYear;
+	const std::uint32_t word_count = fes_core_ ? FesCoreWallClockWordCount : FesComputerWallClockWordCount;
+	const std::uint8_t opcode = static_cast<std::uint8_t>(fes_core_ ? FesCoreOpcodeWallClock : FesComputerOpcodeWallClock);
 	if (time.tm_year + 1900 > static_cast<int>(max_year))
 		return {ErrorCode::invalid_request, "kit time is past the wall clock's range", "transport"};
 	const std::uint16_t words[] = {

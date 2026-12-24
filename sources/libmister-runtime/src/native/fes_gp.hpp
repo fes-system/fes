@@ -131,7 +131,7 @@ public:
 	std::uint32_t observed_capabilities() const { return observed_capabilities_; }
 	// Full 64-bit capability mask for fes.core 2.0 (lower 32 bits for v1 ABIs).
 	std::uint64_t observed_capabilities64() const { return observed_capabilities64_; }
-	bool core_v2() const { return core_v2_; }
+	bool fes_core() const { return fes_core_; }
 
 	// fes.computer. Rows that equal the last acknowledged state are not
 	// written; after Start every row is written once, in ascending order.
@@ -273,18 +273,18 @@ private:
 	bool keypad_ports_ = false;
 	std::uint32_t observed_capabilities_ = 0;
 	std::uint64_t observed_capabilities64_ = 0;
-	bool core_v2_ = false;
-	bool core_v2_overlay_ = false;
-	bool core_v2_gamepad_ = false;
-	bool core_v2_keypad_ = false;
-	bool core_v2_pointer_ = false;
-	bool core_v2_rom_load_ = false;
-	bool core_v2_removable_ = false;
-	bool core_v2_block_ = false;
-	bool core_v2_persist_ = false;
-	bool core_v2_wall_clock_ = false;
-	std::array<std::uint16_t, 8> core_v2_video_info_{};
-	std::array<std::uint16_t, 8> core_v2_unit_flags_{};
+	bool fes_core_ = false;
+	bool fes_core_overlay_ = false;
+	bool fes_core_gamepad_ = false;
+	bool fes_core_keypad_ = false;
+	bool fes_core_pointer_ = false;
+	bool fes_core_rom_load_ = false;
+	bool fes_core_removable_ = false;
+	bool fes_core_block_ = false;
+	bool fes_core_persist_ = false;
+	bool fes_core_wall_clock_ = false;
+	std::array<std::uint16_t, 8> fes_core_video_info_{};
+	std::array<std::uint16_t, 8> fes_core_unit_flags_{};
 	MediaStreamInfo stream_info_;
 	bool stream_verified_ = false;
 	bool stream_pending_ = false;

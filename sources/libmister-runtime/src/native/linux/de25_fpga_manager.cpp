@@ -35,7 +35,7 @@ namespace {
 bool AllocatedScanout(ProgrammingProfile profile) {
     return profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_dreamcast_v1 ||
            profile == ProgrammingProfile::de25_linux_computer_v1 || profile == ProgrammingProfile::de25_mister_shell_v1 ||
-           profile == ProgrammingProfile::de25_core_v2;
+           profile == ProgrammingProfile::de25_core;
 }
 constexpr const char* kOverlay = "fes-runtime";
 constexpr const char* kFirmware = "fes-runtime-core.rbf";
@@ -1047,7 +1047,7 @@ public:
             profile != ProgrammingProfile::de25_linux_dreamcast_v1 &&
             profile != ProgrammingProfile::de25_linux_computer_v1 &&
             profile != ProgrammingProfile::de25_mister_shell_v1 &&
-            profile != ProgrammingProfile::de25_core_v2)
+            profile != ProgrammingProfile::de25_core)
             return {Failure("programming profile is not DE25 HPS-first"), false};
         const auto normal = AllocatedScanout(profile) ?
             De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
@@ -1056,7 +1056,7 @@ public:
               (profile == ProgrammingProfile::de25_linux_computer_v1 ||
                profile == ProgrammingProfile::de25_linux_dreamcast_v1 ||
                profile == ProgrammingProfile::de25_mister_shell_v1 ||
-               profile == ProgrammingProfile::de25_core_v2)) &&
+               profile == ProgrammingProfile::de25_core)) &&
             !((selected == De25OverlayProfile::static_expansion_base ||
                selected == De25OverlayProfile::persistent_hdmi_pr_base) &&
               profile == ProgrammingProfile::de25_linux_computer_v1))
@@ -1250,7 +1250,7 @@ NativeResult LinuxDe25FpgaManager::ProgramWindowMachine(const Artifact& a, Progr
     if (p != ProgrammingProfile::de25_linux_computer_v1 &&
         p != ProgrammingProfile::de25_linux_dreamcast_v1 &&
         p != ProgrammingProfile::de25_mister_shell_v1 &&
-        p != ProgrammingProfile::de25_core_v2)
+        p != ProgrammingProfile::de25_core)
         return {{ErrorCode::unsupported_programming_profile, "profile has no DE25 allocated capture window", "admission"}, false};
     return impl_->Program(a, p, d, De25OverlayProfile::allocated_scanout_window, "");
 }

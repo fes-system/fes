@@ -4003,7 +4003,7 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 	driver.BeginSession();
 	CoreDriverResult res = driver.Identify(ctx, 1000);
 	assert(res.error.ok());
-	assert(driver.core_v2());
+	assert(driver.fes_core());
 	assert(driver.observed_capabilities64() == mmio.caps);
 	assert(driver.media_units().size() == 2);
 	assert(driver.media_units()[0].unit == 0 && driver.media_units()[0].interface.id == FesCoreInterfaceStorageRomLoadID);

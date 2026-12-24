@@ -1344,11 +1344,11 @@ Capabilities NativeHardware::capabilities() const
   }
   if (fes_gp_driver_ && menu_display_ && menu_window_) {
    result.programming_profiles.push_back("de25-core-v2");
-   SupportedABI core_v2;
-   core_v2.id = generated::FesCoreABIID;
-   core_v2.major = generated::FesCoreABIMajor;
-   core_v2.minor = generated::FesCoreABIMinor;
-   core_v2.interfaces = {
+   SupportedABI fes_core;
+   fes_core.id = generated::FesCoreABIID;
+   fes_core.major = generated::FesCoreABIMajor;
+   fes_core.minor = generated::FesCoreABIMinor;
+   fes_core.interfaces = {
     {generated::FesCoreInterfaceAudioHostPcmID, 1, 0},
     {generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
     {"fes.fabric.de25-scanout", 1, 3},
@@ -1366,14 +1366,14 @@ Capabilities NativeHardware::capabilities() const
     {generated::FesCoreInterfaceVideoScanoutID, 1, 0},
    };
    if (HpsDdrAvailable()) {
-    core_v2.interfaces.push_back({"fes.capture.de25-native", 1, 0});
-    core_v2.interfaces.push_back({"fes.fabric.de25-hps-window", 1, 0});
-    core_v2.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
-    core_v2.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
+    fes_core.interfaces.push_back({"fes.capture.de25-native", 1, 0});
+    fes_core.interfaces.push_back({"fes.fabric.de25-hps-window", 1, 0});
+    fes_core.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
+    fes_core.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
    }
-   std::sort(core_v2.interfaces.begin(), core_v2.interfaces.end(),
+   std::sort(fes_core.interfaces.begin(), fes_core.interfaces.end(),
     [](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
-   result.abis.push_back(std::move(core_v2));
+   result.abis.push_back(std::move(fes_core));
   }
   if (de25_menu_driver_ && menu_display_ && menu_window_) {
    const bool has_dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1) != nullptr;
@@ -1737,11 +1737,11 @@ Capabilities NativeHardware::capabilities() const
 			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
 		result.abis.insert(result.abis.begin(), std::move(computer_11));
 		result.abis.insert(result.abis.begin(), std::move(computer_io));
-		SupportedABI core_v2;
-		core_v2.id = generated::FesCoreABIID;
-		core_v2.major = generated::FesCoreABIMajor;
-		core_v2.minor = generated::FesCoreABIMinor;
-		core_v2.interfaces = {
+		SupportedABI fes_core;
+		fes_core.id = generated::FesCoreABIID;
+		fes_core.major = generated::FesCoreABIMajor;
+		fes_core.minor = generated::FesCoreABIMinor;
+		fes_core.interfaces = {
 			{generated::FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0},
 			{generated::FesCoreInterfaceInputGamepadID, 1, 0},
 			{generated::FesCoreInterfaceInputKeyboardID, 1, 0},
@@ -1754,18 +1754,18 @@ Capabilities NativeHardware::capabilities() const
 			{generated::FesCoreInterfaceVideoScanoutID, 1, 0},
 		};
 		if (fpga_.BootHpsDdrLayout()) {
-			core_v2.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
-			if (disk_window_) core_v2.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
+			fes_core.interfaces.push_back({generated::FesCoreInterfaceMemoryHpsDdrID, 1, 0});
+			if (disk_window_) fes_core.interfaces.push_back({generated::FesCoreInterfaceStorageBlockID, 1, 0});
 			if (menu_display_ && menu_window_) {
-				core_v2.interfaces.push_back({generated::FesCoreInterfaceAudioHostPcmID, 1, 0});
-				core_v2.interfaces.push_back({generated::FesCoreInterfaceVideoBlitterID, 1, 0});
-				core_v2.interfaces.push_back({generated::FesCoreInterfaceVideoOverlayID, 1, 0});
-				core_v2.interfaces.push_back({kDisplayPlaneInterfaceID, generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceAudioHostPcmID, 1, 0});
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceVideoBlitterID, 1, 0});
+				fes_core.interfaces.push_back({generated::FesCoreInterfaceVideoOverlayID, 1, 0});
+				fes_core.interfaces.push_back({kDisplayPlaneInterfaceID, generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
 			}
 		}
-		std::sort(core_v2.interfaces.begin(), core_v2.interfaces.end(),
+		std::sort(fes_core.interfaces.begin(), fes_core.interfaces.end(),
 			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
-		result.abis.push_back(std::move(core_v2));
+		result.abis.push_back(std::move(fes_core));
 		std::sort(result.abis.begin(), result.abis.end(),
 			[](const SupportedABI& a, const SupportedABI& b) {
 				if (a.id != b.id) return a.id < b.id;
@@ -3705,7 +3705,7 @@ HardwareResult NativeHardware::LoadCoreInternal(
 	if (!error.ok()) return {error, false, ""};
 	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
   admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 ||
-  admitted->profile_ == ProgrammingProfile::de25_core_v2 || static_load;
+  admitted->profile_ == ProgrammingProfile::de25_core || static_load;
 	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
 	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
 		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||

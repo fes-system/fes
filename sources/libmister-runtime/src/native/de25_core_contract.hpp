@@ -456,7 +456,7 @@ inline Error CheckCoreV2Slots(const CoreDescriptor& descriptor, bool has_rom_loa
 	}
 	return {};
 }
-// Unified native core ABI (fes.core 2.0) on DE25 (de25-core-v2).
+// Unified native core ABI (fes.core 2.0) on DE25 profile.
 inline Error CheckDe25CoreV2Contract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
