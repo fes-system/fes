@@ -120,7 +120,7 @@ module fes_pll_soak #(
         charge[i] = 16'd0;
     end
     reg [67:0] was = 68'd0;
-    reg [5:0]  shown = 6'd0;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [5:0]  shown = 6'd0;
     reg [67:0] show = 68'd0;
     reg [15:0] show_charge = 16'd0;
     wire [5:0] entry = {part, setting};
@@ -243,20 +243,22 @@ module fes_pll_soak #(
     end
 
     // ---------------------------------------------------------- the report
+    // Its registers take every clear through their logic, as hps_io's pcnt does: one net on both a clear and an
+    // enable is what LNT-30010 refuses, and sending was one.
     function [7:0] hexc;
         input [3:0] n;
         hexc = n < 4'd10 ? 8'h30 + {4'd0, n} : 8'h57 + {4'd0, n};
     endfunction
     localparam integer DIVISOR = CLOCK_HZ / BAUD;
     localparam [31:0] LAST_TICK = DIVISOR - 1;
-    reg [95:0] held = 96'd0;                     // 24 digits, the first one on top
-    reg        header = 1'b1, sending = 1'b0, skip = 1'b0;
-    reg [4:0]  char = 5'd0;                      // 0 "H" or "S", 1 "=", 2..25 digits, 26 newline
-    reg [3:0]  bit_index = 4'd0;                 // 0 start, 1..8 data, 9 stop
-    reg [15:0] tick = 16'd0;
-    reg [31:0] gap = 32'd0;
-    reg [2:0]  fetch = 3'd0;
-    reg        line_out = 1'b1;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [95:0] held = 96'd0;                     // 24 digits, the first one on top
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg        header = 1'b1, sending = 1'b0, skip = 1'b0;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [4:0]  char = 5'd0;                      // 0 "H" or "S", 1 "=", 2..25 digits, 26 newline
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [3:0]  bit_index = 4'd0;                 // 0 start, 1..8 data, 9 stop
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [15:0] tick = 16'd0;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [31:0] gap = 32'd0;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg [2:0]  fetch = 3'd0;
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg        line_out = 1'b1;
     assign txd = line_out;
     wire [7:0] now = char == 5'd0 ? (header ? 8'h48 : 8'h53) : char == 5'd1 ? 8'h3d : char == 5'd26 ? 8'h0a : hexc(held[95:92]);
     always @(posedge clk) begin
