@@ -236,13 +236,16 @@ module zx81_machine #(
         {addr[12:9] + (addr[13] & ram_data_latch[7] & addr[8]), ram_data_latch[5:0], row_counter};
     wire rom_e = ~addr[14] & ~addr[13] & (~addr[12] | ~zx80) & low16k_e & ~bus_romcs;
     wire [7:0] rom_out, builtin_rom_out;
-    // The ZX80's 4 KiB ROM is the low half of the 8 KiB image.
     assign rom_address = {rom_a[12] & ~zx80, rom_a[11:0]};
+    // The internal image holds both ROMs: the 8 KiB ZX81/Timex ROM, then the
+    // ZX80's 4 KiB ROM at 8192. An external ROM owner sees rom_address and
+    // supplies the selected model's own image.
+    wire [13:0] image_address = {zx80, rom_address};
     assign rom_out = EXTERNAL_ROM ? external_rom_data : builtin_rom_out;
 `ifdef FES_ZX81_ROM_LINK
     zx81_rom_link rom (
         .clk(clk_sys),
-        .address(rom_address),
+        .address(image_address),
         .data(builtin_rom_out)
     );
 `else
@@ -250,7 +253,7 @@ module zx81_machine #(
     // (scripts/zx81_rom.py); empty leaves the ROM blank.
     zx81_dpram #(.ADDRWIDTH(14), .NUMWORDS(16384), .MEM_INIT_FILE(FIRMWARE_INIT)) rom (
         .clock(clk_sys),
-        .address_a({1'b0, rom_address}),
+        .address_a(image_address),
         .data_a(8'h00),
         .wren_a(1'b0),
         .q_a(builtin_rom_out),

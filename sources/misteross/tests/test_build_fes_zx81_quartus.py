@@ -33,17 +33,18 @@ def pll_report(system="52.224", audio="12.288", pixel="74.249999") -> str:
     return out
 
 
-def fit_report(model="zx81", *, mlab="0", dsp="3", lane_location=None, lane_mif=None, extra_ram=None,
+def fit_report(*, mlab="0", dsp="3", lane_location=None, lane_mif=None, extra_ram=None, extra_lane=False,
                pin_standard="3.3-V LVTTL") -> str:
-    machine = producer.model_for(model)
     rule = "+------+------+-------------+-----+----------+\n"
     rams = []
-    for lane, location in enumerate(producer.lane_locations(machine)):
+    for lane, location in enumerate(producer.LANE_LOCATIONS):
         if lane == 0 and lane_location:
             location = lane_location
         mif = lane_mif if lane == 0 and lane_mif else f"zx81_rom_lane{lane}.mif"
         rams.append((f"zx81_machine:machine|zx81_rom_link:rom|zx81_rom_lane_quartus:lane{lane}|altsyncram:rom|ALTSYNCRAM",
                      "ROM", "1", mif, location))
+    if extra_lane:
+        rams.append((rams[0][0].replace("lane0", "lane12"), "ROM", "1", "zx81_rom_lane12.mif", "M10K_X5_Y50_N0"))
     rams.append(("zx81_machine:machine|zx81_dpram:save_ram|altsyncram:a|ALTSYNCRAM", "True Dual Port", "2",
                  "None", extra_ram or "M10K_X41_Y76_N0, M10K_X55_Y73_N0"))
     ram_table = ("; Fitter RAM Summary ;\n" + rule + "; Name ; Mode ; M10K blocks ; MIF ; Location ;\n" + rule
@@ -73,28 +74,33 @@ def vo_netlist(**overrides) -> str:
     return f"// post-fit\nmodule top();\ncyclonev_hps_interface_fpga2sdram \\memory|f2sdram (\n{body});\nendmodule\n"
 
 
-class ModelTests(unittest.TestCase):
-    def test_models_match_the_oss_producer(self) -> None:
+class IdentityTests(unittest.TestCase):
+    def test_identity_matches_the_oss_producer(self) -> None:
         from scripts import build_fes_zx81_oss as oss
-        self.assertEqual(set(producer.MODELS), set(oss.MODELS))
-        for key, model in producer.MODELS.items():
-            other = oss.MODELS[key]
-            for field in ("core_id", "name", "description", "version", "define", "rom_id", "rom_lanes",
-                          "rom_bytes", "lane_rows"):
-                self.assertEqual(getattr(model, field), getattr(other, field), (key, field))
+        for name in ("CORE_ID", "NAME", "DESCRIPTION", "VERSION", "ROM_ID", "ROM_BYTES"):
+            self.assertEqual(getattr(producer, name), getattr(oss, name), name)
+        self.assertEqual(producer.ROM_BYTES, 8192 + 4096)
 
-    def test_unknown_model_is_refused(self) -> None:
-        with self.assertRaisesRegex(BuildError, "model must be one of"):
-            producer.model_for("zx82")
+    def test_options_name_every_value_the_core_accepts(self) -> None:
+        import re
+        options = json.loads((ROOT / "cores/fes-zx81/fes/options.json").read_text())
+        self.assertEqual(options["layout"], "fes.machine.model")
+        top = (ROOT / "cores/fes-zx81/rtl/top.v").read_text()
+        for word, parameter in enumerate(("MODEL_MAX", "MEMORY_MAX")):
+            last = int(re.search(rf"\.{parameter}\(4'd(\d+)\)", top).group(1))
+            option = options["options"][word]
+            self.assertEqual(option["word"], word)
+            self.assertEqual([choice["value"] for choice in option["choices"]], list(range(last + 1)))
+        codes = re.findall(r"`define ZX81_MODEL_ID_(\w+) 2'd(\d)", (ROOT / "cores/fes-zx81/rtl/zx81_model.vh").read_text())
+        self.assertEqual({choice["id"]: choice["value"] for choice in options["options"][0]["choices"]},
+                         {name.lower(): int(value) for name, value in codes})
 
 
 class RegistryTests(unittest.TestCase):
-    def test_every_model_row_selects_this_producer(self) -> None:
-        for key, machine in producer.MODELS.items():
-            recipe = producer.selected_recipe(ROOT, machine.core_id)
-            self.assertEqual(producer.recipe_seeds(recipe), (1, 2, 3), key)
-            self.assertEqual(recipe["lock_path"], producer.LOCK)
-            self.assertEqual(recipe["producer_arguments"], ["--model", key])
+    def test_the_row_selects_this_producer(self) -> None:
+        recipe = producer.selected_recipe(ROOT)
+        self.assertEqual(producer.recipe_seeds(recipe), (1, 2, 3))
+        self.assertEqual(recipe["lock_path"], producer.LOCK)
 
     def test_registry_mismatch_is_refused(self) -> None:
         import shutil
@@ -106,7 +112,8 @@ class RegistryTests(unittest.TestCase):
             shutil.copytree(ROOT / "cores/fes-zx81", fake / "cores/fes-zx81", dirs_exist_ok=True)
             # The first match of each is the fes.zx81 row, the registry's first Lite row.
             for old, new, message in (
-                    ('producer_options = { model = "ts1000" }', 'producer_options = { model = "zx81" }', "must select"),
+                    ('producer_script = "scripts/build_fes_zx81_quartus.py"',
+                     'producer_script = "scripts/build_fes_zx81_oss.py"', "must select"),
                     ('version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"\nedition = "lite"',
                      'version = "Version 17.0.1 Build 1 01/01/2017 SJ Lite Edition"\nedition = "lite"',
                      "version differs"),
@@ -115,8 +122,7 @@ class RegistryTests(unittest.TestCase):
                 self.assertIn(old, text)
                 (fake.parents[1] / "config/core-recipes.toml").write_text(text.replace(old, new, 1))
                 with self.subTest(message), self.assertRaisesRegex(BuildError, message):
-                    model = "ts1000" if "select" in message else "zx81"
-                    producer.selected_recipe(fake, producer.model_for(model).core_id)
+                    producer.selected_recipe(fake)
 
 
     def test_parent_registry_must_be_committed(self) -> None:
@@ -179,10 +185,9 @@ class DatabaseTests(unittest.TestCase):
 
 
 class ProjectTests(unittest.TestCase):
-    def qsf(self, model="zx81", seed=1) -> str:
-        machine = producer.model_for(model)
-        return producer.project_qsf(ROOT, ROOT / "build/test-project", BUILD_ID, seed, machine,
-                                    producer.selected_recipe(ROOT, machine.core_id))
+    def qsf(self, seed=1) -> str:
+        return producer.project_qsf(ROOT, ROOT / "build/test-project", BUILD_ID, seed,
+                                    producer.selected_recipe(ROOT))
 
     def test_project_selects_the_quartus_rom_link_and_no_socket(self) -> None:
         text = self.qsf()
@@ -196,17 +201,13 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("SEED 1\n", text)
         self.assertIn(producer.I2C_SITE, text)
 
-    def test_each_model_pins_its_rom_lanes(self) -> None:
-        for key, model in producer.MODELS.items():
-            text = self.qsf(key)
-            for lane in range(8):
-                assignment = (f"set_location_assignment M10K_X5_Y{73 + lane}_N0 -to "
-                              f'"*|zx81_rom_link:rom|zx81_rom_lane_quartus:lane{lane}|*"')
-                self.assertEqual(assignment in text, lane < model.rom_lanes, (key, lane))
-            if model.define:
-                self.assertIn(f'VERILOG_MACRO "{model.define}=1"', text)
-            else:
-                self.assertNotIn("ZX81_MODEL_", text)
+    def test_project_pins_every_rom_lane(self) -> None:
+        text = self.qsf()
+        for lane, row in enumerate((*range(73, 81), *range(52, 56))):
+            self.assertIn(f"set_location_assignment M10K_X5_Y{row}_N0 -to "
+                          f'"*|zx81_rom_link:rom|zx81_rom_lane_quartus:lane{lane}|*"', text)
+        self.assertEqual(text.count("zx81_rom_lane_quartus:lane"), producer.ROM_LANES)
+        self.assertNotIn("ZX81_MODEL_", text)
 
     def test_project_writes_a_compressed_rbf(self) -> None:
         text = self.qsf()
@@ -214,31 +215,27 @@ class ProjectTests(unittest.TestCase):
         self.assertNotIn("ON_CHIP_BITSTREAM_DECOMPRESSION OFF", text)
 
     def test_canonical_qsf_ignores_build_id_seed_and_run_path(self) -> None:
-        machine = producer.model_for("zx81")
-        recipe = producer.selected_recipe(ROOT, machine.core_id)
+        recipe = producer.selected_recipe(ROOT)
         a_dir = ROOT / "build/a/signoff/seed-1"
         b_dir = ROOT / "build/somewhere/else/deeper/repeat/seed-2"
-        a = producer.canonical_qsf(producer.project_qsf(ROOT, a_dir, BUILD_ID, 1, machine, recipe), ROOT, a_dir)
-        b = producer.canonical_qsf(producer.project_qsf(ROOT, b_dir, "f" * 32, 2, machine, recipe), ROOT, b_dir)
+        a = producer.canonical_qsf(producer.project_qsf(ROOT, a_dir, BUILD_ID, 1, recipe), ROOT, a_dir)
+        b = producer.canonical_qsf(producer.project_qsf(ROOT, b_dir, "f" * 32, 2, recipe), ROOT, b_dir)
         self.assertEqual(a, b)
         self.assertNotIn(BUILD_ID, a)
         self.assertIn('"<ROOT>/cores/fes-zx81/quartus/zx81_rom_link.v"', a)
-        digest = producer.canonical_qsf_sha256(ROOT, machine, recipe)
+        digest = producer.canonical_qsf_sha256(ROOT, recipe)
         self.assertRegex(digest, "^[0-9a-f]{64}$")
-        other = producer.canonical_qsf_sha256(ROOT, producer.model_for("ts1500"), producer.selected_recipe(ROOT, "fes.ts1500"))
-        self.assertNotEqual(digest, other)
 
     def test_project_must_match_the_recorded_qsf(self) -> None:
         import tempfile
-        machine = producer.model_for("zx81")
-        recipe = producer.selected_recipe(ROOT, machine.core_id)
-        digest = producer.canonical_qsf_sha256(ROOT, machine, recipe)
+        recipe = producer.selected_recipe(ROOT)
+        digest = producer.canonical_qsf_sha256(ROOT, recipe)
         # The project must sit under the module root; build/ is untracked and may be absent.
         (ROOT / "build").mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
-            producer.write_project(ROOT, Path(directory) / "ok", BUILD_ID, 2, machine, recipe, digest)
+            producer.write_project(ROOT, Path(directory) / "ok", BUILD_ID, 2, recipe, digest)
             with self.assertRaisesRegex(BuildError, "differs from the canonical QSF"):
-                producer.write_project(ROOT, Path(directory) / "bad", BUILD_ID, 1, machine, recipe, "0" * 64)
+                producer.write_project(ROOT, Path(directory) / "bad", BUILD_ID, 1, recipe, "0" * 64)
 
     def test_uncompressed_rbf_is_refused(self) -> None:
         from types import SimpleNamespace
@@ -277,14 +274,13 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, "not a declared sign-off seed"):
             self.qsf(seed=4)
         with self.assertRaisesRegex(BuildError, "32 lowercase hexadecimal"):
-            machine = producer.model_for("zx81")
-            producer.project_qsf(ROOT, ROOT / "build/x", "XYZ", 1, machine, producer.selected_recipe(ROOT, machine.core_id))
+            producer.project_qsf(ROOT, ROOT / "build/x", "XYZ", 1, producer.selected_recipe(ROOT))
 
     def test_quartus_rom_link_keeps_the_lane_interface(self) -> None:
         text = (ROOT / producer.ROM_LINK).read_text()
         self.assertIn("module zx81_rom_link (", text)
-        self.assertIn("`ifdef ZX81_ROM_4K", text)
-        for lane in range(8):
+        self.assertIn("bank_d <= address[13:10]", text)
+        for lane in range(producer.ROM_LANES):
             self.assertIn(f'.INIT_FILE("zx81_rom_lane{lane}.mif")) lane{lane}', text)
         self.assertNotIn("MISTRAL_", text)
 
@@ -321,28 +317,22 @@ class EvidenceTests(unittest.TestCase):
             producer.quartus_timing_summary.validate_timing_report(MISS_REPORT, BuildError)
 
     def test_fit_evidence_accepts_pinned_blank_lanes(self) -> None:
-        for key in producer.MODELS:
-            evidence = producer.fit_evidence(fit_report(key), producer.model_for(key))
-            self.assertEqual(len(evidence["rom_lanes"]), producer.model_for(key).rom_lanes)
+        evidence = producer.fit_evidence(fit_report())
+        self.assertEqual(len(evidence["rom_lanes"]), producer.ROM_LANES)
 
     def test_fit_evidence_refusals(self) -> None:
-        machine = producer.model_for("zx81")
         cases = {
             "forbids MLAB": fit_report(mlab="640"),
             "display-plane DSP": fit_report(dsp="4"),
             "ROM lane 0 must be": fit_report(lane_location="M10K_X6_Y73_N0"),
             "ROM lane 0 must be one blank": fit_report(lane_mif="pattern.mif"),
             "shares a ROM lane block": fit_report(extra_ram="M10K_X5_Y80_N0"),
+            "more ROM lanes than": fit_report(extra_lane=True),
             "audio output HDMI_MCLK": fit_report(pin_standard="2.5 V"),
         }
         for message, report in cases.items():
             with self.subTest(message), self.assertRaisesRegex(BuildError, message):
-                producer.fit_evidence(report, machine)
-
-    def test_zx80_builds_only_four_lanes(self) -> None:
-        report = fit_report("zx81")
-        with self.assertRaisesRegex(BuildError, "more ROM lanes than it declares"):
-            producer.fit_evidence(report, producer.model_for("zx80"))
+                producer.fit_evidence(report)
 
 
 class NetlistTests(unittest.TestCase):
@@ -455,8 +445,8 @@ class JobTests(unittest.TestCase):
         with patch.object(producer, "build", side_effect=KeyboardInterrupt), \
                 patch("sys.stderr", new=io.StringIO()) as stderr, \
                 patch.object(producer.signal, "signal"):
-            self.assertEqual(producer.main(["--model", "zx80"]), 130)
-        self.assertIn("build-fes-zx81-quartus: FAILED zx80: interrupted", stderr.getvalue())
+            self.assertEqual(producer.main([]), 130)
+        self.assertIn("build-fes-zx81-quartus: FAILED: interrupted", stderr.getvalue())
 
     def test_disk_preflight(self) -> None:
         from unittest.mock import patch
@@ -482,19 +472,21 @@ class RecordTests(unittest.TestCase):
     def test_manifest_matches_the_oss_interfaces_without_the_socket(self) -> None:
         record = json.dumps({"repository": "https://github.com/fes-system/fes", "revision": "0" * 40,
                              "recipe_sha256": "0" * 64, "tools": {"quartus": "q"},
-                             "parameters": {"core_id": "fes.zx80", "model": "zx80"}}).encode()
+                             "parameters": {"core_id": "fes.zx81"}}).encode()
         payload = ROOT / producer.ROM_LINK
         from scripts.core_package import _decode_manifest
-        rom = {"id": "zx80-rom", "role": "firmware", "source_size": 4096, "file": "rom-map.json",
+        rom = {"id": "machine-rom", "role": "firmware", "source_size": 12288, "file": "rom-map.json",
                "size": 1, "sha256": "0" * 64}
         try:
-            fields = _decode_manifest(producer.manifest(record, payload, rom, producer.model_for("zx80")), payload.read_bytes())
+            fields = _decode_manifest(producer.manifest(record, payload, rom), payload.read_bytes())
         except Exception as error:  # noqa: BLE001 - schema details belong to core_package
             self.fail(f"manifest rejected: {error}")
         interfaces = [item["id"] for item in fields["interfaces"]]
-        self.assertNotIn("fes.media.zx81-tape-write", interfaces)
+        for name in ("fes.media.zx81-tape-write", "fes.persistence.words", "fes.machine.model"):
+            self.assertIn(name, interfaces)
+        self.assertEqual(fields["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
         self.assertNotIn("fes.expansion.zx81-bus", interfaces)
-        self.assertEqual(fields["rom"]["id"], "zx80-rom")
+        self.assertEqual(fields["rom"]["id"], "machine-rom")
 
 
 def _running(pid: int) -> bool:

@@ -19,8 +19,9 @@ except ImportError:
 
 
 DATABASE_FILES = ('data/m10k-mux.txt', 'libmistral/cvd-sx120f.cc', 'libmistral/cyclonev.h')
-ZX81_LANE_ROWS = tuple(range(73, 81))
-SMS_LANE_ROWS = tuple(range(32, 56)) + ZX81_LANE_ROWS
+# Lanes 0-7 hold the ZX81/Timex ROM, lanes 8-11 the ZX80's.
+ZX81_LANE_ROWS = (*range(73, 81), *range(52, 56))
+SMS_LANE_ROWS = (*range(32, 56), *range(73, 81))
 SG1000_LANE_ROWS = tuple(range(32, 48))
 # Lanes 0-7 hold the Coleco BIOS, lanes 8-23 the 16 KiB cartridge.
 COLECO_LANE_ROWS = tuple((5, row) for row in (*range(42, 50), *range(1, 15), 40, 41))
