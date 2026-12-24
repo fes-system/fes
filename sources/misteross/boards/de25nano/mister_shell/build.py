@@ -47,7 +47,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 # until the first has settled, and then calibrates itself, as Altera's guide says that it does.
 # "patient": as "none", but an attempt may take 2 s instead of 50 ms before the next one breaks it off.
 # "single": no second PLL. One IOPLL on the 50 MHz makes the Game Boy's clocks, 54 ppm off.
-PLL_START = "again"
+PLL_START = "patient"
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
