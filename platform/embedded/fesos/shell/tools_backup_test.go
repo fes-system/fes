@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"path"
 	"strings"
 	"testing"
@@ -297,6 +298,7 @@ func TestBackupRestoreRoundTripAndRejections(t *testing.T) {
 		{"fogcast", "fogcast/agent.json"},
 		{"backups", "FES/SAVES/backups/x.zip"},
 		{"ext4_badcase", "FESDATA3/fesos/prefs.json"},
+		{"wrong_rooms_dir", "fesdata3/fesos/rooms/old.json"},
 	}
 	for _, tc := range badCases {
 		payload := []byte("x")
@@ -317,5 +319,106 @@ func TestBackupRestoreRoundTripAndRejections(t *testing.T) {
 	}
 	if got := readMemFileStr(t, fsys, "FES/UPLOAD.BIN"); got != "protected-fit" {
 		t.Fatalf("protected file was modified: %q", got)
+	}
+}
+
+type failingBackupFS struct {
+	*memFS
+	statErr    map[string]error
+	readDirErr map[string]error
+}
+
+func (f *failingBackupFS) Stat(name string) (fs.FileInfo, error) {
+	if err, ok := f.statErr[name]; ok {
+		return nil, err
+	}
+	return f.memFS.Stat(name)
+}
+
+func (f *failingBackupFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if err, ok := f.readDirErr[name]; ok {
+		return nil, err
+	}
+	return f.memFS.ReadDir(name)
+}
+
+func TestBackupRoomsCaseSensitivityAndErrors(t *testing.T) {
+	ctx := context.Background()
+	fsys := newMemFS(true)
+	putMemFile(t, fsys, "fesdata3/rooms/arcade.json", []byte(`{"name":"Arcade"}`))
+	putMemFile(t, fsys, "fesdata3/fesos/rooms/ignored.json", []byte(`{"old":true}`))
+	putMemFile(t, fsys, "fesdata3/saves/Ab.BIN", []byte("upper-save"))
+	putMemFile(t, fsys, "fesdata3/saves/ab.BIN", []byte("lower-save"))
+
+	sess := NewSession(Config{
+		FS: fsys,
+		Tools: Tools{
+			Now: func() time.Time { return time.Date(2026, 12, 24, 5, 45, 0, 0, time.UTC) },
+		},
+	})
+
+	var out, errBuf bytes.Buffer
+	if rc := sess.Exec(ctx, "backup /FES/BACKUPS/CASE.ZIP", nil, &out, &errBuf); rc != 0 {
+		t.Fatalf("backup failed rc=%d stderr=%q", rc, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "3 file(s)") {
+		t.Fatalf("expected 3 files (room + 2 case-distinct saves), got %q", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if rc := sess.Exec(ctx, "restore -l /FES/BACKUPS/CASE.ZIP", nil, &out, &errBuf); rc != 0 {
+		t.Fatalf("restore -l failed rc=%d stderr=%q", rc, errBuf.String())
+	}
+	for _, want := range []string{"/fesdata3/rooms/arcade.json", "/fesdata3/saves/Ab.BIN", "/fesdata3/saves/ab.BIN"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("restore -l missing %s: %q", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "ignored.json") {
+		t.Fatalf("restore -l unexpectedly included legacy path: %q", out.String())
+	}
+
+	_ = fsys.RemoveFile(ctx, "fesdata3/rooms/arcade.json")
+	_ = fsys.RemoveFile(ctx, "fesdata3/saves/Ab.BIN")
+	_ = fsys.RemoveFile(ctx, "fesdata3/saves/ab.BIN")
+	out.Reset()
+	errBuf.Reset()
+	if rc := sess.Exec(ctx, "restore /FES/BACKUPS/CASE.ZIP", nil, &out, &errBuf); rc != 0 {
+		t.Fatalf("restore failed rc=%d stderr=%q", rc, errBuf.String())
+	}
+	if got := readMemFileStr(t, fsys, "fesdata3/rooms/arcade.json"); got != `{"name":"Arcade"}` {
+		t.Fatalf("room not restored: %q", got)
+	}
+	if got := readMemFileStr(t, fsys, "fesdata3/saves/Ab.BIN"); got != "upper-save" {
+		t.Fatalf("Ab.BIN not restored: %q", got)
+	}
+	if got := readMemFileStr(t, fsys, "fesdata3/saves/ab.BIN"); got != "lower-save" {
+		t.Fatalf("ab.BIN not restored: %q", got)
+	}
+
+	// Non-ErrNotExist Stat error must abort backup.
+	ioErr := errors.New("sd io failure")
+	statFail := &failingBackupFS{memFS: fsys, statErr: map[string]error{"FES/PREFS.JSON": ioErr}}
+	sessStatFail := NewSession(Config{FS: statFail})
+	out.Reset()
+	errBuf.Reset()
+	if rc := sessStatFail.Exec(ctx, "backup /FES/BACKUPS/FAIL1.ZIP", nil, &out, &errBuf); rc == 0 {
+		t.Fatal("expected Stat error to abort backup")
+	}
+	if !strings.Contains(errBuf.String(), "FES/PREFS.JSON") {
+		t.Fatalf("expected failing path in stderr, got %q", errBuf.String())
+	}
+
+	// Non-ErrNotExist ReadDir error must abort backup.
+	rdFail := &failingBackupFS{memFS: fsys, readDirErr: map[string]error{"fesdata3/saves": ioErr}}
+	sessRDFail := NewSession(Config{FS: rdFail})
+	out.Reset()
+	errBuf.Reset()
+	if rc := sessRDFail.Exec(ctx, "backup /FES/BACKUPS/FAIL2.ZIP", nil, &out, &errBuf); rc == 0 {
+		t.Fatal("expected ReadDir error to abort backup")
+	}
+	if !strings.Contains(errBuf.String(), "fesdata3/saves") {
+		t.Fatalf("expected failing dir in stderr, got %q", errBuf.String())
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -44,7 +45,7 @@ var backupAllowlistedFiles = []string{
 var backupAllowlistedDirs = []string{
 	"FES/SAVES",
 	"fesdata3/saves",
-	"fesdata3/fesos/rooms",
+	"fesdata3/rooms",
 }
 
 var backupProtectedPrefixes = []string{
@@ -74,6 +75,13 @@ type backupManifest struct {
 	Version int                   `json:"version"`
 	Created string                `json:"created,omitempty"`
 	Files   []backupManifestEntry `json:"files"`
+}
+
+func backupPathKey(rel string) string {
+	if strings.HasPrefix(rel, "fesdata3/") {
+		return rel
+	}
+	return strings.ToLower(rel)
 }
 
 func isAllowedBackupRelPath(rel string) bool {
@@ -222,7 +230,7 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 		if !isAllowedBackupRelPath(rel) {
 			return nil
 		}
-		key := strings.ToLower(rel)
+		key := backupPathKey(rel)
 		if _, dup := seen[key]; dup {
 			return nil
 		}
@@ -236,7 +244,14 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 
 	for _, rel := range backupAllowlistedFiles {
 		info, statErr := s.cfg.FS.Stat(rel)
-		if statErr != nil || info.IsDir() {
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			fmt.Fprintf(stderr, "backup: stat %s: %v\n", rel, statErr)
+			return 1
+		}
+		if info.IsDir() {
 			continue
 		}
 		if err := addCandidate(rel); err != nil {
@@ -255,7 +270,7 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 		}
 		entries, err := s.cfg.FS.ReadDir(rel)
 		if err != nil {
-			return nil
+			return fmt.Errorf("readdir %s: %w", rel, err)
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		for _, e := range entries {
@@ -279,7 +294,14 @@ func (s *Session) cmdBackup(ctx context.Context, args []string, stdout, stderr i
 
 	for _, dir := range backupAllowlistedDirs {
 		info, statErr := s.cfg.FS.Stat(dir)
-		if statErr != nil || !info.IsDir() {
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			fmt.Fprintf(stderr, "backup: stat %s: %v\n", dir, statErr)
+			return 1
+		}
+		if !info.IsDir() {
 			continue
 		}
 		if err := walkDir(dir, 0); err != nil {
@@ -538,7 +560,7 @@ func (s *Session) cmdRestore(ctx context.Context, args []string, stdout, stderr 
 			fmt.Fprintf(stderr, "restore: too many files (%d max)\n", maxBackupFiles)
 			return 1
 		}
-		key := strings.ToLower(clean)
+		key := backupPathKey(clean)
 		if _, dup := fileEntries[key]; dup {
 			fmt.Fprintf(stderr, "restore: duplicate entry %q in archive\n", zf.Name)
 			return 1
@@ -592,7 +614,7 @@ func (s *Session) cmdRestore(ctx context.Context, args []string, stdout, stderr 
 			fmt.Fprintf(stderr, "restore: invalid size %d for %q\n", entry.Size, entry.Path)
 			return 1
 		}
-		key := strings.ToLower(entry.Path)
+		key := backupPathKey(entry.Path)
 		if _, dup := manifestSeen[key]; dup {
 			fmt.Fprintf(stderr, "restore: duplicate manifest entry %q\n", entry.Path)
 			return 1
