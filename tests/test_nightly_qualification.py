@@ -1,6 +1,7 @@
 from dataclasses import replace
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -82,7 +83,13 @@ class RemoteBuildTest(unittest.TestCase):
             self.assertEqual(options[options.index(name) + 1], value)
         self.assertNotIn("--needs-toolchain", options)
         self.assertIn("core_dev.py prepare --board de25-nano --core fes.zx81 --output '{run}/package'", script)
-        self.assertIn("nightly-core-packages", script)
+        # The toolchains quartus_jobs authenticated, and no cache shared with pull requests.
+        run = "/data/projects/fes-quartus/runs/one"
+        shown = subprocess.check_output(["bash", "-c", script.replace("{run}", run).split("cd ../..")[0]
+                                         + 'echo "$FES_CORE_TOOLCHAIN_ROOT $FES_CACHE_ROOT"'], text=True,
+                                        env=dict(os.environ, QUARTUS_ROOTDIR="/q", FES_TOOLCHAIN_CACHE_ROOT="/tools",
+                                                 FES_CACHE_ROOT="/shared"))
+        self.assertEqual(shown.split(), ["/tools", "/data/projects/fes-quartus/nightly-cache"])
         self.assertNotIn("FES_DISTRIBUTION", script)
 
     def test_a_yosys_front_end_needs_a_host_with_that_toolchain(self):

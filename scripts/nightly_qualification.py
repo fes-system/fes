@@ -463,14 +463,15 @@ def remote_build(sha, recipe, output, seconds, native=None):
     """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
 
     quartus_jobs waits for a host with a free Pro slot and the memory for one
-    job, checks sha out there and holds the slot. Packages go to a cache of
-    their own: the host's shared one also has packages built from pull
-    requests, and a package records the revision that built it."""
+    job, checks sha out there and holds the slot. It uses the toolchains that
+    quartus_jobs checked, and a cache of its own for the rest: the host's
+    shared one also has packages built from pull requests, and a package
+    records the revision that built it."""
     lines = [
         "set -eu",
         'export FES_QUARTUS_PRO_ROOTDIR="$QUARTUS_ROOTDIR"',
-        'export FES_CACHE_ROOT="${FES_CACHE_ROOT:-$(dirname "$FES_TOOLCHAIN_CACHE_ROOT")}"',
-        'export FES_ARTIFACT_CACHE_ROOT="$FES_CACHE_ROOT/nightly-core-packages"',
+        'export FES_CORE_TOOLCHAIN_ROOT="$FES_TOOLCHAIN_CACHE_ROOT"',
+        'export FES_CACHE_ROOT="$(dirname "$(dirname {run})")/nightly-cache"',
         "cd ../..",
         *distribution_checkout(),
     ]
