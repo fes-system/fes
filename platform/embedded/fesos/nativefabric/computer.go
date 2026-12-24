@@ -262,9 +262,10 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 		(!c.standardCore && (offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset))
 	writeAllowed := offset == cg.FesDe25ComputerGpoOffset
 	if c.misterShell {
-		valid = offset&3 == 0 && offset <= cg.FesMisterShellUartOffset
+		valid = offset&3 == 0 && offset <= cg.FesMisterShellAudioCapPopOffset
 		writeAllowed = offset == cg.FesMisterShellControlOffset || offset == cg.FesMisterShellGpoOffset ||
-			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset
+			offset == cg.FesMisterShellDisplayOffset || offset == cg.FesMisterShellFaultOffset ||
+			offset == cg.FesMisterShellAudioCapCsrOffset
 	}
 	if c.retired || !valid || (write && !writeAllowed) {
 		return 0, errors.New("native fabric: computer aperture retired or access outside contract")
