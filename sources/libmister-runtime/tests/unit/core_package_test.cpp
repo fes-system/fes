@@ -857,6 +857,7 @@ void TestSharedFormat3IdentityAndManifestFixtures()
 		{"invalid-source-size-1025", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-0", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-263168", "maps/valid-basic.json", "", false},
+		{"invalid-nano-upload-over-bound", "maps/valid-nano-upload-16384.json", "", false},
 		{"invalid-rom-unknown-field", "maps/valid-basic.json", "", false},
 		{"invalid-rom-missing-field", "maps/valid-basic.json", "", false},
 		{"invalid-v2-with-rom", "maps/valid-basic.json", "", false},
@@ -1667,7 +1668,7 @@ void TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage()
   package.Add("manifest.toml",manifest);package.Add("core.rbf",payload);package.Add("rom-map.json",map);
   return OpenCorePackage(package.path,"",opened);
  };
- for(const int bytes:{1024,16384,32768,196608,262144}) {
+ for(const int bytes:{1024,16384,32768,196608,262144,524288,1048576}) {
   const std::string name="valid-nano-upload-"+std::to_string(bytes);
   OpenedCorePackage opened;
   assert(open(ReadFile(root+"manifests/"+name+".toml"),ReadFile(root+"maps/"+name+".json"),&opened).ok());

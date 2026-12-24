@@ -421,11 +421,14 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
-  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
-    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
-    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
-    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, attached pad list, and gamepad control legend alongside `usb`).
+  - **Hardware (BT / HDMI / Audio / USB & Input Tester):** tabbed management
+    for Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`),
+    HDMI (`hdmi status`, 8-bar/grayscale display Test Pattern,
+    confirmation-gated `hdmi reinit`), Audio (`audio status` reporting HDMI
+    48 kHz and PR-shell `0x4d41` FIFO state, plus `Test Left`, `Test Right`,
+    `Test Both`, and `L/R Sweep` running `audio test <mode>`), and USB/Input
+    (live cursor, mouse button, last gamepad command, attached pad list, and
+    gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated

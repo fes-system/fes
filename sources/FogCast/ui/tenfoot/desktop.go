@@ -134,7 +134,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
-				{ID: "win-hardware", Label: "Hardware (BT/HDMI/USB)"},
+				{ID: "win-hardware", Label: "Hardware (BT/HDMI/Audio/USB)"},
 				{ID: "win-system", Label: "System & Diagnostics"},
 				{ID: "win-fsck", Label: "Disk Check (fsck)"},
 				{Sep: true},
@@ -435,7 +435,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 		w = &desktopWindow{
 			ID:    id,
 			Kind:  winHardware,
-			Title: "Hardware (BT/HDMI/USB)",
+			Title: "Hardware (BT/HDMI/Audio/USB)",
 			X:     205 + off,
 			Y:     wbMenuBarH + 42 + off,
 			W:     minInt(760, sw-220),
@@ -831,7 +831,7 @@ func (a *App) loadSystemTabLocked(winID int, tab string) {
 	case "network":
 		cmds = []string{"net status", "ntp status"}
 	case "hardware":
-		cmds = []string{"usb", "hdmi status", "bt status"}
+		cmds = []string{"usb", "hdmi status", "audio status", "bt status"}
 	case "boot":
 		cmds = []string{"boot status", "ssh status", "core status"}
 	default:
@@ -1742,7 +1742,7 @@ func (a *App) loadHardwareTabLocked(winID int, tab string) {
 		return
 	}
 	switch tab {
-	case "bt", "hdmi", "usb":
+	case "bt", "hdmi", "audio", "usb":
 		w.Tab = tab
 	default:
 		w.Tab = "bt"
@@ -1756,9 +1756,12 @@ func (a *App) loadHardwareTabLocked(winID int, tab string) {
 	execFn := a.desktopSvc.Exec
 	curTab := w.Tab
 	cmd := "bt status"
-	if curTab == "hdmi" {
+	switch curTab {
+	case "hdmi":
 		cmd = "hdmi status"
-	} else if curTab == "usb" {
+	case "audio":
+		cmd = "audio status"
+	case "usb":
 		cmd = "usb"
 	}
 	w.Status = "Refreshing..."
