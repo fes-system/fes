@@ -219,7 +219,13 @@ public:
         const auto held = fill();
         assert(held > 0 && access(0x8c, 1) == 0x81);
         for (unsigned i = 0; i < 4; ++i) assert(audio_sample() == 0);
-        assert(fill() == held);
+        // Plasma Sword asks for all 96 raw symbols between pause and resume.
+        send(false, {0x40, 0, 0, 0, 100});
+        assert(access(0x9c, 1) == 0x48);
+        assert(access(0x80, 3) == 0x1200 && access(0x80, 3) == 0x6400);
+        for (unsigned i = 0; i < 48; ++i)
+            assert((access(0x80, 3) & 0xbfbf) == 0);
+        assert(access(0x9c, 1) == 0x40 && fill() == held);
         send(false, {0x20, 7});
         for (unsigned i = 513; i < 2 * 588; ++i)
             assert(audio_sample() == audio_pair(i % 588));

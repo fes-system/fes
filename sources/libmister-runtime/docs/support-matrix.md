@@ -31,6 +31,9 @@ including discarding a staged word in the Verilated mailbox and reading
 the next sector request from its first byte. These tests give no new
 hardware support status.
 
+Linux Dreamcast GET SCD format 0 has host checks for the synthesized Q
+position, CRC, allocation length and paused playback.
+
 The opt-in DE25 Dreamcast path has host and RTL simulation coverage for Q
 subcode, CD-DA playback, pause, resume, repeats and range changes. The
 native mixer simulations cover stereo routing and both DSP external

@@ -582,7 +582,8 @@ at `0x20010400`. Platform Designer crosses the MMIO transactions into the
 updates the drive interrupt, and presents one G1 DMA word at a time.
 The host advances the mounted image only after Holly accepts the word.
 Device reset discards staged DMA data and keeps the disc mounted.
-GET SCD format 1 reports the Q position. CD PLAY and pause/resume track
+The Linux host supplies the Q position as raw symbols in GET SCD format 0
+and as frame addresses in format 1. CD PLAY and pause/resume track
 the audio range and repeat count at 75 sectors per second. Native audio
 profiles deliver [CD audio](#cd-audio) to AICA.
 The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
