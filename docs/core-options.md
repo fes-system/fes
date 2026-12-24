@@ -129,8 +129,9 @@ range, label or ordered choices retires the previous field ID.
 
 ### Linux MiSTer sessions
 
-During play, press **Guide** or **Select** to open the system workbench,
-then **X** for **Core settings**. On a keyboard use **Home** then **O**.
+During play, press **Guide**, or hold **Select** alone for a second, to open
+the system workbench, then **X** for **Core settings**. A shorter press of
+Select belongs to the game. On a keyboard use **Home** then **O**.
 Press **B** once to return to the workbench and again to resume play. The kit
 offers **This game** when it has confirmed a library cartridge and **Core**
 for the shared defaults. Unavailable settings cannot be changed. Most changes

@@ -552,6 +552,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		lease:          lease,
 		storageMetrics: programBlockMetrics,
 		pkgStore:       openedPkgStore,
+		store:          store,
 		g:              activeGIC,
 		wdtSup:         wdtSup,
 		hdmiCtrl:       hdmiCtrl,

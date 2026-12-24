@@ -4,8 +4,8 @@ A new DE25-Nano starts from Terasic's factory flash, which loads the FPGA first.
 In that mode Linux can't load FPGA cores. FES needs the flash contents that start
 the processor first. This setup changes them once, from the SD card.
 
-**No image has this yet.** The start from the second firmware copy must be proven on
-a board first. The setup has never written to real hardware.
+Proven on two real boards on 2026-12-24: a new one changed itself from the setup page,
+and another started from the second firmware copy with the first one's first block blank.
 
 | Part | Where |
 | --- | --- |
@@ -44,10 +44,15 @@ a board first. The setup has never written to real hardware.
 The page is `http://fes-setup.local/`. The button works only for a request from the
 page itself (same origin, the board's own name or address) with a token that works
 once and for 15 minutes. Anyone on the same network can open the page and press it.
-Without a network, the user sets `INSTALL = yes` in `FLASH-SETUP.TXT` on the card.
+Without a network, the user sets `INSTALL = yes` in `FLASH-SETUP.TXT` on the card. The
+board writes that file at its first start. The user finds all this in
+`image/de25-nano/START-HERE.txt`, which is on the card and in the download's README.
 
-The light: slow blinking, waiting for the user; fast, writing, do not switch off;
-steady, done; three short flashes, a problem.
+The light, marked `HPS_LED`: slow blinking, waiting for the user; fast, writing, do
+not switch off; steady, done; three short flashes, a problem. The factory design blinks
+the green LED7 beside it about three times a second all the time. That design does not
+use HDMI and gives Linux no way to it, so nothing can be shown on the screen before the
+change.
 
 ## At each start
 

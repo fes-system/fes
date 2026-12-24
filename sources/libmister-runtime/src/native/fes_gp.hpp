@@ -67,7 +67,8 @@ public:
 	// Realign, then re-identify the same core.
 	Error Recover(const CoreDescriptor&, std::uint64_t absolute_deadline_ms) override;
 	Error Identify(const CoreDescriptor&, std::uint64_t absolute_deadline_ms,
-		bool* safe_to_quiesce = nullptr, std::uint32_t* observed_capabilities = nullptr);
+		bool* safe_to_quiesce = nullptr, std::uint32_t* observed_capabilities = nullptr,
+		std::uint64_t* observed_capabilities64 = nullptr);
 	// Non-blocking, non-poisoning 48 kHz interleaved stereo signed-16 PCM burst
 	// for the DE25 PR-shell MENU audio FIFO (0x1030c / 0x10308).
 	Error PlayMenuAudio(const std::int16_t* pcm48k_stereo, std::size_t frames);
@@ -128,6 +129,9 @@ public:
 	Error AbortMediaStream(std::uint64_t deadline);
 	// Word 7, and word 16 in bits 16..31 for a fes.computer 1.1 identity.
 	std::uint32_t observed_capabilities() const { return observed_capabilities_; }
+	// Full 64-bit capability mask for fes.core 2.0 (lower 32 bits for v1 ABIs).
+	std::uint64_t observed_capabilities64() const { return observed_capabilities64_; }
+	bool fes_core() const { return fes_core_; }
 
 	// fes.computer. Rows that equal the last acknowledged state are not
 	// written; after Start every row is written once, in ascending order.
@@ -268,6 +272,19 @@ private:
 	bool controller_ports_ = false;
 	bool keypad_ports_ = false;
 	std::uint32_t observed_capabilities_ = 0;
+	std::uint64_t observed_capabilities64_ = 0;
+	bool fes_core_ = false;
+	bool fes_core_overlay_ = false;
+	bool fes_core_gamepad_ = false;
+	bool fes_core_keypad_ = false;
+	bool fes_core_pointer_ = false;
+	bool fes_core_rom_load_ = false;
+	bool fes_core_removable_ = false;
+	bool fes_core_block_ = false;
+	bool fes_core_persist_ = false;
+	bool fes_core_wall_clock_ = false;
+	std::array<std::uint16_t, 8> fes_core_video_info_{};
+	std::array<std::uint16_t, 8> fes_core_unit_flags_{};
 	MediaStreamInfo stream_info_;
 	bool stream_verified_ = false;
 	bool stream_pending_ = false;

@@ -25,6 +25,12 @@ class FakeDispatch:
 
 
 class SimJobsTests(unittest.TestCase):
+    def setUp(self):
+        # The selection tests describe two local hosts, whatever the real list has.
+        hosts = mock.patch.object(sim_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev"))
+        hosts.start()
+        self.addCleanup(hosts.stop)
+
     def test_expand_targets_from_cores_and_explicit(self):
         smoke = sim_jobs.expand_targets(["pcxt"], [], tier="smoke")
         self.assertIn("sim-fes-pcxt-smoke", smoke)

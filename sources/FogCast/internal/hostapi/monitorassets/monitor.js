@@ -1,6 +1,7 @@
 import { VideoRenderer } from "./webgl_renderer.js";
 import { FESFStreamClient } from "./fesf_stream.js";
 import { FESAAudioClient } from "./fesa_audio.js";
+import { resolveDisplayAspect, fitDisplayBox } from "./aspect.js";
 
 const grid = document.getElementById("grid");
 const dock = document.getElementById("dock");
@@ -26,11 +27,23 @@ const TILE_DISPLAY_PREFS_KEY = "fogcast.monitor.tileDisplay.v1";
 const VALID_MODES = new Set(["raw", "mjpeg"]);
 const VALID_SOURCES = new Set(["auto", "raw", "display"]);
 const VALID_FPS = new Set(["5", "10", "15", "20", "30"]);
-const VALID_ASPECTS = new Set(["4-3", "native", "16-9", "fill"]);
+const VALID_ASPECTS = new Set(["auto", "4-3", "native", "16-9", "fill"]);
 const VALID_FILTERS = new Set(["pixelated", "smooth"]);
 const VALID_LAYOUTS = new Set(["grid", "compact"]);
-const ASPECT_CYCLE = ["", "4-3", "native", "16-9", "fill"];
+const ASPECT_CYCLE = ["", "auto", "4-3", "native", "16-9", "fill"];
 const ROTATION_CYCLE = [0, 90, 270];
+
+const screenToTile = new WeakMap();
+const screenResizeObserver = typeof ResizeObserver === "function"
+  ? new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const tile = screenToTile.get(entry.target);
+        if (tile && !tile.disposed) {
+          syncDisplayGeometry(tile);
+        }
+      }
+    })
+  : null;
 
 let globalPaused = false;
 let metersAll = false;
@@ -128,6 +141,7 @@ function saveTileDisplayPref(name, aspect, rot) {
 
 function aspectButtonLabel(aspect) {
   switch (aspect) {
+    case "auto": return "Auto";
     case "4-3": return "4:3";
     case "native": return "1:1";
     case "16-9": return "16:9";
@@ -381,66 +395,111 @@ function formatRate(bps) {
   return Math.round(bps / 1024) + " KB/s";
 }
 
-function syncMjpegTransform(tile) {
+function syncDisplayGeometry(tile) {
+  const mode = tile.aspectOverride || aspectSelect.value;
   const rot = tile.rotation || 0;
   const swapped = rot === 90 || rot === 270;
-  if (!swapped || modeSelect.value !== "mjpeg") {
+  const srcW = modeSelect.value === "raw"
+    ? (tile.lastFrameW || tile.videoStats.width || 0)
+    : (tile.img.naturalWidth || tile.lastFrameW || 0);
+  const srcH = modeSelect.value === "raw"
+    ? (tile.lastFrameH || tile.videoStats.height || 0)
+    : (tile.img.naturalHeight || tile.lastFrameH || 0);
+  const srcType = modeSelect.value === "raw"
+    ? (tile.lastFrameSource || tile.videoStats.source || "")
+    : "";
+  const resolved = tile.resolvedAspect || resolveDisplayAspect({
+    mode,
+    width: srcW,
+    height: srcH,
+    source: srcType,
+    coreId: tile.lastCoreName,
+    rotation: rot,
+  });
+  const sw = tile.screen.clientWidth;
+  const sh = tile.screen.clientHeight;
+  const box = fitDisplayBox(sw, sh, resolved.ratio, resolved.isFill);
+  if (box) {
+    tile.canvas.style.width = box.width + "px";
+    tile.canvas.style.height = box.height + "px";
+    tile.canvas.style.transform = "";
+    if (swapped) {
+      tile.img.style.width = box.height + "px";
+      tile.img.style.height = box.width + "px";
+      tile.img.style.transform = "translate(-50%, -50%) rotate(" + rot + "deg)";
+    } else {
+      tile.img.style.width = box.width + "px";
+      tile.img.style.height = box.height + "px";
+      tile.img.style.transform = "";
+    }
+  } else {
+    tile.canvas.style.width = "";
+    tile.canvas.style.height = "";
+    tile.canvas.style.transform = "";
     tile.img.style.width = "";
     tile.img.style.height = "";
     tile.img.style.transform = "";
-    return;
-  }
-  const sw = tile.screen.clientWidth;
-  const sh = tile.screen.clientHeight;
-  if (sw > 0 && sh > 0) {
-    tile.img.style.width = sh + "px";
-    tile.img.style.height = sw + "px";
-    tile.img.style.transform = "rotate(" + rot + "deg)";
   }
 }
 
 function updateTileDisplayButtons(tile) {
+  const resolvedLabel = tile.resolvedAspect && tile.resolvedAspect.label ? tile.resolvedAspect.label : "";
   tile.aspectBtn.textContent = aspectButtonLabel(tile.aspectOverride);
   tile.aspectBtn.classList.toggle("is-on", tile.aspectOverride !== "");
-  tile.aspectBtn.title = tile.aspectOverride
-    ? ("Per-tile aspect: " + tile.aspectOverride + " (click to cycle)")
-    : "Per-tile aspect override (using global)";
+  if (tile.aspectOverride) {
+    tile.aspectBtn.title = "Per-tile aspect: " + tile.aspectOverride +
+      (resolvedLabel ? " (" + resolvedLabel + ")" : "") + " (click to cycle)";
+  } else {
+    tile.aspectBtn.title = "Per-tile aspect override (using global: " + aspectSelect.value +
+      (resolvedLabel ? ", " + resolvedLabel : "") + ")";
+  }
   tile.rotBtn.textContent = tile.rotation + "°";
   tile.rotBtn.classList.toggle("is-on", tile.rotation !== 0);
   tile.rotBtn.title = "Rotate display (" + tile.rotation + "° CW)";
 }
 
 function applyAspectAndFilter(tile) {
-  const aspect = tile.aspectOverride || aspectSelect.value;
+  const mode = tile.aspectOverride || aspectSelect.value;
   const filter = filterSelect.value;
   const rot = tile.rotation || 0;
   const swapped = rot === 90 || rot === 270;
-  tile.screen.classList.remove("aspect-4-3", "aspect-16-9", "aspect-native", "aspect-fill", "rot-90", "rot-270");
-  tile.screen.classList.add("aspect-" + aspect);
+  const srcW = modeSelect.value === "raw"
+    ? (tile.lastFrameW || tile.videoStats.width || 0)
+    : (tile.img.naturalWidth || tile.lastFrameW || 0);
+  const srcH = modeSelect.value === "raw"
+    ? (tile.lastFrameH || tile.videoStats.height || 0)
+    : (tile.img.naturalHeight || tile.lastFrameH || 0);
+  const srcType = modeSelect.value === "raw"
+    ? (tile.lastFrameSource || tile.videoStats.source || "")
+    : "";
+  const resolved = resolveDisplayAspect({
+    mode,
+    width: srcW,
+    height: srcH,
+    source: srcType,
+    coreId: tile.lastCoreName,
+    rotation: rot,
+  });
+  tile.resolvedAspect = resolved;
+
+  tile.screen.classList.remove("aspect-auto", "aspect-4-3", "aspect-16-9", "aspect-native", "aspect-fill", "rot-90", "rot-270");
+  tile.screen.classList.add("aspect-" + mode);
   if (rot === 90) tile.screen.classList.add("rot-90");
   if (rot === 270) tile.screen.classList.add("rot-270");
 
-  if (aspect === "native") {
-    const srcW = modeSelect.value === "raw" ? (tile.videoStats.width || 0) : (tile.img.naturalWidth || 0);
-    const srcH = modeSelect.value === "raw" ? (tile.videoStats.height || 0) : (tile.img.naturalHeight || 0);
-    if (srcW > 0 && srcH > 0) {
-      tile.screen.style.aspectRatio = swapped ? (srcH + " / " + srcW) : (srcW + " / " + srcH);
-    } else {
-      tile.screen.style.aspectRatio = swapped ? "3 / 4" : "";
-    }
-  } else if (swapped) {
-    tile.screen.style.aspectRatio = aspect === "16-9" ? "9 / 16" : "3 / 4";
+  if (resolved.isFill) {
+    tile.screen.style.aspectRatio = swapped ? "3 / 4" : "";
   } else {
-    tile.screen.style.aspectRatio = "";
+    tile.screen.style.aspectRatio = resolved.darW + " / " + resolved.darH;
   }
   tile.screen.classList.remove("filter-pixelated", "filter-smooth");
   tile.screen.classList.add("filter-" + filter);
   tile.renderer.setFilter(filter);
   tile.renderer.setRotation(rot);
   updateTileDisplayButtons(tile);
-  syncMjpegTransform(tile);
+  syncDisplayGeometry(tile);
   requestAnimationFrame(() => {
-    if (!tile.disposed) syncMjpegTransform(tile);
+    if (!tile.disposed) syncDisplayGeometry(tile);
   });
 }
 
@@ -468,14 +527,14 @@ function setFocus(tile) {
     prev.card.classList.remove("focused");
     prev.focusBtn.textContent = "Focus";
     focusedTile = null;
-    requestAnimationFrame(() => { if (!prev.disposed) syncMjpegTransform(prev); });
+    requestAnimationFrame(() => { if (!prev.disposed) syncDisplayGeometry(prev); });
   }
   if (tile) {
     focusedTile = tile;
     tile.card.classList.add("focused");
     tile.focusBtn.textContent = "Unfocus";
     focusBackdrop.hidden = false;
-    requestAnimationFrame(() => { if (!tile.disposed) syncMjpegTransform(tile); });
+    requestAnimationFrame(() => { if (!tile.disposed) syncDisplayGeometry(tile); });
   } else {
     focusBackdrop.hidden = true;
   }
@@ -626,12 +685,20 @@ function updateTileVideo(tile, forceRetry) {
     if (forceRetry || !tile.fesf.running || tile.fesf.url !== url) {
       tile.fesf.resetStats();
       tile.videoStats = {};
+      tile.lastFrameW = 0;
+      tile.lastFrameH = 0;
+      tile.lastFrameSource = "";
+      applyAspectAndFilter(tile);
       tile.fesf.restart(url);
     }
   } else {
     tile.fesf.stop();
     tile.canvas.hidden = true;
     tile.img.hidden = false;
+    tile.lastFrameW = 0;
+    tile.lastFrameH = 0;
+    tile.lastFrameSource = "";
+    applyAspectAndFilter(tile);
     tile.overlay.textContent = "Connecting...";
     tile.overlay.hidden = false;
     const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
@@ -686,7 +753,8 @@ function renderTileTelemetry(tile) {
     parts.push("capture unsupported");
   } else if (modeSelect.value === "raw") {
     if (vs.width > 0 && vs.height > 0) {
-      parts.push(vs.width + "x" + vs.height);
+      const arLabel = tile.resolvedAspect && tile.resolvedAspect.label ? tile.resolvedAspect.label : "";
+      parts.push(arLabel ? (vs.width + "x" + vs.height + " (" + arLabel + ")") : (vs.width + "x" + vs.height));
     }
     if (vs.source) parts.push(vs.source);
     if (vs.fps > 0) parts.push(vs.fps.toFixed(1) + " fps");
@@ -695,7 +763,10 @@ function renderTileTelemetry(tile) {
     parts.push(tile.renderer.backend);
   } else {
     parts.push("mjpeg");
-    if (tile.mjpegRes) parts.push(tile.mjpegRes);
+    if (tile.mjpegRes) {
+      const arLabel = tile.resolvedAspect && tile.resolvedAspect.label ? tile.resolvedAspect.label : "";
+      parts.push(arLabel ? (tile.mjpegRes + " (" + arLabel + ")") : tile.mjpegRes);
+    }
     if (fpsSelect.value) parts.push("target " + fpsSelect.value + " fps");
   }
 
@@ -917,6 +988,10 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
     hasExplicitPref: Boolean(hasExplicitPref),
     aspectOverride: savedAspect,
     rotation: savedRot,
+    lastFrameW: 0,
+    lastFrameH: 0,
+    lastFrameSource: "",
+    resolvedAspect: null,
     paused: false,
     quietJob: "",
     heldAudioMode: null,
@@ -973,9 +1048,11 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
     onFrame: (hdr, pixels) => {
       if (tile.disposed) return;
       tile.renderer.renderRGB24(hdr.width, hdr.height, pixels);
-      if ((tile.aspectOverride || aspectSelect.value) === "native") {
-        const swapped = tile.rotation === 90 || tile.rotation === 270;
-        tile.screen.style.aspectRatio = swapped ? (hdr.height + " / " + hdr.width) : (hdr.width + " / " + hdr.height);
+      if (hdr.width !== tile.lastFrameW || hdr.height !== tile.lastFrameH || hdr.source !== tile.lastFrameSource) {
+        tile.lastFrameW = hdr.width;
+        tile.lastFrameH = hdr.height;
+        tile.lastFrameSource = hdr.source;
+        applyAspectAndFilter(tile);
       }
       tile.overlay.hidden = true;
       tile.streamFailed = false;
@@ -1040,13 +1117,14 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
     clearMjpegRetry(tile);
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       tile.mjpegRes = img.naturalWidth + "x" + img.naturalHeight;
-      if ((tile.aspectOverride || aspectSelect.value) === "native") {
-        const swapped = tile.rotation === 90 || tile.rotation === 270;
-        tile.screen.style.aspectRatio = swapped
-          ? (img.naturalHeight + " / " + img.naturalWidth)
-          : (img.naturalWidth + " / " + img.naturalHeight);
+      if (img.naturalWidth !== tile.lastFrameW || img.naturalHeight !== tile.lastFrameH || tile.lastFrameSource !== "") {
+        tile.lastFrameW = img.naturalWidth;
+        tile.lastFrameH = img.naturalHeight;
+        tile.lastFrameSource = "";
+        applyAspectAndFilter(tile);
+      } else {
+        syncDisplayGeometry(tile);
       }
-      syncMjpegTransform(tile);
     }
   });
   img.addEventListener("error", () => {
@@ -1100,6 +1178,10 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
     applyTileAudioMode(tile, next);
   });
 
+  if (screenResizeObserver) {
+    screenToTile.set(screen, tile);
+    screenResizeObserver.observe(screen);
+  }
   if (tile.viewState === "full") {
     updateTileVideo(tile, false);
     if (metersAll) {
@@ -1138,9 +1220,13 @@ function pollTileStatus(tile) {
       if (data && data.game_id) metaParts.push(String(data.game_id));
       const coreName = metaParts.filter(Boolean).join(" · ");
       tile.core.textContent = coreName;
+      const prevCoreName = tile.lastCoreName;
       tile.lastCoreName = (data && data.core)
         ? (typeof data.core === "object" ? (data.core.id || "") : String(data.core))
         : "";
+      if (tile.lastCoreName !== prevCoreName) {
+        applyAspectAndFilter(tile);
+      }
       updateTileLeaseBadge(tile, data && data.connection);
       syncDockStatus(tile);
       const nextCoreKey = st + "|" + coreName;
@@ -1184,6 +1270,9 @@ function pollStatuses() {
 function cleanupTiles() {
   setFocus(null);
   listeningTile = null;
+  if (screenResizeObserver) {
+    screenResizeObserver.disconnect();
+  }
   tiles.forEach((tile) => {
     tile.disposed = true;
     clearMjpegRetry(tile);
@@ -1258,7 +1347,7 @@ layoutSelect.addEventListener("change", () => {
   saveGlobalSettings();
   grid.classList.toggle("layout-compact", layoutSelect.value === "compact");
   grid.classList.toggle("layout-grid", layoutSelect.value !== "compact");
-  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
+  requestAnimationFrame(() => tiles.forEach(syncDisplayGeometry));
 });
 volumeRange.addEventListener("input", () => {
   const pct = Number(volumeRange.value);
@@ -1328,10 +1417,10 @@ document.addEventListener("fullscreenchange", () => {
     tile.fsBtn.textContent = active ? "Exit FS" : "FS";
     tile.fsBtn.classList.toggle("is-on", active);
   });
-  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
+  requestAnimationFrame(() => tiles.forEach(syncDisplayGeometry));
 });
 window.addEventListener("resize", () => {
-  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
+  requestAnimationFrame(() => tiles.forEach(syncDisplayGeometry));
 });
 window.addEventListener("pagehide", cleanupTiles);
 

@@ -45,7 +45,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	ifaces := activeProtocolInterfaces(desc, s.Capabilities(ProgramSession{p, v.Generation}), scanoutReady)
 	gamepad := false
 	for _, c := range ifaces {
-		if (c.ID == "fes.gamepad" || c.ID == "fes.gamepad.ports") && c.Major == 1 && c.Minor == 0 {
+		if (c.ID == "fes.gamepad" || c.ID == "fes.gamepad.ports" || c.ID == cg.FesCoreInterfaceInputGamepadID) && c.Major == 1 && c.Minor == 0 {
 			gamepad = true
 			break
 		}
@@ -57,8 +57,42 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 	hasAtaPaged := hasProtocolInterface(ifaces, runtimeadmission.DE25AtaPagedInterfaceID)
 
 	var units []protocol.MediaUnitStatus
-	for _, c := range ifaces {
-		units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, mediaUnits)...)
+	if id.ABI == runtimeadmission.DE25CoreV2ABIID && desc.Format == 6 && desc.Media != nil {
+		for _, slot := range desc.Media.Slots {
+			if slot.TargetIndex < 0 || slot.TargetIndex >= int64(cg.FesCoreMediaUnitCount) {
+				continue
+			}
+			var iface protocol.RuntimeContract
+			chunk := protocol.CoreMediaChunkBytes
+			switch slot.Transport {
+			case "rom-load":
+				iface = protocol.StorageRomLoadInterface()
+			case "removable":
+				iface = protocol.StorageRemovableInterface()
+			case "block":
+				iface = protocol.StorageBlockInterface()
+				chunk = protocol.AtaDiskChunkBytes
+			default:
+				continue
+			}
+			u := uint8(slot.TargetIndex)
+			state := protocol.MediaUnitEmpty
+			if int(u) < len(mediaUnits) && mediaUnits[u].mounted {
+				state = protocol.MediaUnitReady
+			}
+			units = append(units, protocol.MediaUnitStatus{
+				Unit:       u,
+				Interface:  iface,
+				MinBytes:   uint32(slot.MinBytes),
+				MaxBytes:   uint32(slot.MaxBytes),
+				ChunkBytes: chunk,
+				State:      state,
+			})
+		}
+	} else {
+		for _, c := range ifaces {
+			units = append(units, buildMediaUnitStatuses(c, abi, hasGeom, hasAtaPaged, mediaUnits)...)
+		}
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].Unit < units[j].Unit })
 	// Deduplicate any shared unit slot (keeping first sorted entry).
@@ -122,7 +156,7 @@ func buildPRShellCorePackageStatus(desc corepackage.Descriptor, pkgID string, ge
 			Major: uint16(it.Major),
 			Minor: uint16(it.Minor),
 		})
-		if (it.ID == "fes.gamepad" || it.ID == "fes.gamepad.ports") && it.Major == 1 && it.Minor == 0 {
+		if (it.ID == "fes.gamepad" || it.ID == "fes.gamepad.ports" || it.ID == cg.FesCoreInterfaceInputGamepadID) && it.Major == 1 && it.Minor == 0 {
 			gamepad = true
 		}
 	}
@@ -156,7 +190,7 @@ func (s *ProgramService) prShellPackageStatus() (*protocol.CorePackageStatus, bo
 	desc, pkgID, gen, disk := p.prShellDesc, p.prShellPackageID, p.prShellGen, p.prShellAtaState
 	p.viewMu.Unlock()
 	cps := buildPRShellCorePackageStatus(desc, pkgID, gen)
-	var states [4]programMediaUnitState
+	var states [cg.FesCoreMediaUnitCount]programMediaUnitState
 	states[protocol.AtaDiskUnit] = disk
 	hasAtaPaged := hasProtocolInterface(cps.ActiveInterfaces, runtimeadmission.DE25AtaPagedInterfaceID)
 	for _, iface := range cps.ActiveInterfaces {
@@ -248,7 +282,7 @@ func buildMediaUnitStatuses(
 	iface protocol.RuntimeInterface,
 	abi protocol.RuntimeContract,
 	hasSTGeom, hasAtaPaged bool,
-	states [4]programMediaUnitState,
+	states [cg.FesCoreMediaUnitCount]programMediaUnitState,
 ) []protocol.MediaUnitStatus {
 	unitState := func(u uint8) string {
 		if u < uint8(len(states)) && states[u].mounted {
@@ -441,6 +475,7 @@ func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 	}
 	sort.Slice(ifaces, func(i, j int) bool { return ifaces[i].ID < ifaces[j].ID })
 	profiles := []string{
+		runtimeadmission.DE25CoreV2Profile,
 		runtimeadmission.DE25LinuxComputerProfile,
 		runtimeadmission.DE25LinuxMenuProfile,
 		runtimeadmission.DE25MisterShellProfile,
@@ -454,12 +489,23 @@ func DE25TargetCapabilities(hasPRShell bool) protocol.TargetCapabilities {
 		misterIfaces = append(misterIfaces, protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor})
 	}
 	sort.Slice(misterIfaces, func(i, j int) bool { return misterIfaces[i].ID < misterIfaces[j].ID })
+	coreV2Ifaces := make([]protocol.RuntimeInterface, 0, len(runtimeadmission.DE25CoreV2Interfaces()))
+	for _, iface := range runtimeadmission.DE25CoreV2Interfaces() {
+		coreV2Ifaces = append(coreV2Ifaces, protocol.RuntimeInterface{ID: iface.ID, Major: iface.Major, Minor: iface.Minor})
+	}
+	sort.Slice(coreV2Ifaces, func(i, j int) bool { return coreV2Ifaces[i].ID < coreV2Ifaces[j].ID })
 	abis := []protocol.RuntimeABI{
 		{
 			ID:         cg.FesComputerABIID,
 			Major:      uint16(cg.FesComputerABIMajor),
 			Minor:      uint16(cg.FesComputerExtendedAbiMinor),
 			Interfaces: ifaces,
+		},
+		{
+			ID:         runtimeadmission.DE25CoreV2ABIID,
+			Major:      runtimeadmission.DE25CoreV2ABIMajor,
+			Minor:      runtimeadmission.DE25CoreV2ABIMinor,
+			Interfaces: coreV2Ifaces,
 		},
 		{
 			ID:         runtimeadmission.DE25MisterShellABIID,
@@ -772,6 +818,10 @@ func (t controllableProgramTarget) loadUploaded(
 		return t.Status(), apiErrorFromAdmission(err)
 	}
 	switch insp.Descriptor.Target.ProgrammingProfile {
+	case runtimeadmission.DE25CoreV2Profile:
+		if err := runtimeadmission.CheckDE25CoreV2Contract(insp.Descriptor); err != nil {
+			return t.Status(), apiErrorFromAdmission(err)
+		}
 	case runtimeadmission.DE25MisterShellProfile:
 		if err := runtimeadmission.CheckDE25MisterShellContract(insp.Descriptor); err != nil {
 			return t.Status(), apiErrorFromAdmission(err)

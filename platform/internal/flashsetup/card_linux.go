@@ -126,8 +126,8 @@ put the card back in the board and switch it on.
 
 INSTALL = no
 
-Do not switch the board off while its light blinks fast.
-When the light stays on, switch the power off and on again.
+Do not switch the board off while its light marked HPS_LED blinks fast.
+When HPS_LED stays on, switch the power off and on again.
 
 Last result: %s
 `
