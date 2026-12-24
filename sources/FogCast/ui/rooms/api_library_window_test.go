@@ -2,6 +2,7 @@ package rooms
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -114,5 +115,44 @@ func TestLibraryWindowFallbackAndDirectServices(t *testing.T) {
 			}
 			r.Step(time.Now())
 		})
+	}
+}
+
+// unreachableServices fails every library read.
+type unreachableServices struct{ fakeServices }
+
+func (s *unreachableServices) GameReleases(context.Context, string) ([]hostclient.Game, error) {
+	return nil, s.err
+}
+
+// Every library read tells the room whether its error may pass, so that the
+// room can ask again.
+func TestLibraryReadsSayWhetherTheirErrorMayPass(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{{context.DeadlineExceeded, true}, {errors.New("invalid JSON"), false}} {
+		r := newRoom(t, memPack(t, "library-errors", `
+seen = {}
+local function note(name)
+  return function(result, err, transient)
+    if not result and err then seen[name] = tostring(transient) end
+  end
+end
+function load()
+  library.query({}, note("query"))
+  library.window({}, note("window"))
+  library.releases("elite", note("releases"))
+end
+function draw() end
+`, nil), Options{Services: &unreachableServices{fakeServices{err: tc.err}}})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(r.Close)
+		stepUntil(t, r, func(Frame) bool { return r.CheckGlobal(`seen.query and seen.window and seen.releases`) == nil })
+		if err := r.CheckGlobal(fmt.Sprintf(`seen.query == "%t" and seen.window == "%[1]t" and seen.releases == "%[1]t"`, tc.want)); err != nil {
+			t.Errorf("%v: %v", tc.err, err)
+		}
 	}
 }
