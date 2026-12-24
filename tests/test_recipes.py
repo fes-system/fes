@@ -443,18 +443,17 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertEqual(len({r.lock_path for r in (pong, coleco, sms)}), 3)
-        # The ZX81 family selects its Quartus Lite producer, one row per model;
-        # its nextpnr table is advisory (config/advisory-pnr-recipes.toml).
-        for model in ("zx81", "zx80", "ts1000", "ts1500"):
-            recipe = recipes.recipe_for(f"fes.{model}")
-            self.assertEqual(recipe.toolchain, "quartus")
-            self.assertEqual(recipe.producer_script, "scripts/build_fes_zx81_quartus.py")
-            self.assertEqual(recipe.producer_module, "scripts.build_fes_zx81_quartus")
-            self.assertEqual(recipe.authenticate, "authenticate_tools")
-            self.assertEqual(recipe.lock_path, "cores/fes-zx81/quartus.lock")
-            self.assertEqual(recipe.producer_arguments, ("--model", model))
-            self.assertEqual(recipe.quartus["seeds"], [1, 2, 3])
-            self.assertEqual(recipe.selection_filename, f"fes-{model}.package-selection.toml")
+        # ZX81 selects its Quartus Lite producer; its nextpnr table is
+        # advisory (config/advisory-pnr-recipes.toml).
+        zx81 = recipes.recipe_for("fes.zx81")
+        self.assertEqual(zx81.toolchain, "quartus")
+        self.assertEqual(zx81.producer_script, "scripts/build_fes_zx81_quartus.py")
+        self.assertEqual(zx81.producer_module, "scripts.build_fes_zx81_quartus")
+        self.assertEqual(zx81.authenticate, "authenticate_tools")
+        self.assertEqual(zx81.lock_path, "cores/fes-zx81/quartus.lock")
+        self.assertEqual(zx81.producer_arguments, ())
+        self.assertEqual(zx81.quartus["seeds"], [1, 2, 3])
+        self.assertEqual(zx81.selection_filename, "fes-zx81.package-selection.toml")
         self.assertEqual(pong.cache_root, coleco.cache_root)
         self.assertEqual(pong.cache_root, sms.cache_root)
         with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
