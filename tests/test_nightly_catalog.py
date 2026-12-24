@@ -319,7 +319,10 @@ class LiveChannelTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not list"):
             self.stage([("de10_nano", "fes.zx81")], drop=["cores/de25_nano/typo"])
         bundle = "kit_software/de25-nano/" + "d" * 64
-        result = self.stage([("de10_nano", "fes.zx81")], drop=["cores/de25_nano/mister.snes", bundle])
+        # The dropped core has a qualified cell, and is left out all the same.
+        result = self.stage([("de10_nano", "fes.zx81"), ("de25_nano", "mister.snes")],
+                            drop=["cores/de25_nano/mister.snes", bundle])
+        self.assertEqual([c["core_id"] for c in result["cores"]], ["fes.zx81"])
         self.assertEqual(result["kit_software"], [])
         # Later feeds do not bring it back from history.
         self.assertEqual(nightly_catalog.kit_software_rows(self.history / "kit-software"), [])

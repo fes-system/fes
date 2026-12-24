@@ -443,10 +443,10 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     for name in CHANNEL_KEY_FILES:
         if not (Path(channel_key_dir) / name).is_file():
             raise FileNotFoundError(Path(channel_key_dir) / name)
-    cells = qualified_cells(store)
-    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), core_options=core_options)
     live_index = read_live(live, root_pubkey, publisher_bin)
     check_drops(live_index, drop)
+    cells = {(p, c): cell for (p, c), cell in qualified_cells(store).items() if f"cores/{p}/{c}" not in drop}
+    spec, unlisted = nightly_spec(spec_path, cells, port_rows(cells), core_options=core_options)
     keep_live(live_index, live, history)
     drop_kept(history, drop)
     spec["kit_software"] = kit_software_rows(Path(history) / KIT_SOFTWARE_HISTORY)

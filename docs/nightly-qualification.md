@@ -299,7 +299,9 @@ bundle or image pushed out by newer ones of its platform may go. Some live
 cores were published by hand after a kit trial, before the store had a
 qualified cell for them. Until those cells qualify, publish by hand on top of
 the live index. `--drop ROW` (for example `cores/de25_nano/mister.snes`)
-removes a row on purpose. `upload` repeats the check against the index that is
+removes a row on purpose. A dropped bundle or image stays out of later feeds;
+a dropped core comes back while its cell is qualified, so also take its row
+out of the official spec or its port pin. `upload` repeats the check against the index that is
 live at that moment and takes the same `--drop`.
 
 A live core whose package changes is allowed and listed under `replaced`.
