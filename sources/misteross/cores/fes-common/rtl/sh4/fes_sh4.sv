@@ -1511,14 +1511,22 @@ module fes_sh4 #(
     // and goes through the normal operand-cache allocation sequence.
     // Release and issue inspect the successor. Neither consumes the
     // retained instruction used for a serialized DECODE.
+`ifdef VERILATOR
     function automatic logic matrix_successor(input logic [15:0] insn);
         return (insn[15:12] inside {4'h1,4'h2,4'h3,4'h5,4'h6,4'h7,4'h8,4'h9,4'hd,4'he}) ||
                (insn & 16'hf0ff) == 16'h4010 || (insn & 16'hf0ff) == 16'h00c3;
     endfunction
+`endif
     wire [3:1] fr_candidate = fetch_instruction[9:0] == 10'h1fd ? {fetch_instruction[11:10], 1'b1} :
                               fetch_instruction[7:0] == 8'hed ? {fetch_instruction[9:8], 1'b0} :
                               fetch_instruction[3:0] == 4'hd ? fetch_instruction[11:9] : fetch_instruction[7:5];
-    wire matrix_next_ok = matrix_successor(fetch_instruction);
+    // Match the two exceptions beside the primary opcode. Neither
+    // comparison depends on the register number in bits 11:8.
+    (* keep *) wire matrix_integer = fetch_instruction[15:12] inside
+        {4'h1,4'h2,4'h3,4'h5,4'h6,4'h7,4'h8,4'h9,4'hd,4'he};
+    wire matrix_next_ok = matrix_integer ||
+        (fetch_instruction[15:12] == 4'h4 && fetch_instruction[7:0] == 8'h10) ||
+        (fetch_instruction[15:12] == 4'h0 && fetch_instruction[7:0] == 8'hc3);
     wire matrix_release = in_stage(stage, FP_WAIT) && masked_matrix &&
                           !(matrix_last_low && matrix_last_high) && !in_slot &&
                           !mmu_enabled && !ubc_enabled && !irq_ready && !nmi_ready &&
@@ -2707,23 +2715,26 @@ gapc_cpu_roles gapc_roles (
         prior_r0 <= touches_r0;
     end
     wire r0_busy = touches_r0 || (pipe_commit && prior_r0);
-    function automatic logic serialize_candidate(input logic [15:0] insn, input logic busy);
-        casez (insn)
-            16'h0??4, 16'h0??5, 16'h0??6, 16'h0??c, 16'h0??d, 16'h0??e,
-            16'hf??6, 16'hf??7,
-            16'h80??, 16'h81??, 16'h84??, 16'h85??,
-            16'hc0??, 16'hc1??, 16'hc2??, 16'hc4??, 16'hc5??, 16'hc6??,
-            16'hcc??, 16'hcd??, 16'hce??, 16'hcf??: return busy;
-            16'h0?c3, 16'h3??a, 16'h3??e,
-            16'h0?02, 16'h0?12, 16'h0?22, 16'h0?32, 16'h0?42, 16'h0?3a, 16'h0?fa,
-            16'h4?03, 16'h4?13, 16'h4?23, 16'h4?33, 16'h4?43,
-            16'h4?02, 16'h4?12, 16'h4?22, 16'h4?32, 16'h4?52, 16'h4?62, 16'h4?f2:
-                return 1'b1;
-            default: return 1'b0;
-        endcase
-    endfunction
+    // Decode the R0 interlock and unconditional interlocks in
+    // parallel. Only the indexed group depends on an older R0 writer.
+    wire [3:0] fetch_major = fetch_instruction[15:12];
+    wire [3:0] fetch_low = fetch_instruction[3:0];
+    wire [3:0] fetch_mid = fetch_instruction[7:4];
+    (* keep *) wire indexed_r0 =
+        (fetch_major == 4'h0 && (fetch_low inside {4'h4, 4'h5, 4'h6, 4'hc, 4'hd, 4'he})) ||
+        (fetch_major == 4'hf && (fetch_low inside {4'h6, 4'h7})) ||
+        (fetch_major == 4'h8 && (fetch_instruction[11:8] inside {4'h0, 4'h1, 4'h4, 4'h5})) ||
+        (fetch_major == 4'hc && (fetch_instruction[11:8] inside {4'h0, 4'h1, 4'h2, 4'h4, 4'h5, 4'h6, 4'hc, 4'hd, 4'he, 4'hf}));
+    (* keep *) wire serialize_zero = fetch_major == 4'h0 &&
+        (fetch_instruction[7:0] == 8'hc3 ||
+         (fetch_low == 4'h2 && fetch_mid <= 4'h4) ||
+         (fetch_low == 4'ha && (fetch_mid inside {4'h3,4'hf})));
+    (* keep *) wire serialize_four = fetch_major == 4'h4 &&
+        ((fetch_low == 4'h3 && fetch_mid <= 4'h4) ||
+         (fetch_low == 4'h2 && (fetch_mid inside {4'h0, 4'h1, 4'h2, 4'h3, 4'h5, 4'h6, 4'hf})));
+    wire serialize_carry = fetch_major == 4'h3 && (fetch_low inside {4'ha,4'he});
     wire fill_simple = refill_candidate(fetch_instruction);
-    wire fetch_serial = serialize_candidate(fetch_instruction, r0_busy);
+    wire fetch_serial = (r0_busy && indexed_r0) || serialize_zero || serialize_four || serialize_carry;
 `ifdef VERILATOR
     always @(posedge clk) if (!core_reset && fetch_valid && !in_stage(stage, DECODE)) begin
         assert (fetch_fp_system == dec_fp_system);
@@ -3135,8 +3146,11 @@ gapc_cpu_roles gapc_roles (
         (pipe_load || pipe_test || pipe_scalar || pipe_branch || pipe_vector);
     wire issue_resident = resident_candidate && fr_available && opcode_ready;
     wire issue_other = other_candidate && fr_available && opcode_ready && (normal_ready || refill_next);
-    wire pipe_step = fr_available && opcode_ready &&
+    // Finish memory and register eligibility in parallel with the
+    // incoming opcode checks, before driving both fetch enables.
+    (* keep *) wire issue_eligible = fr_available &&
         ((other_candidate && (normal_ready || refill_next)) || (resident_candidate && prepared_match));
+    wire pipe_step = issue_eligible && opcode_ready;
     assign pipe_issue = !core_reset && pipe_step;
     // Finish the common enable while the resident line is being checked.
     // Only the resident issue path needs the result of the tag RAM read.

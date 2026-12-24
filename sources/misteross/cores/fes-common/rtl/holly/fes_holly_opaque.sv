@@ -871,8 +871,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                                      uv_axis_power : first_axis_power;
         // Both smaller sizes allow up to three bits of common shift.
         // Sorted 128-wide samples still require unshifted Q14.
-        wire uv_scale_unsupported = common_uv_power[2] ||
-                                    (active_material[57:55]==4 && common_uv_power!=0);
+        // The V phase only needs to know whether either encoded scale is
+        // four, or (for sorted 128) whether either is nonzero.
+        wire uv_scale_unsupported = first_axis_power[2] ||
+            (uv_half[1] && axis_span>19'd262008) ||
+            (active_material[57:55]==4 && (first_axis_power!=0 || uv_half[1] || axis_span>19'd65502));
         // Restore a common physical UV scale with the separate displacements
         // p-h_U and p-h_V. Captured sampler UV and its half bits are untouched.
         wire [1:0] centered_shift_u=geom_uv_shift-2'(uv_half[0]);
@@ -911,7 +914,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 if (geom_centered) begin
                     if (uv_scale_unsupported) geom_requested<=0;
                     else geom_uv_shift<=common_uv_power[1:0];
-                end else if (active_bias==1 && !axis_shift[1] && !geom_uv_shift[1]) begin
+                end else if (active_bias==1 && axis_span<=19'd131004 && !geom_uv_shift[1]) begin
                     // p < 2 would require thresholds above eight.
                     geom_requested<=0;
                 end else if (axis_shift>geom_uv_shift) geom_uv_shift<=axis_shift;
