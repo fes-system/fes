@@ -107,7 +107,7 @@ class Derivations(unittest.TestCase):
 
     def test_component_lists_every_staged_file(self):
         build = load("build")
-        files, derived, _ = build.board.component_files(build, build.board.capture(build, model="pal"), model="pal")
+        files, derived, _ = build.board.component_files(build, build.board.capture(build))
         tcl = files["fes_de25_c64_standard_hw.tcl"].decode()
         named = set()
         for group in re.findall(r"foreach file \{([^}]*)\}", tcl):
@@ -116,15 +116,16 @@ class Derivations(unittest.TestCase):
         staged = {Path(name).name for name in files} - {"fes_de25_c64_standard_hw.tcl"}
         self.assertEqual(named, staged)
         self.assertNotIn("c64_frame_store_de25.sv", staged)
-        self.assertIn("fes_de25_raw_capture.v", staged)
+        self.assertIn("fes_de25_raw_capture_dyn.v", staged)
         for name, data in files.items():
             if name.endswith((".v", ".sv", ".vh")):
                 includes = re.findall(rb'(?m)^\s*`include "([^"]+)"', data)
                 for included in includes:
                     self.assertIn(Path(included.decode()).name, staged, name)
         self.assertEqual(set(derived), {"c64_machine_de25.sv", "c64_ram_de25.v", "c64_color_ram_de25.v",
-            "c64_d64_medium_de25.sv", "c64_vic_de25.v", "fes_de25_computer_transport.v"})
-        self.assertEqual(build.FIRMWARE_BYTES, {"pal": 36864})
+            "c64_d64_medium_de25.sv", "c64_vic_de25.v", "c64_sid_8580_lookup_de25.sv",
+            "fes_de25_computer_transport.v"})
+        self.assertEqual(build.FIRMWARE_BYTES, {"c64": 36864})
 
     def test_signoff_bases_match_c64_sdc_and_sources(self):
         if str(ROOT) not in sys.path:

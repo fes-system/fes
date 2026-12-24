@@ -48,13 +48,16 @@ SOURCE_NOTICE = SourceNotice(
 )
 MACHINE = Machine(
     recipe=RECIPE, directory='c64', core_id='fes.c64', rom_id='c64-firmware',
-    name='Commodore 64', version='1.0.0',
+    name='Commodore 64', version='1.1.0',
     descriptions={
-        'pal': 'Standard DE25 PAL Commodore 64 with uploaded 36 KiB firmware, '
-               'a native 1541 and a D64 in board SDRAM'},
-    interfaces=(('fes.media.c64-disk', 1, 0),),
-    model_interfaces={'pal': (('fes.memory.hps-ddr', 1, 0),
-                              ('fes.capture.de25-native', 1, 0, False))},
+        'c64': 'Commodore 64 or 64C for PAL, NTSC, early NTSC or PAL-N by setting, with uploaded 36 KiB '
+               'firmware, a native 1541 and a D64 in board SDRAM'},
+    abi_minor=1,
+    interfaces=(('fes.media.c64-disk', 1, 0),
+                ('fes.persistence.words', 1, 0),
+                ('fes.machine.model', 1, 0),
+                ('fes.memory.hps-ddr', 1, 0),
+                ('fes.capture.de25-native', 1, 0, False)),
     guest_memory='fabric-bram',
     source_notice=SOURCE_NOTICE)
 

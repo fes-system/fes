@@ -1,8 +1,8 @@
 """fes.c64's reviewed signoff bases (scanout/machine_findings.py is the engine).
 
-The standard DE25 Commodore 64 PAL model runs on fes_de25_min_scanout (minimal
+The standard DE25 Commodore 64 runs on fes_de25_min_scanout (minimal
 clk_sys scanout) and the HPS DDR raw-frame capture window
-(fes_de25_hps_window_control + fes_de25_raw_capture). Each crossing basis
+(fes_de25_hps_window_control + fes_de25_raw_capture_dyn). Each crossing basis
 names its rows, the c64-clocks.sdc / clocks_min.sdc lines that bound them, and
 the synchroniser or handshake that qualifies them.
 """

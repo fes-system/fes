@@ -2,7 +2,7 @@ PYTHON ?= python3
 QUARTUS_ROOTDIR ?=
 VENDOR_ARCHIVE ?=
 OUTPUT ?=
-MODEL ?= pal
+MODEL ?= c64
 
 .PHONY: project generate build sim test
 project generate build:

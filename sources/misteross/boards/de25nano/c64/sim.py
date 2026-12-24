@@ -34,8 +34,8 @@ def load(path, name):
 def sources(output):
     """The compiled source set: DE10 machine files as they are, plus the DE25 derivations."""
     build = load(HERE / "build.py", "de25_c64_build_sources")
-    captured = build.board.capture(build, model="pal")
-    staged, _, _ = build.board.component_files(build, captured, model="pal")
+    captured = build.board.capture(build)
+    staged, _, _ = build.board.component_files(build, captured)
     paths = []
     for name, data in staged.items():
         path = output / name
@@ -157,10 +157,12 @@ def main():
                "-CFLAGS", "-O2",
                *map(str, staged_sources), str(HERE / "standard_tb.cpp")],
               cwd=ROOT)
-    run_phase("c64-standard-sim",
-              [str(output / "Vfes_de25_c64_standard"), str(diagnostic / "firmware.bin"),
-               str(diagnostic / "disk.d64")],
-              cwd=output)
+    # The first and last model cover both sound chips, picture heights and palettes.
+    for model in (0, 5):
+        run_phase(f"c64-standard-sim-{model}",
+                  [str(output / "Vfes_de25_c64_standard"), str(diagnostic / "firmware.bin"),
+                   str(diagnostic / "disk.d64"), str(model)],
+                  cwd=output)
     # The DE10 frame-store bench against the derived store: page handoff at
     # several producer rates, reader coherence and every stored address.
     frame = output / "frame"

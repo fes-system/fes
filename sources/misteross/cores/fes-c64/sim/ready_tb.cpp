@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include "pal_sprite_slot.h"
 
 int main(int argc,char **argv) {
     if(argc!=2)return 2;
@@ -36,6 +37,7 @@ int main(int argc,char **argv) {
                 // same four-sprite BA window as the independent pin model.
                 // After this point the real VIC runs without intervention.
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__phi_div=phase-2;
+                r->ready_sim_top__DOT__machine__DOT__vic__DOT__sprite_slot=pal_sprite_slot(r->ready_sim_top__DOT__machine__DOT__vic__DOT__phi_div+1);
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__raster=50;
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__regs[0x11]=0;
                 r->ready_sim_top__DOT__machine__DOT__vic__DOT__fetch__DOT__den_seen=0;
