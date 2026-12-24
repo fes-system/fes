@@ -27,8 +27,10 @@ subshells, globs, or scripting.
   `packages [list|select <core> <pkg>|rm <pkg>]`.
 - **System & recovery:** `help`, `dmesg [-n]`, `status` (`diag`),
   `ssh [status|enable <user> <pw> [port]|password <pw>|port <p>|disable]`,
-  `boot [status|next|default|switch]`, `clear`, `uname`, `echo`, `reboot`,
-  `poweroff`, `exit` (`quit`).
+  `devmode [status|on|off|hold on|hold off]`,
+  `boot [status|next|default|switch|rollback [--reboot]]`,
+  `backup [list|<dest.zip>]`, `restore [-l] <archive.zip>`,
+  `clear`, `uname`, `echo`, `reboot`, `poweroff`, `exit` (`quit`).
 - **Interactive editor:** Lightweight VT100 line editor with history (32 entries),
   backspace, cursor movement (`Ctrl-A`/`Ctrl-E`/arrows), `Ctrl-L` (clear screen),
   `Ctrl-U`, `Ctrl-C`, and `Ctrl-D`.

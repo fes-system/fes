@@ -216,6 +216,8 @@ type SSHConfigSummary struct {
 	Username       string
 	HasPassword    bool
 	AuthorizedKeys int
+	DevMode        bool
+	DevModeKnown   bool
 }
 
 // SSHOps holds optional FES/SSH.JSON inspection and update callbacks.
@@ -225,4 +227,23 @@ type SSHOps struct {
 	SetPassword func(ctx context.Context, password string) error
 	SetPort     func(ctx context.Context, port uint16) error
 	Disable     func(ctx context.Context) error
+}
+
+// DevModeStatus summarizes persisted fogcast/dev-mode.json state.
+type DevModeStatus struct {
+	Enabled bool
+	Hold    bool
+}
+
+// DevModeOps holds optional live Developer Mode inspection and update callbacks.
+type DevModeOps struct {
+	Get func(ctx context.Context) (DevModeStatus, error)
+	Set func(ctx context.Context, enabled, hold bool) (DevModeStatus, error)
+}
+
+// BootRollbackResult summarizes a dual-boot FES/UPLOAD.BAK -> FES/UPLOAD.BIN rollback.
+type BootRollbackResult struct {
+	SHA256       string
+	TrialCleared bool
+	Rebooting    bool
 }
