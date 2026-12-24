@@ -214,6 +214,21 @@ button.is-listen {
   border-color: var(--accent);
 }
 
+.tile:fullscreen {
+  border: 0;
+  border-radius: 0;
+  background: #000;
+  width: 100%;
+  height: 100%;
+}
+
+.tile:fullscreen .tile-head,
+.tile:fullscreen .meters,
+.tile:fullscreen .tile-foot,
+.tile:fullscreen .telemetry {
+  background: var(--panel);
+}
+
 .tile-head {
   display: flex;
   align-items: center;
@@ -254,6 +269,13 @@ button.is-listen {
 .badge.mono { background: #4a3a14; color: #fde68a; }
 .badge.silent { background: #232a36; color: #93a0b4; }
 .badge.src { background: #25203b; color: #ddd6fe; }
+.badge.lease {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge.lease-busy { background: #4f2f0d; color: #fde68a; }
+.badge.lease-own { background: #143d2b; color: #86efac; }
 
 .screen {
   position: relative;
@@ -266,10 +288,15 @@ button.is-listen {
   min-height: 180px;
 }
 
-.tile.focused .screen {
+.tile.focused .screen,
+.tile:fullscreen .screen {
   flex: 1 1 auto;
   aspect-ratio: auto !important;
   cursor: zoom-out;
+}
+
+.tile:fullscreen .screen {
+  cursor: default;
 }
 
 .screen.aspect-4-3 { aspect-ratio: 4 / 3; }
@@ -293,6 +320,11 @@ button.is-listen {
 .screen.aspect-fill canvas,
 .screen.aspect-fill img {
   object-fit: fill;
+}
+
+.screen.rot-90 img,
+.screen.rot-270 img {
+  flex: 0 0 auto;
 }
 
 .screen.filter-pixelated canvas,

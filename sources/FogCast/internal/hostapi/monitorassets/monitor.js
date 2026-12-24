@@ -20,6 +20,17 @@ const showAllBtn = document.getElementById("showAllBtn");
 const refreshBtn = document.getElementById("refreshBtn");
 
 const TILE_PREFS_KEY = "fogcast.monitor.tilePrefs.v1";
+const SETTINGS_KEY = "fogcast.monitor.settings.v1";
+const TILE_DISPLAY_PREFS_KEY = "fogcast.monitor.tileDisplay.v1";
+
+const VALID_MODES = new Set(["raw", "mjpeg"]);
+const VALID_SOURCES = new Set(["auto", "raw", "display"]);
+const VALID_FPS = new Set(["5", "10", "15", "20", "30"]);
+const VALID_ASPECTS = new Set(["4-3", "native", "16-9", "fill"]);
+const VALID_FILTERS = new Set(["pixelated", "smooth"]);
+const VALID_LAYOUTS = new Set(["grid", "compact"]);
+const ASPECT_CYCLE = ["", "4-3", "native", "16-9", "fill"];
+const ROTATION_CYCLE = [0, 90, 270];
 
 let globalPaused = false;
 let metersAll = false;
@@ -28,6 +39,119 @@ let focusedTile = null;
 let tiles = [];
 let pollTimer = null;
 let telemetryTimer = null;
+
+function loadGlobalSettings() {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed;
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveGlobalSettings() {
+  try {
+    const payload = {
+      mode: modeSelect.value,
+      source: srcSelect.value,
+      fps: fpsSelect.value,
+      aspect: aspectSelect.value,
+      filter: filterSelect.value,
+      layout: layoutSelect.value,
+      volume: Math.max(0, Math.min(100, Math.round(Number(volumeRange.value) || 0))),
+      metersAll: Boolean(metersAll),
+    };
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
+  } catch (_) {}
+}
+
+function restoreGlobalSettings() {
+  const s = loadGlobalSettings();
+  if (typeof s.mode === "string" && VALID_MODES.has(s.mode)) modeSelect.value = s.mode;
+  if (typeof s.source === "string" && VALID_SOURCES.has(s.source)) srcSelect.value = s.source;
+  if (typeof s.fps === "string" && VALID_FPS.has(s.fps)) fpsSelect.value = s.fps;
+  if (typeof s.aspect === "string" && VALID_ASPECTS.has(s.aspect)) aspectSelect.value = s.aspect;
+  if (typeof s.filter === "string" && VALID_FILTERS.has(s.filter)) filterSelect.value = s.filter;
+  if (typeof s.layout === "string" && VALID_LAYOUTS.has(s.layout)) layoutSelect.value = s.layout;
+  grid.classList.toggle("layout-compact", layoutSelect.value === "compact");
+  grid.classList.toggle("layout-grid", layoutSelect.value !== "compact");
+  if (typeof s.volume === "number" && Number.isFinite(s.volume)) {
+    const pct = Math.max(0, Math.min(100, Math.round(s.volume)));
+    volumeRange.value = String(pct);
+    volumeVal.textContent = pct + "%";
+  }
+  if (typeof s.metersAll === "boolean") {
+    metersAll = s.metersAll;
+    metersAllBtn.textContent = metersAll ? "Meters All: On" : "Meters All: Off";
+    metersAllBtn.classList.toggle("is-on", metersAll);
+  }
+}
+
+function loadTileDisplayPrefs() {
+  try {
+    const raw = window.localStorage.getItem(TILE_DISPLAY_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out = {};
+    for (const key of Object.keys(parsed)) {
+      const entry = parsed[key];
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const aspect = (typeof entry.aspect === "string" && VALID_ASPECTS.has(entry.aspect)) ? entry.aspect : "";
+      const rot = (entry.rot === 90 || entry.rot === 270) ? entry.rot : 0;
+      if (aspect || rot) {
+        out[key] = { aspect, rot };
+      }
+    }
+    return out;
+  } catch (_) {
+    return {};
+  }
+}
+
+function saveTileDisplayPref(name, aspect, rot) {
+  try {
+    const prefs = loadTileDisplayPrefs();
+    const validAspect = (typeof aspect === "string" && VALID_ASPECTS.has(aspect)) ? aspect : "";
+    const validRot = (rot === 90 || rot === 270) ? rot : 0;
+    if (!validAspect && !validRot) {
+      delete prefs[name];
+    } else {
+      prefs[name] = { aspect: validAspect, rot: validRot };
+    }
+    window.localStorage.setItem(TILE_DISPLAY_PREFS_KEY, JSON.stringify(prefs));
+  } catch (_) {}
+}
+
+function aspectButtonLabel(aspect) {
+  switch (aspect) {
+    case "4-3": return "4:3";
+    case "native": return "1:1";
+    case "16-9": return "16:9";
+    case "fill": return "Fill";
+    default: return "AR";
+  }
+}
+
+function formatSnapshotFilename(targetName, coreName) {
+  const clean = (s, maxLen) => String(s || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, maxLen);
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = new Date();
+  const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) +
+    "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  const parts = [clean(targetName, 40) || "kit"];
+  const corePart = clean(coreName, 40);
+  if (corePart) parts.push(corePart);
+  parts.push(stamp);
+  return parts.join("-") + ".png";
+}
 
 function loadTilePrefs() {
   try {
@@ -90,6 +214,7 @@ function syncLayout() {
       tile.dockPill.classList.toggle("is-hidden", isHidden);
       tile.dockCore.hidden = isHidden;
       tile.dockBadge.hidden = isHidden;
+      tile.dockLeaseBadge.hidden = isHidden || tile.leaseBadge.hidden;
       tile.dockHideBtn.hidden = isHidden;
       tile.dockExpandBtn.textContent = isHidden ? "Show" : "Expand";
       dockPills.push(tile.dockPill);
@@ -155,7 +280,47 @@ function setTileViewState(tile, nextState, savePref) {
 function syncDockStatus(tile) {
   tile.dockBadge.textContent = tile.badge.textContent;
   tile.dockBadge.className = tile.badge.className;
+  tile.dockLeaseBadge.textContent = tile.leaseBadge.textContent;
+  tile.dockLeaseBadge.className = tile.leaseBadge.className;
+  tile.dockLeaseBadge.title = tile.leaseBadge.title;
+  tile.dockLeaseBadge.hidden = tile.viewState === "hidden" || tile.leaseBadge.hidden;
   tile.dockCore.textContent = tile.core.textContent;
+}
+
+function updateTileLeaseBadge(tile, conn) {
+  const c = (conn && typeof conn === "object") ? conn : null;
+  const state = c && c.state ? String(c.state) : "";
+  const owner = c && c.owner ? String(c.owner) : "";
+  const msg = c && c.message ? String(c.message) : "";
+  const owned = Boolean(c && c.lease_owned);
+
+  const connected = state === "connected" || state === "ready" || state === "active" || state === "connecting";
+  if (state === "busy") {
+    tile.leaseBadge.textContent = owner ? ("busy: " + owner) : "busy";
+    tile.leaseBadge.className = "badge lease lease-busy";
+    tile.leaseBadge.title = msg || (owner ? ("Kit lease held by " + owner) : "Kit is busy");
+    tile.leaseBadge.hidden = false;
+  } else if (state === "recovery-required") {
+    tile.leaseBadge.textContent = "recovery";
+    tile.leaseBadge.className = "badge lease error";
+    tile.leaseBadge.title = msg || "Kit requires recovery";
+    tile.leaseBadge.hidden = false;
+  } else if (connected && owner && !owned) {
+    tile.leaseBadge.textContent = "held: " + owner;
+    tile.leaseBadge.className = "badge lease lease-busy";
+    tile.leaseBadge.title = msg || ("Kit lease held by " + owner);
+    tile.leaseBadge.hidden = false;
+  } else if (connected && owned) {
+    tile.leaseBadge.textContent = "leased";
+    tile.leaseBadge.className = "badge lease lease-own";
+    tile.leaseBadge.title = owner ? ("Lease owned by " + owner) : "Lease owned by this host";
+    tile.leaseBadge.hidden = false;
+  } else {
+    tile.leaseBadge.hidden = true;
+    tile.leaseBadge.textContent = "";
+    tile.leaseBadge.title = "";
+    tile.leaseBadge.className = "badge lease";
+  }
 }
 
 function isPaused(tile) {
@@ -216,19 +381,82 @@ function formatRate(bps) {
   return Math.round(bps / 1024) + " KB/s";
 }
 
+function syncMjpegTransform(tile) {
+  const rot = tile.rotation || 0;
+  const swapped = rot === 90 || rot === 270;
+  if (!swapped || modeSelect.value !== "mjpeg") {
+    tile.img.style.width = "";
+    tile.img.style.height = "";
+    tile.img.style.transform = "";
+    return;
+  }
+  const sw = tile.screen.clientWidth;
+  const sh = tile.screen.clientHeight;
+  if (sw > 0 && sh > 0) {
+    tile.img.style.width = sh + "px";
+    tile.img.style.height = sw + "px";
+    tile.img.style.transform = "rotate(" + rot + "deg)";
+  }
+}
+
+function updateTileDisplayButtons(tile) {
+  tile.aspectBtn.textContent = aspectButtonLabel(tile.aspectOverride);
+  tile.aspectBtn.classList.toggle("is-on", tile.aspectOverride !== "");
+  tile.aspectBtn.title = tile.aspectOverride
+    ? ("Per-tile aspect: " + tile.aspectOverride + " (click to cycle)")
+    : "Per-tile aspect override (using global)";
+  tile.rotBtn.textContent = tile.rotation + "°";
+  tile.rotBtn.classList.toggle("is-on", tile.rotation !== 0);
+  tile.rotBtn.title = "Rotate display (" + tile.rotation + "° CW)";
+}
+
 function applyAspectAndFilter(tile) {
-  const aspect = aspectSelect.value;
+  const aspect = tile.aspectOverride || aspectSelect.value;
   const filter = filterSelect.value;
-  tile.screen.classList.remove("aspect-4-3", "aspect-16-9", "aspect-native", "aspect-fill");
+  const rot = tile.rotation || 0;
+  const swapped = rot === 90 || rot === 270;
+  tile.screen.classList.remove("aspect-4-3", "aspect-16-9", "aspect-native", "aspect-fill", "rot-90", "rot-270");
   tile.screen.classList.add("aspect-" + aspect);
-  if (aspect === "native" && tile.videoStats.width > 0 && tile.videoStats.height > 0) {
-    tile.screen.style.aspectRatio = tile.videoStats.width + " / " + tile.videoStats.height;
+  if (rot === 90) tile.screen.classList.add("rot-90");
+  if (rot === 270) tile.screen.classList.add("rot-270");
+
+  if (aspect === "native") {
+    const srcW = modeSelect.value === "raw" ? (tile.videoStats.width || 0) : (tile.img.naturalWidth || 0);
+    const srcH = modeSelect.value === "raw" ? (tile.videoStats.height || 0) : (tile.img.naturalHeight || 0);
+    if (srcW > 0 && srcH > 0) {
+      tile.screen.style.aspectRatio = swapped ? (srcH + " / " + srcW) : (srcW + " / " + srcH);
+    } else {
+      tile.screen.style.aspectRatio = swapped ? "3 / 4" : "";
+    }
+  } else if (swapped) {
+    tile.screen.style.aspectRatio = aspect === "16-9" ? "9 / 16" : "3 / 4";
   } else {
     tile.screen.style.aspectRatio = "";
   }
   tile.screen.classList.remove("filter-pixelated", "filter-smooth");
   tile.screen.classList.add("filter-" + filter);
   tile.renderer.setFilter(filter);
+  tile.renderer.setRotation(rot);
+  updateTileDisplayButtons(tile);
+  syncMjpegTransform(tile);
+  requestAnimationFrame(() => {
+    if (!tile.disposed) syncMjpegTransform(tile);
+  });
+}
+
+function toggleFullscreen(tile) {
+  if (!tile || tile.disposed) return;
+  if (document.fullscreenElement === tile.card) {
+    if (typeof document.exitFullscreen === "function") {
+      document.exitFullscreen().catch(() => {});
+    }
+    return;
+  }
+  if (typeof tile.card.requestFullscreen === "function") {
+    tile.card.requestFullscreen().catch(() => setFocus(tile));
+    return;
+  }
+  setFocus(tile);
 }
 
 function setFocus(tile) {
@@ -236,15 +464,18 @@ function setFocus(tile) {
     tile = null;
   }
   if (focusedTile) {
-    focusedTile.card.classList.remove("focused");
-    focusedTile.focusBtn.textContent = "Focus";
+    const prev = focusedTile;
+    prev.card.classList.remove("focused");
+    prev.focusBtn.textContent = "Focus";
     focusedTile = null;
+    requestAnimationFrame(() => { if (!prev.disposed) syncMjpegTransform(prev); });
   }
   if (tile) {
     focusedTile = tile;
     tile.card.classList.add("focused");
     tile.focusBtn.textContent = "Unfocus";
     focusBackdrop.hidden = false;
+    requestAnimationFrame(() => { if (!tile.disposed) syncMjpegTransform(tile); });
   } else {
     focusBackdrop.hidden = true;
   }
@@ -342,6 +573,7 @@ function updateTileLinks(tile) {
   const src = srcSelect.value;
   const fps = fpsSelect.value;
   tile.snapLink.href = "/api/v1/session/frame" + query({ target: tile.name, source: src, format: "png" });
+  tile.snapLink.download = formatSnapshotFilename(tile.name, tile.lastCoreName);
   tile.mkvLink.href = "/api/v1/session/av/stream" + query({ target: tile.name, source: src, format: "mkv", fps: fps });
 }
 
@@ -498,7 +730,7 @@ function renderTileTelemetry(tile) {
   tile.telemetry.textContent = parts.length ? parts.join(" · ") : (tile.videoState || "idle");
 }
 
-function buildTile(name, initialState, hasExplicitPref) {
+function buildTile(name, initialState, hasExplicitPref, displayPref) {
   const card = document.createElement("section");
   card.className = "tile";
 
@@ -512,6 +744,9 @@ function buildTile(name, initialState, hasExplicitPref) {
   const badge = document.createElement("span");
   badge.className = "badge";
   badge.textContent = "checking";
+  const leaseBadge = document.createElement("span");
+  leaseBadge.className = "badge lease";
+  leaseBadge.hidden = true;
   const reduceBtn = document.createElement("button");
   reduceBtn.type = "button";
   reduceBtn.className = "head-btn";
@@ -527,6 +762,7 @@ function buildTile(name, initialState, hasExplicitPref) {
   head.appendChild(title);
   head.appendChild(core);
   head.appendChild(badge);
+  head.appendChild(leaseBadge);
   head.appendChild(reduceBtn);
   head.appendChild(hideBtn);
 
@@ -540,6 +776,9 @@ function buildTile(name, initialState, hasExplicitPref) {
   const dockBadge = document.createElement("span");
   dockBadge.className = "badge";
   dockBadge.textContent = "checking";
+  const dockLeaseBadge = document.createElement("span");
+  dockLeaseBadge.className = "badge lease";
+  dockLeaseBadge.hidden = true;
   const dockExpandBtn = document.createElement("button");
   dockExpandBtn.type = "button";
   dockExpandBtn.textContent = "Expand";
@@ -549,6 +788,7 @@ function buildTile(name, initialState, hasExplicitPref) {
   dockPill.appendChild(dockName);
   dockPill.appendChild(dockCore);
   dockPill.appendChild(dockBadge);
+  dockPill.appendChild(dockLeaseBadge);
   dockPill.appendChild(dockExpandBtn);
   dockPill.appendChild(dockHideBtn);
 
@@ -626,12 +866,21 @@ function buildTile(name, initialState, hasExplicitPref) {
   const focusBtn = document.createElement("button");
   focusBtn.type = "button";
   focusBtn.textContent = "Focus";
+  const fsBtn = document.createElement("button");
+  fsBtn.type = "button";
+  fsBtn.textContent = "FS";
+  fsBtn.title = "Fullscreen (double-click screen or press F)";
+  const aspectBtn = document.createElement("button");
+  aspectBtn.type = "button";
+  aspectBtn.textContent = "AR";
+  const rotBtn = document.createElement("button");
+  rotBtn.type = "button";
+  rotBtn.textContent = "0°";
   const spacer = document.createElement("span");
   spacer.className = "spacer";
   const snapLink = document.createElement("a");
   snapLink.className = "btn";
-  snapLink.target = "_blank";
-  snapLink.rel = "noopener";
+  snapLink.download = formatSnapshotFilename(name, "");
   snapLink.textContent = "PNG";
   const mkvLink = document.createElement("a");
   mkvLink.className = "btn";
@@ -641,6 +890,9 @@ function buildTile(name, initialState, hasExplicitPref) {
   foot.appendChild(listenBtn);
   foot.appendChild(metersBtn);
   foot.appendChild(focusBtn);
+  foot.appendChild(fsBtn);
+  foot.appendChild(aspectBtn);
+  foot.appendChild(rotBtn);
   foot.appendChild(spacer);
   foot.appendChild(snapLink);
   foot.appendChild(mkvLink);
@@ -656,11 +908,15 @@ function buildTile(name, initialState, hasExplicitPref) {
   card.appendChild(telemetry);
 
   const renderer = new VideoRenderer(canvas);
+  const savedAspect = (displayPref && typeof displayPref.aspect === "string" && VALID_ASPECTS.has(displayPref.aspect)) ? displayPref.aspect : "";
+  const savedRot = (displayPref && (displayPref.rot === 90 || displayPref.rot === 270)) ? displayPref.rot : 0;
   const tile = {
     name,
     disposed: false,
     viewState: initialState || "full",
     hasExplicitPref: Boolean(hasExplicitPref),
+    aspectOverride: savedAspect,
+    rotation: savedRot,
     paused: false,
     quietJob: "",
     heldAudioMode: null,
@@ -669,6 +925,7 @@ function buildTile(name, initialState, hasExplicitPref) {
     videoUnsupported: false,
     unsupportedCore: "",
     lastCoreKey: "",
+    lastCoreName: "",
     streamGen: 0,
     mjpegRetryTimer: null,
     mjpegProbeAbort: null,
@@ -680,9 +937,11 @@ function buildTile(name, initialState, hasExplicitPref) {
     card,
     core,
     badge,
+    leaseBadge,
     dockPill,
     dockCore,
     dockBadge,
+    dockLeaseBadge,
     dockExpandBtn,
     dockHideBtn,
     screen,
@@ -699,6 +958,9 @@ function buildTile(name, initialState, hasExplicitPref) {
     listenBtn,
     metersBtn,
     focusBtn,
+    fsBtn,
+    aspectBtn,
+    rotBtn,
     snapLink,
     mkvLink,
     telemetry,
@@ -711,8 +973,9 @@ function buildTile(name, initialState, hasExplicitPref) {
     onFrame: (hdr, pixels) => {
       if (tile.disposed) return;
       tile.renderer.renderRGB24(hdr.width, hdr.height, pixels);
-      if (aspectSelect.value === "native") {
-        tile.screen.style.aspectRatio = hdr.width + " / " + hdr.height;
+      if ((tile.aspectOverride || aspectSelect.value) === "native") {
+        const swapped = tile.rotation === 90 || tile.rotation === 270;
+        tile.screen.style.aspectRatio = swapped ? (hdr.height + " / " + hdr.width) : (hdr.width + " / " + hdr.height);
       }
       tile.overlay.hidden = true;
       tile.streamFailed = false;
@@ -777,9 +1040,13 @@ function buildTile(name, initialState, hasExplicitPref) {
     clearMjpegRetry(tile);
     if (img.naturalWidth > 0 && img.naturalHeight > 0) {
       tile.mjpegRes = img.naturalWidth + "x" + img.naturalHeight;
-      if (aspectSelect.value === "native") {
-        tile.screen.style.aspectRatio = img.naturalWidth + " / " + img.naturalHeight;
+      if ((tile.aspectOverride || aspectSelect.value) === "native") {
+        const swapped = tile.rotation === 90 || tile.rotation === 270;
+        tile.screen.style.aspectRatio = swapped
+          ? (img.naturalHeight + " / " + img.naturalWidth)
+          : (img.naturalWidth + " / " + img.naturalHeight);
       }
+      syncMjpegTransform(tile);
     }
   });
   img.addEventListener("error", () => {
@@ -789,8 +1056,33 @@ function buildTile(name, initialState, hasExplicitPref) {
     }
   });
 
-  screen.addEventListener("click", () => setFocus(tile));
+  screen.addEventListener("click", () => {
+    if (document.fullscreenElement === tile.card) return;
+    setFocus(tile);
+  });
+  screen.addEventListener("dblclick", (ev) => {
+    ev.preventDefault();
+    toggleFullscreen(tile);
+  });
   focusBtn.addEventListener("click", () => setFocus(tile));
+  fsBtn.addEventListener("click", () => toggleFullscreen(tile));
+  aspectBtn.addEventListener("click", () => {
+    const idx = ASPECT_CYCLE.indexOf(tile.aspectOverride);
+    tile.aspectOverride = ASPECT_CYCLE[(idx + 1) % ASPECT_CYCLE.length];
+    saveTileDisplayPref(tile.name, tile.aspectOverride, tile.rotation);
+    applyAspectAndFilter(tile);
+  });
+  rotBtn.addEventListener("click", () => {
+    const idx = ROTATION_CYCLE.indexOf(tile.rotation);
+    tile.rotation = ROTATION_CYCLE[(idx + 1) % ROTATION_CYCLE.length];
+    saveTileDisplayPref(tile.name, tile.aspectOverride, tile.rotation);
+    applyAspectAndFilter(tile);
+  });
+  const refreshSnapFilename = () => {
+    tile.snapLink.download = formatSnapshotFilename(tile.name, tile.lastCoreName);
+  };
+  snapLink.addEventListener("mousedown", refreshSnapFilename);
+  snapLink.addEventListener("click", refreshSnapFilename);
   reduceBtn.addEventListener("click", () => setTileViewState(tile, "minimized", true));
   hideBtn.addEventListener("click", () => setTileViewState(tile, "hidden", true));
   dockExpandBtn.addEventListener("click", () => setTileViewState(tile, "full", true));
@@ -816,6 +1108,7 @@ function buildTile(name, initialState, hasExplicitPref) {
       updateTileAudioButtons(tile);
     }
   } else {
+    applyAspectAndFilter(tile);
     updateTileLinks(tile);
     updateTileAudioButtons(tile);
   }
@@ -825,9 +1118,14 @@ function buildTile(name, initialState, hasExplicitPref) {
 function pollTileStatus(tile) {
   if (tile.disposed || tile.viewState === "hidden") return;
   fetch("/api/v1/status" + query({ target: tile.name }), { cache: "no-store" })
-    .then((resp) => {
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.json();
+    .then(async (resp) => {
+      const body = await resp.json().catch(() => null);
+      if (!resp.ok) {
+        const err = new Error("HTTP " + resp.status);
+        err.connection = body && body.connection ? body.connection : null;
+        throw err;
+      }
+      return body;
     })
     .then((data) => {
       if (tile.disposed) return;
@@ -840,6 +1138,10 @@ function pollTileStatus(tile) {
       if (data && data.game_id) metaParts.push(String(data.game_id));
       const coreName = metaParts.filter(Boolean).join(" · ");
       tile.core.textContent = coreName;
+      tile.lastCoreName = (data && data.core)
+        ? (typeof data.core === "object" ? (data.core.id || "") : String(data.core))
+        : "";
+      updateTileLeaseBadge(tile, data && data.connection);
       syncDockStatus(tile);
       const nextCoreKey = st + "|" + coreName;
       const coreChanged = tile.lastCoreKey !== "" && tile.lastCoreKey !== nextCoreKey;
@@ -866,6 +1168,7 @@ function pollTileStatus(tile) {
       tile.badge.textContent = "offline";
       tile.badge.className = "badge error";
       tile.core.textContent = err && err.message ? err.message : "unavailable";
+      updateTileLeaseBadge(tile, err && err.connection);
       syncDockStatus(tile);
     });
 }
@@ -903,6 +1206,7 @@ function loadTargets() {
     pollTimer = null;
   }
   const prefs = loadTilePrefs();
+  const displayPrefs = loadTileDisplayPrefs();
   fetch("/api/v1/targets", { cache: "no-store" })
     .then((resp) => {
       if (!resp.ok) throw new Error("HTTP " + resp.status);
@@ -913,7 +1217,8 @@ function loadTargets() {
       const names = list.length ? list.map((t) => String(t.name || "")).filter(Boolean) : [""];
       names.forEach((name) => {
         const hasPref = Object.prototype.hasOwnProperty.call(prefs, name);
-        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref);
+        const displayPref = Object.prototype.hasOwnProperty.call(displayPrefs, name) ? displayPrefs[name] : null;
+        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref, displayPref);
         tiles.push(tile);
       });
       syncLayout();
@@ -929,24 +1234,43 @@ function loadTargets() {
     });
 }
 
-modeSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); }));
-srcSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); }));
-fpsSelect.addEventListener("change", () => tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, false); }));
-aspectSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
-filterSelect.addEventListener("change", () => tiles.forEach((t) => applyAspectAndFilter(t)));
+modeSelect.addEventListener("change", () => {
+  saveGlobalSettings();
+  tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); });
+});
+srcSelect.addEventListener("change", () => {
+  saveGlobalSettings();
+  tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, true); });
+});
+fpsSelect.addEventListener("change", () => {
+  saveGlobalSettings();
+  tiles.forEach((t) => { if (t.viewState === "full") updateTileVideo(t, false); });
+});
+aspectSelect.addEventListener("change", () => {
+  saveGlobalSettings();
+  tiles.forEach((t) => applyAspectAndFilter(t));
+});
+filterSelect.addEventListener("change", () => {
+  saveGlobalSettings();
+  tiles.forEach((t) => applyAspectAndFilter(t));
+});
 layoutSelect.addEventListener("change", () => {
+  saveGlobalSettings();
   grid.classList.toggle("layout-compact", layoutSelect.value === "compact");
   grid.classList.toggle("layout-grid", layoutSelect.value !== "compact");
+  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
 });
 volumeRange.addEventListener("input", () => {
   const pct = Number(volumeRange.value);
   volumeVal.textContent = pct + "%";
+  saveGlobalSettings();
   tiles.forEach((t) => t.audio.setVolume(pct / 100));
 });
 metersAllBtn.addEventListener("click", () => {
   metersAll = !metersAll;
   metersAllBtn.textContent = metersAll ? "Meters All: On" : "Meters All: Off";
   metersAllBtn.classList.toggle("is-on", metersAll);
+  saveGlobalSettings();
   tiles.forEach((t) => {
     if (t.viewState !== "full") return;
     if (metersAll && chosenAudioMode(t) === "off") {
@@ -978,7 +1302,36 @@ focusBackdrop.addEventListener("click", () => setFocus(null));
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && focusedTile) {
     setFocus(null);
+    return;
   }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+  if (ev.key === "f" || ev.key === "F") {
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen === "function") {
+        document.exitFullscreen().catch(() => {});
+      }
+      return;
+    }
+    const visible = tiles.filter((t) => t.viewState === "full");
+    const target = focusedTile || (visible.length === 1 ? visible[0] : null);
+    if (target) {
+      ev.preventDefault();
+      toggleFullscreen(target);
+    }
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  tiles.forEach((tile) => {
+    const active = document.fullscreenElement === tile.card;
+    tile.fsBtn.textContent = active ? "Exit FS" : "FS";
+    tile.fsBtn.classList.toggle("is-on", active);
+  });
+  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
+});
+window.addEventListener("resize", () => {
+  requestAnimationFrame(() => tiles.forEach(syncMjpegTransform));
 });
 window.addEventListener("pagehide", cleanupTiles);
 
@@ -986,4 +1339,5 @@ telemetryTimer = setInterval(() => {
   tiles.forEach(renderTileTelemetry);
 }, 150);
 
+restoreGlobalSettings();
 loadTargets();

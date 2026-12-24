@@ -5959,7 +5959,16 @@ transition lock:
   without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
   is observed. Visibility preferences persist in `localStorage` under
   `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
-  reduced or hidden kits to the grid.
+  reduced or hidden kits to the grid. Topbar settings (`Mode`, `Source`, `FPS`,
+  `Aspect`, `Filter`, `Layout`, `Volume`, `Meters All`) persist under
+  `fogcast.monitor.settings.v1`, and per-tile aspect overrides and
+  `0°`/`90°`/`270°` rotation toggles (WebGL2 `uRot` shader, Canvas 2D fallback,
+  and transformed MJPEG `<img>`) persist under `fogcast.monitor.tileDisplay.v1`.
+  Each tile header and `#dock` pill displays kit lease/busy state from
+  `GET /api/v1/status` `connection` (`busy`, `held`, `leased`, `recovery`).
+  Tiles support fullscreen mode (double-click screen, `FS` button, or `F` when
+  a tile is focused or the sole visible tile) and timestamped PNG snapshot
+  downloads (`<target>[-<core>]-<YYYYMMDD-HHMMSS>.png`).
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
