@@ -188,8 +188,22 @@ module fes_holly_texture_cache (
                                {active_adjacent,active_address[4:1]};
     wire [3:0][15:0] picked;
     for(genvar t=0;t<4;t++) begin: select_tap
-        assign picked[t]=cache_line[{1'b0,offsets[t],4'b0}+:16];
-        assign stream_chroma[t]=cache_line[{1'b0,(stream_offsets[t]^4'd2),4'b0}+:8];
+        // The two low bytes are an adjacent U/V pair after twiddling.
+        // Chroma is consumed only in streaming mode on this same offset.
+        wire [3:0] even_addr = offsets[t] & 4'b1101;
+        wire [3:0] odd_addr = offsets[t] | 4'b0010;
+        wire [7:0] even_chroma = cache_line[{1'b0,even_addr,4'b0}+:8];
+        wire [7:0] odd_chroma = cache_line[{1'b0,odd_addr,4'b0}+:8];
+        assign picked[t][15:8] = cache_line[{1'b0,offsets[t],4'b1000}+:8];
+        assign picked[t][7:0] = offsets[t][1] ? odd_chroma : even_chroma;
+        assign stream_chroma[t] = offsets[t][1] ? even_chroma : odd_chroma;
+`ifdef VERILATOR
+        always_ff @(posedge clk) if (!reset && (probe_hit || response_valid)) begin
+            assert (picked[t] == cache_line[{1'b0,offsets[t],4'b0}+:16]);
+            if (probe_enable)
+                assert (stream_chroma[t] == cache_line[{1'b0,(stream_offsets[t]^4'd2),4'b0}+:8]);
+        end
+`endif
     end
     assign {response_adjacent,response_data}=picked;
     always_ff @(posedge clk) begin

@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "59f9f90370a01d2312ec91b555bbdea8d83492b56c0218df882fd9691ebf379f"
-BURST_SAMPLER_SHA256 = "581cfd1ccbdeb42d33a5e3b63925749b42381820685accbaf5ee61efaae3e786"
+BURST_SAMPLER_PATCH_SHA256 = "42eefa910be2e20ea9093fdaa61982785f2db7c4783d3bf7704d84861e0e7433"
+BURST_SAMPLER_SHA256 = "cd90298f24ab06a147dd51942da29a1e23728dcdf79caf67470c12ed91521a4b"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -471,14 +471,14 @@ BURST_RTL = {
     BOARD + "fes_aica_wave_store_queue.sv": "7ef7a104538771e8bc5273104f06eef40cb65eda333631a044f33bdfefe8285a",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
-    BOARD + "fes_dreamcast_vram_axi.sv": "331a4fe43fd2b7236f8bd2ff5053e1f0fff100b6586a56d93545235469214f6a",
+    BOARD + "fes_dreamcast_vram_axi.sv": "6b88a02200c64eccdcf47d72e7620f64faf07b3377923b1bbe9cf62018dbda62",
     HOLLY + "fes_holly_frame.sv": "37944ec406f6dc7475abc7d171de66f593170b051deac8fa96f8b100b0316548",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "dd7bc1a62a73bbabd5b4cbc8effaaf701d4e814372206984d3fe39c1fa7b5188",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "818ff696cf69bcd7102e749e881b996afc6d100309bb87729c6364e93f893702",
     HOLLY + "fes_holly_region.sv": "6b8896f5df97a57e83f91ad480f85f5d4121b7a2d995ad7e07ba0d9750276922",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
-    HOLLY + "fes_holly_texture_cache.sv": "0c754b68b76e6bed8e78ae4d9bf80e1ae8092c8005e3a68e4e0dca7d6e3afe9a",
+    HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
     HOLLY + "fes_holly_tile.sv": "a80d86d37501c477b72277c54d0c1bc8044c5a131ff73d740bf653614e424c66",
     HOLLY + "fes_holly_triangle.sv": "e1c8b5c6e6cccc9a146b27386388cf1b3d707a8bab71884f8aebe88532eeee63",
