@@ -32,8 +32,9 @@ python3 proof.py --artifacts /absolute/new-build/hps/project/artifacts.json \
   --output /absolute/new-composition --qemu /absolute/qemu-aarch64-static
 ```
 
-`zx81-computer/proof.py --help` lists the explicit SDK image, read-only volume,
-compiler and QEMU arguments for static AArch64 execution. Both actual C++
+Without `--native-only`, `zx81-computer/proof.py` also builds a static AArch64
+client with `aarch64-linux-gnu-g++` and runs it under `qemu-aarch64-static`
+(Ubuntu packages `g++-aarch64-linux-gnu` and `qemu-user-static`). Both actual C++
 clients operate separate resources in one actual RTL model. The session
 selects empty/RAM/empty and observes CPU-written RAMTOP 0x4400/0x8000/0x4400.
 Through actual HID commands it types `1 PRINT 7` and `SAVE "A"`. The ROM SAVE

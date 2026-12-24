@@ -20,7 +20,7 @@ class ToolchainPickTests(unittest.TestCase):
                  mock.patch.object(jobs, "_workload_for", return_value={"reserved_peak_gib": 1}), \
                  mock.patch.object(jobs, "host_has_pc386_toolchain", return_value=(toolchain_ready, "missing")) as check:
                 result = jobs._select_host("lite", "auto", time.monotonic() + 60, "test", ["true"],
-                                           commit, needs_toolchain="pc386")
+                                           commit, allow_burst=True, needs_toolchain="pc386")
             wake.assert_called_once()
             check.assert_called_once()
             self.assertEqual(result[0] if toolchain_ready else result, host if toolchain_ready else 75)

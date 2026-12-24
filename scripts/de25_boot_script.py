@@ -31,11 +31,11 @@ BOOT_SCRIPT_TEXT = (
     'if test ${target} = "mmc0"; then\n'
     '        echo "Found kernel in mmc0";\n'
     '        mmc rescan;\n'
-    '        if fatload mmc 0:1 ${kernel_addr_r} splash.rbf; then\n'
-    '                fpga load 0 ${kernel_addr_r} ${filesize};\n'
-    '        fi;\n'
+    + contract.START_ORDER_CHECK
+    + contract.SPLASH_UNLESS_FPGA_FIRST +
     '        fatload mmc 0:1 ${kernel_addr_r} Image;\n'
     '        fatload mmc 0:1 ${fdt_addr_r} socfpga_agilex5_de25_nano.dtb;\n'
+    + contract.NO_MANAGER_IF_FPGA_FIRST +
     '        setenv bootargs "console=ttyS0,115200 root=${mmcroot} rw rootwait";\n'
     '        booti ${kernel_addr_r} - ${fdt_addr_r};\n'
     '        exit;\n'
@@ -86,8 +86,8 @@ def _encode_fdt(root: tuple[str, tuple[tuple[str, bytes], ...], tuple]) -> bytes
     return header + bytes(16) + structure + bytes(names)
 
 
-def build_fit(script_text: str = BOOT_SCRIPT_TEXT) -> bytes:
-    """Build and self-verify a deterministic U-Boot FIT boot.scr.uimg payload."""
+def encode_fit(script_text: str) -> bytes:
+    """Encode a script as a deterministic U-Boot FIT, without checking the script."""
     script_bytes = script_text.encode("ascii")
     crc = struct.pack(">I", zlib.crc32(script_bytes) & 0xFFFFFFFF)
     root = (
@@ -124,7 +124,13 @@ def build_fit(script_text: str = BOOT_SCRIPT_TEXT) -> bytes:
             ),
         ),
     )
-    blob = _encode_fdt(root)
+    return _encode_fdt(root)
+
+
+def build_fit(script_text: str = BOOT_SCRIPT_TEXT) -> bytes:
+    """Build and self-verify a deterministic U-Boot FIT boot.scr.uimg payload."""
+    script_bytes = script_text.encode("ascii")
+    blob = encode_fit(script_text)
     nodes, images = contract.fit_images(blob)
     if contract.strings(nodes["/images"]["default"]) != ["script"]:
         raise ValueError("generated boot script FIT default differs")

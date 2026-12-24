@@ -59,3 +59,8 @@ if checker:
     frames = sorted((out / "fr").glob("05-boot-*.png"))
     frames.extend(out / "fr" / name for name in ("10-core.png", "11-core.png"))
     subprocess.run([sys.executable, checker, "--output", out / "hil-check.json", *frames], check=True)
+if os.environ["FES_NIGHTLY_CORE"] == "fes.pcxt-dos":
+    # The core smoke has already read the boot prompt off the unscaled frame API.
+    program = Path(__file__).resolve().with_name("nightly-pcxt-dos-smoke.py")
+    video = os.environ["C_API"] + "/api/v1/session/frame?source=raw&format=png"
+    subprocess.run([sys.executable, program, "result.json"], env=dict(os.environ, C_VID=video), check=True)

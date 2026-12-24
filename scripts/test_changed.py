@@ -156,6 +156,10 @@ def plan(root, base, head="HEAD", jobs=2, full=False):
                 ["make", "sim-fes-" + core, "PYTHON=" + sys.executable],
                 tools=["verilator", "c++"] + (["as", "objcopy", "mcopy"] if core == "pc286" else []),
                 files=["Makefile"])
+            if core == "pc286" and (os.getenv("PC286_WINDOWS_DISK") or os.getenv("PC286_OS2_DISK")):
+                add("fpga", "PC286 private protected-mode guests", fpga,
+                    [sys.executable, "-B", "scripts/pc286_guests.py"],
+                    tools=["make", "verilator", "c++", "as", "objcopy"], files=["Makefile", "scripts/pc286_guests.py"])
             if core == "pcxt":
                 add("fpga", "pcxt XT floppy RTL simulation", fpga,
                     ["make", "sim-fes-pcxt-fdc", "PYTHON=" + sys.executable],

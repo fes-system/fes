@@ -238,6 +238,22 @@
       ],
       "role": "standalone"
     },
+    "fes-flash-setup": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-flash-setup",
+            "platform/internal/flashsetup"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
+    },
     "fes-kit-bundle": {
       "graphs": [
         {
@@ -927,6 +943,7 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/aspect.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
             "sources/FogCast/internal/hostapi/monitorassets/index.html",
@@ -1035,6 +1052,7 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/aspect.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
             "sources/FogCast/internal/hostapi/monitorassets/index.html",
@@ -1144,6 +1162,7 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/aspect.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
             "sources/FogCast/internal/hostapi/monitorassets/index.html",
@@ -1246,6 +1265,7 @@
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
             "sources/FogCast/contentpage/content_page.html",
+            "sources/FogCast/internal/hostapi/monitorassets/aspect.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesa_audio.js",
             "sources/FogCast/internal/hostapi/monitorassets/fesf_stream.js",
             "sources/FogCast/internal/hostapi/monitorassets/index.html",
@@ -1622,6 +1642,7 @@
             "sources/FogCast/internal/kitmemory",
             "sources/FogCast/internal/kitpackages",
             "sources/FogCast/internal/kitquiet",
+            "sources/FogCast/internal/kitstarting",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localhid",
             "sources/FogCast/internal/localsocket",
@@ -1686,6 +1707,7 @@
             "sources/FogCast/internal/kitmemory",
             "sources/FogCast/internal/kitpackages",
             "sources/FogCast/internal/kitquiet",
+            "sources/FogCast/internal/kitstarting",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localhid",
             "sources/FogCast/internal/localsocket",

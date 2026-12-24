@@ -376,7 +376,8 @@ def model_clock(model=None):
             "audio": Fraction(c0, CLOCKS.AUDIO_C * 256)}
 
 DX_READ_CACHE = "fes_i486dx_read_cache.sv"
-DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x87_trans.sv", DX_READ_CACHE)
+DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x87_slow.sv",
+            "fes_i486dx_x87_trans.sv", "fes_i486dx_dfwd.sv", "fes_i486dx_agu.sv", DX_READ_CACHE)
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |

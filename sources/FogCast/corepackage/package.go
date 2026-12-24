@@ -71,6 +71,9 @@ type Descriptor struct {
 	// Source is a core's licence and corresponding-source notice when its
 	// source is not the build repository, as for a MiSTer port (ADR 0011).
 	Source *Source `toml:"source,omitempty" json:"source,omitempty"`
+	// Media and Firmware declare format-6 media and firmware slots (ADR 0016).
+	Media    *MediaDeclaration    `toml:"media,omitempty" json:"media,omitempty"`
+	Firmware *FirmwareDeclaration `toml:"firmware,omitempty" json:"firmware,omitempty"`
 }
 
 // Source names the licence of a core's compiled files, the repository and
@@ -406,7 +409,9 @@ func InspectListing(ctx context.Context, path string) (Inspection, error) {
 	}
 	identity := sha256.New()
 	domain := "FES-CORE-PACKAGE-2\n"
-	if withCompanion {
+	if descriptor.Format == 6 {
+		domain = "FES-CORE-PACKAGE-6\n"
+	} else if withCompanion {
 		domain = "FES-CORE-PACKAGE-3\n"
 		if descriptor.Format == 4 {
 			domain = "FES-CORE-PACKAGE-4\n"
