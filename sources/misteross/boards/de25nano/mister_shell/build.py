@@ -352,10 +352,12 @@ def rename_pll_instances(files, modules=("pll",)):
             raise PortSpecError(f"fes.mister-shell needs exactly one instance of module {module}; found " +
                                 str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
         where[module] = renamed[0]
-    # SCRATCH: the Template's emu gets the soak, and gives it UART_TXD.
+    # SCRATCH: the Template's emu gets the soak, and gives it UART_TXD. Its clk_sys is declared before hps_io uses it,
+    # as in the fork's 330be1f, or the package gate refuses the build (16746).
     kind, data = result[where["pll"]]
     for before, after in ((b"assign {UART_RTS, UART_TXD, UART_DTR} = 0;", b"assign {UART_RTS, UART_DTR} = 0;"),
-                          (b"wire clk_sys;", b"wire clk_sys;\n" + soak_instance())):
+                          (b"wire clk_sys;", soak_instance()),
+                          (b"hps_io #(.CONF_STR(CONF_STR)) hps_io", b"wire clk_sys;\nhps_io #(.CONF_STR(CONF_STR)) hps_io")):
         if data.count(before) != 1:
             raise PortSpecError("SCRATCH: this shell soaks a PLL in the Template core only")
         data = data.replace(before, after)
