@@ -3100,6 +3100,9 @@ class JobsTests(unittest.TestCase):
         with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
             self.jobs.main(["pick", "--edition", "pro", "--burst"])
         self.assertTrue(picked.call_args.kwargs["allow_burst"])
+        with mock.patch.object(self.jobs, "remote", return_value=0) as dispatched:
+            self.jobs.main(["remote", "--edition", "pro", "--no-burst", "--", "true"])
+        self.assertFalse(dispatched.call_args.kwargs["allow_burst"])
         gib = 1024 ** 2
         mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
         with mock.patch.object(self.jobs, "probe",

@@ -2884,7 +2884,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("pick")
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
-    sub.add_argument("--burst", action="store_true",
+    sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
                      help="also consider the paid cloud burst host when no local host is ready")
     sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                      help="require this vendor archive on a burst host "
@@ -2920,7 +2920,7 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--commit", default="HEAD")
             sub.add_argument("--fetch", type=Path, default=None, metavar="DIR",
                              help="copy the job's {run}/package to this new local directory when it ends")
-            sub.add_argument("--burst", action="store_true",
+            sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
                              help="spill to the paid cloud burst host when no local host is ready "
                                   "(default: wait for a local host)")
             sub.add_argument("--needs-vendor", choices=("de25",), default=None,

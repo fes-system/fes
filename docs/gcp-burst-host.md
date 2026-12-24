@@ -4,6 +4,7 @@
 16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
 (`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy. It costs money, so
 nothing goes there unless a caller asks with `--burst` or `--host fes-gcp-burst`.
+`--no-burst` states the default; older checkouts need it to stay local.
 
 - **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`

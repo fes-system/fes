@@ -676,7 +676,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="probe simulation hosts")
     p_pick = sub.add_parser("pick", help="choose a simulation host")
-    p_pick.add_argument("--burst", action="store_true",
+    p_pick.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
                         help="also consider the paid cloud burst host when local hosts are busy")
     p_pick.add_argument("--json", action="store_true")
     p_rem = sub.add_parser("remote", help="run Verilator targets on a build host")
@@ -686,7 +686,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rem.add_argument("--tier", choices=ci_simulations.TIERS, default="full")
     p_rem.add_argument("--jobs", type=_positive_int, default=None, help="parallel targets on the chosen host")
     p_rem.add_argument("--cap-minutes", type=_positive_float, default=DEFAULT_CAP_MINUTES)
-    p_rem.add_argument("--burst", action="store_true",
+    p_rem.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
                        help="wake and spill to the paid fes-gcp-burst when local hosts are busy")
     p_rem.add_argument("targets", nargs=argparse.REMAINDER)
 
