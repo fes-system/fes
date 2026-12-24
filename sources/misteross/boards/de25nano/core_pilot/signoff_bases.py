@@ -70,8 +70,14 @@ BASES = (
             re.escape('gp_crossing|gpi[*]'), (MACHINE, SYS), HELD_SDC),
     held_ce('held-gp-request', re.escape('gp_crossing|request_payload[*]'),
             re.escape('gp_crossing|machine_gpo[*]'), (SYS, MACHINE), HELD_SDC),
-    held_ce('held-status-snapshot', re.escape('status_payload[*]'),
-            re.escape('status_video|snapshot[*]'), (MACHINE, PIXEL), SNAPSHOT_SDC),
+    {'rule': 'CDC-50001', 'name': 'held-status-snapshot', 'count': 149, 'minimum': 0, 'sdc': SNAPSHOT_SDC,
+     'qualifier': ('Toggle-acknowledged 149-bit status snapshot bundle in fes_de25_core_pilot_standard.v '
+                   '(machine_clk -> pixel_clk): held steady from status_toggle until status_ack returns, '
+                   'and sampled two synchronised pixel clocks later. core-pilot-clocks.sdc bounds net, '
+                   'data, skew and max delay to 10.000 ns.'),
+     'match': {0: nodes(E + r'status_payload\[\d+\]'),
+               1: nodes(E + r'status_video\|snapshot\[\d+\]'),
+               2: re.escape(MACHINE), 3: re.escape(PIXEL)}},
     {'rule': 'CDC-50001', 'name': 'min-scanout-frame-started-ok', 'count': 1, 'minimum': 0, 'sdc': MIN_SCANOUT_SDC,
      'qualifier': MIN_SCANOUT_FRAME_STATUS,
      'match': {0: nodes(MIN_SCANOUT_MEM + 'frame_started_ok_pix'),
