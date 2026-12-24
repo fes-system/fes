@@ -75,10 +75,11 @@ ComputerMediaSnapshot::~ComputerMediaSnapshot()
 Error ComputerMediaSnapshot::Prepare(const std::string& path,
 	std::uint32_t minimum, std::uint32_t maximum, Clock& clock, std::uint64_t deadline)
 {
-	// Callers pass live endpoint limits: stream capacity observed at discovery,
-	// or a fes.computer unit's MediaInfo range. Both share the 32 MiB bound.
+	// Callers pass live endpoint limits: stream capacity observed at discovery
+	// (which includes kMisterBootOverheadBytes for MiSTer boot-ROM streams),
+	// or a fes.computer unit's MediaInfo range (capped at 32 MiB).
 	if (fd_ >= 0 || minimum < 1 || minimum > maximum ||
-		maximum > generated::FesSimpleComputerMediaStreamMaxBytes ||
+		maximum > generated::FesSimpleComputerMediaStreamMaxBytes + kMisterBootOverheadBytes ||
 		path.empty() || path[0] != '/' || path.find('\0') != std::string::npos)
 		return {ErrorCode::invalid_request, "invalid stream media admission", "request"};
 	const auto slash = path.find_last_of('/');

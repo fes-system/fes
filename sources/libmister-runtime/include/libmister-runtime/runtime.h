@@ -158,6 +158,45 @@ struct CoreStaticExpansion {
 	std::string root_qdb_sha256, interface_sha256, clock_reset_sha256, pof0_hash;
 };
 
+struct CoreMediaSlot {
+	std::string id;
+	std::string kind;
+	std::string transport;
+	std::uint8_t target_index = 0;
+	bool required = false;
+	bool hot_swap = false;
+	bool writable = false;
+	std::vector<std::string> extensions;
+	std::uint64_t min_bytes = 0;
+	std::uint64_t max_bytes = 0;
+	std::string format;
+	std::string icon;
+};
+
+struct CoreMediaDeclaration {
+	std::vector<CoreMediaSlot> slots;
+};
+
+struct CoreFirmwareFile {
+	std::string role;
+	std::uint8_t target_index = 0;
+	std::vector<std::string> candidates;
+	std::vector<std::uint64_t> sizes;
+};
+
+struct CoreFirmwareSlot {
+	std::string id;
+	bool required = false;
+	std::string delivery;
+	std::vector<std::string> when_extensions;
+	bool region_keyed = false;
+	std::vector<CoreFirmwareFile> files;
+};
+
+struct CoreFirmwareDeclaration {
+	std::vector<CoreFirmwareSlot> slots;
+};
+
 struct CoreDescriptor {
 	std::uint16_t format = 0;
 	CoreMetadata core;
@@ -172,6 +211,10 @@ struct CoreDescriptor {
 	CoreStaticExpansion static_expansion;
 	bool has_source = false;
 	CoreSource source;
+	bool has_media = false;
+	CoreMediaDeclaration media;
+	bool has_firmware = false;
+	CoreFirmwareDeclaration firmware;
 };
 
 struct SupportedInterface {

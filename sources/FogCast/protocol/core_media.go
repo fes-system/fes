@@ -12,6 +12,13 @@ type MediaSlot struct {
 	Role string `json:"role"`
 }
 
+const (
+	// CartridgeRole is the library media role of a cartridge image.
+	CartridgeRole = "cartridge"
+	// RomsetRole is the library media role of an arcade/multi-ROM set.
+	RomsetRole = "romset"
+)
+
 // ValidMediaUnit reports whether unit is within the fes.computer unit index range.
 func ValidMediaUnit(unit uint8) bool {
 	return unit < uint8(generated.FesComputerMediaUnitCount)
@@ -23,7 +30,7 @@ func (s MediaSlot) Valid() bool {
 		return false
 	}
 	switch s.Role {
-	case "blob", DiskRole, CassetteRole, HardDiskRole, FloppyRole, CDRole:
+	case "blob", DiskRole, CassetteRole, HardDiskRole, FloppyRole, CDRole, CartridgeRole, "disc", RomsetRole:
 		return true
 	default:
 		return false
@@ -111,6 +118,9 @@ type CoreMediaCapability struct {
 // inherit legacy size limits or transport semantics. Optional declarations
 // still require active runtime support at launch.
 func DeclaredCoreMediaCapabilities(descriptor corepackage.Descriptor) []CoreMediaCapability {
+	if descriptor.Format == 6 && descriptor.Media != nil && len(descriptor.Media.Slots) > 0 {
+		return declaredFormat6Media(descriptor)
+	}
 	if ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
 		return declaredComputerMedia(descriptor)
 	}
@@ -169,6 +179,50 @@ func supportsBlobABI(id string, major, minor int64) bool {
 	// Main_MiSTer sends it, at any minor of the shell.
 	return (id == "fes.simple-computer" || id == "fes.application") && major == 1 && minor == 0 ||
 		id == "fes.mister-shell" && major == 1
+}
+
+// declaredFormat6Media projects declarative format-6 [[media.slots]] into
+// CoreMediaCapability entries so cartridge and removable units coexist (#743).
+func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapability {
+	result := make([]CoreMediaCapability, 0, len(descriptor.Media.Slots))
+	for _, slot := range descriptor.Media.Slots {
+		role := slot.Kind
+		switch slot.Kind {
+		case "disc":
+			role = CDRole
+		case "hard_disk":
+			role = HardDiskRole
+		}
+		format := slot.Format
+		if format == "" {
+			format = "raw"
+		}
+		var unit *uint8
+		if (slot.Transport == "removable" || slot.Transport == "block" || slot.Transport == "rom-load") &&
+			slot.TargetIndex < int64(generated.FesComputerMediaUnitCount) {
+			u := uint8(slot.TargetIndex)
+			unit = &u
+		}
+		var exts []string
+		if len(slot.Extensions) > 0 {
+			exts = append([]string(nil), slot.Extensions...)
+		}
+		iface := RuntimeContract{ID: descriptor.ABI.ID, Major: uint16(descriptor.ABI.Major), Minor: uint16(descriptor.ABI.Minor)}
+		if slot.Transport == "mister-ioctl" || slot.Transport == "mister-sd" {
+			iface = MediaStreamInterface()
+		}
+		result = append(result, CoreMediaCapability{
+			Role:       role,
+			Format:     format,
+			MinBytes:   slot.MinBytes,
+			MaxBytes:   slot.MaxBytes,
+			Interface:  iface,
+			Transport:  slot.Transport,
+			Unit:       unit,
+			Extensions: exts,
+		})
+	}
+	return result
 }
 
 // RequiresCoreMedia applies the application's explicit startup contract. Legacy

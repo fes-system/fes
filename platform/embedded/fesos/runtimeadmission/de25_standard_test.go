@@ -417,4 +417,44 @@ func TestDE25MisterShellContract(t *testing.T) {
 	if got := ErrorCode(CheckDE25MisterShellContract(extra)); got != "unsupported_interface" {
 		t.Fatalf("extra interface got %s want unsupported_interface", got)
 	}
+
+	// Format-6 declarative slots are admitted on both MiSTer shell and standard computer contracts.
+	f6Shell := misterShellDescriptor(3, true, true)
+	f6Shell.Format = 6
+	f6Shell.Media = &corepackage.MediaDeclaration{
+		Slots: []corepackage.MediaSlotDescriptor{{
+			ID: "cart", Kind: "cartridge", Transport: "mister-ioctl",
+			TargetIndex: 0, Required: true, Extensions: []string{".gba"},
+			MinBytes: 1024, MaxBytes: 32 << 20,
+		}},
+	}
+	f6Shell.Firmware = &corepackage.FirmwareDeclaration{
+		Slots: []corepackage.FirmwareSlotDescriptor{{
+			ID: "gba_bios", Delivery: "mister-ioctl",
+			Files: []corepackage.FirmwareFileDescriptor{{
+				Role: "bios", TargetIndex: 0,
+				Candidates: []string{"gba_bios.bin"}, Sizes: []int64{16 << 10},
+			}},
+		}},
+	}
+	if err := CheckDE25MisterShellContract(f6Shell); err != nil {
+		t.Fatalf("CheckDE25MisterShellContract(format6): %v", err)
+	}
+	if err := compat.checkDescriptor(f6Shell); err != nil {
+		t.Fatalf("compat.checkDescriptor(format6): %v", err)
+	}
+
+	cores := DE25StandardCores()
+	f6Std := standardDescriptorFor(t, cores[0], 0)
+	f6Std.Format = 6
+	f6Std.Media = &corepackage.MediaDeclaration{
+		Slots: []corepackage.MediaSlotDescriptor{{
+			ID: "tape", Kind: "cassette", Transport: "removable",
+			TargetIndex: 0, Extensions: []string{".p"},
+			MinBytes: 1, MaxBytes: 64 << 10,
+		}},
+	}
+	if err := CheckDE25StandardComputerContract(f6Std); err != nil {
+		t.Fatalf("CheckDE25StandardComputerContract(format6): %v", err)
+	}
 }
