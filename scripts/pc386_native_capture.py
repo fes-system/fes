@@ -26,7 +26,7 @@ DE10_CLOCK = Fraction(61_440_000)
 SOURCE_CLOCKS = {
     "de10": DE10_CLOCK,
     "de25-486sx": Fraction(4_700_000_000, 39),
-    "de25-486dx": Fraction(4_700_000_000, 39),
+    "de25-486dx": Fraction(376_000_000, 3),
     "de25-pcp5": Fraction(9_400_000_000, 153),
 }
 
