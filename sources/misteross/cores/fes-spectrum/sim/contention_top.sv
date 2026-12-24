@@ -28,7 +28,8 @@ module contention_top (
         .debug_hl(), .debug_ix(), .debug_iy(), .debug_ir(), .debug_iff(),
         .cycle_present(cycle_present), .cycle_kind(cycle_kind), .cycle_t(cycle_t)
     );
-    spectrum_contention #(.STYLE(2'd1)) points (
+    spectrum_contention points (
+        .style(2'd1),
         .cycle_present(cycle_present), .cycle_kind(cycle_kind), .cycle_t(cycle_t),
         .a(a), .a_contended(1'b0), .mem_point(mem_point),
         .ula_io_point(ula_io_point), .request()

@@ -23,9 +23,8 @@
 // B are compared. While stopped, 10 successive reads at most 500 T apart, each
 // with B one up or one down, start it. While playing, 2 successive reads more
 // than 1000 T apart or with B changed by more than one stop it.
-module spectrum_tape #(
-    parameter [0:0] IS_48K = 1'b0
-) (
+module spectrum_tape (
+    input  wire        is_48k,
     input  wire        clk,
     input  wire        reset,
     input  wire        tick,
@@ -284,7 +283,7 @@ module spectrum_tape #(
                     state <= S_PAUS_EMIT;
                 end
                 S_PAUS_EMIT: if (emit_done) state <= S_SKIP;
-                S_STOP: if (last) state <= word != 16'd1 || IS_48K ? S_STOP_EMIT : S_SKIP;
+                S_STOP: if (last) state <= word != 16'd1 || is_48k ? S_STOP_EMIT : S_SKIP;
                 S_STOP_EMIT, S_END: if (queue_room) begin
                     push <= 1'b1;
                     push_event <= {state == S_END ? E_END : E_STOP, pre_set, pre_level, pre_flip, 46'd0};

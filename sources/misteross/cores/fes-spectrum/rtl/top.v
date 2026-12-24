@@ -2,19 +2,19 @@
 `include "fes_application.vh"
 `include "fes_computer.vh"
 `include "spectrum_bus.vh"
-`include "spectrum_model.vh"
 `ifndef FES_SPECTRUM_BUILD_ID
 `define FES_SPECTRUM_BUILD_ID 128'h00000000000000000000000000000000
 `endif
 
-// DE10-Nano shell for the FES ZX Spectrum models (fes.computer 1.0). The
+// DE10-Nano shell for the FES ZX Spectrum (fes.computer 1.1): a 48K, 128K/+2,
+// +2A/+3 or Pentagon 128, chosen by the fes.machine.model setting. The
 // mailbox, machine, tape and edge sockets run at 52.224 MHz; the ULA derives
 // the model's T state from it, 5 clocks per T state while a tape loads in
 // turbo, when the sound is muted. Complete 50 Hz frames are shown 3x in 720p60
 // through the shared session-display plane. Audio leaves through 48 kHz I2S.
 // Sockets 1-4 are physical and vacant here; a linked card replaces the
-// vacant response. HPS DDR port 0 feeds the plane; port 1 holds the tape and,
-// on the Pentagon and +2A/+3, port 2 the disk (media unit 1).
+// vacant response. HPS DDR port 0 feeds the plane; port 1 holds the tape and
+// port 2 the disk (media unit 1), which the Pentagon and +2A/+3 read.
 module top #(
     parameter [127:0] BUILD_ID = `FES_SPECTRUM_BUILD_ID
 ) (
@@ -65,14 +65,19 @@ module top #(
     wire [1:0] unit0_state, unit1_state;
     wire [31:0] unit0_size, unit1_size;
     wire media_write_unit;
-    localparam bit DISK = `SPECTRUM_MODEL == 3 || `SPECTRUM_MODEL == 2;
     wire display_request, display_response_valid, display_response_error, display_quiesced;
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, display_response_data;
+    wire storage_request, storage_response_valid, storage_response_error, execution_accepted;
+    wire [6:0] storage_opcode;
+    wire [7:0] storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire [3:0] model;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
-        .ENABLE_SPECTRUM_TAPE(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_SPECTRUM_DISK(DISK),
+        .ENABLE_SPECTRUM_TAPE(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_SPECTRUM_DISK(1),
+        .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
         .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(24),
         .UNIT0_MIN(`FES_COMPUTER_SPECTRUM_TAPE_MIN_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_SPECTRUM_TAPE_MAX_BYTES)
@@ -95,9 +100,19 @@ module top #(
         .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
-        .execution_accepted()
+        .storage_request(storage_request), .storage_opcode(storage_opcode),
+        .storage_index(storage_index), .storage_argument(storage_argument),
+        .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error),
+        .storage_response_data(storage_response_data),
+        .execution_accepted(execution_accepted)
+    );
+    fes_machine_model #(.MODEL_MAX(4'd3), .MEMORY_MAX(4'd0)) settings (
+        .clk(clk_sys), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+        .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .model(model), .memory()
     );
 
     // Controller port 0 is a Kempston joystick (bit 0 right, 1 left, 2 down,
@@ -163,34 +178,22 @@ module top #(
     wire [28:0] ddr2_address;
     wire [7:0] ddr2_burstcount, ddr2_byteenable;
     wire [63:0] ddr2_writedata, ddr2_readdata;
-    generate if (DISK) begin : disk
-        fes_media_ddr #(
-            .BASE(`FES_APPLICATION_HPS_DDR_WINDOW_BASE + 32'h02000000), .AW(22)
-        ) disk_store (
-            .clk(clk_sys), .reset(ddr2_reset),
-            .write_addr(media_write_addr[21:0]), .write_data(media_write_data),
-            .write_enable(media_write_unit ? media_write_enable : 2'b00),
-            .write_ready(disk_write_ready),
-            .stream_enable(1'b0), .stream_bytes(23'd0), .stream_valid(), .stream_data(),
-            .stream_take(1'b0),
-            .fetch(disk_fetch), .fetch_addr(disk_fetch_addr),
-            .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data),
-            .address(ddr2_address), .burstcount(ddr2_burstcount), .read(ddr2_read),
-            .write(ddr2_write), .writedata(ddr2_writedata), .byteenable(ddr2_byteenable),
-            .waitrequest(ddr2_waitrequest), .readdata(ddr2_readdata),
-            .readdatavalid(ddr2_readdatavalid)
-        );
-    end else begin : no_disk
-        assign disk_write_ready = 1'b0;
-        assign disk_fetch_ready = 1'b0;
-        assign disk_fetch_data = 8'd0;
-        assign ddr2_address = 29'd0;
-        assign ddr2_burstcount = 8'd0;
-        assign ddr2_read = 1'b0;
-        assign ddr2_write = 1'b0;
-        assign ddr2_writedata = 64'd0;
-        assign ddr2_byteenable = 8'd0;
-    end endgenerate
+    fes_media_ddr #(
+        .BASE(`FES_APPLICATION_HPS_DDR_WINDOW_BASE + 32'h02000000), .AW(22)
+    ) disk_store (
+        .clk(clk_sys), .reset(ddr2_reset),
+        .write_addr(media_write_addr[21:0]), .write_data(media_write_data),
+        .write_enable(media_write_unit ? media_write_enable : 2'b00),
+        .write_ready(disk_write_ready),
+        .stream_enable(1'b0), .stream_bytes(23'd0), .stream_valid(), .stream_data(),
+        .stream_take(1'b0),
+        .fetch(disk_fetch), .fetch_addr(disk_fetch_addr),
+        .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data),
+        .address(ddr2_address), .burstcount(ddr2_burstcount), .read(ddr2_read),
+        .write(ddr2_write), .writedata(ddr2_writedata), .byteenable(ddr2_byteenable),
+        .waitrequest(ddr2_waitrequest), .readdata(ddr2_readdata),
+        .readdatavalid(ddr2_readdatavalid)
+    );
 
     wire [`SP_BUS_REQ-1:0] bus_request;
     wire [`SP_BUS_RSP-1:0] response1;
@@ -200,7 +203,7 @@ module top #(
     wire [15:0] pixel_data;
     wire signed [15:0] slot_audio;
     spectrum_machine machine (
-        .clk_sys(clk_sys), .reset(exec_reset), .matrix(matrix), .kempston(kempston),
+        .clk_sys(clk_sys), .reset(exec_reset), .model(model[1:0]), .matrix(matrix), .kempston(kempston),
         .tape_ready(unit0_state == 2'd3), .tape_size(unit0_size[24:0]),
         .disk_ready(unit1_state == 2'd3), .disk_size(unit1_size[22:0]),
         .disk_fetch(disk_fetch), .disk_fetch_addr(disk_fetch_addr),
@@ -255,7 +258,7 @@ module top #(
     );
     // Port 0 reads launcher frames in the pixel clock; ports 1 and 2 read
     // and write the tape and disk in the system clock.
-    fes_hps_ddr #(.P0_WRITE_ENABLE(1'b0), .P1_ENABLE(1'b1), .P2_ENABLE(DISK)) memory (
+    fes_hps_ddr #(.P0_WRITE_ENABLE(1'b0), .P1_ENABLE(1'b1), .P2_ENABLE(1'b1)) memory (
         .hold(ddr_hold),
         .p0_clk(pixel_clk), .p0_reset(ddr0_reset), .p0_drained(ddr0_drained),
         .p0_address(ddr0_address), .p0_burstcount(ddr0_burstcount),

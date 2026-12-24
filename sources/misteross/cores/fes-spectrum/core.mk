@@ -17,6 +17,7 @@ SPECTRUM_RTL := cores/fes-spectrum/rtl/spectrum_machine.sv cores/fes-spectrum/rt
 	cores/fes-spectrum/rtl/spectrum_upd765.sv \
 	cores/fes-spectrum/rtl/spectrum_keyboard.v \
 	cores/fes-spectrum/rtl/spectrum_audio.v cores/fes-spectrum/rtl/spectrum_slot_sockets.v \
+	cores/fes-common/rtl/fes_machine_model.sv \
 	cores/fes-common/rtl/ay/zonx_ay.v $(FES_Z80_NMOS_RTL)
 SPECTRUM_PLANE_RTL := cores/fes-common/rtl/fes_display_cdc.v cores/fes-common/rtl/fes_display_plane.v \
 	cores/fes-menu/rtl/fes_menu_control.v cores/fes-menu/rtl/fes_menu_video.v \
@@ -55,21 +56,17 @@ sim-fes-spectrum-contention:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_spectrum.py --verilator "$(VERILATOR)" --model 48 --download
 
-# The PZX deck against a reference expansion; the 48K build also stops at
-# STOP blocks flagged 48K-only.
+# The PZX deck against a reference expansion; the 48K also stops at STOP
+# blocks flagged 48K-only.
 sim-fes-spectrum-tape:
 	$(require_local_sim)
-	@mkdir -p build/sim/fes-spectrum-tape build/sim/fes-spectrum-tape-48k
+	@mkdir -p build/sim/fes-spectrum-tape
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_tape -Wall \
 		--Mdir "$(CURDIR)/build/sim/fes-spectrum-tape" \
 		cores/fes-spectrum/rtl/spectrum_tape.v \
 		"$(CURDIR)/cores/fes-spectrum/sim/tape_tb.cpp"
 	@build/sim/fes-spectrum-tape/Vspectrum_tape
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module spectrum_tape -Wall -GIS_48K=1\'b1 \
-		-CFLAGS -DTAPE_IS_48K=1 --Mdir "$(CURDIR)/build/sim/fes-spectrum-tape-48k" \
-		cores/fes-spectrum/rtl/spectrum_tape.v \
-		"$(CURDIR)/cores/fes-spectrum/sim/tape_tb.cpp"
-	@build/sim/fes-spectrum-tape-48k/Vspectrum_tape
+	@build/sim/fes-spectrum-tape/Vspectrum_tape --48k
 
 sim-fes-spectrum-board: spectrum-diagnostic
 	$(require_local_sim)

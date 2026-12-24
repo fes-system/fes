@@ -3,7 +3,7 @@
 frame-bank video.
 
 The machine simulation runs the open diagnostic firmware on the 48K, 128K,
-+2A/+3 and Pentagon builds (one Verilator model per SPECTRUM_MODEL_* define).
++2A/+3 and Pentagon, chosen by the machine's model input.
 The snapshot simulation restores a synthetic .z80 snapshot on each model
 through FogCast's restore stream (built with Go) and checks the machine state
 at the first fetch from real memory. The Beta 128 and uPD765 simulations
@@ -43,15 +43,8 @@ MACHINE_RTL = (
     f"{CORE}/rtl/spectrum_slot_sockets.v",
     "cores/fes-common/rtl/ay/zonx_ay.v", *Z80,
 )
-# Model define, report name and the frame T state at which the diagnostic's
-# timing marker reaches RAM (its write cycle's T2). Fuse 1.6.0 running the same
-# firmware puts that write's T1 one T state earlier on every model.
-MODELS = {
-    "48": (None, "48K", 14950),
-    "128": ("SPECTRUM_MODEL_128K", "128K", 14960),
-    "plus3": ("SPECTRUM_MODEL_PLUS3", "+2A/+3", 14955),
-    "pentagon": ("SPECTRUM_MODEL_PENTAGON", "Pentagon 128", 14946),
-}
+# The model input's machines (spectrum_ram_banks.h).
+MODELS = ("48", "128", "plus3", "pentagon")
 # Fuse's Z80 core tests (GPL-2.0-or-later), read at a fixed revision.
 FUSE_REVISION = "e997e2bc32c888348f862f69f2c53babfedf7791"
 FUSE_URL = f"https://raw.githubusercontent.com/libretro/fuse-libretro/{FUSE_REVISION}/fuse/z80/tests/"
@@ -61,30 +54,31 @@ FUSE_FILES = {
 }
 
 
-def verilate(verilator: str, top: str, build: Path, sources, tb: str, defines=(), public=False,
+def verilate(verilator: str, top: str, build: Path, sources, tb: str, public=False,
              parameters=()) -> Path:
     build.mkdir(parents=True, exist_ok=True)
     command = [verilator, *lint_config(verilator), "--cc", "--exe", "--build", "-O2", "-j", "0", "--top-module", top, "-Wall",
                *(f"-Wno-{name}" for name in WAIVERS),
                f"-I{CORE}/rtl", "-Icores/fes-common/generated", "-Icores/fes-common/rtl",
-               f"-I{CORE}/expansions", *(f"-D{define}" for define in defines),
+               f"-I{CORE}/expansions",
                *(["--public-flat-rw"] if public else []), *(f"-G{p}" for p in parameters),
-               "-CFLAGS", "-std=c++17 -O2 " + " ".join(f"-D{d}" for d in defines),
+               "-CFLAGS", "-std=c++17 -O2",
                "--Mdir", str(build), *sources, str(ROOT / tb)]
     subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     return build / f"V{top}"
 
 
-def machine(verilator: str, key: str) -> None:
-    define, name, marker = MODELS[key]
-    defines = [define] if define else []
-    binary = verilate(verilator, "spectrum_sim_top", ROOT / f"build/sim/fes-spectrum-machine-{key}",
-                      (f"{CORE}/sim/spectrum_sim_top.sv", *MACHINE_RTL, f"{CORE}/expansions/probe.v"),
-                      f"{CORE}/sim/machine_tb.cpp", public=True,
-                      defines=[*defines, f'SPECTRUM_MODEL_NAME="\\"{name}\\""', f"SPECTRUM_MARKER_T={marker}"])
+def machine_bench(verilator: str, name: str) -> Path:
+    """One machine build: the bench chooses the model."""
+    return verilate(verilator, "spectrum_sim_top", ROOT / f"build/sim/fes-spectrum-{name}",
+                    (f"{CORE}/sim/spectrum_sim_top.sv", *MACHINE_RTL, f"{CORE}/expansions/probe.v"),
+                    f"{CORE}/sim/{name}_tb.cpp", public=True)
+
+
+def machine(binary: Path, key: str) -> None:
     # The machine is the same in T states with every T state in turbo.
     for turbo in ([], ["--turbo"]):
-        subprocess.run([str(binary), *turbo], cwd=ROOT, check=True)
+        subprocess.run([str(binary), key, *turbo], cwd=ROOT, check=True)
 
 
 # Snapshot cases: (snapshot machine, .z80 v3 hardware mode, $7FFD, $1FFD,
@@ -155,28 +149,22 @@ def snapshot_case(key: str, out: Path) -> tuple[Path, Path, Path]:
     return out / "snapshot.z80", out / "expect.txt", out / "banks.bin"
 
 
-def snapshot(verilator: str, key: str, go: str) -> None:
-    define, name, _ = MODELS[key]
-    defines = [define] if define else []
-    binary = verilate(verilator, "spectrum_sim_top", ROOT / f"build/sim/fes-spectrum-snapshot-{key}",
-                      (f"{CORE}/sim/spectrum_sim_top.sv", *MACHINE_RTL, f"{CORE}/expansions/probe.v"),
-                      f"{CORE}/sim/snapshot_tb.cpp", public=True,
-                      defines=[*defines, f'SPECTRUM_MODEL_NAME="\\"{name}\\""'])
-    work = ROOT / f"build/sim/fes-spectrum-snapshot-{key}/case"
+def snapshot(binary: Path, key: str, go: str) -> None:
+    work = ROOT / f"build/sim/fes-spectrum-snapshot/{key}"
     z80, expect, banks = snapshot_case(key, work)
     stream = work / "stream.bin"
     subprocess.run([go, "run", "./cmd/fes-spectrum-restore", "-out", str(stream), str(z80)],
                    cwd=ROOT.parent / "FogCast", check=True)
     for turbo in ([], ["--turbo"]):
-        subprocess.run([str(binary), *turbo, str(stream), str(expect), str(banks)], cwd=ROOT, check=True)
+        subprocess.run([str(binary), key, *turbo, str(stream), str(expect), str(banks)], cwd=ROOT, check=True)
     # A model that cannot run a class leaves its stream to the deck.
     refused = {"48": "128", "128": "plus3", "pentagon": "plus3"}.get(key)
     if refused:
-        other = ROOT / f"build/sim/fes-spectrum-snapshot-{key}/refused"
+        other = work / "refused"
         z80, _, _ = snapshot_case(refused, other)
         subprocess.run([go, "run", "./cmd/fes-spectrum-restore", "-out", str(other / "stream.bin"), str(z80)],
                        cwd=ROOT.parent / "FogCast", check=True)
-        subprocess.run([str(binary), "--refuse", str(other / "stream.bin")], cwd=ROOT, check=True)
+        subprocess.run([str(binary), key, "--refuse", str(other / "stream.bin")], cwd=ROOT, check=True)
 
 
 def trd() -> bytes:
@@ -246,8 +234,7 @@ def upd765(verilator: str, go: str) -> None:
 
 
 def mailbox_units(verilator: str) -> None:
-    """The Pentagon's and +2A/+3's mailbox: the cassette on unit 0 and the disk
-    on unit 1."""
+    """The mailbox: the cassette on unit 0 and the disk on unit 1."""
     binary = verilate(verilator, "fes_computer_mailbox_core", ROOT / "build/sim/fes-spectrum-mailbox-units",
                       ("cores/fes-common/rtl/fes_computer_mailbox.v",), "cores/fes-common/sim/computer_mailbox_units_tb.cpp",
                       parameters=("ENABLE_SPECTRUM_TAPE=1'b1", "ENABLE_SPECTRUM_DISK=1'b1", "MEDIA_AW=24",
@@ -287,7 +274,7 @@ def contention(verilator: str, directory: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verilator", default="verilator")
-    parser.add_argument("--model", choices=tuple(MODELS), action="append",
+    parser.add_argument("--model", choices=MODELS, action="append",
                         help="machine models to simulate (default all)")
     parser.add_argument("--fuse-tests", type=Path, help="directory holding Fuse tests.in/tests.expected")
     parser.add_argument("--download", action="store_true", help="fetch the pinned Fuse Z80 tests")
@@ -297,18 +284,19 @@ def main() -> None:
     args = parser.parse_args()
     subprocess.run([sys.executable, f"{CORE}/diagnostic/firmware.py", "--output-dir",
                     "build/diagnostics/fes-spectrum"], cwd=ROOT, check=True)
+    binary = machine_bench(args.verilator, "machine")
     for key in args.model or MODELS:
-        machine(args.verilator, key)
+        machine(binary, key)
     if args.smoke:
         return
+    binary = machine_bench(args.verilator, "snapshot")
     for key in args.model or MODELS:
-        snapshot(args.verilator, key, args.go)
+        snapshot(binary, key, args.go)
     if "pentagon" in (args.model or MODELS):
         beta(args.verilator, args.go)
     if "plus3" in (args.model or MODELS):
         upd765(args.verilator, args.go)
-    if {"pentagon", "plus3"} & set(args.model or MODELS):
-        mailbox_units(args.verilator)
+    mailbox_units(args.verilator)
     video(args.verilator)
     if args.fuse_tests or args.download:
         contention(args.verilator, fuse_tests(args.fuse_tests, args.download))

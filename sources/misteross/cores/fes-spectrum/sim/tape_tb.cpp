@@ -13,9 +13,8 @@
 #include <utility>
 #include <vector>
 
-#ifndef TAPE_IS_48K
-#define TAPE_IS_48K 0
-#endif
+// The 48K model also stops at STOP blocks flagged 48K-only.
+bool is_48k = false;
 
 namespace {
 void require(bool condition, const std::string& message) {
@@ -128,7 +127,7 @@ Expansion expand(const std::vector<uint8_t>& b, size_t from, bool initial) {
             emit(word & 0x7fffffff);
         } else if (tag == "STOP") {
             const unsigned flags = le(b, body, 2);
-            if (flags != 1 || TAPE_IS_48K) { e.stopped = true; e.resume = end; return e; }
+            if (flags != 1 || is_48k) { e.stopped = true; e.resume = end; return e; }
         }
         at = end;
     }
@@ -149,6 +148,7 @@ struct Bench {
     uint8_t b = 0;
 
     Bench() {
+        dut.is_48k = is_48k;
         dut.clk = 0; dut.reset = 1; dut.tick = 0; dut.ready = 0; dut.size = 0;
         dut.stream_valid = 0; dut.stream_data = 0; dut.ula_read = 0; dut.cpu_b = 0;
         dut.eval();
@@ -289,6 +289,7 @@ void rom_block(Pzx& p, const std::vector<uint8_t>& payload, unsigned pilots) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    is_48k = argc > 1 && std::string(argv[1]) == "--48k";
 
     {
         // Standard header and data blocks, the header with its full pilot.
@@ -381,7 +382,7 @@ int main(int argc, char** argv) {
         const Expansion part1 = expand(p.bytes, 0, false);
         require(part1.stopped, "reference did not stop");
         compare(seen, part1, "before STOP");
-        require(part1.resume == (TAPE_IS_48K ? first_stop + 10 : second_stop + 10), "STOP flag handling");
+        require(part1.resume == (is_48k ? first_stop + 10 : second_stop + 10), "STOP flag handling");
         bench.start();
         seen = bench.record(2000000);
         const Expansion part2 = expand(p.bytes, part1.resume, false);
@@ -448,6 +449,6 @@ int main(int argc, char** argv) {
         play_and_compare(bench, p.bytes, "stalled stream", 1000000);
     }
     std::cout << "fes.spectrum tape: PZX deck matches the reference expansion"
-              << (TAPE_IS_48K ? " (48K STOP)" : "") << '\n';
+              << (is_48k ? " (48K STOP)" : "") << '\n';
     return 0;
 }

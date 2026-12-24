@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Blank linked ZX Spectrum ROM: 16, 32, 48 or 64 KiB, by build model.
+// Blank linked ZX Spectrum ROM: 64 KiB, four 16 KiB pages.
 //
-// The linked firmware is the model's ROM pages in order: 48K BASIC; 128K
-// editor then 48 BASIC; the four +2A/+3 ROMs; Pentagon 128, 48 and TR-DOS. Each
-// 1 KiB lane is an individually placed, empty 1024x10 M10K that the ROM map
-// authenticates against the routed BELs: lanes 0-15 column 5 rows 32-47,
-// 16-23 rows 48-55, 24-31 rows 73-80, 32-63 column 14 rows 32-63. The model
-// define selects lanes so routed cells keep flat machine.rom.laneN names.
-// The M10K registers its read address; the lane selector is registered
-// alongside it and the output register supplies stage two. No Sinclair or
-// Amstrad ROM bytes are in this repository or the package.
-`include "spectrum_model.vh"
+// The linked firmware is the chosen model's ROM pages in order from page 0:
+// 48K BASIC; 128K editor then 48 BASIC; the four +2A/+3 ROMs; Pentagon 128, 48
+// and TR-DOS. A model never addresses a page past its own. Each 1 KiB lane is
+// an individually placed, empty 1024x10 M10K that the ROM map authenticates
+// against the routed BELs: lanes 0-15 column 5 rows 32-47, 16-23 rows 48-55,
+// 24-31 rows 73-80, 32-63 column 14 rows 32-63. The M10K registers its read
+// address; the lane selector is registered alongside it and the output
+// register supplies stage two. No Sinclair or Amstrad ROM bytes are in this
+// repository or the package.
 module spectrum_rom #(
     parameter ROM_FILE = "build/diagnostics/fes-spectrum/firmware.hex"
 ) (
@@ -18,90 +17,23 @@ module spectrum_rom #(
     input  wire [15:0] address,
     output reg  [7:0]  data
 );
-`ifdef SPECTRUM_ROM_64K
     localparam integer LANES = 64;
-`elsif SPECTRUM_ROM_48K
-    localparam integer LANES = 48;
-`elsif SPECTRUM_ROM_32K
-    localparam integer LANES = 32;
-`else
-    localparam integer LANES = 16;
-`endif
     wire [7:0] source_data;
-    // 48 lanes are three pages; the Pentagon never addresses a fourth.
-    wire [15:0] used = LANES == 48 ? address : address & 16'(LANES * 1024 - 1);
 `ifdef VERILATOR
     reg [7:0] memory [0:LANES*1024-1];
     initial $readmemh(ROM_FILE, memory);
     reg [7:0] sim_stage;
-    always @(posedge clk) sim_stage <= memory[used];
+    always @(posedge clk) sim_stage <= memory[address];
     assign source_data = sim_stage;
 `else
-    wire [9:0] lane_addr = used[9:0];
+    wire [9:0] lane_addr = address[9:0];
     wire [9:0] q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15;
-`ifdef SPECTRUM_ROM_32K
     wire [9:0] q16, q17, q18, q19, q20, q21, q22, q23, q24, q25, q26, q27, q28, q29, q30, q31;
-`else
-    wire [9:0] q16 = 10'd0;
-    wire [9:0] q17 = 10'd0;
-    wire [9:0] q18 = 10'd0;
-    wire [9:0] q19 = 10'd0;
-    wire [9:0] q20 = 10'd0;
-    wire [9:0] q21 = 10'd0;
-    wire [9:0] q22 = 10'd0;
-    wire [9:0] q23 = 10'd0;
-    wire [9:0] q24 = 10'd0;
-    wire [9:0] q25 = 10'd0;
-    wire [9:0] q26 = 10'd0;
-    wire [9:0] q27 = 10'd0;
-    wire [9:0] q28 = 10'd0;
-    wire [9:0] q29 = 10'd0;
-    wire [9:0] q30 = 10'd0;
-    wire [9:0] q31 = 10'd0;
-`endif
-`ifdef SPECTRUM_ROM_48K
     wire [9:0] q32, q33, q34, q35, q36, q37, q38, q39, q40, q41, q42, q43, q44, q45, q46, q47;
-`else
-    wire [9:0] q32 = 10'd0;
-    wire [9:0] q33 = 10'd0;
-    wire [9:0] q34 = 10'd0;
-    wire [9:0] q35 = 10'd0;
-    wire [9:0] q36 = 10'd0;
-    wire [9:0] q37 = 10'd0;
-    wire [9:0] q38 = 10'd0;
-    wire [9:0] q39 = 10'd0;
-    wire [9:0] q40 = 10'd0;
-    wire [9:0] q41 = 10'd0;
-    wire [9:0] q42 = 10'd0;
-    wire [9:0] q43 = 10'd0;
-    wire [9:0] q44 = 10'd0;
-    wire [9:0] q45 = 10'd0;
-    wire [9:0] q46 = 10'd0;
-    wire [9:0] q47 = 10'd0;
-`endif
-`ifdef SPECTRUM_ROM_64K
     wire [9:0] q48, q49, q50, q51, q52, q53, q54, q55, q56, q57, q58, q59, q60, q61, q62, q63;
-`else
-    wire [9:0] q48 = 10'd0;
-    wire [9:0] q49 = 10'd0;
-    wire [9:0] q50 = 10'd0;
-    wire [9:0] q51 = 10'd0;
-    wire [9:0] q52 = 10'd0;
-    wire [9:0] q53 = 10'd0;
-    wire [9:0] q54 = 10'd0;
-    wire [9:0] q55 = 10'd0;
-    wire [9:0] q56 = 10'd0;
-    wire [9:0] q57 = 10'd0;
-    wire [9:0] q58 = 10'd0;
-    wire [9:0] q59 = 10'd0;
-    wire [9:0] q60 = 10'd0;
-    wire [9:0] q61 = 10'd0;
-    wire [9:0] q62 = 10'd0;
-    wire [9:0] q63 = 10'd0;
-`endif
     wire [511:0] lane_data = {q63[7:0], q62[7:0], q61[7:0], q60[7:0], q59[7:0], q58[7:0], q57[7:0], q56[7:0], q55[7:0], q54[7:0], q53[7:0], q52[7:0], q51[7:0], q50[7:0], q49[7:0], q48[7:0], q47[7:0], q46[7:0], q45[7:0], q44[7:0], q43[7:0], q42[7:0], q41[7:0], q40[7:0], q39[7:0], q38[7:0], q37[7:0], q36[7:0], q35[7:0], q34[7:0], q33[7:0], q32[7:0], q31[7:0], q30[7:0], q29[7:0], q28[7:0], q27[7:0], q26[7:0], q25[7:0], q24[7:0], q23[7:0], q22[7:0], q21[7:0], q20[7:0], q19[7:0], q18[7:0], q17[7:0], q16[7:0], q15[7:0], q14[7:0], q13[7:0], q12[7:0], q11[7:0], q10[7:0], q9[7:0], q8[7:0], q7[7:0], q6[7:0], q5[7:0], q4[7:0], q3[7:0], q2[7:0], q1[7:0], q0[7:0]};
     reg [5:0] lane_d;
-    always @(posedge clk) lane_d <= used[15:10];
+    always @(posedge clk) lane_d <= address[15:10];
     assign source_data = lane_data[lane_d * 8 +: 8];
     // Legacy 10-bit M10K write enable is active low: A1EN=1 disables writes.
     (* keep, BEL = "MISTRAL_M10K.5.32.0" *)
@@ -184,7 +116,6 @@ module spectrum_rom #(
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q15), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`ifdef SPECTRUM_ROM_32K
     (* keep, BEL = "MISTRAL_M10K.5.48.0" *)
     MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane16 (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
@@ -265,8 +196,6 @@ module spectrum_rom #(
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q31), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`endif
-`ifdef SPECTRUM_ROM_48K
     (* keep, BEL = "MISTRAL_M10K.14.32.0" *)
     MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane32 (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
@@ -347,8 +276,6 @@ module spectrum_rom #(
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q47), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`endif
-`ifdef SPECTRUM_ROM_64K
     (* keep, BEL = "MISTRAL_M10K.14.48.0" *)
     MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane48 (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
@@ -429,7 +356,6 @@ module spectrum_rom #(
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q63), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`endif
 `endif
     always @(posedge clk)
         data <= source_data;
