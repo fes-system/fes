@@ -153,7 +153,7 @@ func readPreparedROMInput(ctx context.Context, data []byte) (preparedROMInput, e
 	if err != nil {
 		return preparedROMInput{}, err
 	}
-	rom, err := reader.read("rom.bin", 256<<10)
+	rom, err := reader.read("rom.bin", MaxUploadROMSize)
 	if err != nil {
 		return preparedROMInput{}, err
 	}
