@@ -253,12 +253,12 @@
 @@ -20,0 +22,9 @@
 +#if IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)
 +/*
-+ * One buffer holds a whole DE25 core, so the firmware queues all of it in one
-+ * secure call. In smaller buffers a core reaches the SDM piece by piece, each
-+ * copied and submitted only just before it is needed: a busy CPU can then
-+ * leave the SDM without data in the middle of a core.
++ * The four blocks of 0xffff0 bytes that the SDM takes at once. The firmware
++ * queues a core of up to this size in one secure call. In smaller buffers it
++ * goes piece by piece, each copied and submitted just before it is needed: a
++ * busy CPU can then leave the SDM without data in the middle of a core.
 + */
-+#define SVC_BUF_SIZE	SZ_4M
++#define SVC_BUF_SIZE	(4 * 0xffff0)
 +#else
 @@ -21,0 +32 @@
 +#endif

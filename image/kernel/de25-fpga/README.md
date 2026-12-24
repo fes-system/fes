@@ -64,8 +64,8 @@ profile-disabled positive control. The source-function proofs cover:
   EIO, failed claim submission, spurious notifications, expiry during submit,
   clock wrap, expiry between clock reads, and successive fragments sharing a deadline.
 - Seven core sizes through the actual buffer size, send function and write loop:
-  up to 4 MiB in one submission, byte for byte, and 512 KiB pieces with the
-  profile disabled.
+  up to 4,194,240 bytes in one submission, byte for byte, and 512 KiB pieces
+  with the profile disabled.
 - Fourteen lifecycle cases: two successful cycles; failed init submission,
   timeout or error-plus-OK; data failure; completion submission/timeout/error,
   buffers still locked, time spent submitting, spurious completion, late error

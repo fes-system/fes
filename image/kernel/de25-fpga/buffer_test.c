@@ -12,7 +12,6 @@
 #endif
 #define IS_ENABLED(x) (x)
 #define SZ_512K 0x80000
-#define SZ_4M 0x400000
 #define SVC_BUF_LOCK 0
 #define S10_BUFFER_TIMEOUT 5UL
 #define time_after_eq(a,b) ((long)((a) - (b)) >= 0)
@@ -87,8 +86,8 @@ int main(void)
 {
  for (int i = 0; i < NUM_SVC_BUFS; i++) assert((priv.svc_bufs[i].buf = malloc(SVC_BUF_SIZE)));
 #if CONFIG_FES_DE25_DMA_PLATFORM
- core(1, 1); core(SZ_512K + 1, 1); core(1294336, 1); core(4161536, 1); core(SZ_4M, 1);
- core(SZ_4M + 1, 2); core(NUM_SVC_BUFS * (size_t)SZ_4M, NUM_SVC_BUFS);
+ core(1, 1); core(SZ_512K + 1, 1); core(1294336, 1); core(4 * 0xffff0, 1);
+ core(4 * 0xffff0 + 1, 2); core(4292608, 2); core(NUM_SVC_BUFS * 4 * 0xffff0, NUM_SVC_BUFS);
 #else
  core(1, 1); core(SZ_512K, 1); core(SZ_512K + 1, 2); core(1294336, 3); core(NUM_SVC_BUFS * SZ_512K, NUM_SVC_BUFS);
 #endif

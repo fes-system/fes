@@ -16,7 +16,7 @@
     },
     "drivers/fpga/stratix10-soc.c": {
       "before_sha256": "26a525c7138b2dd04735e1cc3b458cec115102a1c00c6c51c4abf4e3ae7b6b44",
-      "after_sha256": "9f7ab27ca148d1477792e13f05156c61f027c2ca92935371bc1aaf5e114b8b21"
+      "after_sha256": "3d259347efb15b8982fe37fcdaf60a58a7527ef306c0dfd60ba59287cbc5cf63"
     },
     "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c": {
       "before_sha256": "98d64761da20ab9d4e6b8fac163fb4de11402c6ccdea26a84f59257dbd83323a",
@@ -35,7 +35,7 @@
       "after_sha256": "942f2d64f85e51a07f35125d799aeade06a25df8b8d6a64b5b2e3f596fb7c9a5"
     }
   },
-  "patch_sha256": "b6c81aa5bda46251715bc8d8a013997fbc24849390c9fe2c814cd7bc72788ddc",
+  "patch_sha256": "67f69ed2810a49e3ecd4535c300f41133d1be0270846ddcc88653837c0cfe52c",
   "unchanged_supplier_sources": {
     "drivers/clk/socfpga/clk-agilex5.c": "65b805f28a29d342eb9076415f3f0ab4668ddd88cb0686139161cb4e9d7aeb41"
   }

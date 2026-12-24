@@ -64,8 +64,8 @@ int main(void){
  check(512*1024,0,false,0,1,0);
  check(1,0x1000,false,0,1,0);
  check(512*1024,0x1ff80000,false,0,1,0);
- check(4096*1024,0x1fc00000,false,0,1,0);
- check(4096*1024,0x1fc01000,false,-ERANGE,1,1);
+ check(4*0xffff0,0x1fc00000,false,0,1,0);
+ check(4*0xffff0,0x1fc01000,false,-ERANGE,1,1);
  check(8192,0x1ffff000,false,-ERANGE,1,1);
  check(4096,0x20000000,false,-ERANGE,1,1);
  check(4096,UINT64_MAX-4095,false,-ERANGE,1,1);
