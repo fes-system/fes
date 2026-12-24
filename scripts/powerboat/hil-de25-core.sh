@@ -73,6 +73,8 @@ PY
     ;;
 esac
 STATUS=$KS/de25-$SERIAL-STATUS.md
+# A kit that joined the pool by itself (kit_join.py) has its ledger under another name.
+[ -f "$STATUS" ] || STATUS=$KS/joined-de25-$SERIAL-STATUS.md
 LOCK1=$KS/de25-$SERIAL-STATUS.lock; LOCK2=$KS/de25-$SERIAL-STATUS.md.lock
 TARGET=de25
 export KIT KIT_ID SERIAL TARGET_ID ADDR MAC

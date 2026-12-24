@@ -469,7 +469,7 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
     HOLLY + "fes_holly_ta.sv": BURST_TENNIS_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
-    BOARD + "fes_dreamcast_frame_export.sv": "6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
+    BOARD + "fes_dreamcast_frame_export.sv": "e980c8939fba9bfe204b78dfa8519781ff7fd88dc569254a171478fce588ca14",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
     SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",

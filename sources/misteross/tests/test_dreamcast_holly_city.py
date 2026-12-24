@@ -151,6 +151,19 @@ class HollyCityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "burst renderer source set"):
             holly_city.burst_sampler(mixed)
 
+    def test_buffered_exporter_requires_both_short_fields_and_packed_storage(self):
+        sources = self.burst_sources()
+        path = holly_city.BOARD + "fes_dreamcast_frame_export.sv"
+        self.assertIs(holly_city.soul_combat_sources(sources), holly_city.BURST_CPU_HDMI_SOURCES)
+        # Each parent on its own lacks part of the combined implementation.
+        for digest in ("6f5b994709523cb52014811d1887abc99f9390ad7b90b527e0ad4bd5318f3f36",
+                       "b6c256305e75d3ca8b76b49676dc2f780961660e8b7c47ed397e8b0d7aead30f"):
+            with self.subTest(digest=digest):
+                mixed = sources | {path: digest}
+                self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                    holly_city.record_fields(mixed, preserve_ta_reset=True)
+
     def test_buffered_machine_rejects_cross_generation_inputs(self):
         sources = self.burst_sources()
         previous = sources | holly_city.BURST_TENNIS_CPU_HDMI_SOURCES
