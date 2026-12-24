@@ -218,10 +218,22 @@ type CoreOps struct {
 	Stop   func(ctx context.Context) error
 }
 
-// PackageOps holds optional package selection/removal callbacks.
+// PackageInstallResult describes the outcome of installing a .fcore archive.
+type PackageInstallResult struct {
+	CoreID         string
+	Version        string
+	PackageID      string
+	Created        bool
+	Selected       bool
+	RefreshWarning string
+}
+
+// PackageOps holds optional package install/selection/removal/refresh callbacks.
 type PackageOps struct {
-	Select func(ctx context.Context, coreID, packageID string) error
-	Remove func(ctx context.Context, packageID string) error
+	Install func(ctx context.Context, data []byte, selectAfter bool) (PackageInstallResult, error)
+	Select  func(ctx context.Context, coreID, packageID string) error
+	Remove  func(ctx context.Context, packageID string) error
+	Refresh func(ctx context.Context) error
 }
 
 // SSHConfigSummary describes saved FES/SSH.JSON without exposing secret values.
