@@ -34,9 +34,11 @@ local function cores_for(releases)
 end
 
 -- carts: core ids of installed kit cores that boot one cartridge image
--- (kit.cores `cartridge`), read by load at most every CARTS_EVERY seconds.
--- nil until read, or where the room has no kit.
-local carts, carts_at = nil, nil
+-- (kit.cores `cartridge`), read at most every CARTS_EVERY seconds, and only
+-- when a loaded game has a kit cartridge. nil until read, or where the room
+-- has no kit. carts_waiting holds the loads to run again once the list now
+-- being read is in.
+local carts, carts_at, carts_waiting = nil, nil, nil
 local CARTS_EVERY = 30
 
 local function row_for(game, core, system)
@@ -85,12 +87,17 @@ function M.rows(releases)
   return rows
 end
 
-local function load_carts(fn)
-  if kit == nil or kit.cores == nil or (carts_at and room.time - carts_at < CARTS_EVERY) then
-    fn()
-    return
+-- carts_ready reports whether rows can be made from carts now. Else it reads
+-- the list, or joins the read in flight, and calls again() when that ends.
+local function carts_ready(again)
+  if carts_waiting then
+    carts_waiting[#carts_waiting + 1] = again
+    return false
   end
-  carts_at = room.time
+  if kit == nil or kit.cores == nil or (carts_at and room.time - carts_at < CARTS_EVERY) then
+    return true
+  end
+  carts_at, carts_waiting = room.time, { again }
   kit.cores(function(list, err)
     if not err then
       local set = {}
@@ -99,8 +106,18 @@ local function load_carts(fn)
       end
       carts = set
     end
-    fn()
+    local waiting = carts_waiting
+    carts_waiting = nil
+    for _, fn in ipairs(waiting) do fn() end
   end)
+  return false
+end
+
+local function has_kit_cartridge(releases)
+  for _, game in ipairs(releases) do
+    if game.kit_cartridge then return true end
+  end
+  return false
 end
 
 function M.load(game_key, fn)
@@ -109,7 +126,10 @@ function M.load(game_key, fn)
       fn({}, err)
       return
     end
-    load_carts(function() fn(M.rows(releases), nil) end)
+    -- A load that waited reads its releases again, so a page of games makes
+    -- each game's rows in a callback of its own.
+    if has_kit_cartridge(releases) and not carts_ready(function() M.load(game_key, fn) end) then return end
+    fn(M.rows(releases), nil)
   end)
 end
 
