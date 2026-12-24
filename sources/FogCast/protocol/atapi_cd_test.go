@@ -17,8 +17,12 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
     INDEX 01 00:00:00
   TRACK 02 AUDIO
     PREGAP 00:02:00
+    FLAGS DCP
     INDEX 00 00:00:02
     INDEX 01 00:00:04
+  TRACK 03 AUDIO
+    FLAGS dcp pre
+    INDEX 01 00:00:07
 `
 	sizes := map[string]int64{"disc.bin": 10 * 2352}
 	tracks, err := ParseCueSheet(cue, func(name string) (int64, error) {
@@ -31,14 +35,24 @@ func TestParseCueSheetAndLineErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCueSheet: %v", err)
 	}
-	if len(tracks) != 2 || tracks[0].Type != "MODE1/2352" || tracks[0].StartLBA != 0 ||
+	if len(tracks) != 3 || tracks[0].Type != "MODE1/2352" || tracks[0].StartLBA != 0 ||
 		tracks[0].EndLBA != 2 || tracks[1].Number != 2 || !tracks[1].IsAudio ||
-		tracks[1].StartLBA != 154 || tracks[1].EndLBA != 160 {
+		tracks[1].StartLBA != 154 || tracks[1].EndLBA != 157 ||
+		tracks[2].Number != 3 || !tracks[2].IsAudio || tracks[2].StartLBA != 157 || tracks[2].EndLBA != 160 {
 		t.Fatalf("unexpected tracks: %+v", tracks)
 	}
 
 	if _, err := ParseCueSheet("CATALOG 0123456789012\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
 		t.Fatalf("expected line-numbered CATALOG error, got %v", err)
+	}
+	if _, err := ParseCueSheet("FLAGS DCP\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
+		t.Fatalf("expected line-numbered FLAGS-before-TRACK error, got %v", err)
+	}
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+		t.Fatalf("expected line-numbered empty FLAGS error, got %v", err)
+	}
+	if _, err := ParseCueSheet("FILE \"disc.bin\" BINARY\nTRACK 01 AUDIO\nFLAGS BOGUS\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 2352, nil }); err == nil || !strings.Contains(err.Error(), "cue line 3:") {
+		t.Fatalf("expected line-numbered unknown FLAGS error, got %v", err)
 	}
 	if _, err := ParseCueSheet("FILE \"missing.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n", func(string) (int64, error) { return 0, http.ErrMissingFile }); err == nil || !strings.Contains(err.Error(), "cue line 1:") {
 		t.Fatalf("expected line-numbered missing file error, got %v", err)

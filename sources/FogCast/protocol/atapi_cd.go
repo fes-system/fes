@@ -183,8 +183,19 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		switch kw {
 		case "REM":
 			continue
-		case "CATALOG", "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "FLAGS", "POSTGAP":
+		case "CATALOG", "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "POSTGAP":
 			return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported directive %q", kw)}
+		case "FLAGS":
+			if curIdx < 0 || len(fields) < 2 {
+				return nil, &CueSheetError{Line: lineNo, Message: "FLAGS requires a preceding TRACK and at least one flag"}
+			}
+			for _, f := range fields[1:] {
+				switch strings.ToUpper(f) {
+				case "DCP", "4CH", "PRE", "SCMS":
+				default:
+					return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported track flag %q", f)}
+				}
+			}
 		case "FILE":
 			if len(fields) < 3 || strings.ToUpper(fields[len(fields)-1]) != "BINARY" {
 				return nil, &CueSheetError{Line: lineNo, Message: "FILE requires a filename and BINARY format"}
