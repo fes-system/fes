@@ -512,8 +512,9 @@ class MachineProducerTests(unittest.TestCase):
         outer = self.root.parents[1] / shared.ASSEMBLY_RECORD
         self.assertFalse(outer.exists())
         self.addCleanup(outer.unlink, missing_ok=True)
-        outer.write_text(json.dumps({'repository': repository, 'commit': commit, 'family': 'example',
-                                     'fes_ref': fes_ref, 'files': [c64.RECIPE]}))
+        assembled = {'repository': repository, 'commit': commit, 'family': 'example',
+                     'fes_ref': fes_ref, 'files': [c64.RECIPE]}
+        outer.write_text(json.dumps(assembled))
         fields = json.loads(self.record(c64, 'pal'))
         with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
             c64.MACHINE._source_table(fields, self.root)
@@ -528,6 +529,13 @@ class MachineProducerTests(unittest.TestCase):
         self.assertNotIn(f'/{self.revision}', notice)
         for _, path in (*c64.SOURCE_NOTICE.licences, *c64.SOURCE_NOTICE.provenance_links):
             self.assertIn(f'{REPOSITORY}/blob/{fes_ref}/sources/misteross/{path}', notice)
+        # The build record has the HTTPS form of an SSH origin. The assembled commit's message has
+        # the origin as given, so the command that makes it again must too.
+        ssh = 'git@github.com:fes-system/fes-example.git'
+        outer.write_text(json.dumps({**assembled, 'repository': ssh}))
+        source = c64.MACHINE._source_table({**fields, 'repository': f'{repository}.git'}, self.root)
+        self.assertEqual(source['repository'], repository)
+        self.assertEqual(source['notice'], notice.replace(f'--repo {repository} ', f'--repo {ssh} '))
 
     def test_source_notice_rejects_tampered_input_and_oversized_notice(self):
         import copy

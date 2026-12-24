@@ -39,6 +39,7 @@ from boards.de25nano.package.export_core_package import build_identity, encode_b
 from scripts.input_identity import with_identities
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.functional_execution import execution_digest
+from scripts.source_repository import canonical_repository
 from boards.de25nano.scanout import async_inputs, audio_reference, bridge_reset
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -234,10 +235,12 @@ class Machine:
             # A native core repository laid over fes. The build's own revision is the commit that
             # native_core.py makes of the two; it is published nowhere, so name its two sources.
             assembled = json.loads(assembly.read_bytes())
-            repository, commit = assembled['repository'], assembled['commit']
+            origin, commit = assembled['repository'], assembled['commit']
             fes_ref, family_files = assembled['fes_ref'], frozenset(assembled['files'])
+            repository = canonical_repository(origin)
             if repository != fields['repository']:
                 raise BuildError(f'{self.label} build record and {ASSEMBLY_RECORD} name different repositories')
+            repository = repository.removesuffix('.git')
 
         def file_url(path):
             if path in family_files:
@@ -257,7 +260,7 @@ class Machine:
             f'Download the exact source archive: {repository}/archive/{commit}.tar.gz',
             *((f'Built on fes: {SOURCE_REPOSITORY}/tree/{fes_ref}',
                f'Download its exact source archive: {SOURCE_REPOSITORY}/archive/{fes_ref}.tar.gz',
-               f'In a fes checkout, "python3 scripts/native_core.py assemble --repo {repository} --commit {commit} '
+               f'In a fes checkout, "python3 scripts/native_core.py assemble --repo {origin} --commit {commit} '
                f'--output DIR" makes the source tree of this build, commit {revision}.') if family_files else ()),
             f'Package build recipe: {file_url(self.recipe)}',
             f'Full GNU GPL version 3 text: {SOURCE_REPOSITORY}/blob/{fes_ref}/LICENSE',
