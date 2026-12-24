@@ -3,8 +3,7 @@
 Two tiers: pull requests and the merge queue run the "smoke" tier (pushes to
 main plan no simulations; see affected.py --no-simulations), where the slow families run a short boot/frames target instead of their
 full suite. Manual runs and the nightly regression run the "full" tier, so
-full sims (including the coleco -oss board twins) run nightly only. Simulations
-of over an hour are in neither tier; see long_simulations.py.
+full sims (including the coleco -oss board twins) run nightly only.
 """
 from scripts.affected import CORES
 import tomllib
