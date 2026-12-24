@@ -1507,3 +1507,90 @@ func TestWorkbenchDevModeBootRollbackAndBackupRestore(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	waitFor(t, app, "restore executed", func(Snapshot) bool { return hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) })
 }
+
+func TestWorkbenchUSB0DriveAndEject(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "usb":
+			return "Mode:        multi\nStorage:     mounted (/usb0)\n", 0
+		case "usb eject":
+			return "Ejected /usb0 (safe to remove)\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.mu.Unlock()
+	defer app.Stop()
+
+	// 1. Desktop exposes USB0: icon.
+	var foundIcon bool
+	for _, ic := range app.Snapshot().Console.Desktop.Icons {
+		if ic.ID == "usb0" && ic.Label == "USB0:" {
+			foundIcon = true
+			break
+		}
+	}
+	if !foundIcon {
+		t.Fatal("expected USB0: desktop icon")
+	}
+
+	// 2. Windows -> Files: USB0: opens /usb0 file manager.
+	app.mu.Lock()
+	app.runMenuActionLocked("win-files-usb0", now)
+	app.mu.Unlock()
+	var foundWin bool
+	for _, w := range app.Snapshot().Console.Desktop.Windows {
+		if w.Kind == winFiles && w.Path == "/usb0" {
+			foundWin = true
+			break
+		}
+	}
+	if !foundWin {
+		t.Fatal("expected Files window opened at /usb0")
+	}
+
+	// 3. Hardware -> USB/Input exposes Eject USB0 button and executes "usb eject".
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	hw.Tab = "usb"
+	btns := hardwareActionButtons(hw, true)
+	app.mu.Unlock()
+	var foundEject bool
+	for _, b := range btns {
+		if b.ID == "hw-usb-eject" {
+			foundEject = true
+			break
+		}
+	}
+	if !foundEject {
+		t.Fatalf("expected hw-usb-eject button, got %+v", btns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-usb-eject", now)
+	app.mu.Unlock()
+	waitFor(t, app, "usb eject executed", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "usb eject" {
+				return true
+			}
+		}
+		return false
+	})
+}

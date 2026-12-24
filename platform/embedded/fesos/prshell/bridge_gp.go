@@ -190,9 +190,10 @@ type BridgeGP struct {
 	timeout      time.Duration
 	poisoned     bool
 	kick         func() error
-	lastKeyboard [9]uint16
-	hasKeyboard  bool
-	keyEvents    computer.KeyboardEvents
+	lastKeyboard              [9]uint16
+	hasKeyboard               bool
+	audioCapOverflowRemaining int
+	keyEvents                 computer.KeyboardEvents
 }
 
 // NewBridgeGP constructs a fail-closed GP mailbox client over fes_pr_bridge.computer.

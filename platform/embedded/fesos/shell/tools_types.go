@@ -158,15 +158,32 @@ type BTSummary struct {
 	Devices         []BTDeviceInfo
 }
 
+// USBStorageStatus summarizes the hotpluggable /usb0 Mass Storage drive.
+type USBStorageStatus struct {
+	Present    bool
+	Mounted    bool
+	Ejected    bool
+	Address    uint8
+	Vendor     string
+	Product    string
+	Label      string
+	TotalBytes uint64
+	FreeBytes  uint64
+	Writable   bool
+	Error      string
+}
+
 // HardwareOps holds optional USB, HDMI, and Bluetooth inspection/control callbacks.
 type HardwareOps struct {
-	USBInfo        func() (USBSummary, bool)
-	HDMIStatus     func() (HDMISummary, bool)
-	HDMIReinit     func(ctx context.Context) (HDMISummary, error)
-	BTStatus       func() (BTSummary, bool)
-	BTStartPairing func(duration time.Duration) error
-	BTStopPairing  func() error
-	BTForget       func(ctx context.Context, addr string) error
+	USBInfo          func() (USBSummary, bool)
+	USBStorageStatus func() (USBStorageStatus, bool)
+	USBStorageEject  func(ctx context.Context) error
+	HDMIStatus       func() (HDMISummary, bool)
+	HDMIReinit       func(ctx context.Context) (HDMISummary, error)
+	BTStatus         func() (BTSummary, bool)
+	BTStartPairing   func(duration time.Duration) error
+	BTStopPairing    func() error
+	BTForget         func(ctx context.Context, addr string) error
 }
 
 // CoreMediaUnit describes one media slot on the active core.
