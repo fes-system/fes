@@ -42,6 +42,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -541,6 +542,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		backend: nativeProgramBackend,
 		busHost: programBusHost,
 	}
+	var devCtrl *programDevModeController
+	if programWritableVol != nil {
+		devCtrl = newProgramDevModeController(programWritableVol, programService, lease, devMode)
+	}
 	shellDeps := programShellDeps{
 		iface:          iface,
 		service:        programService,
@@ -553,46 +558,29 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		sntpSyncer:     sntpSyncer,
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,
+		devMode:        devCtrl,
 	}
 	sshMgr := newProgramSSHManager(context.Background(), sshProv, shellDeps)
+	if devCtrl != nil {
+		devCtrl.SetSSHManager(sshMgr)
+	}
 	if sshErr := sshMgr.Sync(devMode.Enabled); sshErr != nil {
 		fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", sshErr)
 	}
 	defer sshMgr.Stop()
-	if programWritableVol != nil {
-		var devModeMu sync.Mutex
-		cachedDevMode := devMode
+	if devCtrl != nil {
 		nativeProgramBackend.SetDevModeHandlers(
-			func(context.Context) (nativefabric.ProgramDevModeState, error) {
-				devModeMu.Lock()
-				cur := cachedDevMode
-				devModeMu.Unlock()
+			func(gCtx context.Context) (nativefabric.ProgramDevModeState, error) {
+				cur, err := devCtrl.Get(gCtx)
+				if err != nil {
+					return nativefabric.ProgramDevModeState{}, err
+				}
 				return nativefabric.ProgramDevModeState{Enabled: cur.Enabled, Hold: cur.Hold}, nil
 			},
 			func(sCtx context.Context, enabled, hold bool) (nativefabric.ProgramDevModeState, error) {
-				devModeMu.Lock()
-				before := cachedDevMode
-				next := storagepolicy.DevModeSettings{Enabled: enabled, Hold: hold}
-				if _, err := storagepolicy.EncodeDevMode(next); err != nil {
-					devModeMu.Unlock()
-					return nativefabric.ProgramDevModeState{}, err
-				}
-				var saved storagepolicy.DevModeSettings
-				err := runWithShellStorage(sCtx, programService, lease, func(rCtx context.Context) error {
-					var wErr error
-					saved, wErr = programWritableVol.WriteDevMode(rCtx, next)
-					return wErr
-				})
+				saved, err := devCtrl.Set(sCtx, enabled, hold)
 				if err != nil {
-					devModeMu.Unlock()
 					return nativefabric.ProgramDevModeState{}, err
-				}
-				cachedDevMode = saved
-				devModeMu.Unlock()
-				if before.Enabled != saved.Enabled {
-					if syncErr := sshMgr.Sync(saved.Enabled); syncErr != nil {
-						fmt.Printf("FES_NATIVE_SSH_WARN err=%v\n", syncErr)
-					}
 				}
 				return nativefabric.ProgramDevModeState{Enabled: saved.Enabled, Hold: saved.Hold}, nil
 			},
@@ -699,6 +687,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if activeHub != nil {
 			activeHub.Close()
 		}
+		if mgr := shellRuntime.getUSBStorage(); mgr != nil {
+			mgr.Close()
+			shellRuntime.setUSBStorage(nil)
+		}
 	}()
 	hasPhysicalUSB := programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil
 	headlessMultiFallback := expectedUSBInput == "multi" && programBusHost == nil
@@ -745,6 +737,22 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 						return store.WriteBTBonds(writeCtx, raw)
 					}
 				}
+				var usbStorageMgr *usbstorage.Manager
+				if programBusHost != nil {
+					usbStorageMgr = usbstorage.NewManager(programBusHost, usbstorage.Config{
+						WallNow: func() time.Time {
+							if t, ok := de25nano.WallTime(); ok {
+								return t
+							}
+							return time.Time{}
+						},
+						OnEvent: func(event string, st usbstorage.DriveStatus) {
+							fmt.Printf("FES_NATIVE_USB_STORAGE event=%s addr=%d mounted=%t label=%q rw=%t err=%q\n",
+								event, st.Address, st.Mounted, st.Label, st.Writable, st.Error)
+						},
+					})
+					shellRuntime.setUSBStorage(usbStorageMgr)
+				}
 				hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
 					Bonds:        bonds,
 					Firmware:     fw,
@@ -752,11 +760,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					OnDeviceEvent: func(ev usbhub.DeviceEvent) {
 						fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
 					},
+					OnBusEvent: usbStorageMgr.HandleBusEvent,
 					OnBluetoothTrace: func(msg string) {
 						fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
 					},
 				})
 				if hubErr != nil {
+					usbStorageMgr.Close()
+					shellRuntime.setUSBStorage(nil)
 					panic(hubErr)
 				}
 				activeHub = hub

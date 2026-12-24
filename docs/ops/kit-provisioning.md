@@ -344,6 +344,41 @@ J8G still accepts the legacy name `current-restore-de25.json` when the
 serial-bound file is absent. Do not reuse another kit's baseline. J8G's
 promotion runner does not update other kits' records.
 
+### Kits that join by themselves
+
+A DE25 kit running Linux joins the pool when its person turns developer mode on
+([developer mode](../kit-sharing.md#developer-mode-and-holding-a-kit)). Nobody
+registers it. Powerboat runs
+[`scripts/powerboat/kit_join.py`](../../scripts/powerboat/kit_join.py) every few
+minutes. It finds the kits that announce themselves on the network, reads each
+one over SSH, and writes the restore record, the status file and
+`~/lander-hilq/kits/joined/<SHORT>`, which holds the kit's address.
+
+- **Name:** the kit cannot read its board's USB serial number, so it gets
+  `NET` and the last six digits of its MAC. `02:63:08:25:44:61` becomes
+  `NET254461`, short name `461`.
+- **Jobs:** a joined kit has no serial console and no HDMI capture. It takes only
+  jobs that pass `--joined-kits`, or name it with `--kit`. Pass the flag only for
+  a job that reads the kit's identity from `DE25_SERIAL` and
+  `DE25_RESTORE_BASELINE`, and never one that changes the image, the boot files
+  or the flash: nobody has a backup of that card.
+  The pull request queue (`hilq.py`) does this by itself: joined kits and CBL
+  take turns on network and no-video jobs, and J8G gets one only when no other
+  kit can take it.
+- **Hold:** the pool reads the hold before every job. A joined kit that does not
+  answer, or whose address another board now has, takes no job.
+- **Its record** is how its person left it. While the kit is free and idle, each
+  pass brings it up to date. After a failed restore the kit stays out until its
+  image, software, kernel and mounts match the record again. To accept its present state instead,
+  delete its `joined-de25-NET…-STATUS.md`; the next pass adds it again.
+- **Its status file** has the `joined-` prefix so that older copies of
+  `de25_pool.py`, which know nothing of joined kits, do not see the kit.
+
+`kssh` on Powerboat must accept a plain IPv4 address as the kit name, and look up
+a name it does not know in `kits/joined/`. Install `kit_join.py` next to
+`de25_pool.py`, with a systemd user timer like `lander-hilq.timer` and a
+`TimeoutStartSec`. `kit_join.py --list` shows the kits that answer.
+
 Current tooling limits for a newly added serial:
 
 - `kit_hold.py` accepts only `A`, `B`, `J8G` and `CBL`.

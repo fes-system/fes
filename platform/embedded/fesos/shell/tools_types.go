@@ -158,15 +158,32 @@ type BTSummary struct {
 	Devices         []BTDeviceInfo
 }
 
+// USBStorageStatus summarizes the hotpluggable /usb0 Mass Storage drive.
+type USBStorageStatus struct {
+	Present    bool
+	Mounted    bool
+	Ejected    bool
+	Address    uint8
+	Vendor     string
+	Product    string
+	Label      string
+	TotalBytes uint64
+	FreeBytes  uint64
+	Writable   bool
+	Error      string
+}
+
 // HardwareOps holds optional USB, HDMI, and Bluetooth inspection/control callbacks.
 type HardwareOps struct {
-	USBInfo        func() (USBSummary, bool)
-	HDMIStatus     func() (HDMISummary, bool)
-	HDMIReinit     func(ctx context.Context) (HDMISummary, error)
-	BTStatus       func() (BTSummary, bool)
-	BTStartPairing func(duration time.Duration) error
-	BTStopPairing  func() error
-	BTForget       func(ctx context.Context, addr string) error
+	USBInfo          func() (USBSummary, bool)
+	USBStorageStatus func() (USBStorageStatus, bool)
+	USBStorageEject  func(ctx context.Context) error
+	HDMIStatus       func() (HDMISummary, bool)
+	HDMIReinit       func(ctx context.Context) (HDMISummary, error)
+	BTStatus         func() (BTSummary, bool)
+	BTStartPairing   func(duration time.Duration) error
+	BTStopPairing    func() error
+	BTForget         func(ctx context.Context, addr string) error
 }
 
 // CoreMediaUnit describes one media slot on the active core.
@@ -216,6 +233,8 @@ type SSHConfigSummary struct {
 	Username       string
 	HasPassword    bool
 	AuthorizedKeys int
+	DevMode        bool
+	DevModeKnown   bool
 }
 
 // SSHOps holds optional FES/SSH.JSON inspection and update callbacks.
@@ -225,4 +244,23 @@ type SSHOps struct {
 	SetPassword func(ctx context.Context, password string) error
 	SetPort     func(ctx context.Context, port uint16) error
 	Disable     func(ctx context.Context) error
+}
+
+// DevModeStatus summarizes persisted fogcast/dev-mode.json state.
+type DevModeStatus struct {
+	Enabled bool
+	Hold    bool
+}
+
+// DevModeOps holds optional live Developer Mode inspection and update callbacks.
+type DevModeOps struct {
+	Get func(ctx context.Context) (DevModeStatus, error)
+	Set func(ctx context.Context, enabled, hold bool) (DevModeStatus, error)
+}
+
+// BootRollbackResult summarizes a dual-boot FES/UPLOAD.BAK -> FES/UPLOAD.BIN rollback.
+type BootRollbackResult struct {
+	SHA256       string
+	TrialCleared bool
+	Rebooting    bool
 }

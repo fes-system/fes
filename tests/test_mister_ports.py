@@ -568,6 +568,8 @@ class PortInitTest(unittest.TestCase):
                 self.assertIn("fes-system/fes/.github/workflows/port-",
                               (Path(tmp) / ".github/workflows" / workflow).read_text())
             self.assertEqual(port_licenses.check(tmp, "NES")["expression"], record["expression"])
+            self.assertIn("`master` is a pure mirror", (Path(tmp) / "AGENTS.md").read_text())
+            self.assertEqual((Path(tmp) / "CLAUDE.md").read_text(), "@AGENTS.md\n")
             ci = self.init.ci_workflow("port-workflows-v4")
             self.assertIn("port-ci.yml@port-workflows-v4\n    with:\n      fes_ref: port-workflows-v4\n", ci)
             with self.assertRaisesRegex(mister_port.PortError, "family_id, system"):

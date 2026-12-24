@@ -1360,3 +1360,237 @@ func TestWorkbenchPromptOSKAndShellCommandPrompt(t *testing.T) {
 		return false
 	})
 }
+
+func TestWorkbenchDevModeBootRollbackAndBackupRestore(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "ssh status":
+			return "Configured: true\nRunning: false\nDevMode: false\nUsername: fes\nPort: 22\n", 0
+		case "net status":
+			return "Address: 192.168.10.50\n", 0
+		case "boot status":
+			return "Default: linux\nNext: (none)\nBackup: true\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	hasExec := func(want string) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	prefs := app.openDesktopWindowLocked(winPrefs, "")
+	app.loadPrefsTabLocked(prefs.ID, "ssh")
+	app.mu.Unlock()
+	defer app.Stop()
+
+	waitFor(t, app, "prefs ssh loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winPrefs && w.Tab == "ssh" {
+				for _, line := range w.Output {
+					if strings.Contains(line, "Dev On/Off toggles live") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// 1. Prefs -> SSH has Dev On / Dev Off buttons and executes devmode on/off live.
+	sshBtns := prefsActionButtons(prefs, true)
+	var sawDevOn, sawDevOff bool
+	for _, b := range sshBtns {
+		if b.ID == "pa-devmode-on" {
+			sawDevOn = true
+		}
+		if b.ID == "pa-devmode-off" {
+			sawDevOff = true
+		}
+	}
+	if !sawDevOn || !sawDevOff {
+		t.Fatalf("expected pa-devmode-on and pa-devmode-off buttons, got %+v", sshBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-devmode-on", now)
+	app.mu.Unlock()
+	waitFor(t, app, "devmode on executed", func(Snapshot) bool { return hasExec("devmode on") })
+
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-devmode-off", now)
+	app.mu.Unlock()
+	waitFor(t, app, "devmode off executed", func(Snapshot) bool { return hasExec("devmode off") })
+
+	// 2. Prefs -> Boot has confirm-gated Rollback button fitting inside the bar.
+	app.mu.Lock()
+	prefs.Tab = "boot"
+	bootBtns := prefsActionButtons(prefs, true)
+	app.mu.Unlock()
+	var sawRollback bool
+	for _, b := range bootBtns {
+		if b.ID == "pa-boot-rollback" {
+			sawRollback = true
+		}
+	}
+	if !sawRollback {
+		t.Fatalf("expected pa-boot-rollback button in boot tab, got %+v", bootBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-boot-rollback", now)
+	p := app.console.desktop.prompt
+	app.mu.Unlock()
+	if p == nil || !p.ConfirmOnly || p.ExecCmd != "boot rollback --reboot" {
+		t.Fatalf("expected ConfirmOnly rollback prompt, got %+v", p)
+	}
+	app.HandleCommand(CmdBack, now)
+	if hasExec("boot rollback --reboot") {
+		t.Fatal("boot rollback must not run when cancelled")
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(prefs, "pa-boot-rollback", now)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "boot rollback executed", func(Snapshot) bool { return hasExec("boot rollback --reboot") })
+
+	// 3. Tools -> Backup User Data runs backup; Tools -> Restore Backup... chains restore-path -> confirm.
+	app.mu.Lock()
+	app.runMenuActionLocked("tool-backup", now)
+	app.mu.Unlock()
+	waitFor(t, app, "backup executed", func(Snapshot) bool { return hasExec("backup") })
+
+	app.mu.Lock()
+	app.runMenuActionLocked("tool-restore", now)
+	app.mu.Unlock()
+	rp := app.Snapshot().Console.Desktop.Prompt
+	if rp == nil || rp.Kind != "restore-path" || rp.Value != "/fesdata3/fesos/backups/" {
+		t.Fatalf("expected restore-path prompt prefilled with /fesdata3/fesos/backups/, got %+v", rp)
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt.Value = "/FES/BACKUPS/TEST.ZIP"
+	app.runPromptConfirmLocked(now)
+	cp := app.console.desktop.prompt
+	app.mu.Unlock()
+	if cp == nil || !cp.ConfirmOnly || cp.ExecCmd != `restore "/FES/BACKUPS/TEST.ZIP"` {
+		t.Fatalf("expected confirm prompt for restore, got %+v", cp)
+	}
+	app.HandleCommand(CmdBack, now)
+	if hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) {
+		t.Fatal("restore must not execute when cancelled")
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt = &desktopPrompt{
+		Kind: "restore-path", Title: "Restore:", Value: "/FES/BACKUPS/TEST.ZIP",
+	}
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "restore executed", func(Snapshot) bool { return hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) })
+}
+
+func TestWorkbenchUSB0DriveAndEject(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "usb":
+			return "Mode:        multi\nStorage:     mounted (/usb0)\n", 0
+		case "usb eject":
+			return "Ejected /usb0 (safe to remove)\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.mu.Unlock()
+	defer app.Stop()
+
+	// 1. Desktop exposes USB0: icon.
+	var foundIcon bool
+	for _, ic := range app.Snapshot().Console.Desktop.Icons {
+		if ic.ID == "usb0" && ic.Label == "USB0:" {
+			foundIcon = true
+			break
+		}
+	}
+	if !foundIcon {
+		t.Fatal("expected USB0: desktop icon")
+	}
+
+	// 2. Windows -> Files: USB0: opens /usb0 file manager.
+	app.mu.Lock()
+	app.runMenuActionLocked("win-files-usb0", now)
+	app.mu.Unlock()
+	var foundWin bool
+	for _, w := range app.Snapshot().Console.Desktop.Windows {
+		if w.Kind == winFiles && w.Path == "/usb0" {
+			foundWin = true
+			break
+		}
+	}
+	if !foundWin {
+		t.Fatal("expected Files window opened at /usb0")
+	}
+
+	// 3. Hardware -> USB/Input exposes Eject USB0 button and executes "usb eject".
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	hw.Tab = "usb"
+	btns := hardwareActionButtons(hw, true)
+	app.mu.Unlock()
+	var foundEject bool
+	for _, b := range btns {
+		if b.ID == "hw-usb-eject" {
+			foundEject = true
+			break
+		}
+	}
+	if !foundEject {
+		t.Fatalf("expected hw-usb-eject button, got %+v", btns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-usb-eject", now)
+	app.mu.Unlock()
+	waitFor(t, app, "usb eject executed", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "usb eject" {
+				return true
+			}
+		}
+		return false
+	})
+}

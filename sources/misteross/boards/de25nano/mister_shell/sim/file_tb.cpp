@@ -10,6 +10,7 @@
 // must not be needed: the host never writes GPO while FILE_BUSY is set.
 // From 1.11 a sector (UIO_SECTOR_RD) goes both ways too, and every word must
 // reach sd_buff_* in order, with sd_ack held from the command to the end.
+// From 1.12 the OSD target's 0x41 and 0x40 set and clear OSD_STATUS.
 // The runtime's keyboard commands take the GP path to the user target: each
 // must be one ps2_key change, and its bytes must leave on the PS/2 lines in
 // order, up to the 31 the runtime lets wait in hps_io's FIFO.
@@ -28,7 +29,7 @@
 namespace {
 constexpr uint32_t kGpo = 0x0c, kGpi = 0x10, kStatus = 0x14, kFault = 0x20, kVersion = 0x04,
                    kFileData = 0x2c, kFileCommit = 0x30;
-constexpr uint32_t kStrobe = 1u << 17, kFileSelect = 1u << 18, kUserSelect = 1u << 20;
+constexpr uint32_t kStrobe = 1u << 17, kFileSelect = 1u << 18, kOsdSelect = 1u << 19, kUserSelect = 1u << 20;
 constexpr uint32_t kStatusGpoBusy = 1, kStatusFault = 0x10, kStatusFileReady = 0x20, kStatusFileBusy = 0x40;
 constexpr uint32_t kBankWords = 1024;
 
@@ -424,6 +425,30 @@ struct Bench {
 			use_burst ? "burst" : "GP", double(cycles) / words.size());
 	}
 
+	// Only a command word 0x4x on the OSD target moves OSD_STATUS.
+	void osd()
+	{
+		const auto send = [&](uint32_t select, const std::vector<uint16_t>& words, bool on) {
+			const uint32_t original = read(kGpo);
+			const uint32_t selected = (original & ~(kStrobe | kFileSelect | kUserSelect | kOsdSelect | 0xffffu)) | select;
+			gpo(selected);
+			for (uint16_t word : words) strobe(selected, word);
+			gpo(original & ~(kStrobe | select));
+			for (int i = 0; i < 50; ++i) sys_cycle();
+			check(bool(t.osd_status) == on, "OSD_STATUS is wrong after command " + std::to_string(words[0]));
+		};
+		check(!t.osd_status, "OSD_STATUS is set before any command");
+		send(kUserSelect, {0x41}, false);
+		send(kFileSelect, {0x41}, false);
+		send(kOsdSelect, {0x20, 0x41}, false);
+		send(kOsdSelect, {0x45}, false);
+		send(kOsdSelect, {0x41}, true);
+		send(kOsdSelect, {0x20, 0x40}, true);
+		send(kUserSelect, {0x40}, true);
+		send(kOsdSelect, {0x40}, false);
+		check(writes.empty() && read(kFault) == 0, "an OSD command reached the file port or recorded a fault");
+	}
+
 	void refusals()
 	{
 		// No transfer is selected: a bank may still be filled and committed,
@@ -470,8 +495,9 @@ void run(uint64_t core_period_ps, bool wide)
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
 	const uint32_t version = b.read(kVersion);
-	check(version >> 16 == 1 && (version & 0xffff) >= 11, "the shell is older than the sector burst");
+	check(version >> 16 == 1 && (version & 0xffff) >= 12, "the shell is older than the OSD target");
 	b.refusals();
+	b.osd();
 	b.keys();
 	b.disk(wide);
 	for (int wait : {0, 30}) {

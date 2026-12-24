@@ -448,6 +448,8 @@ generation; the separate Make flags select the C++ optimization. The
 `build/sim/fes-zx81-openrom-cxx-o3-{1,0,ts1000}` directories separate these
 objects from earlier size-optimized builds. The target retains all three full
 machine checks and both starter-tape loads when those tapes are available.
+It takes over an hour, so it is not part of `make sim-fes-zx81`: CI runs it when
+a ZX81 change lands on main (`scripts/long_simulations.py`).
 
 `make sim-fes-zx81` also runs `Vzx81_machine`, which waits until NEW has built
 a display file at `D_FILE` starting with `0x76`, the CPU has HALTed for slow

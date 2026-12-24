@@ -31,6 +31,9 @@ type Row struct {
 	Extensions   []string
 	Capability   Capability
 	CoverSlugs   map[string]CoverSpec
+	// PlayedBy names another system whose cores play this one's games too,
+	// if they take its file types. See Played.
+	PlayedBy protocol.System
 	// Tags classify the hardware ("cpu:z80", "vdp:tms9918-family") so
 	// curated views can group systems across vendors.
 	Tags []string
@@ -64,7 +67,7 @@ var table = []Row{
 	{
 		FolderAlias: "Game Boy Color", PlatformID: protocol.SystemGameBoyColor, LaunchSystem: protocol.SystemGameBoyColor, Label: "Game Boy Color",
 		Tags:       []string{"cpu:sm83", "handheld"},
-		Extensions: []string{".gbc"}, Capability: CapabilityCatalog,
+		Extensions: []string{".gbc"}, Capability: CapabilityCatalog, PlayedBy: protocol.SystemGameBoy,
 		CoverSlugs: map[string]CoverSpec{CoverProviderIGDB: {Slug: "gbc", Name: "Game Boy Color"}},
 	},
 	{
@@ -191,6 +194,33 @@ func Lookup(id protocol.System) (Row, bool) {
 		}
 	}
 	return Row{}, false
+}
+
+// Played lists the systems whose games a core plays: its own, then each system
+// that names it in PlayedBy and whose file types are all among extensions, the
+// ones the core's catalog entry lists. A Game Boy core that takes .gbc files
+// plays Game Boy Color games too.
+func Played(system protocol.System, extensions []string) []protocol.System {
+	if system == "" {
+		return nil
+	}
+	played := []protocol.System{system}
+	takes := normalizeExtensions(extensions)
+	for _, row := range table {
+		if row.PlayedBy != system || len(row.Extensions) == 0 {
+			continue
+		}
+		all := true
+		for ext := range normalizeExtensions(row.Extensions) {
+			if _, ok := takes[ext]; !ok {
+				all = false
+			}
+		}
+		if all {
+			played = append(played, row.PlatformID)
+		}
+	}
+	return played
 }
 
 func Mapped(id protocol.System) bool {

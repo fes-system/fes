@@ -324,8 +324,8 @@ func normalizeFirmware(raw *fileFirmware) (FirmwareConfig, error) {
 	}
 	var mister map[string]string
 	for id, path := range raw.Mister {
-		if !misterBootROMDeclared(id) {
-			return FirmwareConfig{}, fmt.Errorf("firmware mister.%s is not a MiSTer port's boot ROM (known: %s)", id, strings.Join(misterBootROMIDs(), ", "))
+		if !validMisterFirmwareID(id) {
+			return FirmwareConfig{}, fmt.Errorf("firmware mister.%s is not a valid firmware slot identifier", id)
 		}
 		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 			return FirmwareConfig{}, fmt.Errorf("firmware mister.%s must be a clean absolute path", id)

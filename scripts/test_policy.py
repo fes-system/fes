@@ -40,21 +40,11 @@ NATIVE_COMPUTER_CONTRACT_INPUTS = frozenset({
 })
 
 
-# One declaration of what the DE25 combined client proof captures into its
-# receipt. Three readers have to agree about this set:
-#
-#   boards/de25nano/link-proof/zx81-computer/proof.py hashes these files into
-#   tests/fixtures/de25-combined-proof.json; scripts/
-#   check_de25_combined_receipt.py compares the receipt with them (in the
-#   nightly, and for the bench inputs in link-proof/build_test.py); and
-#   affected.plan routes a change to one of them to a lane that checks it.
-#
-# They used to be three hand-copied lists that agreed by habit. That is how
-# DeanoC/fes#1842 happened: #1804 changed five captured runtime headers, the
-# planner did not select the lane that checks them, the staleness stayed
-# latent on main and surfaced as an unrelated pull request's regression. A new
-# capture line added to one list and not the others reopens exactly that, so
-# the declaration lives here and the three readers derive from it.
+# One declaration of what the DE25 combined client proof reads.
+# boards/de25nano/link-proof/zx81-computer/proof.py snapshots and hashes these
+# files, and affected.plan runs the proof for a change to one of them, so a
+# file cannot reach the proof without a pull request that changes it running it
+# (DeanoC/fes#1842).
 DE25_COMBINED_PROOF_TREES = (
     # (directory, patterns, recursive)
     ('sources/misteross/boards/de25nano/link-proof/zx81-computer', ('*.cpp', '*.hpp'), False),
@@ -62,8 +52,8 @@ DE25_COMBINED_PROOF_TREES = (
 )
 # The runtime headers the proof's client actually compiles: the include
 # closure of client.cpp, de25_computer.cpp and de25_pr_control.cpp. This used
-# to be every *.hpp under src/native, so a new MegaCD, PCE CD or pc386 header
-# made the ZX81 receipt stale and failed unrelated pull requests.
+# to be every *.hpp under src/native, so every MegaCD, PCE CD or pc386 header
+# ran the ZX81 proof.
 # boards/de25nano/link-proof/build_test.py compares this list with the
 # compiler's own dependency output, so it cannot drift from what is built.
 DE25_COMBINED_PROOF_RUNTIME_HEADERS = (
@@ -104,10 +94,7 @@ DE25_COMBINED_PROOF_FILES = (
 def de25_combined_proof_paths(root):
     """Every file the DE25 combined client proof captures, resolved and sorted.
 
-    Sorted because the receipt records a dict keyed by path: an unsorted
-    directory walk serialises in filesystem order, so two runs of the same
-    proof over the same sources produce byte-different receipts and every
-    refresh shows a whole-file diff. Ordering carries no meaning here.
+    Sorted so two runs over the same sources record them in the same order.
     """
     root = Path(root)
     found = set()

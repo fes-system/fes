@@ -220,7 +220,7 @@ func handleGameReleases(w http.ResponseWriter, r *http.Request, service Service)
 func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQuery) (catalog.WindowPage, error) {
 	page, err := fallbackGamePage(ctx, service, catalog.Query{
 		Text:           wq.Text,
-		Platform:       wq.Platform,
+		Platforms:      wq.Platforms,
 		CoreIDs:        wq.CoreIDs,
 		Region:         wq.Region,
 		Genre:          wq.Genre,
@@ -271,14 +271,13 @@ func fallbackGameWindow(ctx context.Context, service Service, wq catalog.WindowQ
 }
 
 func shelfNoticeApplies(query catalog.Query) bool {
-	return query.Text == "" && query.Platform == "" && len(query.CoreIDs) == 0 && query.CoreEntryKind == "" && query.Collection == "" && query.Region == "" && query.Genre == "" && query.Year == "" && !query.HidePrerelease && !query.HideHacks && query.Cursor == "" && len(query.RestrictIDs) == 0 && len(query.ExcludeIDs) == 0
+	return query.Text == "" && len(query.Platforms) == 0 && len(query.CoreIDs) == 0 && query.CoreEntryKind == "" && query.Collection == "" && query.Region == "" && query.Genre == "" && query.Year == "" && !query.HidePrerelease && !query.HideHacks && query.Cursor == "" && len(query.RestrictIDs) == 0 && len(query.ExcludeIDs) == 0
 }
 
 func parseGameQuery(r *http.Request) (catalog.Query, error) {
 	values := r.URL.Query()
 	query := catalog.Query{
 		Text:           strings.TrimSpace(values.Get("q")),
-		Platform:       protocol.System(strings.TrimSpace(values.Get("platform"))),
 		Collection:     strings.TrimSpace(values.Get("collection")),
 		Region:         strings.TrimSpace(values.Get("region")),
 		Genre:          strings.TrimSpace(values.Get("genre")),
@@ -297,6 +296,11 @@ func parseGameQuery(r *http.Request) (catalog.Query, error) {
 	}
 	if query.CoreEntryKind != "" && query.Collection != "" {
 		return catalog.Query{}, fmt.Errorf("core entry kind cannot be combined with a collection")
+	}
+	for _, platform := range values["platform"] {
+		if platform = strings.TrimSpace(platform); platform != "" {
+			query.Platforms = append(query.Platforms, protocol.System(platform))
+		}
 	}
 	for _, coreID := range values["core_id"] {
 		if coreID = strings.TrimSpace(coreID); coreID != "" {

@@ -70,6 +70,7 @@ func (a *App) initDesktopLocked(now time.Time) {
 	iconDefs := []desktopIcon{
 		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/"},
 		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3"},
+		{ID: "usb0", Label: "USB0:", Kind: "drive", Path: "/usb0"},
 		{ID: "shell", Label: "Shell", Kind: "shell"},
 		{ID: "prefs", Label: "Prefs", Kind: "prefs"},
 		{ID: "packages", Label: "Packages", Kind: "packages"},
@@ -129,6 +130,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-shell", Label: "Shell Terminal"},
 				{ID: "win-files-root", Label: "Files: FES:"},
 				{ID: "win-files-data3", Label: "Files: FESDATA3:"},
+				{ID: "win-files-usb0", Label: "Files: USB0:"},
 				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
@@ -145,6 +147,8 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 			Items: []desktopMenuItem{
 				{ID: "tool-screenshot", Label: "Screenshot (/FES/SCREEN.PNG)", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-sync", Label: "Sync Storage", Disabled: a.desktopSvc.Exec == nil},
+				{ID: "tool-backup", Label: "Backup User Data", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
+				{ID: "tool-restore", Label: "Restore Backup...", Disabled: a.desktopSvc.Exec == nil || !a.desktopWritableLocked()},
 				{Sep: true},
 				{ID: "tool-boot-linux", Label: "Boot -> Linux", Disabled: a.desktopSvc.Exec == nil},
 				{ID: "tool-reboot", Label: "Reboot Console", Disabled: a.desktopSvc.Exec == nil},
@@ -1138,6 +1142,22 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runQuickToolLocked("unzip "+qsrc+" -d "+qdst, "Unzip", now)
+	case "restore-path":
+		if val == "" {
+			return
+		}
+		qPath, ok := shellQuoteArg(val)
+		if !ok {
+			a.setDesktopToastLocked("Invalid backup path", now)
+			return
+		}
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:        "confirm",
+			Title:       "Restore backup " + path.Base(val) + "?",
+			Path:        "Restore",
+			ExecCmd:     "restore " + qPath,
+			ConfirmOnly: true,
+		}
 	case "find":
 		if val == "" {
 			return
@@ -1278,7 +1298,7 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 			if parseKVLine(sshTxt, "Configured:") == "true" && parseKVLine(sshTxt, "Running:") == "false" {
 				outLines = append(outLines, "", "Note: SSH starts when Developer Mode is enabled in Settings -> Developer Mode.")
 			}
-			outLines = append(outLines, "", "Changes take effect on next reboot.")
+			outLines = append(outLines, "", "SSH config changes apply on reboot; Dev On/Off toggles live.")
 		case "boot":
 			outLines = append(outLines, "$ boot status")
 			txt, _ := execFn(ctx, "boot status")

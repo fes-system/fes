@@ -150,12 +150,29 @@ public:
 		const bool io = now & FesMisterShellGpUserSelectMask;
 		const bool file = now & FesMisterShellGpFileSelectMask;
 		const bool strobe = now & FesMisterShellGpStrobeMask;
+		if (now & FesMisterShellGpOsdSelectMask) {
+			if ((now & ~old) & FesMisterShellGpStrobeMask) {
+				const bool open = (now & 0xffu) == 0x41;
+				// hiscore.v's copy, on the rising edge alone.
+				if (open && !osd) nvram = game_ram;
+				osd = open;
+				++osd_commands;
+			}
+			gpi = base | (strobe ? FesMisterShellGpAckMask : 0);
+			return;
+		}
 		if (!io && !file) { count = -1; gpi = base; return; }
 		std::uint16_t dout = gpi & 0xffffu;
 		if (strobe && !(old & FesMisterShellGpStrobeMask) && file) {
 			const std::uint16_t word = now & 0xffffu;
 			if (++count == 0) files.push_back({word}); else files.back().push_back(word);
 			dout = 0;
+			const auto& command = files.back();
+			if (command == std::vector<std::uint16_t>{0x53, 0xaa}) { uploading = true; upload_at = 0; }
+			if (command == std::vector<std::uint16_t>{0x53, 0}) uploading = false;
+			if (uploading && command[0] == 0x54 && count >= 1)
+				for (int byte = 0; byte < (wide ? 2 : 1); ++byte, ++upload_at)
+					dout |= std::uint16_t((upload_at < nvram.size() ? nvram[upload_at] : 0) << (8 * byte));
 		} else if (strobe && !(old & FesMisterShellGpStrobeMask)) {
 			const std::uint16_t word = now & 0xffffu;
 			if (++count == 0) { command = word & 0xff; ack_slot = word >> 8; dout = sd_core && word == 0x16 ? SdStatus() : 0; }
@@ -220,6 +237,12 @@ public:
 	{
 		return std::uint16_t(0x8000 | 2 << 6 | drive << 2 | (reading >= 0 ? 1 : writing >= 0 ? 2 : 0));
 	}
+	// An arcade core with hiscore.v: its table in game RAM, and the copy the
+	// host reads.
+	std::vector<std::uint8_t> game_ram, nvram;
+	std::size_t upload_at = 0;
+	bool osd = false, uploading = false;
+	int osd_commands = 0;
 	bool sd_core = false, saves = true, save_level = false, mounted_in_download = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
@@ -1420,7 +1443,7 @@ void TestAnArcadeStreamIsCheckedBeforeAnyDownload()
 	auto bad = good;
 	bad.push_back(0);
 	assert(!MisterArcadePlan(bad, &load).ok());
-	for (const std::size_t word : {8u, 12u, 16u, 28u, 36u}) {
+	for (const std::size_t word : {8u, 12u, 16u, 20u, 28u, 36u}) {
 		bad = good;
 		PutLe32(&bad, word, 0xffffffffu);
 		assert(!MisterArcadePlan(bad, &load).ok());
@@ -1578,6 +1601,79 @@ public:
 	std::uint64_t calls_per_ms = 1;
 	std::time_t wall = 0;
 };
+
+void TestAnArcadeGameKeepsItsHighScores()
+{
+	for (const bool wide : {false, true}) {
+		FakeShell fake;
+		fake.wide = wide;
+		fake.config = "A.PACMAN;;J1,Fire;";
+		SteppingClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		const auto start = [&] {
+			assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		};
+		start();
+		auto stream = ArcadeStream("", "", {{0, {1, 2}}});
+		assert(!driver.KeepsSave(stream));
+		PutLe32(&stream, 20, 4);
+		PutLe32(&stream, 24, 5);
+		assert(driver.KeepsSave(stream));
+
+		// A first launch sends nothing, and an early Stop reads nothing: the
+		// game's RAM test may still be running.
+		std::vector<std::uint8_t> save, saved{9};
+		assert(driver.LoadCartridge(stream, &save, ~0ull).ok());
+		assert(fake.files.size() == 4 && fake.status_word == 0);
+		fake.game_ram = {0xaa, 0xaa, 0xaa, 0xaa, 0xaa};
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved.empty() && fake.osd_commands == 0);
+		clock.now += 10000;
+		// A blank table is no score.
+		fake.game_ram.assign(5, 0);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved.empty() && fake.osd_commands == 2);
+		const std::vector<std::uint8_t> scores{0, 0x20, 0x45, 0, 7};
+		fake.game_ram = scores;
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores);
+		assert(!fake.osd && !fake.uploading && fake.osd_commands == 4);
+		// A later blank reply gives those, not what the launch had.
+		fake.game_ram.assign(5, 0);
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores && fake.osd_commands == 6);
+
+		// The next launch sends them back in reset, after the game's files.
+		save = scores;
+		fake.files.clear();
+		fake.status_words.clear();
+		fake.game_ram.clear();
+		assert(driver.LoadCartridge(stream, &save, ~0ull).ok());
+		const std::vector<std::uint16_t> sent = wide ? std::vector<std::uint16_t>{0x54, 0x2000, 0x45, 7}
+			: std::vector<std::uint16_t>{0x54, 0, 0x20, 0x45, 0, 7};
+		assert(fake.files.size() == 8 && (fake.files[4] == std::vector<std::uint16_t>{0x55, 4}) && fake.files[6] == sent);
+		assert((fake.status_words == std::vector<std::uint16_t>{1, 0}));
+		// A core with nothing to give keeps the old scores, even at once.
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == scores && fake.osd_commands == 8);
+
+		// Without a place to keep them, or once held, there is nothing to read.
+		assert(driver.LoadMedia(stream, ~0ull).ok());
+		assert(!driver.ReadBackup(&saved, ~0ull).ok());
+		assert(driver.LoadCartridge(stream, &save, ~0ull).ok());
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+		assert(!driver.ReadBackup(&saved, ~0ull).ok());
+
+		PutLe32(&stream, 24, (1u << 20) + 1);
+		assert(!driver.KeepsSave(stream));
+		PutLe32(&stream, 24, 5);
+		// An older image cannot open the menu, so the core copies no scores.
+		fake.version = 0x0001000b;
+		driver.BeginSession();
+		start();
+		assert(!driver.KeepsSave(stream));
+		assert(!shell.SetOsd(true, ~0ull).ok());
+	}
+}
 
 constexpr const char* kNesConfig = "NES;SS3E000000:200000;FS,NESFDSNSF;H5D0R6,Load Backup RAM;H5D0R7,Save Backup RAM;";
 constexpr const char* kSnesConfig = "SNES;UART31250,MIDI;FS1,SFCSMCBINBS ;D0RC,Load Backup RAM;D0RD,Save Backup RAM;";
@@ -1935,7 +2031,9 @@ void TestTheCoresMenuSettingsAreReadAndSet()
 		assert(driver.SetOption(32, 1, ~0ull).ok() == (minor == 8) && fake.status[2] == (minor == 8 ? 1u : 0u));
 		assert(!driver.SetOption(32, 2, ~0ull).ok());
 	}
-	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;"})
+	for (const char* retunes : {"NES;;OAB,System Type,Auto,NTSC,PAL;", "SNES;;OEF,Video Region,Auto,NTSC,PAL;", "NEOGEO;;O3,Video Mode,NTSC,PAL;",
+		"MegaDrive;;O[7:6],Region,JP,US,EU;", "MegaDrive;;O[9:8],Auto Region,Header,File Ext,Disabled;",
+		"MegaDrive;;O[28:27],Priority,US>EU>JP,EU>US>JP,US>JP>EU,JP>US>EU;"})
 		assert(MisterOptions(retunes, 0, true).at(0).retunes);
 	// The PSX retunes only its video clock.
 	assert(!MisterOptions("PSX;;O[40:39],System Type,Auto,NTSC-U,NTSC-J,PAL;", 0, true).at(0).retunes);
@@ -2051,6 +2149,7 @@ int main()
 {
 	TestTheCoresPictureShapeIsRead();
 	TestAnArcadeGameTurnsThePicture();
+	TestAnArcadeGameKeepsItsHighScores();
 	TestStereoAudioCaptureFifoFromShellOneTen();
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();

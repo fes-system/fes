@@ -213,6 +213,8 @@ func prefsActionButtons(w *desktopWindow, writable bool) []desktopButton {
 				{"pa-ssh-pw", "Password"},
 				{"pa-ssh-port", "Port"},
 				{"pa-ssh-disable", "Disable"},
+				{"pa-devmode-on", "Dev On"},
+				{"pa-devmode-off", "Dev Off"},
 			}
 		}
 	case "boot":
@@ -223,6 +225,7 @@ func prefsActionButtons(w *desktopWindow, writable bool) []desktopButton {
 				{"pa-boot-next-linux", "Next Linux"},
 				{"pa-boot-clear", "Clear Next"},
 				{"pa-boot-switch", "Switch Linux"},
+				{"pa-boot-rollback", "Rollback"},
 				{"pa-reboot", "Reboot"},
 				{"pa-poweroff", "Poweroff"},
 			}
@@ -276,6 +279,7 @@ func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
 	case "usb":
 		defs = [][2]string{
 			{"hw-refresh", "Refresh USB"},
+			{"hw-usb-eject", "Eject USB0"},
 		}
 	}
 	if len(defs) == 0 {
@@ -883,6 +887,8 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.openDesktopWindowLocked(winFiles, "/")
 	case "win-files-data3":
 		a.openDesktopWindowLocked(winFiles, "/fesdata3")
+	case "win-files-usb0":
+		a.openDesktopWindowLocked(winFiles, "/usb0")
 	case "win-prefs":
 		a.openDesktopWindowLocked(winPrefs, "")
 	case "win-packages":
@@ -903,6 +909,16 @@ func (a *App) runMenuActionLocked(id string, now time.Time) {
 		a.runQuickToolLocked("screenshot /FES/SCREEN.PNG", "Screenshot", now)
 	case "tool-sync":
 		a.runQuickToolLocked("sync", "Sync", now)
+	case "tool-backup":
+		a.runQuickToolLocked("backup", "Backup", now)
+	case "tool-restore":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind:   "restore-path",
+			Title:  "Backup zip path to restore:",
+			Path:   "Restore",
+			Value:  "/fesdata3/fesos/backups/",
+			Cursor: len("/fesdata3/fesos/backups/"),
+		}
 	case "tool-boot-linux":
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Switch boot to Linux and reboot now?", Path: "Boot -> Linux", ExecCmd: "boot switch linux", ConfirmOnly: true,
@@ -1069,6 +1085,10 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Disable SSH on next boot?", ExecCmd: "ssh disable", WinID: w.ID, ConfirmOnly: true,
 		}
+	case "pa-devmode-on":
+		a.runPrefsExecLocked(w.ID, "devmode on", now)
+	case "pa-devmode-off":
+		a.runPrefsExecLocked(w.ID, "devmode off", now)
 	case "pa-boot-fesos":
 		a.runPrefsExecLocked(w.ID, "boot default fesos", now)
 	case "pa-boot-linux":
@@ -1080,6 +1100,10 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 	case "pa-boot-switch":
 		a.console.desktop.prompt = &desktopPrompt{
 			Kind: "confirm", Title: "Switch boot to Linux and reboot now?", ExecCmd: "boot switch linux", WinID: w.ID, ConfirmOnly: true,
+		}
+	case "pa-boot-rollback":
+		a.console.desktop.prompt = &desktopPrompt{
+			Kind: "confirm", Title: "Roll back FES/UPLOAD.BIN to UPLOAD.BAK and reboot?", ExecCmd: "boot rollback --reboot", WinID: w.ID, ConfirmOnly: true,
 		}
 	case "pa-reboot":
 		a.console.desktop.prompt = &desktopPrompt{
@@ -1152,6 +1176,8 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadHardwareTabLocked(w.ID, "usb")
 	case "hw-refresh":
 		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-usb-eject":
+		a.runHardwareExecLocked(w.ID, "usb eject", now)
 	case "hw-bt-pair":
 		a.runHardwareExecLocked(w.ID, "bt pair 30", now)
 	case "hw-bt-stop":

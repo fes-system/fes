@@ -230,17 +230,12 @@ runs the [fes.riscv](cores/fes-riscv/README.md) system and board shell.
 
 The DE25 combined client proof (`boards/de25nano/link-proof/zx81-computer/proof.py`)
 runs the runtime's DE25 computer and PR control code against the ZX81 RTL.
-`make sim-fes-de25-combined` runs it with the native client only and writes to
-`build/sim/de25-combined-native`; CI runs this target for pull requests that
-change a runtime file it compiles (the set is declared in
-`scripts/test_policy.py`). The full run, which adds the AArch64 client in the
-DE25 SDK container, produces the committed receipt
-`tests/fixtures/de25-combined-proof.json`. `boards/de25nano/link-proof/build_test.py`
-checks that receipt against the ZX81 bench inputs on every FPGA-lane run.
-`make check-fes-de25-combined-receipt` checks it against the runtime files too;
-the nightly and manual full runs run it as part of the `de25-combined`
-simulation family, so a stale receipt holds back only the DE25 ZX81-family
-cells until someone refreshes it.
+`make sim-fes-de25-combined` runs it with the native client only; CI runs this
+target for pull requests that change a runtime file it compiles (the set is
+declared in `scripts/test_policy.py`). `make sim-fes-de25-combined-full` adds
+the AArch64 client, built with `aarch64-linux-gnu-g++` and run under QEMU; the
+nightly runs it as the `de25-combined` simulation family, and a failure holds
+back only the DE25 ZX81-family cells.
 
 The original shared Z80 CPU has NMOS and documented fast variants. Run
 `make sim-fes-z80` for standalone instruction, flag and pin timing checks; see

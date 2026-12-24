@@ -578,9 +578,43 @@ func printNTPStatus(stdout io.Writer, st NTPStatus) {
 	}
 }
 
-func (s *Session) cmdUSB(stdout, stderr io.Writer) int {
+func (s *Session) cmdUSB(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	hw := s.cfg.Tools.Hardware
-	if hw == nil || hw.USBInfo == nil {
+	if hw == nil {
+		fmt.Fprintln(stderr, "usb: USB diagnostics unavailable")
+		return 1
+	}
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "eject":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: usb [status|eject]")
+			return 1
+		}
+		if hw.USBStorageEject == nil {
+			fmt.Fprintln(stderr, "usb eject: USB storage unavailable")
+			return 1
+		}
+		if err := hw.USBStorageEject(ctx); err != nil {
+			fmt.Fprintf(stderr, "usb eject: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, "Ejected /usb0 (safe to remove)")
+		return 0
+	case "status":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "usage: usb [status|eject]")
+			return 1
+		}
+	default:
+		fmt.Fprintln(stderr, "usage: usb [status|eject]")
+		return 1
+	}
+
+	if hw.USBInfo == nil {
 		fmt.Fprintln(stderr, "usb: USB diagnostics unavailable")
 		return 1
 	}
@@ -594,11 +628,38 @@ func (s *Session) cmdUSB(stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "%-12s polls=%d errors=%d\n", "Metrics:", st.Polls, st.Errors)
 	if len(st.Devices) == 0 {
 		fmt.Fprintln(stdout, "Devices:     (none enumerated)")
-		return 0
+	} else {
+		fmt.Fprintf(stdout, "%-5s %-9s %-5s %-6s %s\n", "Addr", "VID:PID", "Class", "Speed", "Name")
+		for _, d := range st.Devices {
+			fmt.Fprintf(stdout, "%-5d %04x:%04x 0x%02x  %-6s %s\n", d.Address, d.Vendor, d.Product, d.Class, d.Speed, d.Name)
+		}
 	}
-	fmt.Fprintf(stdout, "%-5s %-9s %-5s %-6s %s\n", "Addr", "VID:PID", "Class", "Speed", "Name")
-	for _, d := range st.Devices {
-		fmt.Fprintf(stdout, "%-5d %04x:%04x 0x%02x  %-6s %s\n", d.Address, d.Vendor, d.Product, d.Class, d.Speed, d.Name)
+	if hw.USBStorageStatus != nil {
+		ds, ok := hw.USBStorageStatus()
+		if ok {
+			switch {
+			case ds.Mounted:
+				mode := "rw"
+				if !ds.Writable {
+					mode = "ro"
+				}
+				label := ds.Label
+				if label == "" {
+					label = "(unlabeled)"
+				}
+				fmt.Fprintf(stdout, "%-12s mounted (/usb0) label=%q %s/%s %s free=%s/%s addr=%d\n",
+					"Storage:", label, ds.Vendor, ds.Product, mode,
+					formatBytes(ds.FreeBytes), formatBytes(ds.TotalBytes), ds.Address)
+			case ds.Ejected:
+				fmt.Fprintln(stdout, "Storage:     ejected (safe to remove; re-plug to remount)")
+			case ds.Present && ds.Error != "":
+				fmt.Fprintf(stdout, "Storage:     error (addr=%d): %s\n", ds.Address, ds.Error)
+			case ds.Present:
+				fmt.Fprintf(stdout, "Storage:     mounting (addr=%d)...\n", ds.Address)
+			default:
+				fmt.Fprintln(stdout, "Storage:     no drive")
+			}
+		}
 	}
 	return 0
 }
@@ -851,6 +912,9 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 		}
 		fmt.Fprintf(stdout, "%-14s %t\n", "Configured:", st.Configured)
 		fmt.Fprintf(stdout, "%-14s %t\n", "Running:", st.Running)
+		if st.DevModeKnown {
+			fmt.Fprintf(stdout, "%-14s %t\n", "DevMode:", st.DevMode)
+		}
 		if st.ListenAddr != "" {
 			fmt.Fprintf(stdout, "%-14s %s\n", "Listen:", st.ListenAddr)
 		}
@@ -933,6 +997,107 @@ func (s *Session) cmdSSH(ctx context.Context, args []string, stdout, stderr io.W
 		return 0
 	default:
 		fmt.Fprintln(stderr, "usage: ssh [status|enable <user> <password> [port]|password <pw>|port <p>|disable]")
+		return 1
+	}
+}
+
+func printDevModeStatus(stdout io.Writer, st DevModeStatus) {
+	fmt.Fprintf(stdout, "%-14s %t\n", "Enabled:", st.Enabled)
+	fmt.Fprintf(stdout, "%-14s %t\n", "Hold:", st.Hold)
+}
+
+func (s *Session) cmdDevMode(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	ops := s.cfg.Tools.DevMode
+	if ops == nil {
+		fmt.Fprintln(stderr, "devmode: Developer Mode unavailable")
+		return 1
+	}
+	sub := "status"
+	if len(args) > 0 {
+		sub = args[0]
+	}
+	switch sub {
+	case "status":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "usage: devmode [status|on|off|hold on|hold off]")
+			return 1
+		}
+		if ops.Get == nil {
+			fmt.Fprintln(stderr, "devmode: status unavailable")
+			return 1
+		}
+		st, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "on":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: devmode on")
+			return 1
+		}
+		if ops.Get == nil || ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		cur, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		st, err := ops.Set(ctx, true, cur.Hold)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode on: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "off":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: devmode off")
+			return 1
+		}
+		if ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		st, err := ops.Set(ctx, false, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode off: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	case "hold":
+		if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+			fmt.Fprintln(stderr, "usage: devmode hold <on|off>")
+			return 1
+		}
+		if ops.Get == nil || ops.Set == nil {
+			fmt.Fprintln(stderr, "devmode: update unavailable")
+			return 1
+		}
+		cur, err := ops.Get(ctx)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode: %v\n", err)
+			return 1
+		}
+		wantHold := args[1] == "on"
+		if wantHold && !cur.Enabled {
+			fmt.Fprintln(stderr, "devmode hold on: Developer Mode is disabled (run 'devmode on' first)")
+			return 1
+		}
+		st, err := ops.Set(ctx, cur.Enabled, wantHold)
+		if err != nil {
+			fmt.Fprintf(stderr, "devmode hold: %v\n", err)
+			return 1
+		}
+		printDevModeStatus(stdout, st)
+		return 0
+	default:
+		fmt.Fprintln(stderr, "usage: devmode [status|on|off|hold on|hold off]")
 		return 1
 	}
 }

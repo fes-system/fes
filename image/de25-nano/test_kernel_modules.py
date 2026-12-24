@@ -19,9 +19,9 @@ MODULES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULES)
 
 
-def elf(name, dependencies='', kernel='6.12.11-test'):
+def elf(name, dependencies='', kernel='6.12.11-test', extra=''):
     strings = b'\0.shstrtab\0.modinfo\0'
-    info = ('name=' + name + '\0depends=' + dependencies + '\0vermagic=' + kernel + ' SMP\0').encode()
+    info = ('name=' + name + '\0depends=' + dependencies + '\0vermagic=' + kernel + ' SMP\0' + extra).encode()
     data = bytearray(64 + 3 * 64)
     data[:6] = b'\x7fELF\x02\x01'
     struct.pack_into('<HH', data, 16, 1, 183)

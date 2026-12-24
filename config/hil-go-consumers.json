@@ -120,6 +120,7 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/startergame",
+            "sources/FogCast/internal/systems",
             "sources/FogCast/protocol",
             "sources/FogCast/protocol/internal/generated",
             "sources/FogCast/remoteinput",
@@ -217,6 +218,7 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/startergame",
+            "sources/FogCast/internal/systems",
             "sources/FogCast/protocol",
             "sources/FogCast/protocol/internal/generated",
             "sources/FogCast/remoteinput",
@@ -235,6 +237,22 @@
         }
       ],
       "role": "standalone"
+    },
+    "fes-flash-setup": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-flash-setup",
+            "platform/internal/flashsetup"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
     },
     "fes-kit-bundle": {
       "graphs": [
@@ -1620,6 +1638,7 @@
             "sources/FogCast/internal/kitmemory",
             "sources/FogCast/internal/kitpackages",
             "sources/FogCast/internal/kitquiet",
+            "sources/FogCast/internal/kitstarting",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localhid",
             "sources/FogCast/internal/localsocket",
@@ -1684,6 +1703,7 @@
             "sources/FogCast/internal/kitmemory",
             "sources/FogCast/internal/kitpackages",
             "sources/FogCast/internal/kitquiet",
+            "sources/FogCast/internal/kitstarting",
             "sources/FogCast/internal/localcores",
             "sources/FogCast/internal/localhid",
             "sources/FogCast/internal/localsocket",

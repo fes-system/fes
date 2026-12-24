@@ -373,6 +373,9 @@ never dispatches onto a host below the memory threshold. A host that does not
 answer, or answers garbage, counts as one failed probe. `remote` takes only a commit on an `origin`
 branch, because that is the remote the build host fetches.
 
+A host with under 30 GiB free on `/data` is not ready either. `--fetch DIR`
+copies the job's `{run}/package` to a new local directory once the job ends.
+
 `remote` builds only a pushed commit. On the chosen host it fetches that
 commit into a blobless mirror this tool owns
 (`/data/projects/fes-quartus/mirror-<hash of the origin URL>.git`), then adds a
@@ -425,13 +428,11 @@ one any registered producer's closure reaches. Producers needed no edit,
 because `locate_quartus`, which every registered Quartus producer already
 calls, takes the lease.
 
-The guard test pins five files it cannot or need not change, and checks
+The guard test pins three files it cannot or need not change, and checks
 each pin:
 
 - `scanout/audio_reference.py` is a design input of registered DE25 cores.
   It hands `quartus_sta` to a helper inside its producer's leased process.
-- `link-proof/build.py` is bound by the committed DE25 combined-proof receipt,
-  and `link-proof/zx81-standard/profile.py` is loaded only by it.
 - `prototypes/de25_board_control/seal.py` starts only `quartus_pfg`, and
   `cores/fes-pc386/tools/pc386_execution.py` builds Quartus paths only to run
   `ldd` on them.

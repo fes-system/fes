@@ -29,10 +29,12 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
 2. **Fork** (Deano's word first): into `fes-system` keeping the upstream name;
    create `fes` from the chosen commit, make it the default branch and protect
    it (no force-push); keep `master` as the pure upstream mirror; switch on
-   Actions; add topics `mister-port` and `de25`.
+   Actions; add topics `mister-port` and `de25`; create the lane labels
+   ([Repositories](../AGENTS.md#repositories)).
 3. **Scaffold.** `make port-init` on the `fes` checkout writes `fes/port.toml`
    (name and media extensions seeded from `CONF_STR`), `fes/licenses.json`,
-   `fes/README.md` and the three workflow callers. Fill every `"todo"`, check
+   `fes/README.md`, the three workflow callers, and `AGENTS.md` and `CLAUDE.md`,
+   which tell Lander and other agents how PRs merge in the fork. Fill every `"todo"`, check
    the rest, rerun the scan (`python3 sources/misteross/scripts/port_licenses.py scan --tree <fork>`)
    and commit. The sync workflow needs the `FES_PORT_BOT_TOKEN` secret for port
    CI to run on its PRs; the pin workflow needs `FES_PIN_TOKEN`.
@@ -54,6 +56,14 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    every edit to an upstream file `FES:` with its reason, and pass the timing
    gate. An older core writes out emu's port list: replace it with
    `` `include "sys/emu_ports.vh" ``, as newer upstream cores have it.
+   Quartus Pro also changes three things silently, which no simulation shows. A
+   net inside the FPGA with a `tri0` or `tri1` pull becomes a selector that
+   ignores the pull (Warning 13048): while no driver is on, it carries the value
+   of one that is off. Read such a net only while something drives it. A Verilog
+   value given to a VHDL `std_logic` generic elaborates as `'X'`: make that
+   generic an integer. A negative `real` parameter turned into a vector
+   (`localparam [31:0] y0 = coeff_y0 * 2097152.0;`) comes out rounded, a 32-bit
+   one to a multiple of 4096: turn it into an `integer` first.
    `build_mister_port_package.py --check-only` runs the fetch, the licence gate, the shell's port check and the parse of the port's reviewed signoff
    table (`fes/signoff.toml` in the fork) and, for a core that drives
    `SDRAM_*`, its SDRAM read table (`fes/sdram.toml`: CAS
@@ -156,7 +166,9 @@ Current SDRAM tables:
 | --- | --- | --- | --- |
 | `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
 | `mister.snes` | 2 | 3 | 0 |
+| `mister.gameboy` | 2 | 3 | 0 |
 | `mister.gba` | 3 | 4 | 0 |
+| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
 | `mister.sdram-probe` | 2 | 2.5 | 0 |
 | `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
 
@@ -240,7 +252,7 @@ On Linux a port's own menu settings (region, palette, sound, controller types) a
 kit's Settings › Core settings while it runs, with nothing to declare: the
 runtime reads the `O` and `o` entries of the core's configuration string and
 shows the ones the core shows. The core takes a change at once, except the
-region on NES, SNES and Neo Geo: it retunes the clock their SDRAM runs on, which
+region on NES, SNES, Neo Geo and Mega Drive: it retunes the clock their SDRAM runs on, which
 a running game does not survive, so it waits for the next launch. A port whose
 region setting does the same needs a line in the driver's `RetunesMemory`. The kit
 keeps shared choices in `/media/fat/fogcast/core-data/options/<core_id>.json`.

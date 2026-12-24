@@ -70,6 +70,7 @@ type BootOps struct {
 	Set       func(ctx context.Context, target string, persist bool) (BootStatus, error)
 	ClearNext func(ctx context.Context) (BootStatus, error)
 	Switch    func(ctx context.Context, target string, persist bool) error
+	Rollback  func(ctx context.Context, rebootNow bool) (BootRollbackResult, error)
 }
 
 // NetConfigSummary describes the saved wired IPv4 configuration.
@@ -110,6 +111,7 @@ type Tools struct {
 	Core          *CoreOps
 	Packages      *PackageOps
 	SSH           *SSHOps
+	DevMode       *DevModeOps
 	SystemInfo    func() []InfoRow
 	ListPackages  func(ctx context.Context) ([]PackageSummary, error)
 	Reboot        func() error
@@ -314,7 +316,7 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 	case "ntp":
 		return s.cmdNTP(ctx, rest, stdout, stderr)
 	case "usb", "lsusb":
-		return s.cmdUSB(stdout, stderr)
+		return s.cmdUSB(ctx, rest, stdout, stderr)
 	case "hdmi":
 		return s.cmdHDMI(ctx, rest, stdout, stderr)
 	case "bt":
@@ -323,8 +325,14 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdCore(ctx, rest, stdout, stderr)
 	case "ssh":
 		return s.cmdSSH(ctx, rest, stdout, stderr)
+	case "devmode":
+		return s.cmdDevMode(ctx, rest, stdout, stderr)
 	case "boot":
 		return s.cmdBoot(ctx, rest, stdout, stderr)
+	case "backup":
+		return s.cmdBackup(ctx, rest, stdout, stderr)
+	case "restore":
+		return s.cmdRestore(ctx, rest, stdout, stderr)
 	case "clear":
 		_, _ = io.WriteString(stdout, "\x1b[2J\x1b[H")
 		return 0
@@ -385,12 +393,15 @@ var builtinDocs = []builtinDoc{
 	{"ping", "ping [-c count] [-W timeout_ms] <host|ip>", "Send ICMP echo requests"},
 	{"dns", "dns <host> [@server]", "Resolve IPv4 A records"},
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
-	{"usb", "usb", "List USB input devices (alias: lsusb)"},
+	{"usb", "usb [status|eject]", "List USB devices or eject /usb0 (alias: lsusb)"},
 	{"hdmi", "hdmi [status|reinit]", "Inspect or re-initialize HDMI output"},
 	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
 	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},
 	{"ssh", "ssh [status|enable|password|port|disable]", "Inspect or configure FES/SSH.JSON"},
-	{"boot", "boot [status|next|default|switch]", "Inspect or update dual-boot config"},
+	{"devmode", "devmode [status|on|off|hold on|hold off]", "Inspect or toggle Developer Mode (live SSH)"},
+	{"boot", "boot [status|next|default|switch|rollback]", "Inspect, update, or roll back dual-boot"},
+	{"backup", "backup [list|<dest.zip>]", "List or back up user settings and saves"},
+	{"restore", "restore [-l] <archive.zip>", "Inspect or restore a user data backup"},
 	{"clear", "clear", "Clear terminal screen (Ctrl-L)"},
 	{"date", "date", "Show current UTC time"},
 	{"packages", "packages [list|select <core> <pkg>|rm <pkg>]", "List, select, or remove core packages"},
@@ -1511,8 +1522,34 @@ func (s *Session) cmdBoot(ctx context.Context, args []string, stdout, stderr io.
 			return 1
 		}
 		return 0
+	case "rollback":
+		rebootNow := false
+		for _, a := range args[1:] {
+			if a == "--reboot" {
+				rebootNow = true
+			} else {
+				fmt.Fprintln(stderr, "usage: boot rollback [--reboot]")
+				return 1
+			}
+		}
+		if s.cfg.Tools.Boot.Rollback == nil {
+			fmt.Fprintln(stderr, "boot: rollback unavailable")
+			return 1
+		}
+		res, err := s.cfg.Tools.Boot.Rollback(ctx, rebootNow)
+		if err != nil {
+			fmt.Fprintf(stderr, "boot rollback: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Restored FES/UPLOAD.BAK -> FES/UPLOAD.BIN (sha256=%s trial_cleared=%t)\n", res.SHA256, res.TrialCleared)
+		if res.Rebooting {
+			fmt.Fprintln(stdout, "Rebooting into restored image...")
+		} else {
+			fmt.Fprintln(stdout, "run 'reboot' to start the restored image")
+		}
+		return 0
 	default:
-		fmt.Fprintln(stderr, "usage: boot [status | next <linux|fesos|clear> | default <linux|fesos> | switch <linux|fesos> [--persist]]")
+		fmt.Fprintln(stderr, "usage: boot [status | next <linux|fesos|clear> | default <linux|fesos> | switch <linux|fesos> [--persist] | rollback [--reboot]]")
 		return 1
 	}
 }

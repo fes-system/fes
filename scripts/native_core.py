@@ -50,7 +50,8 @@ RECORD = "native-core-assembly.json"
 CONTRACT = "fes/core.toml"
 MAKEFILE = "fes/core.mk"
 # Repository files that are not part of the fes tree and are not copied.
-IGNORED = re.compile(r"(README[^/]*|LICEN[CS]E[^/]*|COPYING[^/]*|NOTICE[^/]*|\.gitignore|\.gitattributes|\.github/.*)")
+IGNORED = re.compile(r"(README[^/]*|LICEN[CS]E[^/]*|COPYING[^/]*|NOTICE[^/]*|AGENTS\.md|CLAUDE\.md|"
+                     r"\.gitignore|\.gitattributes|\.github/.*)")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _REGULAR = {"100644", "100755"}
 

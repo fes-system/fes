@@ -38,6 +38,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/kitlease"
 	"github.com/fes-system/fes/sources/software/internal/kitpackages"
 	"github.com/fes-system/fes/sources/software/internal/kitquiet"
+	"github.com/fes-system/fes/sources/software/internal/kitstarting"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"github.com/fes-system/fes/sources/software/internal/localhid"
 	"github.com/fes-system/fes/sources/software/internal/meshcontent"
@@ -477,7 +478,7 @@ func runWithDependencies(ctx context.Context, configPath string, logger *slog.Lo
 	startup, cancel := context.WithTimeout(ctx, 40*time.Second)
 	coordinator.Initialize(startup)
 	cancel()
-	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithQuiet(kitquiet.Job)}
+	options := []httpapi.Option{httpapi.WithContent(content), httpapi.WithDevelopment(coordinator), httpapi.WithKitReboot(coordinator), httpapi.WithQuiet(kitquiet.Job), httpapi.WithStarting(kitstarting.Watch(ctx))}
 	if targetID != "" {
 		options = append(options, httpapi.WithTargetID(targetID), httpapi.WithLauncherPairing(launcherConfigPath))
 	}

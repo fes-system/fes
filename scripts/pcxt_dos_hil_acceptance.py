@@ -18,6 +18,11 @@ CORE = ROOT / 'sources/misteross/cores/fes-pcxt'
 PROMPT = b'A:\\>'
 
 
+class PromptMissing(ValueError):
+    def __init__(self):
+        super().__init__('final framebuffer does not contain the FreeDOS A:\\> CGA glyph sequence')
+
+
 def _median_color(samples):
     """Use the weighted median in each channel for a sampled color class."""
     total = sum(samples.values())
@@ -71,7 +76,7 @@ def find_prompt(width, height, rgb, font):
     if native:
         offsets = [(0, 0)]
     if len(set(rgb)) < 2:
-        raise ValueError('final framebuffer does not contain the FreeDOS A:\\> CGA glyph sequence')
+        raise PromptMissing()
     best = None
     # The CGA image is 640x200, centered in the core's 960x720 viewport.
     for dx, dy in offsets:
@@ -163,10 +168,44 @@ def find_prompt(width, height, rgb, font):
                             best['text'] = PROMPT.decode('ascii')
                             return best
     if best is None:
-        raise ValueError('final framebuffer does not contain the FreeDOS A:\\> CGA glyph sequence')
+        raise PromptMissing()
     best['score'] = round(best['score'], 4)
     best['text'] = PROMPT.decode('ascii')
     return best
+
+
+def read_anchored(frame, font, anchor, dimensions):
+    """Read the 80x25 CGA text screen, with colors and alignment from a found prompt."""
+    width, height, rgb = frame
+    if (width, height) != dimensions:
+        raise ValueError('capture dimensions changed')
+    fg, bg = anchor['foreground_rgb'], anchor['background_rgb']
+    dx, dy = anchor['alignment_dx'], anchor['alignment_dy']
+    native = dimensions == (640, 200)
+    glyphs = {code: int.from_bytes(font[code*16:code*16+8], 'big') for code in range(32,127)}
+    lines = []
+    for row in range(25):
+        chars = []
+        for col in range(80):
+            observed = 0
+            for gy in range(8):
+                for gx in range(8):
+                    sx, sy = col*8+gx, row*8+gy
+                    if native:
+                        x, y = sx, sy
+                    else:
+                        x = round((160+(sx+0.5)*1.5)*width/1280)+dx
+                        y = round((sy+0.5)*height/200)+dy
+                    value = _pixel(rgb,width,x,y)
+                    df = sum((a-b)**2 for a,b in zip(value,fg))
+                    db = sum((a-b)**2 for a,b in zip(value,bg))
+                    observed = (observed << 1) | (df < db)
+            distances = [(observed ^ pattern).bit_count() for pattern in glyphs.values()]
+            best = min(distances)
+            matches = [code for code,distance in zip(glyphs,distances) if distance == best]
+            chars.append(chr(matches[0]) if best <= 3 and len(matches) == 1 else '?')
+        lines.append(''.join(chars))
+    return lines
 
 
 def measure_frame_change(first, second, width, height):
