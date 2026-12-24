@@ -172,7 +172,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   entry (`fes.keyboard.hid`, `fes.media.zx81-tape`). A selected `.p` uses the
   role that package declares: `cassette` on the tape unit, inserted into unit 0
   after Start, or `blob` on an installed `fes.simple-computer` package. On a
-  menu-display kit, Home or Select/View opens **Change media** over the running
+  menu-display kit, Home, or Select/View held for a second, opens **Change media** over the running
   machine through `fes.video.session-display`. The selector inserts or ejects
   the active core's supported tape or disk format and returns directly to play.
   The emulator picture remains visible outside the picker. A setup
@@ -318,7 +318,7 @@ and content selection; the MiSTer is a small, directly controlled target.
   talks to the runtime menu socket; the tenfoot app keeps its existing host
   session client and existing status reads (for example the kit-lease status
   read). With an active package that supports session display and removable
-  media, Home or Select opens the live media picker on the same HDMI output.
+  media, Home, or Select held for a second, opens the live media picker on the same HDMI output.
   A host window opens the active system's workbench. An unchanged workbench
   reuses the last presented frame; its first picture is built over several
   frames to keep cold draws bounded. Supported live media replace/eject keeps
