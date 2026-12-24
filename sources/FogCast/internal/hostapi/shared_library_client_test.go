@@ -74,11 +74,11 @@ func TestSharedAndTenfootLibraryClientsShareHTTPContract(t *testing.T) {
 	ctx := context.Background()
 
 	sharedQuery := hostclient.GameListQuery{
-		Cursor: "page-1", Limit: 2, Platform: "megadrive", Sort: "system",
+		Cursor: "page-1", Limit: 2, Platforms: []string{"megadrive"}, Sort: "system",
 		Q: "sonic", Collection: "favorites",
 	}
 	nativeQuery := hostclient.GameListQuery{
-		Cursor: "page-1", Limit: 2, Platform: "megadrive", Sort: "system",
+		Cursor: "page-1", Limit: 2, Platforms: []string{"megadrive"}, Sort: "system",
 		Q: "sonic", Collection: "favorites",
 	}
 	sharedGames, sharedNext, err := shared.ListGames(ctx, sharedQuery)

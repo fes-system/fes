@@ -266,6 +266,10 @@ on the requested package and requires a verified restore before staging.
 The worker builds a private FogCast client from the recorded policy revision,
 checks that it accepts the exact package before claiming a kit, and records
 the client revision and digest with the smoke evidence.
+The DE10 PC/XT cell adds a DOS program to its smoke:
+`scripts/powerboat/nightly-pcxt-dos-smoke.py` boots the pinned FESCOM floppy,
+types the program's name, presses the key it waits for and requires its
+result and a new DOS prompt on the HDMI picture.
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate
@@ -286,33 +290,46 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
   --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
 ```
 
-`stage` does not start from the live index: the feed it writes holds only
-qualified cells and the kept kit software and OS image histories. Some live
-nightly entries were published by hand after a kit trial, before the store
-had a qualified cell for them (as of 2026-12-21: `mister.snes`,
-`mister.neogeo` and `mister.nes`'s current package on the DE25). Do not
-upload a staged feed while the live index lists a core, kit software bundle
-or OS image that the staged feed lacks or lists at an older object. Compare
-the two indexes first. Until those cells qualify, publish by hand on top of
-the live index.
+`stage` builds the cores from the qualified cells and the kit software and
+OS images from a history on Powerboat,
+`~/.local/share/fes-catalog/nightly/{kit-software,os-images}`. It first reads
+the live channel, checks its signature and copies every kit software bundle
+and OS image listed there into the history, so an entry published by hand is
+kept too.
 
-Kit software reaches nightly from the HIL baseline. The auto-promoter
-promotes a kit software bundle only after it passes kit smoke on the kits,
-and `kit-software` keeps a copy of the promoted bundle (promotion builds are
-pruned). `stage --kit-software` then publishes the newest ten kept bundles
-as `kit_software` entries. A kit moves forward on its own only from an entry
-the index still lists
-([kit software releases](kit-software-releases.md)):
+`stage` refuses a feed that lacks a row the live index lists: a core, kit
+software bundle, OS image, room, theme, firmware or starter game. Only a
+bundle or image pushed out by newer ones of its platform may go. Some live
+cores were published by hand after a kit trial, before the store had a
+qualified cell for them. Until those cells qualify, publish by hand on top of
+the live index. `--drop ROW` (for example `cores/de25_nano/mister.snes`)
+removes a row on purpose. A dropped bundle or image stays out of later feeds;
+a dropped core comes back while its cell is qualified, so also take its row
+out of the official spec or its port pin. `upload` repeats the check against the index that is
+live at that moment and takes the same `--drop`.
+
+A live core whose package changes is allowed and listed under `replaced`.
+`stage` cannot tell which package is newer, so check there that no
+hand-published core goes back to an older object.
+
+Kit software reaches the history only after it passes kit smoke. For the
+DE10, the auto-promoter promotes a bundle to the HIL baseline once it passes,
+and `kit-software --baseline` keeps a copy (promotion builds are pruned). A
+DE25 bundle has no such baseline, so keep it with its passing kit test
+record, a JSON object with `"result": "PASS"`, the `platform`, the
+`bundle_id` and the bundle's `bundle_sha256`:
 
 ```sh
-python3 scripts/nightly_catalog.py kit-software --baseline ~/lander-hilq/current.json \
-  --history ~/fes-scratch/nightly-catalog/kit-software
+python3 scripts/nightly_catalog.py kit-software --baseline ~/lander-hilq/current.json
+python3 scripts/nightly_catalog.py kit-software --bundle bundle.tar --evidence KIT-TEST.json
 ```
 
-and add `--kit-software ~/fes-scratch/nightly-catalog/kit-software` to
-`stage`. Each bundle is built over the baseline image, so kits on another
-base image download it, find it is not for them and pass over it. The
-entries carry no `base_contract` yet.
+`stage` publishes the newest ten kept bundles of each platform as
+`kit_software` entries. A kit moves forward on its own only from an entry the
+index still lists ([kit software releases](kit-software-releases.md)). Each
+bundle is built over one base image, so kits on another base image download
+it, find it is not for them and pass over it. The entries carry no
+`base_contract` yet.
 
 OS images reach nightly only after a kit test of that exact image
 ([ADR 0012](adr/0012-os-images-follow-update-channels.md)). Write the
@@ -322,14 +339,12 @@ then keep the image with the passing kit test record:
 
 ```sh
 python3 scripts/nightly_catalog.py os-image --descriptor DESCRIPTOR.json --payload IMAGE \
-  --evidence KIT-TEST.json --history ~/fes-scratch/nightly-catalog/os-images
+  --evidence KIT-TEST.json
 ```
 
 The kit test record is a JSON object with `"result": "PASS"`, the
 `platform` and the payload's `image_sha256`; any other record, or a second
-image under a version already kept, is refused. Then add
-`--os-images ~/fes-scratch/nightly-catalog/os-images` to `stage`.
-It publishes the newest three images of each platform (`de10-nano.linux`,
+image under a version already kept, is refused. `stage` publishes the newest three images of each platform (`de10-nano.linux`,
 `de25-nano.linux`, `de25-nano.fesos`). A kit updates on its own only from an
 older image the index still lists.
 

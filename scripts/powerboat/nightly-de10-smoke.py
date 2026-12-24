@@ -37,3 +37,6 @@ subprocess.run([sys.executable, worker], check=True)
 frames = sorted((out / "fr").glob("05-boot-*.png"))
 frames.extend(out / "fr" / name for name in ("10-core.png", "11-core.png"))
 subprocess.run([sys.executable, checker, "--output", out / "hil-check.json", *frames], check=True)
+if os.environ["FES_NIGHTLY_CORE"] == "fes.pcxt-dos":
+    program = Path(__file__).resolve().with_name("nightly-pcxt-dos-smoke.py")
+    os.execv(sys.executable, [sys.executable, program])

@@ -427,7 +427,12 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   letters/symbols page, `Y` confirm, `B` cancel) and mouse click;
   confirmation-only prompts accept gamepad `A` to confirm and `B` to cancel.
   `Prefs -> SSH` notes that SSH starts when Developer Mode is enabled in
-  **Settings → Developer Mode** whenever SSH is configured but not running.
+  **Settings → Developer Mode** whenever SSH is configured but not running, and
+  exposes live `Dev On`/`Dev Off` controls (`devmode on`/`off`). `Prefs -> Boot`
+  adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
+  `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
+  `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
+  (`restore "<path>"`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -552,7 +557,8 @@ A MiSTer core takes a file as the type its extension names (the NES core:
 `.nes`, `.fds` or `.nsf`), so a port's file keeps the name it was imported
 under, and the launch sends its extension with the stream
 (`X-FogCast-Media-Extension`). Tenfoot records the name when a file is
-picked; from the command line, `core-entry` takes `MEDIA_ID=NAME` and
+picked, and the kit host when it prepares a scanned game (a ZIP's with its
+member's extension); from the command line, `core-entry` takes `MEDIA_ID=NAME` and
 `core-media-name` names a selected file. A file without a known name goes as
 the core's first type. Kit software that reads the extension reports
 `media_extension` in `GET /v1/capabilities`; before a launch of a type listed
@@ -1883,6 +1889,9 @@ mtime changed. Unchanged rows bump `seen_generation` and do not rebuild the
 search index. A long scan waits a full interval before the next poll, so the
 watcher cannot run back-to-back.
 
+`platform` on `GET /api/v1/games` and `GET /api/v1/games/window` may be given
+more than once and keeps the games of any system named.
+
 The `core_ids` catalog filter resolves installed entries through their
 `core_entries` identities. Recents and continue apply it to play-history
 candidates and grouped editions before selecting a representative; recents
@@ -2071,8 +2080,8 @@ are its games; the drive row names the cartridge). A core with no
 presentation gets the same view: the view adds it as a bare row
 (`systems.add_bare`), named by `room.core_name`. It draws in the theme's tokens and faces on
 stdlib retro's whole-pixel grid. The header names the family; its model row
-lists the family's models and then other installed cores of the same
-`system` from other families, ports after native cores, a `mister-port` model
+lists the family's models and then other installed cores of a `system` the
+family's models play from other families, ports after native cores, a `mister-port` model
 tagged PRT. The machine card on the left has the mark, label, an FES or PORT
 badge from the core's origin, the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
@@ -3736,15 +3745,19 @@ catalog entries through `POST /api/v1/library/local-core-entry`, then use the
 host session launch and Stop paths. Every request names the installed package.
 For a scanned folder game (any system, including starter games), tenfoot picks
 the installed core whose package boots one cartridge image (the kit inventory's
-`cartridge` flag, `corepackage.TakesCartridge`) and whose catalog `system`
-matches the game's system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
-`sms`. When no installed core matches, tenfoot refreshes its inventory at most
+`cartridge` flag, `corepackage.TakesCartridge`) and which plays the game's
+system, preferring FES-native cores, then core id; `fes.sms` without a catalog record counts as
+`sms`. A core plays its catalog `system`, and also a system whose row in
+`internal/systems` names that one in `PlayedBy` when the core's catalog
+`media_profile.extensions` cover the row's file types (`systems.Played`): a `gb`
+core that takes `.gbc` files plays the Game Boy Color folder too. Rooms read the
+same list as `systems` in `room.core_presentations()`. When no installed core matches, tenfoot refreshes its inventory at most
 every 30 seconds before reporting that the system is missing. Library rows carry
 `kit_cartridge` for scanned games a kit host can prepare this way, and the
 Play-on list counts such a game as ready on an installed core with the
 `cartridge` flag (read from `kit.cores` at most every 30 seconds). The system
-view of such a core lists its system's scanned games (library rows by
-`system`, not core entries) and starts the focused one on the chosen model
+view of such a core lists the scanned games of the systems it plays (library
+rows by `system`, not core entries) and starts the focused one on the chosen model
 with `session.launch_cartridge(game_id, core_id)`, which prepares the entry with
 that core's package. A
 `STALE_REVISION` answer (the core's package changed since the inventory was
@@ -5916,6 +5929,13 @@ transition lock:
   generation changes before it resolves). An unsupported video latch clears on
   any observed `state|core` change (even while paused, deferring reconnect until
   resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Each tile header includes Reduce (`−`, moving the kit to the compact `#dock`
+  status bar with live status polling and zero media streams) and Hide (`×`,
+  removing it from the grid and stopping both streams and status polling); kits
+  without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
+  is observed. Visibility preferences persist in `localStorage` under
+  `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
+  reduced or hidden kits to the grid.
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,

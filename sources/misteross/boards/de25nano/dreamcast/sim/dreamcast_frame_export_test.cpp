@@ -235,6 +235,13 @@ int main()
     // starts once the capture has an active read so Reset/Idle can drain.
     struct Scene { unsigned depth, height, base; bool woven, allow239; };
     const Scene scenes[] = {
+        // 3rd Strike alternates pages and interleaved RGB565 fields.
+        {1, 227, 0x00200000, true, false},
+        {1, 227, 0x00200500, true, false},
+        {1, 227, 0x00600000, true, false},
+        {1, 231, 0x00200000, true, false},
+        {1, 231, 0x00200500, true, false},
+        {1, 231, 0x00600500, true, false},
         {0, 239, 0x00600000, true, true},
         {1, 237, 0x00600000, true, false},
         {1, 237, 0x00600500, true, false},
@@ -273,11 +280,15 @@ int main()
     assert(bus.starts == std::size(scenes) && bus.faults == 0 && bus.guest_replies > 1000);
 
     const unsigned before = bus.writes;
+    bus.Start(1, 230, true, 0, false);
+    bus.Start(1, 232, true, 0, false);
+    bus.Start(1, 231, false, 0, false);
+    bus.Start(0, 231, true, 0, false);
     bus.Start(1, 236, true, 0, false);
     bus.Start(1, 239, false, 0, false);
     bus.Start(2, 480, false, 4, false);
     bus.Start(3, 480, false, 0x7ff000, false);
-    assert(bus.writes == before && bus.drops == 4);
+    assert(bus.writes == before && bus.drops == 8);
 
     const unsigned target = kCommitWord;  // Next capture wraps back to slot 0.
     bus.bad_read = true;
@@ -294,7 +305,7 @@ int main()
     for (unsigned i = 0; i < 50; ++i) bus.Tick();
     bus.Start(1, 480, false, 0);
     bus.Idle();
-    assert(bus.slots[target] == 0 && bus.drops == 5);
+    assert(bus.slots[target] == 0 && bus.drops == 9);
     bus.before_frame = bus.slots;
     bus.Start(2, 480, false, 0);
     bus.Idle();
