@@ -134,7 +134,7 @@ function setTileViewState(tile, nextState, savePref) {
     tile.img.removeAttribute("src");
     tile.canvas.hidden = true;
     tile.img.hidden = true;
-    tile.heldAudioMode = null;
+    tile.heldAudioMode = tile.quietJob ? "off" : null;
     if (listeningTile === tile) listeningTile = null;
     tile.audio.stop();
     updateTileAudioButtons(tile);
@@ -167,14 +167,18 @@ function setTileQuiet(tile, job) {
   if (job === tile.quietJob) return;
   tile.quietJob = job;
   if (tile.viewState !== "full") {
-    if (!job) tile.heldAudioMode = null;
+    if (job) {
+      if (tile.heldAudioMode === null) tile.heldAudioMode = "off";
+    } else {
+      tile.heldAudioMode = null;
+    }
     return;
   }
   if (job) {
     if (tile.heldAudioMode === null) tile.heldAudioMode = tile.audio.mode;
     tile.audio.setMode("off").then(() => updateTileAudioButtons(tile));
   } else {
-    const mode = tile.heldAudioMode;
+    const mode = tile.heldAudioMode || "off";
     tile.heldAudioMode = null;
     setTileAudioMode(tile, mode);
   }
