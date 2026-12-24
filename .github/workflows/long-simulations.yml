@@ -1,0 +1,107 @@
+name: Long simulations
+# Simulations of over an hour run here, once, when a change to their core lands
+# on main (Deano, 2026-12-24). Neither pull requests nor the nightly run them;
+# the nightly reads these results (scripts/long_simulations.py). They use
+# GitHub's runners, so they never wait for or hold up a farm build.
+on:
+  push:
+    branches: [main]
+    paths:  # scripts/long_simulations.py LONG_SIMULATIONS; tests compare the two.
+      - 'sources/misteross/cores/fes-zx81/**'
+      - 'sources/misteross/cores/fes-common/rtl/z80/**'
+      - 'sources/misteross/scripts/build_zx81_openrom.py'
+      - 'sources/misteross/scripts/verilator_waivers.py'
+      - 'sources/misteross/scripts/z80asm.py'
+      - 'sources/FogCast/internal/zx81tapes/assets/**'
+      - 'scripts/ci_verilator.sh'
+      - 'sources/misteross/cores/fes-pcxt/**'
+      - 'sources/misteross/cores/fes-common/generated/**'
+      - 'sources/misteross/cores/fes-common/vendor/kf8253/**'
+      - 'sources/misteross/cores/fes-common/vendor/kf8259/**'
+      - 'sources/misteross/cores/fes-common/rtl/coleco_video_dpram.v'
+      - 'sources/misteross/cores/fes-common/rtl/fes_computer_mailbox.v'
+      - 'sources/misteross/cores/fes-common/rtl/fes_dma8237.sv'
+      - 'sources/misteross/cores/fes-common/rtl/fes_video_part_direct.v'
+      - 'sources/misteross/cores/fes-common/rtl/fes_video_part_scanlines.v'
+      - 'sources/misteross/cores/fes-ramtest/rtl/sdram_addon_port.v'
+      - 'sources/misteross/cores/fes-ramtest/rtl/sdram_cas3_capture.v'
+      - 'sources/misteross/scripts/build_fes_xt_bios.py'
+      - 'sources/misteross/scripts/build_pcxt_freedos_image.py'
+      - 'sources/misteross/scripts/pcxt_acceptance_media.py'
+      - 'sources/misteross/scripts/pcxt_bios.py'
+      - 'sources/misteross/scripts/sim_fes_pcxt.py'
+      - 'sources/misteross/scripts/sim_fes_pcxt_dos.py'
+      - 'sources/misteross/scripts/verilator_config.py'
+      - '!**/*.md'
+      - '.github/workflows/long-simulations.yml'
+  # By hand, on main: every long simulation at its head.
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          rows=$(python3 -m scripts.long_simulations --before "$BEFORE" --after "$GITHUB_SHA")
+          echo "matrix=$rows" >> "$GITHUB_OUTPUT"
+  long-simulation:
+    # The nightly finds results by this name (scripts/nightly_simulations.py).
+    name: long-simulation (${{ matrix.simulation }}, ${{ matrix.target }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Simulation build dependencies
+        run: |
+          (sudo grep -rlZ 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true) | sudo xargs -0r rm -f
+          sudo apt-get update
+          sudo apt-get install -y autoconf bison flex g++ make help2man libfl-dev zlib1g-dev mtools
+      - name: Free the 30 GiB the PC/XT simulation asks for
+        if: matrix.simulation == 'pcxt-com'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h "$GITHUB_WORKSPACE"
+      - name: Cache pinned simulation compiler
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/fes-verilator
+          key: fes-verilator-ubuntu24-${{ runner.arch }}-${{ hashFiles('scripts/ci_verilator.sh') }}
+      - name: Select pinned simulation compiler
+        run: |
+          bash scripts/ci_verilator.sh "$RUNNER_TEMP/fes-verilator" "$RUNNER_TEMP/fes-verilator-build"
+          echo "VERILATOR_ROOT=$RUNNER_TEMP/fes-verilator/share/verilator" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/fes-verilator/bin" >> "$GITHUB_PATH"
+      - name: Simulate
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make -C sources/misteross "$TARGET"
+      - name: Retain the PC/XT results
+        if: always() && matrix.simulation == 'pcxt-com'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pcxt-com-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            sources/misteross/build/sim/fes-pcxt/dos-com/inputs.json
+            sources/misteross/build/sim/fes-pcxt/dos-com/result*.json
+          if-no-files-found: warn
+          retention-days: 30
