@@ -37,6 +37,7 @@ module fes_pll_reconfig_hvio #(
     // write is repeated first.
     parameter integer          READY_RETRY_CYCLES   = 50000,
     parameter                  RECAL_ON_INIT        = 1'b0,
+    parameter [25:0]           DIAG_AT              = 26'd12500000,
     parameter integer          NUM_OUTPUTS          = 7,
     parameter integer          NUM_PROFILES         = 0,
     parameter integer          P_SLOTS              = (NUM_PROFILES > 0) ? NUM_PROFILES : 1,
@@ -77,8 +78,12 @@ module fes_pll_reconfig_hvio #(
     output reg  [15:0] cdiv_pulse_den,
     output reg  [15:0] reconfig_count,
     output reg         unmapped_k,
-    output reg         lock_timeout
+    output reg         lock_timeout,
+
+    // SCRATCH, never for a release: what the start did, as text at 115200 baud 8N1.
+    output reg         diag_txd
 );
+    initial diag_txd = 1'b1;
     localparam [8:0] BYTE_ENABLE_RW = 9'h010;
     // N and M share one word (813671 Table 21): N's high[7:0], bypass[8],
     // low[16:9] and odd[17] beside M's total[28:20] and bypass[31]. J8G read
@@ -195,7 +200,8 @@ module fes_pll_reconfig_hvio #(
                      FSM_APPLY_PRE      = 5'd22,
                      FSM_RECAL_DIS_RD   = 5'd23,
                      FSM_RECAL_DIS_WR   = 5'd24,
-                     FSM_INIT_RETRY     = 5'd25;
+                     FSM_INIT_RETRY     = 5'd25,
+                     FSM_DIAG           = 5'd26;
 
     reg [4:0]  fsm_state = FSM_WAIT_INIT_LOCK;
     reg [2:0]  c_idx     = 3'd0;
@@ -295,6 +301,97 @@ module fes_pll_reconfig_hvio #(
     wire [31:0] next_c_word   = pack_hvio_c(shadow_c[c_idx], pend_c[c_idx]);
     wire [31:0] rst_set_word  = rmw_word | 32'h0000_0004;
     wire [31:0] rst_clr_word  = rmw_word & ~(32'h0000_0004);
+
+    // ---- SCRATCH: records the start and prints it. Nothing here drives the bridge but diag_idx.
+    function [8:0] diag_byte;
+        input [2:0] idx;
+        case (idx)
+            3'd0: diag_byte = BYTE_ENABLE_RW;
+            3'd1: diag_byte = BYTE_MN_CNT;
+            3'd2: diag_byte = BYTE_RECAL_EN;
+            3'd3: diag_byte = BYTE_CAL_STAT;
+            3'd4: diag_byte = BYTE_PLL_RST;
+            default: diag_byte = BYTE_CAL_REQ;
+        endcase
+    endfunction
+    function [7:0] hexc;
+        input [3:0] n;
+        hexc = (n < 4'd10) ? (8'h30 + {4'd0, n}) : (8'h57 + {4'd0, n});
+    endfunction
+    function [15:0] hex2;
+        input [7:0] b;
+        hex2 = {hexc(b[7:4]), hexc(b[3:0])};
+    endfunction
+    function [63:0] hex8;
+        input [31:0] w;
+        hex8 = {hex2(w[31:24]), hex2(w[23:16]), hex2(w[15:8]), hex2(w[7:0])};
+    endfunction
+    reg [31:0] diag_t = 32'd0;       // CLK_50M periods since configuration
+    reg [31:0] diag_ref = 32'd0;     // when the reference was first good
+    reg [31:0] diag_ready = 32'd0;   // when the interface first read a real word
+    reg [31:0] diag_req = 32'd0;     // when the last recalibration was requested
+    reg [31:0] diag_lock = 32'd0;    // when it was seen locked
+    reg [7:0]  diag_tries = 8'd0;    // recalibrations requested
+    reg [15:0] diag_ones = 16'd0;    // reads of all ones
+    reg [7:0]  diag_rises = 8'd0;    // rising edges of the lock
+    reg [7:0]  diag_falls = 8'd0;    // falling edges of the lock after init_done
+    reg        diag_failed = 1'b0;
+    reg        diag_locked_d = 1'b0;
+    reg [2:0]  diag_idx = 3'd0;
+    reg [191:0] diag_bad = 192'd0, diag_good = 192'd0;
+    always @(posedge mgmt_clk) begin
+        diag_t <= diag_t + 32'd1;
+        diag_locked_d <= locked_s;
+        if (ref_ready && (diag_ref == 32'd0)) diag_ref <= diag_t;
+        if (locked_s && !diag_locked_d && (diag_rises != 8'hFF)) diag_rises <= diag_rises + 8'd1;
+        if (!locked_s && diag_locked_d && init_done && (diag_falls != 8'hFF)) diag_falls <= diag_falls + 8'd1;
+        if ((bus_state == BUS_RD) && (bus_cyc == 3'd4) && rd_all_ones && (diag_ones != 16'hFFFF)) diag_ones <= diag_ones + 16'd1;
+        if ((fsm_state == FSM_INIT_MN_RD) && bus_done && (bus_rx_word != 32'hFFFF_FFFF) && (diag_ready == 32'd0)) diag_ready <= diag_t;
+        if ((fsm_state == FSM_CAL_REQ_WR) && bus_done) begin
+            diag_req <= diag_t;
+            if (diag_tries != 8'hFF) diag_tries <= diag_tries + 8'd1;
+        end
+        if (fsm_state == FSM_WAIT_RELOCK) begin
+            diag_lock <= diag_t;
+            diag_idx  <= 3'd0;
+        end
+        if ((fsm_state == FSM_DIAG) && bus_done) begin
+            if (!lock_timeout) diag_good <= {diag_good[159:0], bus_rx_word};
+            else if (!diag_failed) diag_bad <= {diag_bad[159:0], bus_rx_word};
+            diag_idx <= diag_idx + 3'd1;
+            if ((diag_idx == 3'd5) && lock_timeout) diag_failed <= 1'b1;
+        end
+    end
+    // 61 + 57 + 57 characters, which the shell's 256-byte FIFO holds: a quarter of a second after the lock, and once more later.
+    localparam integer DIAG_CHARS = 175;
+    wire [8*DIAG_CHARS-1:0] diag_text = {
+        "P1 a", hex2(diag_tries), " c", hex8(diag_ref), " r", hex8(diag_ready), " q", hex8(diag_req), " l", hex8(diag_lock),
+        " o", hex2(diag_ones[15:8]), hex2(diag_ones[7:0]), " u", hex2(diag_rises), " f", hex2(diag_falls), 8'h0A,
+        "P2 ", hex8(diag_bad[191:160]), " ", hex8(diag_bad[159:128]), " ", hex8(diag_bad[127:96]), " ", hex8(diag_bad[95:64]), " ", hex8(diag_bad[63:32]), " ", hex8(diag_bad[31:0]), 8'h0A,
+        "P3 ", hex8(diag_good[191:160]), " ", hex8(diag_good[159:128]), " ", hex8(diag_good[127:96]), " ", hex8(diag_good[95:64]), " ", hex8(diag_good[63:32]), " ", hex8(diag_good[31:0]), 8'h0A};
+    reg [8*DIAG_CHARS-1:0] diag_shift = {8*DIAG_CHARS{1'b0}};
+    reg [25:0] diag_age = 26'd0;     // since init_done
+    reg [8:0]  diag_baud = 9'd0;
+    reg [3:0]  diag_bit = 4'd0;      // 0 idle, 1 start, 2..9 data, 10 stop
+    reg [7:0]  diag_left = 8'd0;
+    always @(posedge mgmt_clk) begin
+        if (!init_done) diag_age <= 26'd0;
+        else if (diag_age != 26'd50000001) diag_age <= diag_age + 26'd1;
+        if (diag_baud != 9'd0) diag_baud <= diag_baud - 9'd1;
+        else if (diag_bit != 4'd0) begin
+            diag_baud <= 9'd433;
+            diag_txd  <= (diag_bit == 4'd1) ? 1'b0 : (diag_bit == 4'd10) ? 1'b1 : diag_shift[8*DIAG_CHARS-8 + (diag_bit - 4'd2)];
+            if (diag_bit == 4'd10) begin
+                diag_bit   <= 4'd0;
+                diag_shift <= {diag_shift[8*DIAG_CHARS-9:0], 8'd0};
+                diag_left  <= diag_left - 8'd1;
+            end else diag_bit <= diag_bit + 4'd1;
+        end else if (diag_left != 8'd0) diag_bit <= 4'd1;
+        else if ((diag_age == DIAG_AT) || (diag_age == 26'd50000000)) begin
+            diag_shift <= diag_text;
+            diag_left  <= DIAG_CHARS[7:0];
+        end
+    end
 
     always @(posedge mgmt_clk or posedge mgmt_reset) begin
         if (mgmt_reset) begin
@@ -775,13 +872,26 @@ module fes_pll_reconfig_hvio #(
                     if ((wait_cnt >= 32'd4) && locked_s && (saw_unlock || (wait_cnt >= 32'd16))) begin
                         lock_timeout <= 1'b0;
                         need_recal   <= 1'b0;
-                        fsm_state    <= FSM_RECAL_DIS_RD;
+                        fsm_state    <= FSM_DIAG;
                     end else if (wait_cnt >= LOCK_TIMEOUT_CYCLES) begin
                         lock_timeout <= 1'b1;
                         need_recal   <= 1'b0;
-                        fsm_state    <= FSM_RECAL_DIS_RD;
+                        fsm_state    <= FSM_DIAG;
                     end else begin
                         wait_cnt <= wait_cnt + 32'd1;
+                    end
+                end
+
+                FSM_DIAG: begin
+                    if ((bus_state == BUS_IDLE) && !bus_done) begin
+                        core_avl_address <= hvio_addr(diag_byte(diag_idx));
+                        core_avl_read    <= 1'b1;
+                        core_avl_write   <= 1'b0;
+                        bus_rx_word      <= 32'd0;
+                        bus_cyc          <= 3'd0;
+                        bus_state        <= BUS_RD;
+                    end else if (bus_done) begin
+                        if (diag_idx == 3'd5) fsm_state <= FSM_RECAL_DIS_RD;
                     end
                 end
 
