@@ -238,6 +238,12 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 		t.Fatalf("expected Hold then Run during launch, got holds=%d runs=%d", ep.holds, ep.runs)
 	}
 	sess := ProgramSession{r.f.s.state, st.CorePackage.Generation}
+	if r.f.s.Capabilities(sess) != 0 {
+		t.Fatalf("expected fes.computer Capabilities(core-v2) == 0, got %#x", r.f.s.Capabilities(sess))
+	}
+	if !r.f.s.GamepadCapable(sess) {
+		t.Fatal("expected GamepadCapable(core-v2) == true via fes.core capability bitmap")
+	}
 	if err := r.f.s.ControllerButtons(ctx, sess, 0, uint16(cg.FesCoreGamepadButtonA)); err != nil {
 		t.Fatalf("ControllerButtons(core-v2): %v", err)
 	}

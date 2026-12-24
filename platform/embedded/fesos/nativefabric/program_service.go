@@ -118,6 +118,8 @@ type programService struct {
 	rearm          bool
 	backendClaimed            bool
 	capabilities              uint32
+	coreV2Active              bool
+	coreV2Capabilities        uint64
 	misterShellActive         bool
 	scanoutDMAReady           bool
 	execution                 ProgramFetchObservation
@@ -482,8 +484,8 @@ func (s *ProgramService) Capabilities(session ProgramSession) uint32 {
 }
 
 // GamepadCapable reports whether controller button inputs should route to the
-// active session (either via fes.gamepad.ports on fes.computer or via
-// fes.gamepad 1.0 on fes.mister-shell).
+// active session (via fes.gamepad.ports on fes.computer, fes.input.gamepad on
+// fes.core 2.0, or fes.gamepad 1.0 on fes.mister-shell).
 func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	if s == nil || s.state == nil || session.Generation() == 0 {
 		return false
@@ -493,6 +495,9 @@ func (s *ProgramService) GamepadCapable(session ProgramSession) bool {
 	defer p.viewMu.Unlock()
 	if p.view.State != ProgramRunning || session.service != p || session.generation != p.view.Generation {
 		return false
+	}
+	if p.coreV2Active {
+		return p.coreV2Capabilities&cg.FesCoreCapabilityInputGamepad != 0
 	}
 	return p.capabilities&cg.FesComputerCapabilityGamepadPorts != 0 || p.misterShellActive || p.view.Identity.CoreID == protocol.DreamcastCore
 }
@@ -513,6 +518,8 @@ func (p *programService) publish(view ProgramServiceStatus) {
 	p.view = view
 	if view.State != ProgramRunning {
 		p.capabilities = 0
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
 		p.misterShellActive = false
 		p.scanoutDMAReady = false
 	}
@@ -661,6 +668,8 @@ func (p *programService) fail(err error) error {
 	p.viewMu.Lock()
 	p.view.State, p.view.Error = ProgramRebootRequired, err.Error()
 	p.capabilities = 0
+	p.coreV2Active = false
+	p.coreV2Capabilities = 0
 	p.misterShellActive = false
 	p.devMode = false
 	p.devPersistent = false
@@ -902,10 +911,16 @@ func (s *ProgramService) launchWithRetainer(
 	p.execution, p.view = execution, view
 	if c := p.computer.Computer(); c != nil {
 		p.capabilities = c.Capabilities()
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
 	} else if v2 := p.computer.CoreV2(); v2 != nil {
-		p.capabilities = uint32(v2.Capabilities())
+		p.capabilities = 0
+		p.coreV2Active = true
+		p.coreV2Capabilities = v2.Capabilities()
 	} else {
 		p.capabilities = 0
+		p.coreV2Active = false
+		p.coreV2Capabilities = 0
 	}
 	ms := p.computer.MisterShell()
 	p.misterShellActive = ms != nil
