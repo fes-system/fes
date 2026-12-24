@@ -120,7 +120,7 @@ the digest over the game bytes, excluding any boot ROMs in the FESBOOT1
 envelope. An anonymous upload uses the full digest as its identity.
 The driver selects the declared file type and applies the title's settings
 before FileIO. A post-load check applies newly visible switches. If a
-cartridge swap needs a different memory clock on NES, SNES or Neo Geo, stop
+cartridge swap needs another region setting on NES, SNES, Neo Geo or Mega Drive, stop
 and launch the new title. The rejected swap leaves the previous game intact.
 
 Discovery is in memory. Conditional rows and host-only targets are available
