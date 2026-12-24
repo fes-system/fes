@@ -50,6 +50,12 @@ module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0
 `endif
     assign sid_model = machine.sid.sid_8580 ? 16'd8580 : 16'd6581;
     assign cpu_clock_hz = {5'd0, machine.cpu_step};
+    // Start as the machine is once its region has settled in reset, not with
+    // the PAL rate its registers power up with.
+    initial begin
+        machine.cpu_step = $bits(machine.cpu_step)'(machine.region_cpu_hz(REGION));
+        machine.cpu_enable_at = $bits(machine.cpu_enable_at)'(52224000 - 2 * machine.region_cpu_hz(REGION));
+    end
     c64_machine machine (
         .sid_8580(SID_8580),
         .region(REGION),
