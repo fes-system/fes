@@ -25,9 +25,14 @@ system in Hetzner Robot and restart. Then, as root:
 ```sh
 lsblk
 ls /root/images | grep -i 2404
-installimage -a -c installimage.conf
+/root/.oldroot/nfs/install/installimage -a -c /root/installimage.conf
+mount /dev/md/2 /mnt && install -d -m 700 /mnt/root/.ssh
+cp /root/.ssh/authorized_keys /mnt/root/.ssh/ && umount /mnt
 reboot
 ```
+
+Copy the keys before the restart. The installer keeps only keys registered in
+Hetzner Robot, not ones added by hand to the rescue system.
 
 [`installimage.conf`](../scripts/build-host/installimage.conf) names the drives
 and the image; correct both from the first two commands. **It erases both
