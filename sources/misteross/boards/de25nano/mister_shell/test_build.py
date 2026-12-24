@@ -465,6 +465,12 @@ proc set_false_path {args} {lappend ::cuts $args}
             files, _ = build.component_files(spec, shell_sources())
         self.assertIn(b"module screen_rotate", files["port/sys/arcade_video.v"])
 
+    def test_the_audio_filter_takes_its_negative_coefficients_through_integers(self):
+        """Quartus Pro rounds a negative real that it turns into a vector, and simulation does not show it."""
+        source = (build.HERE / "sys/iir_filter.v").read_text()
+        for coefficient in ("y0", "y1", "y2"):
+            self.assertIn(f"localparam integer pcoeff_{coefficient} = coeff_{coefficient} * 2097152.0;", source)
+
     def test_passes_through_port_verilog_macros_and_records_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory)

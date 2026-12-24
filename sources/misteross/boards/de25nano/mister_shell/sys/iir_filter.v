@@ -60,9 +60,11 @@ reg ch = 0;
 reg [15:0] inp;
 
 localparam  [39:0] pcoeff_x  = coeff_x  * 40'h8000000000;
-localparam  [31:0] pcoeff_y0 = coeff_y0 * 24'h200000;
-localparam  [31:0] pcoeff_y1 = coeff_y1 * 24'h200000;
-localparam  [31:0] pcoeff_y2 = coeff_y2 * 24'h200000;
+// FES: integers, not vectors. Quartus Pro 26.3 rounds a negative real that it turns into a vector,
+// without a message: a coefficient of -1.98992552 came out as -1.990234375, and its filter ran away.
+localparam integer pcoeff_y0 = coeff_y0 * 2097152.0;
+localparam integer pcoeff_y1 = coeff_y1 * 2097152.0;
+localparam integer pcoeff_y2 = coeff_y2 * 2097152.0;
 
 wire [39:0] vcoeff    = use_params ? pcoeff_x        : cx;
 wire [23:0] vcoeff_y0 = use_params ? pcoeff_y0[23:0] : cy0;
