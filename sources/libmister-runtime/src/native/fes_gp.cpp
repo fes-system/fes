@@ -307,10 +307,10 @@ Error FesGp::WaitVideoReady(std::uint64_t deadline)
  if(poisoned_)return Io("FES GP exchange state is ambiguous");
  auto last=clock_.NowMs();
  if(last>=deadline)return Io("FES GP DE25 video deadline exceeded");
- const auto end=MonotonicWallNs()+std::min<std::uint64_t>(deadline-last,120000)*1000000u;
+ const auto end=clock_.MonotonicNs()+std::min<std::uint64_t>(deadline-last,120000)*1000000u;
  auto timely=[&]() -> Error {
   const auto now=clock_.NowMs();
-  if(now<last||now>=deadline||MonotonicWallNs()>=end)
+  if(now<last||now>=deadline||clock_.MonotonicNs()>=end)
    return Io("FES GP DE25 video deadline exceeded");
   last=now;return {};
  };
@@ -372,13 +372,14 @@ Error FesGp::ReadSettledResponse(bool acknowledged, std::uint64_t deadline,
 	// held, allow one microsecond after observing ACK, then require two equal
 	// complete samples. This is response sampling, never command replay.
 	constexpr std::uint64_t kSettlingGuardNs = 1000u;
-	const std::uint64_t started = MonotonicWallNs();
+	const std::uint64_t started = clock_.MonotonicNs();
 	const std::uint64_t wall_bound = std::min(deadline - now, kExchangeTimeoutMs) * 1000000u;
-	while (MonotonicWallNs() - started < kSettlingGuardNs) {}
+	const std::uint64_t guard_started = MonotonicWallNs();
+	while (MonotonicWallNs() - guard_started < kSettlingGuardNs) {}
 	std::uint32_t previous = 0;
 	bool have_previous = false;
 	for (;;) {
-		if (clock_.NowMs() >= deadline || MonotonicWallNs() - started >= wall_bound)
+		if (clock_.NowMs() >= deadline || clock_.MonotonicNs() - started >= wall_bound)
 			return Io("FES GP response stability deadline exceeded");
 		std::uint32_t observed = 0;
 		Error error = mmio_.Read32(response_address_, &observed);
@@ -387,7 +388,7 @@ Error FesGp::ReadSettledResponse(bool acknowledged, std::uint64_t deadline,
 			return Io("invalid FES GP response signature or reserved bits");
 		if (((observed & FesGpAckMask) != 0) != acknowledged)
 			return Io("unstable FES GP response: acknowledgement reverted");
-		if (clock_.NowMs() >= deadline || MonotonicWallNs() - started >= wall_bound)
+		if (clock_.NowMs() >= deadline || clock_.MonotonicNs() - started >= wall_bound)
 			return Io("FES GP response stability deadline exceeded");
 		if (have_previous && observed == previous) {
 			*response = observed;
@@ -517,10 +518,10 @@ Error FesGp::ExchangeDe25(std::uint32_t fields, std::uint64_t deadline,
 	poisoned_ = true;
 	std::uint64_t last_time = clock_.NowMs();
 	if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
-	const auto wall_end = MonotonicWallNs() + (deadline - last_time) * 1000000u;
+	const auto wall_end = clock_.MonotonicNs() + (deadline - last_time) * 1000000u;
 	auto timely = [&]() -> Error {
 		const auto now = clock_.NowMs();
-		if (now < last_time || now >= deadline || MonotonicWallNs() >= wall_end)
+		if (now < last_time || now >= deadline || clock_.MonotonicNs() >= wall_end)
 			return Io("FES GP DE25 completion deadline exceeded");
 		last_time = now;
 		return {};
@@ -599,10 +600,10 @@ Error FesGp::ExchangeDe25PrBridge(std::uint32_t fields, std::uint64_t deadline,
 	poisoned_ = true;
 	std::uint64_t last_time = clock_.NowMs();
 	if (last_time >= deadline) return Io("FES GP exchange deadline exceeded");
-	const auto wall_end = MonotonicWallNs() + (deadline - last_time) * 1000000u;
+	const auto wall_end = clock_.MonotonicNs() + (deadline - last_time) * 1000000u;
 	auto timely = [&]() -> Error {
 		const auto now = clock_.NowMs();
-		if (now < last_time || now >= deadline || MonotonicWallNs() >= wall_end)
+		if (now < last_time || now >= deadline || clock_.MonotonicNs() >= wall_end)
 			return Io("FES GP DE25 PR bridge completion deadline exceeded");
 		last_time = now;
 		return {};
