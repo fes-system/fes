@@ -39,6 +39,10 @@ DE10_PC386_CHECK_INPUTS = (
     "scripts/de25_pc386_smoke.py", "scripts/de25_conformance.py", "scripts/de25_boot_screen.py",
     "scripts/pcxt_game_audio_capture.py", "scripts/de25_quake_benchmark.py",
 )
+DE10_PCXT_PROGRAM_INPUTS = (
+    "scripts/powerboat/nightly-pcxt-dos-smoke.py", "scripts/pcxt_dos_hil_acceptance.py",
+    "scripts/de25_conformance.py", "scripts/de25_boot_screen.py", "scripts/pcxt_game_audio_capture.py",
+)
 DE25_SMOKE_ADAPTER_PATH = "scripts/powerboat/nightly-de25-smoke.py"
 DE25_WATCH_PATH = "scripts/powerboat/hil-de25-watch.sh"
 DE25_CORE_PATH = "scripts/powerboat/hil-de25-core.sh"
@@ -321,6 +325,8 @@ def hil_requirements(recipe):
             adapters = (DE10_SMOKE_ADAPTER_PATH,)
             if recipe.core_id == "fes.pc386":
                 adapters += DE10_PC386_CHECK_INPUTS
+            elif recipe.core_id == "fes.pcxt-dos":
+                adapters += DE10_PCXT_PROGRAM_INPUTS
         elif recipe.board == "de25-nano":
             adapters = (DE25_SMOKE_ADAPTER_PATH, DE25_WATCH_PATH, DE25_CORE_PATH)
             if recipe.core_id == "fes.menu":
