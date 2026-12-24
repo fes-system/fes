@@ -70,6 +70,9 @@ public:
 	// no ASPECT register and says it is unsupported.
 	Error PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation);
 	std::uint16_t minor() const { return minor_; }
+	// Opens or closes the core's menu, as its OSD_STATUS sees it (1.12).
+	bool HasOsd() const { return minor_ >= 12; }
+	Error SetOsd(bool open, std::uint64_t absolute_deadline_ms);
 	// Non-blocking drain of interleaved 48 kHz stereo signed-16 PCM frames
 	// from the 1.10 0x4143 capture FIFO (0x38 / 0x3c). Images older than 1.10
 	// return unavailable without touching those offsets. When the FIFO has
@@ -243,7 +246,8 @@ public:
 	Error LoadMedia(const std::vector<std::uint8_t>& bytes, std::uint64_t deadline) override;
 	void NameMedia(const std::string& extension) override;
 	// Its first file entry opens a save and its menu can write it back, or
-	// the file is a disk small enough to keep its writes as the game's save.
+	// the file is a disk small enough to keep its writes as the game's save,
+	// or an arcade game whose MRA names its NVRAM.
 	bool KeepsSave(const std::vector<std::uint8_t>& bytes) override;
 	// Load checks this before it lets go of the game that is running.
 	Error AdmitMedia(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
@@ -263,7 +267,8 @@ public:
 	// The mounted save after the core has written it back. For the PSX,
 	// memory card 1 after Main's "Save Memory Cards" (status bit 13), once the
 	// core reports none pending; for a cartridge, the image after its "Save
-	// Backup RAM", once its writes stop; for a disk, the image once writes stop.
+	// Backup RAM", once its writes stop; for a disk, the image once writes stop;
+	// for an arcade game, its NVRAM.
 	Error ReadBackup(std::vector<std::uint8_t>*, std::uint64_t deadline) override;
 	// The CPU HDMI presenter reads this from its own thread. It is one
 	// register read, so it does not wait for a lifecycle call. An arcade
@@ -300,13 +305,15 @@ private:
 	Error ReadPsxCard(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadDisk(std::vector<std::uint8_t>*, std::uint64_t deadline);
+	Error ReadNvram(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	// Serves the save until the core has asked for nothing for quiet_ms.
 	Error SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline);
 	Error PollSd(std::uint64_t deadline);
 	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
 	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
 	// An arcade core's FESMRA1 launch (mister_arcade.hpp), sent in reset.
-	Error LoadArcade(const std::vector<std::uint8_t>& stream, std::uint64_t deadline);
+	Error LoadArcade(const std::vector<std::uint8_t>& stream, const std::vector<std::uint8_t>* save,
+		std::uint64_t deadline);
 	Error Download(std::uint8_t index, const std::vector<std::uint16_t>& words, std::uint64_t deadline);
 	Error SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size, std::uint64_t deadline);
 	void StartSd();
@@ -346,6 +353,15 @@ private:
 	std::unique_ptr<MisterDiskImage> disk_;
 	// The save disk_ was launched with; empty for none.
 	std::vector<std::uint8_t> disk_save_;
+	// The running arcade game's NVRAM, when it is kept: where the core takes
+	// it, what the launch had saved and when the game started.
+	struct ArcadeNvram {
+		std::uint8_t index;
+		std::size_t size;
+		std::vector<std::uint8_t> saved;
+		std::uint64_t started_ms;
+	};
+	std::unique_ptr<ArcadeNvram> nvram_;
 	std::thread sd_thread_;
 	std::atomic<bool> poll_sd_{false};
 };
