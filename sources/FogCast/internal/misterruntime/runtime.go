@@ -117,6 +117,10 @@ type protocol2CoreControl interface {
 	LoadCore(context.Context, string, string) (Protocol2Response, error)
 }
 
+type protocol2ROMLinkMachineControl interface {
+	LoadROMLinkedMachineCore(context.Context, string, string, string, string, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
+}
+
 type protocol2ROMLinkControl interface {
 	LoadROMLinkedCore(context.Context, string, string, string, string, string, *expansion.Composition, string, corepackage.ROMLinkIdentity) (Protocol2Response, error)
 }

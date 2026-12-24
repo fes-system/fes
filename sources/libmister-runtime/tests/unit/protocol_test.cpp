@@ -581,6 +581,10 @@ void TestPc386CoreDataProtocol()
 		"\",\"programmed_sha256\":\"" + std::string(64, 'd') + "\",\"source_size\":73728,\"programmed_size\":1}}";
 	assert(Parse(rom_lib, &request).ok() && request.operation == Operation::load_rom_library_core &&
 		request.game_id == "beast-1984" && request.firmware_path == "/tmp/bios.bin");
+	auto linked_lib = rom_lib;
+	linked_lib.replace(linked_lib.find("firmware_path"), 13, "programmed_path");
+	assert(Parse(linked_lib, &request).ok() && request.game_id == "beast-1984" && request.firmware_path.empty() &&
+		request.programmed_path == "/tmp/bios.bin");
 	const std::string rom_lib_media = "{\"path\":\"/disk.img\",\"size\":368640,\"unit\":0,\"data_root\":\"/tmp/media\","
 		"\"game_id\":\"beast-1984\",\"base_media_id\":\"" + std::string(64, 'e') + "\"}";
 	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + ",\"initial_media\":" + rom_lib_media + "}", &request).ok() &&

@@ -323,7 +323,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	diskOnly := machine != nil && machine.Disk != nil && protocol.DeclaresAtaDisk(staged.Descriptor) &&
 		!perGame && len(machine.Floppies) == 0 && machine.CD == nil && staged.InitialMedia == nil
 	if machine != nil && (libraryID == "" || composed || parts || romInit != nil || staged.ROMLinks != nil || (!perGame && !diskOnly && !gd) ||
-		(staged.ROMLink != nil && (!(pcxt || model) || staged.FirmwarePath == ""))) {
+		(staged.ROMLink != nil && !model && (!pcxt || staged.FirmwarePath == ""))) {
 		return CoreActivation{}, false, &protocol.APIError{Code: protocol.CodeInvalidArchive, Message: "a library game binds only a machine library package", Phase: "admission"}
 	}
 	if machine == nil && libraryID != "" && perGame {
@@ -361,6 +361,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 		_, loads := r.control.(protocol2MachineLibraryControl)
 		_, inspects := r.control.(protocol2MachineDataControl)
 		if !loads || (perGame && !inspects) {
+			return CoreActivation{}, false, unsupportedOperationError()
+		}
+		if _, links := r.control.(protocol2ROMLinkMachineControl); staged.ROMLink != nil && staged.FirmwarePath == "" && !links {
 			return CoreActivation{}, false, unsupportedOperationError()
 		}
 	}
@@ -512,6 +515,9 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 			gameID = machine.GameID
 		}
 		response, callErr = r.control.(protocol2FirmwareControl).LoadFirmwareCore(operationOwner, staged.Directory, staged.PackageID, dataRoot, staged.FirmwarePath, *staged.ROMLink, nil, gameID)
+		r.noteDispatch("load_rom_core", callErr == nil)
+	} else if staged.ROMLink != nil && machine != nil {
+		response, callErr = r.control.(protocol2ROMLinkMachineControl).LoadROMLinkedMachineCore(operationOwner, staged.Directory, staged.PackageID, CoreDataRoot, machine.GameID, staged.ProgrammedPath, *staged.ROMLink)
 		r.noteDispatch("load_rom_core", callErr == nil)
 	} else if staged.ROMLink != nil {
 		dataRoot := ""

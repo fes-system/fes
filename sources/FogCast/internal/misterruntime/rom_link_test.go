@@ -34,6 +34,31 @@ func TestROMLinkClientRequiresCapabilityBeforeMutation(t *testing.T) {
 	}
 }
 
+func TestROMLinkedMachineLoadNamesItsGame(t *testing.T) {
+	line := fixtureLines(t, "protocol-v2-rom-package-responses.jsonl")[1]
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity := *active.ActivePackage.ROMLink
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	client := NewClient(fixture.path)
+	for _, bad := range []string{"", "Bad Game"} {
+		if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", bad, "/tmp/programmed.rbf", identity); err == nil {
+			t.Fatalf("accepted game %q", bad)
+		}
+	}
+	if _, err := client.LoadROMLinkedMachineCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, "/tmp/data", "maze-game", "/tmp/programmed.rbf", identity); err != nil {
+		t.Fatal(err)
+	}
+	requests := fixture.wait(t)
+	var sent map[string]any
+	if len(requests) != 2 || json.Unmarshal([]byte(requests[1]), &sent) != nil || sent["operation"] != "load_rom_library_core" ||
+		sent["game_id"] != "maze-game" || sent["programmed_path"] != "/tmp/programmed.rbf" || sent["firmware_path"] != nil {
+		t.Fatalf("unexpected load request sequence: %v", requests)
+	}
+}
+
 func TestROMLinkProtocolRoundTrip(t *testing.T) {
 	lines := fixtureLines(t, "protocol-v2-rom-package-responses.jsonl")
 	active, err := decodeProtocol2Response([]byte(lines[1]))

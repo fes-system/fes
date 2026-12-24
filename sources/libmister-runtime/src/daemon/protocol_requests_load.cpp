@@ -457,7 +457,7 @@ Error ParseRomCoreRequest(const json::Value& root, const std::string& operation,
 		if (!StringMember(root, "data_root", &root_path, &error) || !Path(*root_path))
 			return Invalid("invalid initialized core data root");
 		if (const auto* game = Find(root, "game_id")) {
-			if (game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
+			if (two_sources || game->type != json::Type::string || !native::ValidLibraryGameID(game->string_value))
 				return Invalid("invalid core-data game identity");
 			parsed->game_id = game->string_value;
 		}

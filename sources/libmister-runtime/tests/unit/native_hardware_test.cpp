@@ -5362,6 +5362,14 @@ void TestMachineModelLibraryRecordAndSettings()
 	ReplaceAll(&manifest, "id = \"fes.pc386\"", "id = \"fes.zx81\"");
 	ReplaceAll(&manifest, "id = \"fes.pc386.machine\"", "id = \"fes.machine.model\"");
 	ReplaceAll(&manifest, "id = \"fes.rtc.wall-clock\"", "id = \"fes.media.zx81-tape\"");
+	// The shape of a DE10 family core: a linked ROM and a per-game model.
+	const std::string map = "{}\n";
+	Sha256 hash;
+	hash.Update(map.data(), map.size());
+	ReplaceAll(&manifest, "format = 2", "format = 3");
+	manifest += "\n[rom]\nid = \"machine-rom\"\nrole = \"firmware\"\nsource_size = 12288\n"
+		"file = \"rom-map.json\"\nsize = 3\nsha256 = \"" + Sha256Hex(hash.Final()) + "\"\n";
+	package.File("rom-map.json", map);
 	package.File("manifest.toml", manifest);
 	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
 	OpenedCorePackage opened;
@@ -5382,7 +5390,19 @@ void TestMachineModelLibraryRecordAndSettings()
 	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "maze-game", "absent",
 		update, &inspected).ok());
 	assert(inspected.words == std::vector<std::uint16_t>({2, 1, 0, 0}));
-	assert(fixture.runtime.LoadLibraryCore(package.path, id, data.path, "maze-game").ok());
+	mister::CoreROMLink link;
+	link.rom_id = opened.descriptor.rom.id;
+	link.map_sha256 = opened.descriptor.rom.sha256;
+	link.source_sha256 = std::string(64, 'a');
+	link.source_size = opened.descriptor.rom.source_size;
+	link.programmed_sha256 = opened.descriptor.payload.sha256;
+	link.programmed_size = opened.descriptor.payload.size;
+	TempDirectory linked;
+	const std::string programmed = linked.File("linked.rbf", ReadText(package.path + "/core.rbf"));
+	// The record is per game, so a linked load that names none is refused.
+	assert(fixture.runtime.LoadROMLibraryCore(package.path, id, data.path, programmed, link).code ==
+		mister::ErrorCode::invalid_request);
+	assert(fixture.runtime.LoadROMLibraryCore(package.path, id, data.path, programmed, link, nullptr, "maze-game").ok());
 	assert(!endpoint.held && fixture.runtime.status().core_data.layout.id == FesComputerInterfaceMachineModelID);
 	assert(endpoint.machine_words == inspected.words);
 	assert(fixture.runtime.Stop().ok());
