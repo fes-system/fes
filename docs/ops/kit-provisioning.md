@@ -73,14 +73,23 @@ Inspect the queue read-only:
 Claim and run:
 
 ```sh
-~/lander-hilq/de25_pool.py --owner <name> --needs-video no --wait --run -- <command>
+~/lander-hilq/de25_pool.py --owner <name> --needs-video no --joined-kits --wait --run -- <command>
 ```
+
+Do not add `--kit` unless the test really needs that kit
+([when it may](shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)).
 
 Before it claims a FREE kit, the pool reads `fogcast/dev-mode.json` from the
 kit over SSH. If the person at the kit holds it, or has turned developer mode
 off, the kit takes no new job and a waiting job stays in the queue. A kit
 without that file, or one that does not answer, is claimed as before. While the
 job runs, the kit's Home screen shows the `--owner` name.
+
+It also passes over a kit whose Menu is not up (no
+`/run/fogcast/software/launcher-ready.json`), whatever the status file says.
+`--queue` lists such kits under `not_taking_jobs`. A job that repairs one names
+it with `--kit` and passes `--menu-down-ok`; it goes before the jobs that wait
+for that kit.
 
 `--needs-video` values, from `de25_pool.py`:
 
@@ -138,7 +147,7 @@ it, jobs run as before and nothing is recorded.
 Add `--quiet` when a job measures frame rate, sound or speed:
 
 ```sh
-~/lander-hilq/de25_pool.py --owner <name> --needs-video network --quiet --wait --run -- <command>
+~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --quiet --wait --run -- <command>
 ```
 
 While the job has the kit, the kit closes and refuses live monitor streams and

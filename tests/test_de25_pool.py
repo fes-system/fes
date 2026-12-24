@@ -214,6 +214,39 @@ class De25PoolQueueTests(unittest.TestCase):
             with self.subTest(mode), self.kits({"CBL": mode}) as (root, _):
                 self.assertEqual(self.run_pool(root, only="CBL")[0], 0)
 
+    def test_kit_whose_menu_is_down_takes_only_a_repair_job(self) -> None:
+        for mode in ("", '{"enabled":true,"hold":false}'):
+            with self.subTest(mode), self.kits({"CBL": mode, "J8G": ""}) as (root, _):
+                software = root / "CBL/run/software"
+                software.mkdir(parents=True)
+                status, errors = self.run_pool(root, only="CBL")
+                self.assertEqual(status, 3)
+                self.assertIn("CBL is not taking jobs: its Menu is not up", errors)
+                snap = pool.queue_status(root / "queue")
+                self.assertEqual(snap["available"], ("TRWU8J8G",))
+                self.assertEqual(snap["not_taking_jobs"], {"CBL": "its Menu is not up"})
+                self.assertEqual(self.run_pool(root, only="CBL", menu_down_ok=True)[0], 0)
+                (software / "launcher-ready.json").write_text("{}")
+                self.assertEqual(pool.queue_status(root / "queue")["not_taking_jobs"], {})
+
+    def test_repair_job_passes_the_jobs_that_wait_for_the_kit(self) -> None:
+        with self.kits({"CBL": ""}) as (root, _):
+            software = root / "CBL/run/software"
+            software.mkdir(parents=True)
+            qdir = root / "queue"
+            qdir.mkdir()
+            _, path, fd = pool._create_ticket(qdir, False, "CBL", "earlier", ["true"])
+            self.addCleanup(pool._drop_ticket, path, fd)
+            repair = dict(only="CBL", wait=True, wait_timeout=0.3, poll_seconds=0.05, menu_down_ok=True)
+            self.assertEqual(self.run_pool(root, **repair)[0], 0)
+            (software / "launcher-ready.json").write_text("{}")
+            self.assertEqual(self.run_pool(root, **repair)[0], 124)
+
+    def test_repair_job_respects_a_hold(self) -> None:
+        with self.kits({"CBL": '{"enabled":true,"hold":true}'}) as (root, _):
+            (root / "CBL/run/software").mkdir(parents=True)
+            self.assertEqual(self.run_pool(root, only="CBL", menu_down_ok=True)[0], 3)
+
     def test_kit_shows_the_job_only_while_it_runs(self) -> None:
         with self.kits({"CBL": '{"enabled":true,"hold":false}'}) as (root, _):
             user = root / "CBL/run/dev-user"

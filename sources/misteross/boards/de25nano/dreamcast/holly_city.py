@@ -461,7 +461,21 @@ BURST_DIRECT_PITCH_CPU_HDMI_SOURCES = {
     **BURST_BLENDS_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_ta.sv": "bdd38eece7dd330af1ce4a96fc272273298089eadd4f141c30e001037af55c9f",
 }
+BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES = {
+    **BURST_BLENDS_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_frame.sv": "5f11e6bc9cf5d1e43b99197cc4a7713f71632f5129a8a4366d6a38cc063510a6",
+    HOLLY + "fes_holly_region.sv": "959fe0877e8095e1fe8c1fd96ee4b3f598d4e065c82e541e7ff9c7d390c92cd8",
+    HOLLY + "fes_holly_triangle.sv": "72253035b3ef0e94b6c74c6997ac4da125e1e62e13cd5570e87be1375fb9f7ed",
+}
+BURST_DIRECT_RANGE_CPU_HDMI_SOURCES = {
+    **BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_frame.sv": "5f11e6bc9cf5d1e43b99197cc4a7713f71632f5129a8a4366d6a38cc063510a6",
+    HOLLY + "fes_holly_region.sv": "959fe0877e8095e1fe8c1fd96ee4b3f598d4e065c82e541e7ff9c7d390c92cd8",
+    HOLLY + "fes_holly_triangle.sv": "72253035b3ef0e94b6c74c6997ac4da125e1e62e13cd5570e87be1375fb9f7ed",
+}
 PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_DIRECT_RANGE_CPU_HDMI_SOURCES,
+    BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES,
     BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
     BURST_BLENDS_CPU_HDMI_SOURCES,
     BURST_TENNIS_CPU_HDMI_SOURCES,
@@ -494,18 +508,18 @@ BURST_RTL = {
     BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
     BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
-    HOLLY + "fes_holly_frame.sv": "58945cccff6c343608a5bd21ca6f2f5b1ddda000af97fa03628a06988bb62f78",
+    HOLLY + "fes_holly_frame.sv": "c893c45af0eb7bcf6a506c49c10977254acdfd0da1678b88afb00656e1db2dfa",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "13bc7fe5c7dd9a7eeb5ff661c5365b5757576d50695951608be244993194d0d5",
     HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
     HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
-    HOLLY + "fes_holly_region.sv": "6a31fa606890a499829f0e7b34589d8730df16c9e667fdaffe260834547cf4ec",
+    HOLLY + "fes_holly_region.sv": "9cc47c147c851fe9df364f67a007c6cbfa24dbb010a18351cbeae3dc47abc1b9",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
     HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
     HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
     HOLLY + "fes_holly_tile.sv": "59f3a3a7703c84fd725e0ff988c7b906d33af18e42dd22c8a4af9164be7ca438",
-    HOLLY + "fes_holly_triangle.sv": "e1c8b5c6e6cccc9a146b27386388cf1b3d707a8bab71884f8aebe88532eeee63",
+    HOLLY + "fes_holly_triangle.sv": "d342b198391bc6a2a8dc2fa3d2c6ef0f70c9c54de00e15c44157496bd469f069",
     HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
     HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",
     SH4 + "fes_aica_boot_wet.sv": "622a74edcf37dfaa06f3006f7b575875e3eae6097482354280fd7de707217a7e",

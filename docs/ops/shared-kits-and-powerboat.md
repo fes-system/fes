@@ -12,16 +12,16 @@ type, whichever one is free.
 
 - DE10-Nano: Kit A and Kit B.
 - DE25-Nano: discovered dynamically from `~/kit-status/de25-<SERIAL>-STATUS.md`
-  (short serial names, e.g. J8G `TRWU8J8G` / `de25-j8g` and CBL `TRWU8CBL` /
-  `de25-cbl`). CBL is a normal DE25 kit. It is not on recovery hold.
+  and `joined-de25-<SERIAL>-STATUS.md`. The set changes: kits
+  [join by themselves](kit-provisioning.md#kits-that-join-by-themselves), such
+  as 461. Do not copy a list of kits into a script or a document.
 
 Never substitute across types. A DE10 pass does not satisfy DE25, or the
 reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
 check, card-write guard and restore baseline. One job per kit at a time.
 
-Both DE25 kits share one physical HDMI capture switch. Capture defaults to
-J8G (`TRWU8J8G`). CBL (`TRWU8CBL`) has a USB fault, so its HDMI capture is
-unusable and non-video jobs (`--needs-video no`) prefer CBL (or another
+J8G (`TRWU8J8G`) is the DE25 kit with physical HDMI capture. CBL
+(`TRWU8CBL`) has a USB fault, so its HDMI capture is unusable and non-video jobs (`--needs-video no`) prefer CBL (or another
 non-capture kit), while video jobs (and jobs that do not declare video)
 default to J8G and wait for it. Moving capture to another capture-capable
 kit requires the owner to flip the switch by hand and set
@@ -30,6 +30,45 @@ Do not open the raw capture device.
 The node keeps that name although J8G now feeds a ShadowCast 3 (USB 3,
 1080p60, ALSA card `S3`). J8G stays the HDMI capture kit; DE25 kits added
 later have no HDMI capture and use direct network capture.
+
+## Let the queue pick the kit
+
+Decided by Deano, 24 Dec 2026. Do not name a kit unless the test really needs
+that one. A job that names a kit waits for it while others stand free, and can
+hold J8G from the jobs that need HDMI.
+
+Say what the job needs instead:
+
+| The job needs | Pass |
+| --- | --- |
+| HDMI capture | `--needs-video yes` |
+| Pictures or sound over the network | `--needs-video network --joined-kits` |
+| Neither | `--needs-video no --joined-kits` |
+
+Leave out `--joined-kits` only for a job that needs the serial console, or that
+changes the image, the boot files or the flash. Without it the job never gets a
+kit that joined by itself.
+
+Name a kit (`--kit`) only when another kit cannot give a valid result:
+
+- the fault under test shows only on that kit;
+- the work is on the kit itself: recovery, image, card or baseline;
+- a before and after comparison has to stay on one kit. Let the queue pick the
+  first run's kit, then name that one.
+
+Write the reason in the PR or the job notes. These are not reasons: it was used
+last time, an example names it, it has HDMI capture, or the script knows only
+that kit. For the last one, fix the script.
+
+A job script must work on whichever kit it gets. Read the kit from what the
+pool exports (`DE25_SERIAL`, `DE25_KIT_ID`, `DE25_RESTORE_BASELINE`), not from a
+table of serials, addresses or MACs. In bash,
+`~/lander-hilq/kits/kssh "${DE25_SERIAL: -3}" <command>` reaches any of them. The
+status file of a kit that joined by itself starts with `joined-`.
+
+DE10 works the same way: use Kit A or Kit B, whichever is free.
+
+## Rules
 
 Bare-metal FesOS (`platform/embedded/`) needs exact-head DE25 kit HIL, the
 same as Linux. A flaky result is investigated and rerun, not waived. QEMU,
@@ -47,7 +86,7 @@ CBL-specific; giving it a kit argument is a follow-up.
      `de25-TRWU8J8G-STATUS.md` (J8G), `de25-TRWU8CBL-STATUS.md` (CBL)): every
      DE25 claim MUST go through `scripts/powerboat/de25_pool.py` (Powerboat
      copy `~/lander-hilq/de25_pool.py`) with `--wait --run`, for example:
-     `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`.
+     `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`.
      Waiters are served in FIFO ticket order; a hand-rolled `flock` claim on
      the `STATUS` locks or a `de25_pool.py` call without `--wait` jumps the
      queue and starves other waiters, including `hilq` HIL runs. Inspect the
@@ -58,7 +97,8 @@ CBL-specific; giving it a kit argument is a follow-up.
    That log is the single source of truth. NEVER take a kit that is leased
    or claimed by someone else. NEVER use a Slack reservation, and NEVER
    require a person to be present.
-2. Pick any free kit of the required type. Restore that kit's own baseline
+2. Take any free kit of the required type; do not name one
+   ([when you may](#let-the-queue-pick-the-kit)). Restore that kit's own baseline
    when you finish. DE25 restore follows [the DE25 kit HIL guide](../de25-kit-hil.md).
 3. When a task installs a bundle, install that PR bundle on the kit's
    running image. A core-only run that does not change the bundle does not

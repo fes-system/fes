@@ -627,12 +627,12 @@ module fes_holly_frame #(
         if (value < -28'sd33554432) return 26'sh2000000;
         return value[25:0];
     endfunction
-    wire signed [27:0] tile_origin_x = stored_wide ? $signed({9'b0, tile_x, 13'b0}) : $signed({3'b0, tile_x, 19'b0});
-    wire signed [27:0] tile_origin_y = stored_wide ? $signed({9'b0, tile_y, 13'b0}) : $signed({3'b0, tile_y, 19'b0});
+    wire signed [27:0] tile_origin_x = stored_wide ? $signed({11'b0, tile_x, 11'b0}) : $signed({3'b0, tile_x, 19'b0});
+    wire signed [27:0] tile_origin_y = stored_wide ? $signed({11'b0, tile_y, 11'b0}) : $signed({3'b0, tile_y, 19'b0});
     // Compare the unclamped global coordinates in POSITION. The origin is a
     // multiple of the tile width, so its bits never overlap either center.
-    wire signed [27:0] first_center = stored_wide ? 28'sd128 : 28'sd8192;
-    wire signed [27:0] last_center = stored_wide ? 28'sd8064 : 28'sd516096;
+    wire signed [27:0] first_center = stored_wide ? 28'sd32 : 28'sd8192;
+    wire signed [27:0] last_center = stored_wide ? 28'sd2016 : 28'sd516096;
     always_ff @(posedge clk) if (state == POSITION) tile_wide <= stored_wide;
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin

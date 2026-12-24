@@ -163,6 +163,25 @@ class HollyCityTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "burst renderer source set"):
                         holly_city.burst_sampler(mixed)
 
+    def test_projected_range_sources_select_all_three_stages_together(self):
+        paths = {holly_city.HOLLY + f"fes_holly_{stage}.sv"
+                 for stage in ("frame", "region", "triangle")}
+        sources = self.burst_sources()
+        for prior, projected in (
+            (holly_city.BURST_BLENDS_CPU_HDMI_SOURCES,
+             holly_city.BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES),
+            (holly_city.BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
+             holly_city.BURST_DIRECT_RANGE_CPU_HDMI_SOURCES),
+        ):
+            self.assertEqual({key for key in prior if prior[key] != projected[key]}, paths)
+            self.assertIs(holly_city.soul_combat_sources(sources | projected), projected)
+            for path in paths:
+                with self.subTest(path=path):
+                    mixed = sources | projected | {path: prior[path]}
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    self.assertIsNone(holly_city.soul_combat_sources(
+                        sources | {path: projected[path]}))
+
     def test_vote_pipe_matches_renderer_generation(self):
         sources = self.burst_sources()
         pipe = holly_city.HOLLY + "narrow_vote_pipe.sv"

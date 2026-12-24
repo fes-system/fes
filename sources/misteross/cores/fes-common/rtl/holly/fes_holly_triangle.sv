@@ -135,7 +135,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
     logic [9:0] first_pixel;
     logic [4:0] last_x;
-    wire signed [26:0] center_x = wide ? $signed({14'b0,first_pixel[4:0],1'b1,7'b0}) :
+    wire signed [26:0] center_x = wide ? $signed({16'b0,first_pixel[4:0],1'b1,5'b0}) :
                                         $signed({8'b0,first_pixel[4:0],1'b1,13'b0});
     logic [4:0] first_scan_y;
     // Clipped FP spans use tile-local coordinates. Y translation by
@@ -178,7 +178,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                       (clip_rows && first_pixel == 0)));
 `endif
     wire [4:0] origin_y = span_mode ? first_scan_y : first_pixel[9:5];
-    wire signed [26:0] center_y = wide ? $signed({14'b0,origin_y,1'b1,7'b0}) :
+    wire signed [26:0] center_y = wide ? $signed({16'b0,origin_y,1'b1,5'b0}) :
                                         $signed({8'b0,origin_y,1'b1,13'b0});
     assign new_row = &fragment_x;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
@@ -348,21 +348,21 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
 
     // Conservatively keep the row containing the highest vertex. Its pixel
     // centers may still be outside. Larger rows cannot have any coverage.
-    function automatic logic [4:0] containing_row(input logic [25:8] y, input logic long_coords);
+    function automatic logic [4:0] containing_row(input logic [25:6] y, input logic long_coords);
         if (y[25]) return 0;
-        if (long_coords) return (|y[24:13]) ? 5'd31 : y[12:8];
+        if (long_coords) return (|y[24:11]) ? 5'd31 : y[10:6];
         return (|y[24:19]) ? 5'd31 : y[18:14];
     endfunction
-    wire [4:0] min0 = containing_row(tri_y[0][25:8],wide_coordinates);
-    wire [4:0] min1 = containing_row(tri_y[1][25:8],wide_coordinates);
-    wire [4:0] min2 = containing_row(tri_y[2][25:8],wide_coordinates);
+    wire [4:0] min0 = containing_row(tri_y[0][25:6],wide_coordinates);
+    wire [4:0] min1 = containing_row(tri_y[1][25:6],wide_coordinates);
+    wire [4:0] min2 = containing_row(tri_y[2][25:6],wide_coordinates);
     wire [4:0] min01 = min0 < min1 ? min0 : min1;
     always_ff @(posedge clk)
         if (tri_valid && tri_ready) first_scan_y <= min01 < min2 ? min01 : min2;
 
-    wire [4:0] y0 = containing_row(vy[0][25:8], wide);
-    wire [4:0] y1 = containing_row(vy[1][25:8], wide);
-    wire [4:0] y2 = containing_row(vy[2][25:8], wide);
+    wire [4:0] y0 = containing_row(vy[0][25:6], wide);
+    wire [4:0] y1 = containing_row(vy[1][25:6], wide);
+    wire [4:0] y2 = containing_row(vy[2][25:6], wide);
     wire [4:0] upper_y = y0 > y1 ? y0 : y1;
 
     always_ff @(posedge clk) begin
@@ -618,7 +618,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                 unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
                 // Row storage is idle until ORIENT and also carries the
                 // oriented origin to the first DEPTH_PRODUCTS edge.
-                edge_row[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
+                edge_row[i] <= wide ? edge_t'(unscaled_origin >>> 6) : edge_t'(unscaled_origin >>> 14);
             end
             if (state == EDGE_COEFFICIENTS) begin
                 edge_dy_narrow[i] <= dx[i];
@@ -640,7 +640,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
                 setup_edge_t exact_origin;
                 exact_origin = setup_edge_t'(dx[i]) * setup_edge_t'(27'(center_y - 27'($signed(vy[i])))) -
                     setup_edge_t'(dy[i]) * setup_edge_t'(27'(center_x - 27'($signed(vx[i]))));
-                assert(edge_row[i] == (wide ? exact_origin[54:8] : edge_t'(exact_origin >>> 14)));
+                assert(edge_row[i] == (wide ? edge_t'(exact_origin >>> 6) : edge_t'(exact_origin >>> 14)));
             end
 `endif
             if (step_y) edge_row[i] <= walked;
@@ -676,7 +676,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0, EXTERNAL_DEPTH = 0, TILE
             area_b <= factor_b * value_b;
         end
         if (state == EDGE_COEFFICIENTS) begin
-            area <= wide ? unscaled_area[54:8] : edge_t'(unscaled_area >>> 14);
+            area <= wide ? edge_t'(unscaled_area >>> 6) : edge_t'(unscaled_area >>> 14);
         end
         if (state == ORIENT && area[46])
             area <= -area;

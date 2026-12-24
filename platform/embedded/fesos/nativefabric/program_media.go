@@ -971,7 +971,7 @@ func (s *ProgramService) SwapATAPICD(ctx context.Context, session ProgramSession
 		return ErrProgramSession
 	}
 	c := p.computer.Computer()
-	if c.Capabilities()&cg.FesComputerCapabilityMediaAtapiCd == 0 || p.atapiCdServer == nil || !p.atapiCdServer.Running() {
+	if c == nil || c.Capabilities()&cg.FesComputerCapabilityMediaAtapiCd == 0 || p.atapiCdServer == nil || !p.atapiCdServer.Running() {
 		return computer.ErrArgument
 	}
 	if p.atapiCdServer.IsLocked() {
@@ -1027,7 +1027,7 @@ func (s *ProgramService) SwapLibraryMedia(ctx context.Context, session ProgramSe
 }
 
 func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool, lib ...*protocol.LibraryMediaBinding) (result error) {
-	if unit > 2 || len(data) == 0 {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) || len(data) == 0 {
 		return computer.ErrArgument
 	}
 	var libBinding *protocol.LibraryMediaBinding
@@ -1042,7 +1042,38 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
+			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				return err
+			}
+			return p.fail(err)
+		}
+		sumHex := sha256HexBytes(data)
+		p.viewMu.Lock()
+		p.mediaUnits[unit] = programMediaUnitState{
+			mounted:    true,
+			format:     format,
+			bytes:      len(data),
+			sha256:     sumHex,
+			baseSHA256: sumHex,
+		}
+		if unit == 0 {
+			view.TapeSHA256, view.TapeBytes = sumHex, len(data)
+		} else if unit == 1 {
+			view.DiskSHA256, view.DiskBytes = sumHex, len(data)
+		}
+		p.view = view
+		p.viewMu.Unlock()
+		return nil
+	}
+	if unit > 2 {
+		return computer.ErrArgument
+	}
 	c := p.computer.Computer()
+	if c == nil {
+		return computer.ErrArgument
+	}
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
 	if !isPCFloppy && unit > 1 {
 		return computer.ErrArgument
@@ -1201,7 +1232,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 
 // EjectMedia ejects a mounted removable media unit on a running core.
 func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) (result error) {
-	if unit > protocol.AtapiCdUnit {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) {
 		return computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -1212,7 +1243,31 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	if !p.session(view, session) {
 		return ErrProgramSession
 	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if err := v2.EjectMedia(ctx, unit); err != nil {
+			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
+				return err
+			}
+			return p.fail(err)
+		}
+		p.viewMu.Lock()
+		p.mediaUnits[unit] = programMediaUnitState{}
+		if unit == 0 {
+			view.TapeSHA256, view.TapeBytes = "", 0
+		} else if unit == 1 {
+			view.DiskSHA256, view.DiskBytes = "", 0
+		}
+		p.view = view
+		p.viewMu.Unlock()
+		return nil
+	}
+	if unit > protocol.AtapiCdUnit {
+		return computer.ErrArgument
+	}
 	c := p.computer.Computer()
+	if c == nil {
+		return computer.ErrArgument
+	}
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
 	isATAPICD := c.Capabilities()&cg.FesComputerCapabilityMediaAtapiCd != 0 && unit == protocol.AtapiCdUnit
 	if !isPCFloppy && !isATAPICD && unit > 1 {
@@ -1294,6 +1349,9 @@ func (s *ProgramService) SaveMedia(ctx context.Context, session ProgramSession, 
 		return nil, false, ErrProgramSession
 	}
 	c := p.computer.Computer()
+	if c == nil {
+		return nil, false, computer.ErrArgument
+	}
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
 	if !isPCFloppy && unit > 1 {
 		return nil, false, computer.ErrArgument

@@ -45,7 +45,7 @@ for path in (str(REPO), str(MISTEROSS_SCRIPTS)):
 from scripts import ci_simulations  # noqa: E402
 import gcp_burst  # noqa: E402
 
-LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 SIM_PROJECTS = "/data/projects/fes-sim"
