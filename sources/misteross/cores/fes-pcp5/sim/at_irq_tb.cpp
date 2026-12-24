@@ -2705,6 +2705,52 @@ void string_move_beside(bool video, unsigned period, unsigned length, bool dma) 
               "REP MOVSD beside a hold or DMA stored the wrong word or order");
 }
 
+// The first store marks its page written in a page table entry the copy has
+// already sent a load of. That load is not used.
+void string_move_page_table() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, page=0x24, count=8, src=0xa000+4*page-4, dst=page<<12, warm=0x12000;
+    string_entry(m,start);
+    std::vector<uint8_t> code={0xfc};
+    for (unsigned to : {warm,dst}) {                                // the first copy brings the entries in
+        const auto setup=string_setup(src,to,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    m.until([&]{return bool(m.cpu.stopped) || m.cpu.pc==start+code.size()-1;});
+    for (unsigned i=0;i<64;++i) m.tick();
+    check(m.dword(warm+4)==((page<<12)|3) && m.dword(dst)==(((page-1)<<12)|3) && m.dword(dst+4)==((page<<12)|0x63),
+          "REP MOVSD kept a page table entry from before its own store marked it");
+}
+
+// An x87 load after a copy to video memory reads the device, not the store.
+void string_move_vga_read(unsigned nops) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, count=12, dst=0xa0040;   // the device reads as zero
+    m.put_dword(0x5000,~0u);
+    string_entry(m,start);
+    std::vector<uint8_t> code={0xfc,0xdb,0xe3};
+    for (unsigned pass=0;pass<2;++pass) {                           // the second pass has the page's promise
+        const auto setup=string_setup(string_src,dst,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+        code.insert(code.end(),nops,0x90);
+        code.insert(code.end(),{0xdb,0x05,uint8_t(dst+4*count-4),0x00,0x0a,0x00,0xdb,0x1d,0x00,0x50,0x00,0x00}); // FILD, FISTP
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    fill_pattern(m,string_src,4*count);
+    m.cpu.mmio_ready=1; m.cpu.mmio_rvalid=1;
+    while (!m.cpu.stopped) m.tick();
+    for (unsigned i=0;i<64;++i) m.tick();
+    check(m.cpu.pc==start+code.size()-1 && m.vga.size()==2*count && m.dword(0x5000)==0,
+          "x87 load after a REP MOVSD to video memory took the stored value");
+}
+
 // Copies between random pages, near and far, with stores to the source just
 // before, loads and x87 moves of the destination just after, cold and warm
 // lines, holds and slow memory, against a model of the same program.
@@ -2737,6 +2783,7 @@ void string_move_random(unsigned seed) {
         const unsigned offset=pick(3) ? (offsets[pick(4)]+pick(64))&0xfff : pick(0x1000);
         return low+0x1000*pick(0x1d)+(pick(3) ? offset&~3u : offset);
     };
+    for (unsigned i=0;i<2;++i) { const unsigned v=random(); store(counts+4*i,v,4); m.put_dword(counts+4*i,v); }
     unsigned last=place();
     for (unsigned steps=4+pick(14);steps;--steps) {
         const unsigned count=pick(6) ? 1+pick(24) : pick(160), src=pick(3) ? place() : last;
@@ -2757,6 +2804,18 @@ void string_move_random(unsigned seed) {
             code.insert(code.end(),setup.begin(),setup.end());
         }
         code.insert(code.end(),pick(4),0x90);
+        for (unsigned n=pick(3);n;--n) {                            // the prefix follows a store to the source
+            const unsigned a=src+(pick(2) ? pick(12) : pick(4*count+8)), v=random();
+            switch (pick(6)) {
+            case 0: bytes({0xc6,0x05}); dword(a); code.push_back(v); store(a,v,1); break;
+            case 1: bytes({0x66,0xc7,0x05}); dword(a); code.push_back(v); code.push_back(v>>8); store(a,v,2); break;
+            case 2: bytes({0x83,0x05}); dword(a); code.push_back(v&0x7f); store(a,load(a)+(v&0x7f),4); break;
+            case 3: { const unsigned from=load(counts), after=load(counts+4);
+                      bytes({0xdf,0x2d}); dword(counts); bytes({0xdf,0x3d}); dword(a); store(a,from,4); store(a+4,after,4); break; }
+            default: bytes({0xc7,0x05}); dword(a); dword(v); store(a,v,4);
+            }
+        }
+        if (!pick(4)) bytes({0xeb,0x00});
         bytes({0xf3,0xa5});
         model_movsd(expected,src,dst,count);
         if (pick(2)) {
@@ -5085,6 +5144,8 @@ int main() {
                 for (unsigned length : {1u,2u,3u}) string_move_beside(video,period,length,false);
         }
         string_move_over_code(false); string_move_over_code(true);
+        string_move_page_table();
+        for (unsigned nops : {0u,1u,2u,4u,8u}) string_move_vga_read(nops);
         for (unsigned seed=1;seed<=60;++seed) string_move_random(seed);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();

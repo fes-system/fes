@@ -578,8 +578,6 @@ module pcp5_exec #(
     // A requested load answered whole, or the first of its two dwords.
     wire movs_loaded = movs_state == MOVS_LOAD && movs_answered;
     wire movs_loaded_all = !operand_two || operand_beat || mem_pair_done;
-    // Loads go out once no store from before the copy can still be on its
-    // way to the memory unit.
     wire movs_probe = movs_running && !movs_promised && !movs_probed && movs_page_base;
     wire movs_probing = movs_probe_due != 0;
     wire [1:0] movs_tail = ring_index(ring_first,movs_held);
@@ -595,10 +593,11 @@ module pcp5_exec #(
         for (int k = 0; k < OPERAND_SLOTS; k++)
             if (2'(k) < movs_held && slot_state[ring_index(ring_first,2'(k))] == OP_NEED) movs_requests = 1;
     end
+    // A load sent early is not answered while a store to its dwords waits,
+    // so stores from before the copy need no wait here.
     wire movs_send = movs_running && !movs_probe && movs_to_load != 0 &&
                      (movs_ordered ? movs_held == 0 : movs_held != 2'(OPERAND_SLOTS)) &&
-                     store_age_settled && !movs_requests;
-    logic store_age_settled;
+                     !movs_requests;
     wire movs_send_two = movs_to_load >= 2 && movs_source[3:0] <= 8 && movs_load_dest <= 8 && movs_apart_two;
     wire movs_send_early = movs_send && !movs_ordered && movs_source[3:0] <= 12;
     // The oldest slot is ready to store, or waits for a request.
@@ -669,9 +668,7 @@ module pcp5_exec #(
             movs_held <= 0;
             movs_promised <= 0;
             movs_probed <= 0;
-            store_age_settled <= 0;
         end else if (movs_running) begin
-            if (store_age <= 1) store_age_settled <= 1;
             if (movs_send) begin
                 movs_source <= movs_source + (movs_send_two ? 32'd8 : 32'd4);
                 movs_load_dest <= movs_load_dest + (movs_send_two ? 4'd8 : 4'd4);
@@ -877,9 +874,9 @@ module pcp5_exec #(
             page_promised <= 1;
             promised_page <= sent_linear[31:12];
         end
-        // Only a committed store arms the forward: the memory unit promises
-        // a store only to RAM, so ROM, open bus and VGA writes never do. Any
-        // other store that completes clears it.
+        // Only a committed store arms the forward: outside a copy the memory
+        // unit promises a store only to RAM, so ROM, open bus and VGA writes
+        // never do. Any other store that completes clears it, a copy's too.
         if (mem_valid && mem_write && mem_commit) begin
             fwd_addr <= mem_addr;
             fwd_data <= mem_wdata;
@@ -888,7 +885,7 @@ module pcp5_exec #(
         if (reset || scalar_active || mem_early_void || fwd_age == 4'he)
             fwd_valid <= 0;
         else if (mem_valid && mem_write && (mem_commit || mem_ready))
-            fwd_valid <= mem_commit && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
+            fwd_valid <= mem_commit && !movs_active && mem_be == 4'hf && mem_addr[1:0] == 2'd0;
         store_age <= reset ? 3'd0 : (mem_valid && mem_write && mem_ready) || mem_commit ? 3'd4 :
                      store_age != 0 ? store_age - 3'd1 : 3'd0;
         early_slot[0] <= send_slot ? unsent_slot : movs_active ? movs_tail : ring_tail;
@@ -1130,6 +1127,7 @@ module pcp5_exec #(
         assert (!queue_busy || movs_active || (!uv_busy && !wide_operand_active));
         // A copy keeps its loads in the ring's slots, never in the queue's count.
         assert (!movs_active || (!ring_busy && !uv_busy && !wide_operand_active));
+        assert (!movs_active || !(uv_early || x87_early || store_send || uv_commit || store_commit || fp_mem_valid));
         // The integer pipes never send while the queue or an x87 head owns the port.
         assert (!(uv_early && x87_early));
         // A forwarded load enters waiting, never as a head that requested.
