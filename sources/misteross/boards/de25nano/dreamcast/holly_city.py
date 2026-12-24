@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "381cb1e35e2a3508f1479e179f1932ea8dbddc59e671be527b519df33645e5c4"
-BURST_SAMPLER_SHA256 = "c858dcd0130e190883d28fc764c6c171da6968dd659e52c449255ef8bb8f8b69"
+BURST_SAMPLER_PATCH_SHA256 = "37c0864ec693c98e7ba6d12890001ba031819faaf478c69cdab15e94f8f90b46"
+BURST_SAMPLER_SHA256 = "75a3eb8733b0ab3d7e4f8c48a08c9e6bbea5cc4301d1434f2d19f35f5fd53f55"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -490,7 +490,7 @@ BURST_RTL = {
     HOLLY + "fes_holly_frame.sv": "58945cccff6c343608a5bd21ca6f2f5b1ddda000af97fa03628a06988bb62f78",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "6aa900790be749e23b9774bd34cb3cb97000ce65b923b3f13075e22f947051e2",
-    HOLLY + "fes_holly_modifier_clip.sv": "43e3bf2a5cfe059149ee948bda8adfdaabfddaa707ce83c19a1b5a9629716098",
+    HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "818ff696cf69bcd7102e749e881b996afc6d100309bb87729c6364e93f893702",
     HOLLY + "fes_holly_region.sv": "6a31fa606890a499829f0e7b34589d8730df16c9e667fdaffe260834547cf4ec",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",

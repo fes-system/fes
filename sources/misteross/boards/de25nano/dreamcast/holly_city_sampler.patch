@@ -1555,8 +1555,17 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [22:0] vq_next_index_byte = following_vq_base + {5'b0,vq_index[19:2]};
      // The slot supplies the low address bits. Include the texture's
      // codebook base in the tag because aliasing textures can use the same
-@@ -943,9 +1607,13 @@
-     logic decoded_read_valid, decoded_fill_allowed;
+@@ -940,12 +1604,21 @@
+     (* ramstyle = "M20K, no_rw_check" *) decoded_vq_t decoded_vq[1<<VQ_DECODED_BITS];
+     decoded_vq_t decoded_vq_q;
+     logic [(1<<VQ_DECODED_BITS)-1:0] decoded_vq_valid;
+-    logic decoded_read_valid, decoded_fill_allowed;
++    // Fetch one row of validity bits with the payload. Resolve its
++    // column alongside the tag compare on the next cycle.
++    logic [7:0] decoded_valid_row;
++    logic [2:0] decoded_column;
++    wire decoded_read_valid = decoded_valid_row[decoded_column];
++    logic decoded_fill_allowed;
      // The first stream index and its wrapped filter footprint are already
      // registered when the filter accepts a constant-color bilinear sample.
 -    wire early_vq = take_bilinear && vq;
@@ -1572,7 +1581,19 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Given the stored high tag, this fold permutes the six low bits.
      function automatic logic [VQ_DECODED_BITS-1:0] decoded_slot(input logic [22:0] byte_addr);
          return VQ_DECODED_BITS'(byte_addr ^ (byte_addr >> 5));
-@@ -967,7 +1635,7 @@
+@@ -958,6 +1631,11 @@
+                           decoded_vq_q.index_tag == vq_index_byte[22:VQ_DECODED_BITS] &&
+                           decoded_vq_q.codebook_base == material[19:0];
+ 
++`ifdef VERILATOR
++    wire decoded_reference_valid = decoded_vq_valid[decoded_read_slot] && !invalidate_all && !write_valid;
++    assert property (@(posedge clk) disable iff (reset)
++        decoded_vq_read |=> decoded_read_valid == $past(decoded_reference_valid));
++`endif
+     logic vq_memo_valid;
+     logic [22:1] vq_memo_address;
+     logic [15:0] vq_memo_data;
+@@ -967,7 +1645,7 @@
      // in one register and drop them on any VRAM write or cache invalidation.
      always_ff @(posedge clk) begin
          if (reset || invalidate_all || write_valid) vq_memo_valid <= 0;
@@ -1581,18 +1602,22 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_memo_valid <= 1;
              vq_memo_address <= vq_index_byte[22:1];
              vq_memo_data <= cache_texel;
-@@ -1008,8 +1676,9 @@
+@@ -1008,9 +1686,12 @@
      wire local_vq = decoded_vq_hit || vq_block_reuse;
      wire decoded_vq_fill = decoded_fill_allowed && (vq_block_fill || vq_block_reuse);
      always_ff @(posedge clk) begin
 -        if (decoded_vq_read) begin
 +        if (decoded_ram_probe)
              decoded_vq_q <= decoded_vq[decoded_read_slot];
+-            decoded_read_valid <= decoded_vq_valid[decoded_read_slot] && !invalidate_all && !write_valid;
 +        if (decoded_vq_read) begin
-             decoded_read_valid <= decoded_vq_valid[decoded_read_slot] && !invalidate_all && !write_valid;
++            decoded_valid_row <= (invalidate_all || write_valid) ? '0 :
++                decoded_vq_valid[{decoded_read_slot[5:3],3'b0}+:8];
++            decoded_column <= decoded_read_slot[2:0];
          end
          // A write between index and codebook responses must not create
-@@ -1033,7 +1702,7 @@
+         // a persistent cache entry from an older transaction.
+@@ -1033,7 +1714,7 @@
  
      always_ff @(posedge clk) begin
          if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
@@ -1601,7 +1626,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_block_valid[vq_block_replace] <= 1;
              vq_block_tag[vq_block_replace] <= vq_book_address;
              vq_block_data[vq_block_replace] <= vq_block_return;
-@@ -1041,18 +1710,64 @@
+@@ -1041,18 +1722,64 @@
          end else if (vq_block_reuse)
              vq_block_recent <= vq_block_way;
      end
@@ -1674,7 +1699,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              vq_quad <= 0;
              vq_pair <= 0;
          end else if (fold_vq_address) begin
-@@ -1063,73 +1778,69 @@
+@@ -1063,73 +1790,69 @@
              vq_quad_lanes[1] <= fetch_w==0 ? 2'b11 : {right_u[0], next_v[0]};
              vq_quad_lanes[2] <= fetch_w==0 ? 2'b11 : {next_u[0], lower_v[0]};
              vq_quad_lanes[3] <= fetch_w==0 ? 2'b11 : {right_u[0], lower_v[0]};
@@ -1792,7 +1817,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Expand to ARGB8888 before filtering so alpha follows the same taps as RGB.
      function automatic logic [31:0] expand_texel(input logic [15:0] pixel, input logic [1:0] format);
          case (format)
-@@ -1141,49 +1852,183 @@
+@@ -1141,49 +1864,183 @@
                               pixel[7:4], pixel[7:4], pixel[3:0], pixel[3:0]};
          endcase
      endfunction
@@ -2003,7 +2028,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      assign expanded_texel = indexed_texture ?
          (palette_format == 3 ? palette_color : expand_texel(palette_color[15:0], palette_format)) :
          yuv ? yuv_color : expand_texel(texel, texture_format);
-@@ -1191,107 +2036,243 @@
+@@ -1191,107 +2048,243 @@
      // A gathered quad feeds its first row on arrival, then its captured
      // second row. Release the fetch slot when both rows enter the vertical
      // stage, so filtering and shading can finish during the next lookup.
@@ -2295,7 +2320,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      for (genvar i = 0; i < 4; ++i) begin : channels
          // Quartus honours multstyle only on a net that a multiplier drives.
          // The registered sum of each pair then fits one sum-of-two DSP block.
-@@ -1301,31 +2282,28 @@
+@@ -1301,31 +2294,28 @@
          assign filter_term_b = filter_b[8*i+:8] * fraction;
          assign vertical_term_a = vertical_row0[8*i+:8] * vertical_inverse;
          assign vertical_term_b = vertical_row1[8*i+:8] * vertical_fraction;
@@ -2337,7 +2362,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  // Add both products before discarding the fractional byte.
                  // The existing next stage adds the offset and saturates.
                  if (i < 3)
-@@ -1333,8 +2311,6 @@
+@@ -1333,8 +2323,6 @@
                  else
                      shade_product[i] <= channel_a * channel_b;
              end
@@ -2346,7 +2371,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              if (point_product)
                  point_colors[point_write_slot][8*i+:8] <= shaded[8] ? 8'hff : shaded[7:0];
          end
-@@ -1343,16 +2319,23 @@
+@@ -1343,16 +2331,23 @@
      // Run coordinate addressing, cache lookups and filtering while the
      // perspective stage works on the following fragment.
      always_ff @(posedge clk) begin
@@ -2375,7 +2400,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end else if (advance_address) begin
              address_valid <= {address_valid[1:0], request_count < tap_count};
              if (request_count < tap_count) begin
-@@ -1362,23 +2345,28 @@
+@@ -1362,23 +2357,28 @@
                  // Morton block. Compare wrapped coordinates so flips,
                  // clamping and edges retain the same address semantics.
                  if (request_count == 0) begin
@@ -2410,7 +2435,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          if (reset) begin
              sample_state <= WAIT_UV;
          end else begin
-@@ -1389,10 +2377,10 @@
+@@ -1389,10 +2389,10 @@
                      response_tap <= response_tap + 1'b1;
                      if (!bilinear) begin
                          sample_state <= SHADE;
@@ -2425,7 +2450,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                      end else if (quad_response) begin
                          quad_row1[0] <= expand_texel(quad_bl, texture_format);
                          quad_row1[1] <= expand_texel(quad_br, texture_format);
-@@ -1407,11 +2395,10 @@
+@@ -1407,11 +2407,10 @@
                  default: sample_state <= WAIT_UV;
              endcase
              if (take_uv) begin
@@ -2441,7 +2466,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  response_tap <= 0;
                  sample_state <= FETCH;
              end
-@@ -1419,6 +2406,8 @@
+@@ -1419,6 +2418,8 @@
      end
  endmodule
  
@@ -2450,7 +2475,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  // Private arithmetic prototype. A legal nonzero denominator has at
  // least one of bits 25:23 set, and each numerator magnitude <= den*2^17.
  /* verilator lint_off DECLFILENAME */
-@@ -1442,15 +2431,44 @@
+@@ -1442,15 +2443,44 @@
      (* multstyle = "dsp" *) logic [50:0] newton_product;
      wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
      logic [25:0] reciprocal;
@@ -2498,7 +2523,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              r0 <= seeds[normalized[24:16]];
              norm0 <= normalized;
              seed_product <= norm0 * r0;
-@@ -1458,39 +2476,38 @@
+@@ -1458,39 +2488,38 @@
              newton_product <= r0_product * missing;
              r0_delta <= r0_product;
              reciprocal <= {1'b0, r0_delta} + 26'(newton_product >> 25);

@@ -135,6 +135,14 @@ module fes_holly_modifier_clip #(
     function automatic logic [L:0] limb(input logic [W:0] value);
         return lane_high ? value[W:L] : {1'b0,value[L-1:0]};
     endfunction
+    // Compare high limbs while the ALU subtracts the low limbs.
+    // On a tie the low subtraction borrows exactly when to < from.
+    logic delta_less, delta_equal;
+    always_ff @(posedge clk) if (state==COORD_DELTA && !high_phase) begin
+        delta_less <= $signed(to_value[W-1:L]) < $signed(from_value[W-1:L]);
+        delta_equal <= to_value[W-1:L] == from_value[W-1:L];
+    end
+    wire delta_negative = delta_less || (delta_equal && !low_carry);
     logic coord_negative,round_latched;
     wire [W:0] rem_shifted = {work[M-1:W],work[W-1]};
     always_comb begin
@@ -221,6 +229,10 @@ module fes_holly_modifier_clip #(
     end
     wire [M-1:0] mul_step = {alu,work[W-1:1]};
     wire quotient_bit = !alu[W];
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state==COORD_DELTA && high_phase |-> delta_negative==alu[W]);
+`endif
     // Ties use even parity of the final coordinate, not of its delta.
     wire round_up = !alu[W] && ((|alu[W-1:0]) || (from_value[0] ^ work[0]));
 
@@ -346,10 +358,10 @@ module fes_holly_modifier_clip #(
             CROSS_DISTANCE: state<=CROSS_DIVISOR;
             CROSS_DIVISOR: state<=COORD_DELTA;
             COORD_DELTA: begin
-                coord_negative<=alu[W];
+                coord_negative<=delta_negative;
                 work<={{W{1'b0}},alu[W-1:0]};
                 remaining<=7'(W);
-                state<=alu[W] ? COORD_ABS : MUL;
+                state<=delta_negative ? COORD_ABS : MUL;
             end
             COORD_ABS: begin work<={{W{1'b0}},alu[W-1:0]};state<=MUL;end
             MUL: begin
