@@ -263,6 +263,24 @@ func (*quietKitService) OpenDisplayStream(context.Context, string, protocol.Disp
 	return nil, &protocol.APIError{Code: protocol.CodeKitQuiet, Message: "remote text"}
 }
 
+type startingKitService struct{ displayFrameTestService }
+
+func (*startingKitService) OpenDisplayStream(context.Context, string, protocol.DisplayStreamOptions) (*http.Response, error) {
+	return nil, &protocol.APIError{Code: protocol.CodeKitStarting, Message: "remote text"}
+}
+
+func TestMonitorPassesOnAStartingKit(t *testing.T) {
+	svc := &startingKitService{displayFrameTestService{displayHostService: displayHostService{
+		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{{Name: "kit-a", TargetID: launcherID, Enabled: true}}},
+	}}}
+	rec := httptest.NewRecorder()
+	hostapi.NewMonitorServerHandler(svc, hostapi.NewStreamHub()).ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/api/v1/session/stream?target=kit-a", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"code":"KIT_STARTING"`) {
+		t.Fatalf("stream of a starting kit = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestMonitorPassesOnAQuietKit(t *testing.T) {
 	svc := &quietKitService{displayFrameTestService{displayHostService: displayHostService{
 		settings: fogcast.LibraryConfig{Targets: []fogcast.TargetConfig{{Name: "kit-a", TargetID: launcherID, Enabled: true}}},

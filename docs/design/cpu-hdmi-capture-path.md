@@ -299,7 +299,9 @@ read-only network frame capture and streaming endpoints:
      to `Hardware::QueueDreamcastFrame`.
    - When idle on `MENU`, `auto`/`display` capture the active `MENU` display
      slot via `Hardware::CaptureMenuFrame` (with `FES_DE25_DMA_POLL` bracketing);
-     `raw` returns `unsupported_target`.
+     `raw` returns `unsupported_target`. The launcher's grant, begin and commit
+     wait for a running capture instead of being refused, and go before the next
+     one.
    - Daemon Protocol 2 operation `"capture_frame"` writes RGB24 bytes into a
      sealed `memfd` (`F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL`)
      transferred over `SCM_RIGHTS`, alongside `"frame_capture"` metadata.
