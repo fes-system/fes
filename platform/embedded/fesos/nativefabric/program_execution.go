@@ -155,6 +155,9 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if m := p.computer.MisterShell(); m != nil {
 		return p.startMisterShellExecution(ctx, view, program, m, &o, start, &last)
 	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		return p.startCoreV2Execution(ctx, program, v2, &o, start, &last)
+	}
 	c := p.computer.Computer()
 	if err := run(func() error { return c.Hold(ctx) }); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
@@ -333,6 +336,68 @@ func (p *programService) startMisterShellExecution(
 		p.viewMu.Unlock()
 	}
 	if err := p.applyMisterOptions(ctx, m, view.Identity.PackageID, true); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	end := p.limits.Now()
+	if end.Before(start) {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
+	}
+	o.Polls = 1
+	o.ElapsedNS = int64(end.Sub(start))
+	if o.TapeBytes != 0 {
+		o.ControlElapsedNS = o.ElapsedNS - o.TapeElapsedNS
+	}
+	return *o, nil
+}
+
+func (p *programService) startCoreV2Execution(
+	ctx context.Context,
+	program *selectedProgram,
+	v2 *computer.CoreV2,
+	o *ProgramFetchObservation,
+	start time.Time,
+	last *time.Time,
+) (ProgramFetchObservation, error) {
+	if err := v2.Hold(ctx); err != nil {
+		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+	}
+	if program != nil && program.hasHPSWindow {
+		if p.hpsWindowOpen == nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, errors.New("native program service: HPS window opener required for DE25 fes.core 2.0"))
+		}
+		win, err := p.hpsWindowOpen(ctx, o.Generation, uint64(cg.FesDe25HpsWindowSpan))
+		if err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		p.window = win
+		p.attachAudioPCM1(win)
+		span := min(win.Config().Span, uint64(64<<10))
+		if err := win.ZeroGuestMemory(0, span); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	}
+	if program != nil && len(program.tape) > 0 {
+		mediaStart := p.limits.Now()
+		if err := v2.InsertMedia(ctx, 0, program.tape, time.Time{}); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+		now := p.limits.Now()
+		if now.Before(mediaStart) {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, computer.ErrLimit)
+		}
+		o.TapeBytes = uint32(len(program.tape))
+		o.TapeElapsedNS = int64(now.Sub(mediaStart))
+		*last = now
+		p.viewMu.Lock()
+		p.mediaUnits[0] = programMediaUnitState{
+			mounted:    true,
+			bytes:      len(program.tape),
+			sha256:     sha256HexBytes(program.tape),
+			baseSHA256: program.media0BaseSHA,
+		}
+		p.viewMu.Unlock()
+	}
+	if err := v2.Run(ctx); err != nil {
 		return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 	}
 	end := p.limits.Now()

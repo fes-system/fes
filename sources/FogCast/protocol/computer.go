@@ -284,23 +284,31 @@ func MouseRelativeInterface() RuntimeContract {
 }
 
 func MouseRelativeCapable(p *CorePackageStatus) bool {
+	if activeCoreV2(p) {
+		return activeInterface(p, CoreInputPointerInterface())
+	}
 	return activeComputer(p) && activeInterface(p, MouseRelativeInterface())
 }
 
 // KeyboardHIDABI reports an ABI whose sessions take key state as USB HID
-// usages: a supported fes.computer, or the MiSTer shell, where the runtime
-// turns the state into hps_io's PS/2 keys.
+// usages: a supported fes.computer, fes.core 2.0, or the MiSTer shell, where
+// the runtime turns the state into hps_io's PS/2 keys.
 func KeyboardHIDABI(id string, major, minor int64) bool {
-	return ComputerABI(id, major, minor) || (id == MisterShellABIID && major == 1)
+	return ComputerABI(id, major, minor) || CoreV2ABI(id, major, minor) || (id == MisterShellABIID && major == 1)
 }
 
 // KeyboardHIDCapable reports an active generation of a KeyboardHIDABI that
-// negotiated fes.keyboard.hid 1.0 or fes.keyboard.events 1.0. Such sessions
-// forward physical key state as USB HID usages; the core owns every character
-// mapping.
+// negotiated fes.keyboard.hid 1.0, fes.keyboard.events 1.0, or fes.input.keyboard
+// 1.0. Such sessions forward physical key state as USB HID usages; the core
+// owns every character mapping.
 func KeyboardHIDCapable(p *CorePackageStatus) bool {
-	return p != nil && KeyboardHIDABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) &&
-		(activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface()))
+	if p == nil || !KeyboardHIDABI(p.ABI.ID, int64(p.ABI.Major), int64(p.ABI.Minor)) {
+		return false
+	}
+	if activeCoreV2(p) {
+		return activeInterface(p, CoreInputKeyboardInterface())
+	}
+	return activeInterface(p, KeyboardHIDInterface()) || activeInterface(p, KeyboardEventsInterface())
 }
 
 // MediaUnitStatus is one runtime-reported media unit. The runtime reads its
@@ -351,12 +359,15 @@ func (u MediaUnitStatus) Valid() bool {
 	}
 	maxBytes := MaxComputerMediaBytes
 	chunkBytes := ComputerMediaChunkBytes
-	if u.Interface.ID == AtaDiskInterface().ID {
+	if u.Interface.ID == AtaDiskInterface().ID || u.Interface.ID == StorageBlockInterface().ID {
 		maxBytes = AtaDiskPagedMaxBytes
 		chunkBytes = AtaDiskChunkBytes
 	} else if u.Interface.ID == AtapiCdInterface().ID {
 		maxBytes = AtapiCdMaxBytes
 		chunkBytes = AtapiCdSectorBytes
+	} else if u.Interface.ID == StorageRomLoadInterface().ID || u.Interface.ID == StorageRemovableInterface().ID {
+		maxBytes = CoreMediaMaxBytes
+		chunkBytes = CoreMediaChunkBytes
 	}
 	if u.Unit >= uint8(generated.FesComputerMediaUnitCount) || u.MinBytes < generated.FesComputerMediaMinBytes ||
 		u.MinBytes > u.MaxBytes || int64(u.MaxBytes) > maxBytes || u.ChunkBytes != chunkBytes ||
@@ -410,13 +421,26 @@ func (u MediaUnitStatus) Valid() bool {
 		return u.Interface == SpectrumDiskInterface() && u.Unit == SpectrumDiskUnit &&
 			int64(u.MinBytes) == SpectrumDiskMinBytes && int64(u.MaxBytes) == SpectrumDiskMaxBytes
 	}
+	if u.Interface.ID == StorageRomLoadInterface().ID {
+		return u.Interface == StorageRomLoadInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= CoreMediaMaxBytes
+	}
+	if u.Interface.ID == StorageRemovableInterface().ID {
+		return u.Interface == StorageRemovableInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= CoreMediaMaxBytes
+	}
+	if u.Interface.ID == StorageBlockInterface().ID {
+		return u.Interface == StorageBlockInterface() &&
+			u.MinBytes >= CoreMediaMinBytes && int64(u.MaxBytes) <= AtaDiskPagedMaxBytes &&
+			u.ChunkBytes == AtaDiskChunkBytes
+	}
 	return true
 }
 
-// MediaUnit returns the observed unit of an active fes.computer generation
-// when its interface is also active. Unknown or absent units return false.
+// MediaUnit returns the observed unit of an active fes.computer or fes.core 2.0
+// generation when its interface is also active. Unknown or absent units return false.
 func MediaUnit(p *CorePackageStatus, unit uint8) (MediaUnitStatus, bool) {
-	if !activeComputer(p) {
+	if !activeComputer(p) && !activeCoreV2(p) {
 		return MediaUnitStatus{}, false
 	}
 	for _, u := range p.MediaUnits {

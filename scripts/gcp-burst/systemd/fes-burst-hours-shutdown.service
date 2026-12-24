@@ -1,0 +1,13 @@
+[Unit]
+Description=Count the machine time since the last hour check at shutdown
+# Stop order is the reverse of start order, so this counts after a running check.
+Before=fes-burst-hours.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/bin/python3 /usr/local/lib/fes/burst_hours.py count
+
+[Install]
+WantedBy=multi-user.target

@@ -275,11 +275,13 @@ local function draw_screen()
   local px = g.left + left_w + 12
   local pw = g.right - px
   local buttons_y = g.bottom - S.BUTTON_H
-  local ph = buttons_y - 8 - g.top
+  -- The heading runs the full width, so both columns start below it.
+  local top = g.top + 24
+  local ph = buttons_y - 8 - top
 
   if #pads == 0 then
     S.frame(g, room.title, "Enter Continue with keyboard")
-    y = S.title(g, "PICK UP A CONTROLLER", x, y, left_w)
+    y = S.title(g, "PICK UP A CONTROLLER", x, y, g.right - g.left)
     y = S.text(g, "Plug in a USB pad, or switch on a Bluetooth pad. FES names it and makes it Player 1.", x, y, left_w)
     y = y + 4
     y = S.text(g, "No pad? The keyboard works everywhere: arrows move and Enter chooses. A USB mouse points and clicks.", x, y, left_w, { color = t.secondary, dim = true })
@@ -289,7 +291,7 @@ local function draw_screen()
     local ty = S.panel(g, x, y, left_w, nh, "BLUETOOTH?")
     S.text(g, note, x + 6, ty, left_w - 12, { on = "raised" })
 
-    local iy = S.panel(g, px, g.top, pw, ph, "TRY YOUR BUTTONS")
+    local iy = S.panel(g, px, top, pw, ph, "TRY YOUR BUTTONS")
     local bottom = pad_picture(g, px + 10, iy + 10, pw - 20, math.floor((ph - 30) * 0.6), nil)
     local cy = bottom + 10
     plate(g, "Waiting", px + 10, cy, false)
@@ -331,9 +333,8 @@ local function draw_screen()
   local p = pads[shown] or pads[1]
   local heading = "TRY YOUR BUTTONS"
   if #pads > 1 then heading = heading .. "  " .. (p.player > 0 and ("P" .. p.player) or "MENU") end
-  local top = g.top + 24
-  local iy = S.panel(g, px, top, pw, buttons_y - 8 - top, heading)
-  local bottom = pad_picture(g, px + 10, iy + 10, pw - 20, math.floor((buttons_y - 8 - top) * 0.38), p)
+  local iy = S.panel(g, px, top, pw, ph, heading)
+  local bottom = pad_picture(g, px + 10, iy + 10, pw - 20, math.floor(ph * 0.38), p)
   local cy = bottom + 8
   local line = pressed_line(p)
   local ch = plate(g, line or "Press any button", px + 10, cy, line ~= nil)

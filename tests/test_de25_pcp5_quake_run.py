@@ -638,6 +638,42 @@ class Kits(unittest.TestCase):
         self.assertEqual(run.SERIAL, "TRWU8CBL")
         session.assert_called_once()
 
+    def joined(self, **changes):
+        """main() under the pool's claim on a kit that joined by itself; returns its exit code or 0."""
+        record = {"kit_id": "de25-461", "serial": "NET254461", "target_id": "t" * 8, "address": "192.168.10.13",
+                  "mac": "02:00:00:25:44:61", "joined": {"mac": "02:00:00:25:44:61"}, **changes}
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "record.json"
+        path.write_text(json.dumps(record))
+        self.enterContext(mock.patch.dict(run.KITS))
+        env = {"DE25_POOL_HELD": "1", "DE25_SERIAL": "NET254461", "DE25_RESTORE_BASELINE": str(path)}
+        with mock.patch.dict(os.environ, env), mock.patch.object(run, "Session") as session, \
+                mock.patch.object(run.signal, "signal"), contextlib.redirect_stderr(io.StringIO()):
+            os.environ.pop("DE25_RUN_DIR", None)
+            session.return_value.execute.return_value = 0
+            try:
+                return run.main(["--package", "p.fcore", "--package-sha256", "x", "--head", HEAD,
+                                 "--branch", "b", "--evidence", "e", "--dry-run"]), path
+            except SystemExit as stop:
+                session.assert_not_called()
+                return stop.code, path
+
+    def test_the_pool_can_choose_a_kit_that_joined_by_itself(self):
+        code, path = self.joined()
+        self.assertEqual(code, 0)
+        self.assertEqual((run.KIT, run.KIT_ID, run.SERIAL, run.ADDRESS, run.MAC, run.BASELINE),
+                         ("461", "de25-461", "NET254461", "192.168.10.13", "02:00:00:25:44:61", path))
+        self.assertEqual(run.STATUS.name, "joined-de25-NET254461-STATUS.md")
+        self.assertEqual(run.LOCKS[0].name, "de25-NET254461-STATUS.lock")
+        for line in ("kssh CBL true", "kssh D25 true", "ssh root@192.168.10.119 true", "TRWU8CBL"):
+            self.assertTrue(run.FORBIDDEN.search(line), line)
+        self.assertIsNone(run.FORBIDDEN.search("kssh 461 true"))
+
+    def test_a_record_that_is_not_that_joined_kits_is_refused(self):
+        for changes in ({"joined": None}, {"serial": "NET000461"}, {"kit_id": "de25-cbl"}, {"mac": ""},
+                        {"address": "somewhere"}, {"target_id": ""}):
+            with self.subTest(changes=changes):
+                self.assertEqual(self.joined(**changes)[0], 2)
+
     def test_run_dir_alias_and_env_validation(self):
         import importlib.util
         import tempfile

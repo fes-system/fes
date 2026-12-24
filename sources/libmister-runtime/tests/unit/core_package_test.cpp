@@ -5,6 +5,8 @@
 #include "native/core_package.hpp"
 #include "native/core_driver.hpp"
 #include "native/de25_core_contract.hpp"
+#include "native/generated/de10_nano_programming.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/sha256.hpp"
 
 #include <algorithm>
@@ -1813,6 +1815,84 @@ void TestStaticPackageSharedStructuralCorpus()
 
 } // namespace
 
+void TestFesCoreV2ContractCompatibility()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	auto make_de25 = []() {
+		CoreDescriptor d;
+		d.format = 6;
+		d.core.id = "fes.pilot";
+		d.target.platform = kDe25NanoProgrammingPlatform;
+		d.target.device = kDe25NanoProgrammingDevice;
+		d.target.programming_profile = "de25-core-v2";
+		d.abi = {FesCoreABIID, FesCoreABIMajor, FesCoreABIMinor};
+		d.build.id = "0123456789abcdef0011223344556677";
+		d.has_media = true;
+		mister::CoreMediaSlot cart;
+		cart.id = "cart";
+		cart.kind = "cartridge";
+		cart.transport = "rom-load";
+		cart.target_index = 0;
+		cart.required = true;
+		mister::CoreMediaSlot disk;
+		disk.id = "disk";
+		disk.kind = "disk";
+		disk.transport = "removable";
+		disk.target_index = 1;
+		disk.hot_swap = true;
+		disk.writable = true;
+		d.media.slots = {cart, disk};
+		d.interfaces = {
+			{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+			{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+			{"fes.fabric.video.display-plane", 1, 0, true},
+			{"fes.fabric.de25-scanout", 1, 3, true},
+			{FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+			{FesCoreInterfaceInputGamepadID, 1, 0, true},
+			{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+			{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		};
+		return d;
+	};
+	CoreDescriptor ok = make_de25();
+	assert(CheckCoreCompatibility(ok, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_video = make_de25();
+	bad_video.interfaces.erase(bad_video.interfaces.begin());
+	assert(!CheckCoreCompatibility(bad_video, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_blit = make_de25();
+	bad_blit.interfaces.erase(bad_blit.interfaces.begin() + 1);
+	bad_blit.interfaces.push_back({FesCoreInterfaceVideoBlitterID, 1, 0, true});
+	assert(!CheckCoreCompatibility(bad_blit, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_coll = make_de25();
+	bad_coll.has_firmware = true;
+	mister::CoreFirmwareSlot fw;
+	fw.id = "bios";
+	fw.delivery = "rom-load";
+	mister::CoreFirmwareFile f;
+	f.role = "bios";
+	f.target_index = 0;
+	fw.files.push_back(f);
+	bad_coll.firmware.slots.push_back(fw);
+	assert(!CheckCoreCompatibility(bad_coll, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_stor = make_de25();
+	bad_stor.interfaces.pop_back();
+	assert(!CheckCoreCompatibility(bad_stor, NativePlatform::de25_nano).ok());
+	CoreDescriptor de10 = make_de25();
+	de10.target.platform = kDe10NanoProgrammingPlatform;
+	de10.target.device = kDe10NanoProgrammingDevice;
+	de10.target.programming_profile = "fes-gp-v1";
+	de10.interfaces = {
+		{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+		{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+		{FesCoreInterfaceMemoryHpsDdrID, 1, 0, true},
+		{"fes.fabric.video.display-plane", 1, 0, true},
+		{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+	};
+	assert(CheckCoreCompatibility(de10, NativePlatform::de10_nano).ok());
+}
+
 int main()
 {
 	{
@@ -1861,6 +1941,16 @@ int main()
 	TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission();
 	TestOptionalSourceProvenance();
 	TestFormat6DeclarativeSlots();
+	TestFesCoreV2ContractCompatibility();
+	{
+		mister::native::ProgrammingProfile parsed_profile{};
+		assert(mister::native::ParseProgrammingProfile("de25-core-v2", &parsed_profile).ok());
+		assert(parsed_profile == mister::native::ProgrammingProfile::de25_core);
+		mister::native::ContainedCoreDriver contained;
+		mister::native::ContainedCoreDriver fake_gp;
+		mister::native::CoreDriverRegistry registry(&fake_gp, contained, nullptr, mister::native::NativePlatform::de25_nano);
+		assert(registry.Resolve(mister::native::ProgrammingProfile::de25_core) == &fake_gp);
+	}
 	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
 	puts("core_package_test: all groups passed");
 	return 0;

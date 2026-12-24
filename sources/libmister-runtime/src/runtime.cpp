@@ -246,6 +246,9 @@ bool IsDe25NativeCaptureTarget(const CoreDescriptor& descriptor, const Supported
 			descriptor.abi.minor >= 3 &&
 			descriptor.abi.minor <= native::generated::FesMisterShellABIMinor;
 	}
+	if (descriptor.target.programming_profile == "de25-core-v2") {
+		return abi.id == "fes.core" && descriptor.abi.major == 2 && descriptor.abi.minor == 0;
+	}
 	if (descriptor.target.programming_profile == "de25-hdmi-pr-shell-v1") {
 		if (abi.id == native::generated::FesComputerABIID) {
 			return descriptor.abi.major == 1 &&
@@ -326,6 +329,7 @@ bool TakesKeyboardHid(const CoreDescriptor& descriptor)
 	using namespace native::generated;
 	return DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardHidID) ||
 		DeclaresComputerInterface(descriptor, FesComputerInterfaceKeyboardEventsID) ||
+		(descriptor.abi.id == "fes.core" && RequiresInterface(descriptor, "fes.input.keyboard")) ||
 		(descriptor.abi.id == FesMisterShellABIID && RequiresInterface(descriptor, FesComputerInterfaceKeyboardHidID));
 }
 
@@ -1095,7 +1099,8 @@ public:
 				(info.descriptor.abi.id == "fes.simple-game" ||
 				info.descriptor.abi.id == "fes.simple-computer" ||
 				info.descriptor.abi.id == "fes.application" ||
-				info.descriptor.abi.id == native::generated::FesComputerABIID)) {
+				info.descriptor.abi.id == native::generated::FesComputerABIID ||
+				info.descriptor.abi.id == "fes.core")) {
 				activated.active_package.observed.abi = info.descriptor.abi;
 				activated.active_package.observed.build_id = info.descriptor.build.id;
 			}
@@ -1470,8 +1475,10 @@ public:
 				return Busy("mouse session is not available");
 			if (generation != active_generation_ || generation != status_.generation || package_id != status_.active_package.package_id)
 				return Invalid("mouse package or generation changed");
-			if (!DeclaresComputerInterface(status_.active_package.descriptor, FesComputerInterfaceMouseRelativeID))
-				return {ErrorCode::unsupported_interface, "mouse requires fes.computer with fes.mouse.relative", "compatibility"};
+			if (!DeclaresComputerInterface(status_.active_package.descriptor, FesComputerInterfaceMouseRelativeID) &&
+				!(status_.active_package.descriptor.abi.id == "fes.core" &&
+				  RequiresInterface(status_.active_package.descriptor, "fes.input.pointer")))
+				return {ErrorCode::unsupported_interface, "mouse requires fes.computer with fes.mouse.relative or fes.core with fes.input.pointer", "compatibility"};
 			busy_ = true;
 		}
 		const Error error = hardware_.SendMouseRelative(dx, dy, buttons);
@@ -2829,8 +2836,9 @@ public:
 		if (generation != active_generation_ || generation != status_.generation ||
 			package_id != status_.active_package.package_id)
 			return Invalid("media package or generation changed");
-		if (status_.active_package.descriptor.abi.id != native::generated::FesComputerABIID)
-			return {ErrorCode::unsupported_interface, "media units require fes.computer",
+		if (status_.active_package.descriptor.abi.id != native::generated::FesComputerABIID &&
+			status_.active_package.descriptor.abi.id != "fes.core")
+			return {ErrorCode::unsupported_interface, "media units require fes.computer or fes.core",
 				"compatibility"};
 		for (const MediaUnitCapability& observed : status_.capabilities.media_units)
 			if (observed.unit == unit) return {};
@@ -2842,7 +2850,8 @@ public:
 	// record layout (the pc386 machine) or through a bound persistent unit.
 	void RecomputeComputerPersistence()
 	{
-		if (status_.active_package.descriptor.abi.id != native::generated::FesComputerABIID) return;
+		if (status_.active_package.descriptor.abi.id != native::generated::FesComputerABIID &&
+			status_.active_package.descriptor.abi.id != "fes.core") return;
 		const bool persistent_record = status_.core_data.mode == "persistent" &&
 			!status_.core_data.layout.id.empty();
 		status_.core_data.mode = persistent_record ? "persistent" : "volatile";

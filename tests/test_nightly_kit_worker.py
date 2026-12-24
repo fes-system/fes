@@ -199,8 +199,10 @@ class NightlyKitWorkerTest(unittest.TestCase):
         """Stand in for de25_pool.py --run: its own routing, over the test's ledgers."""
         need = options[options.index("--needs-video") + 1]
         only = options[options.index("--kit") + 1] if "--kit" in options else None
-        for serial in worker.de25_pool._ticket_candidates(False if need == "no" else need, only):
-            ledger = self.kit_status / f"de25-{serial}-STATUS.md"
+        boards = worker.de25_pool.discover_boards(self.kit_status)
+        for serial in worker.de25_pool._ticket_candidates(False if need == "no" else need, only, boards=boards,
+                                                          joined_kits="--joined-kits" in options):
+            ledger = boards[serial]["status"]
             if ledger.exists() and "KIT D25 FREE" in ledger.read_text():
                 return serial
         if "--wait-timeout" in options:
@@ -940,6 +942,19 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual(json.loads(raw)["kit"], "TRWU8K03")
         self.assertEqual(self.driver_calls, ["K03"])
         self.assertEqual(self.driver_envs[0]["DE25_VIDEO_MODE"], "network")
+
+    def test_a_joined_kit_takes_a_cell_before_the_capture_kit(self):
+        self.configure(board="de25-nano", kits=("DE25",), core="fes.c64")
+        self.set_status("CBL", "## KIT D25 IN USE — busy")
+        self.set_status("D25", "## KIT D25 FREE")
+        (self.kit_status / "joined-de25-NET254461-STATUS.md").write_text("## KIT D25 FREE (baseline verified) — de25-461\n")
+        with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.kit_status)}):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        receipt = json.loads(raw)
+        self.assertEqual((receipt["kit"], self.driver_calls), ("NET254461", ["461"]))
+        self.assertTrue(nq.kit_matches(receipt["kit"], self.request["hil"]["kits"]))
+        self.assertFalse(nq.kit_matches(receipt["kit"], ["DE10"]))
 
 
 class NightlyRunsTest(unittest.TestCase):
