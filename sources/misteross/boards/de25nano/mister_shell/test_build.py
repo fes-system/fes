@@ -1993,6 +1993,41 @@ foreach c $::CALLS {puts $c}
                 self.assertEqual([{g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries],
                                  [{"aspect": 1}])
 
+    def test_signoff_bases_cover_the_video_measurement_words(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        calc = prefix + "emu|hps_io|video_calc|"
+        shell_clk = "pll_inst|iopll_0_outclk0"
+        core_clk = prefix + "emu|pll|fes_mister_core_pll_outclk0"
+        video_clk = prefix + "emu|pll2|u_hvio|fes_mister_core_pll2_hvio_outclk0"
+
+        def row(bit, words, clocks, sink="dout"):
+            sources = " ".join(f"{calc}{word}[{bit}]" for word in words.split())
+            return f"; {sources} ; {calc}{sink}[{bit}] ; {clocks} ; {core_clk} ; 1 ; ;\n"
+
+        def review(rows):
+            cdc = (
+                "Status: Failed\n"
+                f"; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; {len(rows)} ; 0 ; synchronizer ;\n"
+                "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n" + "".join(rows)
+            )
+            bases = [b for b in signoff_bases.BASES if b["name"] == "video-calc-words"]
+            (entry,) = mf.review(cdc, sdc_text, bases, mf.PORT_POLICY)
+            return {group["name"]: group["rows"] for group in entry["groups"]}
+
+        # With two PLLs a dout bit takes the shell clock's words and the video clock's, and Quartus names a few of them.
+        shell = [row(bit, "vid_htime vid_pix vid_vtime_hdmi", shell_clk) for bit in range(16)]
+        video = row(8, "vid_int vid_hcnt vid_vcnt", video_clk)
+        both = row(9, "vid_vtime vid_ccnt vid_fclks", f"{shell_clk} {video_clk}")
+        for rows in (shell, shell[:8] + [video, both] + shell[10:]):
+            self.assertEqual(review(rows), {"video-calc-words": 16})
+        for refused in (shell + [video], shell[:15], shell[:15] + [row(15, "hcnt", video_clk)],
+                        shell[:15] + [row(15, "vid_htime", shell_clk, sink="other")]):
+            with self.assertRaises(mf.BuildError):
+                review(refused)
+
     def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
         from boards.de25nano.scanout import machine_findings as mf
         sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
