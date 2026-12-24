@@ -32,7 +32,8 @@ derives for such a port, with the DDRAM probe.
 
 --audio runs sim/dc_tb.cpp: the DC blocker on constant levels, a tone and a
 full-scale step, then sim/audio_tb.cpp: the low-pass filter's response, and both
-together on a core's first step.
+together on a core's first step; then sim/iir_tb.cpp: upstream's core-side
+filter, its coefficients as real parameters against the same ones on its ports.
 """
 from pathlib import Path
 import argparse
@@ -51,7 +52,7 @@ WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOV
            "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC",
            "VARHIDDEN", "CASEX", "BLKSEQ", "BLKANDNBLK", "MULTITOP", "IMPLICIT", "PINMISSING", "WIDTH",
            "UNDRIVEN", "LATCH", "MULTIDRIVEN", "COMBDLY", "INITIALDLY", "SELRANGE", "TIMESCALEMOD",
-           "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE")
+           "UNUSEDGENVAR", "GENUNNAMED", "VARHIDDEN", "ASCRANGE", "LITENDIAN", "PROCASSWIRE", "REALCVT")
 OPTIONAL_WAIVERS = ("PROCASSINIT", "SIMILARNAME")
 SHELL_RTL = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_uart_rx.v", "fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "fes_mister_gp_crossing.v",
              "fes_mister_hps_link.v", "fes_mister_file_burst.v", "fes_mister_capture.v", "fes_mister_aspect.v", "fes_mister_ddram.v", "fes_mister_window.v")
@@ -257,7 +258,8 @@ def run_audio():
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0]
     benches = (("fes_mister_dc_blocker", ("fes_mister_dc_blocker.v", "sim/dc_tb.cpp")),
                ("audio_bench", ("fes_mister_audio_lowpass.v", "fes_mister_dc_blocker.v", "sim/audio_bench.v",
-                                "sim/audio_tb.cpp")))
+                                "sim/audio_tb.cpp")),
+               ("iir_bench", ("sys/iir_filter.v", "sim/iir_bench.v", "sim/iir_tb.cpp")))
     for top, sources in benches:
         output = Path(tempfile.mkdtemp(prefix="audio-", dir=parent))
         print(f"DE25 MiSTer shell audio simulation directory: {output}", flush=True)

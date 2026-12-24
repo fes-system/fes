@@ -2,10 +2,15 @@
 package network
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -13,6 +18,7 @@ import (
 	"github.com/soypat/lneto"
 	"github.com/soypat/lneto/ethernet"
 	"github.com/soypat/lneto/ipv4"
+	"github.com/soypat/lneto/tcp"
 )
 
 func TestSocketDialPreservesLocalTCPPort(t *testing.T) {
@@ -121,5 +127,180 @@ func TestTCPPeerTurnover(t *testing.T) {
 	}
 	if !slices.Equal(e.tcpPeers, []tcpPeer{three, replaced}) {
 		t.Fatalf("recent on-link clients = %+v", e.tcpPeers)
+	}
+}
+
+type dropFirstDataDev struct {
+	noopDMADev
+	dropped atomic.Int32
+}
+
+func (d *dropFirstDataDev) Transmit(frame []byte) error {
+	if _, ip, ok := tcpIPv4Frame(frame); ok {
+		if tfrm, err := tcp.NewFrame(ip.Payload()); err == nil && len(tfrm.Payload()) > 0 {
+			if d.dropped.CompareAndSwap(0, 1) {
+				return nil
+			}
+		}
+	}
+	return d.noopDMADev.Transmit(frame)
+}
+
+func setupLnetoPairDrop(t *testing.T, dropServer, dropClient bool) (linkA, linkB *Link, droppedA, droppedB *atomic.Int32, cleanup func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+
+	aToB := make(chan []byte, 256)
+	bToA := make(chan []byte, 256)
+
+	devA := &dropFirstDataDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x01}, in: bToA, out: aToB}}}
+	devB := &dropFirstDataDev{noopDMADev: noopDMADev{memWireDev{mac: [6]byte{0x02, 0x11, 0x22, 0x33, 0x44, 0x02}, in: aToB, out: bToA}}}
+	if !dropServer {
+		devA.dropped.Store(1)
+	}
+	if !dropClient {
+		devB.dropped.Store(1)
+	}
+
+	var err error
+	linkA, err = NewLink(nil, devA, "192.0.2.10/24", "02:11:22:33:44:01", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkB, err = NewLink(nil, devB, "192.0.2.20/24", "02:11:22:33:44:02", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = linkA.Start(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = linkB.Start(ctx)
+	}()
+
+	return linkA, linkB, &devA.dropped, &devB.dropped, func() {
+		cancel()
+		wg.Wait()
+	}
+}
+
+func TestHTTPServerRetransmitsDroppedResponseOnClose(t *testing.T) {
+	linkServer, linkClient, droppedServer, _, cleanup := setupLnetoPairDrop(t, true, false)
+	defer cleanup()
+
+	const wantBody = `{"state":"active","development":true,"core":"fes.zx81"}`
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/development/core", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, wantBody)
+	})
+
+	srv, err := NewHTTPServer(linkServer, ServerConfig{
+		Port:     8080,
+		Handler:  mux,
+		MaxConns: 4,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutCancel()
+		_ = srv.Shutdown(shutCtx)
+		_ = srv.Close()
+	}()
+
+	client, err := NewHTTPClient(linkClient, TransportConfig{
+		DialTimeout:   5 * time.Second,
+		ClientTimeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://192.0.2.10:8080/v1/development/core", bytes.NewReader([]byte("fcore")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Close = true
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("client.Do failed after dropped HTTP response: %v", err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("io.ReadAll: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK || string(got) != wantBody {
+		t.Fatalf("response status=%d body=%q, want 200 %q", resp.StatusCode, string(got), wantBody)
+	}
+	if gotDrops := droppedServer.Load(); gotDrops != 1 {
+		t.Fatalf("droppedServer=%d, want 1", gotDrops)
+	}
+}
+
+func TestDialTCPRetransmitsDroppedSegment(t *testing.T) {
+	linkServer, linkClient, _, droppedClient, cleanup := setupLnetoPairDrop(t, false, true)
+	defer cleanup()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln, err := linkServer.ListenTCP(ctx, 9094)
+	if err != nil {
+		t.Fatalf("ListenTCP: %v", err)
+	}
+	defer ln.Close()
+
+	want := []byte("dial-tcp-rto-retransmit-payload")
+	recvCh := make(chan []byte, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		c, aerr := ln.Accept()
+		if aerr != nil {
+			errCh <- aerr
+			return
+		}
+		defer c.Close()
+		buf := make([]byte, len(want))
+		if _, rerr := io.ReadFull(c, buf); rerr != nil {
+			errCh <- rerr
+			return
+		}
+		recvCh <- buf
+	}()
+
+	conn, err := linkClient.DialTCP(ctx, netip.AddrPortFrom(linkServer.Prefix().Addr(), 9094))
+	if err != nil {
+		t.Fatalf("DialTCP: %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write(want); err != nil {
+		t.Fatalf("conn.Write: %v", err)
+	}
+
+	select {
+	case got := <-recvCh:
+		if !bytes.Equal(got, want) {
+			t.Fatalf("received %q, want %q", got, want)
+		}
+	case aerr := <-errCh:
+		t.Fatalf("server error: %v", aerr)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retransmitted DialTCP segment")
+	}
+	if gotDrops := droppedClient.Load(); gotDrops != 1 {
+		t.Fatalf("droppedClient=%d, want 1", gotDrops)
 	}
 }

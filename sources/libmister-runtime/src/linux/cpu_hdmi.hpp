@@ -339,6 +339,10 @@ private:
 	void TeardownOverlayStorage();
 	void Run(CpuHdmiRequest request, CpuHdmiMapping mapping, std::array<std::uint32_t, 3> initial,
 		int helper_cpu);
+	void CopyDisplayFrames(CpuHdmiMapping mapping, int presenter_cpu);
+	void StopDisplayCopies();
+	void BeginSlotWrite(std::uint8_t slot);
+	void PublishSlot(std::uint8_t slot, bool cropped);
 
 	mutable std::mutex mutex_;
 	std::unique_ptr<CpuHdmiBackend> backend_;
@@ -353,6 +357,23 @@ private:
 	std::vector<std::promise<CapturedFrame>> raw_waiters_;
 	std::vector<std::promise<CapturedFrame>> display_waiters_;
 	std::vector<std::promise<CapturedFrame>> auto_waiters_;
+
+	// Display captures are copied by their own ordinary thread, so the presenter
+	// never spends a frame's time on them. The presenter counts every rewrite of
+	// a scanout slot, and a copy whose slot was rewritten meanwhile is redone.
+	struct ShownSlot {
+		bool valid = false;
+		bool cropped = false;
+		std::uint8_t slot = 0;
+		std::uint32_t writes = 0;
+	};
+	std::thread display_thread_;
+	std::condition_variable display_wake_;
+	ShownSlot shown_;
+	bool display_stop_ = false;
+	std::array<std::atomic<std::uint32_t>, 2> slot_writes_{};
+	// Display captures queued or being copied.
+	std::atomic<unsigned> display_wanted_{0};
 
 	mutable std::mutex publish_mutex_;
 	mutable std::mutex overlay_mutex_;

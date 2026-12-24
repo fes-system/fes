@@ -197,7 +197,7 @@ class ManagedFactoryTests(unittest.TestCase):
             self.assertFalse((target / 'usr/share/fes/managed-factory.json').exists())
 
     def test_missing_factory_inputs_and_verify_overrides_fail_before_any_build(self):
-        args = SimpleNamespace(action='managed-factory', kernel=None, sdk=None, artifacts=None)
+        args = SimpleNamespace(action='managed-factory', kernel=None, sdk=None, flash_setup=None, artifacts=None)
         with mock.patch.object(FACTORY.image, 'snapshot') as snapshot:
             with self.assertRaisesRegex(ValueError, 'requires --kernel'):
                 FACTORY.publish(args)
@@ -233,7 +233,7 @@ class ManagedFactoryTests(unittest.TestCase):
                 snapshots[output] = {path.relative_to(output): path.read_bytes()
                                      for path in output.rglob('*') if path.is_file()}
                 arguments.append(SimpleNamespace(action='verify-factory', output=output, cache=cache,
-                    kernel=None, sdk=None, artifacts=None, container_runtime='docker', jobs=2))
+                    kernel=None, sdk=None, flash_setup=None, artifacts=None, container_runtime='docker', jobs=2))
             with mock.patch.object(FACTORY, 'verify_receipt'), \
                     mock.patch.object(FACTORY, 'selected', side_effect=lambda path: selections[path]), \
                     mock.patch.object(FACTORY.image, 'snapshot', return_value=('a' * 40, root / 'source')), \
@@ -265,7 +265,7 @@ class ManagedFactoryTests(unittest.TestCase):
             (artifacts / 'artifacts.json').write_bytes(b'recorded artifact fixture')
             before = (receipt.read_bytes(), receipt.stat().st_ino, receipt.stat().st_mtime_ns)
             args = SimpleNamespace(action='verify-factory', output=output, cache=root/'cache',
-                                   kernel=None, sdk=None, artifacts=None, container_runtime='docker', jobs=2)
+                                   kernel=None, sdk=None, flash_setup=None, artifacts=None, container_runtime='docker', jobs=2)
             def preflight(artifacts, fogcast, cache):
                 self.assertEqual(artifacts, output/'artifacts')
                 self.assertEqual(cache, args.cache/'package-preflight'/FACTORY.image.digest(

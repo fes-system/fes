@@ -491,14 +491,14 @@ public:
     status_.state!=State::idle||!status_.menu_display.available||status_.menu_display.session)
     return {};
    // Nothing is due yet. Claiming the mutation fence for a read the pacing
-   // would discard would refuse begin and commit on the frame connection
+   // would discard would hold up begin and commit on the frame connection
    // for every status request, which the agent sends every 25 ms. Hardware
    // answers this from a timestamp and touches no bus, and no concurrent
    // write to it is possible while busy_ is clear.
    if(!hardware_.IdleDisplayHealthDue())return {};
    // A health read owns the display registers exactly as a frame does, so
    // no present, grant or mutation can interleave with it.
-   busy_=true;menu_frame_busy_=true;
+   busy_=true;menu_frame_busy_=true;menu_read_busy_=true;
   }
   const Error error=hardware_.CheckIdleDisplayHealth();
   if(error.ok()) {
@@ -511,10 +511,13 @@ public:
      status_.menu_display.generation=0;
      status_.menu_display.error=hw_menu.error;
     }
-    busy_=false;menu_frame_busy_=false;
+    busy_=false;menu_frame_busy_=false;menu_read_busy_=false;
    }
    condition_.notify_all();return {};
   }
+  // From here the display is being reprogrammed, which no frame waits for.
+  { std::lock_guard<std::mutex> lock(mutex_);menu_read_busy_=false; }
+  condition_.notify_all();
   // Hardware kept the menu package while its bounded reactivation budget
   // allowed one; LoadIdle reprograms that package, or the splash once the
   // budget is gone. The failure path already revoked the window.
@@ -527,7 +530,8 @@ public:
   bool permit_frame_mapping,bool* frame_mapping)
  {
   if(!fd||!blitter||!blitter_minor)return Invalid("missing menu window output");
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
+  WaitForMenuRead(lock);
   Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
   if(cpu_hdmi_active_) {
    *blitter=false;*blitter_minor=0;
@@ -550,7 +554,8 @@ public:
  Error BeginMenuFrame(std::uint64_t generation,std::unique_ptr<MenuFrame>* output)
  {
   if(!output||*output)return Invalid("menu preparation requires an empty frame output");
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
+  WaitForMenuRead(lock);
   Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
   if(!preparation_.expired())return Busy("one menu preparation is already outstanding");
   std::unique_ptr<MenuFrame> frame(new MenuFrame);
@@ -567,7 +572,8 @@ public:
   bool session=false;
   bool use_cpu_hdmi=false;
   {
-   std::lock_guard<std::mutex> lock(mutex_);
+   std::unique_lock<std::mutex> lock(mutex_);
+   WaitForMenuRead(lock);
    Error error=AdmitMenuGeneration(generation);if(!error.ok())return error;
    if(frame.generation_!=generation||!frame.preparation_||preparation_.lock()!=frame.preparation_)
     return Invalid("menu preparation does not belong to this generation");
@@ -1749,7 +1755,7 @@ public:
                     status_.menu_display.available) {
                     if (source == FrameCaptureSource::raw)
                         return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
-                    WaitForMenuFrame(lock);
+                    WaitForMenuCapture(lock);
                     if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
                         status_.state != State::running_development ||
                         status_.active_package.descriptor.core.id != "fes.menu" ||
@@ -1757,6 +1763,7 @@ public:
                         return Busy("MENU display changed during frame capture");
                     busy_ = true;
                     menu_frame_busy_ = true;
+                    menu_read_busy_ = true;
                     use_menu = true;
                 } else if (status_.active_package.descriptor.core.id == "fes.dreamcast") {
                     if (source == FrameCaptureSource::display)
@@ -1770,12 +1777,13 @@ public:
             } else if (status_.state == State::idle && status_.menu_display.available) {
                 if (source == FrameCaptureSource::raw)
                     return {ErrorCode::unsupported_target, "raw core capture requires an active capture-capable core", "capture"};
-                WaitForMenuFrame(lock);
+                WaitForMenuCapture(lock);
                 if (!started_ || stopping_ || pending_fault_generation_ || busy_ ||
                     status_.state != State::idle || !status_.menu_display.available)
                     return Busy("MENU display changed during frame capture");
                 busy_ = true;
                 menu_frame_busy_ = true;
+                menu_read_busy_ = true;
                 use_menu = true;
             } else {
                 return {ErrorCode::unsupported_target, "no active DE25 display or capture source", "capture"};
@@ -1790,6 +1798,7 @@ public:
                 std::lock_guard<std::mutex> lock(mutex_);
                 busy_ = false;
                 menu_frame_busy_ = false;
+                menu_read_busy_ = false;
             }
             condition_.notify_all();
             return err;
@@ -2772,6 +2781,24 @@ public:
    condition_.wait_for(lock,std::chrono::milliseconds(10));
   --menu_mutation_waiters_;
  }
+ // A capture or a health read holds the display for a moment without changing
+ // it, so a client's frame takes its turn after it instead of being refused.
+ void WaitForMenuRead(std::unique_lock<std::mutex>& lock) {
+  if(!menu_read_busy_)return;
+  ++menu_client_waiters_;
+  const auto until=std::chrono::steady_clock::now()+kMenuFrameMutationWait;
+  while(menu_read_busy_&&std::chrono::steady_clock::now()<until)
+   condition_.wait_for(lock,std::chrono::milliseconds(10));
+  if(!--menu_client_waiters_)condition_.notify_all();
+ }
+ // A capture reads the shown slot and a client draws the other, so it waits
+ // only for a transfer. Clients and lifecycle operations go first: captures
+ // asked for one after another must not keep them out.
+ void WaitForMenuCapture(std::unique_lock<std::mutex>& lock) {
+  const auto until=std::chrono::steady_clock::now()+kMenuFrameMutationWait;
+  while((menu_frame_busy_||menu_client_waiters_||menu_mutation_waiters_)&&std::chrono::steady_clock::now()<until)
+   condition_.wait_for(lock,std::chrono::milliseconds(10));
+ }
  // The client draws into the granted window between begin and commit.
  bool MenuFrameOutstanding() const {return menu_frame_busy_||!preparation_.expired();}
  Error AdmitMenuGeneration(std::uint64_t generation) const {
@@ -3200,6 +3227,8 @@ public:
 	bool hdmi_pr_shell_restore_menu_ = false;
 	bool keyboard_service_busy_ = false;
 	bool menu_frame_busy_=false;
+	bool menu_read_busy_=false;
+	unsigned menu_client_waiters_=0;
 	unsigned menu_mutation_waiters_=0;
 	bool started_;
 	bool stopping_;
