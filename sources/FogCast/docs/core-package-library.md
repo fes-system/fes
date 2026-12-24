@@ -544,7 +544,9 @@ A DE25 Spectrum or Atari ST package uses the same selection, readiness and
 envelope, but nothing is linked: it requires `fes.fabric.firmware-upload` 1.0,
 the kit stages the selected ROM itself, and the runtime uploads it while the
 machine is held. The returned receipt names the package's unchanged payload as
-the programmed image.
+the programmed image. When the package also declares `fes.media.ata-disk`, the
+entry's hard disk and floppies launch with the ROM. A package with a linked ROM
+and a hard disk is refused.
 
 Format-3 selection is not tied to one machine. A `fes.computer` 1.0 package
 such as `fes.apple2` declares one `firmware` ROM (`apple2-firmware`, 16 KiB)
@@ -1305,6 +1307,10 @@ reads it. A writable disk keeps its saved image under the
 game and its own base image, whichever drive holds it; the runtime saves it
 before a swap or eject and at Stop. A write-protected disk binds no saved
 image.
+
+A package that also declares `fes.media.pc-floppy-adf` has an Amiga's drives,
+DF0: and DF1: on the same units. Both take an `.adf` of exactly 901,120 bytes
+and no PC image, and a PC's drives take no ADF.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-entry 'MS-DOS 6.22 setup' PACKAGE_ID floppy DISK1_MEDIA_ID

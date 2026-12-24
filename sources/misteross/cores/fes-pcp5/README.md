@@ -14,9 +14,10 @@ For a physical reference, Fabien Sanglard measured **26 FPS on a 100 MHz non-MMX
 
 ## Reproduce the checks
 
-The optional [FES AT System BIOS](../fes-pc386/firmware/fes_at/README.md)
-uses `python3 cores/fes-pcp5/sim/at_system.py --fes-bios probe` for its
-POST, Setup and boot disk checks. The production ROM remains the default.
+The DE25 package links the [FES AT System BIOS](../fes-pc386/firmware/fes_at/README.md)
+and FES Super VGA BIOS by default. Run
+`python3 cores/fes-pcp5/sim/at_system.py --fes-bios probe` to check POST,
+Setup and disk boot with the packaged ROM pair.
 
 Run these from `sources/misteross`. The first command needs a C++ compiler, make and Verilator. The optional oracle uses the project's pinned Bochs sources configured as a pre-MMX Pentium.
 

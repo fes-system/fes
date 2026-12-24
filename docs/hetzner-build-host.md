@@ -72,6 +72,22 @@ and the DE25 vendor archive, checks both Quartus digests, and builds Verilator.
 The pool file goes in `/etc/fes`, not in the home folder: package producers run
 Quartus with a private `HOME`, and would not find it there.
 
+The pc386 and PCP5 builds also run the pinned Yosys. An install is tied to the
+Python, C library and headers of the machine that built it, so Powerboat's copy
+is not accepted here. Build it on the server, from a FES clone's
+`sources/misteross`:
+
+```sh
+make toolchain-check
+make toolchain-fes-pc386 CACHE_ROOT=$HOME/fes-toolchain-cache GPU_ROUTER=OFF
+```
+
+Run the second command again after `cores/fes-pc386/toolchain.lock` changes. Do
+the same if a job stops with "no ready pc386-lock Yosys slot", which can follow
+an Ubuntu update of the compiler headers. It builds only what is missing.
+`quartus_jobs.py pick` and `remote` with `--needs-toolchain pc386` skip a host
+that does not have it, so pass that for pc386 and PCP5 jobs.
+
 ## 4. Quartus Pro licence
 
 Lite needs no licence. Pro needs the free Agilex 5 E-Series licence
@@ -102,9 +118,10 @@ Results on 24 December 2026, with NES and SNES running together:
 | DE25 SNES package | 14 min | 20 min | identical |
 | DE25 NES package | 13 min | 40 min | identical |
 | DE10 ZX81 | 8 min | not compared | |
+| DE25 PCP5 package, later that day | 27 min | 33 min | identical |
 
 Powerboat was also doing other work, so its times are not a clean comparison.
-Both DE25 builds peaked at about 19 GiB, in IP generation.
+The DE25 builds peaked at 18 to 19 GiB, in IP generation.
 
 Four Pro builds started together (two SNES, two NES) each finished in 14 to 15
 minutes with the same `core.rbf`. The lowest `MemAvailable` was 70 GiB of 125.

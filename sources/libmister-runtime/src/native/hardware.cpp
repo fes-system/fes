@@ -2674,8 +2674,8 @@ void NativeHardware::ReportPc386Floppies(std::vector<MediaUnitCapability>* units
 		unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
 			generated::FesComputerInterfaceMediaPcFloppyMajor,
 			generated::FesComputerInterfaceMediaPcFloppyMinor};
-		unit.min_bytes = generated::FesComputerPcFloppyMinBytes;
-		unit.max_bytes = generated::FesComputerPcFloppyMaxBytes;
+		unit.min_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMinBytes;
+		unit.max_bytes = driver->PcFloppyAdf() ? kAdfFloppyBytes : generated::FesComputerPcFloppyMaxBytes;
 		unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
 		unit.state = drive.loaded ? MediaUnitState::ready : MediaUnitState::empty;
 		unit.saveable = false;
@@ -2816,15 +2816,20 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
 namespace {
 // The formats fes.media.pc-floppy admits, and which of pc386's drives reads
 // each: A: is a 3.5" 1.44M drive, B: a 5.25" 1.2M one (docs/design/
-// pc386-removable-media.md, D11).
+// pc386-removable-media.md, D11). A machine that declares
+// fes.media.pc-floppy-adf reads Amiga disks in both drives and nothing else.
 struct Pc386FloppyFormat { std::uint32_t bytes; std::uint16_t cylinders, heads, sectors; std::uint8_t drives; };
-constexpr std::uint8_t kDriveA = 1, kDriveB = 2;
+constexpr std::uint8_t kDriveA = 1, kDriveB = 2, kDrivesAdf = 4;
 const Pc386FloppyFormat kPc386FloppyFormats[] = {
 	{163840, 40, 1, 8, kDriveB}, {184320, 40, 1, 9, kDriveB}, {327680, 40, 2, 8, kDriveB},
-	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {1228800, 80, 2, 15, kDriveB},
+	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {901120, 80, 2, 11, kDrivesAdf}, {1228800, 80, 2, 15, kDriveB},
 	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2949120, 80, 2, 36, 0}};
-const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes) {
-	for (const auto& format : kPc386FloppyFormats) if (format.bytes == bytes) return &format;
+// The format of an image this machine's drive reads, or none.
+const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes, std::uint8_t unit, bool adf) {
+	const std::uint8_t drive = adf ? kDrivesAdf :
+		unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB;
+	for (const auto& format : kPc386FloppyFormats)
+		if (format.bytes == bytes && (format.drives & drive)) return &format;
 	return nullptr;
 }
 std::uint64_t Pc386FloppyWindowOffset(std::uint8_t unit) {
@@ -2861,8 +2866,8 @@ Error NativeHardware::InsertPc386ReadOnlyFloppy(std::uint8_t unit, const std::st
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size);
-	if (!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	ComputerMediaSnapshot snapshot;
@@ -2916,11 +2921,13 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 		return {ErrorCode::unsupported_interface, "package has no pc386 floppy drives", "admission"};
 	if (floppies.size() > 2 || (floppies.size() == 2 && floppies[0].binding.unit == floppies[1].binding.unit))
 		return {ErrorCode::invalid_request, "one launch disk per drive", "admission"};
+	if (floppies.size() == 2 && !floppies[0].binding.write_protected && !floppies[1].binding.write_protected &&
+		floppies[0].binding.base_media_id == floppies[1].binding.base_media_id)
+		return {ErrorCode::invalid_request, "one drive may write a disk", "admission"};
 	for (const auto& floppy : floppies) {
 		const std::uint8_t unit = floppy.binding.unit;
-		const Pc386FloppyFormat* format = Pc386FloppyFormatFor(floppy.size);
 		if ((unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB) ||
-			!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+			!Pc386FloppyFormatFor(floppy.size, unit, De25Declares(descriptor, kDe25PcFloppyAdfInterfaceID)))
 			return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "admission"};
 		const MediaDataIdentity identity{descriptor.core.id, floppy.binding.game_id, floppy.binding.base_media_id,
 			kPc386FloppyNamespaceUnit};
@@ -2974,13 +2981,17 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 {
 	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
 	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
-	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size);
-	if (!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size, unit, driver->PcFloppyAdf());
+	if (!format)
 		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
 	MediaDataIdentity identity{active_context_.descriptor->core.id, binding.game_id, binding.base_media_id,
 		kPc386FloppyNamespaceUnit};
 	if (!ValidMediaDataIdentity(identity)) return {ErrorCode::invalid_request, "invalid floppy binding", "request"};
-	// No size fits both drives, so a disk's record has one drive as its writer.
+	// An Amiga disk fits both drives, but its record has one writer.
+	const Pc386Floppy& other = floppies_[unit == generated::FesComputerPcFloppyUnitA ? 1 : 0];
+	if (!binding.write_protected && other.loaded && other.file &&
+		other.identity.game_id == identity.game_id && other.identity.base_media_id == identity.base_media_id)
+		return {ErrorCode::invalid_request, "that disk is already in the other drive", "request"};
 	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
 	std::vector<unsigned char> image;
 	Error error = ReadPc386FloppyImage(path, size, binding.base_media_id, "request", &image);
@@ -4155,6 +4166,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
  if(result.error.ok()){
   menu_directory_=directory;menu_package_id_=id;
   menu_underflow_streak_=0;menu_reactivations_=0;menu_reactivation_window_start_=0;
+  menu_seen_good_=false;
   // A new configuration is a new display: forget what the old one was
   // failing with. The program itself set the settle deadline.
   menu_health_budget_logged_=false;menu_health_reactivated_for_.clear();
@@ -4165,6 +4177,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
 }
 HardwareResult NativeHardware::LoadIdle()
 {
+ menu_seen_good_=false;
  if(!menu_directory_.empty()) {
   std::unique_ptr<AdmittedCorePackage> package;Error error=AdmitCorePackage(menu_directory_,menu_package_id_,&package);
   HardwareResult result;
@@ -4441,6 +4454,7 @@ Error NativeHardware::CheckIdleDisplayHealth()
  menu_status_.live=live;menu_health_sequence_mismatch_=mismatch;menu_health_sampled_=true;
  if(changed)LogIdleDisplayLive(live);
  if(lost.empty()) {
+  NoteMenuGood();
   // A healthy read ends every streak and clears the latch, so a loss that
   // really does come back is treated as new.
   menu_health_budget_logged_=false;menu_health_settling_.clear();
@@ -4498,9 +4512,16 @@ bool NativeHardware::IdleDisplayHealthDue() const
   return false;
  return !menu_health_checked_||clock_.NowMs()-menu_health_checked_at_>=kMenuHealthIntervalMs;
 }
+void NativeHardware::NoteMenuGood()
+{
+ menu_good_until_=clock_.NowMs();
+ if(!menu_seen_good_){menu_seen_good_=true;menu_good_since_=menu_good_until_;}
+}
 bool NativeHardware::MenuReactivationAllowed()
 {
  const auto now=clock_.NowMs();
+ if(platform_==NativePlatform::de25_nano&&menu_seen_good_&&menu_good_until_-menu_good_since_>=kMenuSteadyMs)
+  menu_reactivation_window_start_=0;
  if(menu_reactivation_window_start_==0||now-menu_reactivation_window_start_>=kMenuReactivationWindowMs){
   menu_reactivation_window_start_=now;menu_reactivations_=0;
  }
@@ -4822,6 +4843,7 @@ Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& 
    menu_slot_=slot;menu_status_.displayed_sequence=sequence;menu_status_.underflows=delta;info.underflows=delta;
    menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
    if(draw.blit)menu_status_.blitted=true;
+   NoteMenuGood();
    info.clean_us=micros(clean_start,blit_start);info.blit_us=micros(blit_start,submit_start);
    info.submit_us=micros(submit_start,wait_start);
    info.scanout_wait_us=micros(wait_start,Steady::now());

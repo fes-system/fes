@@ -317,7 +317,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 `fes.computer` 1.x this host supports (a minor bump is compatible) whose image
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
-no expansion, slot card or part; an ST launch may carry its library disk. The
+no expansion, slot card or part; an ST launch may carry its library disk. A
+machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
+and floppies staged by digest and bound to the game, as an AT does, and the
+agent sends them as `ata_disk` and `floppies` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -1767,7 +1770,11 @@ package and then insert their selected medium into unit 0. A failed insertion
 is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
 (`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
 `protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
-1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:). With
+`fes.media.pc-floppy-adf` 1.0 beside it (DE25 only) the same two slots are an
+Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
+disk: selection, launch, live insertion and their messages all follow the
+declaration. Since either drive reads any ADF, one disk cannot be writable in both.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or

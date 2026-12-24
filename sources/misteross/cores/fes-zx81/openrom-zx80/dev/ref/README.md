@@ -19,9 +19,9 @@ NEWLINE. It then dumps:
 
 ## Recording
 
-`../build_probe.sh ROM.hex OUTDIR [EXTERNAL_RAM]` builds the probe bench
+`../build_probe.sh ROM.hex OUTDIR [RAM_16K]` builds the probe bench
 (`../zx80_probe_tb.cpp`) on the machine RTL with a 4 KiB ROM image, one hex
-byte per line. `EXTERNAL_RAM` 0 (the default) is 16 KiB, and 1 is the stock
+byte per line. `RAM_16K` 1 (the default) is 16 KiB, and 0 is the stock
 1 KiB. With a hex dump of Sinclair's ROM (not in this repository):
 
     OUTDIR/Vzx81_machine probe "KEYS|KEYS|..." > pN.txt

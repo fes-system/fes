@@ -1582,6 +1582,18 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==4)bad.abi.minor=0;
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
+ // fes.media.pc-floppy-adf turns the drives over to Amiga disks.
+ auto adf=d;adf.interfaces.insert(adf.interfaces.begin()+floppy+1,{"fes.media.pc-floppy-adf",1,0,true});
+ assert(CheckDe25StandardComputerContract(adf).ok());
+ assert(CheckCoreCompatibility(adf,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<4;++fault) {
+  auto bad=adf;
+  if(fault==0)bad.interfaces[floppy+1].minor=1;
+  if(fault==1)bad.interfaces[floppy+1].major=2;
+  if(fault==2)bad.interfaces[floppy+1].required=false;
+  if(fault==3)bad.interfaces.erase(bad.interfaces.begin()+floppy);       // no floppy drives
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  auto capture=d;
  capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
  assert(CheckDe25StandardComputerContract(capture).ok());
