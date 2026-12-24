@@ -74,6 +74,7 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			if err := port.Write32(bridgeComputerAudioCapCSROffset, bridgeAudioCapClearBit); err != nil {
 				return err
 			}
+			g.audioCapOverflowRemaining = 0
 			csr, err = port.Read32(bridgeComputerAudioCapCSROffset)
 			if err != nil {
 				return err
@@ -83,7 +84,15 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			}
 		}
 		level := int(csr & bridgeAudioCapLevelMask)
-		count := level
+		preLoss := g.audioCapOverflowRemaining > 0 || (csr&bridgeAudioCapOverflowBit) != 0
+		if g.audioCapOverflowRemaining == 0 && (csr&bridgeAudioCapOverflowBit) != 0 {
+			g.audioCapOverflowRemaining = level
+		}
+		limit := level
+		if preLoss && g.audioCapOverflowRemaining < limit {
+			limit = g.audioCapOverflowRemaining
+		}
+		count := limit
 		if count > maxFrames {
 			count = maxFrames
 		}
@@ -96,10 +105,15 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			dst[i*2+1] = int16(word & 0xffff)
 			got++
 		}
-		// The FIFO drops new samples once full, so the loss follows what it held.
-		if got == level && (csr&bridgeAudioCapOverflowBit) != 0 {
-			if err := port.Write32(bridgeComputerAudioCapCSROffset, bridgeAudioCapClearBit); err == nil {
-				overflowed = true
+		// Preserve the original pre-loss snapshot boundary across partial drains so
+		// post-loss samples accepted after space opens never precede the FESA gap.
+		if preLoss {
+			g.audioCapOverflowRemaining -= got
+			if g.audioCapOverflowRemaining <= 0 || got == level {
+				g.audioCapOverflowRemaining = 0
+				if err := port.Write32(bridgeComputerAudioCapCSROffset, bridgeAudioCapClearBit); err == nil {
+					overflowed = true
+				}
 			}
 		}
 		return nil

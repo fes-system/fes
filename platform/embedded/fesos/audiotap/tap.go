@@ -29,11 +29,12 @@ const (
 	pcm1Magic       uint32 = 0x314d4350 // "PCM1"
 	pcm2Magic       uint32 = 0x324d4350 // "PCM2"
 
-	ringMaxFrames  uint32 = 48000 // 1 second at 48 kHz
-	chunkFrames           = 960   // 20 ms at 48 kHz
-	liveHoldNS            = uint64(80 * time.Millisecond)
-	fifoFlushNS           = uint64(20 * time.Millisecond)
-	silenceCadence        = 20 * time.Millisecond
+	ringMaxFrames     uint32 = 48000 // 1 second at 48 kHz
+	chunkFrames              = 960   // 20 ms at 48 kHz
+	fifoScratchFrames        = 2048  // full hardware FIFO snapshot per poll
+	liveHoldNS               = uint64(80 * time.Millisecond)
+	fifoFlushNS              = uint64(20 * time.Millisecond)
+	silenceCadence           = 20 * time.Millisecond
 )
 
 // PCM1Source exposes the HPS-window slice backing the PCM1/PCM2 ring along with a
@@ -531,7 +532,7 @@ func (t *Tap) readCaptureFIFO(scratch []int16) (frames uint32, pcm []byte, monoN
 
 func (t *Tap) run(stopCh <-chan struct{}, doneCh chan<- struct{}) {
 	defer close(doneCh)
-	scratch := make([]int16, chunkFrames*protocol.AudioChannels)
+	scratch := make([]int16, fifoScratchFrames*protocol.AudioChannels)
 	nextSilence := time.Now()
 	for {
 		select {

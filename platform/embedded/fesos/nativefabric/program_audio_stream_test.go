@@ -13,6 +13,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
+	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -104,7 +105,13 @@ func TestProgramAudioStreamMisterShellFIFOAndPCM2Priority(t *testing.T) {
 		t.Fatalf("drv.Start: %v", err)
 	}
 
-	svc := &ProgramService{state: &programService{}}
+	svc := &ProgramService{state: &programService{
+		// Simulate Nano builds that register a PR-shell session at startup and
+		// leave the pointer non-nil after PR-shell shutdown.
+		prShellSession: &prshell.Session{},
+		prShellActive:  false,
+		prShellRunning: false,
+	}}
 	defer svc.state.stopAudioTap()
 	svc.state.setMisterShellAudio(drv)
 

@@ -108,13 +108,15 @@ func TestBridgeGPAudioCaptureDrainClearAndLegacy(t *testing.T) {
 		t.Fatalf("partial overflow drain got n=%d status=%v writes=%+v, want 2/ok/0", n, status, io.writes)
 	}
 
-	// Draining the remaining frame with overflow bit set clears CSR and reports AudioCaptureOverflowed.
+	// Draining the remaining pre-loss frame with overflow bit set clears CSR and
+	// reports AudioCaptureOverflowed even if a post-loss frame arrived in between.
+	io.queue = append(io.queue, 0x00070008)
 	n, status = gp.ReadAudioCapturePCM(dst, false)
 	if status != AudioCaptureOverflowed || n != 1 || len(io.writes) != 1 ||
 		io.writes[0].offset != bridgeComputerAudioCapCSROffset || io.writes[0].value != bridgeAudioCapClearBit {
 		t.Fatalf("full overflow drain got n=%d status=%v writes=%+v, want 1/overflowed/1 clear", n, status, io.writes)
 	}
 	if dst[0] != 5 || dst[1] != 6 {
-		t.Fatalf("unexpected overflow tail sample: %v", dst[:2])
+		t.Fatalf("unexpected overflow tail sample (post-loss leaked?): %v", dst[:2])
 	}
 }

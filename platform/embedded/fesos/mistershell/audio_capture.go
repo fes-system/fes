@@ -39,6 +39,7 @@ func (d *Driver) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell
 			if err := io.Write32(g.FesMisterShellAudioCapCsrOffset, g.FesMisterShellAudioCapClear); err != nil {
 				return err
 			}
+			d.audioCapOverflowRemaining = 0
 			csr, err = io.Read32(g.FesMisterShellAudioCapCsrOffset)
 			if err != nil {
 				return err
@@ -48,7 +49,15 @@ func (d *Driver) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell
 			}
 		}
 		level := int(csr & g.FesMisterShellAudioCapLevelMask)
-		count := level
+		preLoss := d.audioCapOverflowRemaining > 0 || (csr&g.FesMisterShellAudioCapOverflow) != 0
+		if d.audioCapOverflowRemaining == 0 && (csr&g.FesMisterShellAudioCapOverflow) != 0 {
+			d.audioCapOverflowRemaining = level
+		}
+		limit := level
+		if preLoss && d.audioCapOverflowRemaining < limit {
+			limit = d.audioCapOverflowRemaining
+		}
+		count := limit
 		if count > maxFrames {
 			count = maxFrames
 		}
@@ -61,10 +70,15 @@ func (d *Driver) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, prshell
 			dst[i*2+1] = int16(word & 0xffff)
 			got++
 		}
-		// The FIFO drops new samples once full, so the loss follows what it held.
-		if got == level && (csr&g.FesMisterShellAudioCapOverflow) != 0 {
-			if err := io.Write32(g.FesMisterShellAudioCapCsrOffset, g.FesMisterShellAudioCapClear); err == nil {
-				overflowed = true
+		// Preserve the original pre-loss snapshot boundary across partial drains so
+		// post-loss samples accepted after space opens never precede the FESA gap.
+		if preLoss {
+			d.audioCapOverflowRemaining -= got
+			if d.audioCapOverflowRemaining <= 0 || got == level {
+				d.audioCapOverflowRemaining = 0
+				if err := io.Write32(g.FesMisterShellAudioCapCsrOffset, g.FesMisterShellAudioCapClear); err == nil {
+					overflowed = true
+				}
 			}
 		}
 		return nil

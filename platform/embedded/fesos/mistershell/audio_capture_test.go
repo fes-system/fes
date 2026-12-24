@@ -68,7 +68,8 @@ func TestDriverReadAudioCapturePCM(t *testing.T) {
 		t.Fatalf("clearFirst got n=%d st=%v clears=%d, want 0/ok/1", n, st, io.audioCapClears)
 	}
 
-	// Overflow bit reports OK on partial drain and Overflowed (+ clear) once drained.
+	// Overflow bit reports OK on partial drain and preserves the original pre-loss
+	// boundary even if post-loss samples arrive before the final drain.
 	io.audioCapFIFO = []uint32{0x00010002, 0x00030004, 0x00050006}
 	io.audioCapOverflow = true
 	io.audioCapClears = 0
@@ -77,12 +78,16 @@ func TestDriverReadAudioCapturePCM(t *testing.T) {
 	if st != prshell.AudioCaptureOK || n != 2 || io.audioCapClears != 0 {
 		t.Fatalf("partial overflow got n=%d st=%v clears=%d, want 2/ok/0", n, st, io.audioCapClears)
 	}
+	// Simulate a post-loss sample entering the FIFO after space freed up.
+	io.mu.Lock()
+	io.audioCapFIFO = append(io.audioCapFIFO, 0x00070008)
+	io.mu.Unlock()
 	n, st = drv.ReadAudioCapturePCM(dst, false)
 	if st != prshell.AudioCaptureOverflowed || n != 1 || io.audioCapClears != 1 {
 		t.Fatalf("full overflow got n=%d st=%v clears=%d, want 1/overflowed/1", n, st, io.audioCapClears)
 	}
 	if dst[0] != 5 || dst[1] != 6 {
-		t.Fatalf("unexpected overflow tail: %v", dst[:2])
+		t.Fatalf("unexpected overflow tail (post-loss leaked?): %v", dst[:2])
 	}
 
 	// Lock contention reports AudioCaptureBusy without touching MMIO.

@@ -107,8 +107,9 @@ func (p *programService) stopAudioTap() {
 func (p *programService) readFPGAAudioCapture(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus) {
 	p.viewMu.Lock()
 	sess := p.prShellSession
+	prActive := p.prShellActive && p.prShellRunning
 	p.viewMu.Unlock()
-	if sess != nil {
+	if sess != nil && prActive {
 		return sess.ReadAudioCapturePCM(dst, clearFirst)
 	}
 	if !p.audioDriverMu.TryLock() {
