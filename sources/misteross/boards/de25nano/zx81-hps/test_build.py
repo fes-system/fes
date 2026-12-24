@@ -51,8 +51,8 @@ class HpsZX81BuildTests(unittest.TestCase):
         self.assertIn(b"DEPTH = 16384;", mif)
         self.assertIn(b"3FFF: FF;", mif)
         sources = MB.capture_standard()
-        machine = "sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv"
-        sources[machine] = sources[machine].replace(b".address_a({1'b0, rom_a[12]", b".address_a({1'b1, rom_a[12]")
+        machine = "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv"
+        sources[machine] = sources[machine].replace(b".address_a({1'b0, rom_address}", b".address_a({1'b1, rom_address}")
         with mock.patch.object(MB, "capture_standard", return_value=sources):
             with self.assertRaisesRegex(ValueError, "reachable firmware window"):
                 MB.prepare_standard_component(self.root / "wrong-window")

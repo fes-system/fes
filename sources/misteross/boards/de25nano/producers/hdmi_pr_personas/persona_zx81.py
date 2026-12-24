@@ -68,7 +68,7 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_de25_raw_capture_dyn.v",
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         BOARD / "shared-rtl/fes_computer_mailbox.v",
-        BOARD / "shared-rtl/zx81_machine.sv",
+        ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
         BOARD / "shared-rtl/zx81_machine_clock.v",
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_keyboard.v",
         ROOT / "sources/misteross/cores/fes-zx81/rtl/zx81_model.vh",
