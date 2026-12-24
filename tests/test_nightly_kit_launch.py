@@ -96,6 +96,56 @@ class FrozenWorkerTest(unittest.TestCase):
             request["policy_main"] = policy
             self.assertEqual(launch().stdout, b"corrected:artifact")
 
+    def test_distribution_request_sets_its_pins_before_the_validator_loads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = root / ".local/share/fes-qualification"
+            store.mkdir(parents=True)
+            repo, pins = store / "fes-system", root / "fes-distribution"
+            env = dict(os.environ, HOME=directory, PATH=f"{root}:{os.environ['PATH']}")
+            (root / "ssh").write_text('#!/bin/sh\ncat "$HOME/request.json"\n')
+            (root / "ssh").chmod(0o755)
+
+            def git(path, *args):
+                return subprocess.check_output(["git", "-C", path, *args], env=env, text=True).strip()
+
+            for path in (repo, pins):
+                path.mkdir()
+                git(path, "init", "-q", "-b", "main")
+                git(path, "config", "user.name", "test")
+                git(path, "config", "user.email", "test@example.com")
+            (pins / "pins.txt").write_text("distribution pins\n")
+            git(pins, "add", ".")
+            git(pins, "commit", "-qm", "pins")
+            worker = repo / "scripts/powerboat/nightly-kit-worker.py"
+            worker.parent.mkdir(parents=True)
+            # The validator reads FES_DISTRIBUTION when it is imported, as cores.py does.
+            (repo / "scripts/core_dev_accept.py").write_text(
+                "import os\nfrom pathlib import Path\n"
+                "PINS = (Path(os.environ.get('FES_DISTRIBUTION', '/nonexistent')) / 'pins.txt').read_bytes()\n")
+            worker.write_text("import core_dev_accept\ndef accept(binding): return core_dev_accept.PINS\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "worker")
+            git(repo, "remote", "add", "origin", str(repo))
+            request = dict(main=git(repo, "rev-parse", "HEAD"), distribution=git(pins, "rev-parse", "HEAD"), hil={})
+
+            def launch():
+                data = (json.dumps(request, sort_keys=True, separators=(",", ":")) + "\n").encode()
+                (root / "request.json").write_text(json.dumps(dict(request=request)))
+                return subprocess.run(
+                    [sys.executable, "-I", "-B", "-c",
+                     "import runpy, sys\nmodule = runpy.run_path(sys.argv[1])\n"
+                     "module['launch'].__globals__['DISTRIBUTION_URL'] = sys.argv[2]\n"
+                     "module['launch'](sys.argv[3])", LAUNCHER, str(pins), hashlib.sha256(data).hexdigest()],
+                    env=env, capture_output=True)
+
+            result = launch()
+            self.assertEqual((result.returncode, result.stdout), (0, b"distribution pins\n"), result.stderr)
+            request["distribution"] = "f" * 40
+            self.assertNotEqual(launch().returncode, 0)
+            request["distribution"] = "not a commit"
+            self.assertIn(b"invalid distribution commit", launch().stderr)
+
     def test_concurrent_requests_fetch_one_at_a_time(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
