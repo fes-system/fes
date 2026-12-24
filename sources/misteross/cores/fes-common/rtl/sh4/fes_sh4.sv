@@ -3517,15 +3517,17 @@ gapc_cpu_roles gapc_roles (
         end
     end
 
+    wire [1:0] store_lane = p4_base[1:0] + direct_offset[1:0];
+
     // Store data becomes live only when the sequencer issues a checked
     // request. Capture the ordinary and paired operands on their own edges.
     always_ff @(posedge clk) begin
         if (in_stage(stage, EXECUTE)) begin
             data_wdata <= fp_mem ? (fp_pair ? fp_source[63:32] : fp_source[31:0]) :
-                          (system_store ? system_store_value : b) << {effective_addr[1:0], 3'b000};
+                          (system_store ? system_store_value : b) << {store_lane, 3'b000};
             case (size)
-                BYTE: data_wstrb <= ordinary_store ? 4'b0001 << effective_addr[1:0] : 4'b0;
-                WORD: data_wstrb <= ordinary_store ? 4'b0011 << effective_addr[1:0] : 4'b0;
+                BYTE: data_wstrb <= ordinary_store ? 4'b0001 << store_lane : 4'b0;
+                WORD: data_wstrb <= ordinary_store ? 4'b0011 << store_lane : 4'b0;
                 default: data_wstrb <= ordinary_store ? 4'b1111 : 4'b0;
             endcase
         end else if (in_stage(stage, FP_SECOND)) begin

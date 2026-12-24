@@ -446,9 +446,11 @@ module fes_icache_validity_banks (
     // lookup mask, even if port A writes the same line on this edge.
     // The subsequent clear commits that invalidation. An intervening local
     // update of the pending line replaces the old invalidation normally.
-    wire write_local=update && !reset && !invalidate_all;
+    // A reset or invalidate-all retires every row via group_live.
+    // Let an in-flight update finish at port A even on that edge.
+    // A row cannot go live again until all 16 lanes are overwritten.
     wire initialize_row=update_value && !group_live[update_index[7:4]];
-    wire initialize=write_local && initialize_row;
+    wire initialize=update && initialize_row;
     // Only the lane selected by clear_index can write port B. Compare
     // the two global indices once rather than qualifying all 16 banks
     // with separate update-lane tests.
@@ -486,7 +488,7 @@ module fes_icache_validity_banks (
     for (genvar n=0;n<16;n++) begin : bank
         localparam logic [3:0] LANE=4'(n);
         wire update_lane=initialize_row || LANE==update_index[3:0];
-        wire local_write=write_local && update_lane;
+        wire local_write=update && update_lane;
         // An inactive row always returns zero through zero_q. Its
         // physical read can proceed without waiting on the row bitmap.
         // The bank is fixed here. Suppress a pending clear using its

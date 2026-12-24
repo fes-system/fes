@@ -2614,6 +2614,40 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
                 dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000)
             else $fatal(1, "Reset failed to cancel the overlapping rows");
 
+        // Cancel FIPR and each of the four finite FTRV results on the
+        // exact edge the shared packer would return it. The write port
+        // must ignore the old result even for a single reset edge.
+        for (int stop_at = 0; stop_at <= 4; stop_at++) begin
+            int replies;
+            logic [31:0] saved_fr11;
+            saved_fr11 = dut.fpu_regs.fr_odd[5];
+            image = '{default:32'h0009_0009};
+            emit('h00, stop_at == 0 ? 16'hf9ed : 16'hf5fd);
+            start_bus();
+            replies = 0;
+            while (!(dut.dot_pair.fin_done && replies == (stop_at == 0 ? 0 : stop_at - 1)) &&
+                   fault == 0 && cycle < 100) begin
+                if (dut.dot_pair.fin_done)
+                    replies++;
+                @(negedge clk);
+            end
+            assert (fault == 0 && cycle < 100 && (dut.fp_dot_low_done || dut.fp_dot_high_done))
+                else $fatal(1, "Missing dot return at reset case %0d", stop_at);
+            reset = 1;
+            @(negedge clk);
+            reset = 0;
+            ext_mem = '{default:32'h0009_0009};
+            repeat (16) begin
+                assert (!dut.fp_dot_low_done && !dut.fp_dot_high_done && !dut.fp_write_register &&
+                        !dut.matrix_pending && !dut.matrix_upper_due &&
+                        dut.fpu_regs.fr_odd[5] == saved_fr11 &&
+                        dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&
+                        dut.fpu_regs.fr_even[3] == 'h3f80_0000 && dut.fpu_regs.fr_odd[3] == 'h4080_0000)
+                    else $fatal(1, "Stale dot completion after reset case %0d", stop_at);
+                @(negedge clk);
+            end
+        end
+
         // A special row can finish term 3 before the other row even
         // accepts it (DN=0, minsub * minsub in term 2). Exercise both
         // physical lanes and require precise invalid handling before writes.

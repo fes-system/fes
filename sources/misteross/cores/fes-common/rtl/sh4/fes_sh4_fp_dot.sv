@@ -313,7 +313,10 @@ module fes_sh4_fp_dot_finish (
     // extreme underflow and cancellation require further shifts.
     wire finish = result_exp >= 1 && (result_exp <= 2 || |magnitude[31:28]);
     assign ready = !busy || finish;
-    assign done = !reset && pack_valid;
+    // Match local_done in the two row units. A synchronous reset
+    // discards this result at the consumer and clears pack_valid on
+    // the same edge. Keep reset out of the CPU completion decision.
+    assign done = pack_valid;
     assign zero = accum == 0;
     assign carry = rounded_value[24];
     assign tiny = rounded_exp == 1 && !(carry || rounded_value[23]);
