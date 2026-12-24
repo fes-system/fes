@@ -1,6 +1,7 @@
 package rooms
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/fes-system/fes/sources/software/internal/coreinfo"
 	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // scannedServices records the library windows Home reads and fails the first
@@ -164,6 +166,82 @@ func TestHomeKeepsAFailedScannedCountUnknown(t *testing.T) {
 			}
 			if got := familyGames(t, r, "zx81"); got != "1 game" {
 				t.Fatalf("another machine's count = %q", got)
+			}
+		})
+	}
+}
+
+// tileLine is the text in the bottom line of the SYSTEMS wall's first tile,
+// left to right. It fails when the tile cuts one short.
+func tileLine(t *testing.T, f Frame) []string {
+	t.Helper()
+	i := slices.IndexFunc(f.Hits, func(h Hit) bool { return h.ID == "tile:1" })
+	if i < 0 {
+		return nil
+	}
+	tile, line := f.Hits[i], []Op(nil)
+	for _, op := range f.Ops {
+		if op.Kind == OpText && op.Text != "" && op.X >= tile.X && op.X <= tile.X+tile.W && op.Y >= tile.Y+tile.H*3/4 && op.Y < tile.Y+tile.H {
+			line = append(line, op)
+		}
+	}
+	slices.SortFunc(line, func(a, b Op) int { return cmp.Compare(a.X, b.X) })
+	var texts []string
+	for _, op := range line {
+		if w := gfx.MeasureTextWeight(op.Text, op.Size, op.Face); op.MaxW > 0 && w > op.MaxW {
+			t.Errorf("%q is %d wide in a place of %d", op.Text, w, op.MaxW)
+		}
+		texts = append(texts, op.Text)
+	}
+	return texts
+}
+
+// A tile never cuts its game count short: "1..." for 120 games would be
+// another number. Without room for the words it has the number alone, and the
+// PORT badge gives way to a number that needs its place.
+func TestHomeTileShowsItsWholeCount(t *testing.T) {
+	for _, tc := range []struct {
+		class string
+		games int
+		want  []string
+	}{
+		{"handheld", 0, []string{"0", "PORT"}},
+		{"handheld", 1, []string{"1", "PORT"}},
+		{"handheld", 9999, []string{"9999", "PORT"}},
+		{"handheld", 12345, []string{"12345"}},
+		{"computer", 0, []string{"No games"}},
+		{"computer", 12, []string{"12 games"}},
+		{"computer", 1234, []string{"1234"}},
+	} {
+		t.Run(fmt.Sprintf("%s with %d", tc.class, tc.games), func(t *testing.T) {
+			games := make([]hostclient.Game, tc.games)
+			for i := range games {
+				if tc.class == "handheld" {
+					games[i] = scannedGame(fmt.Sprintf("gb-%d", i), "gb")
+				} else {
+					games[i] = titleEntry(fmt.Sprintf("apple-%d", i), "fes.apple2")
+				}
+			}
+			svc := &scannedServices{}
+			svc.setGames(games...)
+			r := newRoom(t, examplePack(t, "example.home"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{gameBoyCore}}, CorePresentations: presentationsWithGameBoy, Width: 1280, Height: 720, ReducedMotion: true})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(r.Close)
+			r.Input("filter_next")
+			if tc.class == "handheld" {
+				for _, key := range []string{"left", "down", "down"} {
+					r.Input(key)
+				}
+			}
+			var got []string
+			stepUntil(t, r, func(f Frame) bool {
+				got = tileLine(t, f)
+				return len(got) > 0 && got[0] != "PORT" // the badge alone: not counted yet
+			})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("the tile says %q, want %q", got, tc.want)
 			}
 		})
 	}
