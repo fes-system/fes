@@ -18,10 +18,13 @@ import (
 // payload size and digest to the bytes they opened; protocol projections reuse
 // it so they cannot drift from package admission semantics.
 func ValidateDescriptor(d Descriptor) error {
-	if d.Format != 2 && d.Format != 3 && d.Format != 4 && d.Format != 5 {
+	if d.Format != 2 && d.Format != 3 && d.Format != 4 && d.Format != 5 && d.Format != 6 {
 		return errors.New("core package: unsupported format")
 	}
 	if err := validateStaticExpansion(d); err != nil {
+		return err
+	}
+	if err := validateFormat6Declarations(d); err != nil {
 		return err
 	}
 	if (d.Format == 3) != (d.ROM != nil) {
@@ -89,7 +92,7 @@ func ValidateDescriptor(d Descriptor) error {
 		return err
 	}
 	knownTarget := d.Target.Platform == "de10_nano" && d.Target.Device == "5CSEBA6U23I7" ||
-		(d.Format == 2 || d.Format == 5 || nanoROM(d)) &&
+		(d.Format == 2 || d.Format == 5 || d.Format == 6 || nanoROM(d)) &&
 			d.Target.Platform == "de25_nano" && d.Target.Device == "A5EB013BB23BE4SCS"
 	if !knownTarget {
 		return errors.New("core package: unsupported target")
@@ -336,18 +339,19 @@ func packageIdentity(manifest, payload []byte, maps ...[]byte) string {
 	if len(maps) == 1 {
 		mapping = maps[0]
 	}
-	if mapping != nil {
+	var header struct {
+		Format int64 `toml:"format"`
+	}
+	_ = toml.Unmarshal(manifest, &header)
+	if header.Format == 6 {
+		domain = "FES-CORE-PACKAGE-6\n"
+	} else if mapping != nil {
 		domain = "FES-CORE-PACKAGE-3\n"
-		var header struct {
-			Format int64 `toml:"format"`
+		if header.Format == 4 {
+			domain = "FES-CORE-PACKAGE-4\n"
 		}
-		if err := toml.Unmarshal(manifest, &header); err == nil {
-			if header.Format == 4 {
-				domain = "FES-CORE-PACKAGE-4\n"
-			}
-			if header.Format == 5 {
-				domain = "FES-CORE-PACKAGE-5\n"
-			}
+		if header.Format == 5 {
+			domain = "FES-CORE-PACKAGE-5\n"
 		}
 	}
 	_, _ = digest.Write([]byte(domain))

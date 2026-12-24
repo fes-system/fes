@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One bounded Kit D25 claim (J8G or CBL, --kit): a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
+"""One bounded Kit D25 claim (J8G or CBL, --kit, or the kit the pool chose): a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
 
 A core-only diagnostic timing run. It is not issue #40 qualification, installs no kit-software
 bundle and changes no image or boot configuration. The kits are interchangeable here: J8G is off
@@ -37,6 +37,7 @@ import datetime
 import fcntl
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,7 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+import zlib
 
 HERE = Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
@@ -167,6 +169,25 @@ FORBIDDEN_BASE = (
     r"|\bdd\b[^|;&]*\bof=/dev/(?!null\b)|\brm\s|\bmv\s|>\s*/(?!dev/null\b)")
 
 
+def add_joined_kit(baseline, serial):
+    """Add the kit that joined the pool by itself (kit_join.py) to KITS from the record the pool hands
+    over, and return its name there. Only the pool can choose such a kit: it checks its developer mode."""
+    record = json.loads(Path(baseline).read_text())
+    if not isinstance(record.get("joined"), dict) or record.get("serial") != serial:
+        raise ValueError("not this joined kit's record")
+    name = serial[-3:].upper()
+    if name in KITS or record["kit_id"] != f"de25-{name.lower()}":
+        raise ValueError(f"unexpected kit name {name}")
+    if not re.fullmatch(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", record["mac"]) or not record["target_id"]:
+        raise ValueError("incomplete identity")
+    KITS[name] = {"kssh": name, "kit_id": record["kit_id"], "serial": serial, "target_id": record["target_id"],
+                  "address": str(ipaddress.ip_address(record["address"])), "mac": record["mac"],
+                  # The port hil-de25-core.sh gives a kit that is not in its own table.
+                  "api": f"127.0.0.1:{19900 + zlib.crc32(serial.encode()) % 500}",
+                  "baseline": Path(baseline), "joined": True}
+    return name
+
+
 def use_kit(name):
     """Bind this module's kit globals to one kit. The guard then refuses any line that names another
     kit: its serial, its short name, its kssh target or its address."""
@@ -174,7 +195,7 @@ def use_kit(name):
     kit = KITS[name]
     KIT_NAME, KIT, KIT_ID, SERIAL = name, kit["kssh"], kit["kit_id"], kit["serial"]
     TARGET_ID, ADDRESS, MAC, API, BASELINE = kit["target_id"], kit["address"], kit["mac"], kit["api"], kit["baseline"]
-    STATUS = KIT_STATUS / f"de25-{SERIAL}-STATUS.md"
+    STATUS = KIT_STATUS / f"{'joined-' if kit.get('joined') else ''}de25-{SERIAL}-STATUS.md"
     LOCKS = (KIT_STATUS / f"de25-{SERIAL}-STATUS.lock", KIT_STATUS / f"de25-{SERIAL}-STATUS.md.lock")
     others = [KITS[other] | {"name": other} for other in KITS if other != name]
     names = [re.escape(o["serial"]) for o in others]
@@ -1088,10 +1109,12 @@ def main(argv=None):
     OWNER = args.owner or os.environ.get("DE25_OWNER") or DEFAULT_OWNER
     if os.environ.get(POOL_HELD) == "1":
         # The pool chose the kit. Its ledger locks are held by the pool for the whole command.
-        held = [name for name, kit in KITS.items() if kit["serial"] == os.environ.get("DE25_SERIAL")]
-        if not held:
-            parser.error(f"{POOL_HELD}=1 without a DE25_SERIAL this runner knows")
-        args.kit = held[0]
+        serial = os.environ.get("DE25_SERIAL", "")
+        held = [name for name, kit in KITS.items() if kit["serial"] == serial]
+        try:
+            args.kit = held[0] if held else add_joined_kit(os.environ.get("DE25_RESTORE_BASELINE", ""), serial)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            parser.error(f"{POOL_HELD}=1 without a DE25_SERIAL this runner knows ({error})")
     use_kit(args.kit)
     args.evidence = args.evidence.resolve()
     env_run_dir = os.environ.get("DE25_RUN_DIR", "")

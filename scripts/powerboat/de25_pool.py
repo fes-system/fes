@@ -38,7 +38,9 @@ screen shows ``--owner`` while the job runs.
 
 ``kit_join.py`` adds kits in developer mode by itself. Such a joined kit has no
 serial console, no HDMI capture and no runner that knows it by name, so it takes
-only jobs that pass ``--joined-kits`` or name it with ``--kit``.
+only jobs that pass ``--joined-kits`` or name it with ``--kit``. Its ledger is
+``joined-de25-<SERIAL>-STATUS.md``, which older copies of this file do not see:
+they would give it to any job.
 
 Every job's conditions (kit CPU, network and open streams) are recorded by
 ``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
@@ -92,7 +94,9 @@ DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
 SHORT_OVERRIDES: dict[str, str] = {}
-_STATUS_FILE_RE = re.compile(r"^de25-([A-Za-z0-9]+)-STATUS\.md$")
+_RECOVERY_GUIDANCE = ("Wait for automated recovery (usually about 15 minutes). "
+                      "Request a manual power cycle only if no reboot path remains.")
+_STATUS_FILE_RE = re.compile(r"^(joined-)?de25-([A-Za-z0-9]+)-STATUS\.md$")
 
 
 def _parse_kit_tokens(raw: str) -> set[str]:
@@ -158,32 +162,29 @@ def _restore_baseline_path(serial: str, bdir: Path) -> str:
     return str(candidate)
 
 
-def _joined_record(path: str) -> dict | None:
-    """What kit_join.py noted about a kit that joined by itself, else None."""
+def _joined_mac(path: str) -> str:
+    """The MAC address that kit_join.py recorded, or "" which no kit has."""
     try:
-        record = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    joined = record.get("joined") if isinstance(record, dict) else None
-    return joined if isinstance(joined, dict) else None
+        return str(json.loads(Path(path).read_text())["joined"]["mac"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _build_board(serial: str, status_dir: Path,
                  ldir: Path | None = None,
-                 bdir: Path | None = None) -> dict:
+                 bdir: Path | None = None, *, joined: bool = False) -> dict:
     short = short_name(serial)
     kit_id = f"de25-{short.lower()}"
     resolved_ldir = ldir if ldir is not None else locks_dir()
     restore_baseline = _restore_baseline_path(serial, bdir if bdir is not None else baselines_dir())
-    joined = _joined_record(restore_baseline)
     return {
         "kit_id": kit_id,
         "short": short,
         "serial": serial,
-        "joined": joined,
-        "capture_capable": joined is None and _capture_capable_for(serial, short, kit_id),
-        "capabilities": frozenset({"ssh", "network_video"} | ({"serial"} if joined is None else set())),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
-        "status": status_dir / f"de25-{serial}-STATUS.md",
+        "joined": {"mac": _joined_mac(restore_baseline)} if joined else None,
+        "capture_capable": not joined and _capture_capable_for(serial, short, kit_id),
+        "capabilities": frozenset({"ssh", "network_video"} | (set() if joined else {"serial"})),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "status": status_dir / f"{'joined-' if joined else ''}de25-{serial}-STATUS.md",
         "locks": (
             status_dir / f"de25-{serial}-STATUS.lock",
             status_dir / f"de25-{serial}-STATUS.md.lock",
@@ -212,7 +213,7 @@ def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, di
     except OSError:
         entries = None
     if entries is not None:
-        serials: list[str] = []
+        joined_by_serial: dict[str, bool] = {}
         for entry in entries:
             match = _STATUS_FILE_RE.fullmatch(entry.name)
             try:
@@ -220,8 +221,10 @@ def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, di
             except OSError:
                 is_file = False
             if match and is_file:
-                serials.append(match.group(1))
-        return {serial: _build_board(serial, sdir, ldir, bdir) for serial in sorted(serials)}
+                # A kit registered by hand wins over a file for the same serial.
+                joined_by_serial[match.group(2)] = bool(match.group(1)) and joined_by_serial.get(match.group(2), True)
+        return {serial: _build_board(serial, sdir, ldir, bdir, joined=joined)
+                for serial, joined in sorted(joined_by_serial.items())}
     if explicit:
         return {}
     return {serial: _build_board(serial, sdir, ldir, bdir) for serial in DEFAULT_SERIALS}
@@ -413,7 +416,7 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
                     boards: Mapping[str, dict] | None = None, *, joined_kits: bool = False) -> tuple[str, ...]:
     """Return board order for a job; unspecified needs require physical HDMI capture.
 
-    ``joined_kits`` adds the kits that joined by themselves, after the others.
+    ``joined_kits`` adds the kits that joined by themselves, before the capture kit.
     """
     mode = _normalize_video_need(needs_video)
     active = boards if boards is not None else _boards()
@@ -425,11 +428,12 @@ def eligible_boards(needs_video: bool | str | None = None, switch: str | None = 
     else:
         needed = {"serial", "ssh"}
     names = [n for n in active if needed <= board_capabilities(n, sw, boards=active)]
-    if mode != "hdmi":  # keep the HDMI capture kit free for scanout/HDMI-audio jobs
-        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
+    if mode != "hdmi":
         if joined_kits:
             names += [n for n in active if active[n].get("joined")
                       and needed - {"serial"} <= board_capabilities(n, sw, boards=active)]
+        # Keep the HDMI capture kit free for scanout/HDMI-audio jobs.
+        names.sort(key=lambda n: "hdmi_capture" in board_capabilities(n, sw, boards=active))
     return tuple(names)
 
 
@@ -574,7 +578,7 @@ def _keep_out(board: dict) -> str:
     read = f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi"
     joined = board.get("joined")
     if joined:
-        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(str(joined.get("mac")))} ] && {read}'
+        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(joined["mac"])} ] && {read}'
     answer = _on_kit(board, read)
     if not answer or not answer.strip():
         if not joined:
@@ -1369,7 +1373,7 @@ def _release_text(board: dict, name: str, rc, end: str, command=None, *,
         if veto:
             return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
                     f"child wrote FREE but restore evidence failed ({veto}). "
-                    f"Needs a human restore check before the kit is FREE.\n")
+                    f"{_RECOVERY_GUIDANCE}\n")
         return ""  # the child runner already verified restore and released FREE
     # LAN-663 (Deano 2026-12-17): a non-zero job rc is not a restore failure when
     # this invocation's own evidence proves the restore (verification all-pass,
@@ -1409,7 +1413,7 @@ def _release_text(board: dict, name: str, rc, end: str, command=None, *,
         reason = "child exited non-zero without verified restore or explicit no-mutation state"
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
-                f"{reason}. Needs a human restore check before the kit is FREE.\n")
+                f"{reason}. {_RECOVERY_GUIDANCE}\n")
     if verified and rc not in (0, None):
         return _free_line(board, end, f"restore_verified=true job_rc={rc}")
     if preflight:

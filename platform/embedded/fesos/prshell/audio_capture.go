@@ -15,6 +15,7 @@ const (
 	bridgeAudioCapMagicShift               = 16
 	bridgeAudioCapMagic             uint32 = 0x4143
 	bridgeAudioCapClearBit          uint32 = 0x01
+	bridgeAudioCapOverflowBit       uint32 = 0x4000
 	bridgeAudioCapLevelMask         uint32 = 0x0fff
 )
 
@@ -28,6 +29,9 @@ const (
 	AudioCaptureBusy
 	// AudioCaptureOK indicates a healthy 0x4143 FIFO poll (even when 0 frames were queued).
 	AudioCaptureOK
+	// AudioCaptureOverflowed indicates the FIFO had overflowed before this drain completed
+	// and was cleared after draining all queued samples so subsequent reads mark a gap.
+	AudioCaptureOverflowed
 )
 
 var errAudioCaptureUnsupported = errors.New("prshell: audio capture FIFO unsupported")
@@ -57,6 +61,7 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 	}
 
 	got := 0
+	overflowed := false
 	readFn := func(port BridgeMMIO) error {
 		csr, err := port.Read32(bridgeComputerAudioCapCSROffset)
 		if err != nil {
@@ -69,6 +74,7 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			if err := port.Write32(bridgeComputerAudioCapCSROffset, bridgeAudioCapClearBit); err != nil {
 				return err
 			}
+			g.audioCapOverflowRemaining = 0
 			csr, err = port.Read32(bridgeComputerAudioCapCSROffset)
 			if err != nil {
 				return err
@@ -78,10 +84,19 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			}
 		}
 		level := int(csr & bridgeAudioCapLevelMask)
-		if level > maxFrames {
-			level = maxFrames
+		preLoss := g.audioCapOverflowRemaining > 0 || (csr&bridgeAudioCapOverflowBit) != 0
+		if g.audioCapOverflowRemaining == 0 && (csr&bridgeAudioCapOverflowBit) != 0 {
+			g.audioCapOverflowRemaining = level
 		}
-		for i := 0; i < level; i++ {
+		limit := level
+		if preLoss && g.audioCapOverflowRemaining < limit {
+			limit = g.audioCapOverflowRemaining
+		}
+		count := limit
+		if count > maxFrames {
+			count = maxFrames
+		}
+		for i := 0; i < count; i++ {
 			word, err := port.Read32(bridgeComputerAudioCapPopOffset)
 			if err != nil {
 				break
@@ -89,6 +104,17 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 			dst[i*2] = int16(word >> 16)
 			dst[i*2+1] = int16(word & 0xffff)
 			got++
+		}
+		// Preserve the original pre-loss snapshot boundary across partial drains so
+		// post-loss samples accepted after space opens never precede the FESA gap.
+		if preLoss {
+			g.audioCapOverflowRemaining -= got
+			if g.audioCapOverflowRemaining <= 0 || got == level {
+				g.audioCapOverflowRemaining = 0
+				if err := port.Write32(bridgeComputerAudioCapCSROffset, bridgeAudioCapClearBit); err == nil {
+					overflowed = true
+				}
+			}
 		}
 		return nil
 	}
@@ -101,6 +127,9 @@ func (g *BridgeGP) ReadAudioCapturePCM(dst []int16, clearFirst bool) (int, Audio
 	}
 	if err != nil {
 		return 0, AudioCaptureUnavailable
+	}
+	if overflowed {
+		return got, AudioCaptureOverflowed
 	}
 	return got, AudioCaptureOK
 }

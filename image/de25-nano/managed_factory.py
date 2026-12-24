@@ -15,6 +15,7 @@ import subprocess
 import tempfile
 import tomllib
 
+import flash_setup
 import managed_base as base
 from scripts import image_artifacts
 
@@ -24,6 +25,8 @@ NATIVE = ROOT / 'image/buildroot/board/fogcast-target'
 EXTRA = ROOT / 'image/scripts/native-extra-cores.sh'
 INPUTS = 'base-inputs.json'
 LOCK = 'native-runtime.inputs.lock.toml'
+FLASH_SETUP = 'flash-setup'  # the optional input, in the output directory
+FLASH_PROGRAM = 'fes-flash-setup-linux-aarch64'
 
 
 def save(path, value):
@@ -34,8 +37,10 @@ def recipe_key(root=ROOT):
     value = hashlib.sha256(b'FES-DE25-MANAGED-FACTORY-1\n' + base.recipe_key(root).encode())
     for name in ('image/scripts/native-extra-cores.sh', 'image/scripts/native-video-parts.sh',
                  'image/scripts/verify-native-runtime-inputs.sh', 'scripts/image_artifacts.py',
-                 'scripts/build.py', 'scripts/recipes.py'):
-        value.update(name.encode() + b'\0' + (Path(root) / name).read_bytes())
+                 'scripts/build.py', 'scripts/recipes.py', 'scripts/de25_flash_table.py'):
+        # A recorded producer can predate the flash setup.
+        if (Path(root) / name).is_file() or name != 'scripts/de25_flash_table.py':
+            value.update(name.encode() + b'\0' + (Path(root) / name).read_bytes())
     return value.hexdigest()
 
 
@@ -121,6 +126,11 @@ def post_build(target, inputs):
     if inputs.get('recipe_sha256') != recipe_key():
         raise ValueError('factory post-build inputs differ from selected source')
     image.run([NATIVE / 'native-post-build.sh', target])
+    # Buildroot keeps its target tree between builds.
+    for path, _, _ in flash_setup.installed(target, '', ''):
+        path.unlink(missing_ok=True)
+    if 'flash_setup' in inputs:
+        flash_setup.install(target, Path('/inputs') / FLASH_SETUP, ROOT / 'sources/FogCast/bin' / FLASH_PROGRAM)
     save(target / 'usr/share/fes/managed-factory.json', {
         'format': 1, 'classification': 'managed-factory-candidate',
         'inputs': inputs, 'normal_runtime_admission': 'closed', 'hardware_acceptance': 'not-run'})
@@ -202,6 +212,10 @@ def verify_rootfs(directory, env):
                      'usr/share/fes/managed-factory.json',
                      'usr/share/fes/kernel-modules.json', 'usr/share/mister-runtime/idle.rbf'):
             checked.add(target / name)
+        if 'flash_setup' in inputs and flash_setup.load(directory / FLASH_SETUP, kernel) != inputs['flash_setup']:
+            raise ValueError('factory flash setup differs from its recorded input')
+        checked.update(flash_setup.verify(target, 'flash_setup' in inputs, directory / FLASH_SETUP,
+                                          inputs['executables'].get(flash_setup.PROGRAM)))
         checked.update(p for p in software.rglob('*') if p.is_file() and not p.is_symlink())
         checked.update(p for p in (target / 'usr/share/mister-runtime/core-packages').rglob('*') if p.is_file())
         if (target / 'usr/share/fes/managed-base.json').exists() or (target / 'lib/modules').exists():
@@ -266,17 +280,20 @@ def artifact_names(directory):
     names += ['artifacts/bin/' + name for name in image_artifacts.BINARIES]
     if 'notice_sha256' in manifest:
         names.append('artifacts/' + image_artifacts.NOTICE)
+    if (directory / FLASH_SETUP).exists():
+        names += [FLASH_SETUP + '/' + name for name in (*flash_setup.FILES, flash_setup.RECORD)]
     names += ['artifacts/' + p.relative_to(directory / 'artifacts').as_posix()
               for package in packages for p in [package['selection_path'], *package['directory'].iterdir()]]
     return names
 
 
 def verify_receipt(output, *, producer_root=None):
+    source = ROOT if producer_root is None else producer_root
     record = json.loads((output / 'factory.json').read_text())
     inputs = json.loads((output / INPUTS).read_text())
     if (record.get('format') != 1 or record.get('classification') != 'managed-factory-candidate' or
             record.get('board') != 'de25-nano' or record.get('architecture') != 'aarch64' or
-            record.get('recipe_sha256') != recipe_key(ROOT if producer_root is None else producer_root) or
+            record.get('recipe_sha256') != recipe_key(source) or
             record.get('builder_image') != base.sdk_lock()['builder_image'] or
             record.get('normal_runtime_admission') != 'closed' or
             type(record.get('image_passes')) is not int or record['image_passes'] != 1 or
@@ -290,10 +307,10 @@ def verify_receipt(output, *, producer_root=None):
         path = output / name
         if path.is_symlink() or not path.is_file() or image.digest(path) != expected:
             raise ValueError('factory artifact differs: ' + name)
-    base.owner.selected_kernel(output / 'kernel')
+    base.owner.selected_kernel(output / 'kernel', source)
     import managed_boot
     managed_boot.verify_report(output, output, PROFILE,
-                              producer_root=ROOT if producer_root is None else producer_root,
+                              producer_root=source,
                               revision=record['fes_revision'])
     return record
 
@@ -301,19 +318,21 @@ def verify_receipt(output, *, producer_root=None):
 def publish(args):
     verify = args.action == 'verify-factory'
     if verify:
-        if any(value is not None for value in (args.kernel, args.sdk, args.artifacts)):
+        if any(value is not None for value in (args.kernel, args.sdk, args.artifacts, args.flash_setup)):
             raise ValueError('verify-factory reads only its recorded inputs')
         verify_receipt(args.output)
     else:
         if any(value is None for value in (args.kernel, args.sdk, args.artifacts)):
             raise ValueError('managed-factory requires --kernel, --sdk and --artifacts')
         selected(args.artifacts)
+        if args.flash_setup is not None:
+            flash_setup.load(args.flash_setup, base.owner.selected_kernel(args.kernel.resolve()))
         if args.output.exists() or args.output.is_symlink():
             raise ValueError('factory output already exists; choose a new directory')
     output, cache = args.output.resolve(), args.cache.resolve()
     if output == cache or output in cache.parents or cache in output.parents:
         raise ValueError('factory cache overlaps the selected output')
-    for path in (args.kernel, args.sdk, args.artifacts):
+    for path in (args.kernel, args.sdk, args.artifacts, args.flash_setup):
         if path is not None and (output == path.resolve() or output in path.resolve().parents or path.resolve() in output.parents):
             raise ValueError('factory output overlaps an input')
     if shutil.disk_usage(output.parent if output.parent.exists() else ROOT).free < 30 * 1024**3:
@@ -352,12 +371,21 @@ def publish(args):
             base.stage_kernel_sdk(args.kernel, args.sdk, output, cache)
             base.platform_build.build_bluetooth(source, fogcast, env, 'aarch64')
             base.platform_build.build_os_select(source, fogcast, env, 'aarch64')
+            binaries = dict(base.BINARIES)
+            if args.flash_setup is not None:
+                base.platform_build.build_flash_setup(source, fogcast, env, 'aarch64')
+                binaries[flash_setup.PROGRAM] = FLASH_PROGRAM
+                (output / FLASH_SETUP).mkdir()
+                for name in (*flash_setup.FILES, flash_setup.RECORD):
+                    shutil.copyfile(args.flash_setup / name, output / FLASH_SETUP / name)
             manifest, _ = selected(output / 'artifacts')
             inputs = {'profile': PROFILE, 'fes_revision': revision, 'recipe_sha256': recipe_key(),
                       'sdk_sha256': base.sdk_lock()['sdk_sha256'], 'artifacts': manifest,
                       'kernel_image_sha256': image.digest(output / 'kernel/Image'),
                       'executables': {name: image.digest(fogcast / 'bin' / filename)
-                                      for name, filename in base.BINARIES.items()}}
+                                      for name, filename in binaries.items()}}
+            if args.flash_setup is not None:
+                inputs['flash_setup'] = flash_setup.load(output / FLASH_SETUP, base.owner.selected_kernel(output / 'kernel'))
             save(output / INPUTS, inputs)
             image.download_buildroot(cache)
         for action in (('factory-verify',) if verify else ('factory-fetch', 'factory-build')):

@@ -17,15 +17,31 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 	if d.Format != 2 {
 		return nil, errors.New("core package: format-2 builder requires format 2")
 	}
-	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil {
-		return nil, errors.New("core package: format 2 cannot carry ROM or static-expansion fields")
+	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil || d.Media != nil || d.Firmware != nil {
+		return nil, errors.New("core package: format 2 cannot carry ROM, static-expansion, media, or firmware fields")
 	}
+	return encodeBaseManifest(d)
+}
+
+// EncodeFormat6Manifest encodes a validated format-6 Descriptor as deterministic
+// UTF-8 TOML with optional [media] and [firmware] slot declarations (ADR 0016).
+func EncodeFormat6Manifest(d Descriptor) ([]byte, error) {
+	if d.Format != 6 {
+		return nil, errors.New("core package: format-6 builder requires format 6")
+	}
+	if d.ROM != nil || d.ROMMap != nil || len(d.ROMs) != 0 || d.StaticExpansion != nil {
+		return nil, errors.New("core package: format 6 cannot carry ROM or static-expansion fields")
+	}
+	return encodeBaseManifest(d)
+}
+
+func encodeBaseManifest(d Descriptor) ([]byte, error) {
 	if err := ValidateDescriptor(d); err != nil {
 		return nil, err
 	}
 
 	var b strings.Builder
-	b.WriteString("format = 2\n")
+	writeTOMLIntKV(&b, "format", d.Format)
 	if len(d.Interfaces) == 0 {
 		b.WriteString("interfaces = []\n")
 	}
@@ -83,6 +99,54 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 		writeTOMLStringKV(&b, "notice", src.Notice)
 	}
 
+	if d.Media != nil {
+		for _, slot := range d.Media.Slots {
+			b.WriteString("\n[[media.slots]]\n")
+			writeTOMLStringKV(&b, "id", slot.ID)
+			writeTOMLStringKV(&b, "kind", slot.Kind)
+			writeTOMLStringKV(&b, "transport", slot.Transport)
+			writeTOMLIntKV(&b, "target_index", slot.TargetIndex)
+			writeTOMLBoolKV(&b, "required", slot.Required)
+			writeTOMLBoolKV(&b, "hot_swap", slot.HotSwap)
+			writeTOMLBoolKV(&b, "writable", slot.Writable)
+			if len(slot.Extensions) > 0 {
+				writeTOMLStringArrayKV(&b, "extensions", slot.Extensions)
+			}
+			writeTOMLIntKV(&b, "min_bytes", slot.MinBytes)
+			writeTOMLIntKV(&b, "max_bytes", slot.MaxBytes)
+			if slot.Format != "" {
+				writeTOMLStringKV(&b, "format", slot.Format)
+			}
+			if slot.Icon != "" {
+				writeTOMLStringKV(&b, "icon", slot.Icon)
+			}
+		}
+	}
+
+	if d.Firmware != nil {
+		for _, slot := range d.Firmware.Slots {
+			b.WriteString("\n[[firmware.slots]]\n")
+			writeTOMLStringKV(&b, "id", slot.ID)
+			writeTOMLBoolKV(&b, "required", slot.Required)
+			writeTOMLStringKV(&b, "delivery", slot.Delivery)
+			if len(slot.WhenExtensions) > 0 {
+				writeTOMLStringArrayKV(&b, "when_extensions", slot.WhenExtensions)
+			}
+			if slot.RegionKeyed {
+				writeTOMLBoolKV(&b, "region_keyed", slot.RegionKeyed)
+			}
+			for _, file := range slot.Files {
+				b.WriteString("\n[[firmware.slots.files]]\n")
+				writeTOMLStringKV(&b, "role", file.Role)
+				writeTOMLIntKV(&b, "target_index", file.TargetIndex)
+				if len(file.Candidates) > 0 {
+					writeTOMLStringArrayKV(&b, "candidates", file.Candidates)
+				}
+				writeTOMLIntArrayKV(&b, "sizes", file.Sizes)
+			}
+		}
+	}
+
 	encoded := []byte(b.String())
 	if len(encoded) > MaxManifestSize {
 		return nil, fmt.Errorf("core package: encoded manifest exceeds %d bytes", MaxManifestSize)
@@ -93,6 +157,17 @@ func EncodeFormat2Manifest(d Descriptor) ([]byte, error) {
 // BuildFormat2Archive validates descriptor and payload bytes, constructs a
 // canonical restricted ustar .fcore archive, and verifies it via PrepareImport.
 func BuildFormat2Archive(d Descriptor, payload []byte) ([]byte, Inspection, error) {
+	return buildTwoMemberArchive(d, payload, EncodeFormat2Manifest)
+}
+
+// BuildFormat6Archive validates a format-6 descriptor and payload bytes,
+// constructs a canonical restricted ustar .fcore archive, and verifies it via
+// PrepareImport.
+func BuildFormat6Archive(d Descriptor, payload []byte) ([]byte, Inspection, error) {
+	return buildTwoMemberArchive(d, payload, EncodeFormat6Manifest)
+}
+
+func buildTwoMemberArchive(d Descriptor, payload []byte, encode func(Descriptor) ([]byte, error)) ([]byte, Inspection, error) {
 	if len(payload) < 1 || int64(len(payload)) > MaxPayloadSize {
 		return nil, Inspection{}, fmt.Errorf("core package: payload size must be 1 through %d bytes", MaxPayloadSize)
 	}
@@ -111,7 +186,7 @@ func BuildFormat2Archive(d Descriptor, payload []byte) ([]byte, Inspection, erro
 	if err := validateDescriptor(d, payload); err != nil {
 		return nil, Inspection{}, err
 	}
-	manifest, err := EncodeFormat2Manifest(d)
+	manifest, err := encode(d)
 	if err != nil {
 		return nil, Inspection{}, err
 	}

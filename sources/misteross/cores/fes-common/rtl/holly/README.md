@@ -379,7 +379,13 @@ keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
 translucent triangles can still require per-pixel ordering. The translucent
 pass supports source-alpha/inverse-source-alpha and saturating
-source-alpha/one blending.
+source-alpha/one blending. It can also replace untextured color directly,
+combine a textured source with the destination scaled by source or destination
+alpha, and weight each color by the inverse of the other. MODULATE with
+IgnoreTexA gives a source alpha of one. Single-level MODULATE passes with
+fog disabled can load or add to a second ARGB accumulator per pixel, then
+blend that accumulator over the primary color by its own alpha. Only the
+primary color drains to the framebuffer.
 In type-one mode the walker normally uses five words per region. A first
 header with PreSort and NoWriteout set and LastRegion and KeepZ clear
 selects a six-word stride for the whole array, as seen in Bust-A-Move 4.

@@ -70,6 +70,7 @@ func (a *App) initDesktopLocked(now time.Time) {
 	iconDefs := []desktopIcon{
 		{ID: "fes", Label: "FES:", Kind: "drive", Path: "/"},
 		{ID: "fesdata3", Label: "FESDATA3:", Kind: "drive", Path: "/fesdata3"},
+		{ID: "usb0", Label: "USB0:", Kind: "drive", Path: "/usb0"},
 		{ID: "shell", Label: "Shell", Kind: "shell"},
 		{ID: "prefs", Label: "Prefs", Kind: "prefs"},
 		{ID: "packages", Label: "Packages", Kind: "packages"},
@@ -129,6 +130,7 @@ func (a *App) desktopMenusLocked() ([]DesktopMenuSnapshot, wbRect) {
 				{ID: "win-shell", Label: "Shell Terminal"},
 				{ID: "win-files-root", Label: "Files: FES:"},
 				{ID: "win-files-data3", Label: "Files: FESDATA3:"},
+				{ID: "win-files-usb0", Label: "Files: USB0:"},
 				{ID: "win-prefs", Label: "Prefs (Net/SSH/Boot/NTP)"},
 				{ID: "win-packages", Label: "Packages & Cores"},
 				{ID: "win-logs", Label: "Logs (dmesg)"},
