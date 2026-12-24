@@ -262,6 +262,10 @@ private:
  unsigned menu_underflow_streak_=0;
  unsigned menu_reactivations_=0;
  std::uint64_t menu_reactivation_window_start_=0;
+ // First and latest time the menu display was seen good since it was loaded.
+ bool menu_seen_good_=false;
+ std::uint64_t menu_good_since_=0,menu_good_until_=0;
+ void NoteMenuGood();
  // The last idle health check, and whether one has run since this image was
  // programmed. The check is paced from here, never from a present. A
  // successful menu program sets both, so the first read of a fresh display

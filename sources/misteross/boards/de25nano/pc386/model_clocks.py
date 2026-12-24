@@ -31,9 +31,9 @@ MODEL_CLOCKS = {
     "486sx": {"c0": 26, "pll_ip": "machine_pll_486sx.ip",
               "pll_ip_sha256": "e46fe24403258f39e98fb30187afb4a103e7123fcef98f17c2073ec01d1a44b7",
               "parent_sha256": "b900cf95959b71cb6496a9fd4df8c09ac67faac2897f0667562b488c24cd752c"},
-    # 486DX: C0 = 26, 120.512821 MHz, matching 486SX's reviewed C0 = 26 PLL IP
-    # and Qsys parent.
-    "486dx": {"c0": 26, "pll_ip": "machine_pll_486dx.ip",
-              "pll_ip_sha256": "e46fe24403258f39e98fb30187afb4a103e7123fcef98f17c2073ec01d1a44b7",
-              "parent_sha256": "b900cf95959b71cb6496a9fd4df8c09ac67faac2897f0667562b488c24cd752c"},
+    # 486DX: C0 = 25, 125.333333 MHz. ACDS 26.3 minimal_scanout generated parent
+    # (mm_interconnect_2 = peripheral_subsys_altera_mm_interconnect_1920_iivjyki).
+    "486dx": {"c0": 25, "pll_ip": "machine_pll_486dx.ip",
+              "pll_ip_sha256": "c06dc8a6e6ab3b89d1eef8ccb86469d159d6429dde1826c06ca1883bcb665f71",
+              "parent_sha256": "6df22e3f5fdbbb77579aec48feb4fbc55ae29ad1ec99bfbcee1acb91fff3c625"},
 }

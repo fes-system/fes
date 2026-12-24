@@ -685,6 +685,40 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertIn("invalid package revision", str(error))
         self.assertEqual(self.driver_calls, [])
 
+    def test_distribution_request_must_match_its_simulation_receipt(self):
+        folder, _build = self.configure()
+        self.request["distribution"] = "d" * 40
+        self.binding = worker.sha(worker.canonical(self.request))
+        folder.rename(self.base / "runs" / self.binding)
+        # The receipt is fes's own nightly's, which names no distribution commit.
+        with patch.object(worker, "check_distribution"):
+            raw, error, _, _ = self.invoke()
+        self.assertIsNone(raw)
+        self.assertIn("different distribution commits", str(error))
+        self.assertEqual(self.driver_calls, [])
+
+    def test_distribution_checkout_must_be_the_requested_commit(self):
+        pins = Path(self.temporary.name) / "pins"
+        for args in (["init", "-q"], ["-c", "user.name=t", "-c", "user.email=t@example.com",
+                                       "commit", "-q", "--allow-empty", "-m", "pins"]):
+            REAL_SUBPROCESS_RUN(["git", "-C", pins, *args] if pins.exists() else ["git", *args, pins],
+                                check=True)
+        commit = REAL_SUBPROCESS_RUN(["git", "-C", pins, "rev-parse", "HEAD"], capture_output=True,
+                                     text=True, check=True).stdout.strip()
+        # check_output runs through subprocess.run, which setUp replaces.
+        with patch.object(worker.subprocess, "run", REAL_SUBPROCESS_RUN), \
+                patch.object(worker.subprocess, "check_output", REAL_SUBPROCESS_CHECK_OUTPUT):
+            worker.check_distribution({})
+            with patch.dict(os.environ, {"FES_DISTRIBUTION": str(pins)}):
+                worker.check_distribution({"distribution": commit})
+                for request, message in (({}, "names no distribution"),
+                                         ({"distribution": "f" * 40}, "not the request's distribution"),
+                                         ({"distribution": "pins"}, "invalid distribution commit")):
+                    with self.subTest(request=request), self.assertRaisesRegex(ValueError, message):
+                        worker.check_distribution(request)
+            with self.assertRaisesRegex(ValueError, "invalid distribution commit"):
+                worker.check_distribution({"distribution": commit})
+
     def native_request(self, folder, build, assembled="f" * 40, native=None):
         """Turn the configured request into a native family cell built in an assembled tree."""
         self.request["native"] = native or dict(repo="https://github.com/fes-system/fes-demo", commit="c" * 40,

@@ -4166,6 +4166,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
  if(result.error.ok()){
   menu_directory_=directory;menu_package_id_=id;
   menu_underflow_streak_=0;menu_reactivations_=0;menu_reactivation_window_start_=0;
+  menu_seen_good_=false;
   // A new configuration is a new display: forget what the old one was
   // failing with. The program itself set the settle deadline.
   menu_health_budget_logged_=false;menu_health_reactivated_for_.clear();
@@ -4176,6 +4177,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
 }
 HardwareResult NativeHardware::LoadIdle()
 {
+ menu_seen_good_=false;
  if(!menu_directory_.empty()) {
   std::unique_ptr<AdmittedCorePackage> package;Error error=AdmitCorePackage(menu_directory_,menu_package_id_,&package);
   HardwareResult result;
@@ -4452,6 +4454,7 @@ Error NativeHardware::CheckIdleDisplayHealth()
  menu_status_.live=live;menu_health_sequence_mismatch_=mismatch;menu_health_sampled_=true;
  if(changed)LogIdleDisplayLive(live);
  if(lost.empty()) {
+  NoteMenuGood();
   // A healthy read ends every streak and clears the latch, so a loss that
   // really does come back is treated as new.
   menu_health_budget_logged_=false;menu_health_settling_.clear();
@@ -4509,9 +4512,16 @@ bool NativeHardware::IdleDisplayHealthDue() const
   return false;
  return !menu_health_checked_||clock_.NowMs()-menu_health_checked_at_>=kMenuHealthIntervalMs;
 }
+void NativeHardware::NoteMenuGood()
+{
+ menu_good_until_=clock_.NowMs();
+ if(!menu_seen_good_){menu_seen_good_=true;menu_good_since_=menu_good_until_;}
+}
 bool NativeHardware::MenuReactivationAllowed()
 {
  const auto now=clock_.NowMs();
+ if(platform_==NativePlatform::de25_nano&&menu_seen_good_&&menu_good_until_-menu_good_since_>=kMenuSteadyMs)
+  menu_reactivation_window_start_=0;
  if(menu_reactivation_window_start_==0||now-menu_reactivation_window_start_>=kMenuReactivationWindowMs){
   menu_reactivation_window_start_=now;menu_reactivations_=0;
  }
@@ -4833,6 +4843,7 @@ Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& 
    menu_slot_=slot;menu_status_.displayed_sequence=sequence;menu_status_.underflows=delta;info.underflows=delta;
    menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
    if(draw.blit)menu_status_.blitted=true;
+   NoteMenuGood();
    info.clean_us=micros(clean_start,blit_start);info.blit_us=micros(blit_start,submit_start);
    info.submit_us=micros(submit_start,wait_start);
    info.scanout_wait_us=micros(wait_start,Steady::now());

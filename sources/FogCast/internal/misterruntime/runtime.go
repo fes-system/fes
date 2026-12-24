@@ -125,6 +125,10 @@ type protocol2FirmwareControl interface {
 	LoadFirmwareCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, *InitialMediaRequest, string) (Protocol2Response, error)
 }
 
+type protocol2FirmwareDisksControl interface {
+	LoadFirmwareDisksCore(context.Context, string, string, string, string, corepackage.ROMLinkIdentity, string, *ataDiskRequest, []floppyRequest) (Protocol2Response, error)
+}
+
 type protocol2ROMLinksControl interface {
 	LoadROMLinksLinkedCore(context.Context, string, string, string, string, string, *expansion.Composition, string, corepackage.ROMLinksIdentity) (Protocol2Response, error)
 }

@@ -386,12 +386,14 @@ toolchain = "synthetic fixture generator 1.0 (test-only)"
 	return pc386TarArchive(manifest, payload)
 }
 
-func pc386TarArchive(manifest, payload []byte) []byte {
+type archiveMember struct {
+	name string
+	data []byte
+}
+
+func pc386TarArchive(manifest, payload []byte, extra ...archiveMember) []byte {
 	var output bytes.Buffer
-	for _, entry := range []struct {
-		name string
-		data []byte
-	}{{"manifest.toml", manifest}, {"core.rbf", payload}} {
+	for _, entry := range append([]archiveMember{{"manifest.toml", manifest}, {"core.rbf", payload}}, extra...) {
 		header := make([]byte, 512)
 		copy(header, entry.name)
 		copy(header[100:108], "0000644\x00")
