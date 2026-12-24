@@ -1987,6 +1987,20 @@ foreach c $::CALLS {puts $c}
             "TMC-20019": {"audio-sample-hold-multicycle": 1},
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
+        # A core on the FPGA memory's reference has the first two findings and no third.
+        capture = (
+            "Status: Failed\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
+            "Max delay for this path exists but no min delay was set. ; ;\n"
+        )
+        with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
+        entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule["TMC-20021"], {"capture-desc-max-delay-no-min": 1})
+        self.assertEqual(by_rule["TMC-20019"], {"audio-sample-hold-multicycle": 1})
 
     def test_an_audio_cap_finding_is_refused(self):
         from boards.de25nano.scanout import machine_findings as mf

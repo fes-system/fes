@@ -171,6 +171,9 @@ AUDIO_HOLD = ('The audio sample bundle\'s hold is checked one receiving edge ear
               'while {core_left, core_right, core_signed, core_mix} stays held until audio_seen echoes back. A core '
               'IOPLL behind CLOCK1_50 moves its edges later, so hold is checked one CLOCK1_50 edge '
               'earlier; setup is bounded by set_max_delay.')
+AUDIO_NO_MIN = (AUDIO_HOLD + ' A core whose PLL runs from the FPGA memory\'s reference pin (fpga_ddr.py) has '
+                'no such row: Quartus sees no relation between that pin and CLOCK1_50. The constraint is there '
+                'all the same, and mister-shell-clocks.sdc stops when the bundle\'s endpoints change.')
 RESET_FANOUT = ('Lint advisory: the peripheral reset synchroniser\'s output drives the display memory\'s '
                 'asynchronous clear and control logic. '
                 'This is the board\'s shared reset; the counts move from fit to fit.')
@@ -310,8 +313,8 @@ BASES = (
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
                + r'core_signed .*',
                1: re.escape('Hold multicycle for this path exists but no setup multicycle was set.')}},
-    {'rule': 'TMC-20021', 'name': 'audio-sample-max-delay-no-min', 'count': 1,
-     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_HOLD,
+    {'rule': 'TMC-20021', 'name': 'audio-sample-max-delay-no-min', 'count': 1, 'minimum': 0,
+     'sdc': ('    set_max_delay 10.000 -from $launches -to $captures',), 'qualifier': AUDIO_NO_MIN,
      'match': {0: r'-from \[get_registers \{' + re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
                + r'core_signed .*',
                1: re.escape('Max delay for this path exists but no min delay was set.')}},
