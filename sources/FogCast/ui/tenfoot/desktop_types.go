@@ -4,6 +4,8 @@ import (
 	"context"
 	"image"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // DesktopDirEntry is one directory listing entry displayed by the Workbench File Manager.
@@ -100,7 +102,7 @@ type desktopIcon struct {
 }
 
 type desktopPrompt struct {
-	Kind        string // "mkdir", "mkfile", "rename", "copy", "delete", "unzip", "find", "log-filter", "prefs-exec", "confirm"
+	Kind        string // "mkdir", "mkfile", "rename", "copy", "delete", "unzip", "find", "log-filter", "prefs-exec", "hw-exec", "shell-cmd", "confirm"
 	Title       string
 	Path        string // base dir or target file
 	Value       string
@@ -109,6 +111,7 @@ type desktopPrompt struct {
 	ExecCmd     string
 	WinID       int
 	Recursive   bool
+	OSK         shared.OSK
 }
 
 type desktopButton struct {
@@ -236,6 +239,12 @@ type DesktopMenuSnapshot struct {
 	Items []DesktopMenuItemSnapshot
 }
 
+// DesktopOSKKeyRect is one clickable/focusable key cell in a Workbench prompt OSK.
+type DesktopOSKKeyRect struct {
+	Key  shared.OSKKey
+	Rect wbRect
+}
+
 // DesktopPromptSnapshot is the renderer-facing snapshot of an inline dialog prompt.
 type DesktopPromptSnapshot struct {
 	Kind        string
@@ -243,6 +252,8 @@ type DesktopPromptSnapshot struct {
 	Value       string
 	Cursor      int
 	ConfirmOnly bool
+	OSKPage     int
+	OSKRows     [][]shared.OSKKey
 }
 
 // DesktopWindowSnapshot is the renderer-facing snapshot of one Workbench window.

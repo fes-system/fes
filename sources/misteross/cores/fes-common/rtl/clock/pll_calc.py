@@ -60,9 +60,14 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
     }
 
 
-def _best_single_from(targets, ref_hz, vco_max_hz):
+def _anchor_counters(anchor, vco_max_hz):
+    return range(max(C_MIN, math.ceil(VCO_MIN_HZ / anchor)), min(C_MAX, math.floor(vco_max_hz / anchor)) + 1)
+
+
+def _best_single_from(targets, ref_hz, vco_max_hz, anchor_c=None):
     """best_single_multi's search, anchored on the fastest output so it stays
-    cheap enough to run for every candidate reference."""
+    cheap enough to run for every candidate reference. anchor_c fixes that
+    output's C counter."""
     anchor = max(targets)
     best = None
     for n in range(1, N_MAX + 1):
@@ -71,7 +76,7 @@ def _best_single_from(targets, ref_hz, vco_max_hz):
             break
         if pfd > PFD_MAX_HZ:
             continue
-        for c in range(max(C_MIN, math.ceil(VCO_MIN_HZ / anchor)), min(C_MAX, math.floor(vco_max_hz / anchor)) + 1):
+        for c in _anchor_counters(anchor, vco_max_hz) if anchor_c is None else (anchor_c,):
             m_base = round(c * anchor / pfd)
             for m in (m_base - 1, m_base, m_base + 1):
                 if not (M_MIN <= m <= M_MAX):
@@ -90,14 +95,17 @@ def _best_single_from(targets, ref_hz, vco_max_hz):
 def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
                         vco_max_hz: float = VCO_MAX_SG4_HZ,
                         max_mid_hz: float = 100_000_000.0,
-                        mid_divider: int = 1) -> dict:
+                        mid_divider: int = 1,
+                        common_c: bool = False) -> dict:
     """A fixed first IOPLL and, for each target set, the second IOPLL's N, M and
     C counters from that first stage's output: a core whose second PLL retunes
     between the sets (NTSC and PAL, say) keeps every set close without
     retuning the first stage. Chosen for the lowest worst error over all sets,
     then the slower intermediate clock. With mid_divider, the first stage's C
     counter is a multiple of it: the first IOPLL runs mid_divider times faster
-    and a divider outside it makes the intermediate clock."""
+    and a divider outside it makes the intermediate clock. With common_c, every
+    set uses the same C counters, so a retune moves only the VCO: every output,
+    and every phase set in whole and eighth VCO periods, keeps its proportions."""
     sets = [tuple(float(t) for t in targets) for targets in target_sets]
     if not sets:
         raise ValueError("best_retune_cascade requires at least one target set")
@@ -118,18 +126,20 @@ def best_retune_cascade(target_sets, ref_hz: float = 50_000_000.0,
     best = None
     for (num, den), (n1, m1, c_mid) in mids.items():
         mid = ref_hz * num / den
-        stages = []
-        for targets in sets:
-            stage = _best_single_from(targets, mid, vco_max_hz)
-            if stage is None or (best is not None and stage["max_err_ppm"] > best[0][0]):
-                break
-            stages.append(stage)
-        if len(stages) != len(sets):
-            continue
-        score = (round(max(stage["max_err_ppm"] for stage in stages), 6), mid)
-        if best is None or score < best[0]:
-            best = (score, {"n1": n1, "m1": m1, "c_mid": c_mid, "mid_hz": mid,
-                            "vco1_hz": ref_hz / n1 * m1}, stages)
+        for anchor_c in _anchor_counters(max(map(max, sets)), vco_max_hz) if common_c else (None,):
+            stages = []
+            for targets in sets:
+                stage = _best_single_from(targets, mid, vco_max_hz, anchor_c)
+                if stage is None or (best is not None and stage["max_err_ppm"] > best[0][0]) or (
+                        common_c and stages and stage["c_divs"] != stages[0]["c_divs"]):
+                    break
+                stages.append(stage)
+            if len(stages) != len(sets):
+                continue
+            score = (round(max(stage["max_err_ppm"] for stage in stages), 6), mid)
+            if best is None or score < best[0]:
+                best = (score, {"n1": n1, "m1": m1, "c_mid": c_mid, "mid_hz": mid,
+                                "vco1_hz": ref_hz / n1 * m1}, stages)
     if best is None:
         raise ValueError(f"No retunable cascade reaches {sets} from {ref_hz} Hz")
     score, stage1, stages = best

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // SetDesktopServices registers filesystem and command execution callbacks used
@@ -1164,6 +1166,11 @@ func (a *App) runPromptConfirmLocked(now time.Time) {
 			return
 		}
 		a.runPrefsExecLocked(p.WinID, p.ExecCmd+" "+qArgs, now)
+	case "shell-cmd":
+		if val == "" {
+			return
+		}
+		a.sendShellCommandLocked(val + "\r")
 	case "hw-exec":
 		if val == "" || p.ExecCmd == "" {
 			return
@@ -1267,6 +1274,9 @@ func (a *App) loadPrefsTabLocked(winID int, tab string) {
 					hint += " -p " + port
 				}
 				outLines = append(outLines, "", hint)
+			}
+			if parseKVLine(sshTxt, "Configured:") == "true" && parseKVLine(sshTxt, "Running:") == "false" {
+				outLines = append(outLines, "", "Note: SSH starts when Developer Mode is enabled in Settings -> Developer Mode.")
 			}
 			outLines = append(outLines, "", "Changes take effect on next reboot.")
 		case "boot":
@@ -1786,6 +1796,11 @@ func (a *App) desktopSnapshotLocked(now time.Time) DesktopSnapshot {
 			Value:       d.prompt.Value,
 			Cursor:      d.prompt.Cursor,
 			ConfirmOnly: d.prompt.ConfirmOnly,
+		}
+		if !d.prompt.ConfirmOnly {
+			oskSnap := (&shared.TextField{Buffer: d.prompt.Value, OSK: d.prompt.OSK}).Snapshot()
+			promptSnap.OSKPage = oskSnap.Page
+			promptSnap.OSKRows = oskSnap.Rows
 		}
 	}
 	toast := ""

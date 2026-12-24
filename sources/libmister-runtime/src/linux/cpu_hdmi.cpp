@@ -2199,6 +2199,24 @@ bool CaptureRawFrameRgb24(const CpuHdmiMapping& mapping, const CapturedFrameMeta
 	return true;
 }
 
+// Turns a captured frame as CpuHdmiScaler::RotateFrame turns the shown one.
+void TurnFrameRgb24(CpuHdmiRotation rotation, CapturedFrame* frame)
+{
+	const std::size_t w = frame->width, h = frame->height;
+	std::string turned(frame->rgb24.size(), '\0');
+	for (std::size_t y = 0; y < h; ++y) {
+		for (std::size_t x = 0; x < w; ++x) {
+			const std::size_t at = rotation == CpuHdmiRotation::clockwise ? x * h + (h - 1u - y)
+				: rotation == CpuHdmiRotation::anticlockwise ? (w - 1u - x) * h + y
+				: (h - 1u - y) * w + (w - 1u - x);
+			std::memcpy(&turned[at * 3u], &frame->rgb24[(y * w + x) * 3u], 3u);
+		}
+	}
+	frame->rgb24 = std::move(turned);
+	if (rotation != CpuHdmiRotation::upside_down) std::swap(frame->width, frame->height);
+	frame->stride = frame->width * 3u;
+}
+
 void FulfillWaiters(std::vector<std::promise<CapturedFrame>>& waiters, const CapturedFrame& frame)
 {
 	for (auto& waiter : waiters) {
@@ -2374,6 +2392,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					raw_frame.monotonic_ns = CaptureMonotonicNs();
 					raw_race_retries = 0;
 					FulfillWaiters(raw_batch, raw_frame);
+					// A viewer that does not ask for the core's own frame gets
+					// it the way up it is shown.
+					if (rotation != CpuHdmiRotation::none && !auto_batch.empty())
+						TurnFrameRgb24(rotation, &raw_frame);
 					FulfillWaiters(auto_batch, raw_frame);
 				} else if (++raw_race_retries >= 8u) {
 					raw_race_retries = 0;
