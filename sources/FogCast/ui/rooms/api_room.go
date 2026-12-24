@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -91,9 +92,10 @@ func (r *Instance) installRoom() *lua.LTable {
 	// entry carries machine copy, in catalog order: id, label, family_id,
 	// family_label, mark, model, media, disk, cassette, hint, drive,
 	// maker, year, system, systems (every system it plays, its own first),
-	// origin, core_class, shelf, icon (the icon blob's digest when the entry
-	// names one; pass it to image.core_icon) and facts ({label, value}
-	// pairs). stdlib/systems.lua builds its rows from it.
+	// origin, core_class, shelf, adf (its floppy drives take Amiga disks),
+	// icon (the icon blob's digest when the entry names one; pass it to
+	// image.core_icon) and facts ({label, value} pairs). stdlib/systems.lua
+	// builds its rows from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
 	// room.core_presentations() would answer differently, so a room can skip
@@ -576,6 +578,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		row.RawSetString("systems", played)
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
+		}
+		if slices.Contains(c.MediaProfile.Extensions, ".adf") {
+			row.RawSetString("adf", lua.LTrue)
 		}
 		if c.Icon != nil && r.opts.CoreIcon != nil {
 			row.RawSetString("icon", lua.LString(c.Icon.SHA256))
