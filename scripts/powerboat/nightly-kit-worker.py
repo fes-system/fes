@@ -346,7 +346,7 @@ def accept(binding):
     if board == "de10-nano" and core == "fes.pc386" and (
             req["hil"].get("check") != "scripts/powerboat/nightly-pc386-smoke.py"):
         raise ValueError("DE10 pc386 needs its registered FreeDOS boot check")
-    subprocess.run(["git", "-C", REPO, "fetch", "-q", "origin", "main"], check=True)
+    # The launcher has just fetched origin/main.
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
     # A reused byte-identical package records the main that first sealed it;
     # the kit runs host, kit software and smoke at that recorded revision.

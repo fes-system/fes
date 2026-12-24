@@ -95,3 +95,19 @@ class FrozenWorkerTest(unittest.TestCase):
             request.pop("replaces")
             request["policy_main"] = policy
             self.assertEqual(launch().stdout, b"corrected:artifact")
+
+    def test_concurrent_requests_fetch_one_at_a_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".local/share/fes-qualification").mkdir(parents=True)
+            git = root / "git"
+            git.write_text('#!/bin/sh\n[ "$3" = fetch ] || exit 9\n'
+                           'mkdir "$HOME/fetching" || exit 8\nsleep 0.3\nrmdir "$HOME/fetching"\n'
+                           'echo >> "$HOME/fetched"\n')
+            git.chmod(0o755)
+            env = dict(os.environ, HOME=directory, PATH=f"{root}:{os.environ['PATH']}")
+            runs = [subprocess.Popen([sys.executable, "-I", "-B", LAUNCHER, digit * 64], env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for digit in "abc"]
+            for run in runs:
+                run.wait(timeout=60)
+            self.assertEqual((root / "fetched").read_text(), "\n" * 3)
