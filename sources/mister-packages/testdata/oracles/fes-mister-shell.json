@@ -37,5 +37,5 @@
     "FesMisterShellCoreMagic": 1554391972,
     "FesMisterShellStatusSdramTwoChips": 128
   },
-  "hardware_acceptance": "pending: 1.12 high scores on mister.pacman; 1.11 sector burst on mister.psx; 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
+  "hardware_acceptance": "1.12: high scores on mister.pacman de25-cbl kit PASS; pending: 1.11 sector burst on mister.psx; 1.10 stereo audio capture FIFO on mister.psx; 1.9 rotation on mister.pacman; 1.7 two-chip mister.neogeo and mister.sdram-probe kit runs; 1.6: mister.neogeo, mister.nes and mister.gba de25-j8g (TRWU8J8G) kit PASS"
 }
