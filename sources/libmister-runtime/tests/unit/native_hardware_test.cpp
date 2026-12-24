@@ -7298,6 +7298,68 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  assert(!hardware.Shutdown().ok()&&base.fpga.release_calls==0);
 }
 
+void TestDe25MenuOutlastsRepeatedTransientUnderflows()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ const auto present=[&] {
+  const auto generation=runtime.status().menu_display.generation;
+  std::unique_ptr<MenuFrame> frame;MenuDisplayInfo info;
+  assert(runtime.BeginMenuFrame(generation,&frame).ok());
+  return runtime.PresentMenuFrame(generation,*frame,&info);
+ };
+ // One memory stall latches the allocation until it is retired.
+ const auto stall=[&] {
+  operations.poll_error=true;
+  operations.on_reap=[&]{operations.poll_error=false;};
+  const Error failed=present();
+  operations.on_reap={};
+  return failed;
+ };
+
+ // More stalls than one budget holds, all inside its window. Frames shown
+ // for a second after each one prove that its reactivation worked.
+ for(unsigned turn=0;turn<3*kMenuReactivationLimit;++turn) {
+  assert(present().ok());
+  operations.clock.now+=kMenuSteadyMs;
+  assert(present().ok());
+  const int programs=base.fpga.calls;
+  assert(!stall().ok()&&base.fpga.calls==programs+1);
+  assert(runtime.status().state==State::idle&&runtime.status().menu_display.available);
+ }
+ assert(operations.clock.now<kMenuReactivationWindowMs);
+
+ // A display that fails again before it has been good for that long still
+ // ends once the budget is spent.
+ for(unsigned turn=1;turn<kMenuReactivationLimit;++turn) {
+  assert(present().ok());operations.clock.now+=kMenuSteadyMs-1;assert(present().ok());
+  assert(!stall().ok()&&runtime.status().menu_display.available);
+ }
+ const int programs=base.fpga.calls;
+ assert(!stall().ok()&&base.fpga.calls==programs);
+ assert(runtime.status().state==State::reboot_required&&!runtime.status().menu_display.available);
+}
+
 void TestDe25IdleDisplayHealthRecoversFaultedAllocation()
 {
  using namespace mister;using namespace mister::native;
@@ -8767,6 +8829,7 @@ int main(int argc,char** argv)
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
 	TestPersistentShellReportsMediaStreamCapability();
 	TestPersistentShellCaptureSessionDisplayAndCapabilities();
+	TestDe25MenuOutlastsRepeatedTransientUnderflows();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();
 	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();
