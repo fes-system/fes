@@ -166,7 +166,7 @@ func adoptROMInput(handle *os.Root, staged *Staged) error {
 	if err != nil || (len(entries) != 3 && len(entries) != 4) {
 		return errors.New("invalid ROM publication members")
 	}
-	expected := map[string]int64{"input.tar": MaxROMInputSize, "identity.json": 4096, "programmed.rbf": MaxPayloadSize, "firmware.rom": 256 << 10, "initial-media.st": AtariStGeometryMaxBytes}
+	expected := map[string]int64{"input.tar": MaxROMInputSize, "identity.json": 4096, "programmed.rbf": MaxPayloadSize, "firmware.rom": MaxUploadROMSize, "initial-media.st": AtariStGeometryMaxBytes}
 	files := map[string][]byte{}
 	for _, entry := range entries {
 		limit, ok := expected[entry.Name()]

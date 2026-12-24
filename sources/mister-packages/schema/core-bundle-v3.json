@@ -189,7 +189,7 @@
         "source_size": {
           "type": "integer",
           "minimum": 1024,
-          "maximum": 262144,
+          "maximum": 1048576,
           "multipleOf": 1024
         },
         "file": {
