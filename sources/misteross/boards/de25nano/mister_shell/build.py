@@ -42,7 +42,7 @@ CLOCK_RTL = ("fes_clock_cascade_ctrl.v", "fes_hvio_cdiv_mod.v", "fes_dps_hvio_av
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
-INTERFACE = ("fes.mister-shell", 1, 9)
+INTERFACE = ("fes.mister-shell", 1, 11)
 PROGRAMMING_PROFILE = "de25-mister-shell-v1"
 SDC = SHELL + "mister-shell-clocks.sdc"
 MINIMAL_SCANOUT = True
@@ -96,7 +96,8 @@ SOURCES = ({SHELL + name for name in (*LOCAL_FILES, "signoff_bases.py")} |
            {CLOCK + name for name in (*CLOCK_RTL, "pll_calc.py")} |
            {BOARD + "shared-rtl/fes_de25_hps_window_control.v",
             BOARD + "shared-rtl/generated/fes_de25_hps_window.vh",
-            COMMON + "rtl/fes_hps_ddr_guard.v"})
+            COMMON + "rtl/fes_hps_ddr_guard.v",
+            COMMON + "rtl/fes_audio_capture_fifo.v"})
 # Default IP file written for a single-IOPLL port; cascade/hvio-cdiv set per-spec IP_FILES.
 IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
@@ -206,6 +207,7 @@ def load(path, name):
 
 board = load(HERE.parent / "machine/board.py", "de25_mister_shell_machine_board")
 port = load(HERE / "port.py", "de25_mister_shell_port")
+fpga_ddr = load(HERE / "fpga_ddr.py", "de25_mister_shell_fpga_ddr")
 pll_calc = load(HERE.parents[2] / "cores/fes-common/rtl/clock/pll_calc.py", "de25_mister_shell_pll_calc")
 sha = board.sha
 
@@ -238,6 +240,68 @@ def _port_files(tree):
     if missing:
         raise PortSpecError("files.qip names files the shell cannot stage: " + ", ".join(sorted(missing)))
     return files
+
+
+def block_initialisers(text):
+    """The line of every variable an always block declares with an initial value.
+
+    Quartus Pro 26.3 applies that value on every clock, with or without
+    `static`, so the register cannot hold anything. A `for` header's and an
+    `automatic` variable's initial value mean what they say, and are left out."""
+    lines, line, depth, parens, cases = [], 1, 0, 0, 0
+    always = ended = begins = declares = False
+    for match in VERILOG_TOKEN.finditer(text):
+        token = match.group()
+        line += token.count("\n")
+        if token == "\n" or token.startswith(("//", "/*")):
+            continue
+        if re.match(r"end\s*:", token):
+            token = "end"               # its closing label says nothing here
+        if not depth:
+            # The always block's one statement may be an if with else branches or a
+            # case, so it goes on after a branch's `;` or `end`.
+            if ended and not token.startswith("`"):
+                always, ended = always and token == "else", False
+            if token in ("always", "always_ff", "always_comb", "always_latch"):
+                always, cases = True, 0
+            elif always and not parens and token == "begin":
+                depth, begins = 1, True
+            elif always and token in ("case", "casex", "casez"):
+                cases += 1
+            elif always and token == "endcase":
+                cases -= 1
+                ended = not cases
+            elif token == ";" and not parens:
+                ended = not cases
+            parens += (token == "(") - (token == ")")
+            continue
+        if parens:
+            parens += (token == "(") - (token == ")")
+        elif token == "(":
+            parens = 1
+        elif token == "begin":
+            depth, begins = depth + 1, True
+        elif token == "end":
+            depth, begins, declares = depth - 1, True, False
+            ended = not depth and not cases
+        elif token == ";":
+            begins, declares = True, False
+        elif declares:
+            if token == "=":
+                lines.append(line)
+                declares = False
+        elif begins and token in VARIABLE_TYPES:
+            declares, begins = True, False
+        elif token == ":" or token == "static":
+            pass                        # a block's name, or static before the type
+        elif not begins or not _names_block(text, match.start()):
+            begins = False
+    return lines
+
+
+def _names_block(text, at):
+    """Whether the word at this offset is the name in `begin : name`."""
+    return re.search(r"\bbegin\s*:\s*$", text[max(0, at - 80):at]) is not None
 
 
 def rename_pll_instances(files, modules=("pll",)):
@@ -296,6 +360,11 @@ COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 CONDITIONAL = re.compile(r"^\s*`(ifdef|ifndef|elsif|else|endif)\b")
 # emu's port list written out by hand, instead of upstream's sys/emu_ports.vh.
 OWN_PORTS = re.compile(r"\binout\s+(?:wire\s+)?\[[^\]]*\]\s*HPS_BUS\b")
+# What block_initialisers reads of Verilog: a comment or string to skip, the
+# words that open and close blocks, and the marks a declaration can follow.
+VERILOG_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|`(?:ifdef|ifndef|elsif)[ \t]+\w+'
+                           r'|\bend\s*:\s*\w+|`?\b[A-Za-z_]\w*|[;:()=\n]', re.S)
+VARIABLE_TYPES = {"reg", "logic", "bit", "integer", "int", "byte", "shortint", "longint", "time"}
 TIE_OFF = re.compile(r"\bassign\s+(\{[^}]*\}|\w+)\s*=\s*(?:'[01zZ]|\d*'[bBhHdD][0-9a-fA-FzZxX_]+|\d+)\s*;")
 
 
@@ -489,10 +558,16 @@ def _inspect(tree, *, reconfig_profiles=None):
                             "which matches the shell's instance (older lists lack LFB_* and widen HPS_BUS)")
         problems += _keyboard_problems(tree, top)
         port.vhdl_input_version(top)
+        port.verilog_macros(top)
     except port.PortError as error:
         problems.append(str(error))
     except PortSpecError:
         pass  # _port_files reports the missing or doubled emu top.
+    for name, (kind, data) in (files or {}).items():
+        if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
+            problems += [f"{name}:{line} gives a variable an initial value inside an always block; Quartus Pro applies "
+                         "it on every clock, so declare the register at module level"
+                         for line in block_initialisers(data.decode("utf-8", "replace"))]
     if profiles is None:
         try:
             profiles = load_reconfig_profiles(tree)
@@ -501,7 +576,7 @@ def _inspect(tree, *, reconfig_profiles=None):
     try:
         plls = port.core_plls(tree)
         for pll in plls.values():
-            pll_request(pll)
+            check_pll_reference(pll)
             if pll.has_reconfig and profiles is not None or (pll.has_reconfig and not any(
                     "reconfig profiles" in p for p in problems)):
                 pll_plan(pll, mode="hvio-reconfig", reconfig_profiles=profiles)
@@ -526,16 +601,26 @@ def check_port(tree, *, reconfig_profiles=None):
     return _inspect(Path(tree).resolve(), reconfig_profiles=reconfig_profiles)[2]
 
 
-def pll_request(pll):
-    """The single-IOPLL parameters that stand in for the core's altera_pll."""
+def check_pll_reference(pll):
     if abs(pll.reference_mhz - 50.0) > 1e-9:
         raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+
+
+def pll_request(pll, solution):
+    """The single-IOPLL parameters that stand in for the core's altera_pll.
+
+    They name the plan's dividers, not only its rates: Quartus picks its own
+    for a rate, and rounds one that its VCO does not reach, with a warning.
+    """
     parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
-                  "gui_use_locked": "true" if "locked" in pll.ports else "false"}
+                  "gui_use_locked": "true" if "locked" in pll.ports else "false",
+                  "gui_en_adv_params": "true",
+                  "gui_divide_factor_n": str(solution["n"]),
+                  "gui_multiply_factor": str(solution["m"])}
     for output in pll.outputs:
-        parameters[f"gui_output_clock_frequency{output.index}"] = repr(output.frequency_mhz)
+        parameters[f"gui_divide_factor_c{output.index}"] = str(solution["c_divs"][output.index])
         parameters[f"gui_ps_units{output.index}"] = "ps"
         parameters[f"gui_phase_shift{output.index}"] = repr(output.phase_ps)
         parameters[f"gui_duty_cycle{output.index}"] = repr(float(output.duty_cycle))
@@ -577,8 +662,7 @@ def _encode_hvio_profile(entry, sol):
 
 def pll_plan(pll, *, mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
     """Select single integer-N, two-stage cascade, HVIO C-div modulation, or HVIO reconfig bridge."""
-    if abs(pll.reference_mhz - 50.0) > 1e-9:
-        raise PortSpecError("the core's PLL reference is not CLK_50M (50 MHz)")
+    check_pll_reference(pll)
     targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
     if getattr(pll, "has_reconfig", False):
         if mode not in ("auto", "hvio-reconfig"):
@@ -680,7 +764,7 @@ def pll_report(tree, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=
     profiles = reconfig_profiles if reconfig_profiles is not None else load_reconfig_profiles(tree)
     lines = []
     for clock in core_clocks(port.core_plls(tree), pll_mode=pll_mode, single_tol_ppm=single_tol_ppm,
-                             reconfig_profiles=profiles):
+                             reconfig_profiles=profiles, ddram=port_ddram(tree)):
         lines += _clock_report(clock, profiles if clock.pll.has_reconfig else None)
     return lines
 
@@ -728,7 +812,7 @@ def pll_ip_requests(pll, plan, module="fes_mister_core_pll"):
     """Ordered {ip_base_name: altera_iopll parameter dict} needed to realize plan as module."""
     mode = plan["mode"]
     if mode == "single":
-        return {module: pll_request(pll)}
+        return {module: pll_request(pll, plan["single"])}
     if mode == "cascade":
         c = plan["cascade"]
         s1 = {
@@ -1121,6 +1205,8 @@ def record_parameters(spec, provenance=None):
         parameters["port_sdc_sha256"] = sha(spec.PORT_SDC)
     if getattr(spec, "PORT_SDRAM", None) is not None:
         parameters["port_sdram_sha256"] = sha(spec.PORT_SDRAM[0])
+    if getattr(spec, "PORT_DDRAM", None) is not None:
+        parameters["port_ddram_sha256"] = sha(spec.PORT_DDRAM[0])
     return parameters
 
 
@@ -1184,6 +1270,18 @@ def port_sdram(tree):
         # A capture's edges depend on its clock's phase: sdram_capture_timing, with the PLL.
         sdram_read_multicycle(table, where)
     return data, table
+
+
+def port_ddram(tree):
+    """(bytes, table) of a port's reviewed DDRAM table (its fork's fes/ddram.toml), or None."""
+    try:
+        return fpga_ddr.table(tree)
+    except ValueError as error:
+        raise PortSpecError(str(error)) from error
+
+
+def drives_ddram(tree):
+    return "DDRAM_CLK" not in _emu_tie_offs(tree)[1]
 
 
 def sdram_captures(sdram):
@@ -1372,7 +1470,7 @@ def _sdram_problems(core_id, sdram, drives_sdram, pll, profiles, captures=()):
 
 
 def check_reviewed(tree, core_id):
-    """Every reason the port's reviewed files (its fes/port.sdc and fes/sdram.toml) refuse it.
+    """Every reason the port's reviewed files (its fes/port.sdc, fes/sdram.toml and fes/ddram.toml) refuse it.
 
     The producer's --check-only calls this beside check_port, which reads the tree alone."""
     tree = Path(tree).resolve()
@@ -1387,6 +1485,16 @@ def check_reviewed(tree, core_id):
         pll = port.core_pll(tree) if sdram is not None and drives else None
         profiles = load_reconfig_profiles(tree) if pll is not None and pll.has_reconfig else ()
         problems += _sdram_problems(core_id, sdram, drives, pll, profiles, capture_instances(tree))
+    except (PortSpecError, port.PortError) as error:
+        problems.append(str(error))
+    try:
+        ddram = port_ddram(tree)
+        if ddram is not None:
+            pll = port.core_pll(tree)
+            refused = fpga_ddr.problems(ddram, drives_ddram(tree), pll)
+            if not refused:
+                core_clocks({"pll": pll}, ddram=ddram)
+            problems += refused
     except (PortSpecError, port.PortError) as error:
         problems.append(str(error))
     return problems
@@ -1537,12 +1645,20 @@ class CoreClock:
         return self.requests[self.module] if self.mode == "single" else self.requests
 
 
-def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None):
-    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module."""
+def core_clocks(plls, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_profiles=None, ddram=None):
+    """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
+
+    A reviewed DDRAM table (port_ddram) may ask for `pll` as one IOPLL, and how far off it may then be."""
+    limit = ddram[1].get(fpga_ddr.SINGLE_PLL) if ddram is not None and pll_mode == "auto" else None
     clocks = []
     for name, pll in plls.items():
-        plan = pll_plan(pll, mode=pll_mode if name == "pll" else "auto", single_tol_ppm=single_tol_ppm,
+        single = name == "pll" and limit is not None
+        plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
+                        single_tol_ppm=single_tol_ppm,
                         reconfig_profiles=reconfig_profiles if pll.has_reconfig else None)
+        if single and plan["single"]["max_err_ppm"] > limit:
+            raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
+                                f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
         module = CORE_PLL_MODULES[name]
         clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
     return tuple(clocks)
@@ -1566,7 +1682,11 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     if reconfig_profiles is None and (tree / RECONFIG_PROFILES_FILE).is_file():
         pll_sources.append(tree / RECONFIG_PROFILES_FILE)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes() for path in pll_sources}
-    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles)
+    ddram = port_ddram(tree)
+    if ddram is not None and (problems := fpga_ddr.problems(ddram, drives_ddram(tree), plls["pll"])):
+        raise PortSpecError("; ".join(problems))
+    clocks = core_clocks(plls, pll_mode=pll_mode, single_tol_ppm=single_tol_ppm, reconfig_profiles=profiles,
+                         ddram=ddram)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
@@ -1584,13 +1704,19 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
     spec.IP_FILES = tuple(name + ".ip" for clock in clocks for name in clock.requests)
     # What identifies the port in a build, beside the board's captured sources.
     spec.EXTERNAL_SHA256 = {"port/" + name: sha(data) for name, (_, data) in sorted(files.items())}
-    # The VHDL standard the core's own project names, for the project's VHDL.
-    vhdl = port.vhdl_input_version(_emu_tie_offs(tree)[0])
+    # The VHDL standard and Verilog macros the core's own project names.
+    top = _emu_tie_offs(tree)[0]
+    vhdl = port.vhdl_input_version(top)
     spec.LANGUAGE_ASSIGNMENTS = (("VHDL_INPUT_VERSION", vhdl),) if vhdl else ()
+    rotates = port.screen_rotate(top)
+    port_macros = port.verilog_macros(top)
+    spec.VERILOG_MACROS = port_macros
     # Gives emu, and the shell's instance of it, the ports screen_rotate drives.
-    if port.screen_rotate(_emu_tie_offs(tree)[0]):
+    if rotates:
         spec.MODELS = {"port": "MISTER_FB"}
-        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha(b"MISTER_FB=1")
+    effective_macros = (("MISTER_FB=1",) if rotates else ()) + port_macros
+    if effective_macros:
+        spec.EXTERNAL_SHA256["port-project/VERILOG_MACRO"] = sha("\n".join(effective_macros).encode())
     if vhdl:
         spec.EXTERNAL_SHA256["port-project/VHDL_INPUT_VERSION"] = sha(vhdl.encode())
     spec.EXTERNAL_SHA256.update({"port-pll/" + name: sha(data) for name, data in sorted(pll_files.items())})
@@ -1622,10 +1748,17 @@ def port_spec(tree, core_id, *, pll_mode="auto", single_tol_ppm=50.0, reconfig_p
         # controller's output of the same IOPLL.
         problems.append(f"{PORT_SDRAM}: capture_clock needs the core's pll built as one IOPLL; "
                         f"its clock plan is {clocks[0].mode}")
+    spec.PORT_DDRAM = ddram
     if problems:
         raise PortSpecError("; ".join(problems))
-    spec.sdc_bytes = lambda sources: shell_sdc(sources[SDC], core_id, spec.PORT_SDC, spec.PORT_SDRAM, pll)
-    spec.generate_ip = lambda project, tool: generate_core_plls(spec, project, tool)
+    if spec.PORT_DDRAM is not None:
+        spec.FPGA_DDR_HZ = fpga_ddr.clock_hz(spec.PORT_DDRAM, pll)
+        spec.SOURCES = SOURCES | fpga_ddr.SOURCES
+        spec.board = fpga_ddr.Board(board, load(HERE.parent / "ramtest/build.py", "de25_mister_shell_ramtest"))
+    spec.sdc_bytes = lambda sources: shell_sdc(
+        sources[SDC] + (sources[fpga_ddr.SHELL + fpga_ddr.SDC] if spec.PORT_DDRAM is not None else b""),
+        core_id, spec.PORT_SDC, spec.PORT_SDRAM, pll)
+    spec.generate_ip = lambda project, tool: generate_ip(spec, project, tool)
     spec.record_parameters = lambda root: record_parameters(spec)
     # What the shared producer's tool locator reads from a spec.
     spec.HERE, spec.load = HERE, load
@@ -1650,6 +1783,7 @@ def component_files(spec, sources):
         files[name] = sources[BOARD + "shared-rtl/" + name]
     files["fes_de25_hps_window_control.v"] = sources[BOARD + "shared-rtl/fes_de25_hps_window_control.v"]
     files["fes_hps_ddr_guard.v"] = sources[COMMON + "rtl/fes_hps_ddr_guard.v"]
+    files["fes_audio_capture_fifo.v"] = sources[COMMON + "rtl/fes_audio_capture_fifo.v"]
     files["generated/fes_de25_hps_window.vh"] = sources[BOARD + "shared-rtl/generated/fes_de25_hps_window.vh"]
     files["generated/fes_mister_shell.vh"] = sources[SHELL + "generated/fes_mister_shell.vh"]
     port_files = dict(spec.port_files)
@@ -1691,6 +1825,12 @@ def component_files(spec, sources):
     template = template.replace(SDRAM_CHIPS_PARAMETER,
                                 f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
     files["fes_de25_mister_shell_hw.tcl"] = template.encode()
+    if spec.PORT_DDRAM is not None:
+        files = fpga_ddr.component_files(files, sources)
+        derived["fes_de25_mister_shell.v"] = {
+            "original": "fes_de25_mister_shell.v", "derived": "fes_de25_mister_shell.v",
+            "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell.v"]),
+            "derived_sha256": sha(files["fes_de25_mister_shell.v"])}
     derived["fes_de25_mister_shell_hw.tcl"] = {
         "original": "fes_de25_mister_shell_hw.tcl", "derived": "fes_de25_mister_shell_hw.tcl",
         "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell_hw.tcl"]),
@@ -1726,6 +1866,13 @@ def ip_clock_rates(data):
             if parameter.get("parameterId") == "clockRate" and name.startswith("outclk"):
                 rates[int(name[6:])] = int(parameter.findtext("i:value", namespaces=IPXACT))
     return rates
+
+
+def generate_ip(spec, project, quartus):
+    """The IP a port's own project needs, written just before its Qsys systems are generated."""
+    if spec.PORT_DDRAM is not None:
+        spec.board.generate_system(project, quartus)
+    return generate_core_plls(spec, project, quartus)
 
 
 def same_ip_value(written, requested):
@@ -1796,7 +1943,7 @@ def _generate_core_pll(clock, project, quartus):
 
 
 def prepare(spec, archive, output, revision=None, *, package_build_id=None, seed=1):
-    return board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
+    return spec.board.prepare(spec, archive, output, revision, "port", package_build_id=package_build_id, seed=seed)
 
 
 def build(spec, archive, output, revision, quartus_root, *, action="build", package_build_id=None, seed=1):
@@ -1806,10 +1953,10 @@ def build(spec, archive, output, revision, quartus_root, *, action="build", pack
     if action == "project":
         return output
     tool, version = hps.BOARD_BUILD.locate_quartus(quartus_root)
-    board.generate(spec, output, scanout, combined, hps, display, tool, version)
+    spec.board.generate(spec, output, scanout, combined, hps, display, tool, version)
     if action == "generate":
         return output
-    return board.compile_board(spec, output, scanout, hps, display, tool)
+    return spec.board.compile_board(spec, output, scanout, hps, display, tool)
 
 
 # ------------------------------------------------------------ producer
@@ -1834,16 +1981,19 @@ FILE_INTERFACES = ("fes.media.blob", "fes.media.blob-stream")
 # runtime sends hps_io the keys as Main_MiSTer does. Any other core has none,
 # so a console core's keys stay pad buttons.
 KEYBOARD_INTERFACE = ("fes.keyboard.hid", 1, 0)
+# An arcade port that lists this has each game's picture turned as its MRA's
+# rotation tag says, whatever rotation the core reports.
+ROTATION_INTERFACE = ("fes.arcade.rotation", 1, 0)
 # hps_io's keyboard outputs, connected to something.
 KEYBOARD_PORT = re.compile(r"\.\s*ps2_(?:key|kbd_clk_out)\s*\(\s*[^)\s]")
 
 
-def _keyboard_declared(metadata):
-    """Whether the port metadata lists fes.keyboard.hid; any version but 1.0 is refused."""
+def _declared(metadata, interface):
+    """Whether the port metadata lists this opt-in interface; any version but its own is refused."""
     for item in (metadata or {}).get("interfaces") or ():
-        if item["id"] == KEYBOARD_INTERFACE[0]:
-            if (item["major"], item["minor"]) != KEYBOARD_INTERFACE[1:]:
-                raise PortSpecError("fes.mister-shell offers fes.keyboard.hid 1.0 only")
+        if item["id"] == interface[0]:
+            if (item["major"], item["minor"]) != interface[1:]:
+                raise PortSpecError("fes.mister-shell offers {} {}.{} only".format(*interface))
             return True
     return False
 
@@ -1854,7 +2004,7 @@ def _keyboard_problems(tree, top):
     if not source.is_file():
         return []
     try:
-        if not _keyboard_declared(tomllib.loads(source.read_text())):
+        if not _declared(tomllib.loads(source.read_text()), KEYBOARD_INTERFACE):
             return []
     except (PortSpecError, tomllib.TOMLDecodeError) as error:
         return [f"fes/port.toml: {error}"]
@@ -1869,7 +2019,7 @@ def port_interfaces(metadata=None):
     return (*((name, 1, 0) for name in SHELL_INTERFACES), ("fes.fabric.de25-scanout", 1, 3),
             *CAPTURE_INTERFACES,
             *((name, 1, 0) for name in (FILE_INTERFACES if files else ())),
-            *((KEYBOARD_INTERFACE,) if _keyboard_declared(metadata) else ()))
+            *(item for item in (KEYBOARD_INTERFACE, ROTATION_INTERFACE) if _declared(metadata, item)))
 
 
 def _machine(spec=None, port_source=None, root=None):

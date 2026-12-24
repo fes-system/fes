@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fes.mister-shell 1.9 on the DE25: one upstream MiSTer `emu` behind the
+// fes.mister-shell 1.11 on the DE25: one upstream MiSTer `emu` behind the
 // board's managed HDMI, display-plane, HPS bridge and HPS DDR window.
 //
 // Clocks. machine_clk is the board's 50 MHz CLOCK1_50 and becomes the
@@ -22,7 +22,8 @@
 // bursts the shell strobes into hps_io itself (1.6, fes_mister_file_burst),
 // and the board's second SDRAM chip for a port whose SDRAM table asks for it
 // (1.7, SDRAM_CHIPS = 2), and VIDEO_ARX/ARY (1.8) and the rotation upstream's
-// screen_rotate asks for (1.9) for the host to read (fes_mister_aspect).
+// screen_rotate asks for (1.9) for the host to read (fes_mister_aspect), and
+// the file bursts for sector data too (1.11).
 // Not offered yet,
 // and held idle: CLK_AUDIO, SD-SPI, UART's other pins, USER port, ADC, the
 // framebuffer ports. A core that needs one of these waits for the minor that
@@ -113,6 +114,10 @@ module fes_de25_mister_shell #(
     wire uart_txd, uart_valid, uart_overflow, uart_pop;
     wire [7:0] uart_data;
     wire file_data_write, file_commit_write, file_ready, file_busy, file_fault;
+    // The audio capture FIFO's side of the transport. Declared before the
+    // transport names it, for the same reason as the core's DDRAM below.
+    wire audio_cap_clear, audio_cap_pop;
+    wire [31:0] audio_cap_csr, audio_cap_pop_data;
     fes_mister_uart_rx uart_rx (
         .clk(clk_sys), .reset_n(reset_n), .txd(uart_txd), .pop(uart_pop),
         .valid(uart_valid), .data(uart_data), .overflow(uart_overflow)
@@ -135,7 +140,9 @@ module fes_de25_mister_shell #(
         .uart_valid(uart_valid), .uart_overflow(uart_overflow), .uart_data(uart_data), .uart_pop(uart_pop),
         .file_data_write(file_data_write), .file_commit_write(file_commit_write),
         .file_ready(file_ready), .file_busy(file_busy), .file_fault(file_fault),
-        .sdram_two_chips(SDRAM_CHIPS == 2)
+        .sdram_two_chips(SDRAM_CHIPS == 2),
+        .audio_cap_csr(audio_cap_csr), .audio_cap_pop_data(audio_cap_pop_data),
+        .audio_cap_clear(audio_cap_clear), .audio_cap_pop(audio_cap_pop)
     );
 
     // The core is held in RESET until the host sets RUN and the HPS DDR
@@ -182,18 +189,18 @@ module fes_de25_mister_shell #(
     wire [15:0] io_din;
     wire io_strobe, io_uio, io_fpga;
     // A file transfer's data words (1.6), strobed on the core's I/O clock.
-    wire file_active, file_clk, file_selected, io_ack;
+    wire file_active, file_clk, data_selected, io_ack;
     wire [15:0] file_din;
     fes_mister_file_burst file_burst (
         .transport_clk(clk_sys), .data_write(file_data_write), .commit_write(file_commit_write),
         .writedata(computer_writedata), .ready(file_ready), .busy(file_busy), .fault(file_fault),
-        .core_clk(io_clk), .file_selected(file_selected), .io_ack(io_ack),
+        .core_clk(io_clk), .data_selected(data_selected), .io_ack(io_ack),
         .active(file_active), .file_clk(file_clk), .file_din(file_din)
     );
     fes_mister_hps_link link (
         .clk(io_clk), .gp_out(core_gpo), .gp_in(core_gpi),
         .file_active(file_active), .file_clk(file_clk), .file_din(file_din),
-        .file_selected(file_selected), .io_ack_out(io_ack),
+        .data_selected(data_selected), .io_ack_out(io_ack),
         .io_din(io_din), .io_strobe(io_strobe), .io_uio(io_uio), .io_fpga(io_fpga),
         .io_dout(hps_bus[15:0]), .io_wide(hps_bus[32]), .io_wait(hps_bus[37]),
         .out_vs(video_vs), .core_vs(vga_vs)
@@ -545,4 +552,55 @@ module fes_de25_mister_shell #(
         .avm_read(avm_read), .avm_byteenable(avm_byteenable), .avm_waitrequest(avm_waitrequest),
         .avm_readdata(avm_readdata), .avm_readdatavalid(avm_readdatavalid), .avm_response(avm_response)
     );
+
+    // --------------------------------------------------- audio capture FIFO (1.10)
+    // Cross the shell's final stereo {audio_left, audio_right} pair from
+    // machine_clk (50 MHz) into clk_sys (100 MHz) via a closed-loop toggle
+    // handshake, then sample at an exact 48,000 Hz strobe (3 / 6250 * 100 MHz)
+    // into the shared 0x4143 capture FIFO readable at 0x38 / 0x3c.
+    (* preserve, dont_merge *) reg [15:0] audio_cap_hold_l = 16'd0, audio_cap_hold_r = 16'd0;
+    (* preserve, dont_merge *) reg audio_cap_toggle = 1'b0;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_cap_ack_sync = 2'b00;
+    (* async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] audio_cap_toggle_sync = 2'b00;
+    (* preserve, dont_merge *) reg audio_cap_seen = 1'b0;
+    (* preserve, dont_merge *) reg [15:0] audio_cap_sys_l = 16'd0, audio_cap_sys_r = 16'd0;
+    always @(posedge machine_clk) begin
+        audio_cap_ack_sync <= {audio_cap_ack_sync[0], audio_cap_seen};
+        if (audio_cap_toggle == audio_cap_ack_sync[1]) begin
+            audio_cap_hold_l <= audio_left;
+            audio_cap_hold_r <= audio_right;
+            audio_cap_toggle <= ~audio_cap_toggle;
+        end
+    end
+    always @(posedge clk_sys) begin
+        audio_cap_toggle_sync <= {audio_cap_toggle_sync[0], audio_cap_toggle};
+        if (audio_cap_toggle_sync[1] != audio_cap_seen) begin
+            audio_cap_sys_l <= audio_cap_hold_l;
+            audio_cap_sys_r <= audio_cap_hold_r;
+            audio_cap_seen <= audio_cap_toggle_sync[1];
+        end
+    end
+    reg [12:0] audio_cap_accum = 13'd0;
+    wire audio_cap_tick_48k = (audio_cap_accum >= 13'd6247);
+    always @(posedge clk_sys) begin
+        if (!reset_n || !run) audio_cap_accum <= 13'd0;
+        else audio_cap_accum <= audio_cap_tick_48k ? (audio_cap_accum - 13'd6247) : (audio_cap_accum + 13'd3);
+    end
+    wire [11:0] audio_cap_level;
+    wire audio_cap_full, audio_cap_empty, audio_cap_overflow;
+    fes_audio_capture_fifo #(.DEPTH(2048)) audio_capture_fifo (
+        .clk(clk_sys),
+        .rst(!reset_n || !run),
+        .clear(audio_cap_clear),
+        .push_tick(audio_cap_tick_48k && run),
+        .left_sample(audio_cap_sys_l),
+        .right_sample(audio_cap_sys_r),
+        .pop_valid(audio_cap_pop),
+        .pop_data(audio_cap_pop_data),
+        .level(audio_cap_level),
+        .full(audio_cap_full),
+        .empty(audio_cap_empty),
+        .overflow(audio_cap_overflow)
+    );
+    assign audio_cap_csr = {16'h4143, 1'b0, audio_cap_overflow, audio_cap_full, audio_cap_empty, audio_cap_level};
 endmodule

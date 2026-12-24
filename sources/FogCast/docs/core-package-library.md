@@ -1007,6 +1007,27 @@ Metal Slug 3 and 5 and SNK vs. Capcom. An older image has one chip and
 refuses a larger cartridge at launch. FES never ships or uploads the
 BIOS.
 
+## Nintendo 64 cartridges
+
+On DE25-Nano, install the `mister.n64` package. Point a FogCast library at
+your `.z64`, `.n64` or `.v64` dumps, and at the folder holding your own console
+boot ROMs: `boot.rom` (NTSC) and `boot1.rom` (PAL), or `pif.ntsc.rom` and
+`pif.pal.rom`. A game needs the boot ROM of its region:
+
+```toml
+[[libraries]]
+id = "n64"
+system = "n64"
+root = "/path/to/N64"
+
+[firmware]
+n64_boot = "/path/to/N64 boot ROMs"
+```
+
+Cartridges up to 64 MiB load. FogCast puts the boot ROMs ahead of the game as
+one FESBOOT1 stream, and the runtime picks the game's lockout chip, save type
+and paks from MiSTer's N64 ROM database. The boot ROMs stay on your host.
+
 ## Arcade games (MRA)
 
 On DE25-Nano, install the MiSTer port of the arcade board, for example
@@ -1028,6 +1049,11 @@ MRA's md5. A missing zip, a missing ROM or a set from another MAME version is
 refused with its name. FES never ships ROMs. The game starts with the MRA's
 default DIP switches; changing them and saving high scores are not supported
 yet.
+
+The core says how its picture is turned. A port that declares
+`fes.arcade.rotation` leaves that to the MRA's `rotation` tag instead:
+`horizontal`, `vertical (cw)`, `vertical (ccw)` or `horizontal (180)`. Any other
+text, or no tag, leaves it to the core.
 
 ## PC Engine CD BIN/CUE and CHD
 

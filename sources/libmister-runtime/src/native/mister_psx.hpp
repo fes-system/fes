@@ -68,6 +68,7 @@ public:
 private:
 	Error SendFile(std::uint8_t index, const std::vector<std::uint8_t>&, std::uint64_t deadline);
 	std::size_t BlockBytes(unsigned slot, std::size_t core_block) const override;
+	bool TakesBurst(unsigned slot) const override;
 	void ReadSd(unsigned slot, std::uint32_t lba, std::size_t block, std::vector<std::uint8_t>* data) override;
 	Error WriteSd(unsigned slot, std::uint32_t lba, std::size_t block, const std::vector<std::uint8_t>& data) override;
 	Spi& spi_;

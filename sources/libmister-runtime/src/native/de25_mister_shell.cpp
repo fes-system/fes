@@ -4,6 +4,7 @@
 #include "native/diagnostic.hpp"
 #include "native/fes_gp.hpp"
 #include "native/mister_arcade.hpp"
+#include "native/mister_n64.hpp"
 #include "native/mister_neogeo.hpp"
 
 #include <algorithm>
@@ -54,7 +55,7 @@ bool CaseEqual(const std::string& a, const char* b)
 
 Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
 {
-	if (!value || (offset & 3u) || offset > FesMisterShellAspectOffset)
+	if (!value || (offset & 3u) || offset > FesMisterShellAudioCapPopOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
@@ -66,7 +67,8 @@ Error De25MisterShellMmio::Write32(std::uint32_t offset, std::uint32_t value)
 {
 	if (offset != FesMisterShellControlOffset && offset != FesMisterShellGpoOffset &&
 		offset != FesMisterShellDisplayOffset && offset != FesMisterShellFaultOffset &&
-		offset != FesMisterShellFileDataOffset && offset != FesMisterShellFileCommitOffset)
+		offset != FesMisterShellFileDataOffset && offset != FesMisterShellFileCommitOffset &&
+		offset != FesMisterShellAudioCapCsrOffset)
 		return {ErrorCode::io_failed, "outside MiSTer shell write registers", "transport"};
 	__sync_synchronize();
 	Error error = physical_.Write32(De25MisterShellCpuBase + offset, value);
@@ -203,16 +205,28 @@ Error De25MisterShellSpi::Exchange(std::uint8_t target,
 	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
 	std::uint64_t deadline)
 {
+	// From 1.6 a file transfer's data words go through the shell's burst.
+	return Transfer(target, request, output, minor_ >= 6 && target == kFileIoTarget && !output &&
+		request.size() > 1 && request[0] == 0x54, deadline);
+}
+
+Error De25MisterShellSpi::WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t deadline)
+{
+	// From 1.11 the shell strobes a bank into the user target too.
+	return Transfer(kUserIoTarget, request, nullptr, minor_ >= 11 && request.size() > 1, deadline);
+}
+
+Error De25MisterShellSpi::Transfer(std::uint8_t target,
+	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
+	bool burst, std::uint64_t deadline)
+{
 	if (request.empty()) return {ErrorCode::io_failed, "empty GP request", "transport"};
 	std::uint32_t select = 0;
 	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
 	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
 	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
-	// From 1.6 a file transfer's data words go through the shell's burst: the
-	// 0x54 command word over GP, then the words in banks the shell strobes
-	// into hps_io itself, with the file target held selected.
-	const bool burst = minor_ >= 6 && target == kFileIoTarget && !output && request.size() > 1 &&
-		request[0] == 0x54;
+	// A burst sends the command word over GP, then the data words in banks the
+	// shell strobes into hps_io itself, with the target held selected.
 	if (minor_ >= 6) {
 		// A burst left pending (its transfer failed) would strobe stale words
 		// into the next file command; only a new image clears it.
@@ -324,6 +338,40 @@ Error De25MisterShellSpi::PictureShape(std::uint16_t* arx, std::uint16_t* ary, s
 	*ary = static_cast<std::uint16_t>(shape & 0x1fffu);
 	*rotation = static_cast<std::uint8_t>((shape >> 29) & 3u);
 	return {};
+}
+
+Hardware::AudioCaptureFifoRead De25MisterShellSpi::ReadAudioCaptureFifo(
+	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
+{
+	if (frames_read) *frames_read = 0;
+	if (!stereo_out || max_frames == 0 || !frames_read || minor_ < 10u)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	std::uint32_t csr = 0;
+	if (!mmio_.Read32(FesMisterShellAudioCapCsrOffset, &csr).ok() ||
+		(csr >> 16) != FesMisterShellAudioCapMagic)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	if (clear_first) {
+		if (!mmio_.Write32(FesMisterShellAudioCapCsrOffset, FesMisterShellAudioCapClear).ok())
+			return Hardware::AudioCaptureFifoRead::unavailable;
+		if (!mmio_.Read32(FesMisterShellAudioCapCsrOffset, &csr).ok() ||
+			(csr >> 16) != FesMisterShellAudioCapMagic)
+			return Hardware::AudioCaptureFifoRead::unavailable;
+	}
+	const std::size_t level = static_cast<std::size_t>(csr & FesMisterShellAudioCapLevelMask);
+	const std::size_t count = std::min(level, max_frames);
+	std::size_t got = 0;
+	for (; got < count; ++got) {
+		std::uint32_t word = 0;
+		if (!mmio_.Read32(FesMisterShellAudioCapPopOffset, &word).ok()) break;
+		stereo_out[got * 2] = static_cast<std::int16_t>(word >> 16);
+		stereo_out[got * 2 + 1] = static_cast<std::int16_t>(word & 0xffffu);
+	}
+	*frames_read = got;
+	// The FIFO drops new samples once full, so the loss follows what it held.
+	if (got == level && (csr & FesMisterShellAudioCapOverflow) &&
+		mmio_.Write32(FesMisterShellAudioCapCsrOffset, FesMisterShellAudioCapClear).ok())
+		return Hardware::AudioCaptureFifoRead::overflowed;
+	return Hardware::AudioCaptureFifoRead::ok;
 }
 
 Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
@@ -815,9 +863,15 @@ bool UnsupportedOption(const std::string& core, const std::string& label)
 	static const char* const names[] = {"Autosave", "Save to SDCard", "Automount Memory Card 1",
 		"Savestates to SDCard", "Savestate Slot", "Autoincrement Slot", "SNAC", "SNAC MemCard",
 		"Pause when OSD is open", "Pause when OSD open", "Cheats Enabled"};
+	// What the N64 loader sets for each game, and what needs hardware or files
+	// FES does not have.
+	static const char* const n64[] = {"Auto Detect", "Patch games", "RAM size", "System Type", "CIC",
+		"Auto Setup Pak Type", "ControllerPak", "RumblePak", "TransferPak", "RTC", "Save Type",
+		"Pad 1 Type", "Pad 2 Type", "Pad 3 Type", "Pad 4 Type", "Mouse for P1", "Dual Controller"};
 	const auto is = [&](const char* name) { return CaseEqual(label, name); };
 	return std::any_of(std::begin(names), std::end(names), is) ||
-		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS")));
+		(CaseEqual(core, "NEOGEO") && (is("System Type") || is("BIOS"))) ||
+		(CaseEqual(core, "N64") && std::any_of(std::begin(n64), std::end(n64), is));
 }
 
 // The region settings of the cores that make the memory clock with the PLL they
@@ -884,6 +938,7 @@ std::vector<MisterOption> MisterOptions(const std::string& config, std::uint32_t
 		if (option.values.size() > (1u << option.width)) option.values.resize(1u << option.width);
 		if (option.label.empty() || option.values.size() < 2 || UnsupportedOption(fields.front(), option.label) ||
 			(!picture_shape && CaseEqual(option.label, "Aspect ratio"))) continue;
+		if (CaseEqual(fields.front(), "N64") && option.page == "Debug settings") continue;
 		bool taken = false;
 		for (unsigned bit = option.low; bit < option.low + option.width; ++bit) taken = taken || used[bit];
 		if (taken) continue;
@@ -1007,7 +1062,9 @@ void De25MisterShellCoreDriver::BeginSession()
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
+	SetAudioRunning(false);
 	shell_seen_ = identified_ = wide_ = file_sent_ = false;
+	turn_ = 0;
 	status_.fill(0);
 	chosen_.fill(0);
 	config_.clear();
@@ -1118,6 +1175,14 @@ Error De25MisterShellCoreDriver::SendTime(std::uint64_t deadline)
 	return error;
 }
 
+Error De25MisterShellCoreDriver::PictureShape(std::uint16_t* arx, std::uint16_t* ary, std::uint8_t* rotation)
+{
+	const Error error = shell_.PictureShape(arx, ary, rotation);
+	const std::uint8_t turn = turn_;
+	if (error.ok() && turn) *rotation = turn - 1;
+	return error;
+}
+
 Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
@@ -1127,6 +1192,7 @@ Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
 CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
+	SetAudioRunning(false);
 	shell_seen_ = identified_ = wide_ = false;
 	config_.clear();
 	keyboard_.Reset();
@@ -1156,6 +1222,7 @@ CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, st
 {
 	StopSd();
 	std::lock_guard<std::mutex> lock(mutex_);
+	SetAudioRunning(false);
 	if (!shell_seen_) return {Unidentified(), false, {}};
 	return {shell_.SetRun(false, deadline), true, {}};
 }
@@ -1282,6 +1349,14 @@ bool De25MisterShellCoreDriver::KeepsSave(const std::vector<std::uint8_t>& bytes
 	MisterSaveEntry save;
 	if (!identified_ || !MisterFirstFileEntry(config_, 0, &entry, extension_) || !entry.opens_save ||
 		!MisterSaveTrigger(config_, 0, &save)) return false;
+	if (CaseEqual(MisterCoreName(config_), "N64")) {
+		// Not every cartridge saves, and the core offers its entry for all.
+		MisterBootLoad boot;
+		if (!MisterBootPlan(bytes, &boot).ok()) return false;
+		std::vector<std::uint8_t> rom(bytes.begin() + std::ptrdiff_t(boot.file_offset), bytes.end());
+		MisterN64Game n64;
+		return MisterN64Prepare(&rom, &n64).ok() && MisterN64SaveBytes(n64) != 0;
+	}
 	if (!CaseEqual(MisterCoreName(config_), "NES")) return true;
 	// An FDS game saves by writing its disk; an NSF has nothing to save.
 	const std::string& type = entry.extensions[MisterExtensionIndex(entry, extension_)];
@@ -1329,7 +1404,7 @@ Error De25MisterShellCoreDriver::AdmitMedia(const std::vector<std::uint8_t>& byt
 	return {};
 }
 
-Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, const std::vector<std::uint8_t>* save,
+Error De25MisterShellCoreDriver::Load(const std::vector<std::uint8_t>& bytes, std::vector<std::uint8_t>* save,
 	std::uint64_t deadline)
 {
 	Error error = AdmitMedia(bytes, save, deadline);
@@ -1381,9 +1456,10 @@ std::size_t MisterBlankSaveBytes(const std::string& core, const std::vector<std:
 }
 
 Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes,
-	const std::vector<std::uint8_t>* save, std::uint64_t deadline)
+	std::vector<std::uint8_t>* save, std::uint64_t deadline)
 {
 	file_sent_ = true;
+	turn_ = 0;
 	if (CaseEqual(MisterCoreName(config_), "NEOGEO")) return LoadNeoGeo(bytes, deadline);
 	if (MisterArcadeStream(bytes)) return LoadArcade(bytes, deadline);
 	MisterBootLoad boot;
@@ -1417,7 +1493,12 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	const std::vector<std::uint8_t>& stream_file = boot.file_offset ? game : bytes;
 	std::vector<std::uint8_t> snes;
 	if (CaseEqual(MisterCoreName(config_), "SNES")) snes = MisterSnesImage(stream_file);
-	const std::vector<std::uint8_t>& file = snes.empty() ? stream_file : snes;
+	if (CaseEqual(MisterCoreName(config_), "N64")) {
+		if (!boot.file_offset) game = bytes;
+		error = PrepareN64(&game, save, deadline);
+		if (!error.ok()) return error;
+	}
+	const std::vector<std::uint8_t>& file = !snes.empty() ? snes : game.empty() ? stream_file : game;
 	error = shell_.Exchange(kFileIoTarget, {0x55, std::uint16_t(type << 6 | entry.slot)}, nullptr, deadline);
 	if (error.ok()) error = shell_.Exchange(kFileIoTarget,
 		{std::uint16_t(0x56), std::uint16_t(letter(0) << 8 | letter(1)), std::uint16_t(letter(2) << 8 | letter(3))},
@@ -1441,6 +1522,39 @@ Error De25MisterShellCoreDriver::SendGame(const std::vector<std::uint8_t>& bytes
 	// End the download even after a failed word, so the core leaves it.
 	const Error ended = shell_.Exchange(kFileIoTarget, {0x53, 0}, nullptr, deadline);
 	return error.ok() ? ended : error;
+}
+
+Error De25MisterShellCoreDriver::PrepareN64(std::vector<std::uint8_t>* rom, std::vector<std::uint8_t>* save,
+	std::uint64_t deadline)
+{
+	if (!wide_) return {ErrorCode::core_mismatch, "the N64 core's file port is not WIDE", "identity"};
+	MisterN64Game n64;
+	const Error error = MisterN64Prepare(rom, &n64);
+	if (!error.ok()) return error;
+	const auto set = [&](unsigned low, unsigned width, unsigned value) {
+		MisterOption field;
+		field.low = low;
+		field.width = width;
+		SetField(&status_, field, value);
+		SetField(&chosen_, field, value);
+	};
+	// The bits Main_MiSTer sets from its database, and pad 1's pak (none, or
+	// the first of transfer, controller and rumble the game uses).
+	set(65, 4, n64.cic);
+	set(70, 1, n64.small_ram);
+	set(71, 1, n64.controller_pak);
+	set(72, 1, n64.rumble_pak);
+	set(73, 1, n64.transfer_pak);
+	set(74, 1, n64.clock);
+	set(75, 3, n64.save);
+	set(79, 2, n64.pal);
+	set(49, 3, n64.controller_pak ? 2 : n64.rumble_pak ? 3 : 0);
+	EmitDiagnostic(kDiagnosticLayerFpga, "mister_n64.game", "info",
+		{DiagnosticString("database", n64.known ? "known" : "unknown"), DiagnosticString("cic", std::to_string(n64.cic)),
+		 DiagnosticString("save", std::to_string(n64.save)), DiagnosticString("region", n64.pal ? "pal" : "ntsc")});
+	// The paks must be formatted, so a new game's image is made here.
+	if (save && save->empty()) *save = MisterN64BlankSave(n64);
+	return Status(false, deadline);
 }
 
 Error De25MisterShellCoreDriver::SendFile(std::uint8_t index, const std::uint8_t* data, std::size_t size,
@@ -1529,6 +1643,7 @@ Error De25MisterShellCoreDriver::LoadArcade(const std::vector<std::uint8_t>& str
 	MisterArcadeLoad load;
 	Error error = MisterArcadePlan(stream, &load);
 	if (!error.ok()) return error;
+	turn_ = load.turn;
 	joystick_ = MisterJoystickMap(config_, load.button_names, load.button_defaults);
 	// Main_MiSTer holds an arcade core in reset until its MRA is sent. Most of
 	// these cores do not reset on a download themselves.
@@ -1639,8 +1754,10 @@ Error De25MisterShellCoreDriver::ReadCartridgeSave(std::vector<std::uint8_t>* by
 		const std::uint64_t first = std::min(deadline, shell_.NowMs() + kFirstWriteMs);
 		while (error.ok() && save_->writes() == before && shell_.NowMs() < first) error = PollSd(deadline);
 		if (error.ok() && save_->writes() != before) error = SettleSave(kQuietMs, deadline);
-		// A hidden entry may be out of use; an offered one must save.
-		else if (error.ok() && !entry.hidden)
+		// A hidden entry may be out of use; an offered one must save. The N64
+		// core writes only a save the game has changed (savemem's
+		// changePending), so its silence is an unchanged save.
+		else if (error.ok() && !entry.hidden && !CaseEqual(MisterCoreName(config_), "N64"))
 			error = {ErrorCode::save_failed, "MiSTer core did not write its battery RAM", "media_data"};
 	}
 	if (error.ok()) *bytes = save_->image();
@@ -1653,9 +1770,29 @@ CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std:
 	if (!identified_) return {Unidentified(), false, {}};
 	Error error = shell_.SetRun(true, deadline);
 	if (error.ok()) error = Status(false, deadline);
+	if (error.ok()) SetAudioRunning(true);
 	CoreDriverResult result{error, true, {}};
 	result.execution_may_have_run = true;
 	return result;
+}
+
+void De25MisterShellCoreDriver::SetAudioRunning(bool running)
+{
+	std::lock_guard<std::mutex> lock(audio_mutex_);
+	audio_running_ = running;
+}
+
+Hardware::AudioCaptureFifoRead De25MisterShellCoreDriver::ReadAudioCaptureFifo(
+	std::int16_t* stereo_out, std::size_t max_frames, std::size_t* frames_read, bool clear_first)
+{
+	if (frames_read) *frames_read = 0;
+	if (!stereo_out || max_frames == 0 || !frames_read)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	std::unique_lock<std::mutex> lock(audio_mutex_, std::try_to_lock);
+	if (!lock.owns_lock()) return Hardware::AudioCaptureFifoRead::busy;
+	if (!audio_running_)
+		return Hardware::AudioCaptureFifoRead::unavailable;
+	return shell_.ReadAudioCaptureFifo(stereo_out, max_frames, frames_read, clear_first);
 }
 
 } } // namespace mister::native

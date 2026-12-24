@@ -8,6 +8,8 @@
 // FILE_COMMIT without a free bank, a commit of no words or of more than were
 // written) must set FAULT bit 4 and change nothing, and a refused GP write
 // must not be needed: the host never writes GPO while FILE_BUSY is set.
+// From 1.11 a sector (UIO_SECTOR_RD) goes both ways too, and every word must
+// reach sd_buff_* in order, with sd_ack held from the command to the end.
 // The runtime's keyboard commands take the GP path to the user target: each
 // must be one ps2_key change, and its bytes must leave on the PS/2 lines in
 // order, up to the 31 the runtime lets wait in hps_io's FIFO.
@@ -48,7 +50,7 @@ struct Bench {
 	// The core's ioctl_wait: off, or held for a run of core clocks.
 	int wait_run = 0, wait_percent = 0;
 	struct Write { uint32_t addr; uint16_t data; };
-	std::vector<Write> writes;
+	std::vector<Write> writes, sector;
 	uint16_t index = 0xffff;
 	// The PS/2 line: one frame of 11 bits, each taken on a falling clock.
 	std::vector<uint8_t> ps2;
@@ -73,6 +75,8 @@ struct Bench {
 		t.read = t.write = 0;
 		t.byteenable = 0xf;
 		t.ioctl_wait = 0;
+		t.sd_rd = 0;
+		t.sd_lba = 0;
 		t.eval();
 		for (int i = 0; i < 20; ++i) sys_cycle();
 		t.reset_n = 1;
@@ -95,6 +99,10 @@ struct Bench {
 				if (t.ioctl_wr && t.ioctl_download) {
 					writes.push_back({t.ioctl_addr, t.ioctl_dout});
 					index = t.ioctl_index;
+				}
+				if (t.sd_buff_wr) {
+					check(t.sd_ack, "a sector word without sd_ack");
+					sector.push_back({t.sd_buff_addr, t.sd_buff_dout});
 				}
 				ps2_sample();
 				sd_sample();
@@ -307,14 +315,15 @@ struct Bench {
 		return replies;
 	}
 
-	// The 1.6 path: 0x54 over GP, then the data in banks through the burst.
-	void burst(const std::vector<uint16_t>& words, uint64_t* mmio)
+	// The burst: the command over GP, then the data in banks. The file target
+	// takes 0x54 (1.6) and the user target a sector's 0x17 (1.11).
+	void burst(uint32_t select, uint16_t command, const std::vector<uint16_t>& words, uint64_t* mmio)
 	{
 		const uint32_t original = read(kGpo);
 		const uint32_t owned = kStrobe | kFileSelect | kUserSelect;
-		const uint32_t selected = (original & ~(owned | 0xffffu)) | kFileSelect;
+		const uint32_t selected = (original & ~(owned | 0xffffu)) | select;
 		gpo(selected);
-		strobe(selected, 0x54);
+		strobe(selected, command);
 		for (size_t at = 0; at < words.size();) {
 			const size_t count = std::min<size_t>(words.size() - at, 1 + rnd(kBankWords));
 			for (int i = 0; !(read(kStatus) & kStatusFileReady); ++i) {
@@ -348,7 +357,7 @@ struct Bench {
 		uint64_t mmio = 0;
 		const uint64_t start = core_edges;
 		if (use_burst) {
-			burst(words, &mmio);
+			burst(kFileSelect, 0x54, words, &mmio);
 		} else {
 			std::vector<uint16_t> request{0x54};
 			request.insert(request.end(), words.begin(), words.end());
@@ -368,6 +377,51 @@ struct Bench {
 		if (use_burst)
 			std::printf("  %zu words by burst: %.1f core clocks a word, %.2f MMIO accesses a word\n",
 				words.size(), double(cycles) / words.size(), double(mmio) / words.size());
+	}
+
+	// One sector to SD slot 2, as MisterSdServe answers the core's request.
+	void send_sector(bool use_burst, uint32_t lba, const std::vector<uint16_t>& words, bool wide)
+	{
+		sector.clear();
+		t.sd_lba = lba;
+		t.sd_blk_cnt = 0;
+		t.sd_rd = 1;
+		// One GET_SDSTAT names the slot whose turn it is; slot 2 is the only one asking.
+		const uint32_t original = read(kGpo);
+		const uint32_t owned = kStrobe | kFileSelect | kUserSelect;
+		const uint32_t selected = (original & ~(owned | 0xffffu)) | kUserSelect;
+		gpo(selected);
+		uint16_t reply[4];
+		for (int i = 0; i < 4; ++i) {
+			gpo(selected | (i ? 0 : 0x16) | kStrobe);
+			await_ack(true);
+			reply[i] = uint16_t(read(kGpi));
+			gpo(selected);
+			await_ack(false);
+		}
+		gpo(original & ~owned);
+		check((reply[0] & 0x803f) == (0x8000 | 2 << 2 | 1), "the core's sector request is not slot 2's");
+		check((reply[2] | uint32_t(reply[3]) << 16) == lba, "the core's sector number is wrong");
+		uint64_t mmio = 0;
+		const uint64_t start = core_edges;
+		if (use_burst) {
+			burst(kUserSelect, 0x17 | 2 << 8, words, &mmio);
+		} else {
+			std::vector<uint16_t> request{0x17 | 2 << 8};
+			request.insert(request.end(), words.begin(), words.end());
+			exchange(kUserSelect, request);
+		}
+		const uint64_t cycles = core_edges - start;
+		for (int i = 0; i < 200; ++i) sys_cycle();
+		check(!t.sd_ack && !t.sd_rd, "sd_ack did not frame the sector");
+		check(read(kFault) == 0, "a transport fault was recorded");
+		check(sector.size() == words.size(), "the sector buffer took " + std::to_string(sector.size()) + " of " +
+			std::to_string(words.size()) + " words");
+		for (size_t i = 0; i < words.size(); ++i)
+			check(sector[i].data == (words[i] & (wide ? 0xffff : 0xff)) && sector[i].addr == i,
+				"sector word " + std::to_string(i) + " arrived wrong");
+		std::printf("  %zu sector words by %s: %.1f core clocks a word\n", words.size(),
+			use_burst ? "burst" : "GP", double(cycles) / words.size());
 	}
 
 	void refusals()
@@ -416,7 +470,7 @@ void run(uint64_t core_period_ps, bool wide)
 	std::printf("core clock %.2f MHz, %s\n", 1e6 / core_period_ps, wide ? "WIDE" : "8-bit");
 	Bench b(core_period_ps);
 	const uint32_t version = b.read(kVersion);
-	check(version >> 16 == 1 && (version & 0xffff) >= 6, "the shell is older than the file burst");
+	check(version >> 16 == 1 && (version & 0xffff) >= 11, "the shell is older than the sector burst");
 	b.refusals();
 	b.keys();
 	b.disk(wide);
@@ -433,6 +487,13 @@ void run(uint64_t core_period_ps, bool wide)
 	for (auto& w : big) w = uint16_t(rnd(0x10000));
 	b.wait_percent = 5;
 	b.send(true, 7, big, wide);
+	// A raw CD sector, then a file again: neither leaves the other a stale word.
+	for (int i = 0; i < 4; ++i) {
+		std::vector<uint16_t> words(wide ? 1176 : 2352);
+		for (auto& w : words) w = uint16_t(rnd(0x10000));
+		b.send_sector(i & 1, rnd(1u << 20), words, wide);
+	}
+	b.send(true, 7, {1, 2, 3}, wide);
 }
 } // namespace
 

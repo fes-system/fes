@@ -73,6 +73,7 @@ private:
 	std::uint32_t pcm_last_magic_ = 0;
 	bool lost_samples_ = false; // the next published block follows a gap
 	bool fifo_attached_ = false;
+	bool fifo_gap_ = false; // samples were lost after the accumulated ones
 	std::vector<std::int16_t> fifo_accum_;
 	std::uint64_t fifo_accum_start_ns_ = 0;
 	std::uint64_t last_live_ns_ = 0;

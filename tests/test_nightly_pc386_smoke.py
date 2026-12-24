@@ -58,6 +58,7 @@ class FakeSmoke:
     instances = []
 
     def __init__(self, args, receipt):
+        self.args = args
         self.package = "a" * 64
         self.host = FakeHost(self)
         self.launched = False
@@ -94,7 +95,8 @@ class Pc386NightlySmokeTest(unittest.TestCase):
             archive.addfile(member, io.BytesIO(manifest))
         self.out = root / "out"
         self.env = {"C_OUT": str(self.out), "C_PKG": str(self.package), "C_KIT": "A", "C_TARGET": "dev",
-                    "C_HEAD": self.head, "C_FOGCAST": "/fixture/fogcast", "C_VID": "/fixture/video"}
+                    "C_HEAD": self.head, "C_FOGCAST": "/fixture/fogcast", "C_VID": "/fixture/video",
+                    "C_API": "http://127.0.0.1:50123", "C_HOST_HOME": str(root / "hhome")}
         FakeSmoke.instances.clear()
         FakeHost.fail_stop = False
         FakeSmoke.prompt = {"session": "session-1", "generation": 3, "frame": "freedos-01.png"}
@@ -110,6 +112,13 @@ class Pc386NightlySmokeTest(unittest.TestCase):
         self.assertEqual(result["checks"]["freedos_boot"]["generation"], 3)
         self.assertEqual(result["package_id"], self.package.stem)
         self.assertTrue(FakeSmoke.instances[0].host.stopped)
+
+    def test_check_talks_to_the_private_host_of_this_run(self):
+        self.execute()
+        self.assertEqual(FakeSmoke.instances[0].args.api, "http://127.0.0.1:50123")
+        client = checker.private_host(self.env)
+        self.assertEqual(client["HOME"], self.env["C_HOST_HOME"])
+        self.assertEqual(client["XDG_CONFIG_HOME"], self.env["C_HOST_HOME"] + "/.config")
 
     def test_real_smoke_constructor_and_disk_entry_accept_the_checker_arguments(self):
         # Exercise the actual constructor and entry path, not just FakeSmoke's

@@ -46,11 +46,17 @@ public:
 			for (std::size_t i = 1; i < request.size(); ++i) (*response)[i] = std::uint16_t(0x4000 + i);
 		return {};
 	}
+	Error WriteSectorBurst(const std::vector<std::uint16_t>& request, std::uint64_t deadline) override
+	{
+		bursts.push_back(request[0]);
+		return Exchange(kUserIoTarget, request, nullptr, deadline);
+	}
 	struct Call {
 		std::uint8_t target;
 		std::vector<std::uint16_t> words;
 	};
 	std::vector<Call> log;
+	std::vector<std::uint16_t> bursts;
 	std::deque<std::vector<std::uint16_t>> status;
 };
 
@@ -223,6 +229,7 @@ void TestPollAnswersCdReadsWithRawSectors()
 	const auto second = Sector(2);
 	expected.insert(expected.end(), second.begin(), second.end());
 	assert(bytes == expected);
+	assert(spi.bursts == std::vector<std::uint16_t>{0x117});
 	// The poll ends at the first status with no request.
 	assert(spi.log.size() == 4 && spi.log[3].words[0] == 0x16);
 }
@@ -243,6 +250,7 @@ void TestTheMemoryCardTakesWritesAndReadsThemBack()
 	assert(disc.memcard()[0] == 'M' && disc.memcard()[2048] == 0xff);
 	const auto& read = spi.log[4].words;
 	assert(read[0] == 0x217 && read.size() == 1 + 512 && read[1] == 0x4001 && read[512] == 0x4200);
+	assert(spi.bursts.empty());
 }
 
 void TestABlankCardIsFormatted()

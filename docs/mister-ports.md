@@ -41,6 +41,11 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    check then wants `hps_io`'s `ps2_key` or `ps2_kbd_clk_out` connected. While
    such a port runs, a keyboard types into the core. Leave it out of a console
    port whose core only maps keys to a pad: without it the keys stay pad buttons.
+   An arcade core whose own rotation is missing or wrong for some of its games
+   lists `{ id = "fes.arcade.rotation", major = 1, minor = 0 }`: each picture is
+   then turned as the game's MRA says in its `rotation` tag. The core still gives
+   the shape of the upright picture, and its menu should offer no turn of its
+   own. Kit software from before this interface refuses the package.
    `extensions` may also list types the core's drives (`S` entries) take: such a
    file is mounted on the drive when it is launched. A library disk of up to
    1 MiB keeps its writes as the game's save, so set `supports_saves`; a larger
@@ -142,7 +147,9 @@ more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
 the fork PR that changes them and again in the pin PR that moves to it:
 `fes/signoff.toml` (signoff findings inside `emu`), `fes/port.sdc` (its own
-constraints, if any) and, for a core that drives `SDRAM_*`, `fes/sdram.toml`.
+constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
+for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
+`fes/ddram.toml` (the shell's README says which cores may ask for it).
 Current SDRAM tables:
 
 | Core | CAS latency | Read clock | Controller clock |
@@ -219,7 +226,8 @@ or the FogCast library. The runtime admits `fes.mister-shell` on
 `de25-mister-shell-v1`. Media comes from the library the same way as
 for native cores: NES/SNES/GBA cartridges from the system folder; PSX
 BIN/CUE or CHD plus the owner's BIOS; Neo Geo `.neo` or MAME set zip plus the owner's
-BIOS files. Stop returns to MENU.
+BIOS files; N64 `.z64`, `.n64` or `.v64` plus the owner's console boot ROMs
+(FogCast `[firmware] n64_boot`). Stop returns to MENU.
 
 A cartridge's battery save is kept per game and written at Stop. It works for
 any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM"

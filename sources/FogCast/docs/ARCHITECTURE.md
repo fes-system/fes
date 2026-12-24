@@ -266,6 +266,22 @@ uses for Hold kit. Turning the mode on or off runs the image's
 `/etc/init.d/S50dropbear restart`; that script starts SSH only while the file
 says `"enabled": true`. A kit host without the route shows none of this.
 
+While a performance test has the kit, `/run/fogcast/quiet` (`internal/kitquiet`)
+holds the kit uptime at which quiet mode ends, at most 120 seconds ahead, and
+the job's name. The test's side keeps moving that end, so quiet mode ends by
+itself when the job stops, crashes or loses the kit, and after a restart. While
+it lasts, the target agent (which leaves its process number in
+`/run/fogcast/quiet-ready`, so a test can tell it from older software that
+ignores quiet mode) refuses `/v1/display/stream` and `/v1/audio/stream`
+with 503 `KIT_QUIET`, ends the ones already open within a second, and names the
+job in `/v1/status` as `quiet_job`. The host passes both on, and the live
+monitor page shows "Paused for a performance test" and resumes by itself.
+Single frames (`/v1/display/frame`) keep working because tests take their
+pictures with them. On the kit, the folder watch, the search for other kits and
+the hourly kit software and OS image checks wait until quiet mode ends; a scan
+or download that is already running is not interrupted. A person's own choices
+in Settings are not held back. FesOS does not have quiet mode.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.
@@ -490,6 +506,13 @@ SDRAM: 128 MiB on a shell 1.7 image that drives the second chip, 64 MiB on
 an older one. The host refuses a `.neo` past 128 MiB before sending it
 (`NeoGeoCartridgeFits`); every MAME set it knows fits.
 
+The `n64` library launches `.z64`, `.n64` and `.v64` cartridges the same way,
+on the installed `mister.n64` package. `catalog/n64.go` puts the dump in the
+console's byte order and joins it with the user's own console boot ROMs from
+`firmware.n64_boot` into one FESBOOT1 stream. The runtime loads both and sets
+the lockout chip, region, save type, RAM size and paks from MiSTer's N64 ROM
+database (`src/native/mister_n64.cpp`).
+
 The `arcade` library lists MiSTer `.mra` files; the scanner skips the MAME
 zips they read. A launch resolves the installed `mister.<rbf>` package from
 the core name in the MRA. `catalog/mra.go` then assembles the core's downloads
@@ -498,8 +521,11 @@ name from the zips, inline hex, offset, length and repeat, interleave maps,
 patches, md5 checks with the fallback to a second index 0 ROM, and the default
 DIP switches last (index 254). The result is one FESMRA1 stream, with the
 MRA's own button names and defaults and its NVRAM index and size, which the
-runtime sends to the core while holding it in reset. An unbound stream limits
-a game to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
+runtime sends to the core while holding it in reset. When the selected package
+declares `fes.arcade.rotation` 1.0, the stream's header also carries the turn in
+the MRA's `rotation` tag, which the runtime uses in place of the core's own
+rotation; for any other core that word is zero. An unbound stream limits a game
+to 32 MiB of ROMs. A ROM with an `address` (a load straight into DDR3)
 is refused. DIP switches keep the MRA's defaults, and high scores and NVRAM
 are not saved.
 
@@ -3080,10 +3106,19 @@ The host session service owns lifecycle mutations; the kit launcher never
 creates a second hostless owner when the configured host is unavailable.
 
 Renew and release use empty POST bodies at `/v1/kit/renew` and
-`/v1/kit/release`. The production lease lasts 90 seconds; active clients renew
+`/v1/kit/release`. `POST /v1/kit/release` acknowledges revocation while cleanup
+runs asynchronously (`revoking`). `POST /v1/kit/claim` and
+`POST /v1/kit/local/claim` wait up to 2 seconds (bounded by the request
+context) when the lease is transiently `revoking` and retry once after cleanup
+settles to `free`, while still rejecting a `held` lease immediately with
+`409 KIT_LEASE_BUSY`. The production lease lasts 90 seconds; active clients renew
 before expiry. Expiry closes input streams and interrupts incomplete uploads,
 then waits for admitted operations and invokes input neutralization and
-runtime Stop. If initial peripheral neutralization fails before Stop and Stop
+runtime Stop. When `Stop` returns `BUSY` because another brief transition
+(such as unleased `InspectCore`) holds the coordinator lock, lease cleanup
+retries until the lock clears or the cleanup deadline expires rather than
+blocking the lease, and `InspectCore` waits up to 2 seconds for a brief
+in-flight transition to finish before returning `BUSY`. If initial peripheral neutralization fails before Stop and Stop
 then reaches idle, lease cleanup retries peripheral neutralization once against
 that idle state before blocking the lease; unconfirmed input or unrecovered
 close failures still block. Ownership becomes available only after successful
@@ -5785,7 +5820,8 @@ Read-only network frame capture and streaming share the same DE25 capture path
 without requiring physical HDMI capture, a kit lease, or the coordinator
 transition lock:
 - **Runtime IPC (`internal/misterruntime`)**: `Client.CaptureFrame` sends
-  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`), receives
+  Protocol 2 `capture_frame` (`source`: `auto`, `raw`, or `display`; for a
+  running core `auto` is the raw frame, turned the way up it is shown), receives
   a sealed `memfd` (`F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE`)
   over `SCM_RIGHTS` plus `frame_capture` metadata, verifies seals and byte
   count, and reads RGB24 bytes from offset 0 (`io.NewSectionReader`).
@@ -5863,7 +5899,17 @@ transition lock:
   and opt-in `FESA` stereo audio via `AudioWorklet` (with scheduled
   `AudioBufferSourceNode` fallback on non-secure HTTP LAN origins), L/R peak VU
   meters, `STEREO`/`MONO`/`SILENT` badges, drop counters, and `mono_ns` A/V
-  offset. Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
+  offset. When a kit returns `UNSUPPORTED_OPERATION` (HTTP `400`/`422`/`501`) on
+  a display or audio stream (for example DE10 targets without network frame
+  capture), the client latches a static unsupported state (`Capture unsupported
+  on this kit` / `N/A` audio badge) instead of retry-flashing: `fesf_stream.js`
+  and `fesa_audio.js` inspect non-OK JSON error bodies directly, and on MJPEG
+  `<img>` errors `monitor.js` runs one generation-bound snapshot probe against
+  `/api/v1/session/frame` (discarded if mode, source, pause state, or stream
+  generation changes before it resolves). An unsupported video latch clears on
+  any observed `state|core` change (even while paused, deferring reconnect until
+  resume), when the user switches `Mode` or `Source`, or on `Refresh Targets`.
+  Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only

@@ -108,6 +108,57 @@ the `DE25_HDMI_SWITCH` file next to `de25_pool.py`. The capture node is
 (`DE25_POOL_HELD=1`) writes its own ledger claim. Optional
 `--wait-timeout` seconds returns exit 124; `0` waits indefinitely.
 
+### Conditions of every DE25 job
+
+While a job has the kit, the pool runs
+[`hil_conditions.py`](../../scripts/powerboat/hil_conditions.py) beside it. It
+samples, every five seconds, the kit's CPU, load, busiest processes and network
+traffic, and each connection from Powerboat to the kit with the program that
+owns it. So a skipped frame or lost sound block can be checked against what
+else was using the kit, such as a live monitor page.
+
+- The pool prints a one-line summary at the end of the job.
+- `conditions.json` (means, peaks, connections) goes to the job's run directory
+  when it names one with `DE25_RUN_DIR` or `--run-dir`.
+- `~/fes-hil/conditions/<KIT>/<UTC time>/` has the same file and
+  `samples.jsonl`, with a timestamp on every sample. The newest 60 per kit are
+  kept.
+
+It reads only, over one SSH session, and its trouble never changes a job's
+result. A kit running FesOS, or one that is rebooting, gives no samples of its
+own for that time; the connections from Powerboat are still recorded once the
+kit has answered over SSH in that job. A stream opened straight from another
+machine shows as a connection, without its rate.
+
+Keep `hil_conditions.py` next to an installed copy of `de25_pool.py`; without
+it, jobs run as before and nothing is recorded.
+
+### Quiet mode for performance tests
+
+Add `--quiet` when a job measures frame rate, sound or speed:
+
+```sh
+~/lander-hilq/de25_pool.py --owner <name> --needs-video network --quiet --wait --run -- <command>
+```
+
+While the job has the kit, the kit closes and refuses live monitor streams and
+puts off its folder watch, its search for other kits and its update checks. The
+monitor page says that it is paused, and for which job. Single frame captures
+and HDMI capture keep working. The job sees `DE25_QUIET=1`, and the recorded
+conditions say in how many samples the kit was quiet.
+
+- **It ends with the job**, also after a crash or a lost connection: at the
+  latest 90 seconds later, or at once when the kit restarts.
+- **It needs kit software that knows it.** Older software keeps streaming. If
+  the kit does not confirm the mode, the pool prints a warning and runs the job
+  anyway. FesOS has no quiet mode.
+- **It is the best case.** A feature that people use while something streams,
+  such as network audio, also needs a normal run.
+
+`--quiet` does not change who gets the kit: a held kit takes no job, quiet or
+not. [`hil_quiet.py`](../../scripts/powerboat/hil_quiet.py) goes next to an
+installed copy of `de25_pool.py`, like `hil_conditions.py`.
+
 ### HELD versus RESTORE_INCOMPLETE
 
 Set and clear a keep-out only with
