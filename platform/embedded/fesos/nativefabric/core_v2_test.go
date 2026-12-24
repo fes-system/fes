@@ -39,6 +39,18 @@ type fakeCoreV2Endpoint struct {
 	media0Committed bool
 	media0Begin     [4]uint16
 	media0Chunk     [4]uint16
+
+	mediaState     [2]uint16
+	mediaTotal     [2]uint32
+	mediaWantCRC   [2]uint32
+	mediaChunkOff  [2]uint32
+	mediaChunkLen  [2]uint32
+	mediaData      [2][]byte
+	mediaCommitted [2]bool
+	mediaEjected   [2]bool
+	mediaBegin     [2][4]uint16
+	mediaChunk     [2][4]uint16
+	lastChunkUnit  uint32
 }
 
 func (f *fakeCoreV2Endpoint) Read32(offset uint32) (uint32, error) {
@@ -131,14 +143,10 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			case cg.FesCoreMediaInfoChunkMaxField:
 				resp = uint16(cg.FesCoreMediaChunkMaxBytes)
 			case cg.FesCoreMediaInfoStateField:
-				if unit == 0 {
-					if f.media0State == 0 {
-						f.media0State = uint16(cg.FesCoreMediaStateEmpty)
-					}
-					resp = f.media0State
-				} else {
-					resp = uint16(cg.FesCoreMediaStateEmpty)
+				if f.mediaState[unit] == 0 {
+					f.mediaState[unit] = uint16(cg.FesCoreMediaStateEmpty)
 				}
+				resp = f.mediaState[unit]
 			case cg.FesCoreMediaInfoFlagsField:
 				if unit == 0 {
 					resp = uint16(cg.FesCoreMediaFlagRomLoadOnlyMask)
@@ -148,36 +156,58 @@ func (f *fakeCoreV2Endpoint) Write32(offset, word uint32) error {
 			}
 		}
 	case cg.FesCoreOpcodeMediaBegin:
-		if idx < 4 {
-			f.media0Begin[idx] = arg
-			if idx == 3 {
-				f.media0Total = uint32(f.media0Begin[0]) | uint32(f.media0Begin[1])<<16
-				f.media0WantCRC = uint32(f.media0Begin[2]) | uint32(f.media0Begin[3])<<16
-				f.media0Data = make([]byte, f.media0Total)
-				f.media0Committed = false
-				f.media0State = uint16(cg.FesCoreMediaStateLoading)
+		unit := idx / cg.FesCoreMediaHeaderStride
+		w := idx % cg.FesCoreMediaHeaderStride
+		if unit < 2 {
+			f.mediaBegin[unit][w] = arg
+			if w == 3 {
+				f.mediaTotal[unit] = uint32(f.mediaBegin[unit][0]) | uint32(f.mediaBegin[unit][1])<<16
+				f.mediaWantCRC[unit] = uint32(f.mediaBegin[unit][2]) | uint32(f.mediaBegin[unit][3])<<16
+				f.mediaData[unit] = make([]byte, f.mediaTotal[unit])
+				f.mediaCommitted[unit] = false
+				f.mediaState[unit] = uint16(cg.FesCoreMediaStateLoading)
+				if unit == 0 {
+					f.media0Committed = false
+					f.media0Data = f.mediaData[0]
+				}
 			}
 		}
 	case cg.FesCoreOpcodeMediaChunk:
-		if idx < 3 {
-			f.media0Chunk[idx] = arg
-			if idx == 2 {
-				f.media0ChunkOff = uint32(f.media0Chunk[0]) | uint32(f.media0Chunk[1])<<16
-				f.media0ChunkLen = uint32(f.media0Chunk[2])
+		unit := idx / cg.FesCoreMediaHeaderStride
+		w := idx % cg.FesCoreMediaHeaderStride
+		if unit < 2 && w < 3 {
+			f.mediaChunk[unit][w] = arg
+			if w == 2 {
+				f.lastChunkUnit = unit
+				f.mediaChunkOff[unit] = uint32(f.mediaChunk[unit][0]) | uint32(f.mediaChunk[unit][1])<<16
+				f.mediaChunkLen[unit] = uint32(f.mediaChunk[unit][2])
 			}
 		}
 	case cg.FesCoreOpcodeMediaData:
-		off := int(f.media0ChunkOff) + int(idx)*2
-		if off >= 0 && off < len(f.media0Data) {
-			f.media0Data[off] = byte(arg)
+		u := f.lastChunkUnit
+		off := int(f.mediaChunkOff[u]) + int(idx)*2
+		if off >= 0 && off < len(f.mediaData[u]) {
+			f.mediaData[u][off] = byte(arg)
 		}
-		if off+1 >= 0 && off+1 < len(f.media0Data) {
-			f.media0Data[off+1] = byte(arg >> 8)
+		if off+1 >= 0 && off+1 < len(f.mediaData[u]) {
+			f.mediaData[u][off+1] = byte(arg >> 8)
 		}
 	case cg.FesCoreOpcodeMediaCommit:
-		if idx == 0 && uint32(len(f.media0Data)) == f.media0Total && crc32.ChecksumIEEE(f.media0Data) == f.media0WantCRC {
-			f.media0Committed = true
-			f.media0State = uint16(cg.FesCoreMediaStateReady)
+		if idx < 2 && uint32(len(f.mediaData[idx])) == f.mediaTotal[idx] && crc32.ChecksumIEEE(f.mediaData[idx]) == f.mediaWantCRC[idx] {
+			f.mediaCommitted[idx] = true
+			f.mediaState[idx] = uint16(cg.FesCoreMediaStateReady)
+			if idx == 0 {
+				f.media0Committed = true
+				f.media0Data = f.mediaData[0]
+				f.media0State = uint16(cg.FesCoreMediaStateReady)
+			}
+		}
+	case cg.FesCoreOpcodeMediaEject:
+		if idx < 2 {
+			f.mediaEjected[idx] = true
+			f.mediaCommitted[idx] = false
+			f.mediaState[idx] = uint16(cg.FesCoreMediaStateEmpty)
+			f.mediaData[idx] = nil
 		}
 	}
 	f.gpi = cg.FesCoreSignature | ack | uint32(resp)
@@ -368,6 +398,41 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 		cps.MediaUnits[0].Unit != 0 || cps.MediaUnits[0].Interface != protocol.StorageRomLoadInterface() || cps.MediaUnits[0].State != protocol.MediaUnitReady ||
 		cps.MediaUnits[1].Unit != 1 || cps.MediaUnits[1].Interface != protocol.StorageRemovableInterface() || cps.MediaUnits[1].State != protocol.MediaUnitEmpty {
 		t.Fatalf("unexpected CoreV2 MediaUnits status: %+v", cps)
+	}
+	// Insert and eject removable disk on unit 1 through the target API.
+	diskBytes := bytes.Repeat([]byte{0x44, 0x49, 0x53, 0x4b}, 256)
+	target := controllableProgramTarget{
+		programTarget: programTarget{service: r.f.s, owner: r.f.s.Status().Owner, bootID: testProgramBootID},
+		backend:       backend,
+	}
+	backend.session = sess2
+	backend.play = programPlay{
+		ID:         "core-v2-media-test",
+		Target:     "de25-nano",
+		TargetID:   cfg.TargetID,
+		PackageID:  insp.PackageID,
+		Generation: sess2.Generation(),
+	}
+	bind1 := protocol.MediaUnitBinding{PackageID: insp.PackageID, Generation: sess2.Generation(), Unit: 1}
+	if _, apiErr := target.InsertMedia(ctx, int64(len(diskBytes)), bytes.NewReader(diskBytes), bind1); apiErr != nil {
+		t.Fatalf("target.InsertMedia(unit 1): %v", apiErr)
+	}
+	if !ep.mediaCommitted[1] || !bytes.Equal(ep.mediaData[1], diskBytes) {
+		t.Fatalf("expected unit-1 removable disk committed, committed=%v len=%d", ep.mediaCommitted[1], len(ep.mediaData[1]))
+	}
+	cps = buildCorePackageStatus(r.f.s, r.f.s.Status())
+	if cps.MediaUnits[1].State != protocol.MediaUnitReady {
+		t.Fatalf("expected unit-1 ready after insert, got %+v", cps.MediaUnits[1])
+	}
+	if _, apiErr := target.EjectMedia(ctx, bind1); apiErr != nil {
+		t.Fatalf("target.EjectMedia(unit 1): %v", apiErr)
+	}
+	if !ep.mediaEjected[1] {
+		t.Fatal("expected unit-1 ejected through CoreV2.EjectMedia")
+	}
+	cps = buildCorePackageStatus(r.f.s, r.f.s.Status())
+	if cps.MediaUnits[1].State != protocol.MediaUnitEmpty {
+		t.Fatalf("expected unit-1 empty after eject, got %+v", cps.MediaUnits[1])
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return(core-v2 + cart): %v", err)

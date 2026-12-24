@@ -1027,7 +1027,7 @@ func (s *ProgramService) SwapLibraryMedia(ctx context.Context, session ProgramSe
 }
 
 func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, unit uint8, format string, data []byte, explicitWP, writeProtected bool, lib ...*protocol.LibraryMediaBinding) (result error) {
-	if unit > 2 || len(data) == 0 {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) || len(data) == 0 {
 		return computer.ErrArgument
 	}
 	var libBinding *protocol.LibraryMediaBinding
@@ -1041,6 +1041,27 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 	defer p.operation.Unlock()
 	if !p.session(view, session) {
 		return ErrProgramSession
+	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
+			if computer.IsInvalidState(err) {
+				return err
+			}
+			return p.fail(err)
+		}
+		if int(unit) < len(p.mediaUnits) {
+			p.viewMu.Lock()
+			p.mediaUnits[unit] = programMediaUnitState{
+				mounted: true,
+				bytes:   len(data),
+				sha256:  sha256HexBytes(data),
+			}
+			p.viewMu.Unlock()
+		}
+		return nil
+	}
+	if unit > 2 {
+		return computer.ErrArgument
 	}
 	c := p.computer.Computer()
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
@@ -1201,7 +1222,7 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 
 // EjectMedia ejects a mounted removable media unit on a running core.
 func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession, unit uint8) (result error) {
-	if unit > protocol.AtapiCdUnit {
+	if unit >= uint8(cg.FesCoreMediaUnitCount) {
 		return computer.ErrArgument
 	}
 	p, view, err := s.begin(ctx)
@@ -1211,6 +1232,23 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 	defer p.operation.Unlock()
 	if !p.session(view, session) {
 		return ErrProgramSession
+	}
+	if v2 := p.computer.CoreV2(); v2 != nil {
+		if err := v2.EjectMedia(ctx, unit); err != nil {
+			if computer.IsInvalidState(err) {
+				return err
+			}
+			return p.fail(err)
+		}
+		if int(unit) < len(p.mediaUnits) {
+			p.viewMu.Lock()
+			p.mediaUnits[unit] = programMediaUnitState{}
+			p.viewMu.Unlock()
+		}
+		return nil
+	}
+	if unit > protocol.AtapiCdUnit {
+		return computer.ErrArgument
 	}
 	c := p.computer.Computer()
 	isPCFloppy := c.Capabilities()&cg.FesComputerCapabilityMediaPcFloppy != 0 && protocol.PcFloppyUnit(unit)
