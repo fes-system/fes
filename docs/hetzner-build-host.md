@@ -67,12 +67,15 @@ From a FES checkout on Powerboat:
 
 ```sh
 bash scripts/gcp-burst/sync-from-powerboat.sh fes-hetzner
-ssh fes-hetzner mkdir -p .config/fes
-scp scripts/build-host/quartus-pool.toml fes-hetzner:.config/fes/
+ssh fes-hetzner 'sudo install -d /etc/fes && sudo tee /etc/fes/quartus-pool.toml' \
+  < scripts/build-host/quartus-pool.toml
 ```
 
 This copies Quartus Pro 26.3 (33 GB), Lite 17.0.2 (11 GB), the pinned toolchains
 and the DE25 vendor archive, checks both Quartus digests, and builds Verilator.
+
+The pool file goes in `/etc/fes`, not in the home folder: package producers run
+Quartus with a private `HOME`, and would not find it there.
 
 ## 4. Quartus Pro licence
 

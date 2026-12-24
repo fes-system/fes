@@ -94,12 +94,12 @@ RSYNC_CACHE=(rsync -aHAX --info=progress2)
 
 run_rsync() {
   if [ "$DRY_RUN" -eq 1 ]; then
-    printf 'dry-run: would rsync'
+    printf 'dry-run: would run'
     printf ' %q' "$@"
     printf '\n'
     return 0
   fi
-  rsync "$@"
+  "$@"
 }
 
 prune_unpinned_cache() {
