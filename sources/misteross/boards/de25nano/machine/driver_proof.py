@@ -21,6 +21,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 RUNTIME = ROOT.parent / "libmister-runtime"
 RUNTIME_SOURCES = ("src/native/fes_gp.cpp", "src/native/artifacts.cpp", "src/native/diagnostic.cpp")
 MACHINES = {
@@ -74,7 +78,7 @@ def run(name, keep):
         f'#include "{HERE / "driver_proof_tb.cpp"}"\n')
     include = " ".join("-I" + str(path) for path in
                        (RUNTIME / "src", RUNTIME / "include", RUNTIME / "tests/support"))
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
                     *(["-Wall"] if spectrum else []), *["-Wno-" + waiver for waiver in waivers],
                     "--top-module", top, "--Mdir", str(output), *parameters,
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
