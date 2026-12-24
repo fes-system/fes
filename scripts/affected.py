@@ -550,6 +550,7 @@ CI_BROAD_INPUTS = frozenset({
 })
 SOFTWARE_CI_INPUTS = frozenset({
     'Makefile', '.github/workflows/check.yml', '.github/workflows/nightly.yml',
+    '.github/workflows/long-simulations.yml',
     'scripts/test_changed.py',
     'scripts/test_policy.py',
 })

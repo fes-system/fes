@@ -38,7 +38,9 @@ screen shows ``--owner`` while the job runs.
 
 ``kit_join.py`` adds kits in developer mode by itself. Such a joined kit has no
 serial console, no HDMI capture and no runner that knows it by name, so it takes
-only jobs that pass ``--joined-kits`` or name it with ``--kit``.
+only jobs that pass ``--joined-kits`` or name it with ``--kit``. Its ledger is
+``joined-de25-<SERIAL>-STATUS.md``, which older copies of this file do not see:
+they would give it to any job.
 
 Every job's conditions (kit CPU, network and open streams) are recorded by
 ``hil_conditions.py`` next to this module, in ``DE25_CONDITIONS_DIR`` (default
@@ -92,7 +94,7 @@ DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
 SHORT_OVERRIDES: dict[str, str] = {}
-_STATUS_FILE_RE = re.compile(r"^de25-([A-Za-z0-9]+)-STATUS\.md$")
+_STATUS_FILE_RE = re.compile(r"^(joined-)?de25-([A-Za-z0-9]+)-STATUS\.md$")
 
 
 def _parse_kit_tokens(raw: str) -> set[str]:
@@ -158,32 +160,29 @@ def _restore_baseline_path(serial: str, bdir: Path) -> str:
     return str(candidate)
 
 
-def _joined_record(path: str) -> dict | None:
-    """What kit_join.py noted about a kit that joined by itself, else None."""
+def _joined_mac(path: str) -> str:
+    """The MAC address that kit_join.py recorded, or "" which no kit has."""
     try:
-        record = json.loads(Path(path).read_text())
-    except (OSError, ValueError):
-        return None
-    joined = record.get("joined") if isinstance(record, dict) else None
-    return joined if isinstance(joined, dict) else None
+        return str(json.loads(Path(path).read_text())["joined"]["mac"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _build_board(serial: str, status_dir: Path,
                  ldir: Path | None = None,
-                 bdir: Path | None = None) -> dict:
+                 bdir: Path | None = None, *, joined: bool = False) -> dict:
     short = short_name(serial)
     kit_id = f"de25-{short.lower()}"
     resolved_ldir = ldir if ldir is not None else locks_dir()
     restore_baseline = _restore_baseline_path(serial, bdir if bdir is not None else baselines_dir())
-    joined = _joined_record(restore_baseline)
     return {
         "kit_id": kit_id,
         "short": short,
         "serial": serial,
-        "joined": joined,
-        "capture_capable": joined is None and _capture_capable_for(serial, short, kit_id),
-        "capabilities": frozenset({"ssh", "network_video"} | ({"serial"} if joined is None else set())),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
-        "status": status_dir / f"de25-{serial}-STATUS.md",
+        "joined": {"mac": _joined_mac(restore_baseline)} if joined else None,
+        "capture_capable": not joined and _capture_capable_for(serial, short, kit_id),
+        "capabilities": frozenset({"ssh", "network_video"} | (set() if joined else {"serial"})),  # hdmi_capture is dynamic: see hdmi_switch() and capture_capable
+        "status": status_dir / f"{'joined-' if joined else ''}de25-{serial}-STATUS.md",
         "locks": (
             status_dir / f"de25-{serial}-STATUS.lock",
             status_dir / f"de25-{serial}-STATUS.md.lock",
@@ -212,7 +211,7 @@ def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, di
     except OSError:
         entries = None
     if entries is not None:
-        serials: list[str] = []
+        joined_by_serial: dict[str, bool] = {}
         for entry in entries:
             match = _STATUS_FILE_RE.fullmatch(entry.name)
             try:
@@ -220,8 +219,10 @@ def discover_boards(status_dir: str | os.PathLike | None = None) -> dict[str, di
             except OSError:
                 is_file = False
             if match and is_file:
-                serials.append(match.group(1))
-        return {serial: _build_board(serial, sdir, ldir, bdir) for serial in sorted(serials)}
+                # A kit registered by hand wins over a file for the same serial.
+                joined_by_serial[match.group(2)] = bool(match.group(1)) and joined_by_serial.get(match.group(2), True)
+        return {serial: _build_board(serial, sdir, ldir, bdir, joined=joined)
+                for serial, joined in sorted(joined_by_serial.items())}
     if explicit:
         return {}
     return {serial: _build_board(serial, sdir, ldir, bdir) for serial in DEFAULT_SERIALS}
@@ -574,7 +575,7 @@ def _keep_out(board: dict) -> str:
     read = f"if [ -e {DEV_MODE_FILE} ]; then cat {DEV_MODE_FILE}; fi"
     joined = board.get("joined")
     if joined:
-        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(str(joined.get("mac")))} ] && {read}'
+        read = f'[ "$(cat /sys/class/net/eth0/address)" = {shlex.quote(joined["mac"])} ] && {read}'
     answer = _on_kit(board, read)
     if not answer or not answer.strip():
         if not joined:

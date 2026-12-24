@@ -5,7 +5,8 @@ This opt-in diagnostic exercises a DOS COM program or Digger Remastered in an
 or release a kit, launch or stop a session, or restore the baseline. The kit
 owner must carry out those steps using the repository's shared-kit rules and
 normal queue procedure, including cleanup after any failure or interruption.
-The ordinary `fes.pcxt-dos` prompt-capture gate is unchanged.
+The nightly kit test runs the COM program by itself
+([nightly qualification](nightly-qualification.md)).
 
 Before running, the owner must hold the kit's status-file claim and queue lock.
 The diagnostic requires the actual open file descriptor that holds the exclusive

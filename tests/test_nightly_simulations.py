@@ -7,7 +7,9 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.nightly_simulations import PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, merge_runs
+from scripts.long_simulations import LONG_SIMULATIONS
+from scripts.nightly_simulations import (PAGE_SIZES, RETRY_DELAYS, family_results, fetch_jobs, fetch_long_runs,
+                                         long_results, merge_runs)
 from unittest import mock
 import io
 import json
@@ -24,6 +26,50 @@ def jobs(conclusion='success', **overrides):
     return rows
 
 
+class LongResultsTest(unittest.TestCase):
+    """The newest main run that simulated these inputs decides."""
+
+    def results(self, *runs, changed=()):
+        table = {str(n): run for n, run in enumerate(runs)}
+        def jobs_of(run):
+            return [dict(name=f'long-simulation ({name}, {target})', conclusion=conclusion)
+                    for name, conclusion in table[run['head_sha']].items() for target in LONG_SIMULATIONS[name].targets]
+        return long_results([dict(head_sha=sha) for sha in table], jobs_of,
+                            lambda name, sha: (name, sha) not in changed)
+
+    def test_each_simulation_uses_its_own_newest_run(self):
+        self.assertEqual(self.results({'pcxt-com': 'success'}, {'pcxt-com': 'failure', 'zx81-openrom': 'success'}),
+                         {'pcxt-com': 'success', 'zx81-openrom': 'success'})
+        self.assertEqual(self.results({'pcxt-com': 'failure'}, {'pcxt-com': 'success', 'zx81-openrom': 'success'}),
+                         {'pcxt-com': 'failure', 'zx81-openrom': 'success'})
+
+    def test_other_inputs_missing_and_unfinished_runs_do_not_pass(self):
+        self.assertEqual(self.results(), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
+        self.assertEqual(self.results(dict.fromkeys(LONG_SIMULATIONS, 'success'), changed={('pcxt-com', '0')}),
+                         {'pcxt-com': 'failure', 'zx81-openrom': 'success'})
+        self.assertEqual(self.results(dict.fromkeys(LONG_SIMULATIONS)), dict.fromkeys(LONG_SIMULATIONS, 'failure'))
+
+    def test_every_target_of_a_simulation_must_pass(self):
+        rows = [dict(name='long-simulation (zx81-openrom, sim-fes-zx81-openrom)', conclusion='success')]
+        self.assertEqual(long_results([dict(head_sha='0')], lambda run: rows, lambda *_: True)['zx81-openrom'],
+                         'failure')
+
+    def test_a_long_simulation_holds_back_only_its_own_cores(self):
+        for name, cores in (('pcxt-com', {'fes.pcxt-dos'}),
+                            ('zx81-openrom', {'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})):
+            receipt = dict(families=dict(family_results(jobs()), **dict.fromkeys(LONG_SIMULATIONS, 'success')))
+            receipt['families'][name] = 'failure'
+            self.assertEqual({core for board in recipes.BOARDS
+                              for core, recipe in recipes.load_recipes(board=board).items()
+                              if nightly.simulation_blocker(receipt, recipe)}, cores)
+
+    def test_runs_are_read_page_by_page_until_a_short_one(self):
+        pages = [[dict(id=n) for n in range(50)], [dict(id=50)]]
+        with mock.patch('urllib.request.urlopen', side_effect=lambda *a, **k: io.BytesIO(
+                json.dumps(dict(workflow_runs=pages.pop(0))).encode())):
+            self.assertEqual([run['id'] for run in fetch_long_runs('https://api.example', 't')], list(range(51)))
+
+
 class FamilyResultsTest(unittest.TestCase):
     def test_every_family_passes_only_when_all_its_targets_pass(self):
         self.assertEqual(set(family_results(jobs()).values()), {'success'})
@@ -34,7 +80,8 @@ class FamilyResultsTest(unittest.TestCase):
 
     def test_a_failed_combined_proof_holds_back_only_the_de25_zx81_family(self):
         proof = 'regression / fpga-simulation (de25-combined, sim-fes-de25-combined-full)'
-        receipt = dict(families=family_results(jobs(**{proof: 'failure'})), pcxt_com='success')
+        receipt = dict(families=dict(family_results(jobs(**{proof: 'failure'})),
+                                     **dict.fromkeys(LONG_SIMULATIONS, 'success')))
         zx81 = {'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'}
         held = {(board, core) for board in recipes.BOARDS
                 for core, recipe in recipes.load_recipes(board=board).items()
@@ -156,7 +203,7 @@ class CellFamiliesTest(unittest.TestCase):
                                     (board, core) in nightly.BOARD_SIMULATION_FAMILIES)
                     families = nightly.simulation_families(recipe, TARGETS)
                     self.assertTrue(families)
-                    self.assertLessEqual(set(families), set(TARGETS))
+                    self.assertLessEqual(set(families), {*TARGETS, *LONG_SIMULATIONS})
 
     def test_unlisted_core_needs_every_family(self):
         recipe = recipes.recipe_for('fes.menu')
