@@ -118,6 +118,7 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 	store, ok := s.catalog.(interface {
 		KitHostEntry(context.Context, string) (catalog.CoreEntry, bool, error)
 		ForgetKitHostEntry(context.Context, string, string) error
+		NameKitHostEntryMedia(context.Context, string, string, string) (catalog.CoreEntry, error)
 		AllCoreEntries(context.Context) ([]catalog.CoreEntry, error)
 	})
 	if !ok {
@@ -145,6 +146,11 @@ func (s *Service) KitHostEntry(ctx context.Context, packageID, gameID string) (c
 			} else {
 				matches = binding.MediaID == "" || binding.BundledDefault
 			}
+		}
+		if matches && mediaName != "" && entry.Media[0].Name != mediaName {
+			// Older kit software kept no name. The game keeps its entry, and
+			// with it its saves.
+			return store.NameKitHostEntryMedia(ctx, identity, entry.GameID, mediaName)
 		}
 		if matches {
 			return entry, nil

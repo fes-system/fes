@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -292,6 +294,26 @@ func TestKitHostEntryKeepsTheScannedFilesType(t *testing.T) {
 		}
 		if again, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID); err != nil || again.GameID != entry.GameID {
 			t.Fatalf("%s again: entry=%+v err=%v", game.RelativePath, again, err)
+		}
+		// Older kit software made this game's entry without the name. It gets
+		// the name and stays the game's entry, so its saves stay too.
+		mediaID := entry.Media[0].MediaID
+		identity := fmt.Sprintf("%x", sha256.Sum256([]byte(pkg.PackageID+"\x00"+game.ID+"\x00"+mediaID)))
+		if err := store.ForgetKitHostEntry(ctx, identity, entry.GameID); err != nil {
+			t.Fatal(err)
+		}
+		older, err := store.CreateKitHostEntry(ctx, "Older "+game.Title, entry.CoreID, pkg.PackageID, []catalog.SlotMedia{{Role: "blob", MediaID: mediaID}}, catalog.KitHostEntryIdentity{Identity: identity, SourceGameID: game.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			named, err := s.KitHostEntry(ctx, pkg.PackageID, game.ID)
+			if err != nil || named.GameID != older.GameID || named.Media[0].Name != want[game.RelativePath] {
+				t.Fatalf("%s from older software: entry=%+v err=%v", game.RelativePath, named, err)
+			}
+		}
+		if source, generated, err := store.KitHostPlaySource(ctx, older.GameID); err != nil || !generated || source != game.ID {
+			t.Fatalf("%s from older software: source=%q generated=%v err=%v", game.RelativePath, source, generated, err)
 		}
 	}
 }
