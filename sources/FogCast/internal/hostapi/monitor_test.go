@@ -106,7 +106,7 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("nosniff = %q", got)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") || !strings.Contains(got, "connect-src 'self' http: https:") {
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") || !strings.Contains(got, "img-src 'self' data: blob: http: https:") || !strings.Contains(got, "connect-src 'self' http: https:") {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
