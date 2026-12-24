@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
+`include "zx81_model.vh"
 `ifndef FES_ZX81_BUILD_ID
 `define FES_ZX81_BUILD_ID 128'h00000000000000000000000000000000
 `endif
@@ -204,6 +205,8 @@ module top #(
     zx81_machine #(.EXTERNAL_RAM(EXPANSION_SOCKET), .FIRMWARE_INIT(FIRMWARE_INIT)) machine (
         .clk_sys(clk_sys),
         .reset(exec_reset),
+        // Without the expansion socket every model has 16 KiB fitted.
+        .model(`ZX81_MODEL_ID), .ram_16k(EXPANSION_SOCKET == 0),
         .keyboard(keyboard),
         .rom_address(), .external_rom_data(8'd0),
         .tape_ready(tape_ready),

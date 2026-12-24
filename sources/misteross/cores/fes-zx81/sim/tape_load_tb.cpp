@@ -32,6 +32,7 @@ int main(int argc, char **argv) {
     Vzx81_machine dut;
     dut.clk_sys = 0;
     dut.reset = 1;
+    dut.model = 1;  // ZX81_MODEL_ID_ZX80
     dut.keyboard = 0xffffffffffull;
     dut.tape_ready = 1;
     dut.tape_size = 2;

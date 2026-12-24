@@ -7318,6 +7318,68 @@ void TestDe25AllocatedMenuLaunchStopAndPinnedPeer(bool clean_shutdown = false)
  assert(!hardware.Shutdown().ok()&&base.fpga.release_calls==0);
 }
 
+void TestDe25MenuOutlastsRepeatedTransientUnderflows()
+{
+ using namespace mister;using namespace mister::native;
+ namespace dm=mister_test::de25_menu;
+ Fixture base;dm::Operations operations;
+ LinuxDe25Menu presenter(operations.clock,operations,5);De25MenuCoreDriver menu_driver(presenter);
+ RecordingDriver computer(base.events);De25VideoBringup video;
+ NativeHardware hardware(base.opener,base.fpga,video,video,base.input,base.input_identity,
+  operations.clock,base.log,base.idle,{},nullptr,{"/tmp"},SplashIdle(),&presenter,&presenter,nullptr,
+  NativePlatform::de25_nano,&computer,&menu_driver);
+ TempDirectory menu;
+ auto menu_manifest=ReadText("tests/fixtures/core-bundle-v2/manifests/valid-basic.toml");
+ ReplaceAll(&menu_manifest,"de10_nano","de25_nano");ReplaceAll(&menu_manifest,"5CSEBA6U23I7","A5EB013BB23BE4SCS");
+ ReplaceAll(&menu_manifest,"fes.pong","fes.menu");ReplaceAll(&menu_manifest,"fes-gp-v1","de25-linux-menu-v1");
+ ReplaceAll(&menu_manifest,"fes.simple-game","fes.application");ReplaceAll(&menu_manifest,"fes.gamepad","fes.video.menu-display");
+ ReplaceAll(&menu_manifest,"0123456789abcdef0123456789abcdef","0123456789abcdeffedcba9876543210");
+ menu_manifest+="\n[[interfaces]]\nid=\"fes.fabric.de25-scanout\"\nmajor=1\nminor=3\nrequired=true\n";
+ menu.File("manifest.toml",menu_manifest);
+ menu.File("core.rbf",ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+ OpenedCorePackage menu_package;
+ assert(OpenCorePackage(menu.path,"",&menu_package).ok());
+ Runtime runtime(hardware,base.log);
+ assert(runtime.Start(menu.path,menu_package.package_id).ok());
+
+ const auto present=[&] {
+  const auto generation=runtime.status().menu_display.generation;
+  std::unique_ptr<MenuFrame> frame;MenuDisplayInfo info;
+  assert(runtime.BeginMenuFrame(generation,&frame).ok());
+  return runtime.PresentMenuFrame(generation,*frame,&info);
+ };
+ // One memory stall latches the allocation until it is retired.
+ const auto stall=[&] {
+  operations.poll_error=true;
+  operations.on_reap=[&]{operations.poll_error=false;};
+  const Error failed=present();
+  operations.on_reap={};
+  return failed;
+ };
+
+ // More stalls than one budget holds, all inside its window. Frames shown
+ // for a second after each one prove that its reactivation worked.
+ for(unsigned turn=0;turn<3*kMenuReactivationLimit;++turn) {
+  assert(present().ok());
+  operations.clock.now+=kMenuSteadyMs;
+  assert(present().ok());
+  const int programs=base.fpga.calls;
+  assert(!stall().ok()&&base.fpga.calls==programs+1);
+  assert(runtime.status().state==State::idle&&runtime.status().menu_display.available);
+ }
+ assert(operations.clock.now<kMenuReactivationWindowMs);
+
+ // A display that fails again before it has been good for that long still
+ // ends once the budget is spent.
+ for(unsigned turn=1;turn<kMenuReactivationLimit;++turn) {
+  assert(present().ok());operations.clock.now+=kMenuSteadyMs-1;assert(present().ok());
+  assert(!stall().ok()&&runtime.status().menu_display.available);
+ }
+ const int programs=base.fpga.calls;
+ assert(!stall().ok()&&base.fpga.calls==programs);
+ assert(runtime.status().state==State::reboot_required&&!runtime.status().menu_display.available);
+}
+
 void TestDe25IdleDisplayHealthRecoversFaultedAllocation()
 {
  using namespace mister;using namespace mister::native;
@@ -7625,15 +7687,25 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	base.clock.local.tm_wday = 4;
 	dm::SessionControl control(operations);
 	auto d = mister_test::De25Pc386Descriptor();
-	if (adf) d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
-	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+	const std::uint32_t rom_bytes = 65536;
+	if (adf) {
+		// As an Amiga: an uploaded ROM and no machine record.
+		d.interfaces.erase(std::remove_if(d.interfaces.begin(), d.interfaces.end(), [](const CoreInterface& i) {
+			return i.id == FesComputerInterfacePersistenceWordsID || i.id == FesComputerInterfacePc386MachineID;
+		}), d.interfaces.end());
+		d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
+		d.interfaces.push_back({"fes.fabric.firmware-upload", 1, 0, true});
+	}
+	std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
 		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
 		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityVideoSessionDisplay |
 		FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityPersistenceWords |
 		FesComputerCapabilityPc386Machine | FesComputerCapabilityRtcWallClock |
 		FesComputerCapabilityMediaPcFloppy;
+	if (adf) caps &= ~(FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine);
 	mister_test::AtomicComputerBridge bridge(caps, d.build.id, {1, 2048});
 	bridge.endpoint.ata_paged = true;
+	if (adf) bridge.endpoint.firmware_bytes = rom_bytes;
 	bridge.endpoint.abi_minor = 1;
 	bridge.endpoint.verify_reads = 0;
 	bridge.endpoint.floppy_adf = adf;
@@ -7719,6 +7791,19 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	for (const auto& interface : d.interfaces)
 		manifest += "\n[[interfaces]]\nid=\"" + interface.id + "\"\nmajor=" + std::to_string(interface.major) +
 			"\nminor=" + std::to_string(interface.minor) + "\nrequired=" + (interface.required ? "true" : "false") + "\n";
+	const auto hash = [](const std::string& value) { Sha256 h; h.Update(value.data(), value.size()); return Sha256Hex(h.Final()); };
+	const std::string rom(rom_bytes, '\x4e');
+	CoreROMLink link;
+	if (adf) {
+		const std::string map = "{\"format\":1,\"device\":\"A5EB013BB23BE4SCS\",\"encoding\":\"gp-firmware-upload-v1\","
+			"\"base_sha256\":\"" + hash(payload) + "\",\"source_size\":" + std::to_string(rom_bytes) + "}\n";
+		ReplaceAll(&manifest, "format = 2", "format = 3");
+		manifest += "\n[rom]\nid=\"machine-rom\"\nrole=\"firmware\"\nsource_size=" + std::to_string(rom_bytes) +
+			"\nfile=\"rom-map.json\"\nsize=" + std::to_string(map.size()) + "\nsha256=\"" + hash(map) + "\"\n";
+		game.File("rom-map.json", map);
+		link = {"machine-rom", hash(map), hash(rom), hash(payload), rom_bytes, payload.size()};
+	}
+	const std::string rom_path = images.File("machine.rom", rom);
 	menu.File("manifest.toml", menu_manifest);
 	menu.File("core.rbf", payload);
 	game.File("manifest.toml", manifest);
@@ -7743,6 +7828,8 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	base.fpga.on_program = [&] {
 		bridge.endpoint.Reset();
 		for (auto& f : bridge.endpoint.floppies) f.Reset(1);
+		bridge.held = 0;
+		bridge.display_response = false;
 	};
 	const auto rm_dir = [](const std::string& path) {
 		if (DIR* dir = opendir(path.c_str())) {
@@ -7758,11 +7845,17 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	Sha256 hd_hash;
 	hd_hash.Update(hd_base.data(), hd_base.size());
 	AtaDiskImage disk{images.File("disk.img", hd_base), hd_bytes, Sha256Hex(hd_hash.Final()), media.path, 4, 16, 63, 1};
-	const auto loaded = runtime.LoadLibraryCore(game.path, game_package.package_id, data.path, "ultima-vi", &disk);
+	const auto load = [&](const AtaDiskImage* hard, const std::vector<InitialComputerMedia>* floppies) {
+		return adf ? runtime.LoadFirmwareCore(game.path, game_package.package_id, data.path, rom_path, link, nullptr,
+			"ultima-vi", hard, floppies) :
+			runtime.LoadLibraryCore(game.path, game_package.package_id, data.path, "ultima-vi", hard, nullptr, floppies);
+	};
+	const auto loaded = load(&disk, nullptr);
 	if (!loaded.ok())
 		std::fprintf(stderr, "DE25 pc386 load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
 	assert(loaded.ok());
 	assert(!bridge.endpoint.held && owner.granted && owner.mapped);
+	if (adf) assert(std::string(bridge.endpoint.firmware.begin(), bridge.endpoint.firmware.end()) == rom);
 	auto status = runtime.status();
 	const auto gen = status.generation;
 	std::vector<std::uint8_t> drives;
@@ -7820,11 +7913,20 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 		assert(std::equal(written.begin(), written.end(),
 			base.disk_operations.floppy.begin() + FesComputerPcFloppyWindowStride));
 		assert(runtime.Stop().ok());
-		const std::string games = data.path + "/games/";
+		// From its floppy alone, with the saved changes and the ROM, before release.
+		std::fill(base.disk_operations.floppy.begin(), base.disk_operations.floppy.end(), 0xee);
+		const std::vector<InitialComputerMedia> boot{{adf_path, media.path, 901120, df0}};
+		const auto from_floppy = load(nullptr, &boot);
+		if (!from_floppy.ok())
+			std::fprintf(stderr, "floppy load failed: %s (phase=%s)\n", from_floppy.message.c_str(), from_floppy.phase.c_str());
+		assert(runtime.status().core_data.mode == "persistent");
+		assert(from_floppy.ok() && !bridge.endpoint.held && !owner.mapped &&
+			bridge.endpoint.firmware_state == FesFirmwareUploadStateReady && bridge.endpoint.floppies[0].state == 3 &&
+			std::equal(written.begin(), written.end(), base.disk_operations.floppy.begin()));
+		assert(runtime.Stop().ok());
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", df0.game_id, df0.base_media_id, kPc386FloppyNamespaceUnit}));
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", "ultima-vi", disk.base_media_id, 0}));
-		rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
-		(void)rmdir(games.c_str());
+		rm_dir(data.path + "/" + CoreDataNamespace("fes.pc386"));
 		return;
 	}
 	assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 1, 901120, media.path, df0).code ==
@@ -8832,6 +8934,7 @@ int main(int argc,char** argv)
 	TestPersistentShellDriverAttachDetachAndFloppyIO();
 	TestPersistentShellReportsMediaStreamCapability();
 	TestPersistentShellCaptureSessionDisplayAndCapabilities();
+	TestDe25MenuOutlastsRepeatedTransientUnderflows();
 	TestDe25IdleDisplayHealthRecoversFaultedAllocation();
 	TestDe25ShareFailureClearsUnreadyMenuAvailability();
 	TestDe25QuiesceFailureAfterMenuRevokeRecoversIdleMenu();

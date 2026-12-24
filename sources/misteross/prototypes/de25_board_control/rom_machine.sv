@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Simulation integration of the real machine and the ROM stream sink. No
 // physical producer selects this wrapper or supplies a reader/CSR interface.
+`include "zx81_model.vh"
+
 module rom_machine #(
     parameter integer ROM_BYTES = 8192,
     parameter bit CSR_MODE = 0,
@@ -58,7 +60,7 @@ module rom_machine #(
     );
     end endgenerate
     zx81_machine #(.EXTERNAL_ROM(1)) machine (
-        .clk_sys(clk),.reset(machine_reset),.keyboard(40'hffffffffff),
+        .clk_sys(clk),.reset(machine_reset),.model(`ZX81_MODEL_ID),.ram_16k(1'b1),.keyboard(40'hffffffffff),
         .rom_address(rom_address),.external_rom_data(rom_data),
         .tape_ready(1'b0),.tape_size(15'd0),.tape_data(8'd0),.tape_addr_out(),.tape_busy(),
         .save_ready(),.save_busy(),.save_changed(),.save_size(),.save_addr(14'd0),.save_q(),

@@ -195,7 +195,7 @@ static const struct source_clock_spec *find_source_clock(const char *name)
     static const struct source_clock_spec clocks[] = {
         {"de10", 3125, 192},
         {"de25-486sx", 390, 47},
-        {"de25-486dx", 390, 47},
+        {"de25-486dx", 375, 47},
         {"de25-pcp5", 765, 47},
     };
     for (size_t i = 0; i < sizeof(clocks) / sizeof(clocks[0]); ++i) {

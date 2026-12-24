@@ -78,6 +78,24 @@ def check_nightly_runs(simulation, head):
         raise ValueError("main nightly has not reached hardware qualification")
 
 
+def check_distribution(req):
+    """The pins this request's recipes come from are the distribution commit it names.
+
+    A distribution nightly's request names its distribution commit, and the
+    launcher checks that commit out as FES_DISTRIBUTION before any recipe is
+    read (ADR 0015). fes's own nightly names none and reads fes's pins."""
+    commit = req.get("distribution")
+    checkout = os.environ.get("FES_DISTRIBUTION")
+    if commit is None:
+        if checkout:
+            raise ValueError("FES_DISTRIBUTION is set for a request that names no distribution")
+        return
+    if not re.fullmatch("[a-f0-9]{40}", commit) or not checkout:
+        raise ValueError("invalid distribution commit")
+    if subprocess.check_output(["git", "-C", checkout, "rev-parse", "HEAD"], text=True).strip() != commit:
+        raise ValueError("FES_DISTRIBUTION is not the request's distribution commit")
+
+
 # DE10 MENU is an image service package: kit software boots the one the OS
 # image selects (docs/core-packages.md), and no kit test may change the image.
 DE10_MENU_SELECTION = "/usr/share/mister-runtime/selections/fes-menu.package.toml"
@@ -352,6 +370,7 @@ def accept(binding):
         raise ValueError("DE10 pc386 needs its registered FreeDOS boot check")
     # The launcher has just fetched origin/main.
     subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
+    check_distribution(req)
     # A reused byte-identical package records the main that first sealed it;
     # the kit runs host, kit software and smoke at that recorded revision.
     kit_head = req.get("package_revision", head)
@@ -406,6 +425,8 @@ def accept(binding):
         if simulation.get("main") != head:
             raise ValueError("missing main nightly simulation receipt")
         check_nightly_runs(simulation, head)
+        if simulation.get("distribution") != req.get("distribution"):
+            raise ValueError("kit request and simulation receipt name different distribution commits")
         if not archive.exists():
             os.link(build / "core.fcore", archive)
         if not archive.samefile(build / "core.fcore"):

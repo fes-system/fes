@@ -670,7 +670,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
             list_open <= 0;
             header <= 0;
             strip_size <= 0;
-            strip_limit <= 3;
+            // Group_En clear reuses the previous strip length, even when
+            // TA_LIST_INIT starts a fresh parameter buffer (Zombie Revenge).
+            if (reset) strip_limit <= 3;
             fault <= 0;
             sprite_second <= 0;
             color_second <= 0;

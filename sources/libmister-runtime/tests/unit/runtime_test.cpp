@@ -827,8 +827,14 @@ void TestInitialMediaGameIDMismatchRejectedBeforeHardwareMutation()
 	initial.size = 368640;
 	initial.binding = {"game-b", std::string(64, 'b'), 0};
 	const mister::CoreROMLink link{"machine-rom", digest, digest, digest, 73728, 40408};
+	auto other_game = std::vector<mister::InitialComputerMedia>{initial};
+	other_game[0].binding.unit = 1;
+	auto same_game = other_game;
+	same_game[0].binding.game_id = "game-a";
 
 	for (const auto& error : {
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, nullptr, "game-a", nullptr, &other_game),
+		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &same_game[0], "game-a", nullptr, &same_game),
 		fixture.runtime.LoadLibraryCore("/package", digest, "/tmp/fes-data", "game-a", nullptr, &initial),
 		fixture.runtime.LoadLibraryCore("/package", digest, "/tmp/fes-data", "", nullptr, &initial),
 		fixture.runtime.LoadFirmwareCore("/package", digest, "/tmp/fes-data", "/roms/pcxt.bin", link, &initial, "game-a"),

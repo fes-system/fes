@@ -58,7 +58,8 @@ Firmware ROM packages activate through `load_rom_core`,
 `fes.fabric.firmware-upload` 1.0 passes `firmware_path` (the ROM source) in
 place of `programmed_path` on the first two: the runtime uploads it over
 opcodes 29..32 while execution is held, before any initial disk and before the
-release. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
+release. `load_rom_library_core` with `firmware_path` also takes the game's
+`ata_disk` and `floppies` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
 adds `fes.persistence.words` for the pc386 machine record. An explicit writable
 Atari ST initial library disk or later library insertion supplies its disk
 persistence and changes the active persistence mode. The PC/XT floppy is
@@ -131,8 +132,9 @@ the seed is sent before Start.
 
 ## ATA hard disk
 
-A `load_library_core` of a package with `fes.media.ata-disk` may carry its
-game's disk; it requires `game_id`:
+A `load_library_core` of a package with `fes.media.ata-disk`, or its
+`load_rom_library_core` with an uploaded ROM, may carry its game's disk; it
+requires `game_id`:
 
 ```json
 {"protocol":2,"operation":"load_library_core","package_path":"/tmp/fogcast-development/core-packages/example","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","data_root":"/media/fat/fogcast/core-data","game_id":"ultima-vi","ata_disk":{"path":"/media/fat/fogcast/disk-images/a.img","size":2098688,"base_media_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","data_root":"/media/fat/fogcast/core-data/media","cylinders":4,"heads":16,"sectors_per_track":63}}
@@ -208,7 +210,7 @@ status reports that size as the minimum and the maximum. Since a disk fits eithe
 drive, two writable launch disks with one base digest are refused, as a live
 insert refuses a writable disk that is bound in the other drive.
 
-A `load_library_core` may carry launch disks, at most one per drive:
+The same two operations may carry launch disks, at most one per drive:
 
 ```json
 {"protocol":2,"operation":"load_library_core","package_path":"/tmp/fogcast-development/core-packages/example","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","data_root":"/media/fat/fogcast/core-data","game_id":"freedos","floppies":[{"unit":1,"path":"/media/fat/fogcast/disk-images/boot.img","size":1474560,"data_root":"/media/fat/fogcast/core-data/media","base_media_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},{"unit":2,"path":"/media/fat/fogcast/disk-images/b.img","size":1228800,"data_root":"/media/fat/fogcast/core-data/media","base_media_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","write_protected":true}]}
