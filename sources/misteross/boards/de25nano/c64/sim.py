@@ -150,7 +150,7 @@ def main():
     print(f"DE25 C64 simulation directory: {output}", flush=True)
     staged_sources = sources(output)
     run_phase("c64-standard-build",
-              ["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+              ["verilator", *lint_config(), str(HERE / "observe.vlt"), "--cc", "--exe", "--build", "-j", "4", "-O3",
                "-Wall", *["-Wno-" + name for name in WAIVERS],
                "--top-module", "fes_de25_c64_standard", "--Mdir", str(output),
                "-GBUILD_ID=128'h00112233445566778899aabbccddeeff", "-GSDRAM_POWERUP_CYCLES=16",
