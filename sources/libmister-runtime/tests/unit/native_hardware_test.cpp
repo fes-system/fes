@@ -7605,15 +7605,25 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	base.clock.local.tm_wday = 4;
 	dm::SessionControl control(operations);
 	auto d = mister_test::De25Pc386Descriptor();
-	if (adf) d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
-	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
+	const std::uint32_t rom_bytes = 65536;
+	if (adf) {
+		// As an Amiga: an uploaded ROM and no machine record.
+		d.interfaces.erase(std::remove_if(d.interfaces.begin(), d.interfaces.end(), [](const CoreInterface& i) {
+			return i.id == FesComputerInterfacePersistenceWordsID || i.id == FesComputerInterfacePc386MachineID;
+		}), d.interfaces.end());
+		d.interfaces.push_back({"fes.media.pc-floppy-adf", 1, 0, true});
+		d.interfaces.push_back({"fes.fabric.firmware-upload", 1, 0, true});
+	}
+	std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardEvents |
 		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
 		FesComputerCapabilityMemoryHpsDdr | FesComputerCapabilityVideoSessionDisplay |
 		FesComputerCapabilityMediaAtaDisk | FesComputerCapabilityPersistenceWords |
 		FesComputerCapabilityPc386Machine | FesComputerCapabilityRtcWallClock |
 		FesComputerCapabilityMediaPcFloppy;
+	if (adf) caps &= ~(FesComputerCapabilityPersistenceWords | FesComputerCapabilityPc386Machine);
 	mister_test::AtomicComputerBridge bridge(caps, d.build.id, {1, 2048});
 	bridge.endpoint.ata_paged = true;
+	if (adf) bridge.endpoint.firmware_bytes = rom_bytes;
 	bridge.endpoint.abi_minor = 1;
 	bridge.endpoint.verify_reads = 0;
 	bridge.endpoint.floppy_adf = adf;
@@ -7699,6 +7709,19 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	for (const auto& interface : d.interfaces)
 		manifest += "\n[[interfaces]]\nid=\"" + interface.id + "\"\nmajor=" + std::to_string(interface.major) +
 			"\nminor=" + std::to_string(interface.minor) + "\nrequired=" + (interface.required ? "true" : "false") + "\n";
+	const auto hash = [](const std::string& value) { Sha256 h; h.Update(value.data(), value.size()); return Sha256Hex(h.Final()); };
+	const std::string rom(rom_bytes, '\x4e');
+	CoreROMLink link;
+	if (adf) {
+		const std::string map = "{\"format\":1,\"device\":\"A5EB013BB23BE4SCS\",\"encoding\":\"gp-firmware-upload-v1\","
+			"\"base_sha256\":\"" + hash(payload) + "\",\"source_size\":" + std::to_string(rom_bytes) + "}\n";
+		ReplaceAll(&manifest, "format = 2", "format = 3");
+		manifest += "\n[rom]\nid=\"machine-rom\"\nrole=\"firmware\"\nsource_size=" + std::to_string(rom_bytes) +
+			"\nfile=\"rom-map.json\"\nsize=" + std::to_string(map.size()) + "\nsha256=\"" + hash(map) + "\"\n";
+		game.File("rom-map.json", map);
+		link = {"machine-rom", hash(map), hash(rom), hash(payload), rom_bytes, payload.size()};
+	}
+	const std::string rom_path = images.File("machine.rom", rom);
 	menu.File("manifest.toml", menu_manifest);
 	menu.File("core.rbf", payload);
 	game.File("manifest.toml", manifest);
@@ -7723,6 +7746,8 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	base.fpga.on_program = [&] {
 		bridge.endpoint.Reset();
 		for (auto& f : bridge.endpoint.floppies) f.Reset(1);
+		bridge.held = 0;
+		bridge.display_response = false;
 	};
 	const auto rm_dir = [](const std::string& path) {
 		if (DIR* dir = opendir(path.c_str())) {
@@ -7738,11 +7763,17 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 	Sha256 hd_hash;
 	hd_hash.Update(hd_base.data(), hd_base.size());
 	AtaDiskImage disk{images.File("disk.img", hd_base), hd_bytes, Sha256Hex(hd_hash.Final()), media.path, 4, 16, 63, 1};
-	const auto loaded = runtime.LoadLibraryCore(game.path, game_package.package_id, data.path, "ultima-vi", &disk);
+	const auto load = [&](const AtaDiskImage* hard, const std::vector<InitialComputerMedia>* floppies) {
+		return adf ? runtime.LoadFirmwareCore(game.path, game_package.package_id, data.path, rom_path, link, nullptr,
+			"ultima-vi", hard, floppies) :
+			runtime.LoadLibraryCore(game.path, game_package.package_id, data.path, "ultima-vi", hard, nullptr, floppies);
+	};
+	const auto loaded = load(&disk, nullptr);
 	if (!loaded.ok())
 		std::fprintf(stderr, "DE25 pc386 load failed: %s (phase=%s)\n", loaded.message.c_str(), loaded.phase.c_str());
 	assert(loaded.ok());
 	assert(!bridge.endpoint.held && owner.granted && owner.mapped);
+	if (adf) assert(std::string(bridge.endpoint.firmware.begin(), bridge.endpoint.firmware.end()) == rom);
 	auto status = runtime.status();
 	const auto gen = status.generation;
 	std::vector<std::uint8_t> drives;
@@ -7800,11 +7831,20 @@ void TestDe25Pc386PagedAtaAndFloppyLifecycle(bool adf = false) {
 		assert(std::equal(written.begin(), written.end(),
 			base.disk_operations.floppy.begin() + FesComputerPcFloppyWindowStride));
 		assert(runtime.Stop().ok());
-		const std::string games = data.path + "/games/";
+		// From its floppy alone, with the saved changes and the ROM, before release.
+		std::fill(base.disk_operations.floppy.begin(), base.disk_operations.floppy.end(), 0xee);
+		const std::vector<InitialComputerMedia> boot{{adf_path, media.path, 901120, df0}};
+		const auto from_floppy = load(nullptr, &boot);
+		if (!from_floppy.ok())
+			std::fprintf(stderr, "floppy load failed: %s (phase=%s)\n", from_floppy.message.c_str(), from_floppy.phase.c_str());
+		assert(runtime.status().core_data.mode == "persistent");
+		assert(from_floppy.ok() && !bridge.endpoint.held && !owner.mapped &&
+			bridge.endpoint.firmware_state == FesFirmwareUploadStateReady && bridge.endpoint.floppies[0].state == 3 &&
+			std::equal(written.begin(), written.end(), base.disk_operations.floppy.begin()));
+		assert(runtime.Stop().ok());
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", df0.game_id, df0.base_media_id, kPc386FloppyNamespaceUnit}));
 		rm_dir(media.path + "/" + MediaDataNamespace({"fes.pc386", "ultima-vi", disk.base_media_id, 0}));
-		rm_dir(games + GameDataNamespace("fes.pc386", "ultima-vi"));
-		(void)rmdir(games.c_str());
+		rm_dir(data.path + "/" + CoreDataNamespace("fes.pc386"));
 		return;
 	}
 	assert(runtime.InsertLibraryMedia(adf_path, game_package.package_id, gen, 1, 901120, media.path, df0).code ==

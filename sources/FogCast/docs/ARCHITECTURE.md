@@ -317,7 +317,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 `fes.computer` 1.x this host supports (a minor bump is compatible) whose image
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
-no expansion, slot card or part; an ST launch may carry its library disk. The
+no expansion, slot card or part; an ST launch may carry its library disk. A
+machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
+and floppies staged by digest and bound to the game, as an AT does, and the
+agent sends them as `ata_disk` and `floppies` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
