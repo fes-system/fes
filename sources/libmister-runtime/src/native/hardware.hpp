@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <ctime>
 #include <functional>
 #include <mutex>
@@ -41,6 +42,16 @@ class Clock {
 public:
 	virtual ~Clock() {}
 	virtual std::uint64_t NowMs() const = 0;
+	// Second time source for bounds that must hold even if NowMs() stalls.
+	// Production keeps the kernel clock. A logical-clock test may override it
+	// so host scheduling cannot expire a bound, but it must keep advancing.
+	virtual std::uint64_t MonotonicNs() const
+	{
+		struct timespec stamp = {};
+		if (clock_gettime(CLOCK_MONOTONIC, &stamp) != 0) std::abort();
+		return static_cast<std::uint64_t>(stamp.tv_sec) * 1000000000u +
+			static_cast<std::uint64_t>(stamp.tv_nsec);
+	}
 	// The kit's local calendar time, for a core's wall clock.
 	virtual bool LocalTime(std::tm*) const { return false; }
 	// A single sample for battery clocks that also need elapsed wall time.

@@ -344,7 +344,7 @@ func (r *Runtime) loadCoreOwnedMode(admission, observation, operationOwner conte
 	if diskErr != nil {
 		return CoreActivation{}, false, diskErr
 	}
-	floppies, floppyErr := r.resolveStagedFloppies(machine)
+	floppies, floppyErr := r.resolveStagedFloppies(machine, protocol.DeclaresPcFloppyAdf(staged.Descriptor))
 	if floppyErr != nil {
 		return CoreActivation{}, false, floppyErr
 	}

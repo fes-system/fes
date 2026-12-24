@@ -595,6 +595,8 @@ public:
 		}
 	};
 	Floppy floppies[2];
+	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
+	bool floppy_adf = false;
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
@@ -744,7 +746,8 @@ private:
 				{80, 2, 15}, {80, 2, 18}, {80, 2, 21}, {80, 2, 36}};
 			bool known = false;
 			for (const auto& format : formats)
-				known |= format[0] == w[2] && format[1] == w[3] && format[2] == arg;
+				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
+			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
 			bad = !known || w[2] * w[3] * arg != (w[0] | w[1] << 16);
 		}
 		if (word == 7) bad = arg & ~1u;

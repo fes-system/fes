@@ -263,6 +263,29 @@ class AudioReferenceTests(unittest.TestCase):
         # pc386's models name no outputs.
         self.assertEqual(audio.machine_pll_outputs({'core_id': 'fes.pc386', 'model': '486sx'}), '')
 
+    def test_the_amigas_are_reviewed_against_their_own_repositorys_pins(self):
+        """fes-amiga brings its model_clocks.py and PLL IPs into an assembled tree. Every id reads that one
+        file and is stereo, and a model that the file does not name has no reviewed PLL."""
+        self.assertEqual(set(audio.AMIGA_CORES), {
+            'fes.amiga', 'fes.amiga-ntsc', 'fes.amiga-500plus', 'fes.amiga-500plus-ntsc',
+            'fes.amiga-600', 'fes.amiga-600-ntsc', 'fes.amiga-1200', 'fes.amiga-1200-ntsc'})
+        self.assertLessEqual(set(audio.AMIGA_CORES), audio.STEREO_AUDIO_CORES)
+        self.assertEqual({audio.PER_MODEL_PLLS[core] for core in audio.AMIGA_CORES},
+                         {'boards/de25nano/amiga/model_clocks.py'})
+        with tempfile.TemporaryDirectory(prefix='de25-amiga-clocks-') as directory:
+            pins = Path(directory) / 'model_clocks.py'
+            pins.write_text("MODEL_CLOCKS = {'a500-pal': {'pll_ip': 'machine_pll_pal.ip', 'pll_ip_sha256': 'a' * 64},\n"
+                            "    'a1200-pal': {'pll_ip': 'machine_pll_a1200_pal.ip', 'pll_ip_sha256': 'b' * 64,\n"
+                            "                  'pll_outputs': '.outclk_2(machine_sdram_mem_clk),'}}\n")
+            with mock.patch.dict(audio.PER_MODEL_PLLS, dict.fromkeys(audio.AMIGA_CORES, str(pins))):
+                a500 = {'core_id': 'fes.amiga', 'model': 'a500-pal'}
+                a1200 = {'core_id': 'fes.amiga-1200', 'model': 'a1200-pal'}
+                self.assertEqual(audio.machine_pll(a500), (str(pins.with_name('machine_pll_pal.ip')), 'a' * 64))
+                self.assertEqual(audio.machine_pll_outputs(a500), '')
+                self.assertEqual(audio.machine_pll(a1200), (str(pins.with_name('machine_pll_a1200_pal.ip')), 'b' * 64))
+                self.assertEqual(audio.machine_pll_outputs(a1200), '.outclk_2(machine_sdram_mem_clk),')
+                self.assertIsNone(audio.machine_pll({'core_id': 'fes.amiga', 'model': 'a500'}))
+
     def test_pc386_pin_is_the_selected_models_and_a_mismatch_is_refused(self):
         """pc386's PLL pin comes from pc386/model_clocks.py for the record's model. Each counterexample
         below is constructed and must be refused: the 61.44 MHz IP compiled under the 92.16 MHz pin, the

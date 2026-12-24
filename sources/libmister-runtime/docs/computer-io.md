@@ -202,6 +202,12 @@ neutral writes follow it; the runtime treats its own input state as neutral.
 180K, 320K, 360K and 1.2M images; any other size, or a size the drive cannot
 read, is refused before any exchange. No size fits both drives.
 
+With `fes.media.pc-floppy-adf` 1.0 beside it (DE25 only) the drives are an
+Amiga's DF0: and DF1:. Both read an ADF of 901,120 bytes and nothing else, and
+status reports that size as the minimum and the maximum. Since a disk fits either
+drive, two writable launch disks with one base digest are refused, as a live
+insert refuses a writable disk that is bound in the other drive.
+
 A `load_library_core` may carry launch disks, at most one per drive:
 
 ```json
@@ -235,7 +241,7 @@ through the window and the record published against the revision it was read
 at; then Saved. A failed save returns `save_failed`; recovery resumes every
 loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
-163,840 to 2,949,120 bytes and 512-byte chunks.
+163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
 
 ## Protocol 2 operations
 
