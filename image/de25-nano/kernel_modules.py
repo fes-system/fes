@@ -69,11 +69,11 @@ def module_info_bytes(data):
         if not separator:
             raise ValueError('invalid module info entry')
         key, value = key.decode('ascii'), value.decode('ascii')
-        if key in ('name', 'depends', 'vermagic'):
+        if key in ('name', 'depends', 'vermagic', 'fes_kernel_notes'):
             if key in info:
                 raise ValueError('duplicate module identity field')
             info[key] = value
-    if set(info) != {'name', 'depends', 'vermagic'}:
+    if set(info) - {'fes_kernel_notes'} != {'name', 'depends', 'vermagic'}:
         raise ValueError('missing module identity fields')
     return info
 

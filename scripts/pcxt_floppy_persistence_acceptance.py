@@ -522,7 +522,7 @@ def wait_for_output(runner, owned, args, rec, font, anchor, dimensions, command,
         frame, info = app.capture_owned(runner, owned, args, DISK_SHA,
                                         args.evidence/f'{phase}-{n:03}.png', phase)
         rec['captures'].append(info)
-        lines = app.read_anchored(frame, font, anchor, dimensions)
+        lines = app.visual.read_anchored(frame, font, anchor, dimensions)
         proof = output_proof(lines, command, marker, frame=frame, anchor=anchor)
         if proof is not None:
             return proof
@@ -587,7 +587,7 @@ def wait_for_copy(runner, owned, args, rec, font, anchor, dimensions):
         frame, info = app.capture_owned(runner, owned, args, DISK_SHA,
                                         args.evidence/f'copy-{n:03}.png', 'copy')
         rec['captures'].append(info)
-        lines = app.read_anchored(frame, font, anchor, dimensions)
+        lines = app.visual.read_anchored(frame, font, anchor, dimensions)
         proof = copy_output_proof(lines,frame=frame,anchor=anchor)
         if proof is not None:
             return proof
@@ -697,7 +697,7 @@ def run_phase(runner, owned, args, rec, input_session_id, font):
                                      args.evidence/'before.png', 'fresh DOS prompt')
     rec['captures'].append(info)
     anchor = app.visual.find_prompt(*before, font)
-    lines = app.read_anchored(before, font, anchor, before[:2])
+    lines = app.visual.read_anchored(before, font, anchor, before[:2])
     if any(MARKER in line.upper() or 'FESSAVE.TXT' in line.upper() for line in lines):
         raise pa.AcceptanceError('fresh screen already contains a test marker')
     if args.phase == 'write':
