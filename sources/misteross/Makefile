@@ -562,28 +562,22 @@ sim-fes-zx81-diagnostic: zx81-diagnostic
 .PHONY: sim-fes-zx81-variants
 sim-fes-zx81-variants:
 	$(require_local_sim)
-	@set -e; \
-	for spec in "zx81:" "zx80:-DZX81_MODEL_ZX80" "ts1000:-DZX81_MODEL_TS1000" "ts1500:-DZX81_MODEL_TS1500"; do \
-		name=$${spec%%:*}; \
-		define=$${spec#*:}; \
-		mkdir -p build/sim/fes-zx81-variant-$$name; \
-		extra=""; \
-		if [ -n "$$define" ]; then extra="$$define"; fi; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
-			-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-			-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-			-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-			-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-			-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-			-GEXTERNAL_RAM=1 \
-			-GFIRMWARE_INIT='"$(CURDIR)/cores/fes-zx81/sim/variant_probe.hex"' \
-			$$extra \
-			--Mdir "$(CURDIR)/build/sim/fes-zx81-variant-$$name" \
-			cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-			$(FES_Z80_NMOS_RTL) \
-			cores/fes-zx81/rtl/zx81_dpram.v \
-			"$(CURDIR)/cores/fes-zx81/sim/variant_tb.cpp" || exit $$?; \
-		build/sim/fes-zx81-variant-$$name/Vzx81_machine $$name || exit $$?; \
+	@mkdir -p build/sim/fes-zx81-variants
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
+		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
+		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
+		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
+		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
+		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
+		-GEXTERNAL_RAM=1 \
+		-GFIRMWARE_INIT='"$(CURDIR)/cores/fes-zx81/sim/variant_probe.hex"' \
+		--Mdir "$(CURDIR)/build/sim/fes-zx81-variants" \
+		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
+		$(FES_Z80_NMOS_RTL) \
+		cores/fes-zx81/rtl/zx81_dpram.v \
+		"$(CURDIR)/cores/fes-zx81/sim/variant_tb.cpp"
+	@for model in zx81 zx80 ts1000 ts1500; do \
+		build/sim/fes-zx81-variants/Vzx81_machine $$model || exit $$?; \
 	done
 	@mkdir -p build/sim/fes-zx81-variant-zx80-load
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
@@ -594,7 +588,6 @@ sim-fes-zx81-variants:
 		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
 		-GEXTERNAL_RAM=1 \
 		-GFIRMWARE_INIT='"$(CURDIR)/cores/fes-zx81/sim/zx80_load_probe.hex"' \
-		-DZX81_MODEL_ZX80 \
 		--Mdir "$(CURDIR)/build/sim/fes-zx81-variant-zx80-load" \
 		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
 		$(FES_Z80_NMOS_RTL) \
@@ -606,8 +599,8 @@ sim-fes-zx81-variants:
 zx81-openrom:
 	@$(PYTHON) scripts/build_zx81_openrom.py
 
-# The open ROM on the real machine RTL. Machines (name:EXTERNAL_RAM:define):
-# 1, the 1 KiB fes.zx81; 0, with 16 KiB; ts1000, the 2 KiB NTSC TS1000. Each
+# The open ROM on the real machine RTL. One build, three machines:
+# 1k, the stock ZX81; 16k, with 16 KiB; ts1000, the 2 KiB NTSC TS1000. Each
 # runs the full check. Tapes made by other tools (the FogCast starter shelf,
 # when this checkout has it) then load on 1 KiB and 16 KiB.
 ZX81_TAPES ?= $(CURDIR)/../FogCast/internal/zx81tapes/assets
@@ -615,36 +608,33 @@ ZX81_TAPES ?= $(CURDIR)/../FogCast/internal/zx81tapes/assets
 ZX81_OPENROM_SIM_DIR := build/sim/fes-zx81-openrom-cxx-o3
 sim-fes-zx81-openrom: zx81-openrom
 	$(require_local_sim)
-	@for spec in 1:1: 0:0: ts1000:1:-DZX81_MODEL_TS1000; do \
-		name=$${spec%%:*}; rest=$${spec#*:}; ram=$${rest%%:*}; define=$${rest#*:}; \
-		dir=$(ZX81_OPENROM_SIM_DIR)-$$name; mkdir -p $$dir; \
-		$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' --top-module zx81_machine -Wall \
-			-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
-			-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
-			-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
-			-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
-			-GEXTERNAL_RAM=$$ram '-GFIRMWARE_INIT="$(CURDIR)/build/zx81-openrom/zx81-openrom.hex"' $$define \
-			-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
-			--Mdir "$(CURDIR)/$$dir" \
-			cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
-			$(FES_Z80_NMOS_RTL) \
-			cores/fes-zx81/rtl/zx81_dpram.v \
-			"$(CURDIR)/cores/fes-zx81/sim/openrom_tb.cpp" || exit 1; \
+	@mkdir -p $(ZX81_OPENROM_SIM_DIR)
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O3 -MAKEFLAGS 'OPT_FAST=-O3 OPT_GLOBAL=-O3' --top-module zx81_machine -Wall \
+		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
+		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
+		-Wno-DECLFILENAME -Wno-IMPLICITSTATIC -Wno-VARHIDDEN -Wno-UNUSEDPARAM \
+		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
+		-GEXTERNAL_RAM=1 '-GFIRMWARE_INIT="$(CURDIR)/build/zx81-openrom/zx81-openrom.hex"' \
+		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
+		--Mdir "$(CURDIR)/$(ZX81_OPENROM_SIM_DIR)" \
+		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
+		$(FES_Z80_NMOS_RTL) \
+		cores/fes-zx81/rtl/zx81_dpram.v \
+		"$(CURDIR)/cores/fes-zx81/sim/openrom_tb.cpp"
+	@for machine in 1k 16k ts1000; do \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine $$machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
 	done
-	@for spec in 1 0 ts1000; do \
-		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine new-boundary "$(CURDIR)/build/zx81-openrom/zx81-openrom.sym" || exit 1; \
+	@for machine in 1k ts1000; do \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine $$machine sysvar-code || exit 1; \
 	done
-	@for spec in 1 ts1000; do \
-		$(ZX81_OPENROM_SIM_DIR)-$$spec/Vzx81_machine sysvar-code || exit 1; \
-	done
-	@$(ZX81_OPENROM_SIM_DIR)-1/Vzx81_machine check & one=$$!; \
-		$(ZX81_OPENROM_SIM_DIR)-ts1000/Vzx81_machine check & ntsc=$$!; \
-		$(ZX81_OPENROM_SIM_DIR)-0/Vzx81_machine check; sixteen=$$?; \
+	@$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 1k check & one=$$!; \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine ts1000 check & ntsc=$$!; \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 16k check; sixteen=$$?; \
 		wait $$one; one=$$?; wait $$ntsc; ntsc=$$?; \
 		test $$one = 0 && test $$ntsc = 0 && test $$sixteen = 0
 	@if [ -f "$(ZX81_TAPES)/guess-number.p" ]; then \
-		$(ZX81_OPENROM_SIM_DIR)-1/Vzx81_machine load "$(ZX81_TAPES)/guess-number.p" && \
-		$(ZX81_OPENROM_SIM_DIR)-0/Vzx81_machine load "$(ZX81_TAPES)/aritm.p"; \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 1k load "$(ZX81_TAPES)/guess-number.p" && \
+		$(ZX81_OPENROM_SIM_DIR)/Vzx81_machine 16k load "$(ZX81_TAPES)/aritm.p"; \
 	else echo "SKIP tape loads: no FogCast starter tapes at $(ZX81_TAPES)"; fi
 
 .PHONY: zx80-openrom sim-fes-zx80-openrom
