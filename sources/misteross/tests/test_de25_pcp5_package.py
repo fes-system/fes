@@ -241,6 +241,10 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(parameters['signoff_findings_review_policy'], mf.POLICY)
         self.assertEqual(parameters['clock_profile'], 'c51hc')
         self.assertEqual(parameters['pll_ip_sha256'], spec.clocks.C51HC['pll_ip_sha256'])
+        self.assertEqual(parameters['firmware_profile'], 'fes-at')
+        self.assertEqual(json.loads(parameters['firmware']),
+                         json.loads(spec.pc.firmware_parameters(ROOT, fes_bios=True)['firmware']))
+        self.assertTrue(spec.pc.fes_bios_sources() <= spec.SOURCES)
         self.assertEqual(parameters['cpu'], 'pcp5_at_cpu')
         self.assertTrue(parameters['x87_present'])
         self.assertTrue(parameters['presenter_removed'])

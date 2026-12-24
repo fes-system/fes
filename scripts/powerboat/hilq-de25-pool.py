@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -16,7 +17,9 @@ def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_sec
     logs = run_dir / 'logs'
     logs.mkdir(parents=True, exist_ok=True)
     marker = run_dir / 'pool-watch-started'
-    command = [sys.executable, str(pool), '--kit', kit, '--wait',
+    # POOL: no kit was free, so take the first suitable one, a kit that joined by itself too.
+    which = ['--joined-kits'] if kit == 'POOL' else ['--kit', kit]
+    command = [sys.executable, str(pool), *which, '--wait',
                '--wait-timeout', str(wait_seconds), '--owner', f'hilq-pr{pr}-{head[:8]}']
     if needs_video != 'default':
         # hilq.py's word for a job without video is 'none', the pool's is 'no'.
@@ -44,6 +47,8 @@ def run(pool, watch, kit, needs_video, label, pr, head, build, run_dir, wait_sec
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == '--claimed':
         _, _, watch, label, pr, head, build, run_dir = sys.argv
+        if label == 'POOL':
+            shutil.copyfile(os.environ['DE25_RESTORE_BASELINE'], Path(run_dir, 'baseline.json'))
         # Mark only after the watcher has actually been launched.
         child = subprocess.Popen([watch, label, pr, head, build, run_dir])
         Path(run_dir, 'pool-watch-started').touch()
@@ -60,7 +65,8 @@ def main():
     args = parser.parse_args()
     if args.wait_seconds < 1: parser.error('wait-seconds must be positive')
     # J8G's runner label is D25. Every other DE25 kit, a joined one too, uses its short serial.
-    if not re.fullmatch(r'[A-Z0-9]{3}', args.kit) or args.label != ('D25' if args.kit == 'J8G' else args.kit):
+    # POOL stands for any kit, in both places.
+    if not re.fullmatch(r'[A-Z0-9]{3}|POOL', args.kit) or args.label != ('D25' if args.kit == 'J8G' else args.kit):
         parser.error('kit and runner label do not match')
     return run(ROOT / 'de25_pool.py', ROOT / 'hil-de25-watch.sh', args.kit,
                args.needs_video, args.label, args.pr, args.head, args.build, args.run_dir, args.wait_seconds)

@@ -45,7 +45,7 @@ the target links it through the package's sealed ROM map at download time. See
 | Persistence | the `fes.machine.model` record: Model and Memory, saved per title |
 | Input | HID keyboard rows mapped to the 40-key matrix |
 | Stop | ordinary session Stop; Select+Start held for one second on the kit |
-| Live controls | Home or Select opens the launcher plane; Escape/B or Return to play closes it and restores ZX81 video |
+| Live controls | Home, or Select held for a second, opens the launcher plane; Escape/B or Return to play closes it and restores ZX81 video |
 | Tape | launch insert into unit 0, or mid-session tape insert/eject; empty `LOAD ""` reports `0/0`. BASIC SAVE on the ZX81 ROM stores a `.p` through `fes.media.zx81-tape-write` |
 
 Live tape arm/eject uses `fes.media.zx81-tape` unit 0 without a

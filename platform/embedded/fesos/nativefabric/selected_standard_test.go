@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1843,6 +1845,12 @@ func TestDE25InterfaceDrivenPCP5AndPCFloppyParity(t *testing.T) {
 
 	// 6. Persistent writable PC floppy save + finish() flush-before-release + reload restore.
 	testDE25PersistentPCFloppySaveAndRestore(t, pcp5Spec, floppy144)
+
+	// 7. The same with Amiga disks: the drives take an ADF, and a PC disk is refused.
+	adfSpec := pcp5Spec
+	adfSpec.Interfaces = append(slices.Clone(pcp5Spec.Interfaces),
+		runtimeadmission.DE25StandardInterface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Minor: 0, Required: true})
+	testDE25PersistentPCFloppySaveAndRestore(t, adfSpec, bytes.Repeat([]byte{0xad}, int(protocol.AdfBytes)))
 }
 
 func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmission.DE25StandardCore, floppy144 []byte) {
@@ -1917,6 +1925,19 @@ func testDE25PersistentPCFloppySaveAndRestore(t *testing.T, pcp5Spec runtimeadmi
 	_ = lResp.Body.Close()
 	if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; !flA.committed || flA.wp {
 		t.Fatalf("expected writable initial floppy in A:, got %+v", flA)
+	}
+	if len(floppy144) == int(protocol.AdfBytes) {
+		if flA := mockPort.pcFloppies[protocol.PcFloppyUnitA]; flA.sectors != 1760 || flA.cylinders != 80 || flA.heads != 2 || flA.spt != 11 {
+			t.Fatalf("ADF geometry %+v", flA)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, 1228800), true); !errors.Is(err, computer.ErrArgument) {
+			t.Fatalf("PC disk in an Amiga drive: %v", err)
+		}
+		if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, floppy144, true); err != nil || !mockPort.pcFloppies[protocol.PcFloppyUnitB].committed {
+			t.Fatalf("ADF in DF1: %v", err)
+		}
+	} else if err := svc.SwapPCFloppy(ctx, backend2.session, protocol.PcFloppyUnitB, make([]byte, protocol.AdfBytes), true); !errors.Is(err, computer.ErrArgument) {
+		t.Fatalf("ADF in a PC drive: %v", err)
 	}
 
 	offA := int(cg.FesComputerPcFloppyWindowOffset)

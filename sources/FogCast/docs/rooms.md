@@ -550,8 +550,8 @@ An older agent omits `inputs`.
 - `rooms.home()` opens the home room when `home_room` is valid, and
   otherwise the built-in Home. In a room visited during play,
   Back returns to the playing view without stopping it. The visible Hardware
-  room button, physical keyboard Home and controller Select/View return to
-  the active system workbench (or the Sinclair specialist workbench); a
+  room button, physical keyboard Home and controller Select/View (held for a
+  second on a kit) return to the active system workbench (or the Sinclair specialist workbench); a
   Coleco session without live media returns to `example.coleco-arcade`.
   Held computer keys are released before menu input.
 - `rooms.open(id, {game_id=..., core_id=...})` opens a nested room (Back returns

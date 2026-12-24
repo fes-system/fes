@@ -262,6 +262,13 @@ records why ports are forks behind one versioned shell. The contract is
   settings without common counters, a setting faster than the PLL's own, a
   controller clock with a phase, and a hand-off more than a clock after the
   capture edge (its hold would shrink too; use the edge half a clock earlier).
+- **PLL phases.** An output of the core's PLL may ask for a phase only when the
+  plan is one IOPLL (`build.py plan` says `mode: single`), as N64's and PSX's
+  forwarded SDRAM clocks do. Every other plan has an IOPLL that recalibrates,
+  after start-up or at a retune, and drops its phases while the timing analysis
+  still counts on them. `build.py` refuses such a phase, except the capture
+  clock's above. Upstream's offset for `CLK_VIDEO` is for an analogue output;
+  behind the shell ask for 0 ps.
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a

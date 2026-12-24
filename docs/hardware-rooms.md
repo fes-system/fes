@@ -133,9 +133,10 @@ then applies its ordinary media, firmware and persistence checks before launch.
 Entries with an exact-package expansion keep their selected package.
 
 On the capable kit display and on a separate host display, the live room is available. During play,
-the **Hardware room** button, keyboard **Home**, or a single controller
-**Select/View** press opens the room without stopping the machine. The letter
-H remains a computer key. Arrows/d-pad navigate; Enter/A confirms; Escape/B
+the **Hardware room** button, keyboard **Home**, or controller **Select/View**
+opens the room without stopping the machine. On a kit the machine has Select
+too, so hold it alone for a second to open the room; on a host display one
+press does it. The letter H remains a computer key. Arrows/d-pad navigate; Enter/A confirms; Escape/B
 returns. On kit HDMI the room is a dark translucent overlay, so the machine
 stays visible, dimmed, behind it. **Return to play** or Back first closes the
 display plane, or with the TV surround keeps it shown with machine focus,

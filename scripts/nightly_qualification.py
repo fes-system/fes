@@ -450,6 +450,13 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
+def distribution_commit():
+    """The distribution commit whose pins this run qualifies, or None in fes's own nightly."""
+    if cores.DISTRIBUTION == ROOT:
+        return None
+    return subprocess.check_output(["git", "-C", cores.DISTRIBUTION, "rev-parse", "HEAD"], text=True).strip()
+
+
 def distribution_checkout():
     """Shell lines that check this distribution's commit out on a build host (ADR 0015)."""
     if cores.DISTRIBUTION == ROOT:
@@ -462,7 +469,7 @@ def distribution_checkout():
         raise ValueError("a DE25 build needs a clean distribution checkout")
     return ["git init -q {run}/distribution",
             shlex.join(["git", "-C", "{run}/distribution", "fetch", "-q", "--depth=1",
-                        ask("remote", "get-url", "origin"), ask("rev-parse", "HEAD")]),
+                        ask("remote", "get-url", "origin"), distribution_commit()]),
             "git -C {run}/distribution checkout -q --detach FETCH_HEAD",
             "export FES_DISTRIBUTION={run}/distribution"]
 
@@ -491,7 +498,7 @@ def remote_build(sha, recipe, output, seconds, native=None):
     lines.append(shlex.join(["exec", "python3", "scripts/core_dev.py", "prepare", "--board", recipe.board,
                              "--core", recipe.core_id, "--output", "{run}/package"]))
     return [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "remote", "--edition", "pro",
-            "--host", "auto", "--no-burst", "--needs-vendor", "de25",
+            "--host", "auto", "--needs-vendor", "de25",
             # Only the pc386 lock's Yosys elaborates DE25 cores.
             *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
             "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),
@@ -587,6 +594,12 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    # The kit reads this cell's recipe from the pins its receipt names (ADR
+    # 0015). A reused candidate keeps the receipt it was staged with, so the
+    # request names that receipt's distribution commit, not today's.
+    distribution = read(candidate / "simulations.json").get("distribution")
+    if distribution is not None:
+        request["distribution"] = distribution
     if native:
         request["native"] = request_native(native)
         if result["sources"]["misteross"] != native["assembled"]:

@@ -404,6 +404,7 @@ type App struct {
 	playPadPair              chordPairs
 	playPadChordSince        time.Time
 	playPadChordFired        bool
+	playPadSetupSince        [localControllerPorts]time.Time
 	playHIDHeld              map[playHIDKey]remoteinput.Event
 	playMice                 map[int]*playMouse
 	playHIDTail              chan struct{}

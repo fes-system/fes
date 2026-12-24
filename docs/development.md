@@ -76,11 +76,11 @@ Quartus runs use the separate **Quartus lease** (`sources/misteross/scripts/quar
 for each host's Lite and Pro slot pools. Producers and fit scripts take it via
 `locate_quartus`; wrap shell scripts and manual runs in
 `python3 scripts/quartus_jobs.py run --edition lite|pro -- ...` or dispatch
-across Powerboat, `fes-build-3090`, and (when configured) the on-demand
-`fes-gcp-burst` host with `quartus_jobs.py remote`
+across Powerboat, `fes-build-3090`, and (when configured and asked for with
+`--burst`) the paid `fes-gcp-burst` host with `quartus_jobs.py remote`
 ([Quartus hosts and the lease](design/quartus-hosts.md),
 [GCP burst host setup](gcp-burst-host.md)). Multi-target Verilator runs can
-overflow to the same burst host via `python3 scripts/sim_jobs.py remote`.
+overflow to the same burst host via `python3 scripts/sim_jobs.py remote --burst`.
 
 ## Isolate component work
 

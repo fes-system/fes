@@ -435,3 +435,56 @@ func TestDE25PCXTDisklessMachineRecordStatusDecodesStopsAndPassesTargetClient(t 
 		t.Fatal("accepted recordless diskless DE25 PC/XT status as persistent")
 	}
 }
+
+// A hard disk and floppies travel beside the ROM source, bound to the game.
+func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
+	line, link := de25SpectrumResponse(t, true)
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := active.ActivePackage.PackageID
+	image := func(digit string) string { return DiskImageRoot + "/" + strings.Repeat(digit, 64) + ".img" }
+	disk := &ataDiskRequest{Path: image("c"), Size: 64 << 20, BaseMediaID: strings.Repeat("c", 64), DataRoot: MediaDataRoot,
+		Cylinders: 130, Heads: 16, SectorsPerTrack: 63}
+	adf := floppyRequest{Unit: 1, Path: image("d"), Size: 901120, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)}
+	load := func(client *Client, game string, disk *ataDiskRequest, floppies ...floppyRequest) error {
+		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, disk, floppies)
+		return err
+	}
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	if err := load(NewClient(fixture.path), "workbench", disk, adf); err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		Operation    string          `json:"operation"`
+		GameID       string          `json:"game_id"`
+		DataRoot     string          `json:"data_root"`
+		FirmwarePath string          `json:"firmware_path"`
+		Disk         *ataDiskRequest `json:"ata_disk"`
+		Floppies     []floppyRequest `json:"floppies"`
+	}
+	sent := fixture.wait(t)[1]
+	if err := json.Unmarshal([]byte(sent), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Operation != "load_rom_library_core" || request.GameID != "workbench" || request.DataRoot != CoreDataRoot ||
+		request.FirmwarePath != "/tmp/firmware.rom" || request.Disk == nil || *request.Disk != *disk ||
+		len(request.Floppies) != 1 || request.Floppies[0] != adf {
+		t.Fatalf("request %s", sent)
+	}
+	// None of these reaches the socket.
+	offline := NewClient("/absent.sock")
+	odd := *disk
+	odd.Size++
+	for name, err := range map[string]error{
+		"no disks":           load(offline, "workbench", nil),
+		"no game":            load(offline, "", disk),
+		"part of a sector":   load(offline, "workbench", &odd),
+		"two disks in a DF0": load(offline, "workbench", nil, adf, adf),
+	} {
+		if err != errInvalidRuntimeRequest {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

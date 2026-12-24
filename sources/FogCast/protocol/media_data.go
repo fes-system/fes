@@ -168,11 +168,11 @@ func (b LibraryMediaBinding) Valid() bool {
 		(!b.WriteProtected || PcFloppyUnit(b.Unit)) && ValidMediaGameID(b.GameID) && ValidateDigest(b.BaseMediaID) == nil
 }
 
-// AdmitsSize checks the image size against the binding's drive.
+// AdmitsSize checks the image size against the binding's drive. Which
+// machine it is, and so which of a floppy drive's formats, is not in the binding.
 func (b LibraryMediaBinding) AdmitsSize(size int64) bool {
 	if PcFloppyUnit(b.Unit) {
-		drive, ok := PcFloppyDrive(size)
-		return ok && drive == b.Unit
+		return PcFloppyUnitTakes(b.Unit, size)
 	}
 	return AdmitLibraryFloppySize(size)
 }

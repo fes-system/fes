@@ -27,19 +27,19 @@ func (f *floppySource) Close() error {
 	return nil
 }
 
-func validatePcFloppyUnitSize(unit uint8, size int64) error {
+func validatePcFloppyUnitSize(unit uint8, size int64, adf bool) error {
 	if !protocol.PcFloppyUnit(unit) {
 		return protocol.MediaUnitRequestError()
 	}
-	drive, ok := protocol.PcFloppyDrive(size)
-	if !ok || drive != unit {
-		return protocol.PcFloppySizeError(unit, size)
+	if !protocol.PcFloppyDriveReads(unit, size, adf) {
+		return protocol.PcFloppySizeError(unit, size, adf)
 	}
 	return nil
 }
 
-// readLaunchFloppy opens a floppy slot's image for its explicit drive (A: or B:).
-func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia) (*floppySource, error) {
+// readLaunchFloppy opens a floppy slot's image for its explicit drive (A: or
+// B:) of a machine whose drives hold Amiga disks (adf) or PC ones.
+func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia, adf bool) (*floppySource, error) {
 	if slot.Role != protocol.FloppyRole || !protocol.PcFloppyUnit(slot.Unit) || protocol.ValidateDigest(slot.MediaID) != nil {
 		return nil, canonicalError(protocol.CodeBadRequest, nil)
 	}
@@ -54,7 +54,7 @@ func (s *Service) readLaunchFloppy(ctx context.Context, slot catalog.SlotMedia) 
 	if media.MediaID != slot.MediaID {
 		return nil, joinClose(canonicalError(protocol.CodeInternal, nil), reader)
 	}
-	if err := validatePcFloppyUnitSize(slot.Unit, media.Size); err != nil {
+	if err := validatePcFloppyUnitSize(slot.Unit, media.Size, adf); err != nil {
 		return nil, joinClose(err, reader)
 	}
 	return &floppySource{floppy: protocol.StagedFloppy{Unit: slot.Unit, SHA256: media.MediaID, Size: media.Size}, reader: reader}, nil

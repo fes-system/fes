@@ -12,6 +12,8 @@ The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCas
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
 separate files or `--no-disc` in the GDI position.
+The Linux drive answers GET SCD in raw and formatted Q modes. It derives
+the Q position from the mounted track and current sector.
 During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms
 `idle`, select the same title or use the local launcher for a

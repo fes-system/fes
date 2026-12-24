@@ -1269,7 +1269,8 @@ public:
 	// identifies, not a linked bitstream. An empty data root is a plain load.
 	Error LoadFirmwareCore(const std::string& directory, const std::string& package_id,
 		const std::string& data_root, const std::string& firmware_path, const CoreROMLink&,
-		const InitialComputerMedia* = nullptr, const std::string& game_id = "");
+		const InitialComputerMedia* = nullptr, const std::string& game_id = "",
+		const AtaDiskImage* disk = nullptr, const std::vector<InitialComputerMedia>* floppies = nullptr);
 	Error LoadROMsCore(const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsLibraryCore(const std::string&, const std::string&, const std::string&, const std::string&, const CoreROMLinks&);
 	Error LoadROMsComposedCore(const std::string&, const std::string&, const CoreCompositionRequest&, const std::string&, const CoreROMLinks&);
