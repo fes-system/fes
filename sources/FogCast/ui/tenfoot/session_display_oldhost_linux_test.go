@@ -105,6 +105,8 @@ func TestOldHostLocalDisplayUsesTargetCallback(t *testing.T) {
 	presenter.set(menudisplay.Status{Available: true, Session: true, PackageID: prior.CorePackage.PackageID, CoreGeneration: prior.CorePackage.Generation, Generation: 4})
 	app.mu.Lock()
 	app.displayIPC = true
+	app.status = displayRefusedNotice + "host API 409 BUSY"
+	app.roomSessionNotice = app.status
 	app.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)
 	app.mu.Unlock()
 	deadline := time.Now().Add(3 * time.Second)
@@ -124,10 +126,14 @@ func TestOldHostLocalDisplayUsesTargetCallback(t *testing.T) {
 	for {
 		app.mu.Lock()
 		pending, focused := app.displayOutbound, app.sessionDisplay == protocol.SessionDisplayFocused
+		status, notice := app.status, app.roomSessionNotice
 		app.mu.Unlock()
 		if !pending {
 			if !focused || runtime.calls.Load() != 1 {
 				t.Fatalf("result focused=%v calls=%d", focused, runtime.calls.Load())
+			}
+			if strings.HasPrefix(status, displayRefusedNotice) || notice != "" {
+				t.Fatalf("an earlier refusal outlived the request that worked: status=%q notice=%q", status, notice)
 			}
 			break
 		}
