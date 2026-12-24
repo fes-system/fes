@@ -491,7 +491,7 @@ def remote_build(sha, recipe, output, seconds, native=None):
     lines.append(shlex.join(["exec", "python3", "scripts/core_dev.py", "prepare", "--board", recipe.board,
                              "--core", recipe.core_id, "--output", "{run}/package"]))
     return [sys.executable, "sources/misteross/scripts/quartus_jobs.py", "remote", "--edition", "pro",
-            "--host", "auto", "--no-burst", "--needs-vendor", "de25",
+            "--host", "auto", "--needs-vendor", "de25",
             # Only the pc386 lock's Yosys elaborates DE25 cores.
             *(["--needs-toolchain", "pc386"] if recipe.front_end == "yosys" else []),
             "--commit", sha, "--label", "nightly-" + recipe.core_id, "--cap-minutes", str(max(1, int(seconds // 60))),

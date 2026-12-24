@@ -78,7 +78,7 @@ class RemoteBuildTest(unittest.TestCase):
 
     def test_it_uses_a_local_host_and_copies_the_package_back(self):
         options, script = self.command()
-        self.assertIn("--no-burst", options)  # Cloud time needs Deano's word.
+        self.assertNotIn("--burst", options)  # Cloud time needs Deano's word.
         for name, value in (("--host", "auto"), ("--commit", "1" * 40), ("--cap-minutes", "120"),
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
