@@ -7,6 +7,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/fesos/audiotap"
 	"github.com/fes-system/fes/platform/embedded/fesos/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/fesos/mistershell"
 	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
@@ -36,7 +37,7 @@ func (p *programService) ensureAudioTap() *audiotap.Tap {
 	defer p.audioMu.Unlock()
 	if p.audioTap == nil {
 		p.audioTap = audiotap.New(audiotap.Config{
-			FIFOReader:   p.readPRShellAudioCapture,
+			FIFOReader:   p.readFPGAAudioCapture,
 			CoreMetaFunc: p.currentAudioCoreMeta,
 		})
 		if p.audioPCM1 != nil {
@@ -76,7 +77,22 @@ func (p *programService) clearAudioPCM1() {
 	}
 }
 
+func (p *programService) setMisterShellAudio(d *mistershell.Driver) {
+	p.audioDriverMu.Lock()
+	p.misterShellDriver = d
+	p.audioDriverMu.Unlock()
+}
+
+// clearMisterShellAudio synchronously detaches the active MiSTer shell driver
+// before control closure or bridge release so FIFO polls never run during teardown.
+func (p *programService) clearMisterShellAudio() {
+	p.audioDriverMu.Lock()
+	p.misterShellDriver = nil
+	p.audioDriverMu.Unlock()
+}
+
 func (p *programService) stopAudioTap() {
+	p.clearMisterShellAudio()
 	p.audioMu.Lock()
 	p.audioPCM1 = nil
 	tap := p.audioTap
@@ -88,14 +104,22 @@ func (p *programService) stopAudioTap() {
 	}
 }
 
-func (p *programService) readPRShellAudioCapture(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus) {
+func (p *programService) readFPGAAudioCapture(dst []int16, clearFirst bool) (int, prshell.AudioCaptureStatus) {
 	p.viewMu.Lock()
 	sess := p.prShellSession
+	prActive := p.prShellActive && p.prShellRunning
 	p.viewMu.Unlock()
-	if sess == nil {
-		return 0, prshell.AudioCaptureUnavailable
+	if sess != nil && prActive {
+		return sess.ReadAudioCapturePCM(dst, clearFirst)
 	}
-	return sess.ReadAudioCapturePCM(dst, clearFirst)
+	if !p.audioDriverMu.TryLock() {
+		return 0, prshell.AudioCaptureBusy
+	}
+	defer p.audioDriverMu.Unlock()
+	if p.misterShellDriver != nil {
+		return p.misterShellDriver.ReadAudioCapturePCM(dst, clearFirst)
+	}
+	return 0, prshell.AudioCaptureUnavailable
 }
 
 func (p *programService) currentAudioCoreMeta() (string, string, uint64) {

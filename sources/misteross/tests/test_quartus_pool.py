@@ -298,7 +298,8 @@ class AdmissionBudgetTests(unittest.TestCase):
         self.assertIn(holder.pid, qt.flock_holders(str(slot)))
         path = quartus_jobs._holder_metadata_path(str(slot))
         config = {"slots": [str(slot)], "peaks": {str(slot): {"edition": "pro", "full_peak_gib": 26}},
-                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+                  "waiters": str(self.root / "waiters"), "projects": str(self.root),
+                  "pool_cap_kib": 42 * self.GIB_KIB}
         command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
 
         old_format = {"pid": holder.pid, "start_time": quartus_jobs._start_time(holder.pid),
@@ -559,7 +560,8 @@ class ProStageAdmissionTests(unittest.TestCase):
         path = quartus_jobs._holder_metadata_path(str(self.held))
         config = {"slots": [str(self.held)],
                   "peaks": {str(self.held): {"edition": "pro", "full_peak_gib": 26, "fit_peak_gib": 12}},
-                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+                  "waiters": str(self.root / "waiters"), "projects": str(self.root),
+                  "pool_cap_kib": 42 * self.GIB_KIB}
         command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
         current = {"schema_version": 1, "pid": holder.pid,
                    "start_time": quartus_jobs._start_time(holder.pid), "edition": "pro",
@@ -600,7 +602,8 @@ class ProStageAdmissionTests(unittest.TestCase):
         }))
         config = {"slots": [str(slot)],
                   "peaks": {str(slot): {"edition": "pro", "full_peak_gib": 26, "fit_peak_gib": 12}},
-                  "waiters": str(self.root / "waiters"), "pool_cap_kib": 42 * self.GIB_KIB}
+                  "waiters": str(self.root / "waiters"), "projects": str(self.root),
+                  "pool_cap_kib": 42 * self.GIB_KIB}
         command = [sys.executable, "-c", quartus_jobs.PROBE, json.dumps(config)]
         probed = json.loads(subprocess.check_output(command, text=True))
         self.assertEqual(probed["committed_kib"], 26 * self.GIB_KIB)

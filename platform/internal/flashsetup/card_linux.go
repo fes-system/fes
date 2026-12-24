@@ -180,3 +180,12 @@ func WriteResult(path, result string) error {
 	text := fmt.Sprintf(requestText, result)
 	return writeFile(path, []byte(strings.ReplaceAll(text, "\n", "\r\n")))
 }
+
+// StartedFPGAFirst says whether this start began with the FPGA. Then the start
+// script switched off the FPGA manager in the device tree, whose status is at
+// path. The flash can say otherwise already: a change counts from the next time
+// that the power is switched on.
+func StartedFPGAFirst(path string) bool {
+	status, err := os.ReadFile(path)
+	return err == nil && string(status) == "disabled\x00"
+}

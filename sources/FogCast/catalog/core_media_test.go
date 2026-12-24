@@ -583,3 +583,44 @@ func TestCoreEntryMediaNameReturnsFollowUpReadErrors(t *testing.T) {
 		t.Fatalf("SetCoreEntryMediaName() error = %v, want wrapped follow-up read error", err)
 	}
 }
+
+func TestAdmitSlotMediaNameFormat6Roles(t *testing.T) {
+	for _, tc := range []struct {
+		role string
+		name string
+		want bool
+	}{
+		{protocol.CartridgeRole, "game.gba", true},
+		{protocol.CartridgeRole, "game.nes", true},
+		{protocol.RomsetRole, "mslug.zip", true},
+		{protocol.CDRole, "disc.chd", true},
+		{protocol.CartridgeRole, "dir/game.gba", false},
+		{protocol.CartridgeRole, `dir\game.gba`, false},
+		{protocol.CartridgeRole, "noext", false},
+		{protocol.RomsetRole, "noext", false},
+		{protocol.CDRole, "noext", false},
+	} {
+		if got := AdmitSlotMediaName(tc.role, tc.name); got != tc.want {
+			t.Fatalf("AdmitSlotMediaName(%q, %q) = %t, want %t", tc.role, tc.name, got, tc.want)
+		}
+	}
+
+	ctx := context.Background()
+	s, _ := mediaTestStore(t)
+	pkg := strings.Repeat("a", 64)
+	cart, _, err := s.ImportCoreMedia(ctx, []byte("gba-rom"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.CreateCoreMediaEntry(ctx, "GBA Test", "mister.gba", pkg, []SlotMedia{{Unit: 0, Role: protocol.CartridgeRole, MediaID: cart.MediaID}})
+	if err != nil {
+		t.Fatalf("CreateCoreMediaEntry(cartridge): %v", err)
+	}
+	updated, err := s.SetCoreEntryMediaName(ctx, entry.GameID, pkg, 0, cart.MediaID, "advance.gba")
+	if err != nil {
+		t.Fatalf("SetCoreEntryMediaName(cartridge): %v", err)
+	}
+	if slot, ok := updated.Slot(0); !ok || slot.Name != "advance.gba" || slot.Role != protocol.CartridgeRole {
+		t.Fatalf("stored slot = %+v, ok=%t", slot, ok)
+	}
+}

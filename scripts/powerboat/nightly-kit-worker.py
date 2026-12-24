@@ -253,6 +253,8 @@ def de25_pool_command(req, video_mode, wait_seconds):
         if len(kits) != 1:
             raise ValueError("name one DE25 kit, or DE25 for any")
         command += ["--kit", serials[kits[0]]]
+    elif video_mode != "hdmi":
+        command += ["--joined-kits"]
     if wait_seconds:
         command += ["--wait", "--wait-timeout", str(wait_seconds)]
     return [*command, "--run"]

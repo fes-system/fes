@@ -514,3 +514,53 @@ CREATE TRIGGER kit_host_media_set_delete AFTER DELETE ON core_entry_media_set BE
 END;
 PRAGMA user_version = 32;
 `
+
+// Schema 33 widens core_entry_media.media_role to admit format-6 cartridge and
+// romset roles alongside the existing media roles (#724, ADR 0016).
+const schemaV33 = `
+CREATE TABLE core_entry_media_v33 (
+  game_id TEXT NOT NULL REFERENCES core_entries(game_id) ON DELETE CASCADE,
+  unit INTEGER NOT NULL CHECK (unit BETWEEN 0 AND 7),
+  media_role TEXT NOT NULL CHECK (media_role IN ('blob', 'disk', 'cassette', 'hard-disk', 'floppy', 'cd', 'cartridge', 'romset')),
+  media_id TEXT NOT NULL CHECK (length(media_id) = 64) REFERENCES core_media(media_id),
+  media_name TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (game_id, unit)
+);
+INSERT INTO core_entry_media_v33(game_id, unit, media_role, media_id, media_name)
+  SELECT game_id, unit, media_role, media_id, media_name FROM core_entry_media;
+DROP TABLE core_entry_media;
+ALTER TABLE core_entry_media_v33 RENAME TO core_entry_media;
+CREATE INDEX core_entry_media_media_id ON core_entry_media(media_id);
+CREATE TRIGGER kit_host_media_insert AFTER INSERT ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER kit_host_media_update AFTER UPDATE ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER kit_host_media_delete AFTER DELETE ON core_entry_media BEGIN
+  DELETE FROM kit_host_entries WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_insert AFTER INSERT ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_update AFTER UPDATE ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = NEW.game_id;
+END;
+CREATE TRIGGER remote_core_entry_media_delete AFTER DELETE ON core_entry_media BEGIN
+  UPDATE remote_core_entries SET pending = 0 WHERE game_id = OLD.game_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_insert AFTER INSERT ON core_entry_media BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER local_entry_cache_adopt_update AFTER UPDATE OF media_id ON core_entry_media BEGIN
+  DELETE FROM remote_cached_media WHERE media_id = NEW.media_id;
+END;
+CREATE TRIGGER core_entry_media_set_ends AFTER UPDATE OF media_role, media_id ON core_entry_media
+WHEN NEW.media_id <> OLD.media_id OR NEW.media_role <> OLD.media_role BEGIN
+  DELETE FROM core_entry_media_set WHERE game_id = NEW.game_id AND unit = NEW.unit;
+END;
+CREATE TRIGGER core_entry_media_set_removed AFTER DELETE ON core_entry_media BEGIN
+  DELETE FROM core_entry_media_set WHERE game_id = OLD.game_id AND unit = OLD.unit;
+END;
+PRAGMA user_version = 33;
+`

@@ -23,7 +23,7 @@ import (
 	"github.com/fes-system/fes/platform/internal/flashsetup"
 )
 
-type options struct{ device, data, card, light, listen, name, status string }
+type options struct{ device, data, card, light, listen, name, status, manager string }
 
 func main() {
 	var o options
@@ -34,6 +34,7 @@ func main() {
 	flag.StringVar(&o.listen, "listen", ":80", "address of the setup page")
 	flag.StringVar(&o.name, "name", "fes-setup.local", "name of the setup page")
 	flag.StringVar(&o.status, "status", "/run/fes-flash-setup.status", "file that tells the start script to hold or go on")
+	flag.StringVar(&o.manager, "manager", "/proc/device-tree/firmware/svc/fpga-mgr/status", "status of the FPGA manager in the device tree")
 	flag.Parse()
 	if err := run(o); err != nil {
 		log.Fatal(err)
@@ -142,10 +143,16 @@ func run(o options) error {
 	}
 }
 
-// leave lets the normal software start. If the flash starts the FPGA first,
-// that software can't work, so the page stays to say why.
+// leave lets the normal software start. If the FPGA started first, that software
+// can't work, so the page stays to say why.
 func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state flashsetup.State) error {
-	explain := state == flashsetup.Unknown && setup.FPGAFirst()
+	explain := ""
+	switch {
+	case state == flashsetup.Unknown && setup.FPGAFirst():
+		explain = "the flash starts the FPGA first and is not the factory's: only the page can help"
+	case state == flashsetup.Installed && flashsetup.StartedFPGAFirst(o.manager):
+		explain = "the flash is ready, but the power has to be switched off and on"
+	}
 	// The normal software uses the same processor for the FPGA.
 	if err := flash.Close(); err != nil {
 		log.Print(err)
@@ -153,12 +160,12 @@ func leave(o options, setup *flashsetup.Setup, flash *flashsetup.Device, state f
 	if err := os.WriteFile(o.status, []byte("go\n"), 0o644); err != nil {
 		return err
 	}
-	if !explain {
+	if explain == "" {
 		return nil
 	}
-	log.Print("the flash starts the FPGA first and is not the factory's: only the page can help")
+	log.Print(explain)
 	page := flashsetup.NewPage(o.name)
-	page.Show(flashsetup.View{State: flashsetup.Unknown})
+	page.Show(flashsetup.View{State: state})
 	serve(o.listen, o.name, page)
 	return nil
 }
