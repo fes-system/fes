@@ -1312,7 +1312,7 @@ sim-fes-c64-vic-timing:
 sim-fes-c64-ntsc-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-ntsc-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=1 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-ntsc-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/ntsc_display_tb.cpp"
 	@build/sim/fes-c64-ntsc-display/Vc64_vic
@@ -1321,7 +1321,7 @@ sim-fes-c64-ntsc-display:
 sim-fes-c64-paln-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-paln-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=3 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-paln-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/paln_display_tb.cpp"
 	@build/sim/fes-c64-paln-display/Vc64_vic
@@ -1442,7 +1442,7 @@ $(C64_BOOT_TARGETS):
 	$(require_local_sim)
 	@mkdir -p build/sim/$(C64_BOOT_SIM_NAME)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_boot_sim_top $(C64_VERILATOR_FLAGS) $(C64_BOOT_VISIBILITY) --savable \
-		$(if $(findstring -ntsc-,$@),-GNTSC=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
+		$(if $(findstring -ntsc-,$@),-GREGION=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
 		$(if $(findstring -oracle-,$@),-DFES_C64_EXTERNAL_MEDIUM_SIM -CFLAGS -DFES_C64_EXTERNAL_MEDIUM_SIM) \
 		-MAKEFLAGS 'OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3' \
 		--Mdir "$(CURDIR)/build/sim/$(C64_BOOT_SIM_NAME)" \

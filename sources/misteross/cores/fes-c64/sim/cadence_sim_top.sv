@@ -32,7 +32,7 @@ module cadence_sim_top (
     for (genvar i = 0; i < 5; i = i + 1) begin : period
         localparam integer PERIOD = 27 + i;
         c64_machine #(.SYSTEM_CLOCK_HZ(PERIOD), .CPU_CLOCK_HZ(1)) board (
-            .clk_sys(clk), .video_clk(clk), .reset(1'b1), .keyboard_rows(144'd0),
+            .clk_sys(clk), .region(2'd0), .video_clk(clk), .reset(1'b1), .keyboard_rows(144'd0),
             .controller_buttons(16'd0), .media_write_addr(18'd0), .media_write_data(16'd0),
             .media_write_enable(2'd0), .disk_ready(1'b0), .slot1_response(0), .slot2_response(0),
             .slot1_request(), .slot2_request(), .red(), .green(), .blue(), .de(), .hsync(), .vsync(),
@@ -76,7 +76,7 @@ module cadence_sim_top (
         localparam integer SYS = t == 0 ? 200 : t == 1 ? 300 : t == 2 ? 10000 : 52224000;
         localparam integer CPU = t == 3 ? 985248 : 200;
         c64_machine #(.SYSTEM_CLOCK_HZ(SYS), .CPU_CLOCK_HZ(CPU)) board (
-            .clk_sys(clk), .video_clk(clk), .reset(reset_tod), .keyboard_rows(144'd0),
+            .clk_sys(clk), .region(2'd0), .video_clk(clk), .reset(reset_tod), .keyboard_rows(144'd0),
             .controller_buttons(16'd0), .media_write_addr(18'd0), .media_write_data(16'd0),
             .media_write_enable(2'd0), .disk_ready(1'b0), .slot1_response(0), .slot2_response(0),
             .slot1_request(), .slot2_request(), .red(), .green(), .blue(), .de(), .hsync(), .vsync(),

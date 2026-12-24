@@ -20,7 +20,8 @@ int main(int argc, char **argv) {
     t.clk = t.we = t.phi = t.addr = t.din = 0;
     t.reset = 1;
     auto edge = [&]() { t.clk = 0; t.eval(); t.clk = 1; t.eval(); };
-    edge();
+    // The region is registered, then synchronized to the pixel clock.
+    for (unsigned settle = 0; settle < 4; ++settle) edge();
     check(t.capture_wrap_lines == 13, "frame capture wrap", 0, 1, 63);
     check(t.source_rows == 247, "frame capture row count", 0, 1, 63);
     auto read_raster = [&]() {

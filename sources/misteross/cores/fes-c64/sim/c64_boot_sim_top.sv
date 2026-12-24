@@ -2,7 +2,7 @@
 // Real-firmware diagnostic with vacant cartridge sockets. Media is preloaded
 // into the actual disk store; no CPU, RAM, CIA or IEC behavior is substituted.
 `include "c64_bus.vh"
-module c64_boot_sim_top #(parameter bit NTSC = 0, parameter bit SID_8580 = 0) (
+module c64_boot_sim_top #(parameter [1:0] REGION = 0, parameter bit SID_8580 = 0) (
     output wire [31:0] cpu_clock_hz,
     output wire [15:0] sid_model,
 `ifndef FES_C64_EXTERNAL_MEDIUM_SIM
@@ -49,8 +49,9 @@ module c64_boot_sim_top #(parameter bit NTSC = 0, parameter bit SID_8580 = 0) (
     assign medium_byte=machine.medium_byte;
 `endif
     assign sid_model = machine.sid.SID_8580 ? 16'd8580 : 16'd6581;
-    assign cpu_clock_hz = machine.CPU_CLOCK_HZ;
-    c64_machine #(.NTSC(NTSC), .SID_8580(SID_8580)) machine (
+    assign cpu_clock_hz = {5'd0, machine.cpu_step};
+    c64_machine #(.SID_8580(SID_8580)) machine (
+        .region(REGION),
 `ifdef FES_C64_EXTERNAL_MEDIUM_SIM
         .drive_flux(drive_flux),
 `endif
