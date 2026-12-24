@@ -102,7 +102,7 @@ runtime controls hardware. The normal FES package route uses misteross's
 authenticated HIP/nextpnr producer. FES policy also allows labelled
 Quartus-built core variants, and Quartus is used wherever nextpnr timing
 closure is hard. On DE10-Nano, playable recipes use OSS packages
-except the ZX81 family (ZX81, ZX80, TS1000, TS1500), which selects its Quartus
+except the ZX81 (`fes.zx81`), which selects its Quartus
 Lite producer with nextpnr as an advisory lane, and PC/XT (`fes.pcxt-dos`) and
 `fes.pc386`, which select their Quartus Lite producers (Yosys front end). On
 DE25-Nano, registered recipes select Quartus Pro 26.3.

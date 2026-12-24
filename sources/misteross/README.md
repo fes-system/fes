@@ -193,12 +193,10 @@ by default.
 `build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
 as a format 2 package of the same form.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
-Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
-is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
-model's open ROM linked and its `zx81_model.vh` define in the QSF. The ZX80 package
-declares no tape write.
-It selects the shared computer core, the model's stock internal RAM (1 KiB ZX81 and
-ZX80, 2 KiB TS1000, 16 KiB TS1500, mirrored through `$4000`–`$7FFF`), allocated session
+The one package is the ZX81, ZX80, TS1000 and TS1500: `fes.machine.model` words
+choose the model and its RAM (16 KiB, or as sold, mirrored through
+`$4000`–`$7FFF`) at launch, and the open ZX81 and ZX80 ROMs are both built in.
+It selects the shared computer core, allocated session
 display and fixed audio under `de25-linux-computer-v1`. The board recipe binds
 actual Quartus tools and source before generation, keeps scanout as the sole
 fabric memory initiator and verifies the generated topology before and after
@@ -266,9 +264,6 @@ the HIP tools from `make toolchain-fes`, not the GPU-off build.
 | `fes.menu` | `python3 scripts/sim_fes_menu.py` | `make build-fes-menu-package` | none | image idle display, not a playable core |
 | `fes.pong` | `make sim-fes-pong` | `make build-fes-pong` | none on the product path | library, supported |
 | `fes.zx81` | `make sim-fes-zx81` (includes live session display) | `make build-fes-zx81` (advisory) | `make build-fes-zx81-quartus` (registered) | library, supported |
-| `fes.zx80` | `make sim-fes-zx81` | `make build-fes-zx80` (advisory) | `make build-fes-zx81-quartus MODEL=zx80` (registered) | library, experimental, package-only |
-| `fes.ts1000` | `make sim-fes-zx81` | `make build-fes-ts1000` (advisory) | `make build-fes-zx81-quartus MODEL=ts1000` (registered) | library, experimental, package-only |
-| `fes.ts1500` | `make sim-fes-zx81` | `make build-fes-ts1500` (advisory) | `make build-fes-zx81-quartus MODEL=ts1500` (registered) | library, experimental, package-only |
 | `fes.coleco` | `make sim-fes-coleco` | `make build-fes-coleco` | `make build-fes-coleco-quartus` (oracle) | library, supported |
 | `fes.sms` | `make sim-fes-sms` and `make sim-fes-sms-oss` | `make build-fes-sms` | `make build-fes-sms-quartus` (oracle) | development; outside first-party catalog |
 | `fes.sg1000` | `make sim-fes-sg1000-rom-link` (plus `make sim-fes-sg1000` and `make sim-fes-sg1000-oss` diagnostics) | `make build-fes-sg1000` | `make build-fes-sg1000-quartus` (oracle) | development; outside first-party catalog |

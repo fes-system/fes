@@ -7,8 +7,8 @@ implementation claim and does not invent RTL. Deano owns FES parent merge.
 Do not merge without Deano. Bob coordinates; this PR is design lock only.
 
 This lock covers the ZX81/Timex `.p` path and mid-session media. Separately,
-`fes.zx80` next-start setup accepts raw `.o` files through the installed-core
-picker; this does not change ZX81/Timex or live-media `.p` admission. See the
+next-start setup of `fes.zx81` also accepts raw ZX80 `.o` files and starts the
+machine as a ZX80; this does not change live-media `.p` admission. See the
 [current architecture](../sources/FogCast/docs/ARCHITECTURE.md) for that path.
 
 **Audience:** FES parent, FogCast (host/rooms/tenfoot/agent),
@@ -98,11 +98,10 @@ is retired for day-to-day.
   and size; hold-reset **aborts an open** media transfer (`media_open <= 0`)
   and clears keyboard; it does not by itself clear a committed blob’s
   interpretation beyond the next begin.
-- misteross `zx81_machine.sv`: the ZX81 compile intercepts LOAD at `$0347` and
-  stores the image at `tape_addr` plus eight. The ZX80 compile intercepts
-  `$0207` and stores the raw image at `tape_addr` with no +8. The separate
-  `fes.zx80` next-start picker admits raw `.o` images; ZX81/Timex and live-media
-  admission remain `.p` only. A committed mailbox blob is copied into RAM;
+- misteross `zx81_machine.sv`: the ZX81 and Timex models intercept LOAD at `$0347` and
+  store the image at `tape_addr` plus eight. The ZX80 model intercepts
+  `$0207` and stores the raw image at `tape_addr` with no +8. The next-start
+  picker admits raw `.o` images for it; live-media admission remains `.p` only. A committed mailbox blob is copied into RAM;
   with no blob, SCF so BASIC returns `0/0` instead of the original cassette
   waiter (black screen until BREAK). This lock's tape path uses raw `.p` bytes
   only — **no audio / TZX decode**.
@@ -184,7 +183,7 @@ image for the active `fes.simple-computer` / `fes.media.blob` contract.
 
 | Rule | v1 |
 | --- | --- |
-| File format | **`.p` / `.P` only** (ZX81 memory-image tape). The ZX80 next-start picker's `.o` support is separate and does not apply here. |
+| File format | **`.p` / `.P` only** (ZX81 memory-image tape). The next-start picker's ZX80 `.o` support is separate and does not apply here. |
 | Size | **1..16384** bytes (existing ABI max). |
 | Storage | Ordinary `POST /api/v1/core-media` object (digest id). Not an FPGA package. Not sealed into `fes.zx81`. |
 | Free path | Absolute local path remains valid for **development** upload; household product path is library media id. |

@@ -211,11 +211,11 @@ standalone diagnostic retains its internal-RAM selection and no PR control.
 The normal board-selected producer is
 `boards/de25nano/producers/build_zx81_package.py`, selected by the parent registry for
 `fes.zx81` on `de25-nano`. It selects the shared standard ZX81 core, allocated
-session display and fixed audio. Unlike DE10's internal16K base, each model gets its
-stock internal RAM: 1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500, mirrored through
-`$4000`–`$7FFF`.
-The package declares `de25-linux-computer-v1` and its nine required interfaces,
-including cassette SAVE and scanout1.3. It declares no reserved HPS DDR window.
+session display and fixed audio. The model and its RAM (16 KiB, or as sold: 1 KiB ZX81 and ZX80, 2 KiB TS1000,
+16 KiB TS1500, mirrored through `$4000`–`$7FFF`) are run-time inputs from the
+`fes.machine.model` words.
+The package declares `de25-linux-computer-v1` and its required interfaces,
+including cassette SAVE, the model setting and scanout1.3. It declares no reserved HPS DDR window.
 The reduced BRAM project remains a separate diagnostic.
 
 The complete machine/reader/audio closure, controlled execution and compiler
@@ -289,7 +289,7 @@ that clock/handshake.
 
 ## Option 2 minimal scanout and FVI1 CPU-HDMI capture
 
-Standalone DE25 ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) now build through
+The standalone DE25 `fes.zx81` package builds through
 [`min_build.py`](min_build.py) and `fes_de25_zx81_min_standard` (`fes_zx81_min_core` + `fes_de25_min_scanout` +
 `fes_de25_min_session_display` + `fes_zx81_raw_capture` + `fes_de25_raw_capture_dyn` + `fes_de25_hps_window_capture` +
 `fes_de25_hps_window_control`). All logic runs in the `clk_sys` (100 MHz) domain except the dual-clock M20K scanout FIFO

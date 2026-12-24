@@ -1,12 +1,12 @@
 # Open ZX80 ROM (work in progress)
 
-A clean-room, GPL-2.0-or-later integer BASIC for the `fes.zx80` model, written
+A clean-room, GPL-2.0-or-later integer BASIC for the ZX80 model of `fes.zx81`, written
 for FES like the [open ZX81 ROM](../openrom). It fits the ZX80's 4 KiB ROM:
 `make zx80-openrom` (in `sources/misteross`) writes `build/zx80-openrom/`
 with 5 bytes free beside the 512-byte character set (`$0E00`), and
 `make sim-fes-zx80-openrom` replays the recorded scripts on the RTL. Select
-the 4096-byte file as the `fes.zx80` package's `zx80-rom` like any other
-firmware.
+the 4096-byte file as the `fes.zx81` package's `machine-rom`; FogCast puts it in
+the ZX80 half of the image.
 
 On Kit A (2026-11-06, the sealed `fes.zx80` 0.1.0 package `219d43bc`, keys
 through the kit agent's USB keyboard stream) it boots to the K cursor and

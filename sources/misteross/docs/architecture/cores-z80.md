@@ -490,9 +490,9 @@ The existing BASIC and expansion simulations remain part of `make sim-fes-zx81`.
 
 ## FES ZX81 Quartus package
 
-`make build-fes-zx81-quartus MODEL=zx81|zx80|ts1000|ts1500` runs
+`make build-fes-zx81-quartus` runs
 `scripts/build_fes_zx81_quartus.py`, the Quartus Prime Lite 17.0.2 producer for
-the ZX81 family (design and decisions D1-D6: archive DeanoC/fes#1873). It
+the ZX81 (design and decisions D1-D6: archive DeanoC/fes#1873). It
 authenticates `quartus_sh` against `cores/fes-zx81/quartus.lock` and Quartus's
 own front end reads the RTL; no Yosys or nextpnr is involved. The board shell is
 the same `cores/fes-zx81/rtl/top.v` (`QUARTUS=1`: HPS I2C at
@@ -526,12 +526,9 @@ live separately under `build/zx81-bus-validation-cart/<recipe-sha>/` and survive
 diagnostic cleanup.
 
 `make build-fes-zx81` is the Yosys/nextpnr-mistral recipe for the same
-`fes.zx81` 1.7.0 package. `make build-fes-zx80`, `make build-fes-ts1000` and
-`make build-fes-ts1500` pass `--model` to that producer for the experimental
-package-only shells. They share `cores/fes-zx81/toolchain.lock`. The producer authenticates that lock.
+`fes.zx81` 2.0.0 package. The producer authenticates `cores/fes-zx81/toolchain.lock`.
 `make build-fes-zx81` writes `build/fes-zx81-oss/build-inputs.json` before synthesis.
-The sibling models write `build/fes-zx80-oss`, `build/fes-ts1000-oss` and
-`build/fes-ts1500-oss`. Each build embeds that
+The build embeds that
 record's 128-bit id as `BUILD_ID`. Synthesis is `synth_intel_alm` with
 M10K allowed and MLAB forbidden. The only DSP cells are exactly three unsigned
 `MISTRAL_MUL9X9` display-plane products; wider multipliers are forbidden. The issue-236 candidate profile uses setup-relative private LUT input assignment
