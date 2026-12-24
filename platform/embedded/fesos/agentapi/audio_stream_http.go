@@ -158,11 +158,11 @@ func newAudioStreamMux(next http.Handler, ctrl AudioStreamController, token stri
 		}
 	})))
 
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return protocol.WrapMonitorCORSPaths(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/audio/stream" {
 			mux.ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)
-	})
+	}), "/v1/audio/stream")
 }

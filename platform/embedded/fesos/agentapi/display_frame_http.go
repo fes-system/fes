@@ -416,5 +416,5 @@ func newDisplayFrameMux(
 	})))
 
 	mux.Handle("/", fallback)
-	return mux
+	return protocol.WrapMonitorCORSPaths(mux, "/v1/display/frame", "/v1/display/stream")
 }
