@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,16 +16,22 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// recordModelCore records fes.zx81 as the catalog lists it, with the core's own
-// options.
+// modelOptions names the models and memory sizes of a family core.
+const modelOptions = `{"layout": "fes.machine.model", "options": [
+	{"group": "Machine", "key": "model", "word": 0, "label": "Model", "default": "zx81", "choices": [
+		{"id": "zx81", "label": "Sinclair ZX81", "value": 0},
+		{"id": "zx80", "label": "Sinclair ZX80", "value": 1},
+		{"id": "ts1000", "label": "Timex Sinclair 1000", "value": 2},
+		{"id": "ts1500", "label": "Timex Sinclair 1500", "value": 3}]},
+	{"group": "Machine", "key": "memory", "word": 1, "label": "Memory", "default": "16k", "choices": [
+		{"id": "16k", "label": "16K", "value": 0},
+		{"id": "stock", "label": "As sold", "value": 1}]}]}`
+
+// recordModelCore records fes.zx81 as the catalog lists a family core.
 func recordModelCore(t *testing.T, app *App) {
 	t.Helper()
-	raw, err := os.ReadFile("../../../misteross/cores/fes-zx81/fes/options.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var schema coreoptions.Schema
-	if err := json.Unmarshal(raw, &schema); err != nil {
+	if err := json.Unmarshal([]byte(modelOptions), &schema); err != nil {
 		t.Fatal(err)
 	}
 	e, ok, err := app.coreInfo.Get("fes.zx81")
