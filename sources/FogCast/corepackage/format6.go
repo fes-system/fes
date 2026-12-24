@@ -95,6 +95,41 @@ func validateFormat6Declarations(d Descriptor) error {
 			return err
 		}
 	}
+	if d.ABI.ID == "fes.core" && d.ABI.Major == 2 {
+		if err := validateCoreV2SlotCollisions(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateCoreV2SlotCollisions(d Descriptor) error {
+	mediaUnits := make(map[int64]struct{})
+	if d.Media != nil {
+		for _, s := range d.Media.Slots {
+			if _, dup := mediaUnits[s.TargetIndex]; dup {
+				return fmt.Errorf("core package: duplicate fes.core media slot target_index %d", s.TargetIndex)
+			}
+			mediaUnits[s.TargetIndex] = struct{}{}
+		}
+	}
+	if d.Firmware != nil {
+		fwRomLoad := make(map[int64]struct{})
+		for _, s := range d.Firmware.Slots {
+			if s.Delivery != "rom-load" {
+				continue
+			}
+			for _, f := range s.Files {
+				if _, hit := mediaUnits[f.TargetIndex]; hit {
+					return fmt.Errorf("core package: firmware rom-load target_index %d collides with media slot", f.TargetIndex)
+				}
+				if _, dup := fwRomLoad[f.TargetIndex]; dup {
+					return fmt.Errorf("core package: duplicate firmware rom-load target_index %d", f.TargetIndex)
+				}
+				fwRomLoad[f.TargetIndex] = struct{}{}
+			}
+		}
+	}
 	return nil
 }
 

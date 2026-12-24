@@ -5833,6 +5833,33 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+## Unified native core ABI (`fes.core` 2.0, `de25-core-v2`, ADR 0016 Phase 2)
+
+Format-6 packages targeting `fes.core` 2.0 (`de25-core-v2` on DE25 or `fes-gp-v1`
+on DE10) declare generic operational interfaces (`fes.video.scanout`,
+`fes.video.overlay`, `fes.video.blitter`, `fes.audio.pcm-s16-stereo-48k`,
+`fes.audio.host-pcm`, `fes.input.gamepad`/`keypad`/`keyboard`/`pointer`,
+`fes.storage.rom-load`/`removable`/`block`, `fes.persist.state`,
+`fes.rtc.wall-clock`, `fes.memory.hps-ddr`) and `[[media.slots]]` /
+`[[firmware.slots]]` tables with non-colliding `target_index` values.
+
+- **Validation & projection:** `corepackage.SupportedCoreV2ABI` accepts `fes.core`
+  2.0; `corepackage.ValidateDescriptor` rejects colliding `target_index` values
+  across `media.slots` and `rom-load` `firmware.slots`. `protocol.DeclaredCoreMediaCapabilities`
+  maps `rom-load` -> `fes.storage.rom-load` (`cartridge`), `removable` ->
+  `fes.storage.removable` (`disk`), and `block` -> `fes.storage.block` (`hard_disk`)
+  so simultaneous cartridge and removable units coexist (#743).
+- **Host execution path:** `fogcast.RecognizedPlayABI` admits `fes.core` 2.0 on
+  the normal play path; `protocol.SessionDisplayCapable` checks `fes.video.overlay`
+  plus HPS DDR or `de25-scanout` 1.3 + `display-plane`; `protocol.CartridgeSwapCapable`
+  recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
+  `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
+  and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
+  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
+  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
+  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
 (target agent under kit-lease and maintenance guards) and `POST

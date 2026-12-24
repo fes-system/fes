@@ -34,6 +34,7 @@ CoreDriver* CoreDriverRegistry::Resolve(ProgrammingProfile profile) const
 		if (profile == ProgrammingProfile::de25_linux_dreamcast_v1) return dreamcast_;
 		if (profile == ProgrammingProfile::de25_linux_menu_v1) return de25_menu_;
 		if (profile == ProgrammingProfile::de25_linux_computer_v1) return fes_gp_;
+		if (profile == ProgrammingProfile::de25_core) return fes_gp_;
 		if (profile == ProgrammingProfile::de25_mister_shell_v1) return mister_shell_;
 		if (profile == ProgrammingProfile::de25_linux_static_computer_v1 && De25StaticEnabled()) return fes_gp_;
 		return nullptr;
@@ -91,6 +92,7 @@ Error ParseProgrammingProfile(const std::string& value,
 	else if (value == "de25-linux-dreamcast-v1") *output = ProgrammingProfile::de25_linux_dreamcast_v1;
 	else if (value == "de25-linux-menu-v1") *output = ProgrammingProfile::de25_linux_menu_v1;
 	else if (value == "de25-linux-computer-v1") *output = ProgrammingProfile::de25_linux_computer_v1;
+	else if (value == "de25-core-v2") *output = ProgrammingProfile::de25_core;
 	else if (value == "de25-mister-shell-v1") *output = ProgrammingProfile::de25_mister_shell_v1;
 	else if (value == "de25-linux-static-computer-v1" && De25StaticEnabled())
 		*output = ProgrammingProfile::de25_linux_static_computer_v1;
