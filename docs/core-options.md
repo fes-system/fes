@@ -129,7 +129,7 @@ range, label or ordered choices retires the previous field ID.
 
 ### Choosing a machine on the Linux kits
 
-A family core such as the [ZX81](fes-zx81.md) is several machines in one
+A family core, one that declares `fes.machine.model`, is several machines in one
 package. While no game runs, **Settings → Core settings** lists its titles, each
 with a **Model** and a **Memory** row. Pick a title, then change it with left and
 right. From **Game info**, opening Settings goes straight to that title. The

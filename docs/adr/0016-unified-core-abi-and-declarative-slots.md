@@ -17,7 +17,7 @@ Meanwhile, `.fcore` **format 5** is already allocated to `static_expansion` (`pe
 
 ## Decision
 
-1. **Freeze `fes.application` 1.x and `fes.computer` 1.x.** No new opcodes or capability bits are added to either ABI. Existing sealed packages continue to run under ADR 0008 §3 until rebuilt and migrated. Machine category (`computer | console | handheld | arcade | utility`) belongs strictly in catalog `core_class`, never in a wire ABI name.
+1. **Freeze `fes.application` 1.x and `fes.computer` 1.x.** No new opcodes or capability bits are added to either ABI. One exception, accepted 2026-12-24: capability bit 26 of `fes.computer` 1.1, `fes.machine.model` 1.0, lets one core be every model of a computer family. Its tagged words move to `persist.state` unchanged. Existing sealed packages continue to run under ADR 0008 §3 until rebuilt and migrated. Machine category (`computer | console | handheld | arcade | utility`) belongs strictly in catalog `core_class`, never in a wire ABI name.
 2. **Unified native ABI `fes.core` 2.0 (Phase 2).** One composable native mailbox/MMIO ABI replaces both `fes.application` and `fes.computer` using generic OS primitives:
    - Lifecycle and extensible capability words (not capped at 32 bits).
    - Native scanout/capture video with core-driven aspect, rotation, and refresh rate, plus an optional overlay surface (unifying `session-display`, `menu-display`, and `menu-blitter`).
