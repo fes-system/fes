@@ -225,7 +225,7 @@ intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
-and natural pitch, with point or bilinear filtering.
+and point or bilinear filtering.
 MODULATE and MODULATE_ALPHA multiply texture RGB by vertex RGB. MODULATE
 uses texture alpha alone. MODULATE_ALPHA multiplies it by vertex alpha
 when UseAlpha is set. For opaque replacement and translucent source-alpha
@@ -244,11 +244,13 @@ of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
 selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
 each pixel and shares chroma across horizontal pairs. Both paths expand
 each tap to ARGB before filtering.
-For linear YUV422 with StrideSel set, STARTRENDER captures TEXT_CONTROL[4:0]
-as the row pitch in units of 32 texels. A zero value or a clear StrideSel
+For linear ARGB1555, RGB565, ARGB4444 and YUV422 with StrideSel set,
+STARTRENDER captures TEXT_CONTROL[4:0] as the row pitch in units of 32
+texels. A zero value or a clear StrideSel
 uses the natural width. UV scaling, wrapping and clamping still use the
-texture dimensions. This lets a movie use 320-pixel rows within a nominal
-512-pixel texture. On indexed textures the same TCW bits select the palette.
+texture dimensions. Virtua Tennis uses 640-pixel RGB565 rows within a
+nominal 1024-pixel texture. Movies can use 320-pixel YUV422 rows within
+a nominal 512-pixel texture. On indexed textures the same TCW bits select the palette.
 
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
@@ -425,6 +427,13 @@ by two, rounded down, after clipping in raster coordinates. Other modes
 keep the linear layout. This implements field addressing only. The three-line
 filter described in the [Dreamcast System Architecture, section 3.4.12.2](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=131)
 is unimplemented.
+For 16-bit render targets with FB_W_SOF1 bit 24 set, the base and pitch
+address texture memory. Successive 32-bit words alternate between linear
+VRAM banks. The writer holds both halves of a tile row in the same slot and
+issues one clipped request per occupied bank. Virtua Tennis renders the
+court this way before blending it over the next camera angle. RGB888 keeps
+the linear display layout.
+
 The writer shares the external PVR memory port with texture reads and CPU
 and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.

@@ -105,7 +105,7 @@ def build(args):
         raise SystemExit('a driver for another kernel was accepted')
     notes = flash_setup.notes(kernel)
     files.append(('share/' + flash_setup.NOTES, 0o100644, notes, (0, 0)))
-    files += [('fes-flash-setup', 0o100755, b'#!/bin/sh\nexec /program -light /light -card /card "$@"\n', (0, 0)),
+    files += [('fes-flash-setup', 0o100755, b'#!/bin/sh\nexec /program -light /light -card /card -manager /card/manager "$@"\n', (0, 0)),
               ('crash/fes-flash-setup', 0o100755, b'#!/bin/sh\nkill -SEGV $$\n', (0, 0)),
               ('hang/fes-flash-setup', 0o100755, b'#!/bin/sh\nwhile :; do sleep 1; done\n', (0, 0))]
     folders = [(name, 0o40755, b'', (0, 0)) for name in (
@@ -213,7 +213,8 @@ def cases(args, factory, target, manifest, inside, outside, header):
         good = clean(log) and 'RESULT installed' in log and machine.flash() == target and machine.backup() == factory
         machine.allow('no')
         again = machine.start()
-        return machine, good and 'LIGHT: 1' in log and 'quick look' in again and going_on(again) and machine.flash() == target
+        return machine, (good and 'LIGHT: 1' in log and 'quick look' in again and going_on(again)
+                         and 'switched off and on' not in again and machine.flash() == target)
 
     def cut(number, point):
         machine = Machine(args, f'cut-{number}-{point}', factory)
@@ -236,6 +237,14 @@ def cases(args, factory, target, manifest, inside, outside, header):
         return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == flash
                          and ('only the page can help' in log) == page)
 
+    def not_switched_off():
+        """The flash is changed, but the FPGA still started first."""
+        machine = Machine(args, 'not-switched-off', target)
+        subprocess.run(['mcopy', '-i', str(machine.card), '-', '::manager'], input=b'disabled\0', check=True)
+        log = machine.start()
+        return machine, (clean(log) and going_on(log) and 'flash: ' not in log and machine.flash() == target
+                         and 'power has to be switched off and on' in log)
+
     def unknown(flash):
         machine = Machine(args, 'unknown', flash)
         log = machine.start()
@@ -244,7 +253,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
 
     def broken(name, **settings):
         """Whatever fails, the normal software starts and the flash stays."""
-        machine = Machine(args, name, factory)
+        machine = Machine(args, 'broken-' + name, factory)
         log = machine.start(**settings)
         return machine, clean(log) and 'NORMAL START' in log and machine.flash() == factory
 
@@ -301,6 +310,7 @@ def cases(args, factory, target, manifest, inside, outside, header):
                           written - 1, written, written + 1, total - 1, total}):
         yield f'power cut in erase or write {number} of {total}', lambda number=number: cut(number, number // 2 % 2)
     yield 'factory, no yes: waits', waiting
+    yield 'changed, only restarted: normal start, page', not_switched_off
     yield 'one changed bit elsewhere: normal start, page', lambda: unknown(bytes(foreign))
     yield 'older FES contents: normal start', lambda: not_ours('older', bytes(older), False)
     yield 'other FPGA-first contents: normal start, page', lambda: not_ours('fpga-first', fpga_first, True)

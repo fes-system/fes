@@ -318,7 +318,7 @@ func TestServiceCoreMediaRejectedBeforeLoad(t *testing.T) {
 			case "missing-media":
 				id, wantCode = strings.Repeat("a", 64), protocol.CodeROMNotFound
 			case "unsupported-role":
-				role, wantCode = "cartridge", protocol.CodeBadRequest
+				role, wantCode = "unknown", protocol.CodeBadRequest
 			case "invalid-digest":
 				id, wantCode = "invalid", protocol.CodeBadRequest
 			}

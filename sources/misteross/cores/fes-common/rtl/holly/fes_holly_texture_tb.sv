@@ -239,39 +239,44 @@ module fes_holly_texture_tb;
         verify_batched_taps = 0;
     endtask
 
-    task automatic check_video_pitch(input bit selected);
-        // Every vertex samples row four of a 512 by 8 YUV422 texture.
-        // Check the cache line at every read and the decoded grey pixel.
+    task automatic check_linear_pitch(input bit selected, input bit rgb565);
+        // Sample row four. Virtua Tennis uses 640-pixel RGB565 rows
+        // inside a nominal 1024-wide texture. Video uses 320 in 512.
+        logic [28:0] natural_pitch, pitch;
+        logic [15:0] expected_pixel;
+        natural_pitch = rgb565 ? 1024 : 512;
+        pitch = rgb565 ? 640 : 320;
+        expected_pixel = rgb565 ? 16'hf800 : 16'h8410;
         list_init = 1;
         texture_invalidate = 1;
         check_texture_row = 1;
         uniform_texel = 1;
-        format_texel = 16'h8080;
+        format_texel = rgb565 ? 16'hf800 : 16'h8080;
         @(negedge clk);
         list_init = 0;
         texture_invalidate = 0;
-        packet('{32'h808c000a, 32'hc8800000, 32'h208000f0,
-                 selected ? 32'h1e000020 : 32'h1c000020, 0, 0, 0, 0});
+        packet('{32'h808c000a, 32'hc8800000, rgb565 ? 32'h208000f8 : 32'h208000f0,
+                 (rgb565 ? 32'h0c000020 : 32'h1c000020) | (selected ? 32'h02000000 : 0), 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f000000, '1, 0});
         packet('{default:0});
-        reg_write('h39, 10);
-        expected_row = 29'h04000100 + (selected ? 320 : 512) * 8;
+        reg_write('h39, rgb565 ? 20 : 10);
+        expected_row = 29'h04000100 + (selected ? pitch : natural_pitch) * 8;
         start = 1;
         @(negedge clk);
         start = 0;
         reg_write('h39, 0);
         wait (frame_done);
         @(negedge clk);
-        assert (pixels[1][1] == 16'h8410)
-            else $fatal(1, "YUV422 pitch selection %b produced %h", selected, pixels[1][1]);
-        expected_row = 29'h04000100 + 512 * 8;
+        assert (pixels[1][1] == expected_pixel)
+            else $fatal(1, "Linear pitch selection %b produced %h", selected, pixels[1][1]);
+        expected_row = 29'h04000100 + natural_pitch * 8;
         texture_invalidate = 1;
         @(negedge clk);
         texture_invalidate = 0;
         render_frame();
-        assert (pixels[1][1] == 16'h8410)
+        assert (pixels[1][1] == expected_pixel)
             else $fatal(1, "Zero pitch did not restore natural width");
         check_texture_row = 0;
         uniform_texel = 0;
@@ -924,8 +929,10 @@ module fes_holly_texture_tb;
         // Natural 8-texel linear pitch places odd and even rows in
         // different halves of the line. Rows 1 and 2 cross a line boundary.
         check_batched_taps(1, 32'h3ef00000, 32'h3e900000, 2, 16'h30e0);
-        check_video_pitch(1);
-        check_video_pitch(0);
+        check_linear_pitch(1, 0);
+        check_linear_pitch(0, 0);
+        check_linear_pitch(1, 1);
+        check_linear_pitch(0, 1);
         check_split_intensity_and_additive();
         check_mirrored_uv_range();
         check_visibility(0);

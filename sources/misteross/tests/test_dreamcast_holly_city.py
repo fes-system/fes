@@ -143,11 +143,14 @@ class HollyCityTest(unittest.TestCase):
         blends = holly_city.BURST_BLENDS_CPU_HDMI_SOURCES
         self.assertNotEqual(before[ta], tennis[ta])
         self.assertEqual(tennis, before | {ta: tennis[ta]})
-        self.assertEqual(blends[ta], sources[ta])
+        direct = holly_city.BURST_DIRECT_PITCH_CPU_HDMI_SOURCES
+        self.assertNotEqual(blends[ta], direct[ta])
+        self.assertEqual(direct, blends | {ta: direct[ta]})
+        self.assertEqual(direct[ta], sources[ta])
         changed = {path for path in tennis if tennis[path] != blends[path]}
         self.assertEqual(changed, {holly_city.HOLLY + f"fes_holly_{component}.sv"
                                    for component in ("frame", "opaque", "region", "ta", "tile")})
-        for previous in (before, tennis, blends):
+        for previous in (before, tennis, blends, direct):
             self.assertIs(holly_city.soul_combat_sources(sources | previous), previous)
             for path in changed:
                 if previous[path] == sources[path]:
@@ -159,6 +162,33 @@ class HollyCityTest(unittest.TestCase):
                         holly_city.record_fields(mixed, preserve_ta_reset=True)
                     with self.assertRaisesRegex(ValueError, "burst renderer source set"):
                         holly_city.burst_sampler(mixed)
+
+    def test_vote_pipe_matches_renderer_generation(self):
+        sources = self.burst_sources()
+        pipe = holly_city.HOLLY + "narrow_vote_pipe.sv"
+        current = sources[pipe]
+        for index, prior in enumerate(holly_city.PREVIOUS_BURST_SOURCE_VARIANTS):
+            with self.subTest(profile=index):
+                self.assertNotEqual(prior[pipe], current)
+                before = sources | prior
+                self.assertIs(holly_city.soul_combat_sources(before), prior)
+                for mixed in (before | {pipe: current}, sources | {pipe: prior[pipe]}):
+                    self.assertIsNone(holly_city.soul_combat_sources(mixed))
+                    with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+                        holly_city.burst_sampler(mixed)
+
+    def test_buffered_renderer_requires_interleaved_texture_writes(self):
+        sources = self.burst_sources()
+        writer = holly_city.HOLLY + "fes_holly_framebuffer.sv"
+        prior = "18da945450ef55d0e843f9b6906f8d029b6def552b3ebe7fed5b9c68ddd49106"
+        self.assertEqual(holly_city.BURST_RTL[writer], sources[writer])
+        self.assertNotEqual(prior, sources[writer])
+        mixed = sources | {writer: prior}
+        self.assertIsNone(holly_city.soul_combat_sources(mixed))
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.record_fields(mixed, preserve_ta_reset=True)
+        with self.assertRaisesRegex(ValueError, "burst renderer source set"):
+            holly_city.burst_sampler(mixed)
 
     def test_buffered_exporter_requires_both_short_fields_and_packed_storage(self):
         sources = self.burst_sources()

@@ -372,7 +372,7 @@ PREVIOUS_BURST_RTL = {
     HOLLY + "holly_footprints.sv": "bc7030d7a97fdcddc909c2c2f8e41ca44cd8cdc37c83efc36988e4ed661b6af2",
     HOLLY + "holly_point_recip_normal.sv": "8d701e919c5c33ce172af43b9888f5416982ae19998c5532d8ea40806cd534cb",
     HOLLY + "holly_point_scratch_geometry.sv": "f124c838b91199e7faa94c62a511d7c81848f256a24b12be5e37dbf5263feb97",
-    HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
+    HOLLY + "narrow_vote_pipe.sv": "9c6121f4a8bd7d95df6bc851ace27f7651720681f0be157cd899e689f79d68fe",
     SH4 + "fes_aica_arm_boot.sv": "9eff1749a015c9c24ac754b0ebab583dc8d6e66b919b6e3e57d49da89869bd98",
     SH4 + "fes_dreamcast_g2.sv": "bd2e28d858d5af7b6756bcd3226ae8383410f357187013112ff15f824c126105",
     SH4 + "fes_dreamcast_sq_stage.sv": "b63b6bef79ff11d947a345c811318b033ae5160c320f39e36f74542b8f282562",
@@ -457,7 +457,12 @@ BURST_BLENDS_CPU_HDMI_SOURCES = {
     HOLLY + "fes_holly_ta.sv": "7c0c60ffa8d1c579d861a6292cd0e5dbbc1bf4673f2487e0c28b728bc0767761",
     HOLLY + "fes_holly_tile.sv": "76654553775f7fb440394880132b5b084de09192abe447499aa793005a388e8d",
 }
+BURST_DIRECT_PITCH_CPU_HDMI_SOURCES = {
+    **BURST_BLENDS_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_ta.sv": "bdd38eece7dd330af1ce4a96fc272273298089eadd4f141c30e001037af55c9f",
+}
 PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
     BURST_BLENDS_CPU_HDMI_SOURCES,
     BURST_TENNIS_CPU_HDMI_SOURCES,
     BURST_YUV_CPU_HDMI_SOURCES,
@@ -477,7 +482,9 @@ PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d156
 # inventory. The buffered machine also binds the new cache and bus sources.
 BURST_RTL = {
     **PREVIOUS_BURST_RTL,
-    HOLLY + "fes_holly_ta.sv": BURST_BLENDS_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
+    HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
+    HOLLY + "fes_holly_ta.sv": BURST_DIRECT_PITCH_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
+    HOLLY + "fes_holly_framebuffer.sv": "0b66fbf28dbd7631b4eb4044e9e0aef9cb7147d4adf7aee2f1af86b1f32731ee",
     BOARD + "fes_dreamcast_frame_export.sv": "e980c8939fba9bfe204b78dfa8519781ff7fd88dc569254a171478fce588ca14",
     BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
     SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
