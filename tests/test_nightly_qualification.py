@@ -196,9 +196,10 @@ class NightlyTest(unittest.TestCase):
 
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
-        receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families,
-                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
+        receipt.write_bytes(nightly.encoded(dict(dict(main=self.sha, producers_sha=self.sha,
+                                                      families=self.families,
+                                                      run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1"),
+                                                 **getattr(self, "receipt_extra", {}))))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
     def requests(self):
@@ -267,13 +268,17 @@ class NightlyTest(unittest.TestCase):
         self.run_batch()
         self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
 
-    def test_distribution_nightly_requests_name_their_pins_for_the_kit(self):
+    def test_fes_nightly_requests_name_no_distribution(self):
         self.run_batch()
         self.assertTrue(self.requests())
         self.assertTrue(all("distribution" not in r for _b, r in self.requests()))
-        for path in (self.store / "requests").iterdir():
-            path.unlink()
-        self.patch(nightly, "distribution_commit", return_value="d" * 40)
+
+    def test_a_distribution_request_names_the_pins_of_its_candidates_receipt(self):
+        self.receipt_extra = dict(
+            run_url="https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1",
+            fes_run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1", distribution="d" * 40)
+        # The distribution checkout has moved on since; the receipt's pins built the candidate.
+        self.patch(nightly, "distribution_commit", return_value="e" * 40)
         self.run_batch()
         self.assertTrue(self.requests())
         self.assertTrue(all(r["distribution"] == "d" * 40 for _b, r in self.requests()))

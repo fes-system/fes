@@ -594,8 +594,10 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
                    core=recipe.core_id, package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
-    # The kit reads this cell's recipe from the same pins (ADR 0015).
-    distribution = distribution_commit()
+    # The kit reads this cell's recipe from the pins its receipt names (ADR
+    # 0015). A reused candidate keeps the receipt it was staged with, so the
+    # request names that receipt's distribution commit, not today's.
+    distribution = read(candidate / "simulations.json").get("distribution")
     if distribution is not None:
         request["distribution"] = distribution
     if native:
