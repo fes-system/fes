@@ -286,6 +286,14 @@ constexpr std::uint32_t FesComputerPcxtMonoTintWhite = 0x0u;
 constexpr std::uint32_t FesComputerPcxtMonoTintGreen = 0x1u;
 constexpr std::uint32_t FesComputerPcxtMonoTintAmber = 0x2u;
 constexpr std::uint32_t FesComputerPcxtMonoTintMax = 0x2u;
+constexpr std::uint32_t FesComputerMachineModelTag = 0x5u;
+constexpr std::uint32_t FesComputerMachineModelWordCount = 0x4u;
+constexpr std::uint32_t FesComputerMachineModelModelIndex = 0x0u;
+constexpr std::uint32_t FesComputerMachineModelMemoryIndex = 0x1u;
+constexpr std::uint32_t FesComputerMachineModelReserved0Index = 0x2u;
+constexpr std::uint32_t FesComputerMachineModelReserved1Index = 0x3u;
+constexpr std::uint32_t FesComputerMachineModelModelMax = 0xfu;
+constexpr std::uint32_t FesComputerMachineModelMemoryMax = 0xfu;
 constexpr std::uint32_t FesComputerWallClockWordCount = 0x4u;
 constexpr std::uint32_t FesComputerWallClockYearWord = 0x0u;
 constexpr std::uint32_t FesComputerWallClockMonthDayWord = 0x1u;
@@ -397,6 +405,10 @@ constexpr const char* FesComputerInterfaceMediaAtapiCdID = "fes.media.atapi-cd";
 constexpr std::uint16_t FesComputerInterfaceMediaAtapiCdMajor = 1u;
 constexpr std::uint16_t FesComputerInterfaceMediaAtapiCdMinor = 0u;
 constexpr std::uint32_t FesComputerCapabilityMediaAtapiCd = 0x2000000u;
+constexpr const char* FesComputerInterfaceMachineModelID = "fes.machine.model";
+constexpr std::uint16_t FesComputerInterfaceMachineModelMajor = 1u;
+constexpr std::uint16_t FesComputerInterfaceMachineModelMinor = 0u;
+constexpr std::uint32_t FesComputerCapabilityMachineModel = 0x4000000u;
 
 } // namespace generated
 } // namespace native

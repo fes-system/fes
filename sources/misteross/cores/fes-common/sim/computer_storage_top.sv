@@ -18,6 +18,7 @@ module computer_storage_top #(
     parameter bit ENABLE_PCXT_FLOPPY = 0,
     parameter bit ENABLE_PCXT_FLOPPY_WRITE = 0,
     parameter bit ENABLE_PCXT_MACHINE = 0,
+    parameter bit ENABLE_MACHINE_MODEL = 0,
     parameter bit ENABLE_PC_FLOPPY = 0
 ) (
     input  wire         clk,
@@ -82,7 +83,8 @@ module computer_storage_top #(
         .ENABLE_ATA_DISK(ENABLE_ATA_DISK), .ENABLE_PERSISTENCE(ENABLE_PERSISTENCE),
         .ENABLE_PC386_MACHINE(ENABLE_PC386_MACHINE), .ENABLE_WALL_CLOCK(ENABLE_WALL_CLOCK),
         .ENABLE_PCXT_FLOPPY(ENABLE_PCXT_FLOPPY), .ENABLE_PCXT_FLOPPY_WRITE(ENABLE_PCXT_FLOPPY_WRITE),
-        .ENABLE_PCXT_MACHINE(ENABLE_PCXT_MACHINE), .ENABLE_PC_FLOPPY(ENABLE_PC_FLOPPY)
+        .ENABLE_PCXT_MACHINE(ENABLE_PCXT_MACHINE), .ENABLE_MACHINE_MODEL(ENABLE_MACHINE_MODEL),
+        .ENABLE_PC_FLOPPY(ENABLE_PC_FLOPPY)
     ) gp_mailbox (
         .clk(clk), .gpo(gpo), .build_id(build_id), .gpi(gpi), .exec_reset(exec_reset),
         .keyboard_rows(), .controller_buttons(),
@@ -101,8 +103,8 @@ module computer_storage_top #(
         .execution_accepted(execution_accepted)
     );
     /* verilator lint_off PINCONNECTEMPTY */
-    generate if (ENABLE_PCXT_MACHINE) begin : pcxt_storage
-        wire [1:0] pcxt_video_card, pcxt_mono_tint;
+    generate if (ENABLE_PCXT_MACHINE || ENABLE_MACHINE_MODEL) begin : words_storage
+        wire [3:0] word0, word1;
         assign disk_state = 3'd1;
         assign disk_sectors = 32'd0;
         assign disk_cylinders = 16'd0;
@@ -112,7 +114,7 @@ module computer_storage_top #(
         assign disk_frozen = 1'b0;
         assign disk_clear = 1'b0;
         assign disk_dirty_index = 7'd0;
-        assign machine_settings = {96'd0, 14'd0, pcxt_mono_tint, 14'd0, pcxt_video_card};
+        assign machine_settings = {96'd0, 12'd0, word1, 12'd0, word0};
         assign cmos_load_word = 16'd0;
         assign cmos_clock_index = 3'd0;
         assign wall_apply = 1'b0;
@@ -135,13 +137,25 @@ module computer_storage_top #(
             cmos_byte, cmos_load, cmos_load_pair, cmos_clock_pair,
             fd_verify_done, fd_verify_match, fd_busy, fd_fenced, fd_written};
         /* verilator lint_on UNUSEDSIGNAL */
-        pcxt_machine_settings pcxt_settings (
-            .clk(clk), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
-            .request(storage_request), .opcode(storage_opcode), .index(storage_index),
-            .argument(storage_argument), .response_valid(storage_response_valid),
-            .response_error(storage_response_error), .response_data(storage_response_data),
-            .video_card(pcxt_video_card), .mono_tint(pcxt_mono_tint)
-        );
+        if (ENABLE_PCXT_MACHINE) begin : pcxt
+            assign word0[3:2] = 2'd0;
+            assign word1[3:2] = 2'd0;
+            pcxt_machine_settings settings (
+                .clk(clk), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+                .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+                .argument(storage_argument), .response_valid(storage_response_valid),
+                .response_error(storage_response_error), .response_data(storage_response_data),
+                .video_card(word0[1:0]), .mono_tint(word1[1:0])
+            );
+        end else begin : model
+            fes_machine_model settings (
+                .clk(clk), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+                .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+                .argument(storage_argument), .response_valid(storage_response_valid),
+                .response_error(storage_response_error), .response_data(storage_response_data),
+                .model(word0), .memory(word1)
+            );
+        end
     end else begin : pc386_storage
         wire ata_request, ata_response_valid, ata_response_error;
         wire [15:0] ata_response_data;

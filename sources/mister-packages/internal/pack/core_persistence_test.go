@@ -131,3 +131,7 @@ func TestPc386MachineRecords(t *testing.T) {
 func TestPcxtMachineRecords(t *testing.T) {
 	checkGameRecordFixture(t, "pcxt-machine.json", "fes.pcxt.machine", 4, 15, pcxtMachineValid)
 }
+
+func TestMachineModelRecords(t *testing.T) {
+	checkGameRecordFixture(t, "machine-model.json", "fes.machine.model", 4, 15, machineModelValid)
+}

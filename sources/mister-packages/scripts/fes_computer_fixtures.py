@@ -43,6 +43,7 @@ CAP_WALL_CLOCK = 1 << 18
 CAP_PC386_MACHINE = 1 << 19
 CAP_PC_FLOPPY = 1 << 22
 CAP_PCXT_MACHINE = 1 << 23
+CAP_MACHINE_MODEL = 1 << 26
 MEDIA_CAPS = CAP_APPLE2_FLOPPY
 
 OP_IDENTITY, OP_EXECUTION, OP_KEYBOARD, OP_CONTROLLER = 1, 2, 3, 4
@@ -73,12 +74,15 @@ FLOPPY_WRITE_PROTECT = 1
 FLAG_DIRTY, FLAG_FROZEN, FLAG_BUSY, FLAG_ERROR = 1, 2, 4, 8
 PREPARE, COMMIT, EJECT, FREEZE, RESUME, SAVED = range(6)
 
-# fes.persistence.words 1.0 with layout fes.pc386.machine 1.0 / fes.pcxt.machine 1.0
+# fes.persistence.words 1.0 with layout fes.pc386.machine, fes.pcxt.machine
+# or fes.machine.model 1.0
 DATA_FREEZE, DATA_BEGIN, DATA_COMMIT, DATA_RESUME = range(4)
 PC386_TAG, PC386_WORDS = 3, 72
 PC386_DEFAULTS = [0, 0, 0, 0, 0x220, 7, 1, 0] + [0] * 64
 PCXT_TAG, PCXT_WORDS = 4, 4
 PCXT_DEFAULTS = [0, 0, 0, 0]
+MODEL_TAG, MODEL_WORDS = 5, 4
+MODEL_DEFAULTS = [0, 0, 0, 0]
 
 # fes.rtc.wall-clock 1.0
 YEAR_MIN, YEAR_MAX = 1980, 2099
@@ -512,6 +516,11 @@ def pcxt_machine_valid(words: list[int]) -> bool:
     return len(words) == PCXT_WORDS and words[0] <= 2 and words[1] <= 2 and words[2] == 0 and words[3] == 0
 
 
+def machine_model_valid(words: list[int]) -> bool:
+    """Commit-time check of fes.machine.model 1.0 in a core with every model and memory size."""
+    return len(words) == MODEL_WORDS and words[0] <= 15 and words[1] <= 15 and words[2] == 0 and words[3] == 0
+
+
 def month_days(year: int, month: int) -> int:
     if month == 2:
         return 29 if year % 4 == 0 and (year % 100 or year % 400 == 0) else 28
@@ -581,8 +590,15 @@ class Endpoint11(Endpoint):
         self.verify_left = 0
         self.verify_result = EMPTY
         # Persistence
-        self.pcxt_layout = bool(capabilities & CAP_PCXT_MACHINE) and not (capabilities & CAP_PC386_MACHINE)
-        self.words = list(PCXT_DEFAULTS if self.pcxt_layout else PC386_DEFAULTS)
+        if capabilities & CAP_PC386_MACHINE:
+            self.layout = PC386_WORDS, PC386_TAG, pc386_machine_valid, PC386_DEFAULTS
+        elif capabilities & CAP_PCXT_MACHINE:
+            self.layout = PCXT_WORDS, PCXT_TAG, pcxt_machine_valid, PCXT_DEFAULTS
+        elif capabilities & CAP_MACHINE_MODEL:
+            self.layout = MODEL_WORDS, MODEL_TAG, machine_model_valid, MODEL_DEFAULTS
+        else:
+            self.layout = PC386_WORDS, PC386_TAG, pc386_machine_valid, PC386_DEFAULTS
+        self.words = list(self.layout[3])
         self.snapshot: list[int] | None = None
         self.staging: dict[int, int] | None = None
         # Wall clock
@@ -668,7 +684,8 @@ class Endpoint11(Endpoint):
                 return E_OPCODE, 0
             return self._disk(op, index, arg)
         if op in (OP_DATA_CONTROL, OP_DATA_READ, OP_DATA_WRITE, OP_DATA_INFO):
-            has_layout = bool(self.capabilities & CAP_PC386_MACHINE) ^ bool(self.capabilities & CAP_PCXT_MACHINE)
+            has_layout = sum(bool(self.capabilities & cap) for cap in
+                             (CAP_PC386_MACHINE, CAP_PCXT_MACHINE, CAP_MACHINE_MODEL)) == 1
             if not (self.capabilities & CAP_PERSISTENCE) or not has_layout:
                 return E_OPCODE, 0
             return self._data(op, index, arg)
@@ -839,9 +856,7 @@ class Endpoint11(Endpoint):
         return 0, 0
 
     def _data(self, op: int, index: int, arg: int) -> tuple[int, int]:
-        word_count = PCXT_WORDS if self.pcxt_layout else PC386_WORDS
-        tag = PCXT_TAG if self.pcxt_layout else PC386_TAG
-        valid = pcxt_machine_valid if self.pcxt_layout else pc386_machine_valid
+        word_count, tag, valid, _ = self.layout
         if op == OP_DATA_CONTROL:
             if index:
                 return E_INDEX, 0
@@ -1227,6 +1242,36 @@ def pcxt_persistence_session() -> Session11:
     return s
 
 
+MODEL_CAPS = CAP_VIDEO | CAP_KEYBOARD | CAP_AUDIO | CAP_PERSISTENCE | CAP_MACHINE_MODEL
+
+
+def machine_model_session() -> Session11:
+    s = Session11("machine-model-persistence", Endpoint11(MODEL_CAPS, 1),
+                  "Restore and Stop snapshot of the fes.machine.model 1.0 record (model, memory).")
+    s.identify()
+    for index in range(4):
+        s.send(f"model-data-info-{index}", OP_DATA_INFO, index, 0)
+    s.send("model-data-begin", OP_DATA_CONTROL, 0, DATA_BEGIN)
+    s.send("model-data-write-0", OP_DATA_WRITE, 0, 3)
+    s.send("model-data-write-1", OP_DATA_WRITE, 1, 1)
+    s.send("model-data-write-2", OP_DATA_WRITE, 2, 0)
+    s.send("model-commit-incomplete", OP_DATA_CONTROL, 0, DATA_COMMIT)
+    s.send("model-data-write-3", OP_DATA_WRITE, 3, 0)
+    s.send("model-write-past-end", OP_DATA_WRITE, 4, 0)
+    for name, index, bad in (("model", 0, 16), ("memory", 1, 16), ("reserved0", 2, 1), ("reserved1", 3, 1)):
+        s.send(f"model-stage-invalid-{name}", OP_DATA_WRITE, index, bad)
+        s.send(f"model-commit-invalid-{name}", OP_DATA_CONTROL, 0, DATA_COMMIT)
+        s.send(f"model-restore-{name}", OP_DATA_WRITE, index, [3, 1, 0, 0][index])
+    s.send("model-data-commit", OP_DATA_CONTROL, 0, DATA_COMMIT)
+    s.send("model-release", OP_EXECUTION, 0, 1)
+    s.send("model-begin-running", OP_DATA_CONTROL, 0, DATA_BEGIN)
+    s.send("model-data-freeze", OP_DATA_CONTROL, 0, DATA_FREEZE)
+    for index in range(4):
+        s.send(f"model-data-read-{index}", OP_DATA_READ, index, 0)
+    s.send("model-hold", OP_EXECUTION, 0, 0)
+    return s
+
+
 def floppy_commit(s: Session11, unit: int, words: list[int], label: str) -> None:
     for word, value in enumerate(words):
         s.send(f"{label}commit-word-{word}", OP_DISK_COMMIT, unit * 8 + word, value)
@@ -1299,7 +1344,7 @@ def document_11() -> dict:
         "description": "Synthetic fes.computer 1.1 wire fixtures; never deploy.",
         "abi": {"id": "fes.computer", "tag": 4, "major": 1, "minor": 1},
         "scenarios": [minor0_session().document(), persistence_session().document(),
-                      pcxt_persistence_session().document(),
+                      pcxt_persistence_session().document(), machine_model_session().document(),
                       disk_session().document(), floppy_session().document(),
                       persistence_capability_session("persistence-without-layout",
                                                      PC386_CAPS & ~CAP_PC386_MACHINE).document(),

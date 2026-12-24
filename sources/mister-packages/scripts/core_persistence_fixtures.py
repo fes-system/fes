@@ -186,12 +186,50 @@ def pcxt_records():
             "valid": valid, "invalid": [{"name": name, "hex": data.hex()} for name, data in invalid.items()]}
 
 
+def machine_model_records():
+    core, game, layout = "fes.zx81", "maze-game", "fes.machine.model"
+    defaults = (0, 0, 0, 0)
+
+    def row(words, **fields):
+        return game_record(**{"core": core, "game": game, "layout": layout, "words": words, **fields})
+
+    valid = []
+    for name, words in (("defaults", defaults), ("second-model", (1, 0, 0, 0)), ("last-model-and-memory", (15, 15, 0, 0))):
+        data = row(words)
+        valid.append({"name": name, "words": list(words), "hex": data.hex(), "revision": hashlib.sha256(data).hexdigest()})
+    default = row(defaults)
+    invalid = {
+        "pong-envelope": record(core=core, layout=layout, words=defaults),
+        "bad-magic": b"X" + default[1:],
+        "bad-checksum": default[:-1] + bytes([default[-1] ^ 1]),
+        "wrong-core": row(defaults, core="fes.c64"),
+        "wrong-game": row(defaults, game="other-game"),
+        "wrong-layout": row(defaults, layout="fes.pcxt.machine"),
+        "wrong-major": row(defaults, major=2),
+        "wrong-minor": row(defaults, minor=1),
+        "short-count": row(defaults[:3]),
+        "long-count": row(defaults + (0,)),
+        "invalid-model": row((16, 0, 0, 0)),
+        "invalid-memory": row((0, 16, 0, 0)),
+        "reserved0-nonzero": row((0, 0, 1, 0)),
+        "reserved1-nonzero": row((0, 0, 0, 1)),
+        "truncated": default[:-1],
+        "trailing-byte": default + b"\x00",
+        "empty": b"",
+    }
+    namespace = hashlib.sha256(b"fes-core-game-data-v1\0" + core.encode() + b"\0" + game.encode()).hexdigest()
+    return {"format": 1, "core_id": core, "game_id": game, "namespace": namespace,
+            "layout": {"id": layout, "major": 1, "minor": 0, "words": 4},
+            "valid": valid, "invalid": [{"name": name, "hex": data.hex()} for name, data in invalid.items()]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     for filename, value in (("records.json", records()), ("exchanges.json", exchanges()),
-                            ("pc386-machine.json", pc386_records()), ("pcxt-machine.json", pcxt_records())):
+                            ("pc386-machine.json", pc386_records()), ("pcxt-machine.json", pcxt_records()),
+                            ("machine-model.json", machine_model_records())):
         path = OUTPUT / filename
         contents = json.dumps(value, indent=2) + "\n"
         if args.check:
