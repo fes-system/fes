@@ -79,8 +79,9 @@ func misterBootROMIDs() []string {
 // apart from its first one. Kit software that ignores a file's extension
 // would load them as that first type.
 var misterTypedFiles = map[string][]string{
-	"mister.nes":    {"fds", "nsf"},
-	"mister.svi328": {"cas", "dsk"},
+	"mister.gameboy": {"gb", "bin"}, // .gbc runs as a Game Boy Color
+	"mister.nes":     {"fds", "nsf"},
+	"mister.svi328":  {"cas", "dsk"},
 }
 
 // misterTypedMedia reports whether a launch streams one of misterTypedFiles.

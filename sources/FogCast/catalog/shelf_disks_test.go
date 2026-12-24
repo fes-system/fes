@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestShelfDiskMarkFollowsItsEntry(t *testing.T) {
@@ -91,11 +93,11 @@ func TestShelfDisksAreNotFamilyTitles(t *testing.T) {
 	if err := s.MarkShelfDisk(ctx, made.GameID); err != nil {
 		t.Fatal(err)
 	}
-	titles, err := s.QueryGames(ctx, Query{Platform: CorePlatform, CoreIDs: []string{"fes.atari-st"}, CoreEntryKind: "title", Limit: 10})
+	titles, err := s.QueryGames(ctx, Query{Platforms: []protocol.System{CorePlatform}, CoreIDs: []string{"fes.atari-st"}, CoreEntryKind: "title", Limit: 10})
 	if err != nil || len(titles.Games) != 1 || titles.Games[0].ID != game.GameID {
 		t.Fatalf("family titles = %+v, %v", titles.Games, err)
 	}
-	all, err := s.QueryGames(ctx, Query{Platform: CorePlatform, CoreIDs: []string{"fes.atari-st"}, Limit: 10})
+	all, err := s.QueryGames(ctx, Query{Platforms: []protocol.System{CorePlatform}, CoreIDs: []string{"fes.atari-st"}, Limit: 10})
 	if err != nil || len(all.Games) != 2 {
 		t.Fatalf("unfiltered library = %+v, %v", all.Games, err)
 	}

@@ -330,8 +330,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   Explicit `-api`, `-token`, and `-target-id` flags override matching
   environment variables, which override launcher configuration. On this
   backend tenfoot shows "Starting {title}…" and pauses presents after that
-  loading frame is presented so the core owns HDMI. A failed or unpresented
-  frame aborts the host-session launch. A session already owning the display
+  loading frame is presented so the core owns HDMI. A frame that is refused or
+  not presented is sent again; if none is taken within two seconds, the
+  host-session launch is given up. A session already owning the display
   keeps presents parked; they resume after Stop.
   See
   [docs/native-tenfoot-launcher/README.md](docs/native-tenfoot-launcher/README.md).

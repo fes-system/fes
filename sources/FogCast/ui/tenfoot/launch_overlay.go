@@ -164,6 +164,16 @@ func (a *App) retryLaunchOverlayLocked() {
 	}
 	packageID, expectedPackageID := a.launchPackageID, a.launchExpectedPackageID
 	if game, ok := dest.Game(); ok {
+		if a.kitHost && game.KitHostCartridgeEligible() {
+			// The launch that failed was of the entry prepared for this
+			// cartridge. The scanned file can't start by itself, so go the way
+			// Play goes.
+			if !a.hostAwaitStatus {
+				a.dismissLaunchOverlayLocked()
+				a.applyRoomDestinationConfirmLocked()
+			}
+			return
+		}
 		a.startLaunchGameWithPackageLocked(game, packageID, expectedPackageID)
 		return
 	}

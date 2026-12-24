@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/internal/systems"
 	"github.com/fes-system/fes/sources/software/protocol"
 
 	lua "github.com/yuin/gopher-lua"
@@ -89,10 +90,10 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
 	// family_label, mark, model, media, disk, cassette, hint, drive,
-	// maker, year, system, origin, core_class, shelf, icon (the icon blob's digest when the entry names
-	// one; pass it to image.core_icon) and facts ({label, value} pairs).
-	// stdlib/systems.lua builds its rows
-	// from it.
+	// maker, year, system, systems (every system it plays, its own first),
+	// origin, core_class, shelf, icon (the icon blob's digest when the entry
+	// names one; pass it to image.core_icon) and facts ({label, value}
+	// pairs). stdlib/systems.lua builds its rows from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
 	// room.core_presentations() would answer differently, so a room can skip
@@ -568,6 +569,11 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 				row.RawSetString(k, lua.LString(v))
 			}
 		}
+		played := L.NewTable()
+		for _, system := range systems.Played(protocol.System(c.System), c.MediaProfile.Extensions) {
+			played.Append(lua.LString(system))
+		}
+		row.RawSetString("systems", played)
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
 		}

@@ -37,8 +37,9 @@ const (
 )
 
 type Query struct {
-	Text           string
-	Platform       protocol.System
+	Text string
+	// Platforms keeps the games of any of these systems; none keeps all.
+	Platforms      []protocol.System
 	CoreIDs        []string
 	CoreEntryKind  string
 	Collection     string
@@ -90,7 +91,13 @@ type cursorKey struct {
 
 func NormalizeQuery(query Query) (Query, error) {
 	query.Text = strings.TrimSpace(query.Text)
-	query.Platform = protocol.System(strings.TrimSpace(string(query.Platform)))
+	platforms := make([]protocol.System, 0, len(query.Platforms))
+	for _, platform := range query.Platforms {
+		if platform = protocol.System(strings.TrimSpace(string(platform))); platform != "" {
+			platforms = append(platforms, platform)
+		}
+	}
+	query.Platforms = platforms
 	coreIDs := make([]string, 0, len(query.CoreIDs))
 	for _, coreID := range query.CoreIDs {
 		if coreID = strings.TrimSpace(coreID); coreID != "" {
@@ -282,7 +289,7 @@ func MatchesText(game Game, text string) bool {
 }
 
 func MatchesQueryFilters(game Game, query Query) bool {
-	if query.Platform != "" && game.System != query.Platform {
+	if len(query.Platforms) > 0 && !slices.Contains(query.Platforms, game.System) {
 		return false
 	}
 	if query.Region != "" {
