@@ -30,8 +30,8 @@ SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5b
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
 PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
 PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
-BURST_SAMPLER_PATCH_SHA256 = "6d6c8f1167084b17c829e7ed8fbee5ecefafac8ba8ec0134cc585e08f956425c"
-BURST_SAMPLER_SHA256 = "99212d1b9e2fc5fae4b93d30c5f2c8ef910281eec83cbfca13329e0ffeb35cb4"
+BURST_SAMPLER_PATCH_SHA256 = "c23c81d0927454e7154d931f8c7f08d42b87661825de36198abd29020a8b6251"
+BURST_SAMPLER_SHA256 = "fc3cba59f8f9abc43436c7a676eb785d7088a6bac74ec01d850471e7cf8330f6"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -477,10 +477,11 @@ BURST_RTL = {
     BOARD + "fes_aica_wave_store_queue.sv": "7ef7a104538771e8bc5273104f06eef40cb65eda333631a044f33bdfefe8285a",
     BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
     BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
-    BOARD + "fes_dreamcast_vram_axi.sv": "0e5cd24603ea3341b2e8b42ccdd7e73e45c5295bb10aa07f51f6b3dc4ab63ead",
+    BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
     HOLLY + "fes_holly_frame.sv": "37944ec406f6dc7475abc7d171de66f593170b051deac8fa96f8b100b0316548",
     HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
     HOLLY + "fes_holly_opaque.sv": "dd7bc1a62a73bbabd5b4cbc8effaaf701d4e814372206984d3fe39c1fa7b5188",
+    HOLLY + "fes_holly_modifier_clip.sv": "43e3bf2a5cfe059149ee948bda8adfdaabfddaa707ce83c19a1b5a9629716098",
     HOLLY + "fes_holly_modifier_clip_memo.sv": "818ff696cf69bcd7102e749e881b996afc6d100309bb87729c6364e93f893702",
     HOLLY + "fes_holly_region.sv": "6b8896f5df97a57e83f91ad480f85f5d4121b7a2d995ad7e07ba0d9750276922",
     HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",

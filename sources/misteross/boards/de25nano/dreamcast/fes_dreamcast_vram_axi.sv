@@ -208,16 +208,18 @@ module fes_dreamcast_vram_axi #(parameter int BIN_DEPTH = 4) (
     wire side_active = side == SEND_HINT || side == WAIT_HINT;
     // A held demand whose tag probe missed outranks speculation.
     // The inflight block already covers all of its texture siblings.
-    wire promote = probing && !probe_hit && texture_select &&
-        state==READ_REPLY && side==EMPTY && !fault && memory_ready &&
-        !filling && !take_fill && !axi_rvalid &&
-        vram_word[22:8]!=captured_address[22:8];
+    // Qualify demand priority before a WRAM refill can withdraw a hint.
+    wire idle_hint_port = state == READ_REPLY && side == EMPTY && !fault && memory_ready &&
+        !filling && !axi_rvalid;
+    wire promote_demand = probing && !probe_hit && texture_select &&
+        vram_word[22:8] != captured_address[22:8];
+    wire promote = idle_hint_port && promote_demand && !take_fill;
     wire discard = fault || !memory_ready || (valid && write) || loader_valid;
-    wire try_hint = !promote && !discard && !reset && !fault && memory_ready && cache_ready &&
-        state == READ_REPLY && (texture_owner || scene_owner) && !axi_rvalid && side == EMPTY &&
-        !filling && !take_fill && (live_hint || offered) &&
+    (* keep *) wire hint_candidate = idle_hint_port && !promote_demand && !discard && !reset && cache_ready &&
+        (texture_owner || scene_owner) && (live_hint || offered) &&
         candidate[22:8] != captured_address[22:8] &&
         !conflicts(candidate[22:8]);
+    wire try_hint = hint_candidate && !take_fill;
     // A scene burst which starts late in a block often needs the next
     // block. Only use an empty hint slot before the first reply. Keep
     // priority for texture and WRAM, and never cross a 4 KiB boundary.

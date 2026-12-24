@@ -78,17 +78,16 @@ module fes_holly_modifier_clip #(
     end
     wire [7:0] exponent = raw[30:23];
     wire raw_depth = coord_index==2;
-    wire [23:0] significand = {exponent!=0,raw[22:0]};
-    // One bounded right shift, not a left/right pair. Appended zeros position
-    // the shifted result as {unsigned integer, one half-way guard bit}.
+    // Add the high-limb distance to the exponent bias before subtraction.
+    // Upper offsets below 24 have wrapped by 64 and expose only zeroes.
+    wire [23:0] significand = {1'b1,raw[22:0]};
     wire underflow = exponent < (raw_depth ? 8'd102 : 8'd112);
-    wire [5:0] fp_shift = underflow ? 6'd63 :
-                         (raw_depth ? 6'd23 : 6'd33) - exponent[5:0];
-    // CONVERT and CONVERT_STORE already look at the same raw word for
-    // adjacent limbs. Shift only the consumed 25-bit window on each edge.
-    // 7 bits prevent a large underflow offset wrapping on the upper limb.
-    wire [6:0] window_offset = {1'b0,fp_shift} + (state==CONVERT_STORE ? 7'd24 : 7'd0);
-    wire [24:0] fp_window = 25'({significand,26'b0} >> window_offset);
+    wire high_limb = state == CONVERT_STORE;
+    wire [5:0] bias = raw_depth ? (high_limb ? 6'd47 : 6'd23) :
+                                  (high_limb ? 6'd57 : 6'd33);
+    wire [5:0] fp_shift = bias - exponent[5:0];
+    wire outside_window = underflow || (high_limb && fp_shift < 6'd24);
+    wire [24:0] fp_window = outside_window ? 25'd0 : 25'({significand,26'b0} >> fp_shift);
     // At largest exponent the only representable input is exact -2**47.
     wire [7:0] largest_exponent = raw_depth ? 8'd150 : 8'd160;
     wire raw_ok = exponent < largest_exponent ||
