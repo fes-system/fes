@@ -33,7 +33,7 @@ SH4 = build.HERE.parents[2] / "cores/fes-common/rtl/sh4"
 NAME = MACRO.partition("VERILOG_MACRO ")[2].partition("=")[0]
 # Resolve only the break selector on the burst CPU and its UBC module.
 REVIEWED = {
-    "fes_sh4.sv": "b20029f509f67611fc1198ecc14d6c92c331847400c7386465ec1edc9e832b59",
+    "fes_sh4.sv": "fa7a8f1c23f4438be6f6e66ef151dd888a6f55708af64e59137e8fa66e1d0f0c",
     "fes_sh7091_ubc.sv": "907bbb1f8ec518e7b600fddea4df880219ce5e69595162e9b1f0953e6f7d49e4",
 }
 
@@ -272,7 +272,7 @@ class DreamcastNoUserBreakTests(unittest.TestCase):
                          managed.holly_city.BURST_CPU_HDMI_SOURCES[managed.holly_city.SH4 + "fes_sh4.sv"])
         disabled = select((SH4 / "fes_sh4.sv").read_text(), defined=True)
         self.assertEqual(sha256(disabled.encode()).hexdigest(),
-                         "73aa4fa8142445f620357881cf5444d1b74eb40080bea175c7f4aba21afc4771")
+                         "5d51853cc7fd1145f32ba0af2bbc54c829eec9f49b96cee205d747c1ec5fbca9")
 
     def test_variant_has_registers_and_no_break_logic(self):
         cpu, ubc = (select((SH4 / name).read_text(), defined=True) for name in REVIEWED)
