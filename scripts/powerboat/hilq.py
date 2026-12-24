@@ -11,7 +11,8 @@ import hil_pc386
 from baseline import hstate as baseline_hstate
 from de25_hilq import kit_target as de25_kit_target, selected_kits, de25_producer
 from de25_pool import (check as check_de25_pool, available_boards as de25_available, choose_board as de25_choose,
-                       refusal as de25_refusal, BOARDS as DE25_BOARDS, OUT_OF_DISPATCH as DE25_OUT_OF_DISPATCH)
+                       refusal as de25_refusal, BOARDS as DE25_BOARDS, OUT_OF_DISPATCH as DE25_OUT_OF_DISPATCH,
+                       eligible_boards as de25_eligible, board_capabilities as de25_capabilities, _keep_out as de25_keep_out)
 Q = Path(os.environ.get("HILQ_HOME", Path.home() / "lander-hilq")); QF = Q / "queue.json"; GATE = Path.home() / "lander-poller/gate.log"
 KS = Path.home() / "kit-status"
 FHL = Path.home() / "fes-hil/locks"
@@ -24,6 +25,31 @@ KITS = {"A": {"lock": KS / "kitA.lock", "status": KS / "kitA-STATUS.md"},
 # runner id); runner = exact-head runner script for that board. "D25" stays the internal pool wire token.
 DE25_RUN = {"TRWU8J8G": {"label": "J8G", "kit_arg": "D25", "runner": "hil-de25-core.sh"},
             "TRWU8CBL": {"label": "CBL", "kit_arg": "CBL", "runner": "hil-de25-cbl.sh"}}
+def de25_run(board):
+    """Runner entry of a DE25 kit. A kit that joined the pool by itself (kit_join.py) goes by its short serial."""
+    if board in DE25_RUN: return DE25_RUN[board]
+    info = DE25_BOARDS.get(board) or {}
+    if not info.get("joined"): return None
+    return {"label": info["short"], "kit_arg": info["short"], "runner": "hil-de25-core.sh"}
+def de25_last_runs():
+    """{kit label: start of its newest dispatched run}, from the run directories <pr>-<head8>-<kit>-<date>-<time>."""
+    last = {}
+    try:
+        for p in (Q / "runs").iterdir():
+            f = p.name.split("-")
+            if len(f) == 5 and f[0].isdigit(): last[f[2]] = max(last.get(f[2], ""), f[3] + f[4])
+    except OSError: pass
+    return last
+def de25_choice(mode, free, switch=None):
+    """The free DE25 kit for a job. An HDMI job gets the capture kit. For any other job the kits without HDMI
+    capture are equal, those that joined by themselves too: the one whose last run is oldest goes first, and the
+    capture kit takes the job only when none of them can. The person at a joined kit may hold it, so ask it."""
+    if mode not in ("network", "none"): return de25_choose(mode, free, switch)
+    boards = DE25_BOARDS.copy(); last = de25_last_runs()
+    order = [b for b in de25_eligible(mode, switch, boards=boards, joined_kits=True) if b in free and de25_run(b)]
+    capture = {b for b in order if "hdmi_capture" in de25_capabilities(b, switch, boards=boards)}
+    order.sort(key=lambda b: (b in capture, last.get(de25_run(b)["label"], "")))
+    return next((b for b in order if not boards[b].get("joined") or not de25_keep_out(boards[b])), None)
 # 2026-11-23 resume audit: manual jobs claim kits with the shared fes-hil lock set (the same paths as
 # ~/fes-hil/bin/release-stale-claim.py; DE10 manual holders take kit-status/kitX.lock + fes-hil/locks/lander-kitX.lock,
 # D25 jobs run hil-de25-core.sh which takes both STATUS locks). Dispatch treats a holder of ANY of these as busy.
@@ -564,12 +590,13 @@ def effective_video_mode(e):
 def pick_de25(cands, free, switch=None):
     """(job, board, why): first job, in queue order, that some free DE25 kit can take.
     Video defaults to physical HDMI (J8G); network-eligible jobs (capable exact head, non-HDMI core)
-    prefer a free non-capture kit such as CBL."""
+    go to a free kit without HDMI capture, CBL or a joined one (de25_choice)."""
     for x in cands:
-        b = de25_choose(effective_video_mode(x[1]), free, switch)
+        mode = effective_video_mode(x[1])
+        b = de25_choice(mode, free, switch)
         if b: return x, b, ""
     why = next((r for r in (de25_refusal(effective_video_mode(x[1]), free, switch) for x in cands) if r), "")
-    return None, None, why or "no free DE25 kit (J8G/CBL ledger not FREE (baseline verified) or locks held)"
+    return None, None, why or "no free DE25 kit (no ledger FREE (baseline verified) or locks held)"
 def de10_kit_order():
     """DE10 Kit A and B are equivalent: try the kit whose last dispatched run is oldest first (A on a tie)."""
     last = {}
@@ -831,12 +858,12 @@ def main():
                     free = tuple(b for b in de25_available() if de25_ledger_free(b))
                     x, board, why = pick_de25(cand, free)
                     if x is None:
-                        busy = tuple(b for b in DE25_BOARDS if b in DE25_RUN and de25_pool_busy(b))
+                        busy = tuple(b for b in DE25_BOARDS if de25_run(b) and de25_pool_busy(b))
                         x, board, _ = pick_de25(cand, busy)
                     if x is None: ok = False
                     else: cand = [x]
-                    if board and board not in DE25_RUN:
-                        ok, why = False, f"DE25 kit {board} has no runner configured in DE25_RUN"
+                    if board and not de25_run(board):
+                        ok, why = False, f"DE25 kit {board} has no runner (see de25_run)"
             else:
                 ok, why = kit_free(k)
                 # 2026-12-10 (#133): DE10 Kit A and B are equivalent, so any free kit takes the next DE10 job (no prefer filter)
@@ -845,12 +872,12 @@ def main():
             if not ok: print(f"kit {'DE25 pool' if k == 'D25' else k} busy: {why}"); continue
             kit_arg = k
             if board:
-                k = DE25_RUN[board]["label"]; kit_arg = DE25_RUN[board].get("kit_arg", k)
+                k = de25_run(board)["label"]; kit_arg = de25_run(board).get("kit_arg", k)
             n, e = cand[0]; s8 = e["head"][:8]; ts = time.strftime("%Y%m%d-%H%M%S")
             baseline_path = (Path(DE25_BOARDS[board]["restore_baseline"]) if board else Q / "current.json")
             baseline = json.loads(baseline_path.read_text())
             rd = Q / f"runs/{n}-{s8}-{k}-{ts}"; u = f"hilq-run-{k}-{n}-{s8}-{ts}.service"
-            runner = Q / (DE25_RUN[board]["runner"] if board else RUNNER.get(e["kind"], "hil-run.sh"))
+            runner = Q / (de25_run(board)["runner"] if board else RUNNER.get(e["kind"], "hil-run.sh"))
             if DRY:
                 print(f"DRY would run #{n} {s8} on kit {k} as {u}")
                 if board:

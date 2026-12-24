@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -47,17 +48,18 @@ def main():
         Path(run_dir, 'pool-watch-started').touch()
         return child.wait()
     parser = argparse.ArgumentParser()
-    parser.add_argument('--kit', required=True, choices=('J8G', 'CBL'))
+    parser.add_argument('--kit', required=True)
     parser.add_argument('--wait-seconds', type=int, default=WAIT_SECONDS)
     parser.add_argument('--needs-video', required=True, choices=('default', 'yes', 'no', 'network', 'hdmi'))
-    parser.add_argument('label', choices=('D25', 'CBL'))
+    parser.add_argument('label')
     parser.add_argument('pr')
     parser.add_argument('head')
     parser.add_argument('build')
     parser.add_argument('run_dir')
     args = parser.parse_args()
     if args.wait_seconds < 1: parser.error('wait-seconds must be positive')
-    if (args.kit, args.label) not in (('J8G', 'D25'), ('CBL', 'CBL')):
+    # J8G's runner label is D25. Every other DE25 kit, a joined one too, uses its short serial.
+    if not re.fullmatch(r'[A-Z0-9]{3}', args.kit) or args.label != ('D25' if args.kit == 'J8G' else args.kit):
         parser.error('kit and runner label do not match')
     return run(ROOT / 'de25_pool.py', ROOT / 'hil-de25-watch.sh', args.kit,
                args.needs_video, args.label, args.pr, args.head, args.build, args.run_dir, args.wait_seconds)
