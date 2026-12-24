@@ -224,12 +224,18 @@ func (g *BridgeGP) PlayMenuAudioPCM(pcm48kStereo []int16) bool {
 }
 
 // PlayMenuAudioPCM queues a non-blocking menu UI feedback sound burst on the
-// active PR shell session. It may fire both in the idle persona and during an
-// in-session overlay over a running core; tenfoot.App gates active overlays.
+// active PR shell session. It skips playback while a stereo test stream owns
+// the FIFO (audioStreamMu) so UI clicks never cut off or pollute L/R tests.
+// It may fire both in the idle persona and during an in-session overlay over a
+// running core; tenfoot.App gates active overlays.
 func (s *Session) PlayMenuAudioPCM(pcm48kStereo []int16) bool {
 	if s == nil || len(pcm48kStereo) < 2 {
 		return false
 	}
+	if !s.audioStreamMu.TryLock() {
+		return false
+	}
+	defer s.audioStreamMu.Unlock()
 	if !s.mu.TryLock() {
 		return false
 	}

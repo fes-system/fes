@@ -377,12 +377,19 @@ func TestMenuAudioStatusAndStreamPacing(t *testing.T) {
 		t.Fatalf("expected FIFO clear on cancellation, clears before=%d after=%d", clearsBefore, io.clears)
 	}
 
-	// 5. Concurrent stream rejected via audioStreamMu TryLock.
+	// 5. Concurrent stream and UI feedback burst rejected via audioStreamMu TryLock.
+	clearsBefore = io.clears
+	samplesBefore := len(io.samples)
 	s.audioStreamMu.Lock()
 	err = s.streamMenuAudioPCM(context.Background(), pcm[:4], time.Millisecond)
+	feedbackPlayed := s.PlayMenuAudioPCM([]int16{1234, -1234})
 	s.audioStreamMu.Unlock()
 	if err == nil || !strings.Contains(err.Error(), "already playing") {
 		t.Fatalf("expected concurrent rejection, got %v", err)
+	}
+	if feedbackPlayed || io.clears != clearsBefore || len(io.samples) != samplesBefore {
+		t.Fatalf("expected UI feedback skipped while stream owns FIFO, played=%t clears=%d->%d samples=%d->%d",
+			feedbackPlayed, clearsBefore, io.clears, samplesBefore, len(io.samples))
 	}
 
 	// 6. Inactive session rejected cleanly.
