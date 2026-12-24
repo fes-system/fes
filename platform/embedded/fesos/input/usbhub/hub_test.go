@@ -2602,3 +2602,52 @@ func TestHubSetPlayerPortSwapMovePromoteAndLEDs(t *testing.T) {
 		t.Fatalf("expected wired XInput LED-off [01 03 00] after ClearPlayerPort, got %x", p1XIOut.outPackets)
 	}
 }
+
+func TestHubOnBusEventForwardsInitialAndHotplug(t *testing.T) {
+	bus := newFakeBus()
+	mscDev := usb.BusDevice{
+		Address: 7,
+		Speed:   usb.SpeedHigh,
+		Config: usb.FullConfiguration{
+			Value: 1,
+			Interfaces: []usb.InterfaceDescriptor{{
+				Number:   0,
+				Class:    0x08,
+				SubClass: 0x06,
+				Protocol: 0x50,
+			}},
+		},
+	}
+	bus.devices = append(bus.devices, mscDev)
+
+	var seen []usb.HostEvent
+	hub, err := NewHub(bus, Config{
+		OnBusEvent: func(ev usb.HostEvent) {
+			seen = append(seen, ev)
+		},
+	})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	defer hub.Close()
+
+	// Initial device forwarded as DeviceAttached.
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Service (initial): %v", err)
+	}
+	if len(seen) != 1 || seen[0].Kind != usb.DeviceAttached || seen[0].Device.Address != 7 {
+		t.Fatalf("expected initial attach for addr 7, got %+v", seen)
+	}
+
+	// Dynamic detach and re-attach forwarded verbatim.
+	bus.events = append(bus.events,
+		usb.HostEvent{Kind: usb.DeviceDetached, Device: mscDev},
+		usb.HostEvent{Kind: usb.DeviceAttached, Device: mscDev},
+	)
+	if err := hub.Service(); err != nil {
+		t.Fatalf("Service (hotplug): %v", err)
+	}
+	if len(seen) != 3 || seen[1].Kind != usb.DeviceDetached || seen[2].Kind != usb.DeviceAttached {
+		t.Fatalf("expected attach/detach/attach, got %+v", seen)
+	}
+}

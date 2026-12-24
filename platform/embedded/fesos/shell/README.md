@@ -22,7 +22,8 @@ subshells, globs, or scripting.
   non-interactive SSH or with `--raw`).
 - **Network & time:** `net [status|dhcp|static ...]`, `ping [-c count] [-W timeout_ms] <host|ip>`,
   `dns <host> [@server]`, `ntp [status|sync]`, `date`.
-- **Hardware & core control:** `usb` (`lsusb`), `hdmi [status|reinit]`,
+- **Hardware & core control:** `usb [status|eject]` (`lsusb`; shows `/usb0`
+  Mass Storage FAT32 mount status and safely unmounts), `hdmi [status|reinit]`,
   `bt [status|pair [secs]|stop|forget <mac>]`, `core [status|media|stop]`,
   `packages [list|select <core> <pkg>|rm <pkg>]`.
 - **System & recovery:** `help`, `dmesg [-n]`, `status` (`diag`),
