@@ -62,6 +62,11 @@ set uart_head [get_pins -nowarn -compatibility_mode -nocase "${base}|uart_rx|txd
 if {[get_collection_size $uart_head] > 1} {error "DE25 MiSTer shell UART synchronizer changed"}
 if {[get_collection_size $uart_head] == 1} {set_false_path -to $uart_head}
 
+# SCRATCH: fes_pll_soak looks at the top bit of a counter in the soaked PLL's clock, through its own synchroniser.
+set soak_head [get_pins -nowarn -compatibility_mode -nocase "${base}|emu|fes_soak|diag_sync_p[0]|d"]
+if {[get_collection_size $soak_head] != 1} {error "SCRATCH: the PLL soak's synchronizer changed"}
+set_false_path -to $soak_head
+
 # The output raster's vertical sync enters the core's I/O clock for UIO 0x30
 # (wait for vsync). It is the display's registered pixel-clock output; only
 # the first stage's D pin is asynchronous ingress.

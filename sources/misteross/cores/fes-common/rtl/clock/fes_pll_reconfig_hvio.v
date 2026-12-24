@@ -71,7 +71,13 @@ module fes_pll_reconfig_hvio #(
     output reg  [15:0] cdiv_pulse_den,
     output reg  [15:0] reconfig_count,
     output reg         unmapped_k,
-    output reg         lock_timeout
+    output reg         lock_timeout,
+
+    // SCRATCH, never for a release: leaves the charge pump current as it is, and what 0x44 held before the write.
+    input  wire        charge_keep,
+    output reg  [31:0] charge_seen = 32'd0,
+    output reg         charge_strobe = 1'b0,
+    output wire        locked_seen
 );
     localparam [8:0] BYTE_ENABLE_RW = 9'h010;
     // N and M share one word (813671 Table 21): N's high[7:0], bypass[8],
@@ -604,7 +610,7 @@ module fes_pll_reconfig_hvio #(
                         bus_cyc          <= 3'd0;
                         bus_state        <= BUS_RD;
                     end else if (bus_done) begin
-                        rmw_word  <= {bus_rx_word[31:16], hvio_charge(hvio_m_div(shadow_mn)), bus_rx_word[0]};
+                        rmw_word  <= charge_keep ? bus_rx_word : {bus_rx_word[31:16], hvio_charge(hvio_m_div(shadow_mn)), bus_rx_word[0]};
                         fsm_state <= FSM_CHARGE_WR;
                     end
                 end
@@ -839,5 +845,12 @@ module fes_pll_reconfig_hvio #(
                 default: fsm_state <= FSM_READY;
             endcase
         end
+    end
+
+    // SCRATCH.
+    assign locked_seen = locked_s;
+    always @(posedge mgmt_clk) begin
+        charge_strobe <= (fsm_state == FSM_CHARGE_RD) && bus_done;
+        if ((fsm_state == FSM_CHARGE_RD) && bus_done) charge_seen <= bus_rx_word;
     end
 endmodule

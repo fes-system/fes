@@ -39,7 +39,35 @@ BOARD = "sources/misteross/boards/de25nano/"
 SHELL = BOARD + "mister_shell/"
 COMMON = "sources/misteross/cores/fes-common/"
 CLOCK = COMMON + "rtl/clock/"
-CLOCK_RTL = ("fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v", "fes_pll_reconfig_hvio.v")
+CLOCK_RTL = ("fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v", "fes_pll_reconfig_hvio.v", "fes_pll_soak.v")
+# SCRATCH, never for a release: beside the Template's own PLL, one HVIO IOPLL that fes_pll_soak switches through every
+# port's setting. N, M and C each; the first one is how Quartus configures it.
+SOAK_MODULE = "fes_mister_core_pll_soak_hvio"
+SOAK_SETTINGS = ((1, 37, 38), (5, 144, 29), (5, 248, 51), (5, 189, 22), (3, 143, 28), (4, 189, 22), (3, 83, 13), (1, 29, 15),
+                 (1, 48, 25), (2, 83, 39), (5, 302, 45), (1, 58, 59), (2, 65, 16), (3, 151, 25), (1, 12, 20), (1, 64, 32))
+
+
+def soak_instance():
+    def vector(values, width):
+        return f"{width * len(values)}'h{sum(value << width * index for index, value in enumerate(values)):x}"
+    ns, ms, cs = zip(*SOAK_SETTINGS)
+    return ("fes_pll_soak #(\n"
+            f"\t.EXPECTED({vector([round(2**18 * c * n / m) for n, m, c in SOAK_SETTINGS], 20)}),\n"
+            f"\t.PROFILE_N({vector([_cv_cnt_bits(n) for n in ns], 18)}),\n"
+            f"\t.PROFILE_M({vector([_cv_cnt_bits(m) for m in ms], 18)}),\n"
+            f"\t.PROFILE_C0({vector([_cv_cnt_bits(c) for c in cs], 18)})\n"
+            ") fes_soak (.clk(CLK_50M), .txd(UART_TXD));\n").encode()
+
+
+def soak_request():
+    n, m, c = SOAK_SETTINGS[0]
+    return {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true", "gui_pll_mode": "Integer-N PLL",
+            "gui_operation_mode": "direct", "gui_number_of_clocks": "1", "gui_use_locked": "true",
+            "gui_en_hvio_reconf": "true", "gui_en_adv_params": "true", "gui_divide_factor_n": str(n),
+            "gui_multiply_factor": str(m), "gui_divide_factor_c0": str(c), "gui_ps_units0": "ps",
+            "gui_phase_shift0": "0.0", "gui_duty_cycle0": "50.0"}
+
+
 NAME = "MiSTer shell"
 DIRECTORY = "mister_shell"
 COMPONENT = "fes_de25_mister_shell"
@@ -324,6 +352,14 @@ def rename_pll_instances(files, modules=("pll",)):
             raise PortSpecError(f"fes.mister-shell needs exactly one instance of module {module}; found " +
                                 str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
         where[module] = renamed[0]
+    # SCRATCH: the Template's emu gets the soak, and gives it UART_TXD.
+    kind, data = result[where["pll"]]
+    for before, after in ((b"assign {UART_RTS, UART_TXD, UART_DTR} = 0;", b"assign {UART_RTS, UART_DTR} = 0;"),
+                          (b"wire clk_sys;", b"wire clk_sys;\n" + soak_instance())):
+        if data.count(before) != 1:
+            raise PortSpecError("SCRATCH: this shell soaks a PLL in the Template core only")
+        data = data.replace(before, after)
+    result[where["pll"]] = (kind, data)
     return result, where
 
 
@@ -1607,7 +1643,7 @@ def core_clocks(plls, *, pll_mode="auto", reconfig_profiles=None, ddram=None, sd
         if lost := lost_phases(name, pll, plan):
             raise PortSpecError("; ".join(lost))
         module = CORE_PLL_MODULES[name]
-        clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
+        clocks.append(CoreClock(name, module, pll, plan, {**pll_ip_requests(pll, plan, module), SOAK_MODULE: soak_request()}))  # SCRATCH
     return tuple(clocks)
 
 
@@ -1743,7 +1779,7 @@ def component_files(spec, sources):
         port_files["sys/" + name] = ("SYSTEM_VERILOG", sources[SHELL + "sys/" + name])
     port_files["build_id.v"] = ("VERILOG_INCLUDE", ('`define BUILD_DATE "' + BUILD_DATE + '"\n').encode())
     for clock in spec.clocks:
-        helpers = ()
+        helpers = ("fes_pll_reconfig_hvio.v", "fes_pll_soak.v")  # SCRATCH
         if clock.mode == "hvio-cdiv":
             helpers = ("fes_hvio_cdiv_mod.v", "fes_dps_hvio_avl.v")
         elif clock.mode == "hvio-reconfig":
@@ -1860,7 +1896,7 @@ def _generate_core_pll(clock, project, quartus):
                      "error_ppm": round(h["err_ppm"], 3),
                      "slot_cycles": h["slot_cycles"], "mod_num": h["mod_num"], "mod_den": h["mod_den"]}]
     else:
-        (ip,) = deployed.values()
+        ip = deployed[module]  # SCRATCH
         achieved = []
         for output in pll.outputs:
             if output.index not in ip["rates"]:
