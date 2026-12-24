@@ -306,6 +306,7 @@ start:
     int 0x4b
     mov si, vds_error
     jc fail
+    mov dl, 0x80
     mov si, invalid
     mov cx, 0                       ; CHS sector zero must be rejected
     mov ax, 0x0201
