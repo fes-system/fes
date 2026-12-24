@@ -94,6 +94,8 @@ DEFAULT_SWITCH_SERIAL = "TRWU8J8G"
 DEFAULT_SERIALS = ("TRWU8J8G", "TRWU8CBL")
 DEFAULT_NO_CAPTURE_SERIALS = frozenset({"TRWU8CBL"})  # CBL HDMI capture unusable: USB fault since 2026-12-15
 SHORT_OVERRIDES: dict[str, str] = {}
+_RECOVERY_GUIDANCE = ("Wait for automated recovery (usually about 15 minutes). "
+                      "Request a manual power cycle only if no reboot path remains.")
 _STATUS_FILE_RE = re.compile(r"^(joined-)?de25-([A-Za-z0-9]+)-STATUS\.md$")
 
 
@@ -1371,7 +1373,7 @@ def _release_text(board: dict, name: str, rc, end: str, command=None, *,
         if veto:
             return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
                     f"child wrote FREE but restore evidence failed ({veto}). "
-                    f"Needs a human restore check before the kit is FREE.\n")
+                    f"{_RECOVERY_GUIDANCE}\n")
         return ""  # the child runner already verified restore and released FREE
     # LAN-663 (Deano 2026-12-17): a non-zero job rc is not a restore failure when
     # this invocation's own evidence proves the restore (verification all-pass,
@@ -1411,7 +1413,7 @@ def _release_text(board: dict, name: str, rc, end: str, command=None, *,
         reason = "child exited non-zero without verified restore or explicit no-mutation state"
     if reason:
         return (f"\n## KIT D25 RESTORE_INCOMPLETE \u2014 {board['kit_id']}; de25-pool-run ended {end} rc={rc}; "
-                f"{reason}. Needs a human restore check before the kit is FREE.\n")
+                f"{reason}. {_RECOVERY_GUIDANCE}\n")
     if verified and rc not in (0, None):
         return _free_line(board, end, f"restore_verified=true job_rc={rc}")
     if preflight:
