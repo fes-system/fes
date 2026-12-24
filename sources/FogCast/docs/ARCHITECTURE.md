@@ -282,6 +282,14 @@ the hourly kit software and OS image checks wait until quiet mode ends; a scan
 or download that is already running is not interrupted. A person's own choices
 in Settings are not held back. FesOS does not have quiet mode.
 
+The agent also refuses both streams, with 503 `KIT_STARTING`, while the kit's
+software starts (`internal/kitstarting`): until the launcher has been ready for
+eight seconds in one piece, or for 200 seconds when it never is. The supervisor
+accepts a start after ten such seconds and gives up after 180, so an open
+monitor page cannot make a start or an install fail. The page shows "Waiting for
+the kit's software to start" and connects by itself. Single frames keep working,
+to see what a kit that does not start shows.
+
 `corepackage.RetainArchive` validates an exact-length reader using the existing
 canonical archive, manifest, payload and ROM-map rules. It retains private
 bytes and exposes copied inspection metadata and a copying payload reader.

@@ -731,7 +731,9 @@ function buildTile(name, initialState, hasExplicitPref) {
         tile.overlay.hidden = false;
       } else if (state === "reconnecting") {
         tile.streamFailed = true;
-        tile.overlay.textContent = reason ? "Reconnecting (" + reason + ")" : "Reconnecting...";
+        tile.overlay.textContent = reason.endsWith(" KIT_STARTING")
+          ? "Waiting for the kit's software to start..."
+          : (reason ? "Reconnecting (" + reason + ")" : "Reconnecting...");
         tile.overlay.hidden = false;
       } else if (state === "unsupported") {
         tile.videoUnsupported = true;

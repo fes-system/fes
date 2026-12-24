@@ -12,10 +12,10 @@ catalog spec and this qualification job to `fes-system/fes-distribution`.
 Its nightly runs fes's own scripts in a clean fes checkout at the fes commit
 it pins (`config/fes.toml`), with `FES_DISTRIBUTION` naming its own checkout:
 `scripts/cores.py` then reads `config/cores.toml` and `nightly_catalog.py`
-the catalog spec from there. fes's nightly keeps running fes's regression
-and the PC/XT COM simulation; `scripts.nightly_simulations --fes-run` takes
-the fpga-simulation rows from fes's nightly at the pinned commit and the
-native-simulation rows from the distribution run. The receipt's `run_url`
+the catalog spec from there. fes's nightly keeps running fes's regression;
+`scripts.nightly_simulations --fes-run` takes the fpga-simulation rows from
+fes's nightly at the pinned commit, the long simulations from fes's main and
+the native-simulation rows from the distribution run. The receipt's `run_url`
 is the distribution run and `fes_run_url` the fes run; the kit worker checks
 that the distribution commit pins the main it tests.
 
@@ -35,7 +35,7 @@ those trees (#668).
   `[]`. Each job assembles the family at its pin
   (`scripts/native_core.py assemble`) and runs the full target in the
   assembled tree with the pinned Verilator from the regression.
-- `qualification` needs `regression`, `pcxt-com`, `native-plan` and
+- `qualification` needs `regression`, `native-plan` and
   `native-simulation`. It passes the plan matrix as `NATIVE_MATRIX` into
   `scripts.nightly_simulations --native-matrix`.
 - `report` treats a `native-plan` or `native-simulation` failure as a
@@ -116,11 +116,23 @@ a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
 family). A stale DE25 combined proof receipt fails the `de25-combined` family,
-which holds back only the DE25 ZX81-family cells. The PC/XT COM run gates only
-`fes.pcxt-dos`. A held-back cell keeps its previous qualified object, and the
+which holds back only the DE25 ZX81-family cells. A held-back cell keeps its previous qualified object, and the
 other cells qualify as usual. A later run's receipt for the same SHA replaces
 a failing one, so a rerun can unblock held-back cells; a fully passing receipt
 is kept.
+
+Simulations of over an hour do not run in the nightly or on pull requests.
+Each runs once on GitHub's machines, when a change to its inputs lands on main
+(`.github/workflows/long-simulations.yml`, `scripts/long_simulations.py`), and
+the receipt reports the newest run with the inputs of tonight's SHA:
+
+| Simulation | Holds back |
+| --- | --- |
+| `zx81-openrom`: the open ZX81, TS1000 and ZX80 ROMs' BASIC checks | the ZX81 family |
+| `pcxt-com`: a DOS program on the whole PC/XT | `fes.pcxt-dos` |
+
+A result that is missing, unfinished or failed holds its cells back. Rerun the
+failed job, or start the workflow by hand on main.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
 A prepared candidate survives a failed or delayed kit run, and later nights
@@ -131,7 +143,7 @@ files needs PyYAML on the qualification runner.
 
 ## Configure the worker
 
-The self-hosted `pcxt-com` and `qualification` jobs run only when the Actions
+The self-hosted `qualification` job runs only when the Actions
 variable `FES_LOCAL_RUNNERS` is `true`. It is unset on fes-system/fes for now:
 the local runners are not part of GitHub CI yet, so the nightly runs only the
 GitHub-hosted regression and no core is qualified.
@@ -266,10 +278,11 @@ on the requested package and requires a verified restore before staging.
 The worker builds a private FogCast client from the recorded policy revision,
 checks that it accepts the exact package before claiming a kit, and records
 the client revision and digest with the smoke evidence.
-The DE10 PC/XT cell adds a DOS program to its smoke:
+The PC/XT cells add a DOS program to their smoke:
 `scripts/powerboat/nightly-pcxt-dos-smoke.py` boots the pinned FESCOM floppy,
 types the program's name, presses the key it waits for and requires its
-result and a new DOS prompt on the HDMI picture.
+result and a new DOS prompt on the picture (HDMI on a DE10, the unscaled frame
+API on a DE25).
 
 The index is signed with the farm's nightly key, not the pinned key, and
 kits accept it through the channel key certificate

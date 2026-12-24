@@ -99,7 +99,7 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/Arcade-TaitoSystemSJ_MiSTer"
 commit = "28a347bf9dbac32397cfc4fff5ead083efb020c1"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
 
 [[cores]]
 core_id = "mister.timepilot"
