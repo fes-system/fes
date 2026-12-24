@@ -1,6 +1,6 @@
 # 0008. Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported
 
-- **Status:** Accepted
+- **Status:** Accepted; §1 two-ABI split superseded in part by [ADR 0016](0016-unified-core-abi-and-declarative-slots.md)
 - **Date:** 2026-12-04
 - **Links:** `sources/mister-packages/packages/abi/`, archive DeanoC/fes#988, [Kit software releases](../kit-software-releases.md), [ADR 0007](0007-core-release-is-a-signed-catalog-entry.md)
 

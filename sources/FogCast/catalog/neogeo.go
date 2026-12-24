@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/sources/software/third_party/mameneogeo"
 )
 
@@ -68,7 +69,32 @@ func neoGeoSet(name string) *mameneogeo.Set {
 // openNeoGeoSet turns into the same .neo bytes in memory. The MVS system ROM
 // is used when the folder has it, otherwise the AES one. The BIOS is the
 // user's own and never leaves this stream.
+// OpenNeoGeoWithSlot packs a Neo Geo cartridge with the BIOS files described by
+// a format-6 firmware slot (candidates in priority order and accepted sizes),
+// avoiding hardcoded filenames and sizes (#724).
+func OpenNeoGeoWithSlot(ctx context.Context, libraryRoot, cartPath, biosDir string, slot corepackage.FirmwareSlotDescriptor) (_ *PceCDImage, resultErr error) {
+	byRole := make(map[string]corepackage.FirmwareFileDescriptor, len(slot.Files))
+	for _, f := range slot.Files {
+		byRole[f.Role] = f
+	}
+	sysFile, okSys := byRole["system"]
+	loFile, okLO := byRole["lo"]
+	sfixFile, okSfix := byRole["sfix"]
+	if !okSys || !okLO || !okSfix {
+		return nil, errors.New("Neo Geo firmware slot requires system, lo, and sfix files")
+	}
+	return openNeoGeoWithSpec(ctx, libraryRoot, cartPath, biosDir, sysFile, loFile, sfixFile)
+}
+
 func OpenNeoGeo(ctx context.Context, libraryRoot, cartPath, biosDir string) (_ *PceCDImage, resultErr error) {
+	return openNeoGeoWithSpec(ctx, libraryRoot, cartPath, biosDir,
+		corepackage.FirmwareFileDescriptor{Role: "system", Candidates: []string{neoGeoMVSSystem, neoGeoAESSystem}, Sizes: []int64{128 << 10}},
+		corepackage.FirmwareFileDescriptor{Role: "lo", Candidates: []string{neoGeoLO}, Sizes: []int64{64 << 10, 128 << 10}},
+		corepackage.FirmwareFileDescriptor{Role: "sfix", Candidates: []string{neoGeoSFIX, neoGeoOldSFIX}, Sizes: []int64{128 << 10}},
+	)
+}
+
+func openNeoGeoWithSpec(ctx context.Context, libraryRoot, cartPath, biosDir string, sysSpec, loSpec, sfixSpec corepackage.FirmwareFileDescriptor) (_ *PceCDImage, resultErr error) {
 	root, err := os.OpenRoot(libraryRoot)
 	if err != nil {
 		return nil, err
@@ -131,27 +157,20 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, cartPath, biosDir string) (_ *
 		return nil, fmt.Errorf("the cartridge's P and sprite ROMs do not fit the %d MiB SDRAM the Neo Geo core loads them into", neoGeoSDRAMBytes>>20)
 	}
 
-	mvs := true
-	system, err := openNeoGeoBIOS(biosDir, neoGeoMVSSystem, 128<<10)
-	if errors.Is(err, os.ErrNotExist) {
-		mvs = false
-		system, err = openNeoGeoBIOS(biosDir, neoGeoAESSystem, 128<<10)
-	}
+	system, sysName, err := openNeoGeoCandidate(biosDir, sysSpec)
 	if err != nil {
 		return nil, err
 	}
+	mvs := sysName == neoGeoMVSSystem
 	image.files = append(image.files, system)
 	// Newer MAME sets carry a 128 KiB LO whose first 64 KiB is the ROM;
 	// Main_MiSTer reads only those.
-	lo, err := openNeoGeoBIOS(biosDir, neoGeoLO, 64<<10, 128<<10)
+	lo, _, err := openNeoGeoCandidate(biosDir, loSpec)
 	if err != nil {
 		return nil, err
 	}
 	image.files = append(image.files, lo)
-	sfix, err := openNeoGeoBIOS(biosDir, neoGeoSFIX, 128<<10)
-	if errors.Is(err, os.ErrNotExist) {
-		sfix, err = openNeoGeoBIOS(biosDir, neoGeoOldSFIX, 128<<10)
-	}
+	sfix, _, err := openNeoGeoCandidate(biosDir, sfixSpec)
 	if err != nil {
 		return nil, err
 	}
@@ -184,21 +203,52 @@ func OpenNeoGeo(ctx context.Context, libraryRoot, cartPath, biosDir string) (_ *
 	return image, nil
 }
 
-// openNeoGeoBIOS opens one BIOS file of a size Main_MiSTer accepts; the
-// first size bytes are the ROM. A missing file keeps os.ErrNotExist, so the
-// caller can fall back to another name.
-func openNeoGeoBIOS(dir, name string, size int64, larger ...int64) (*os.File, error) {
+// openNeoGeoCandidate tries each candidate filename in order and accepts any
+// regular file whose size is in spec.Sizes.
+func openNeoGeoCandidate(dir string, spec corepackage.FirmwareFileDescriptor) (*os.File, string, error) {
+	if len(spec.Candidates) == 0 {
+		return nil, "", fmt.Errorf("Neo Geo BIOS %s declares no candidate filenames", spec.Role)
+	}
+	var lastErr error
+	for _, name := range spec.Candidates {
+		f, err := openNeoGeoBIOS(dir, name, spec.Sizes...)
+		if errors.Is(err, os.ErrNotExist) {
+			lastErr = err
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		return f, name, nil
+	}
+	if lastErr == nil {
+		lastErr = os.ErrNotExist
+	}
+	return nil, "", fmt.Errorf("Neo Geo BIOS %s (%s): %w", spec.Role, strings.Join(spec.Candidates, " or "), lastErr)
+}
+
+// openNeoGeoBIOS opens one BIOS file of a size Main_MiSTer accepts. A missing
+// file keeps os.ErrNotExist, so the caller can fall back to another name.
+func openNeoGeoBIOS(dir, name string, sizes ...int64) (*os.File, error) {
 	f, err := os.Open(filepath.Join(dir, name))
 	if err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
-	ok := err == nil && info.Mode().IsRegular() && info.Size() == size
-	for _, other := range larger {
-		ok = ok || (err == nil && info.Mode().IsRegular() && info.Size() == other)
+	ok := false
+	if err == nil && info.Mode().IsRegular() {
+		for _, sz := range sizes {
+			if info.Size() == sz {
+				ok = true
+				break
+			}
+		}
 	}
 	if !ok {
-		return nil, errors.Join(fmt.Errorf("Neo Geo BIOS %s must be a %d KiB file", name, size>>10), f.Close())
+		if len(sizes) > 0 && sizes[0]%1024 == 0 {
+			return nil, errors.Join(fmt.Errorf("Neo Geo BIOS %s must be a %d KiB file (accepted: %v)", name, sizes[0]>>10, sizes), f.Close())
+		}
+		return nil, errors.Join(fmt.Errorf("Neo Geo BIOS %s must be one of %v bytes", name, sizes), f.Close())
 	}
 	return f, nil
 }

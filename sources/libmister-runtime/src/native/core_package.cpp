@@ -433,6 +433,190 @@ static Error ParseSource(const toml::table& root, CoreSource* source)
 	return {};
 }
 
+// Exact validation rules matching Go corepackage/format6.go (ADR 0016).
+static bool ValidMediaExtension(const std::string& ext)
+{
+	if (ext.size() < 2 || ext.size() > 16 || ext[0] != '.') return false;
+	for (std::size_t i = 1; i < ext.size(); ++i) {
+		const char c = ext[i];
+		if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) return false;
+	}
+	return true;
+}
+
+static bool ValidFirmwareCandidate(const std::string& name)
+{
+	if (name.empty() || name.size() > 128 || name == "." || name == ".." ||
+		name.find("..") != std::string::npos) return false;
+	for (unsigned char c : name) {
+		if (c == '/' || c == '\\' || c < 32 || c == 127) return false;
+	}
+	return ValidUtf8Text(name, 128, false);
+}
+
+static bool ParseUniqueExtensions(const toml::table& table, const char* key,
+	std::size_t limit, std::vector<std::string>* out)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr) return true;
+	if (!value->is_array()) return false;
+	const auto& arr = value->as_array(std::nothrow);
+	if (arr.size() > limit) return false;
+	std::set<std::string> seen;
+	for (const toml::value& item : arr) {
+		if (!item.is_string()) return false;
+		const std::string& ext = item.as_string(std::nothrow).str;
+		if (!ValidMediaExtension(ext) || !seen.insert(ext).second) return false;
+		out->push_back(ext);
+	}
+	return true;
+}
+
+static bool BoolField(const toml::table& table, const char* key, bool* output)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr || !value->is_boolean()) return false;
+	*output = value->as_boolean(std::nothrow);
+	return true;
+}
+
+static Error ParseMedia(const toml::table& root, CoreMediaDeclaration* media)
+{
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "media", &table);
+	if (!error.ok()) return error;
+	if (!(error = CheckKeys(*table, {"slots"})).ok()) return error;
+	const toml::value* slots_val = Field(*table, "slots");
+	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("media.slots must be an array");
+	const auto& slots = slots_val->as_array(std::nothrow);
+	if (slots.empty() || slots.size() > 8) return Invalid("media.slots must contain 1 through 8 slots");
+	static const std::set<std::string> kKinds = {"cartridge", "disk", "floppy", "hard_disk", "disc", "cassette", "romset"};
+	static const std::set<std::string> kTrans = {"rom-load", "removable", "block", "mister-ioctl", "mister-sd"};
+	std::set<std::string> seen;
+	for (const toml::value& item : slots) {
+		if (!item.is_table()) return Invalid("media slot must be a table");
+		const toml::table& slot_tbl = item.as_table(std::nothrow);
+		error = CheckKeys(slot_tbl,
+			{"id", "kind", "transport", "target_index", "required", "hot_swap", "writable", "min_bytes", "max_bytes"},
+			{"extensions", "format", "icon"});
+		if (!error.ok()) return error;
+		CoreMediaSlot slot;
+		std::int64_t target_index = 0, min_bytes = 0, max_bytes = 0;
+		if (!(error = StringField(slot_tbl, "id", &slot.id)).ok() ||
+			!(error = StringField(slot_tbl, "kind", &slot.kind)).ok() ||
+			!(error = StringField(slot_tbl, "transport", &slot.transport)).ok() ||
+			!(error = IntegerField(slot_tbl, "target_index", &target_index)).ok() ||
+			!(error = IntegerField(slot_tbl, "min_bytes", &min_bytes)).ok() ||
+			!(error = IntegerField(slot_tbl, "max_bytes", &max_bytes)).ok()) return error;
+		if (!BoolField(slot_tbl, "required", &slot.required) ||
+			!BoolField(slot_tbl, "hot_swap", &slot.hot_swap) ||
+			!BoolField(slot_tbl, "writable", &slot.writable))
+			return Invalid("media slot flags must be booleans");
+		if (!ValidIdentifier(slot.id) || !seen.insert(slot.id).second ||
+			kKinds.count(slot.kind) == 0 || kTrans.count(slot.transport) == 0 ||
+			target_index < 0 || target_index > 255 ||
+			min_bytes < 1 || min_bytes > 943718400 ||
+			max_bytes < min_bytes || max_bytes > 943718400)
+			return Invalid("invalid media slot declaration");
+		slot.target_index = static_cast<std::uint8_t>(target_index);
+		slot.min_bytes = static_cast<std::uint64_t>(min_bytes);
+		slot.max_bytes = static_cast<std::uint64_t>(max_bytes);
+		if (!ParseUniqueExtensions(slot_tbl, "extensions", 32, &slot.extensions))
+			return Invalid("invalid media slot extensions");
+		if (Field(slot_tbl, "format") != nullptr) {
+			if (!(error = StringField(slot_tbl, "format", &slot.format)).ok()) return error;
+			if (!ValidIdentifier(slot.format)) return Invalid("invalid media slot format");
+		}
+		if (Field(slot_tbl, "icon") != nullptr) {
+			if (!(error = StringField(slot_tbl, "icon", &slot.icon)).ok()) return error;
+			if (!ValidIdentifier(slot.icon)) return Invalid("invalid media slot icon");
+		}
+		media->slots.push_back(std::move(slot));
+	}
+	return {};
+}
+
+static Error ParseFirmware(const toml::table& root, CoreFirmwareDeclaration* firmware)
+{
+	const toml::table* table = nullptr;
+	Error error = TableField(root, "firmware", &table);
+	if (!error.ok()) return error;
+	if (!(error = CheckKeys(*table, {"slots"})).ok()) return error;
+	const toml::value* slots_val = Field(*table, "slots");
+	if (slots_val == nullptr || !slots_val->is_array()) return Invalid("firmware.slots must be an array");
+	const auto& slots = slots_val->as_array(std::nothrow);
+	if (slots.empty() || slots.size() > 8) return Invalid("firmware.slots must contain 1 through 8 slots");
+	static const std::set<std::string> kDeliveries = {"rom-link", "rom-load", "mister-ioctl", "mister-neogeo-pack"};
+	std::set<std::string> seen_slots;
+	for (const toml::value& item : slots) {
+		if (!item.is_table()) return Invalid("firmware slot must be a table");
+		const toml::table& slot_tbl = item.as_table(std::nothrow);
+		error = CheckKeys(slot_tbl, {"id", "required", "delivery", "files"}, {"when_extensions", "region_keyed"});
+		if (!error.ok()) return error;
+		CoreFirmwareSlot slot;
+		if (!(error = StringField(slot_tbl, "id", &slot.id)).ok() ||
+			!(error = StringField(slot_tbl, "delivery", &slot.delivery)).ok()) return error;
+		if (!BoolField(slot_tbl, "required", &slot.required))
+			return Invalid("firmware slot required must be boolean");
+		if (Field(slot_tbl, "region_keyed") != nullptr && !BoolField(slot_tbl, "region_keyed", &slot.region_keyed))
+			return Invalid("firmware slot region_keyed must be boolean");
+		if (!ValidIdentifier(slot.id) || !seen_slots.insert(slot.id).second || kDeliveries.count(slot.delivery) == 0)
+			return Invalid("invalid firmware slot declaration");
+		if (!ParseUniqueExtensions(slot_tbl, "when_extensions", 16, &slot.when_extensions))
+			return Invalid("invalid firmware slot when_extensions");
+		const toml::value* files_val = Field(slot_tbl, "files");
+		if (files_val == nullptr || !files_val->is_array()) return Invalid("firmware slot files must be an array");
+		const auto& files = files_val->as_array(std::nothrow);
+		if (files.empty() || files.size() > 8) return Invalid("firmware slot files must contain 1 through 8 entries");
+		const bool multi_file = files.size() > 1;
+		std::set<std::string> seen_roles;
+		for (const toml::value& fitem : files) {
+			if (!fitem.is_table()) return Invalid("firmware file must be a table");
+			const toml::table& ftbl = fitem.as_table(std::nothrow);
+			if (!(error = CheckKeys(ftbl, {"role", "target_index", "sizes"}, {"candidates"})).ok()) return error;
+			CoreFirmwareFile file;
+			std::int64_t target_index = 0;
+			if (!(error = StringField(ftbl, "role", &file.role)).ok() ||
+				!(error = IntegerField(ftbl, "target_index", &target_index)).ok()) return error;
+			if (!ValidIdentifier(file.role) || !seen_roles.insert(file.role).second ||
+				target_index < 0 || target_index > 255)
+				return Invalid("invalid firmware file declaration");
+			file.target_index = static_cast<std::uint8_t>(target_index);
+			const toml::value* cand_val = Field(ftbl, "candidates");
+			if (cand_val != nullptr) {
+				if (!cand_val->is_array()) return Invalid("firmware file candidates must be an array");
+				const auto& cands = cand_val->as_array(std::nothrow);
+				if (cands.size() > 8) return Invalid("firmware file candidates exceeds 8 entries");
+				std::set<std::string> seen_cands;
+				for (const toml::value& citem : cands) {
+					if (!citem.is_string()) return Invalid("firmware candidate must be a string");
+					const std::string& name = citem.as_string(std::nothrow).str;
+					if (!ValidFirmwareCandidate(name) || !seen_cands.insert(name).second)
+						return Invalid("invalid or duplicate firmware candidate");
+					file.candidates.push_back(name);
+				}
+			}
+			if (multi_file && file.candidates.empty())
+				return Invalid("multi-file firmware slot requires candidates");
+			const toml::value* sizes_val = Field(ftbl, "sizes");
+			if (sizes_val == nullptr || !sizes_val->is_array()) return Invalid("firmware file sizes must be an array");
+			const auto& sizes = sizes_val->as_array(std::nothrow);
+			if (sizes.empty() || sizes.size() > 8) return Invalid("firmware file sizes must contain 1 through 8 entries");
+			std::set<std::uint64_t> seen_sizes;
+			for (const toml::value& sitem : sizes) {
+				if (!sitem.is_integer()) return Invalid("firmware size must be an integer");
+				const std::int64_t sz = sitem.as_integer(std::nothrow);
+				if (sz < 1 || sz > 16777216 || !seen_sizes.insert(static_cast<std::uint64_t>(sz)).second)
+					return Invalid("invalid or duplicate firmware size");
+				file.sizes.push_back(static_cast<std::uint64_t>(sz));
+			}
+			slot.files.push_back(std::move(file));
+		}
+		firmware->slots.push_back(std::move(slot));
+	}
+	return {};
+}
+
 Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 {
 	try {
@@ -443,13 +627,15 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 		std::int64_t format = 0;
 		Error error = IntegerField(root, "format", &format);
 		if (!error.ok()) return error;
-		if (format != 2 && format != 3 && format != 4 && format != 5) return Invalid("unsupported core manifest format");
+		if (format != 2 && format != 3 && format != 4 && format != 5 && format != 6) return Invalid("unsupported core manifest format");
 		error = format == 3 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "rom"}, {"source"}) :
 			format == 4 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "roms", "rom_map"}, {"source"}) :
 			format == 5 ? CheckKeys(root,
 			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}, {"source"}) :
+			format == 6 ? CheckKeys(root,
+			{"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source", "media", "firmware"}) :
 			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"}, {"source"});
 		if (!error.ok()) return error;
 		CoreDescriptor candidate;
@@ -634,6 +820,16 @@ Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
 			if (!error.ok()) return error;
 			candidate.has_source = true;
 		}
+		if (format == 6 && Field(root, "media") != nullptr) {
+			error = ParseMedia(root, &candidate.media);
+			if (!error.ok()) return error;
+			candidate.has_media = true;
+		}
+		if (format == 6 && Field(root, "firmware") != nullptr) {
+			error = ParseFirmware(root, &candidate.firmware);
+			if (!error.ok()) return error;
+			candidate.has_firmware = true;
+		}
 		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
 			candidate.target.programming_profile != "de25-linux-static-computer-v1"))
 			return Invalid("format 5 requires the explicit DE25 static computer target");
@@ -725,7 +921,8 @@ Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
 		return Invalid("payload digest does not match manifest");
 
 	Sha256 package_hash;
-	const std::string domain = descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+	const std::string domain = descriptor.format == 6 ? "FES-CORE-PACKAGE-6\n" :
+		descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
 		descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
 		descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
 	package_hash.Update(domain.data(), domain.size());
@@ -853,7 +1050,8 @@ Error RecheckCorePackage(const OpenedCorePackage& package)
 		Sha256Hex(payload_hash.Final()) != package.descriptor.payload.sha256)
 		return changed();
 	Sha256 package_hash;
-	const std::string domain = package.descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+	const std::string domain = package.descriptor.format == 6 ? "FES-CORE-PACKAGE-6\n" :
+		package.descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
 		package.descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
 		package.descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
 	package_hash.Update(domain.data(), domain.size());

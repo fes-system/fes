@@ -96,7 +96,7 @@ func buildCorePackageStatus(s *ProgramService, v ProgramServiceStatus) *protocol
 		cps.MediaStream = &protocol.MediaStreamCapability{
 			Interface:  protocol.MediaStreamInterface(),
 			MinBytes:   1,
-			MaxBytes:   uint32(protocol.MaxMediaStreamBytes),
+			MaxBytes:   uint32(protocol.MaxMediaStreamBytes + protocol.MaxMisterBootOverheadBytes),
 			ChunkBytes: 512,
 		}
 	}
