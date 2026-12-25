@@ -714,6 +714,7 @@ class Spec(unittest.TestCase):
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            "mister.neogeo": [audio, "fes.media.blob", "fes.media.blob-stream"],
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -830,7 +831,7 @@ class Spec(unittest.TestCase):
             conf.load_spec(path)
 
     def test_audio_expectation_needs_min_rms(self):
-        for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}):
+        for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}, {"min_rms": 1, "required": False}):
             path = self.write({"fes.x": {"steps": [{"name": "a", "keys": ["p"], "expect": {"audio": audio}}]}})
             with self.subTest(audio=audio), self.assertRaises(ValueError):
                 conf.load_spec(path)
@@ -1678,6 +1679,48 @@ class Main(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             t.join(timeout=2)
+
+    def test_required_sound_is_never_skipped(self) -> None:
+        still, moved = bytes(300), bytes([255]) * 300
+        steps = conf.load_spec()["cores"]["mister.neogeo"]["steps"]
+        # Launched with sound and a moving picture, then the faults one at a time.
+        for source, amplitude, frames, failed in (
+                ("fpga_fifo", 8000.0, (still, moved, still), []),
+                ("fpga_fifo", 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                ("silence", 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                (None, 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                ("fpga_fifo", 8000.0, (still, still, still), ["game_plays", "game_still_plays"]),
+                ("fpga_fifo", 8000.0, (still, moved, moved), ["game_still_plays"])):
+            srv, t, url = (self._start_wav_server(status=404) if source is None else
+                           self._start_wav_server(source=source, amplitude=amplitude, chunks=50))
+            try:
+                with self.subTest(source=source, amplitude=amplitude, failed=failed), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    host = mock.MagicMock()
+                    host.input_session.return_value = "s1"
+                    host.cli.return_value = (0, {}, "ok")
+                    host.req.side_effect = lambda path: {"games": [{"id": "g1"}]} if "games" in path else {}
+                    launched, plays, later = frames
+                    seq = iter([launched, plays, plays, later])
+                    real_sleep = __import__("time").sleep
+                    with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                         mock.patch("scripts.de25_conformance.rgb", side_effect=lambda path: next(seq)), \
+                         mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                        report = conf.run("mister.neogeo", steps, ["fes.audio.pcm-s16-stereo-48k"], host,
+                                          "http://127.0.0.1/frame", Path(tmp) / "out",
+                                          skip_hdmi_audio=True, audio_url=url)
+                    host.cli.assert_any_call("launch", "g1")
+                    self.assertEqual([n for n, c in report["checks"].items() if not c["ok"]], failed, report)
+                    self.assertEqual(report["pending"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
+
+    def test_game_missing_from_the_library_fails(self) -> None:
+        self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")
+        for reply in ({"games": []}, {"games": None}, {}):
+            self.assertEqual(conf.reply_field(reply, "games.0.id"), "")
 
     def test_network_audio_http_404_skips_when_allowed(self) -> None:
         srv, t, url = self._start_wav_server(status=404)
