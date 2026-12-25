@@ -393,6 +393,19 @@ def package_manifest(directory):
         return tomllib.loads(archive.extractfile(member).read().decode("utf-8"))
 
 
+def candidate_path(store, recipe, build, native):
+    identity = [recipe.board, recipe.core_id, build]
+    candidate = store / "candidates" / digest(encoded(identity))
+    # Older workers staged an unrelated PR archive before rejecting its revision.
+    # Leave that slot untouched, but never let it block a clean retry of this build.
+    if not native and candidate.exists():
+        main = read(candidate / "prepared.json")["sources"]["misteross"]
+        revision = package_manifest(candidate).get("build", {}).get("revision", main)
+        if revision != main and not is_ancestor(revision, main):
+            return store / "candidates" / digest(encoded([*identity, "main-only"]))
+    return candidate
+
+
 def rebuild_reasons(store, sha, recipe, base, requested, registry, native=None):
     """Why this cell's package must be rebuilt at sha; empty keeps the package.
 
@@ -416,7 +429,7 @@ def rebuild_reasons(store, sha, recipe, base, requested, registry, native=None):
         changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
     if changed:
         reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
-    candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
+    candidate = candidate_path(store, recipe, base["build"], native)
     if not candidate.exists():
         # Preparation failed (a route failure or tool outage): build again.
         return [*reasons, "package not prepared"]
@@ -478,15 +491,15 @@ def remote_build(sha, recipe, output, seconds, native=None):
     """The command that prepares a DE25 cell on a local Quartus host and copies it to output.
 
     quartus_jobs waits for a host with a free Pro slot and the memory for one
-    job, checks sha out there and holds the slot. It uses the toolchains that
-    quartus_jobs checked, and a cache of its own for the rest: the host's
-    shared one also has packages built from pull requests, and a package
-    records the revision that built it."""
+    job, checks sha out there and holds the slot. Share authenticated tools
+    and downloads, but scope sealed packages to the job. A design cache hit
+    can name a PR revision even when its functional inputs match main."""
     lines = [
         "set -eu",
         'export FES_QUARTUS_PRO_ROOTDIR="$QUARTUS_ROOTDIR"',
         'export FES_CORE_TOOLCHAIN_ROOT="$FES_TOOLCHAIN_CACHE_ROOT"',
         'export FES_CACHE_ROOT="$(dirname "$(dirname {run})")/nightly-cache"',
+        'export FES_ARTIFACT_CACHE_ROOT="{run}/core-packages"',
         "cd ../..",
         *distribution_checkout(),
     ]
@@ -517,11 +530,15 @@ def build_package(sha, recipe, output, log, seconds, native=None):
         command = [sys.executable, "scripts/core_dev.py", "prepare", "--board", recipe.board,
                    "--core", recipe.core_id, "--output", str(output)]
         cwd = native["tree"] if native else ROOT
+    env = dict(os.environ, PYTHONUNBUFFERED="1")
+    if recipe.board != "de25-nano":
+        # stage supplies a new temporary parent for each local preparation.
+        env["FES_ARTIFACT_CACHE_ROOT"] = str(output.parent.resolve() / "core-packages")
     log.parent.mkdir(exist_ok=True)
     with log.open("wb") as stream:
         result = subprocess.run(command, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT,
                                 # Unbuffered, so messages and errors keep their order in the file.
-                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+                                env=env)
     if result.returncode:
         lines = log.read_text(errors="replace").splitlines()[-BUILD_LOG_TAIL:]
         name = recipe.board + "/" + recipe.core_id
@@ -541,6 +558,17 @@ class Staged:
     request: dict
 
 
+def check_package_revision(manifest, main, native):
+    """Native archives bind the assembled tree; in-tree archives may name an earlier main."""
+    recorded = manifest.get("build", {}).get("revision", native["assembled"] if native else main)
+    if native:
+        if recorded != native["assembled"]:
+            raise ValueError("native package records a revision other than its assembled tree")
+    elif recorded != main and not is_ancestor(recorded, main):
+        raise ValueError("package records a revision outside the nightly main")
+    return recorded
+
+
 def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=None,
           seconds=REMOTE_BUILD_SECONDS):
     """Build and stage a cell's package. Returns the retained object's identity
@@ -549,8 +577,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
     # input without moving the evidence request to the next day's main SHA.
     # The slot follows the build key alone, so a changed acceptance requirement
     # reuses the prepared package and only asks for a new kit verdict.
-    slot = digest(encoded([recipe.board, recipe.core_id, build]))
-    candidate = store / "candidates" / slot
+    candidate = candidate_path(store, recipe, build, native)
     if not candidate.exists():
         if replaces is not None:
             raise ValueError("staged qualification candidate missing")
@@ -561,7 +588,9 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
             if (result["sources"]["misteross"] != (native["assembled"] if native else sha)
                     or result["core_id"] != recipe.core_id):
                 raise ValueError("producer selected a different core or revision")
-            problems = core_ownership.incompatibilities(package_manifest(root), core_ownership.contract_registry())
+            manifest = package_manifest(root)
+            check_package_revision(manifest, sha, native)
+            problems = core_ownership.incompatibilities(manifest, core_ownership.contract_registry())
             if problems:
                 # rebuild_reasons would rebuild this package again every night.
                 raise ValueError("new package is already incompatible: " + "; ".join(problems))
@@ -579,6 +608,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
     result = read(prepared)
     if result["core_id"] != recipe.core_id:
         raise ValueError("prepared candidate names a different core")
+    recorded = check_package_revision(package_manifest(candidate), result["sources"]["misteross"], native)
     hil = hil_requirements(recipe)
     if previous and replaces is None:
         prior = store / "objects" / hex_digest(previous)
@@ -607,16 +637,7 @@ def stage(store, sha, recipe, build, key, previous, *, replaces=None, native=Non
     policy = policy_revision(request["main"], sha, hil)
     if policy:
         request["policy_main"] = policy
-    # A byte-identical build reuses the package an earlier main sealed, and the
-    # package records that main. The kit tests it at its recorded revision.
-    recorded = package_manifest(candidate).get("build", {}).get(
-        "revision", native["assembled"] if native else request["main"])
-    if native:
-        if recorded != native["assembled"]:
-            raise ValueError("native package records a revision other than its assembled tree")
-    elif recorded != request["main"]:
-        if not is_ancestor(recorded, request["main"]):
-            raise ValueError("package records a revision outside the nightly main")
+    if recorded != request["main"] and not native:
         request["package_revision"] = recorded
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
