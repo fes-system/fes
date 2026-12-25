@@ -30,11 +30,13 @@ FIRMWARE_BYTES = {"520st": 196608}
 # The 68000 keeps its data registers (multiplier, fpc, irn and others) out of the
 # reset branch, and Quartus then uses the CPU reset as a clock enable there and
 # as a synchronous clear elsewhere (LNT-30010 again). Cover the whole CPU: with
-# only the multiplier covered the finding moved to fpc.
+# only the multiplier covered the finding moved to fpc. Its decoder also got
+# opcode bits on clear pins in both polarities (LNT-30023), so clears stay in LUTs.
 ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|machine_reset"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|memory|controller|sdram_a_r[10]"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu"),
+    ("ALLOW_SYNCH_CTRL_USAGE", "OFF", "core|system|machine|cpu|cpu"),
 )
 # ST machine sources compiled as they are on the DE10.
 MACHINE_FILES = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
