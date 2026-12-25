@@ -135,56 +135,15 @@ var de25StandardCores = []DE25StandardCore{
 		Interfaces: []DE25StandardInterface{
 			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
 			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfaceMachineModelID, Major: 1, Minor: 0, Required: true},
 		},
 		StaticBus: "fes.expansion.zx81-bus",
+		ABIMinor:  1,
 		Gamepad:   true,
 	},
 	{
-		ID: "fes.zx80",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
-	},
-	{
-		ID: "fes.ts1000",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
-	},
-	{
-		ID: "fes.ts1500",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
-	},
-	{
 		ID: "fes.spectrum",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaSpectrumTapeID, Major: c.FesComputerInterfaceMediaSpectrumTapeMajor, Minor: c.FesComputerInterfaceMediaSpectrumTapeMinor, Required: true},
-			{ID: "fes.media.spectrum-snapshot", Major: 1, Minor: 0, Required: false},
-			{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true},
-		},
-		FirmwareBytes: [2]int64{16384, 32768},
-		Gamepad:       true,
-	},
-	{
-		ID: "fes.spectrum128",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaSpectrumTapeID, Major: c.FesComputerInterfaceMediaSpectrumTapeMajor, Minor: c.FesComputerInterfaceMediaSpectrumTapeMinor, Required: true},
-			{ID: "fes.media.spectrum-snapshot", Major: 1, Minor: 0, Required: false},
-			{ID: "fes.media.spectrum-snapshot-128", Major: 1, Minor: 0, Required: false},
-			{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true},
-		},
-		FirmwareBytes: [2]int64{32768, 0},
-		Gamepad:       true,
-	},
-	{
-		ID: "fes.spectrum-plus3",
 		Interfaces: []DE25StandardInterface{
 			{ID: c.FesComputerInterfaceMediaSpectrumTapeID, Major: c.FesComputerInterfaceMediaSpectrumTapeMajor, Minor: c.FesComputerInterfaceMediaSpectrumTapeMinor, Required: true},
 			{ID: "fes.media.spectrum-snapshot", Major: 1, Minor: 0, Required: false},
@@ -192,22 +151,13 @@ var de25StandardCores = []DE25StandardCore{
 			{ID: "fes.media.spectrum-snapshot-plus3", Major: 1, Minor: 0, Required: false},
 			{ID: c.FesComputerInterfaceMediaSpectrumDiskID, Major: c.FesComputerInterfaceMediaSpectrumDiskMajor, Minor: c.FesComputerInterfaceMediaSpectrumDiskMinor, Required: true},
 			{ID: "fes.media.spectrum-disk-plus3", Major: 1, Minor: 0, Required: false},
-			{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true},
-		},
-		FirmwareBytes: [2]int64{65536, 0},
-		Gamepad:       true,
-	},
-	{
-		ID: "fes.pentagon",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaSpectrumTapeID, Major: c.FesComputerInterfaceMediaSpectrumTapeMajor, Minor: c.FesComputerInterfaceMediaSpectrumTapeMinor, Required: true},
-			{ID: "fes.media.spectrum-snapshot", Major: 1, Minor: 0, Required: false},
-			{ID: "fes.media.spectrum-snapshot-128", Major: 1, Minor: 0, Required: false},
-			{ID: c.FesComputerInterfaceMediaSpectrumDiskID, Major: c.FesComputerInterfaceMediaSpectrumDiskMajor, Minor: c.FesComputerInterfaceMediaSpectrumDiskMinor, Required: true},
 			{ID: "fes.media.spectrum-disk-trdos", Major: 1, Minor: 0, Required: false},
+			{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfaceMachineModelID, Major: 1, Minor: 0, Required: true},
 			{ID: FirmwareUploadInterfaceID, Major: 1, Minor: 0, Required: true},
 		},
-		FirmwareBytes: [2]int64{49152, 0},
+		FirmwareBytes: [2]int64{163840, 0},
+		ABIMinor:      1,
 		Gamepad:       true,
 	},
 	{
@@ -675,7 +625,10 @@ func checkDE25StandardComputerContract(d corepackage.Descriptor, allowStatic boo
 	}
 	plus3 := declaresAny(d, DE25SpectrumDiskPlus3InterfaceID)
 	trdos := declaresAny(d, DE25SpectrumDiskTrdosInterfaceID)
-	if declaresAny(d, c.FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos {
+	if plus3 && trdos && !declaresAny(d, c.FesComputerInterfaceMachineModelID) {
+		return incompatible("DE25 standard computer interfaces differ")
+	}
+	if declaresAny(d, c.FesComputerInterfaceMediaSpectrumDiskID) && !plus3 && !trdos {
 		return incompatible("DE25 standard computer interfaces differ")
 	}
 	if staticProfile && !declaresAny(d, c.FesComputerInterfaceMediaZx81TapeID) {

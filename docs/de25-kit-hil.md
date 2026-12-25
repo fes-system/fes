@@ -144,6 +144,10 @@ capture). A preflight exit (rc=3) that never claimed or mutated the kit (no
 `state.json`, or `claimed` and `mutated` not true) is unmutated and is also
 FREE. A kit the job changed without a verified restore stays `RESTORE_INCOMPLETE`.
 
+A job script of your own checks `DE25_POOL_HELD`, `DE25_SERIAL` and
+`DE25_CLAIM_TOKEN` before its first connection, and exits 3 when one is missing.
+Then a trial start on the host cannot reach a kit.
+
 [scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Pass `--run-dir <dir>` (alias of `--evidence`, or set `DE25_RUN_DIR=<dir>`) so the pool binds restore evidence explicitly to the job: `de25_pool.py --needs-video no --joined-kits --wait --run -- python3 scripts/powerboat/de25-pcp5-quake-run.py --run-dir <dir> ...`. `--joined-kits` also allows the kits that [joined the pool by themselves](ops/kit-provisioning.md); the runner reads such a kit's identity from the record in `DE25_RESTORE_BASELINE`.
 
 ## Run and capture
@@ -174,8 +178,8 @@ the sealer on that same directory, and that retry still runs.
 - A core is directly targeted only when its own core directory
   (`sources/misteross/cores/fes-<name>/` or that core's
   `boards/de25nano/<name>/` tree) or its own registered producer script
-  changes. A producer shared by a family (the ZX81 script also builds ZX80,
-  TS1000 and TS1500) targets the family's primary recipe, not every member.
+  changes. A producer shared by a family (the Spectrum script also builds the 128K,
+  +3 and Pentagon) targets the family's primary recipe, not every member.
 - One model per targeted core. The producer's first model is the default.
   A changed path whose name contains the model (`128`, `nativepal`) builds
   that model instead. An explicit selection can still be written
@@ -208,7 +212,7 @@ selection, or firmware generator moved, or that the merge base does not have.
 When no package input moved (a runtime, software or image change), it builds
 MENU so the kit still runs an exact-head package. There is no PR cap.
 
-A producer with models (Spectrum `48`/`128`/`plus3`/`pentagon`/`native48`,
+A producer with models (Spectrum `spectrum`/`native48`,
 Atari ST `520st`, C64 `pal`/`nativepal`) offers them as its `--model` choices.
 Each model is its own package with its own BUILD_ID. On the nightly plan, all
 models of one recipe share one source closure, so a source change cannot be

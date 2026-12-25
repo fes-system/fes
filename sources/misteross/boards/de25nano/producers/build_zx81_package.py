@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Build a canonical standard DE25 ZX81-family machine; retain candidates and never program hardware.
+"""Build the canonical standard DE25 ZX81-family machine; retain candidates and never program hardware.
 
-`--model` selects the ZX81 (default), ZX80, TS1000 or TS1500. Each model is
-its own package with its own BUILD_ID; all share this recipe and one source
-closure. Packaging uses the same complete timing/input-review and
-independent-RBF gates as DE25 MENU. Firmware pairing and native kit
-acceptance remain separate.
+One package runs as a ZX81, ZX80, TS1000 or TS1500: the model and memory are
+the core's fes.machine.model settings, named in cores/fes-zx81/fes/options.json.
+Packaging uses the same complete timing/input-review and independent-RBF gates
+as DE25 MENU. Firmware pairing and native kit acceptance remain separate.
 """
 from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
 import argparse
-from dataclasses import dataclass
 import importlib.util
 import json
 import os
@@ -38,17 +36,17 @@ RECIPE = 'boards/de25nano/producers/build_zx81_package.py'
 ABI = 'cores/fes-common/generated/fes_computer.vh'
 COMMON_LIBRARY_INPUTS = ['boards/de25nano/shared-rtl/' + name for name in (
     'fes_computer_mailbox.v', 'fes_display_plane.v')] + ['cores/fes-common/rtl/' + name for name in (
-    'fes_display_cdc.v',
+    'fes_display_cdc.v', 'fes_machine_model.sv',
     'fes_audio_output.v', 'fes_audio_i2s.v')]
 SOURCE_ROOTS = sorted([*common.SOURCE_ROOTS, ABI, 'cores/fes-common/rtl/z80',
                       'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v',
-                      'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_model.vh',
+                      'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_machine.sv',
+                      'cores/fes-zx81/rtl/zx81_model.vh',
                       'cores/fes-zx81/rtl/zx81_bus_pack.vh',
                       'boards/de25nano/shared-rtl/fes_zx81_min_core.v',
                       'boards/de25nano/shared-rtl/fes_zx81_raw_capture.v',
                       'boards/de25nano/shared-rtl/fes_de25_raw_capture_dyn.v',
                       'boards/de25nano/shared-rtl/fes_menu_control.v',
-                      'boards/de25nano/shared-rtl/zx81_machine.sv',
                       'boards/de25nano/shared-rtl/zx81_machine_clock.v',
                       'boards/de25nano/scanout/fes_de25_min_scanout.v',
                       'boards/de25nano/scanout/fes_de25_min_session_display.v',
@@ -77,62 +75,19 @@ controlled_environment = common.controlled_environment
 timing_evidence = common.timing_evidence
 
 
-# Each --model and the core ID its package carries: the DE25 identities of the
-# DE10 ZX81-family models (scripts/build_fes_zx81_quartus.py). A literal, so
-# docs/support-matrix.py reads it without importing this producer.
-MODEL_CORE_IDS = {'zx81': 'fes.zx81', 'zx80': 'fes.zx80', 'ts1000': 'fes.ts1000', 'ts1500': 'fes.ts1500'}
-
-
-@dataclass(frozen=True)
-class Model:
-    key: str
-    name: str
-    description: str
-    # The model's stock internal RAM in KiB. boards/de25nano/shared-rtl/zx81_machine.sv
-    # sizes its builtin RAM from the same model define; the tests check both agree.
-    ram_kib: int
-    # The ZX80 cassette entry is $0207, where ZX81 SAVE completes; tape write
-    # belongs to the models that run the ZX81 ROM SAVE path, as on DE10.
-    tape_write: bool = True
-
-    @property
-    def core_id(self):
-        return MODEL_CORE_IDS[self.key]
-
-
-# Every model runs the open ROM linked into its bitstream and its stock internal RAM.
-MACHINES = {model.key: model for model in (
-    Model('zx81', 'ZX81',
-          'Standard DE25 ZX81 (1 KiB RAM) with allocated session display, controllers and cassette SAVE',
-          ram_kib=1),
-    Model('zx80', 'ZX80',
-          'Standard DE25 Sinclair ZX80 (PAL, 4 KiB open ROM, 1 KiB RAM, no NMI) with allocated session '
-          'display, controllers and cassette LOAD', ram_kib=1, tape_write=False),
-    Model('ts1000', 'TS1000',
-          'Standard DE25 Timex Sinclair 1000 (NTSC, 2 KiB RAM) with allocated session display, controllers '
-          'and cassette SAVE', ram_kib=2),
-    Model('ts1500', 'TS1500',
-          'Standard DE25 Timex Sinclair 1500 (NTSC, 16 KiB RAM) with allocated session display, controllers '
-          'and cassette SAVE', ram_kib=16))}
-# The --model choices de25_seal_plan.py builds, one package each.
-MODELS = tuple(MACHINES)
+CORE_ID = 'fes.zx81'
+NAME = 'ZX81'
+VERSION = '2.1.0'
+DESCRIPTION = 'Sinclair ZX81 and ZX80, Timex Sinclair 1000 and 1500'
+# The RAM fitted in the bitstream. A model on its as-sold memory uses less of it.
+RAM_KIB = 16
 # DE25 mailbox/library cap for ZX81-family .p images. Non-ZX80 tapes load at
 # tape_addr+8 in a 14-bit address, so the generic 16 KiB (0x4000) ABI window
 # wraps into the start of RAM. Same value as FesDe25ComputerZx81TapeMaxBytes.
 DE25_ZX81_TAPE_MAX_BYTES = 0x3FF7
-assert MODELS == tuple(MODEL_CORE_IDS)
 
 
-def model_for(key):
-    try:
-        return MACHINES[key]
-    except (KeyError, TypeError):
-        raise BuildError('DE25 ZX81-family model must be one of ' + ', '.join(MODELS)) from None
-
-
-def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI), model='zx81'):
-    # The recipe's producer_options carry --model, as the DE10 ZX81-family producer takes them.
-    model_for(model)
+def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
     if tuple(pinned_inputs) != (RECIPE, ABI):
         raise BuildError('DE25 ZX81 requires its pinned recipe and ABI inputs')
     return require_clean_source(Path(root), identity_version=identity_version, pinned_inputs=pinned_inputs)
@@ -150,9 +105,7 @@ def _authenticate_tools(root, *, cache_root=None):
     return {name: AuthenticatedTool(path, identities[name]) for name, path in paths.items()}
 
 
-def create_build_record(root, repository, revision, identities, execution, captured=None, *, identity_version=2,
-                        model='zx81'):
-    machine = model_for(model)
+def create_build_record(root, repository, revision, identities, execution, captured=None, *, identity_version=2):
     if type(identity_version) is not int or identity_version != 2:
         raise BuildError('DE25 ZX81 requires functional build identity 2')
     if execution.get('toolchain') != 'quartus' or set(identities) != {'quartus', 'qsys', 'ipgenerate', 'pfg'}:
@@ -182,11 +135,11 @@ def create_build_record(root, repository, revision, identities, execution, captu
         'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
         'recipe': RECIPE, 'recipe_sha256': sha(root / RECIPE), 'abi_definition': ABI,
         'abi_definition_sha256': sha(root / ABI), 'dependencies': {}, 'tools': dict(identities),
-        'parameters': {'core_id': machine.core_id, 'model': machine.key, 'device': DEVICE, 'hps_initialization': 'HPS FIRST',
+        'parameters': {'core_id': CORE_ID, 'device': DEVICE, 'hps_initialization': 'HPS FIRST',
             'source_closure_policy': common.SOURCE_POLICY,
             'fabric_initiator_policy': FABRIC,
             'programming_profile': 'de25-linux-computer-v1', 'standard_core': True, 'linux_dma': True,
-            'expansion_socket': False, 'internal_ram_kib': machine.ram_kib, 'audio_clock_requested_hz': 12288000,
+            'expansion_socket': False, 'internal_ram_kib': RAM_KIB, 'audio_clock_requested_hz': 12288000,
             **mode_parameters,
             'f2s_data_width': 0, 'scanout_master_data_width': 128, 'hps_warm_reset_handshake': True,
             'reset_timing_policy': common.TIMED_RESET_RELEASE,
@@ -203,10 +156,8 @@ def create_build_record(root, repository, revision, identities, execution, captu
 
 def manifest(record, payload):
     fields = json.loads(record)
-    machine = model_for(fields['parameters'].get('model'))
-    if fields['parameters'].get('core_id') != machine.core_id:
-        raise BuildError('manifest model does not match its build record')
-    media = ('fes.media.zx81-tape', 'fes.media.zx81-tape-write') if machine.tape_write else ('fes.media.zx81-tape',)
+    if fields['parameters'].get('core_id') != CORE_ID:
+        raise BuildError('build record is for another core')
     extra_interfaces = []
     if fields['parameters'].get('window_contract'):
         extra_interfaces = [
@@ -215,14 +166,14 @@ def manifest(record, payload):
             {'id': 'fes.capture.de25-native', 'major': 1, 'minor': 0, 'required': False},
         ]
     return encode_manifest({'format': 2,
-        'core': {'id': machine.core_id, 'name': machine.name, 'version': '2.0.0',
-                 'description': machine.description},
+        'core': {'id': CORE_ID, 'name': NAME, 'version': VERSION, 'description': DESCRIPTION},
         'target': {'platform': 'de25_nano', 'device': DEVICE, 'programming_profile': 'de25-linux-computer-v1'},
         'payload': {'file': 'core.rbf', 'size': payload.stat().st_size, 'sha256': sha(payload)},
-        'abi': {'id': 'fes.computer', 'major': 1, 'minor': 0},
+        'abi': {'id': 'fes.computer', 'major': 1, 'minor': 1},
         'interfaces': [{'id': name, 'major': 1, 'minor': 0, 'required': True} for name in (
             'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports',
-            'fes.audio.pcm-s16-stereo-48k', *media,
+            'fes.audio.pcm-s16-stereo-48k', 'fes.media.zx81-tape', 'fes.media.zx81-tape-write',
+            'fes.persistence.words', 'fes.machine.model',
             'fes.video.session-display', 'fes.fabric.video.display-plane')] +
             [{'id': 'fes.fabric.de25-scanout', 'major': 1, 'minor': 3, 'required': True}, *extra_interfaces],
         'build': {'id': build_identity(record), 'repository': fields['repository'], 'revision': fields['revision'],
@@ -231,8 +182,7 @@ def manifest(record, payload):
 
 
 def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_output=None, compile_only=False,
-          license_file=None, model='zx81'):
-    machine = model_for(model)
+          license_file=None):
     root = Path(root).resolve()
     if vendor_archive is None:
         raise BuildError('DE25 ZX81 requires --vendor-archive or FES_DE25_VENDOR_ARCHIVE')
@@ -247,11 +197,10 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
     with tempfile.TemporaryDirectory(prefix='fes-de25-zx81-home-') as home:
         env = execution_environment(Path(home), paths, license_file=license_file)
         execution = execution_inputs(paths, env)
-        record = create_build_record(root, repository, revision, identities, execution, captured,
-                                     model=machine.key)
+        record = create_build_record(root, repository, revision, identities, execution, captured)
         selected_id = build_identity(record)
         if output is None:
-            parent = root / ('build/de25-' + machine.key) / selected_id
+            parent = root / 'build/de25-zx81' / selected_id
             parent.mkdir(parents=True, exist_ok=True)
             output = Path(tempfile.mkdtemp(prefix='attempt-', dir=parent))
         else:
@@ -259,11 +208,11 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
             output.mkdir(parents=True, exist_ok=False)
         (output / 'build-inputs.json').write_bytes(record)
         (output / 'execution.json').write_text(json.dumps(execution, indent=2, sort_keys=True) + '\n')
-        print(f'DE25 {machine.name} build: ' + str(output), flush=True)
+        print('DE25 ZX81 build: ' + str(output), flush=True)
         with controlled_environment(env):
             def compile_at(name):
                 selected, scanout, combined, hps, display = builder.prepare_standard_board(
-                    vendor_archive, output / name, revision, package_build_id=selected_id, model=machine.key)
+                    vendor_archive, output / name, revision, package_build_id=selected_id)
                 builder.generate_standard_board(selected, scanout, combined, hps, display,
                     paths['quartus'], identities['quartus'].split(' sha256:')[0])
                 builder.compile_standard_board(selected, scanout, hps, display, paths['quartus'])
@@ -282,12 +231,11 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
                     raise BuildError('DE25 ZX81 package blocked by reported timing/signoff findings; candidate retained')
         if (_require_clean_source(root, pinned_inputs=(RECIPE, ABI)) != (repository, revision) or
                 common.authenticate_tools(builder, quartus_root) != (paths, identities) or execution_inputs(paths, env) != execution or
-                create_build_record(root, repository, revision, identities, execution, builder.capture_standard_board(revision),
-                                    model=machine.key) != record):
+                create_build_record(root, repository, revision, identities, execution, builder.capture_standard_board(revision)) != record):
             raise BuildError('DE25 ZX81 source/tool/execution inputs changed during build')
         shutil.copyfile(payload, output / 'core.rbf')
         (output / 'build-summary.json').write_text(json.dumps({'build_id': selected_id, 'revision': revision,
-            'core_id': machine.core_id, 'model': machine.key,
+            'core_id': CORE_ID,
             'classification': 'de25-zx81-compile-candidate' if compile_only else 'de25-zx81-package-candidate',
             'rbf_sha256': sha(output / 'core.rbf'), 'package_timing_admission': timing['package_timing_admission'],
             'hardware_acceptance': False, 'normal_kit_acceptance': False}, indent=2, sort_keys=True) + '\n')
@@ -301,8 +249,6 @@ def build(root=ROOT, *, quartus_root, vendor_archive, output=None, package_outpu
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, default=ROOT)
-    parser.add_argument('--model', choices=MODELS, default='zx81',
-                        help='ZX81-family machine; each model is its own package')
     parser.add_argument('--quartus-root', default=os.environ.get('QUARTUS_ROOTDIR', ''))
     parser.add_argument('--license-file', type=Path,
                         help='explicit local Quartus license; private copy and hash are bound to execution')
@@ -316,7 +262,7 @@ def main(argv=None):
     try:
         print(build(root=args.root, quartus_root=args.quartus_root, vendor_archive=args.vendor_archive,
                     output=args.output, package_output=args.package_output, compile_only=args.compile_only,
-                    license_file=args.license_file, model=args.model))
+                    license_file=args.license_file))
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, 'de25-zx81: ' + str(error) + '\n')
 

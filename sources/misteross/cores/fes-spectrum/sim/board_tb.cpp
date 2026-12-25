@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Board simulation through the fes.computer mailbox: identity advertises the
-// Spectrum tape unit and the session display, a PZX image committed in two
+// Spectrum tape and disk units, the session display and the machine model, the
+// setting makes the machine a 128K, a PZX image committed in two
 // chunks while the machine runs lands in HPS DDR (a byte pair straddling a
 // DDR word), the firmware's turbo loader plays it back from DDR (its 1200 T
 // pilot edges and the four bytes it decodes), a USB HID 'A' becomes the Spectrum matrix after the settle window,
@@ -102,15 +103,29 @@ int main(int argc, char** argv) {
     board.run_clocks(8);
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     require(board.ok(1, 4, 0, "tag") == 4, "ABI tag");
-    // video, keyboard, gamepad, audio, spectrum tape (bits 0-3 and 5), HPS DDR
-    // and the session display (bits 12 and 13).
-    require(board.ok(1, 7, 0, "capabilities") == 0x302f, "capability word");
+    // video, keyboard, gamepad, audio, spectrum tape (bits 0-3 and 5), HPS DDR,
+    // the session display and the disk (bits 12, 13 and 15); persistent words
+    // and the machine model (bits 17 and 26).
+    require(board.ok(1, 7, 0, "capabilities") == 0xb02f, "capability word");
+    require(board.ok(1, 16, 0, "capabilities high") == 0x0402, "capability high word");
     // fes.media.spectrum-tape 2.0: a PZX image of 10 bytes to 16 MiB.
     require(board.ok(5, 0, 0, "min lo") == 10, "tape minimum");
     require(board.ok(5, 1, 0, "min hi") == 0, "tape minimum high");
     require(board.ok(5, 2, 0, "max lo") == 0, "tape maximum low");
     require(board.ok(5, 3, 0, "max hi") == 0x100, "tape maximum high");
     require(board.ok(5, 5, 0, "state") == 1, "tape starts empty");
+    // The setting commits while the machine is held: model 4 is refused and
+    // leaves the 48K, then model 1 makes it a 128K.
+    require(board.ok(27, 1, 0, "layout") == 5, "settings layout is not fes.machine.model");
+    auto settings = [&](unsigned model) {
+        board.ok(24, 0, 1, "settings begin");
+        for (unsigned word = 0; word < 4; ++word) board.ok(26, word, word == 0 ? model : 0, "settings word");
+        return board.request(24, 0, 2);
+    };
+    require(settings(4) & 0x400000u, "an unknown model was accepted");
+    require(board.root.top__DOT__model == 0, "the model does not start as the 48K");
+    require(!(settings(1) & 0x400000u), "the 128K was refused");
+    require(board.root.top__DOT__model == 1, "the setting did not choose the 128K");
     board.ok(2, 0, 1, "release");
 
     std::ifstream file("build/diagnostics/fes-spectrum/tape.pzx", std::ios::binary);
@@ -161,9 +176,8 @@ int main(int argc, char** argv) {
         }
         require(clocks < 8000000, "no tape pilot from DDR (" + std::to_string(matched) + " edges)");
     }
-    // The 48K top keeps Spectrum bank 2 ($8000) as its second stored bank.
     const uint8_t loaded[4] = {0xa5, 0x3c, 0x81, 0x7e};
-    auto ram = [&](unsigned offset) { return board.root.top__DOT__machine__DOT__ram__DOT__bank__BRA__1__KET____DOT__mem[offset]; };
+    auto ram = [&](unsigned offset) { return board.root.top__DOT__machine__DOT__ram__DOT__bank__BRA__2__KET____DOT__mem[offset]; };
     for (uint64_t clocks = 0;; ++clocks) {
         bool done = true;
         for (unsigned i = 0; i < 4; ++i) done &= ram(0x100 + i) == loaded[i];
@@ -171,6 +185,9 @@ int main(int argc, char** argv) {
         require(clocks < 20000000, "the loader did not decode the tape from DDR");
         board.run_clocks(1);
     }
+    // The firmware paged bank 7 in to write $77, which only a 128K can do.
+    require(board.root.top__DOT__machine__DOT__ram__DOT__bank__BRA__7__KET____DOT__mem[0] == 0x77,
+            "the machine did not run as a 128K");
     require(!board.root.top__DOT__memory__DOT__f2sdram__DOT__violation_media &&
             !board.root.top__DOT__memory__DOT__f2sdram__DOT__violation_plane,
             "DDR model saw a protocol or window violation");

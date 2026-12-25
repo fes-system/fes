@@ -306,6 +306,9 @@ func ExpandDataPartition(cfg ExpandConfig) (ExpandResult, error) {
 	if reason != "" {
 		return ExpandResult{}, fmt.Errorf("%w: %s", ErrExpandBlocked, reason)
 	}
+	if detached(cfg.MountConfig.DamagedMarker) {
+		return ExpandResult{}, fmt.Errorf("%w: %s", ErrExpandBlocked, SkipDamaged)
+	}
 
 	dev, err := openFileSectorDevice(cfg.DiskPath, true, cfg.SysfsRoot)
 	if err != nil {

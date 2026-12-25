@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build and seal a ZX81-family package with the locked Quartus Lite.
+"""Build and seal the ZX81 package with the locked Quartus Lite.
 
 docs/architecture.md "FES ZX81 Quartus package" (design and decisions D1-D6:
-DeanoC/fes#1873). One producer builds
-fes.zx81, fes.zx80, fes.ts1000 and fes.ts1500 (--model). Quartus 17.0.2's own
+DeanoC/fes#1873). fes.zx81 is every ZX81-family machine; its settings
+(cores/fes-zx81/fes/options.json) choose the model. Quartus 17.0.2's own
 front end reads the RTL; no Yosys or nextpnr is involved. The ROM lanes are
 cores/fes-zx81/quartus/zx81_rom_link.v: blank altsyncram ROMs placed on the
 M10K blocks the OSS shell uses, so the package carries the same
@@ -30,7 +30,7 @@ This version builds the machine without the expansion socket. The cart RTL
 goes into the shell in a separate change (DeanoC/fes#1875).
 
   QUARTUS_ROOTDIR=/abs/intelFPGA_lite/17.0/quartus \\
-    python3 scripts/build_fes_zx81_quartus.py --model zx81 --cache-root /abs/fes-toolchain-cache
+    python3 scripts/build_fes_zx81_quartus.py --cache-root /abs/fes-toolchain-cache
 """
 from __future__ import annotations
 
@@ -89,7 +89,8 @@ VERILOG_SOURCES = (
     'cores/fes-common/rtl/fes_hps_ddr.v', 'cores/fes-common/rtl/fes_hps_ddr_guard.v',
     'cores/fes-zx81/rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/top.v')
 SYSTEMVERILOG_SOURCES = (
-    'cores/fes-zx81/rtl/zx81_machine.sv', 'cores/fes-common/rtl/z80/fes_z80_alu.sv',
+    'cores/fes-zx81/rtl/zx81_machine.sv', 'cores/fes-common/rtl/fes_machine_model.sv',
+    'cores/fes-common/rtl/z80/fes_z80_alu.sv',
     'cores/fes-common/rtl/z80/fes_z80_engine.sv', 'cores/fes-common/rtl/z80/fes_z80_bus.sv',
     'cores/fes-common/rtl/z80/fes_z80_nmos.sv')
 INCLUDE_DIRECTORIES = ('cores/fes-zx81/generated', 'cores/fes-zx81/rtl', 'cores/fes-common/generated')
@@ -116,8 +117,6 @@ ROM_DATABASE_SHA256 = {
 ROM_ENCODING = 'm10k-1024x10-v1'
 # Quartus Lite reads the RTL itself (#1806): no Yosys program, so no front_end_program_sha256.
 FRONT_END = 'quartus-lite'
-ROM_FIRST_ROW = 73
-ROM_COLUMN = 5
 # m10k-1024x10-v1: stored bit i of a 40-bit word holds logical bit PERMUTATION[i]
 # of four consecutive 10-bit words, complemented (sources/misteross/expansion/rom.go).
 ROM_PERMUTATION = (0, 20, 10, 30, 1, 21, 11, 31, 2, 22, 12, 32, 3, 23, 13, 33, 4, 24, 14, 34,
@@ -138,63 +137,40 @@ I2C_SITE = 'HPSINTERFACEPERIPHERALI2C_X52_Y60_N111'
 PLANE_DSP_BLOCKS = 3
 
 
-@dataclass(frozen=True)
-class Model:
-    key: str
-    core_id: str
-    name: str
-    description: str
-    version: str
-    define: str | None
-    rom_id: str
-    rom_lanes: int
-
-    @property
-    def rom_bytes(self) -> int:
-        return 1024 * self.rom_lanes
-
-    @property
-    def lane_rows(self) -> tuple[int, ...]:
-        return tuple(range(ROM_FIRST_ROW, ROM_FIRST_ROW + self.rom_lanes))
+# The same identity as build_fes_zx81_oss (tests keep them equal).
+CORE_ID = 'fes.zx81'
+NAME = 'ZX81'
+DESCRIPTION = 'Sinclair ZX81 and ZX80, Timex Sinclair 1000 and 1500'
+VERSION = '2.0.0'
+# One image: the 8 KiB ZX81/Timex ROM, then the ZX80's 4 KiB ROM.
+ROM_ID = 'machine-rom'
+ROM_LANES = len(rom_map.ZX81_LANE_ROWS)
+ROM_BYTES = 1024 * ROM_LANES
+LANE_LOCATIONS = tuple(f'M10K_X{column}_Y{row}_N0'
+                       for column, row in rom_map.lane_locations(rom_map.ZX81_LANE_ROWS))
 
 
-# The same identities as build_fes_zx81_oss.MODELS (tests keep them equal).
-MODELS = {model.key: model for model in (
-    Model('zx81', 'fes.zx81', 'Zx81', 'ZX81 on the FES computer ABI', '1.7.0', None, 'machine-rom', 8),
-    Model('zx80', 'fes.zx80', 'ZX80', 'Sinclair ZX80: PAL, 4 KiB ROM, 1 KiB internal RAM, no NMI',
-          '0.1.0', 'ZX81_MODEL_ZX80', 'zx80-rom', 4),
-    Model('ts1000', 'fes.ts1000', 'TS1000', 'Timex Sinclair 1000: NTSC, 8 KiB ROM, 2 KiB internal RAM',
-          '0.1.0', 'ZX81_MODEL_TS1000', 'ts1000-firmware', 8),
-    Model('ts1500', 'fes.ts1500', 'TS1500', 'Timex Sinclair 1500: NTSC, 8 KiB ROM, 16 KiB internal RAM',
-          '0.1.0', 'ZX81_MODEL_TS1500', 'ts1500-firmware', 8),
-)}
-
-
-def selected_recipe(root=ROOT, core_id: str = 'fes.zx81') -> dict:
-    """The core's registered DE10 row, which must select this producer and its model.
+def selected_recipe(root=ROOT) -> dict:
+    """The core's registered DE10 row, which must select this producer.
 
     Its [recipes.quartus] table sets the sign-off seeds and fitter threads, and
     its version must be the lock's version line.
     """
-    machine = next((model for model in MODELS.values() if model.core_id == core_id), None)
-    if machine is None:
-        raise BuildError(f'{core_id} is not a ZX81-family model')
     data = tomllib.loads((Path(root).parents[1] / REGISTRY).read_text(encoding='utf-8'))
-    rows = [row for row in data['recipes'] if row.get('core_id') == machine.core_id
+    rows = [row for row in data['recipes'] if row.get('core_id') == CORE_ID
             and row.get('board', 'de10-nano') == 'de10-nano']
-    if (len(rows) != 1 or rows[0].get('toolchain') != 'quartus' or rows[0].get('producer_script') != RECIPE
-            or rows[0].get('producer_options') != {'model': machine.key}):
-        raise BuildError(f'{machine.core_id} must select {RECIPE} --model {machine.key} in the registry')
+    if (len(rows) != 1 or rows[0].get('toolchain') != 'quartus' or rows[0].get('producer_script') != RECIPE):
+        raise BuildError(f'{CORE_ID} must select {RECIPE} in the registry')
     quartus = rows[0]['quartus']
     lock = load_quartus_lock(root, LOCK)
     if quartus['version'] != lock.version:
-        raise BuildError(f'{machine.core_id} registry Quartus version differs from {LOCK}')
+        raise BuildError(f'{CORE_ID} registry Quartus version differs from {LOCK}')
     # The front end, its edition and its device family are declared twice: in the
     # recipe the BUILD_ID hashes and in the lock Quartus is authenticated against.
     if rows[0].get('front_end') != FRONT_END:
-        raise BuildError(f'{machine.core_id} must elaborate with Quartus Lite\'s own front end ({FRONT_END})')
+        raise BuildError(f'{CORE_ID} must elaborate with Quartus Lite\'s own front end ({FRONT_END})')
     if (quartus.get('edition'), quartus.get('device_family')) != (lock.edition, lock.device_family):
-        raise BuildError(f'{machine.core_id} registry edition or device family differs from {LOCK}')
+        raise BuildError(f'{CORE_ID} registry edition or device family differs from {LOCK}')
     return rows[0]
 
 
@@ -218,13 +194,6 @@ def recipe_threads(recipe: dict) -> int:
     return recipe['quartus']['threads']
 
 
-def model_for(key: str) -> Model:
-    try:
-        return MODELS[key]
-    except KeyError:
-        raise BuildError(f'ZX81 model must be one of {", ".join(MODELS)}') from None
-
-
 @dataclass(frozen=True)
 class Tool:
     path: Path
@@ -236,8 +205,7 @@ def sha(path) -> str:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def _require_clean_source(root, *, identity_version=2, model='zx81'):
-    model_for(model)
+def _require_clean_source(root, *, identity_version=2):
     source = require_clean_source(Path(root), pinned_inputs=(RECIPE, LOCK, ABI, ROM_LINK),
                                   identity_version=identity_version)
     require_committed_parent_config(root, *PARENT_CONFIG)
@@ -353,35 +321,29 @@ def execution_inputs(paths, env, _unused_gpu_device=0):
             'environment': dict(env, HOME='<private-build-home>')}
 
 
-def lane_locations(machine: Model) -> tuple[str, ...]:
-    return tuple(f'M10K_X{ROM_COLUMN}_Y{row}_N0' for row in machine.lane_rows)
-
-
 def create_build_record(root, repository, revision, tool_identities, *, identity_version=2,
-                        execution=None, model='zx81'):
+                        execution=None):
     if identity_version != 2 or execution is None or execution.get('toolchain') != 'quartus':
         raise BuildError('Quartus package requires controlled functional execution inputs')
-    machine = model_for(model)
     root = Path(root).resolve()
-    recipe = selected_recipe(root, machine.core_id)
+    recipe = selected_recipe(root)
     top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], cwd=root, text=True).strip())
     roots = list(SOURCE_ROOTS)
     lock = load_quartus_lock(root, LOCK)
     parameters = {
-        'core_id': machine.core_id, 'model': machine.key, 'model_define': machine.define or 'none',
-        'device': TARGET, 'top': TOP, 'compiler': lock.compiler,
+        'core_id': CORE_ID, 'device': TARGET, 'top': TOP, 'compiler': lock.compiler,
         'sys_clock_hz': 52224000, 'pixel_clock_hz': 74250000, 'audio_clock_hz': 12288000,
         'reference_clock_hz': 50000000, 'machine_clock_hz': 6500000, 'cpu_clock_hz': 3250000,
         'expansion_socket': 'none',
-        'package_format': 3, 'rom_id': machine.rom_id, 'rom_role': 'firmware',
-        'rom_source_size': machine.rom_bytes, 'rom_encoding': ROM_ENCODING,
-        'rom_lane_locations': ','.join(lane_locations(machine)),
+        'package_format': 3, 'rom_id': ROM_ID, 'rom_role': 'firmware',
+        'rom_source_size': ROM_BYTES, 'rom_encoding': ROM_ENCODING,
+        'rom_lane_locations': ','.join(LANE_LOCATIONS),
         'rom_database_sha256': json.dumps(ROM_DATABASE_SHA256, sort_keys=True, separators=(',', ':')),
         'rom_selftest': SELFTEST_DOMAIN.decode(),
         'execution_sha256': execution_digest(execution)}
     parameters.update(quartus_recipe_parameters(recipe['quartus']))
     parameters.update(front_end=FRONT_END, device_family=lock.device_family,
-                      quartus_qsf_sha256=canonical_qsf_sha256(root, machine, recipe))
+                      quartus_qsf_sha256=canonical_qsf_sha256(root, recipe))
     fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
               'source_path': root.relative_to(top).as_posix(), 'source_roots': roots,
               'source_inputs': source_input_closure(root, roots),
@@ -412,7 +374,7 @@ def pattern_mif(data: bytes) -> str:
     return f'DEPTH = 1024;\nWIDTH = 10;\nADDRESS_RADIX = HEX;\nDATA_RADIX = HEX;\nCONTENT BEGIN\n{rows}END;\n'
 
 
-def project_qsf(root: Path, project: Path, build_id: str, seed: int, machine: Model, recipe: dict) -> str:
+def project_qsf(root: Path, project: Path, build_id: str, seed: int, recipe: dict) -> str:
     if not re.fullmatch(r'[0-9a-f]{32}', build_id):
         raise BuildError('build ID must be 32 lowercase hexadecimal characters')
     if seed not in recipe_seeds(recipe):
@@ -437,13 +399,12 @@ def project_qsf(root: Path, project: Path, build_id: str, seed: int, machine: Mo
         'set_global_assignment -name VERILOG_MACRO "QUARTUS=1"',
         'set_global_assignment -name VERILOG_MACRO "FES_ZX81_ROM_LINK=1"',
         f'set_global_assignment -name VERILOG_MACRO "FES_ZX81_BUILD_ID=128\'h{build_id}"',
-        *([f'set_global_assignment -name VERILOG_MACRO "{machine.define}=1"'] if machine.define else []),
         'set_parameter -name EXPANSION_SOCKET 0',
         f'set_global_assignment -name SDC_FILE "{rel}/{SDC}"',
         *(f'set_global_assignment -name VERILOG_FILE "{rel}/{path}"' for path in VERILOG_SOURCES),
         *(f'set_global_assignment -name SYSTEMVERILOG_FILE "{rel}/{path}"' for path in SYSTEMVERILOG_SOURCES),
         *(f'set_location_assignment {location} -to "*|zx81_rom_link:rom|zx81_rom_lane_quartus:lane{lane}|*"'
-          for lane, location in enumerate(lane_locations(machine))),
+          for lane, location in enumerate(LANE_LOCATIONS)),
     ]
     pins = (Path(root) / QSF_PINS).read_text(encoding='utf-8')
     if I2C_SITE not in pins:
@@ -467,23 +428,23 @@ def canonical_qsf(text: str, root: Path, project: Path) -> str:
     return '\n'.join(lines) + '\n'
 
 
-def canonical_qsf_sha256(root: Path, machine: Model, recipe: dict) -> str:
+def canonical_qsf_sha256(root: Path, recipe: dict) -> str:
     project = Path(root) / 'build/qsf-canonical/project'
-    text = project_qsf(root, project, '0' * 32, recipe_seeds(recipe)[0], machine, recipe)
+    text = project_qsf(root, project, '0' * 32, recipe_seeds(recipe)[0], recipe)
     return hashlib.sha256(canonical_qsf(text, root, project).encode()).hexdigest()
 
 
-def write_project(root: Path, project: Path, build_id: str, seed: int, machine: Model, recipe: dict,
+def write_project(root: Path, project: Path, build_id: str, seed: int, recipe: dict,
                   expected_qsf_sha256: str | None = None) -> Path:
     project.mkdir(parents=True, exist_ok=False)
     lock = load_quartus_lock(root, LOCK)
     (project / 'top.qpf').write_text(f'QUARTUS_VERSION = "{lock.series}";\nPROJECT_REVISION = "{TOP}";\n')
-    text = project_qsf(root, project, build_id, seed, machine, recipe)
+    text = project_qsf(root, project, build_id, seed, recipe)
     if (expected_qsf_sha256 is not None
             and hashlib.sha256(canonical_qsf(text, root, project).encode()).hexdigest() != expected_qsf_sha256):
         raise BuildError('the project QSF differs from the canonical QSF the build record names')
     (project / 'top.qsf').write_text(text)
-    for lane in range(8):
+    for lane in range(ROM_LANES):
         (project / f'zx81_rom_lane{lane}.mif').write_text(blank_mif())
     return project
 
@@ -593,7 +554,7 @@ def clock_evidence(sta: str, fit: str) -> dict:
     return result
 
 
-def fit_evidence(fit: str, machine: Model) -> dict:
+def fit_evidence(fit: str) -> dict:
     mlab = re.search(r'^; Total MLAB memory bits\s*; ([0-9,]+)', fit, re.M)
     if mlab is None or int(mlab.group(1).replace(',', '')) != 0:
         raise BuildError('the ZX81 Quartus lane forbids MLAB memory')
@@ -605,20 +566,18 @@ def fit_evidence(fit: str, machine: Model) -> dict:
         raise BuildError('fit report lacks the Fitter RAM Summary')
     names = [cell.strip() for cell in header.group(1).split(';')]
     rams = [dict(zip(names, row)) for row in _table_rows(fit, 'Fitter RAM Summary')]
-    locations = lane_locations(machine)
     lanes = []
-    for lane, location in enumerate(locations):
+    for lane, location in enumerate(LANE_LOCATIONS):
         found = [ram for ram in rams if f'|zx81_rom_lane_quartus:lane{lane}|' in ram['Name']]
         if (len(found) != 1 or found[0]['Location'] != location or found[0]['M10K blocks'] != '1'
                 or found[0]['MIF'] != f'zx81_rom_lane{lane}.mif' or found[0]['Mode'] != 'ROM'):
             raise BuildError(f'ROM lane {lane} must be one blank M10K ROM at {location}')
         lanes.append({'lane': lane, 'location': location})
-    if any(lane >= machine.rom_lanes for lane in range(8)
-           for ram in rams if f'|zx81_rom_lane_quartus:lane{lane}|' in ram['Name']):
-        raise BuildError('the model builds more ROM lanes than it declares')
+    if sum('|zx81_rom_lane_quartus:' in ram['Name'] for ram in rams) != ROM_LANES:
+        raise BuildError('the fit has more ROM lanes than the core declares')
     for ram in rams:
         if ('|zx81_rom_lane_quartus:' not in ram['Name']
-                and set(locations) & {loc.strip() for loc in ram['Location'].split(',')}):
+                and set(LANE_LOCATIONS) & {loc.strip() for loc in ram['Location'].split(',')}):
             raise BuildError(f'{ram["Name"]} shares a ROM lane block')
     pins = {}
     for row in _table_rows(fit, 'All Package Pins'):
@@ -663,7 +622,7 @@ def canonical_rbf(data: bytes, die=SX120F) -> bytes:
     return canonical
 
 
-def seed_evidence(project: Path, machine: Model) -> dict:
+def seed_evidence(project: Path) -> dict:
     built = project / 'output_files'
     for name in ('top.rbf', 'top.sta.rpt', 'top.fit.rpt'):
         path = built / name
@@ -676,7 +635,7 @@ def seed_evidence(project: Path, machine: Model) -> dict:
     sta = (built / 'top.sta.rpt').read_text(encoding='utf-8', errors='replace')
     fit = (built / 'top.fit.rpt').read_text(encoding='utf-8', errors='replace')
     return {'timing': quartus_timing_summary.validate_timing_report(sta, BuildError),
-            'clocks': clock_evidence(sta, fit), 'fit': fit_evidence(fit, machine),
+            'clocks': clock_evidence(sta, fit), 'fit': fit_evidence(fit),
             'rbf_sha256': sha(rbf)}
 
 
@@ -699,11 +658,11 @@ def decode_rom(rbf: bytes, mapping: dict) -> bytes:
     return bytes(out)
 
 
-def rom_selftest(project: Path, scratch: Path, quartus: Path, env: dict, mapping: dict, machine: Model) -> dict:
+def rom_selftest(project: Path, scratch: Path, quartus: Path, env: dict, mapping: dict) -> dict:
     """Re-assemble the fitted design with a test pattern; the map must describe exactly its change."""
     shutil.copytree(project, scratch)
-    data = pattern_bytes(machine.rom_bytes)
-    for lane in range(machine.rom_lanes):
+    data = pattern_bytes(ROM_BYTES)
+    for lane in range(ROM_LANES):
         (scratch / f'zx81_rom_lane{lane}.mif').write_text(pattern_mif(data[1024 * lane:1024 * (lane + 1)]))
     base = (project / 'output_files/top.rbf').read_bytes()
     tools = quartus.parent
@@ -738,27 +697,21 @@ def netlist_evidence(project: Path, quartus: Path, env: dict, source_root: Path)
     return quartus_vo_evidence.session_display_evidence(netlist.read_text(encoding='utf-8'), source_root)
 
 
-def manifest(record: bytes, payload: Path, rom: dict, machine: Model) -> bytes:
+def manifest(record: bytes, payload: Path, rom: dict) -> bytes:
     fields = json.loads(record)
-    parameters = fields['parameters']
-    if parameters.get('core_id') != machine.core_id or parameters.get('model') != machine.key:
-        raise BuildError('manifest model does not match its build record')
+    if fields['parameters'].get('core_id') != CORE_ID:
+        raise BuildError('manifest core does not match its build record')
     interfaces = [{'id': name, 'major': 1, 'minor': 0, 'required': True} for name in (
         'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports',
-        'fes.audio.pcm-s16-stereo-48k', 'fes.media.zx81-tape')]
-    # ZX80's cassette entry is $0207, the address where ZX81 SAVE completes.
-    # Tape write belongs to the models that run the ZX81 ROM SAVE path.
-    if machine.key != 'zx80':
-        interfaces.append({'id': 'fes.media.zx81-tape-write', 'major': 1, 'minor': 0, 'required': True})
-    interfaces.extend({'id': name, 'major': 1, 'minor': 0, 'required': True} for name in (
-        'fes.memory.hps-ddr', 'fes.video.session-display', 'fes.fabric.video.display-plane'))
+        'fes.audio.pcm-s16-stereo-48k', 'fes.media.zx81-tape', 'fes.media.zx81-tape-write',
+        'fes.persistence.words', 'fes.machine.model', 'fes.memory.hps-ddr', 'fes.video.session-display', 'fes.fabric.video.display-plane')]
     return encode_manifest({
         'format': 3,
-        'core': {'id': machine.core_id, 'name': machine.name, 'description': machine.description,
-                 'version': machine.version},
+        'core': {'id': CORE_ID, 'name': NAME, 'description': DESCRIPTION,
+                 'version': VERSION},
         'target': {'platform': 'de10_nano', 'device': TARGET, 'programming_profile': 'fes-gp-v1'},
         'payload': {'file': 'core.rbf', 'size': payload.stat().st_size, 'sha256': sha(payload)},
-        'abi': {'id': 'fes.computer', 'major': 1, 'minor': 0},
+        'abi': {'id': 'fes.computer', 'major': 1, 'minor': 1},
         'interfaces': interfaces,
         'build': {'id': build_identity(record), 'repository': fields['repository'],
                   'revision': fields['revision'], 'recipe_sha256': fields['recipe_sha256'],
@@ -766,11 +719,10 @@ def manifest(record: bytes, payload: Path, rom: dict, machine: Model) -> bytes:
         'rom': rom})
 
 
-def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2, model='zx81'):
-    machine = model_for(model)
+def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2):
     root = Path(root).resolve()
     require_disk(root)
-    repository, revision = _require_clean_source(root, identity_version=identity_version, model=model)
+    repository, revision = _require_clean_source(root, identity_version=identity_version)
     tools = authenticate_tools(root, cache_root=cache_root)
     database = rom_database(cache_root, root)
     paths = {name: tool.path for name, tool in tools.items()}
@@ -779,21 +731,21 @@ def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2
     with tempfile.TemporaryDirectory(prefix='fes-zx81-quartus-home-') as home:
         env = execution_environment(Path(home), paths)
         execution = execution_inputs(paths, env)
-        record = create_build_record(root, repository, revision, identities, execution=execution, model=model)
+        record = create_build_record(root, repository, revision, identities, execution=execution)
         build_id = build_identity(record)
-        attempts = root / 'build' / f'fes-{machine.key}-quartus' / build_id
+        attempts = root / 'build' / 'fes-zx81-quartus' / build_id
         attempts.mkdir(parents=True, exist_ok=True)
         output = Path(tempfile.mkdtemp(prefix='attempt-', dir=attempts))
         (output / 'build-inputs.json').write_bytes(record)
-        print(f'{machine.core_id} Quartus build {build_id}: {output}', flush=True)
+        print(f'{CORE_ID} Quartus build {build_id}: {output}', flush=True)
         runs = []
-        recipe = selected_recipe(root, machine.core_id)
+        recipe = selected_recipe(root)
         seeds = recipe_seeds(recipe)
         for name, seed in [*(('signoff', seed) for seed in seeds), ('repeat', seeds[0])]:
-            project = write_project(root, output / name / f'seed-{seed}', build_id, seed, machine, recipe,
+            project = write_project(root, output / name / f'seed-{seed}', build_id, seed, recipe,
                                     json.loads(record)['parameters']['quartus_qsf_sha256'])
             compile_project(project, quartus, env)
-            evidence = seed_evidence(project, machine)
+            evidence = seed_evidence(project)
             runs.append({'stage': name, 'seed': seed, **evidence})
             print(f'  {name} seed {seed}: pass, RBF {evidence["rbf_sha256"][:16]}', flush=True)
         signoff = output / 'signoff' / f'seed-{seeds[0]}'
@@ -803,14 +755,14 @@ def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2
         # The package carries the canonical encoding, so the ROM map binds its digest.
         sealed = canonical_rbf(base)
         try:
-            mapping, map_evidence = rom_map.build_rom_map(database, sealed, lane_rows=machine.lane_rows)
+            mapping, map_evidence = rom_map.build_rom_map(database, sealed, lane_rows=rom_map.ZX81_LANE_ROWS)
         except ValueError as error:
             raise BuildError(f'ROM map: {error}') from error
-        if mapping['source_size'] != machine.rom_bytes:
-            raise BuildError(f'{machine.core_id} ROM map is {mapping["source_size"]} bytes, not {machine.rom_bytes}')
-        selftest = rom_selftest(signoff, output / 'rom-selftest', quartus, env, mapping, machine)
+        if mapping['source_size'] != ROM_BYTES:
+            raise BuildError(f'{CORE_ID} ROM map is {mapping["source_size"]} bytes, not {ROM_BYTES}')
+        selftest = rom_selftest(signoff, output / 'rom-selftest', quartus, env, mapping)
         session = netlist_evidence(signoff, quartus, env, root)
-        if (create_build_record(root, repository, revision, identities, execution=execution, model=model) != record
+        if (create_build_record(root, repository, revision, identities, execution=execution) != record
                 or execution_inputs(paths, env) != execution
                 or authenticate_tools(root, cache_root=cache_root) != tools
                 or rom_database(cache_root, root) != database):
@@ -821,13 +773,13 @@ def build(root=ROOT, *, package_output=None, cache_root=None, identity_version=2
             raise BuildError('ROM map does not bind the sealed payload')
         map_bytes = (json.dumps(mapping, sort_keys=True, separators=(',', ':')) + '\n').encode()
         (output / 'rom-map.json').write_bytes(map_bytes)
-        rom = {'id': machine.rom_id, 'role': 'firmware', 'source_size': machine.rom_bytes,
+        rom = {'id': ROM_ID, 'role': 'firmware', 'source_size': ROM_BYTES,
                'file': 'rom-map.json', 'size': len(map_bytes), 'sha256': hashlib.sha256(map_bytes).hexdigest()}
-        encoded = manifest(record, payload, rom, machine)
+        encoded = manifest(record, payload, rom)
         (output / 'manifest.toml').write_bytes(encoded)
         (output / 'build-summary.json').write_text(json.dumps({
             'classification': 'installable-quartus-package', 'build_id': build_id, 'revision': revision,
-            'core_id': machine.core_id, 'model': machine.key, 'seeds': list(seeds), 'runs': runs,
+            'core_id': CORE_ID, 'seeds': list(seeds), 'runs': runs,
             'repeat_rbf_sha256': runs[-1]['rbf_sha256'], 'payload_sha256': sha(payload),
             'payload_encoding': 'canonical compressed re-encoding of the seed-1 Quartus RBF (same CRAM)',
             'rom_map': map_evidence, 'rom_selftest': selftest,
@@ -845,22 +797,21 @@ def main(argv=None):
     parser.add_argument('--package-output', type=Path)
     parser.add_argument('--cache-root', type=Path)
     parser.add_argument('--identity-version', type=int, choices=(2,), default=2)
-    parser.add_argument('--model', choices=tuple(MODELS), default='zx81', help='zx81, zx80, ts1000 or ts1500')
     args = parser.parse_args(argv)
     install_termination_handler()
     try:
         package = build(args.root, package_output=args.package_output, cache_root=args.cache_root,
-                        identity_version=args.identity_version, model=args.model)
+                        identity_version=args.identity_version)
     except Terminated as stop:
-        print(f'build-fes-zx81-quartus: FAILED {args.model}: {stop}', file=sys.stderr, flush=True)
+        print(f'build-fes-zx81-quartus: FAILED: {stop}', file=sys.stderr, flush=True)
         return 128 + stop.signum
     except KeyboardInterrupt:
-        print(f'build-fes-zx81-quartus: FAILED {args.model}: interrupted', file=sys.stderr, flush=True)
+        print(f'build-fes-zx81-quartus: FAILED: interrupted', file=sys.stderr, flush=True)
         return 128 + signal.SIGINT
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        print(f'build-fes-zx81-quartus: FAILED {args.model}: {error}', file=sys.stderr, flush=True)
+        print(f'build-fes-zx81-quartus: FAILED: {error}', file=sys.stderr, flush=True)
         return 1
-    print(f'build-fes-zx81-quartus: FINISHED {args.model}: {package}', flush=True)
+    print(f'build-fes-zx81-quartus: FINISHED: {package}', flush=True)
     return 0
 
 

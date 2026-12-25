@@ -5,8 +5,8 @@
 // border and AY state and all RAM at the first opcode fetch from real memory,
 // and that the restored program then runs.
 //
-// usage: Vspectrum_sim_top stream.bin expect.txt banks.bin
-//        Vspectrum_sim_top --refuse stream.bin
+// usage: Vspectrum_sim_top MODEL [--turbo] stream.bin expect.txt banks.bin
+//        Vspectrum_sim_top MODEL --refuse stream.bin
 // expect.txt holds "name hex" lines; "banks n..." gives the order of the
 // 16 KiB banks in banks.bin, and "marker bank offset value" a byte the
 // restored program writes. --refuse checks that a stream of a class this
@@ -32,12 +32,10 @@
 
 namespace {
 
-#ifndef SPECTRUM_MODEL_NAME
-#define SPECTRUM_MODEL_NAME "48K"
-#endif
+const SpectrumModel* model = nullptr;
 
 [[noreturn]] void fail(const std::string& message) {
-    std::cerr << "fes.spectrum " SPECTRUM_MODEL_NAME " snapshot: " << message << '\n';
+    std::cerr << "fes.spectrum " << (model ? model->name : "?") << " snapshot: " << message << '\n';
     std::exit(EXIT_FAILURE);
 }
 
@@ -55,6 +53,9 @@ std::vector<uint8_t> read_file(const char* path) {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
+    require(argc > 1, "no model");
+    model = &spectrum_model(argv[1]);
+    --argc, ++argv;
     // --turbo runs every T state in turbo; the results must not change.
     const bool turbo = argc > 1 && std::string(argv[1]) == "--turbo";
     if (turbo) --argc, ++argv;
@@ -87,6 +88,7 @@ int main(int argc, char** argv) {
 
     Vspectrum_sim_top dut;
     auto& root = *dut.rootp;
+    dut.model = model->number;
     std::mt19937 random(1084);
     size_t pos = 0;
     uint64_t clocks = 0;
@@ -129,7 +131,7 @@ int main(int argc, char** argv) {
             require(!root.MACHINE(restoring) && !root.MACHINE(restore_reset), "restored a stream of another class");
         }
         require(root.MACHINE(deck_ready), "the deck did not get the refused stream");
-        std::cout << "fes.spectrum " SPECTRUM_MODEL_NAME " snapshot: refused a stream of another class\n";
+        std::cout << "fes.spectrum " << (model ? model->name : "?") << " snapshot: refused a stream of another class\n";
         return 0;
     }
     const uint64_t limit = 200000000ULL;
@@ -142,7 +144,7 @@ int main(int argc, char** argv) {
     // The first opcode fetch from real memory.
     while (root.MACHINE(cpu_m1_n) && clocks < limit) clock();
     require(!root.MACHINE(cpu_m1_n), "no fetch after the restore");
-    std::cout << "fes.spectrum " SPECTRUM_MODEL_NAME " snapshot: restored " << stream.size()
+    std::cout << "fes.spectrum " << (model ? model->name : "?") << " snapshot: restored " << stream.size()
               << " stream bytes in " << (clocks - started) << " clocks\n";
 
     auto check = [&](const std::string& name, unsigned got) {
@@ -173,15 +175,11 @@ int main(int argc, char** argv) {
         check("im", root.ENGINE(im));
         check("iff1", root.ENGINE(iff1));
         check("border", root.MACHINE(border_q));
-#if defined(SPECTRUM_MODEL_128K) || defined(SPECTRUM_MODEL_PLUS3) || defined(SPECTRUM_MODEL_PENTAGON)
-        check("p7ffd", root.MACHINE(port_7ffd));
-        auto ay = [&](unsigned r) { return root.MACHINE(psg__DOT__ay__DOT__registers)[r]; };
+        if (model->paged()) check("p7ffd", root.MACHINE(port_7ffd));
+        auto ay = [&](unsigned r) { return root.MACHINE(ay__DOT__registers)[r]; };
         if (expect.count("ay0"))
             for (unsigned r = 0; r < 16; ++r) check("ay" + std::to_string(r), ay(r));
-#endif
-#ifdef SPECTRUM_MODEL_PLUS3
-        check("p1ffd", root.MACHINE(port_1ffd));
-#endif
+        if (model->number == 2) check("p1ffd", root.MACHINE(port_1ffd));
         for (size_t i = 0; i < bank_order.size(); ++i) {
             const uint8_t* memory = spectrum_ram_bank(root, bank_order[i]);
             require(memory != nullptr, "no RAM bank " + std::to_string(bank_order[i]));
@@ -216,6 +214,6 @@ int main(int argc, char** argv) {
     while (root.MACHINE(cpu_m1_n) && clocks < limit) clock();
     require(!root.MACHINE(cpu_m1_n), "no fetch after the repeated restore");
     check_restored();
-    std::cout << "fes.spectrum " SPECTRUM_MODEL_NAME " snapshot: registers, paging, AY and RAM restored; program ran and restored again after reset\n";
+    std::cout << "fes.spectrum " << (model ? model->name : "?") << " snapshot: registers, paging, AY and RAM restored; program ran and restored again after reset\n";
     return 0;
 }

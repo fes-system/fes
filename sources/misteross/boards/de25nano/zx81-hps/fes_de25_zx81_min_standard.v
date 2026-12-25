@@ -165,7 +165,11 @@ module fes_de25_zx81_min_standard #(
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
     (* preserve, noprune *) reg crop_960_sys = 1'b0;
-    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    // Its clear is built in logic: Quartus otherwise puts display_request on the
+    // register clears here and in the mailbox in opposite polarities, which
+    // signoff refuses (LNT-30023).
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg cpu_hdmi_resp_valid = 1'b0;
+    reg cpu_hdmi_resp_error = 1'b0;
     reg [15:0] cpu_hdmi_resp_data = 16'd0;
     always @(posedge clk_sys or negedge reset_n) begin
         if (!reset_n) begin
@@ -230,14 +234,7 @@ module fes_de25_zx81_min_standard #(
         .FIRMWARE_INIT(FIRMWARE_INIT),
         .CLOCK_NUMERATOR(13),
         .CLOCK_DENOMINATOR(200),
-`ifdef ZX81_MODEL_ZX80
-`ifndef FES_COMPUTER_ZX81_TAPE_MAX_BYTES
-`error "FES_COMPUTER_ZX81_TAPE_MAX_BYTES is not defined; UNIT0_MAX would underflow"
-`endif
-        .UNIT0_MAX(`FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1)
-`else
         .UNIT0_MAX(`FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES)
-`endif
     ) core (
         .clk_sys(clk_sys), .reset_hold(core_reset_hold),
         .gpo(gpo), .gpi(gpi), .exec_reset(exec_reset),

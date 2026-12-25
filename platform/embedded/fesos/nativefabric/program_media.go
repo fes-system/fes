@@ -303,7 +303,11 @@ func (p *programService) setupStandardCore(
 				} else if loadErr != nil && !errors.Is(loadErr, packagestore.ErrState) {
 					return loadErr
 				}
-				if err := c.RestoreData(ctx, layout, p.settings.machineWords(canonicalLayoutID, words)); err != nil {
+				words = p.settings.machineWords(canonicalLayoutID, words)
+				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
+					words = p.settings.mediaModel(program, p.activeMediaPaths[0], words)
+				}
+				if err := c.RestoreData(ctx, layout, words); err != nil {
 					return fmt.Errorf("restore-data: %w", err)
 				}
 				p.dataLayout = layout
@@ -319,6 +323,14 @@ func (p *programService) setupStandardCore(
 					}
 				}
 			}
+		}
+	}
+
+	if caps&cg.FesComputerCapabilityMachineModel != 0 {
+		// A first tape loads straight after a Hold, and restoring the model came
+		// between. A repeated Hold keeps the restored words.
+		if err := c.Hold(ctx); err != nil {
+			return err
 		}
 	}
 

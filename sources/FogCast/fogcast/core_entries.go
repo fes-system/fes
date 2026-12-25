@@ -256,11 +256,13 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 		return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
 	var current *CoreCompatibility
+	var selected catalog.CoreEntry
 	if gameID != "" {
 		entry, err := store.CoreEntry(ctx, gameID)
 		if err != nil {
 			return catalog.CoreEntry{}, mapCoreEntryError(err)
 		}
+		selected = entry
 		if entry.PackageID != expected {
 			return catalog.CoreEntry{}, mapCoreEntryError(catalog.ErrCoreEntryConflict)
 		}
@@ -377,6 +379,9 @@ func (s *Service) writeCoreEntryLocked(ctx context.Context, gameID, title, expec
 			return catalog.CoreEntry{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 		}
 	} else {
+		if family, ok := familyModelFor(current.Descriptor, check.Descriptor); ok {
+			return s.moveCoreEntryLocked(ctx, selected, family, *current, check)
+		}
 		entry, err = store.SelectCoreEntry(ctx, gameID, check.Descriptor.Core.ID, expected, id)
 	}
 	return entry, mapCoreEntryError(err)

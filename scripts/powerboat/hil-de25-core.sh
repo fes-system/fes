@@ -277,6 +277,15 @@ if [[ " ${CORE_IDS[*]}" = *" mister."* ]] &&
    ! python3 "$SMOKE_TOOLS/powerboat/de25_hil_games.py" --out "$HIL_GAMES" "${CORE_IDS[@]}" >"$D/logs/games.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "could not stage the test games: $(tail -n 1 "$D/logs/games.log")"; exit 3
 fi
+# A native family's own free ROM image, if it has one, starts its cores
+# (docs/native-core-repos.md). Other packages keep hil_rom.py's table.
+SMOKE_ROMS=$TMPDIR_PATH/smoke-roms; mkdir -p "$SMOKE_ROMS"
+for i in "${!PKGS[@]}"; do
+  tar -xOf "${PKGS[$i]}" manifest.toml | grep '^repository = "https://github.com/fes-system/fes-' >/dev/null || continue
+  if ! python3 "$SMOKE_TOOLS/native_core.py" smoke-rom --package "${PKGS[$i]}" --output "$SMOKE_ROMS/${CORE_IDS[$i]}" >"$D/logs/smoke-rom.log" 2>&1; then
+    echo NOTSTARTED > "$D/verdict"; echo "could not fetch the smoke ROM of ${CORE_IDS[$i]}: $(tail -n 1 "$D/logs/smoke-rom.log")"; exit 3
+  fi
+done
 if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   SMOKE_DRIVER=$TMPDIR_PATH/hil-de25-core.py
   cp "$Q/hilcore.py" "$SMOKE_DRIVER"
@@ -299,7 +308,8 @@ for old_home, new_home, err in (
     s=s.replace(old_home,new_home,1)
 # The deployed smoke driver iterates the descriptor's ROM set. Check the
 # bundled default for the named XT ROM, while leaving its ordinary ROM plan
-# in place for every other core and ROM.
+# in place for every other core and ROM. A native family's smoke ROM joins the
+# plan's table for its own core only, and never replaces an entry there.
 old_rom = '        plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)'
 new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == "pcxt-firmware":
             import runpy
@@ -312,6 +322,11 @@ new_rom = """        if entry.get("core_id") == "fes.pcxt-dos" and rom["id"] == 
                 raise RuntimeError("FES XT firmware default missing or differs from the staged image")
             plan = None
         else:
+            smoke_rom = Path(os.environ.get("C_SMOKE_ROM") or "/nonexistent")
+            if smoke_rom.is_file():
+                import hashlib
+                hil_rom.SOURCES.setdefault(entry.get("core_id"),
+                    (str(smoke_rom), hashlib.sha256(smoke_rom.read_bytes()).hexdigest()))
             plan = hil_rom.rom_plan({"rom": rom}, entry.get("core_id"), current)"""
 if old_rom not in s: raise SystemExit('HIL smoke ROM plan changed')
 s=s.replace(old_rom, new_rom, 1)
@@ -1064,7 +1079,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_SMOKE_ROM="$SMOKE_ROMS/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

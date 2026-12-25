@@ -615,7 +615,7 @@ SHARED_RTL = {
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
-    'fes_machine_model.sv': ('zx81', 'pc386'),
+    'fes_machine_model.sv': ('zx81', 'spectrum', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
@@ -758,8 +758,7 @@ def fpga_cores(path):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
-            if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
-                        'zx81_top.v'):
+            if name in ('fes_zx81_core.v', 'zx81_machine_clock.v', 'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
         if parts[2] == 'zx81':
             # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.

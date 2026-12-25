@@ -29,9 +29,6 @@ LOCK_SHA256 = {
     "fes.menu": "e95ab7c3dd264398eda645675491c30c551929f3219140b6478c514291184df9",
     "fes.pong": "42b8339d41ceda12458dec22ba17cab0771f287c92712b25da06f558ecb6e2db",
     "fes.zx81": "8352a641e8877c352e4fb565c46d4a823ce39a53a874635ef582d76e73dfea42",
-    "fes.zx80": "8352a641e8877c352e4fb565c46d4a823ce39a53a874635ef582d76e73dfea42",
-    "fes.ts1000": "8352a641e8877c352e4fb565c46d4a823ce39a53a874635ef582d76e73dfea42",
-    "fes.ts1500": "8352a641e8877c352e4fb565c46d4a823ce39a53a874635ef582d76e73dfea42",
     "fes.coleco": "fa4b47238af9b0ad05b7773d1af55392c12cf1fdef583e938f18553dbe0143c5",
     "fes.sms": "324c362d51f49f3500bc27c6e8aef7b81cbd5f521352fe1c32020a8056772640",
     "fes.sg1000": "324c362d51f49f3500bc27c6e8aef7b81cbd5f521352fe1c32020a8056772640",
@@ -43,9 +40,6 @@ LOCK_SHA256 = {
     "fes.c64c": "26df6a78d9de0ab15e2fe8b81e94c4be6c896eaaa5b46813a49a3cb07d9ee97b",
     "fes.c64c-ntsc": "26df6a78d9de0ab15e2fe8b81e94c4be6c896eaaa5b46813a49a3cb07d9ee97b",
     "fes.spectrum": "adfc45aebd07d4dbae3591c4ff2c12b72886dfdb458f6727cd19f540d7be3e1d",
-    "fes.spectrum128": "adfc45aebd07d4dbae3591c4ff2c12b72886dfdb458f6727cd19f540d7be3e1d",
-    "fes.spectrum-plus3": "adfc45aebd07d4dbae3591c4ff2c12b72886dfdb458f6727cd19f540d7be3e1d",
-    "fes.pentagon": "adfc45aebd07d4dbae3591c4ff2c12b72886dfdb458f6727cd19f540d7be3e1d",
     "fes.riscv": "cae23b60814676c1b01a1402911a420842079f88ac0edc3e94da7aed085b5b74",
     "fes.ramtest": "710e2afc964f05c5560e276e6acb05c72c7a9e47c033e3ddf7cbbd3e43ad4838",
     "fes.atari-st": "25188e8604ef6d7df4f3805eed967ff87bf796a52273b4042e1bd64fad6c423a",
@@ -73,7 +67,6 @@ FLAGS_SHA256 = {
     94: "f41b404f5bdb3aa86ec61c4012b8508ef6685c069f31ebd9e0b968bc263fa5a8",
 }
 ZX81_FLAGS_SHA256 = "0d8e2411d19f74c2af22177bb9c5836ab7cb0e7713e5931f0eca7b0b11914d7e"
-ZX81_FAMILY = {"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}
 
 # The source-declared additions to the 105-option set, independently checked
 # against the pinned nextpnr declarations.
@@ -128,9 +121,6 @@ GOLDENS = {
     "fes.menu": ("4919e1c1e6b21cd7734b292479f2e767236106859689d3886e68836b3d48651e", "f8c7b9761fd3c4d2951552d32230161c130df9549a60ea3f4ec3ec69a7c754a0"),
     "fes.pong": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
     "fes.zx81": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
-    "fes.zx80": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
-    "fes.ts1000": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
-    "fes.ts1500": ("9bc04386391dad1f1991315d44866f283758dfe5fe1d421af5eab848832c8340", "1a99f0e9f4026971913ec926e4836f3ed84f5cd1de3bc55e233beb3c677f0d95"),
     "fes.coleco": ("5a6fccb367857e0282be870b60298989f1d845023f9198e79d979e06755c927d", "93de0822ff64f833c8e571cf08b0b7d312f005bde176ad43d308c3f7ec2142af"),
     "fes.sms": ("aaa419748321cab16db125a53dd74b54c0240bb5a021b32a3db417b56543bfe5", "9f5b6f7ee3c682d7927ee0ceb03bd307f891431c209d88aa12ac20004cf97126"),
     "fes.sg1000": ("0faae72f9ba02b06832ddf7b537823c87bc61acf31672e43bb9da36a6abd66e1", "abe6012bd8052f8814e813182b95509c08ff3c906e3f926a1c0edb49f4982b85"),
@@ -142,9 +132,6 @@ GOLDENS = {
     "fes.c64c": ("9018016f8b5d4280c4924277838cc03b24fca66ca45826460106c87c8cb4da14", "e68703d71dad0f79be4986ab4f7275589fe807f7750a649f3f324511bbf92fa3"),
     "fes.c64c-ntsc": ("8753f73ce7d9f82b00fbc0f1cf567608eb1969655c745b96472f8e7d0f040bce", "bb127cdc0c186d0bf27771be87423f54d716d7e99fa769b02c793463fe0c68aa"),
     "fes.spectrum": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
-    "fes.spectrum128": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
-    "fes.spectrum-plus3": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
-    "fes.pentagon": ("09c8a0e75e87113ac9cfd5a05071d62431ce8427b4d7b95c38897d5e95305c29", "df1e8572d39b1baa8febcd96bee550765c2d5451b27baea60682e52a5d87f21d"),
     "fes.riscv": ("c7be1fd18e5fea4deb93dc7247e759409c802db3073e11659ac591ddb68b589b", "213407fd4fd731c94a022df86b5460388dd691a54d5f7cb390cd2e5c0e80126a"),
     "fes.ramtest": ("62b947223d9e20cb1af3487195fc7a6f48857bffe8db866c8f380a79526b05fb", "d8f137bf8876df73c2f88cc42f82f5f65219537ec8b413ff2178d3580d01b3da"),
     "fes.atari-st": ("024942708300607968eb887324d48912d50c96634fe7ea0cd1a74d16776dbfd0", "31597590be7e868a81521a62ceaa190e7af72dfffc106b9c5898646ea56e040a"),
@@ -157,9 +144,6 @@ ARGV_MATRIX_GOLDENS = {
     "fes.menu": "349d06a09bf76fc03a01c417b32e1560472b438ebe57c7cfb6459d969da17a3a",
     "fes.pong": "177f0476e55e89727fd172de68e2a08b4c684e2a0c99184e4330acfaa4efa85c",
     "fes.zx81": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",
-    "fes.zx80": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",
-    "fes.ts1000": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",
-    "fes.ts1500": "949fc3d65ea57966453b12b924c229f30974afb83311d95e0d1cdd544d529a16",
     "fes.coleco": "7bde18f0254f40a680638a4476839141eaf65ffbf2a0bf7069cec059332f9439",
     "fes.sms": "f1c5c9118f716306b8493bccb3d24c1bec6ce5d20ea4c942b618c7aa728499bb",
     "fes.sg1000": "e67b5e8e63cf0c3ba560d58c04167361d95e2cf3d653d1d1ff42524fdea9d7fb",
@@ -171,9 +155,6 @@ ARGV_MATRIX_GOLDENS = {
     "fes.c64c": "22f5c658b5f1cf5d1d055da69614ffea9f094cd66853e1642a1a390b4818e739",
     "fes.c64c-ntsc": "72dc7da2638d75e02a8fc08d461a751d8ff5843269e0461eb57bfb1806e72a69",
     "fes.spectrum": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
-    "fes.spectrum128": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
-    "fes.spectrum-plus3": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
-    "fes.pentagon": "e3836e041f0ebefcf4eeff1c8969849321ce5f9ada1ed30e499cc2064febe060",
     "fes.riscv": "177f0476e55e89727fd172de68e2a08b4c684e2a0c99184e4330acfaa4efa85c",
     "fes.ramtest": "8a235db200c3473b4952b729fef5e314dc556992ea1a9c42914893c6e3c3c9cc",
     "fes.atari-st": "36c86eaedd189ac95d79f18c08cd140d6def21d83613e863d6dae20567ab6d84",
@@ -212,7 +193,7 @@ def _legacy_argv(core_id, recipe, *, slot=SLOT, synth=SYNTH, output=OUTPUT,
                         "--detailed-timing-report"))
         if recipe["gpu_device"] == "lease":
             command.extend(("--gpu-device", "0"))
-    if core_id in ZX81_FAMILY or core_id in {"fes.c64c-ntsc", "fes.c64-pal-n"}:
+    if core_id in {"fes.zx81", "fes.c64c-ntsc", "fes.c64-pal-n"}:
         command.append("--arrival-pin-assignment")
     return command
 
@@ -298,7 +279,7 @@ class PnrRecipeTests(unittest.TestCase):
                 self.assertEqual(pnr_recipe.nextpnr_pin(core_id), pin)
                 if core_id == "fes.coleco":
                     option_count = 107
-                elif core_id in {"fes.pong", "fes.riscv", "fes.atari-st", "fes.c64c-ntsc", "fes.c64-pal-n"} | ZX81_FAMILY:
+                elif core_id in {"fes.zx81", "fes.pong", "fes.riscv", "fes.atari-st", "fes.c64c-ntsc", "fes.c64-pal-n"}:
                     option_count = 105
                 else:
                     option_count = 96
@@ -312,7 +293,7 @@ class PnrRecipeTests(unittest.TestCase):
         quartus = {entry["core_id"] for entry in registry["recipes"]
                    if entry.get("toolchain") == "quartus" and entry.get("board", "de10-nano") == "de10-nano"}
         names = [entry["core_id"] for entry in advisory["recipes"]]
-        self.assertEqual(names, ["fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"])
+        self.assertEqual(names, ["fes.zx81"])
         self.assertLessEqual(set(names), quartus)
         for core_id in names:
             self.assertEqual(pnr_recipe.lock_path(ROOT / "sources/misteross", core_id),
@@ -322,7 +303,7 @@ class PnrRecipeTests(unittest.TestCase):
             fake.mkdir()
             (fake / "core-recipes.toml").write_bytes((ROOT / "config/core-recipes.toml").read_bytes())
             text = (ROOT / "config/advisory-pnr-recipes.toml").read_text()
-            (fake / "advisory-pnr-recipes.toml").write_text(text.replace('core_id = "fes.ts1500"', 'core_id = "fes.pong"', 1))
+            (fake / "advisory-pnr-recipes.toml").write_text(text.replace('core_id = "fes.zx81"', 'core_id = "fes.pong"', 1))
             with patch.object(pnr_recipe, "REGISTRY", fake / "core-recipes.toml"):
                 with self.assertRaisesRegex(pnr_recipe.RecipeError, "registered DE10 Quartus row"):
                     pnr_recipe._registry()
@@ -582,7 +563,7 @@ class PnrRecipeTests(unittest.TestCase):
                 self.assertEqual(pnr_recipe.recipe_digest(core_id), recipe_sha)
                 flags_sha = hashlib.sha256(json.dumps(
                     recipe["flags"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-                expected_flags_sha = (ZX81_FLAGS_SHA256 if core_id in ZX81_FAMILY or core_id in {"fes.c64c-ntsc", "fes.c64-pal-n"} else
+                expected_flags_sha = (ZX81_FLAGS_SHA256 if core_id in {"fes.zx81", "fes.c64c-ntsc", "fes.c64-pal-n"} else
                                       FLAGS_SHA256[len(recipe["flags"])])
                 self.assertEqual(flags_sha, expected_flags_sha)
                 weights = tuple(dict.fromkeys((*recipe["timing_weights"], *recipe["search_weights"])))

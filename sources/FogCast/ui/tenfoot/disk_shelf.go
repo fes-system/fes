@@ -108,7 +108,7 @@ func (a *App) openDiskShelfLocked(action rooms.Action) {
 	a.resetCoreLibraryLocked()
 	s := &a.coreLibrary
 	s.HardwareMode = "disk-shelf"
-	s.HardwareCoreID, s.HardwarePackageID = action.CoreID, action.PackageID
+	s.HardwarePackageID = action.PackageID
 	s.Shelf = diskShelfState{CoreID: action.CoreID, PackageID: action.PackageID}
 	a.loadDiskShelfLocked("Looking at your disks…", "")
 }

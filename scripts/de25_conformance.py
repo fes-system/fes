@@ -7,7 +7,7 @@ taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
 FogCast CLI commands (a fixture:<name> argument is that fixture's path, a
 game:<name> argument a file of the core's staged test game), pad buttons,
-and reads from the host API.  A step
+and host API steps, which read a path or put a JSON body to it.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
@@ -17,7 +17,8 @@ tone, which checks the machine's audio rate).  Sound marked "required" fails
 the step when none could be recorded; otherwise a run on network capture skips
 the sound check when the package streams none.
 
-Every fes.media.*, fes.mouse.* and fes.audio.* interface the package declares must be
+Every fes.media.*, fes.mouse.*, fes.audio.* and fes.machine.* interface the package
+declares must be
 covered by a step, or named not_applicable with the reason.  Interfaces
 nobody covers are listed as pending, so a missing check is visible rather
 than silently passing.
@@ -54,7 +55,7 @@ import de25_boot_screen  # noqa: E402
 SPEC = Path(__file__).resolve().parent.parent / "config" / "de25-conformance.json"
 MISTEROSS = SPEC.parent.parent / "sources" / "misteross"
 HID_BASE = 0x1000
-COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.")
+COVERED_PREFIXES = ("fes.media.", "fes.mouse.", "fes.audio.", "fes.machine.")
 
 # USB HID keyboard usages (page 0x07).
 USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
@@ -114,24 +115,17 @@ def zx81_text(text: str) -> bytes:
     return bytes(out)
 
 
-def zx81_p(message: str, collapsed: bool = True) -> bytes:
+def zx81_p(message: str) -> bytes:
     """A program-less ZX81 .p whose saved display holds `message` on line 0.
 
     LOAD restores the display file, so the message is on screen once the
-    tape has loaded.  The file is memory 0x4009..E_LINE-1.  By default the
-    display is collapsed (the message, then 23 empty lines), as a 1 KiB ZX81
-    saves it: a full 793-byte display fills a 1 KiB machine, which then
-    refuses keys.  The 16 KiB TS1500 showed a blank screen after loading the
-    collapsed tape on Kit D25, so its tape carries the full display
-    (collapsed=False), which it loads.
+    tape has loaded.  The file is memory 0x4009..E_LINE-1.  It carries the full
+    793-byte display a 16 KiB machine saves.
     """
     d_file = 0x407D
-    if collapsed:
-        display = bytearray([0x76]) + zx81_text(message) + b"\x76" + b"\x76" * 23
-    else:
-        display = bytearray([0x76])
-        for row in range(24):
-            display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
+    display = bytearray([0x76])
+    for row in range(24):
+        display += (zx81_text(message) if row == 0 else b"").ljust(32, b"\x00") + b"\x76"
     vars_ = d_file + len(display)
     e_line = vars_ + 1
     sv = bytearray()
@@ -859,7 +853,6 @@ KEY_GAP = 0.15
 
 FIXTURES = {
     "zx81-fes-tape-ok.p": lambda: zx81_p("FES TAPE OK"),
-    "zx81-fes-tape-ok-full.p": lambda: zx81_p("FES TAPE OK", collapsed=False),
     "zx80-fes-tape-ok.o": lambda: zx80_o("FES TAPE OK"),
     "spectrum-fes-tape-ok.tap": lambda: spectrum_tap("FES TAPE OK"),
     "spectrum-fes-tape-pulses.pzx": lambda: spectrum_pzx("FES TAPE PULSES OK"),
@@ -890,34 +883,6 @@ def load_spec(path: Path = SPEC) -> dict:
     spec = json.loads(path.read_text())
     if spec.get("format") != 1 or not isinstance(spec.get("cores"), dict):
         raise ValueError("unsupported conformance spec")
-    # A model that runs another core's steps names it: {"same_as": core}.  It
-    # may swap fixtures those steps use: {"same_as": core, "fixtures": {old: new}}.
-    declared = dict(spec["cores"])
-    for core, entry in declared.items():
-        if "same_as" in entry:
-            base = declared.get(entry["same_as"])
-            swap = entry.get("fixtures", {})
-            if (set(entry) - {"same_as", "fixtures"} or not isinstance(base, dict) or "same_as" in base
-                    or not isinstance(swap, dict)):
-                raise ValueError(f"{core}: same_as names one core with steps of its own, and only fixtures besides")
-            for old, new in swap.items():
-                if new not in FIXTURES:
-                    raise ValueError(f"{core}: unknown fixture {new}")
-                used = [s for s in base["steps"] if old in s.get("media", [])[1:]
-                        or f"fixture:{old}" in s.get("cli", [])]
-                if not used:
-                    raise ValueError(f"{core}: {entry['same_as']} uses no fixture {old}")
-            if not swap:
-                spec["cores"][core] = base
-                continue
-            entry = json.loads(json.dumps(base))
-            for step in entry["steps"]:
-                if "media" in step:
-                    step["media"] = [step["media"][0]] + [swap.get(a, a) for a in step["media"][1:]]
-                if "cli" in step:
-                    step["cli"] = [f"fixture:{swap[a[8:]]}" if a.startswith("fixture:") and a[8:] in swap else a
-                                   for a in step["cli"]]
-            spec["cores"][core] = entry
     for core, entry in spec["cores"].items():
         gap = entry.get("key_gap", KEY_GAP)
         if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not KEY_GAP <= gap <= 2:
@@ -942,7 +907,9 @@ def load_spec(path: Path = SPEC) -> dict:
             if len(actions) != 1:
                 raise ValueError(f"{core}: each step does exactly one of keys, pad, mouse, media, cli or api")
             if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
-                raise ValueError(f"{core}: an api step reads one /api/v1/ path")
+                raise ValueError(f"{core}: an api step names one /api/v1/ path")
+            if "put" in step and ("api" not in step or not isinstance(step["put"], dict)):
+                raise ValueError(f"{core}: put is the JSON body of an api step")
             # A text: token may name a run variable ({stamp}); check it spelled
             # with a digit in each variable's place.
             for token in expand_keys([re.sub(r"\{[a-z_]+\}", "0", t) for t in step.get("keys", [])]):
@@ -1253,11 +1220,11 @@ class Host:
         self.api, self.fogcast, self.out = api.rstrip("/"), fogcast, out
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def req(self, path: str, data: dict | None = None, timeout: float = 45) -> dict:
+    def req(self, path: str, data: dict | None = None, timeout: float = 45, method: str | None = None) -> dict:
         body = None if data is None else json.dumps(data).encode()
         headers = {} if data is None else {"Content-Type": "application/json"}
         try:
-            with self.opener.open(urllib.request.Request(self.api + path, data=body, headers=headers),
+            with self.opener.open(urllib.request.Request(self.api + path, data=body, headers=headers, method=method),
                                   timeout=timeout) as r:
                 raw = r.read(1 << 20)
         except urllib.error.HTTPError as e:
@@ -1641,7 +1608,11 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     detail.append(f"{' '.join(args[:1] + [Path(a).name for a in args[1:]])} rc={rc} {text[:160]}")
                 elif "api" in step:
                     path = step["api"].format(**variables)
-                    value = host.req(path)
+                    if "put" in step:
+                        body = {k: v.format(**variables) if isinstance(v, str) else v for k, v in step["put"].items()}
+                        value = host.req(path, body, method="PUT")
+                    else:
+                        value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
                         bound = reply_field(value, field) if ok else ""
@@ -1666,7 +1637,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         variables[expect["saved_tape"]] = new[-1] if new else ""
                         ok = ok and bool(new)
                         detail.append(f"saved tapes {len(saved)}, new {len(new)}")
-                    detail.append(f"GET {path} {json.dumps(value)[:160]}")
+                    detail.append(f"{'PUT' if 'put' in step else 'GET'} {path} {json.dumps(value)[:160]}")
                 else:
                     args = []
                     for arg in step["cli"]:

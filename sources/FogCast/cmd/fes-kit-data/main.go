@@ -15,7 +15,7 @@ import (
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare|expand-status|expand|identity|provision")
+		fmt.Fprintln(os.Stderr, "usage: fes-kit-data status|mount|prepare|detach|expand-status|expand|identity|provision")
 		os.Exit(2)
 	}
 	var err error
@@ -71,6 +71,8 @@ func main() {
 				Corrupt bool `json:"corrupt"`
 			}{gate.Trial, gate.Pending, gate.Corrupt})
 		}
+	case "detach":
+		err = appliancedata.Detach(appliancedata.ProductionConfig())
 	case "mount", "prepare":
 		var result appliancedata.Result
 		cfg := appliancedata.ProductionConfig()
@@ -78,6 +80,14 @@ func main() {
 			result, err = appliancedata.Mount(cfg)
 		} else {
 			result, err = appliancedata.Prepare(cfg)
+		}
+		if err == nil && result.Skipped == appliancedata.SkipDamaged {
+			err = appliancedata.ErrVolumeDamaged
+		}
+		if appliancedata.Damaged(err) {
+			// The supervisor starts the factory software for this one code.
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(5)
 		}
 		if err == nil && result.Skipped != "" {
 			fmt.Fprintf(os.Stderr, "data unavailable: %s\n", result.Skipped)

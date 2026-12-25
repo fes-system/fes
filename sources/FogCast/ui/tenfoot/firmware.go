@@ -228,6 +228,10 @@ func (a *App) firmwarePickerRequiredSizeLocked() int64 {
 	return 0
 }
 
+func (a *App) firmwarePickerSizeTextLocked() string {
+	return protocol.ROMFileSizeText(a.firmwarePickerGame.ROMID, a.firmwarePickerRequiredSizeLocked())
+}
+
 func (a *App) firmwarePickerTitleLocked() string {
 	if a.entryFirmwarePickerLocked() {
 		return "Import package firmware"
@@ -237,7 +241,7 @@ func (a *App) firmwarePickerTitleLocked() string {
 
 func (a *App) firmwarePickerPromptLocked() string {
 	if a.entryFirmwarePickerLocked() {
-		return fmt.Sprintf("Choose a %d-byte firmware ROM for this title.", a.firmwarePickerRequiredSizeLocked())
+		return fmt.Sprintf("Choose a %s-byte firmware ROM for this title.", a.firmwarePickerSizeTextLocked())
 	}
 	return "Firmware requirement is unavailable. Refresh the library."
 }
@@ -245,7 +249,7 @@ func (a *App) firmwarePickerPromptLocked() string {
 func (a *App) markFirmwarePickerRowsLocked(rows []FirmwarePickerRow) {
 	want := a.firmwarePickerRequiredSizeLocked()
 	for i := range rows {
-		rows[i].Selectable = want > 0 && rows[i].Kind == firmwarePickerKindFile && rows[i].Size == want
+		rows[i].Selectable = want > 0 && rows[i].Kind == firmwarePickerKindFile && protocol.AdmitROMFileSize(a.firmwarePickerGame.ROMID, want, rows[i].Size)
 	}
 }
 
@@ -356,7 +360,7 @@ func (a *App) firmwarePickerDetailsLocked() {
 		if row.Selectable {
 			a.firmwarePickerStatus = fmt.Sprintf("%s is a %d-byte firmware ROM. Confirm to import.", row.Name, row.Size)
 		} else {
-			a.firmwarePickerStatus = fmt.Sprintf("%s is %d bytes. Firmware must be exactly %d bytes.", row.Name, row.Size, a.firmwarePickerRequiredSizeLocked())
+			a.firmwarePickerStatus = fmt.Sprintf("%s is %d bytes. Firmware must be exactly %s bytes.", row.Name, row.Size, a.firmwarePickerSizeTextLocked())
 		}
 		a.status = a.firmwarePickerStatus
 	case firmwarePickerKindDir, firmwarePickerKindRoot:
@@ -387,7 +391,7 @@ func (a *App) firmwarePickerConfirmLocked() {
 			return
 		}
 		if !row.Selectable {
-			a.firmwarePickerStatus = fmt.Sprintf("Firmware must be exactly %d bytes (this file is %d).", a.firmwarePickerRequiredSizeLocked(), row.Size)
+			a.firmwarePickerStatus = fmt.Sprintf("Firmware must be exactly %s bytes (this file is %d).", a.firmwarePickerSizeTextLocked(), row.Size)
 			a.status = a.firmwarePickerStatus
 			return
 		}
@@ -523,14 +527,14 @@ func importAndSelectCoreFirmwareROM(ctx context.Context, client *Client, game ho
 		return err
 	}
 	defer file.Close()
-	if size != game.ROMSourceSize {
-		return fmt.Errorf("firmware ROM must be exactly %d bytes", game.ROMSourceSize)
+	if !protocol.AdmitROMFileSize(game.ROMID, game.ROMSourceSize, size) {
+		return fmt.Errorf("firmware ROM must be exactly %s bytes", protocol.ROMFileSizeText(game.ROMID, game.ROMSourceSize))
 	}
 	media, err := client.ImportCoreMedia(ctx, size, io.LimitReader(file, size))
 	if err != nil {
 		return err
 	}
-	if media.Size != game.ROMSourceSize {
+	if media.Size != size {
 		return fmt.Errorf("imported firmware ROM size differs")
 	}
 	entry, err := client.CoreEntry(ctx, game.ID)
@@ -541,7 +545,7 @@ func importAndSelectCoreFirmwareROM(ctx context.Context, client *Client, game ho
 	if err != nil {
 		return err
 	}
-	if selection.GameID != game.ID || selection.PackageID != entry.PackageID || selection.ROMID != game.ROMID || selection.MediaID != media.MediaID {
+	if selection.GameID != game.ID || selection.PackageID != entry.PackageID || selection.ROMID != game.ROMID || selection.MediaID == "" {
 		return fmt.Errorf("selected firmware ROM identity mismatch")
 	}
 	return nil

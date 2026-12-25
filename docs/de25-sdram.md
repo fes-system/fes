@@ -301,7 +301,19 @@ which counts `violations`):
 What costs no time in most controllers: auto precharge on the last READ of a
 burst only; a single read or write without it, and a PRECHARGE of its own once
 tRAS is over; two more idle clocks after a refresh; a refresh that waits for an
-access whose row closes by itself.
+access whose row closes by itself. Where a request often follows a write, let low
+address bits pick the bank: the next row is then mostly in another bank, and it
+opens while the first one closes.
+
+Never make up for a later start by handing a word over sooner. The core may use
+the rest of a burst earlier than the bench does. A PSX controller gave the CPU
+the first word of a cache line two clocks before upstream does. The bench, which
+read each line from front to back, found every word right, and the console stayed
+black: the CPU also jumps from a line's first word to its last, which was not in
+the cache yet
+([record](validation/2026-12-25-de25-port-kit-tests/summary.md#psx-black-with-the-first-row-timing)).
+So run a changed controller under the core's own CPU as well, with jumps inside a
+line.
 
 ## Where the figures live
 

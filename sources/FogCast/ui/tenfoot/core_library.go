@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -33,7 +34,7 @@ type coreLibraryState struct {
 	Label, Title, Status, Path, PickID                string
 	Files                                             []FirmwarePickerRow
 	FilterCoreID, HardwareMode                        string
-	HardwareGameID, HardwarePackageID, HardwareCoreID string
+	HardwareGameID, HardwarePackageID string
 	ExpectedMediaID                                   string
 	ExpectedMediaUnit                                 uint8
 	ExpectedMediaByUnit                               map[uint8]string
@@ -119,7 +120,7 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 		} else if s.ROMs[r.ID] != "" {
 			status = "selected"
 		}
-		add(fmt.Sprintf("%s · %s · %d bytes · %s", r.ID, r.Role, r.SourceSize, status), "rom:"+r.ID)
+		add(fmt.Sprintf("%s · %s · %s bytes · %s", r.ID, r.Role, protocol.ROMFileSizeText(r.ID, r.SourceSize), status), "rom:"+r.ID)
 	}
 	for _, m := range s.Setup.Capabilities.Media {
 		unit := mediaCapUnit(m)
@@ -206,7 +207,6 @@ func (a *App) resetCoreLibraryLocked() {
 	a.coreLibrary.SlotMediaByUnit = nil
 	a.coreLibrary.AddDisk, a.coreLibrary.AddDiskUnit, a.coreLibrary.AddDiskRole = false, 0, ""
 	a.coreLibrary.HardwareMode = ""
-	a.coreLibrary.HardwareCoreID = ""
 	a.coreLibrary.FilterCoreID = ""
 	a.coreLibrary.Open = true
 	a.coreLibrary.Index = 0
@@ -584,6 +584,7 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	}
 	pick := s.PickID
 	min, max := int64(0), int64(0)
+	var romSizes []int64
 	var capMatched protocol.CoreMediaCapability
 	isMediaPick := strings.HasPrefix(pick, "media:")
 	if isMediaPick {
@@ -598,8 +599,8 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 	} else {
 		for _, r := range s.Setup.ROMs {
 			if pick == "rom:"+r.ID {
-				min = r.SourceSize
-				max = r.SourceSize
+				romSizes = protocol.ROMFileSizes(r.ID, r.SourceSize)
+				min, max = slices.Min(romSizes), slices.Max(romSizes)
 			}
 		}
 	}
@@ -653,6 +654,9 @@ func (a *App) importCoreLibraryFileLocked(path string) {
 		defer f.Close()
 		if size < min || size > max {
 			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
+		}
+		if !isMediaPick && !slices.Contains(romSizes, size) {
+			return fmt.Errorf("Choose a ROM file of %s bytes", protocol.ROMFileSizeText(strings.TrimPrefix(pick, "rom:"), max))
 		}
 		if isMediaPick && !admitSetupMedia(capMatched, name, size) {
 			return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilitySlotLabel(capMatched), capMatched.MinBytes, capMatched.MaxBytes)

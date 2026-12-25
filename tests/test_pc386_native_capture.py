@@ -98,7 +98,7 @@ class Pc386NativeCaptureTests(unittest.TestCase):
         cases = [
             ("de25-486sx", Fraction(4_700_000_000, 39), 390, 47),
             ("de25-486dx", Fraction(376_000_000, 3), 375, 47),
-            ("de25-pcp5", Fraction(9_400_000_000, 153), 765, 47),
+            ("de25-pcp5", Fraction(9_400_000_000, 144), 720, 47),
         ]
         rate = Fraction(125875, 1796)
         for name, clock, ns_num, ns_den in cases:

@@ -57,7 +57,7 @@ Assembly fails on any other path, and on any path that the fes tree at
 version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
-cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+cores = ["fes.spectrum"]
 # optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
@@ -119,6 +119,12 @@ Families share parts through fes, never through each other's repositories
 - A shared chip keeps the pins and the behaviour of the real part. Clock
   enables, address decoding and board timing go in a small wrapper in each
   core. A part is not forked for one machine.
+- A shared part depends on nothing else in fes. Its RTL and tests use only
+  their own two folders, the simulator, a compiler and Python, so its tests
+  pass from a copy of `rtl/<part>` and `sim/<part>` alone. That lets parts move
+  to a repository of their own later without a rewrite (Deano, 2026-12-25).
+  `fes-common` code that is tied to the board shells or the build tools is not
+  a shared part in this sense and stays beside them.
 - A family takes shared parts from its `fes_ref`. A change to a part runs the
   part's own tests in the fes PR. It reaches a pinned family when that family
   moves `fes_ref`, and that PR's CI checks it.
@@ -156,6 +162,20 @@ cores from its assembled tree:
   The kit worker checks the prepared package against the assembled commit and
   runs the kit's host and kit software at the nightly main, like a MiSTer
   port's.
+
+### Smoke ROM
+
+A package holds no ROM that belongs to the user, so the kit smoke needs one to
+start such a core. A family can keep a free image of its own, such as a
+diagnostic, at `cores/fes-<family>/fes/smoke.rom`. Never put a licensed ROM
+there.
+
+`hil-de25-core.sh` reads the file from the family commit in the package's
+`[source]` table, before it claims a kit (`scripts/native_core.py smoke-rom`).
+The image serves every core of the family. It is repeated to fill a larger
+ROM, so its size must divide the ROM size in each core's package. The smoke
+uploads it like a ROM from the kit host's own table (`hil_rom.py`), and an
+entry for the core in that table wins.
 
 ## Family repository CI
 

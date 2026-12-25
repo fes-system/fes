@@ -1011,7 +1011,7 @@ def psx_shaped_port(directory):
         {"k": 2201376898, "targets_hz": [53203425.0]},
     ]))
     (root / "fes/ddram.toml").write_text(
-        'version = 1\nmemory = "fpga"\nclock = 1\nsingle_pll_ppm = 433\n')
+        'version = 1\nmemory = "fpga"\nclock = 1\n')
     return root
 
 
@@ -1228,9 +1228,6 @@ class FpgaDdrTest(unittest.TestCase):
                 (self.TABLE.replace("version = 1", "version = 2"), True, "version 1"),
                 (self.TABLE.replace("fpga", "hps"), True, "HPS DDR window"),
                 (self.TABLE + "extra = 1\n", True, "has the keys"),
-                (self.TABLE + "single_pll_ppm = 0\n", True, "1 to 1000"),
-                (self.TABLE + "single_pll_ppm = 1001\n", True, "1 to 1000"),
-                (self.TABLE + "single_pll_ppm = 450.0\n", True, "whole number"),
                 ("version", True, "fes/ddram.toml")):
             with self.subTest(table=table, drives=drives), tempfile.TemporaryDirectory() as directory:
                 root = self.port(directory, table, drives=drives)
@@ -1238,28 +1235,17 @@ class FpgaDdrTest(unittest.TestCase):
                     build.port_spec(root, "mister.core", pll_mode="single")
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
 
-    def test_one_iopll_only_within_the_reviewed_limit(self):
-        # Two clocks, 3 to 5: 308.53 ppm off from either reference, more than the shell takes by itself.
-        def port(directory, extra):
-            root = self.port(directory, self.TABLE + extra)
+    def test_refuses_a_pll_too_far_off_from_either_reference(self):
+        # Two clocks, 3 to 5: 308.53 ppm off from the 50 MHz and from the memory's reference alike.
+        message = "one IOPLL is 308.5 ppm off the core's clocks; the shell refuses more than 200 ppm"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.port(directory, self.TABLE)
             path = root / "rtl/pll/pll_0002.v"
             path.write_text(path.read_text().replace("21.477272", "40.012345").replace("42.954545", "66.687242"))
-            return root
-        for extra, message in (("", "one IOPLL is 308.5 ppm off the core's clocks; the shell refuses more than 200 ppm"),
-                               ("single_pll_ppm = 308\n", "single_pll_ppm is 308, but one IOPLL is 308.5 ppm off")):
-            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
-                root = port(directory, extra)
-                self.assertEqual(build.check_port(root), [])
-                self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
-                with self.assertRaisesRegex(build.PortSpecError, message):
-                    build.port_spec(root, "mister.core")
-        with tempfile.TemporaryDirectory() as directory:
-            root = port(directory, "single_pll_ppm = 309\n")
-            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
-            clock, = build.port_spec(root, "mister.core").clocks
-            self.assertEqual(clock.mode, "single")
-            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 308.53, 2)
-            self.assertIn("pll mode: single", build.pll_report(root))
+            self.assertEqual(build.check_port(root), [])
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
+            with self.assertRaisesRegex(build.PortSpecError, message):
+                build.port_spec(root, "mister.core")
 
     def test_the_pll_takes_the_memorys_reference_when_that_comes_closer(self):
         # PSX's clocks: 432 ppm off from the 50 MHz, 91 from the memory's 166.67 MHz.

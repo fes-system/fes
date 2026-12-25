@@ -40,3 +40,5 @@ func (linuxMounter) Unbind(volumeRoot, target string) error {
 	}
 	return unix.Unmount(target, 0)
 }
+
+func (linuxMounter) UnmountVolume(target string) error { return unix.Unmount(target, 0) }
