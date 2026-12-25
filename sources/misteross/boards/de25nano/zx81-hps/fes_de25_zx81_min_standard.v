@@ -165,7 +165,11 @@ module fes_de25_zx81_min_standard #(
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
     (* preserve, noprune *) reg crop_960_sys = 1'b0;
-    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    // Its clear is built in logic: Quartus otherwise puts display_request on the
+    // register clears here and in the mailbox in opposite polarities, which
+    // signoff refuses (LNT-30023).
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg cpu_hdmi_resp_valid = 1'b0;
+    reg cpu_hdmi_resp_error = 1'b0;
     reg [15:0] cpu_hdmi_resp_data = 16'd0;
     always @(posedge clk_sys or negedge reset_n) begin
         if (!reset_n) begin
