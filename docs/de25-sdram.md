@@ -270,6 +270,39 @@ before the check had the board's 1.5 ns:
 | `DRAM_DQ` to the capture registers | +2.214 ns | +1.148 ns |
 | Capture registers to the controller's falling edge, 6.77 ns later | +0.209 ns | +4.572 ns |
 
+## Rows and refresh
+
+A controller that is right on a MiSTer can still break these chips' rules. The
+chips of MiSTer's larger boards (Alliance AS4C32M16SB) want 60 ns (-6) or 63 ns
+(-7) from an AUTO REFRESH to the next command, the DE25's want 80 ns. Several
+MiSTer controllers also close a row too early for tRAS, or open the next one too
+soon for tRP, tRC or tRRD, and upstream's Neo Geo refreshes too seldom. No build check
+sees this: the shell times the pins, not the order of the commands. No wrong
+picture is known from it, so a kit test does not find it either.
+
+Run the port's controller on the shared chip model before its pin goes in
+([`fes_sdram_chip.v`](../sources/misteross/cores/fes-common/sim/sdram/fes_sdram_chip.v),
+which counts `violations`):
+
+- One model a chip, on the controller's command pins beside the bench's own
+  memory. `CLK_PS` is the period of the fastest clock the port sets,
+  `EXPECT_EMRS` 1, and `T_INIT_PS` 0: the chips have had their power long before
+  a core is loaded.
+- Drive it with the core's own mix: loads, reads of every channel, writes,
+  read-change-writes and refreshes, with and without pauses. Zero violations is
+  the pass, apart from "refresh rate" (next point).
+- Count the refreshes in 64 ms: each chip wants 8192. A core that refreshes in
+  the vertical blank only gets a "refresh rate" line every frame however many it
+  sends, so count them over whole frames there.
+- Run a changed controller beside the old one on the same requests: the same
+  words, and none later than the core can wait. The same words alone say nothing
+  about the data sheet.
+
+What costs no time in most controllers: auto precharge on the last READ of a
+burst only; a single read or write without it, and a PRECHARGE of its own once
+tRAS is over; two more idle clocks after a refresh; a refresh that waits for an
+access whose row closes by itself.
+
 ## Where the figures live
 
 - [`parts.toml`](../sources/misteross/cores/fes-common/rtl/sdram/parts.toml):
