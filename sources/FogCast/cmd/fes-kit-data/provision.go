@@ -42,8 +42,9 @@ type firstBoot struct {
 // run does nothing when agent.toml exists, whatever it contains, with one
 // exception: a regular file of 0 bytes counts as missing. A power cut during an
 // earlier first start can leave that on FAT, and the kit would never get a
-// credential. Otherwise it
-// creates FESDATA3 in the free space after the image, adopts a valid FesOS
+// credential.
+//
+// Otherwise it creates FESDATA3 in the free space after the image, adopts a valid FesOS
 // identity from FES/AGENT.JSN if present (writing target-id first), and then
 // writes agent.toml with that or a random token. agent.toml comes last because
 // its absence is what marks the card as new: a power cut before that rename

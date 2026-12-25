@@ -2881,7 +2881,10 @@ absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
 last so a power loss before the final commit retries cleanly on the next boot.
 If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
 to generating a random token and writing `agent.toml`. An existing `agent.toml`
-ends it without a write. On-demand partition
+ends it without a write, with one exception: a regular file of exactly 0 bytes,
+which a power loss during an earlier first start can leave on FAT, counts as
+missing. That kit gets a credential again, so a host paired with it before must
+pair again. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
