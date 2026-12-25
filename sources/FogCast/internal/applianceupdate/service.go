@@ -117,6 +117,21 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	return status, errors.Join(reconcileErr, err)
 }
 
+// AdmissionBlocked reports whether an image update holds back software
+// admission: a trial boot, a pending image or a corrupt release state. The
+// software supervisor asks several times a second and gives up after one
+// second, so a normal boot answers from the release state alone. Status also
+// reads and hashes the FAT splash twice, which takes most of that second on a
+// DE10-Nano. A trial boot still uses Status, which completes a confirmation.
+func (s *Service) AdmissionBlocked(ctx context.Context) bool {
+	if s.boot.Trial {
+		status, err := s.Status(ctx)
+		return err != nil || status.Trial || status.Pending != "" || status.Corrupt
+	}
+	st, err := s.store.StatusContext(ctx)
+	return err != nil || st.Pending != "" || st.Corrupt
+}
+
 // Board is pinned by the image-selected store, independently of uploads.
 func (s *Service) Board() string { return s.store.Board() }
 
