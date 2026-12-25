@@ -2899,6 +2899,16 @@ when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
 bind and partition mutation are refused while `GET /v1/update` shows trial,
 pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
+Small settings files on the kit's FAT partition (key, `target-id`, launcher
+pairing, developer mode, network settings, start picture, launch map) are
+replaced through `internal/atomicwrite`. FAT keeps a file's size and first
+cluster in its directory entry, and Linux writes them there after a rename only
+when the file itself is synced. So `WriteFile` syncs the temporary, renames it,
+and syncs the same open file again; without that, a power loss in the next
+minute leaves an empty file. If the second sync fails, `WriteFile` returns the
+error although the new content is already visible under the final name: callers
+report the write as failed and may repeat it.
+
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
 kit-host mode may use its tmpfs fallback. After confirmation clears the gate,
