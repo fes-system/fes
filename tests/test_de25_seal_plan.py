@@ -34,7 +34,6 @@ class RegistryTests(unittest.TestCase):
     def test_registered_recipes_are_de25_quartus_pro_producers(self):
         recipes = sp.registered()
         self.assertIn('fes.menu', recipes)
-        self.assertIn('fes.spectrum', recipes)
         self.assertIn('fes.atari-st', recipes)
         self.assertIn('fes.pc386', recipes)
         for recipe in recipes.values():
@@ -87,12 +86,14 @@ class RegistryTests(unittest.TestCase):
 
 class SelectionTests(unittest.TestCase):
     def setUp(self):
-        self.recipes = sp.registered()
+        # fes.example stands for any multi-model machine; the plan only sees its models.
+        self.recipes = dict(sp.registered())
+        self.recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
 
     def test_parse(self):
         self.assertIsNone(sp.parse_selection('auto', self.recipes))
-        self.assertEqual(sp.parse_selection('fes.spectrum@128,fes.menu', self.recipes),
-                         [('fes.spectrum', '128'), ('fes.menu', None)])
+        self.assertEqual(sp.parse_selection('fes.example@128,fes.menu', self.recipes),
+                         [('fes.example', '128'), ('fes.menu', None)])
         self.assertEqual({core for core, _ in sp.parse_selection('all', self.recipes)}, set(self.recipes))
         for bad in ('', 'fes.pong', 'build_menu_package.py', 'fes.menu@', 'fes.menu,fes.menu', '../x'):
             with self.assertRaises(sp.PlanError, msg=bad):
@@ -100,16 +101,16 @@ class SelectionTests(unittest.TestCase):
 
     def test_auto_selects_only_moved_models(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.spectrum': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
-                         'fes.spectrum': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
+                         'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.atari-st': {'520st': ids()}})
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
             ('fes.zx81', 'toolchain selection changed'),
-            ('fes.spectrum-48', 'design identity changed'),
-            ('fes.spectrum-plus3', 'new or undescribed at the merge base')])
+            ('fes.example-48', 'design identity changed'),
+            ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertEqual(jobs[1]['model'], '48')
         self.assertIsNone(jobs[0]['model'])
 
@@ -146,24 +147,24 @@ class SelectionTests(unittest.TestCase):
             sp.plan(recipes, head, None, head)
 
     def test_explicit_selection_builds_every_model_or_the_named_one(self):
-        head = probed(**{'fes.spectrum': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
+        head = probed(**{'fes.example': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
         recipes = {k: self.recipes[k] for k in head}
-        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, [('fes.spectrum', None)])],
-                         ['fes.spectrum-48', 'fes.spectrum-128'])
-        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, [('fes.spectrum', '128')])],
-                         ['fes.spectrum-128'])
+        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, [('fes.example', None)])],
+                         ['fes.example-48', 'fes.example-128'])
+        self.assertEqual([j['slug'] for j in sp.plan(recipes, head, [('fes.example', '128')])],
+                         ['fes.example-128'])
         with self.assertRaisesRegex(sp.PlanError, 'has no model pentagon'):
-            sp.plan(recipes, head, [('fes.spectrum', 'pentagon')])
+            sp.plan(recipes, head, [('fes.example', 'pentagon')])
 
     def test_plan_carries_the_per_model_package_core_id(self):
         head = probed(**{'fes.zx81': {None: ids()},
-                         'fes.spectrum': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
-        head['fes.spectrum']['package_core_ids'] = {'48': 'fes.spectrum', '128': 'fes.spectrum128'}
+                         'fes.example': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
+        head['fes.example']['package_core_ids'] = {'48': 'fes.example', '128': 'fes.example128'}
         recipes = {k: self.recipes[k] for k in head}
-        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.spectrum', '128'), ('fes.menu', None)])
+        jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.example', '128'), ('fes.menu', None)])
         self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
             ('fes.zx81', 'fes.zx81', 'fes.zx81'),
-            ('fes.spectrum-128', 'fes.spectrum', 'fes.spectrum128'),
+            ('fes.example-128', 'fes.example', 'fes.example128'),
             ('fes.menu', 'fes.menu', 'fes.menu')])
 
     def test_package_core_id_follows_producer_mappings(self):
@@ -173,13 +174,11 @@ import sys
 
 sys.path.insert(0, sys.argv[1])
 from boards.de25nano.producers import build_zx81_package as zx81
-from boards.de25nano.producers import build_spectrum_package as spectrum
 from boards.de25nano.producers import build_menu_package as menu
 from scripts import de25_seal_plan as sp
 
 print(json.dumps([
     sp.package_core_id(zx81, 'fes.zx81', None),
-    sp.package_core_id(spectrum, 'fes.spectrum', 'spectrum'),
     sp.package_core_id(menu, 'fes.menu', None),
 ]))
 '''
@@ -187,7 +186,7 @@ print(json.dumps([
             [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), [
-            'fes.zx81', 'fes.spectrum', 'fes.menu'])
+            'fes.zx81', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
@@ -389,10 +388,10 @@ if has_license_119013 {json.dumps(host)} {json.dumps(result)} {json.dumps(str(lo
         spec = importlib.util.spec_from_file_location('de25_hilq', self.dir / 'de25_hilq.py')
         hilq = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(hilq)
-        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/spectrum/build.py']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer(['sources/misteross/boards/de25nano/atari-st/build.py']), 'de25:pr')
         self.assertEqual(hilq.kit_target(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'D25')
         self.assertEqual(hilq.de25_producer(['sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv'], ['lane:lander']), 'de25:pr')
-        self.assertEqual(hilq.de25_producer([], ['core:de25-spectrum', 'core:de25-atari-st']), 'de25:pr')
+        self.assertEqual(hilq.de25_producer([], ['core:de25-c64', 'core:de25-atari-st']), 'de25:pr')
         self.assertEqual(hilq.de25_producer([], ['core:de25-ALL']), 'de25:pr')
         self.assertIsNone(hilq.de25_producer(['sources/FogCast/internal/zx81machine/rom.go']))
         self.assertIsNone(hilq.kit_target(['sources/misteross/cores/fes-nes/rtl/nes.sv'], ['lane:lander']))
@@ -465,7 +464,6 @@ def scope_head():
         'fes.menu': {None: ids()},
         'fes.zx81': {None: ids()},
         'fes.c64': {'c64': ids()},
-        'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids()},
         'fes.atari-st': {'520st': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
@@ -518,8 +516,6 @@ class PrScopeTests(unittest.TestCase):
     def test_a_named_model_is_the_only_model(self):
         jobs, _ = self.jobs(['sources/misteross/boards/de25nano/pc386/486dx/top.v'])
         self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.pc386', '486dx')])
-        jobs, _ = self.jobs(['sources/misteross/boards/de25nano/spectrum/model-128.v'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.spectrum', '128')])
 
     def test_shared_scanout_and_board_plan_one_representative(self):
         for path in (
@@ -541,17 +537,17 @@ class PrScopeTests(unittest.TestCase):
         paths = [
             'sources/misteross/boards/de25nano/atari-st/build.py',
             'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v',
-            'sources/misteross/boards/de25nano/spectrum/build.py']
+            'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
                          [('fes.atari-st', '520st'), ('fes.c64', 'c64')])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
-        self.assertEqual(scope['dropped'], ['fes.spectrum@48'])
+        self.assertEqual(scope['dropped'], ['fes.pc386@486sx'])
         self.assertIn(sp.CAP_BANNER, scope['note'])
         self.assertIn('nightly', scope['note'])
         jobs, scope = self.jobs(paths, cap=4)
-        self.assertEqual([j['core_id'] for j in jobs], ['fes.atari-st', 'fes.c64', 'fes.spectrum'])
+        self.assertEqual([j['core_id'] for j in jobs], ['fes.atari-st', 'fes.c64', 'fes.pc386'])
         self.assertFalse(scope['capped'])
         with mock.patch.dict('os.environ', {'DE25_PR_SEAL_CAP': '1'}, clear=False):
             scoped = sp.pr_selection(paths, self.recipes,
@@ -562,16 +558,17 @@ class PrScopeTests(unittest.TestCase):
 
     def test_nightly_full_plan_is_unchanged(self):
         base = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids()},
-                         'fes.spectrum': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
+                         'fes.example': {'48': ids('a'), '128': ids('b')}, 'fes.atari-st': {'520st': ids()}})
         head = probed(**{'fes.menu': {None: ids()}, 'fes.zx81': {None: ids(toolchain='t2')},
-                         'fes.spectrum': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
+                         'fes.example': {'48': ids('a2'), '128': ids('b'), 'plus3': ids('c')},
                          'fes.atari-st': {'520st': ids()}})
-        recipes = {core: self.recipes[core] for core in head}
+        recipes = {core: self.recipes[core] for core in head if core != 'fes.example'}
+        recipes['fes.example'] = dataclasses.replace(self.recipes['fes.menu'], core_id='fes.example')
         jobs = sp.plan(recipes, head, None, base)
         self.assertEqual([(j['slug'], j['reason']) for j in jobs], [
             ('fes.zx81', 'toolchain selection changed'),
-            ('fes.spectrum-48', 'design identity changed'),
-            ('fes.spectrum-plus3', 'new or undescribed at the merge base')])
+            ('fes.example-48', 'design identity changed'),
+            ('fes.example-plus3', 'new or undescribed at the merge base')])
         self.assertIsNone(sp.parse_selection('auto', self.recipes))
         self.assertEqual({core for core, _ in sp.parse_selection('all', self.recipes)}, set(self.recipes))
         # The same shared path that the nightly identity plan would spread is one PR job.
