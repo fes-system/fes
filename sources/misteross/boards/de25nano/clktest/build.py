@@ -114,7 +114,7 @@ def capture(revision=None):
         BOARD + "clktest/clktest_pll2.ip",
         BOARD + "display/build.py",
         BOARD + "ramtest_managed/build.py",
-        BOARD + "spectrum/derive.py",
+        BOARD + "machine/transport.py",
         BOARD + "zx81-hps/fes_de25_computer.v",
         BOARD + "zx81-hps/build.py",
         BOARD + "zx81/build.py",
@@ -126,14 +126,14 @@ def capture(revision=None):
 
 def component_files(sources):
     display = module(sources, BOARD + "display/build.py", "clktest_selected_display")
-    derive = module(sources, BOARD + "spectrum/derive.py", "clktest_selected_derive")
+    transport = module(sources, BOARD + "machine/transport.py", "clktest_selected_transport")
     files, derived = {}, {}
     for path in COMPONENT_VERILOG + COMPONENT_SV:
         files[Path(path).name] = sources[path]
     for path in COMPONENT_HEADERS:
         files["generated/" + Path(path).name] = sources[path]
     files["fes_de25_clktest_standard_hw.tcl"] = sources[BOARD + "clktest/fes_de25_clktest_standard_hw.tcl"]
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = derive.transport(
+    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived, display
 

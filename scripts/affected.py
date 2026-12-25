@@ -708,9 +708,6 @@ def fpga_cores(path):
             # A family's HDMI+PR persona (ADR 0013); the shell producer suites stage it.
             return (parts[2], 'zx81', 'pc386'), 'DE25 family HDMI+PR shell persona'
         if parts[2] == 'spectrum':
-            # C64 native and pc386 (so pcp5) reuse the Spectrum transport derivation.
-            if parts[3:] == ('derive.py',):
-                return ('spectrum', 'c64', 'pc386', 'pcp5'), 'DE25 Spectrum derivations, shared with C64 native, pc386 and pcp5'
             return ('spectrum',), 'DE25 Spectrum integration and its derivations'
         if parts[2] == 'atari-st':
             # The PC/XT takes the ST's SDRAM clock and transport derivations.
@@ -726,6 +723,9 @@ def fpga_cores(path):
                     or parts[3:] in (('derive.py',), ('sim.py',), ('build.py',))):
                 return ('pc386', 'pcp5'), 'DE25 AT motherboard shared with the Pentium diagnostic'
             return ('pc386',), 'DE25 pc386 integration and its derivations'
+        if parts[2:] == ('machine', 'transport.py'):
+            # pc386 (so pcp5), the managed RAM test and the clock test slice the computer transport.
+            return ('pc386', 'pcp5', 'de25-ramtest', 'de25-clktest'), 'DE25 computer register transport slice'
         if parts[2] == 'machine':
             # pcp5 builds through pc386's machine board; Dreamcast takes only the PLL.
             if parts[3:] == ('machine_pll.ip',):

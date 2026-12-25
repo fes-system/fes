@@ -362,7 +362,7 @@ class AffectedTests(unittest.TestCase):
 
     def test_de25_machine_paths_select_their_machines(self):
         board = 'sources/misteross/boards/de25nano/'
-        for path, cores in (('spectrum/derive.py', ['c64', 'pc386', 'pcp5', 'spectrum']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
+        for path, cores in (('spectrum/derive.py', ['spectrum']), ('machine/transport.py', ['de25-clktest', 'de25-ramtest', 'pc386', 'pcp5']), ('spectrum/spectrum-clocks.sdc', ['spectrum']),
                             ('atari-st/derive.py', ['atari-st', 'pcxt']), ('atari-st/sim.py', ['atari-st']),
                             ('atari-st/build.py', ['atari-st']),
                             ('c64/derive.py', ['c64']), ('c64/c64-clocks.sdc', ['c64']),

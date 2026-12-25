@@ -381,7 +381,7 @@ DX_FILES = ("derive.py", "fes_i486dx_l1i.sv", "fes_i486dx_x87.sv", "fes_i486dx_x
 SOURCES = ({BOARD + "pc386/" + name for name in (*LOCAL_FILES, *REVIEW_FILES)} |
            {BOARD + "pc386/i486dx/" + name for name in DX_FILES} |
            {BOARD + "shared-rtl/" + name for name in WINDOW_FILES} |
-           {BOARD + "spectrum/derive.py", BOARD + "zx81-hps/fes_de25_computer.v",
+           {BOARD + "machine/transport.py", BOARD + "zx81-hps/fes_de25_computer.v",
             "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v"} |
            {MISTEROSS + path for path in sealer.MACHINE_SOURCES + sealer.INCLUDES} |
            {MISTEROSS + path for path in (sealer.FIRMWARE_LOCK, sealer.LOCK, "scripts/yosys_netlist.py",
@@ -652,7 +652,7 @@ def elaboration(sources, model=None):
 def component_files(sources, model=None):
     """The machine's own component files for a model; the board adds the shared shell."""
     model = selected(model)
-    spectrum = board.module(sources, BOARD + "spectrum/derive.py", "pc386_selected_transport")
+    transport = board.module(sources, BOARD + "machine/transport.py", "pc386_selected_transport")
     files = {}
     for name in LOCAL_FILES:
         if name.endswith((".v", ".tcl", ".vh")):
@@ -673,7 +673,7 @@ def component_files(sources, model=None):
     if model == DX_MODEL:
         derived["pc386_system.v"].update(model=model, X87_PRESENT=1, cpu=dx.TOP, x87={"x87_present": "X87_PRESENT = 1"},
                                          forks={upstream: fork for upstream, (fork, _) in dx.FORKS.items()})
-    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = spectrum.transport(
+    files["fes_de25_computer_transport.v"], derived["fes_de25_computer_transport.v"] = transport.transport(
         sources[BOARD + "zx81-hps/fes_de25_computer.v"])
     return files, derived
 
