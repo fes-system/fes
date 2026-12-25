@@ -1053,10 +1053,12 @@ func (s *ProgramService) swapMedia(ctx context.Context, session ProgramSession, 
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
-		if err := p.pauseNetwork(ctx); err != nil {
-			return err
+		if scoped, _ := p.computer.port.scopedState(); scoped && p.computer.port.coreV2MediaBatch == nil {
+			if err := p.pauseNetwork(ctx); err != nil {
+				return err
+			}
+			defer p.finishNetwork(&result)
 		}
-		defer p.finishNetwork(&result)
 		if err := v2.InsertMedia(ctx, unit, data, time.Time{}); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
 				return err
@@ -1258,10 +1260,6 @@ func (s *ProgramService) EjectMedia(ctx context.Context, session ProgramSession,
 		return ErrProgramSession
 	}
 	if v2 := p.computer.CoreV2(); v2 != nil {
-		if err := p.pauseNetwork(ctx); err != nil {
-			return err
-		}
-		defer p.finishNetwork(&result)
 		if err := v2.EjectMedia(ctx, unit); err != nil {
 			if errors.Is(err, computer.ErrArgument) || computer.IsInvalidState(err) {
 				return err
