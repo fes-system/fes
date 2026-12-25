@@ -9,6 +9,8 @@ from unittest import mock
 from scripts import replaced_pins
 
 REPO = 'fes-system/fes'
+HISTORY = ['a' * 12, 'b' * 12, 'c' * 12, 'd' * 12]  # a fork's commits, oldest first
+A, B, C, D = HISTORY
 
 
 def pull(number, branch, *, labels=(), base='main', repo=REPO):
@@ -17,44 +19,55 @@ def pull(number, branch, *, labels=(), base='main', repo=REPO):
             'labels': [{'name': name} for name in labels]}
 
 
-def pin(number, fork, commit='0123456789ab', **options):
+def pin(number, commit, fork='NES_MiSTer', **options):
     return pull(number, f'port-pin/{fork}-{commit}', **options)
 
 
-class ReplacedPinTests(unittest.TestCase):
-    NEW = pin(20, 'NES_MiSTer', 'aaaaaaaaaaaa')
+def follows(fork, commit, other):
+    return commit in HISTORY and other in HISTORY and HISTORY.index(commit) < HISTORY.index(other)
 
-    def closed(self, *pulls, new=NEW, authors=lambda number: ['fes-port-pin']):
-        return [p['number'] for p in replaced_pins.replaced(new, [new, *pulls], authors)]
+
+class ReplacedPinTests(unittest.TestCase):
+    def closed(self, new, *pulls, authors=lambda number: ['fes-port-pin']):
+        newest, old = replaced_pins.replaced(new, [new, *pulls], authors, follows)
+        return newest['number'], [p['number'] for p in old]
 
     def test_the_older_pins_of_the_same_fork_are_replaced(self):
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer'), pin(12, 'NES_MiSTer', 'bbbbbbbbbbbb')), [11, 12])
+        self.assertEqual(self.closed(pin(20, C), pin(11, A), pin(12, B)), (20, [11, 12]))
+
+    def test_the_forks_history_decides_and_not_the_number(self):
+        self.assertEqual(self.closed(pin(20, B), pin(19, C)), (19, [20]))
+        self.assertEqual(self.closed(pin(20, B), pin(19, D), pin(18, A), pin(17, C)), (19, [20, 18, 17]))
+
+    def test_a_commit_outside_the_history_replaces_nothing(self):
+        self.assertEqual(self.closed(pin(20, 'e' * 12), pin(11, A)), (20, []))
+        self.assertEqual(self.closed(pin(20, A), pin(11, A)), (20, []))
 
     def test_other_forks_and_other_branches_stay(self):
-        self.assertEqual(self.closed(pin(11, 'SNES_MiSTer'), pin(12, 'NES_MiSTer-old'), pull(13, 'port-pin/NES_MiSTer'),
-                                     pull(14, 'claude/port-pin/NES_MiSTer-0123456789ab')), [])
-
-    def test_a_newer_pin_stays(self):
-        self.assertEqual(self.closed(pin(21, 'NES_MiSTer')), [])
+        self.assertEqual(self.closed(pin(20, C), pin(11, A, 'SNES_MiSTer'), pin(12, 'old'), pull(13, 'port-pin/NES_MiSTer'),
+                                     pull(14, f'claude/port-pin/NES_MiSTer-{A}')), (20, []))
 
     def test_a_pin_that_someone_works_with_stays(self):
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer', labels=['lane:lander'])), [])
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer', labels=['lane:deano'])), [])
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer'), authors=lambda number: ['fes-port-pin', 'Claude']), [])
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer'), authors=lambda number: []), [])
+        self.assertEqual(self.closed(pin(20, C), pin(11, A, labels=['lane:lander'])), (20, []))
+        self.assertEqual(self.closed(pin(20, C), pin(11, A, labels=['lane:deano'])), (20, []))
+        self.assertEqual(self.closed(pin(20, C), pin(11, A), authors=lambda number: ['fes-port-pin', 'Claude']), (20, []))
+        self.assertEqual(self.closed(pin(20, C), pin(11, A), authors=lambda number: []), (20, []))
 
     def test_a_pin_from_another_repository_or_for_another_base_stays(self):
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer', repo='someone/fes'), pin(12, 'NES_MiSTer', repo=None),
-                                     pin(13, 'NES_MiSTer', base='release')), [])
+        self.assertEqual(self.closed(pin(20, C), pin(11, A, repo='someone/fes'), pin(12, A, repo=None),
+                                     pin(13, A, base='release')), (20, []))
 
     def test_a_pull_request_that_is_no_pin_replaces_nothing(self):
-        self.assertEqual(self.closed(pin(11, 'NES_MiSTer'), new=pull(20, 'claude/other')), [])
+        self.assertEqual(self.closed(pull(20, 'claude/other'), pin(11, A)), (20, []))
 
     def run_main(self, *options):
-        old = pin(11, 'NES_MiSTer')
-        answers = {f'repos/{REPO}/pulls/20': self.NEW,
-                   f'repos/{REPO}/pulls?state=open&per_page=100&page=1': [self.NEW, old],
-                   f'repos/{REPO}/pulls/11/commits?per_page=100&page=1': [{'commit': {'author': {'name': 'fes-port-pin'}}}]}
+        new, old = pin(20, B), pin(11, A)
+        fork = 'repos/fes-system/NES_MiSTer/compare'
+        answers = {f'repos/{REPO}/pulls/20': new,
+                   f'repos/{REPO}/pulls?state=open&per_page=100&page=1': [new, old],
+                   f'repos/{REPO}/pulls/11/commits?per_page=100&page=1': [{'commit': {'author': {'name': 'fes-port-pin'}}}],
+                   f'{fork}/{A}...{B}': {'status': 'ahead'}, f'{fork}/{B}...{A}': {'status': 'behind'},
+                   f'{fork}/{B}...{B}': {'status': 'identical'}}
         calls = []
 
         def run(command, **_):
