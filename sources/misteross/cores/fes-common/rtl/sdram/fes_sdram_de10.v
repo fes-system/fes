@@ -135,7 +135,7 @@ module fes_sdram_de10 #(
         .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
         .req_addr(req_addr), .req_wdata(req_wdata), .req_be(req_be),
         .rd_valid(rd_valid), .rd_data(rd_data), .wr_ack(wr_ack),
-        .stop(stop), .busy(busy),
+        .stop(stop), .refresh_allow(1'b1), .refresh_owed(), .busy(busy),
         .sd_cke(sd_cke), .sd_cs_n(sd_cs_n), .sd_ras_n(sd_ras_n), .sd_cas_n(sd_cas_n),
         .sd_we_n(sd_we_n), .sd_ba(sd_ba), .sd_a(sd_a), .sd_dqm(sd_dqm),
         .sd_dq_out(sd_dq_out), .sd_dq_oe(sd_dq_oe), .sd_dq_in(dq_sample)

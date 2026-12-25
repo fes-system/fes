@@ -110,7 +110,7 @@ module fes_sdram_de25_avalon #(
                 .req_valid(req_valid), .req_ready(req_ready), .req_write(req_write),
                 .req_addr(req_addr), .req_wdata(writedata), .req_be(byteenable),
                 .rd_valid(readdatavalid), .rd_data(readdata), .wr_ack(wr_ack),
-                .stop(1'b0), .busy(),
+                .stop(1'b0), .refresh_allow(1'b1), .refresh_owed(), .busy(),
                 .dram_clk(dram_clk), .dram_cke(dram_cke), .dram_addr(dram_addr), .dram_ba(dram_ba),
                 .dram_cs_n(dram_cs_n), .dram_dqm(dram_dqm), .dram_ras_n(dram_ras_n),
                 .dram_cas_n(dram_cas_n), .dram_we_n(dram_we_n),
