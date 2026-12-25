@@ -35,7 +35,7 @@ module c64_sim_top (
     assign sprite_bus_owned = !machine.vic.sprites.aec_n;
 
     c64_machine machine (
-        .clk_sys(clk_sys), .reset(reset),
+        .clk_sys(clk_sys), .reset(reset), .region(2'd0), .sid_8580(1'b0),
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
         .media_write_addr(18'd0), .media_write_data(16'd0), .media_write_enable(2'b00),
         .disk_ready(disk_ready),

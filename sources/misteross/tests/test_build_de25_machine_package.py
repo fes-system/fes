@@ -36,7 +36,8 @@ CASES = (
       'fes.media.spectrum-snapshot-plus3', 'fes.persistence.words', 'fes.machine.model'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
-    (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
+    (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
+     {'fes.media.c64-disk', 'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
@@ -44,7 +45,7 @@ PRODUCERS = (spectrum, atari_st, c64, pcxt, pc386)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
 MACHINE_CLOCK = {spectrum: 52222222, atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {spectrum: 1, atari_st: 0, c64: 0, pcxt: 1}
+ABI_MINOR = {spectrum: 1, atari_st: 0, c64: 1, pcxt: 1}
 
 
 class MachineProducerTests(unittest.TestCase):
@@ -436,7 +437,7 @@ class MachineProducerTests(unittest.TestCase):
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
-            (c64, 'pal', (
+            (c64, 'c64', (
                 'verilog-6502 (Arlet Ottens)',
                 '(C) Arlet Ottens, <arlet@c-scape.nl>',
                 'keep this message, and the copyright notice',

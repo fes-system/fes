@@ -19,6 +19,7 @@ int main(int argc, char **argv) {
     vic.cs = vic.we = vic.reading = vic.read_sample = 0;
     vic.color_cs = vic.color_we = vic.color_addr = vic.color_din = 0;
     vic.addr = vic.din = vic.cpu_bus_data = vic.bank = vic.ram_data = 0;
+    vic.region = 3;
     vic.reset = 1;
     vic.eval();
     vic.clk_sys = 1;

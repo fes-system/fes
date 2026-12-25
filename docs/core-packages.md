@@ -19,8 +19,7 @@ bitstream; see [Idle MENU → rooms](idle-menu-rooms.md).
 
 The recipe registry supports the described DE10 HIP/nextpnr producers
 (`fes.menu`, `fes.pong`, `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.apple2`,
-`fes.c64`, `fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c`,
-`fes.c64c-ntsc`, `fes.spectrum`, `fes.riscv`, `fes.ramtest` and
+`fes.c64`, `fes.spectrum`, `fes.riscv`, `fes.ramtest` and
 `fes.atari-st`), the DE10 Quartus Lite producers for `fes.zx81`, `fes.pcxt-dos`, `fes.pc286` and
 `fes.pc386`, and the DE25 Quartus Pro 26.3 producers (`fes.menu`, `fes.zx81`,
 `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`,
@@ -131,6 +130,12 @@ ROM is not there does not launch. Edge cards, tapes (`.tzx`, `.tap`, `.pzx` or
 `.csw`) and disks are separate inputs; a `.dsk` makes the title a +3, a `.trd`
 or `.scl` a Pentagon, and a snapshot picks a model that can run it (see the
 [core README](../sources/misteross/cores/fes-spectrum/README.md)).
+`fes.c64` is the C64 and C64C in one package. Its Model setting chooses PAL, NTSC,
+early NTSC or PAL-N timing and the 6581 or 8580 SID. Every model takes the same
+36 KiB `c64-firmware`. A title of the one-model packages it replaces
+(`fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c` and
+`fes.c64c-ntsc`) moves to it at its next launch, with the same model, ROM and disk.
+
 Installed one-model packages (`fes.spectrum` before 1.0.0, `fes.spectrum128`,
 `fes.spectrum-plus3` and `fes.pentagon`) keep working with their own firmware
 (16 KiB `spectrum-firmware`, 32 KiB `spectrum128-firmware`, 64 KiB

@@ -2129,13 +2129,8 @@ tagged PRT. The machine card on the left has the mark, label, an FES or PORT
 badge from the core's origin, the readiness word and at most five facts, with
 one primary button at the foot (Start, Set up the model when it has no games,
 Return to play and Stop while it runs). The right column has the drive row and
-the games for the selected model. For C64 the
-default model is PAL (`fes.c64`). Show all cores also exposes the DE10 6567R8 NTSC (`fes.c64-ntsc`),
-6567R56A early NTSC (`fes.c64-early-ntsc`), Drean PAL-N (`fes.c64-pal-n`),
-and PAL and NTSC C64C
-(`fes.c64c`, `fes.c64c-ntsc`) models. Each model launches its own library
-entries and binds the user's 36 KiB firmware to its selected package. All use
-the same D64 drive interface. The view reads every model's machine entry
+the games for the selected model. Each model launches
+its own library entries. The view reads every model's machine entry
 once (`library.query` with `core_entry_kind = "machine"`) and lists it first
 as the computer on its own. The model's titles come from `library.window`
 (`core_entry_kind = "title"`, `editions = true`, title order), 50 rows a
@@ -5655,7 +5650,8 @@ title starts on its old package. The Spectrum works the same way: a title of
 `fes.spectrum` package moves to the installed family package, a `.dsk` picks the
 +2A/+3, a `.trd` or `.scl` the Pentagon, and a snapshot a model that can run it.
 `LaunchOn` does this once the kit is known, because each kit keeps its own
-models. A launch is refused when the title's model has no ROM in its firmware
+models. The C64 is one core too: titles of the five other C64 and C64C packages
+move to `fes.c64` with their model. A launch is refused when the title's model has no ROM in its firmware
 image (`launchModelROM`). The live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
 After a successful ZX81 or ZX80 cassette import and media selection, tenfoot

@@ -227,56 +227,6 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(env["FES_TOOLCHAIN_CUDA_ARCHITECTURES"], "86")
         self.assertEqual(env["FES_TOOLCHAIN_HIP_ARCHITECTURES"], "unused")
 
-    def test_c64_ntsc_is_an_explicit_de10_package_selection(self):
-        pal = recipes.recipe_for("fes.c64")
-        ntsc = recipes.recipe_for("fes.c64-ntsc")
-        self.assertEqual(pal.producer_arguments, ("--model", "pal"))
-        self.assertEqual(dict(pal.producer_options), {"model": "pal"})
-        self.assertEqual(ntsc.producer_arguments, ("--model", "ntsc"))
-        self.assertEqual(dict(ntsc.producer_options), {"model": "ntsc"})
-        self.assertEqual(ntsc.producer_module, pal.producer_module)
-        self.assertEqual(ntsc.lock_path, pal.lock_path)
-        self.assertEqual(ntsc.selection_filename, "fes-c64-ntsc.package-selection.toml")
-        self.assertEqual(ntsc.package_dir_env, "FES_C64_NTSC_PACKAGE_DIR")
-        self.assertEqual(ntsc.package_selection_env, "FES_C64_NTSC_PACKAGE_SELECTION")
-        with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
-            recipes.recipe_for("fes.c64-ntsc", board="de25-nano")
-
-    def test_c64_early_ntsc_is_an_explicit_package(self):
-        recipe = recipes.recipe_for("fes.c64-early-ntsc")
-        self.assertEqual(recipe.producer_arguments, ("--model", "early-ntsc"))
-        self.assertEqual(recipe.pnr["qsf"], "build/fes-c64-early-ntsc-oss/socket.qsf")
-        self.assertEqual(recipe.package_dir_env, "FES_C64_EARLY_NTSC_PACKAGE_DIR")
-
-    def test_c64_pal_n_is_an_explicit_package(self):
-        recipe = recipes.recipe_for("fes.c64-pal-n")
-        self.assertEqual(recipe.producer_arguments, ("--model", "pal-n"))
-        self.assertEqual(recipe.pnr["qsf"], "build/fes-c64-pal-n-oss/socket.qsf")
-        self.assertEqual(recipe.package_dir_env, "FES_C64_PAL_N_PACKAGE_DIR")
-
-    def test_c64c_regions_select_the_8580_and_distinct_packages(self):
-        for region, core_id, stem, qsf in (
-            ("pal", "fes.c64c", "C64C", "build/fes-c64-oss-8580/socket.qsf"),
-            ("ntsc", "fes.c64c-ntsc", "C64C_NTSC",
-             "build/fes-c64-ntsc-oss-8580/socket.qsf"),
-        ):
-            with self.subTest(region=region):
-                recipe = recipes.recipe_for(core_id)
-                self.assertEqual(recipe.producer_arguments,
-                                 ("--model", region, "--sid-model", "8580"))
-                self.assertEqual(dict(recipe.producer_options),
-                                 {"model": region, "sid_model": "8580"})
-                self.assertEqual(recipe.producer_module, "scripts.build_fes_c64_oss")
-                self.assertEqual(recipe.lock_path, "cores/fes-c64/toolchain.lock")
-                self.assertEqual(recipe.selection_filename,
-                                 f"{core_id.replace('.', '-')}.package-selection.toml")
-                self.assertEqual(recipe.package_dir_env, f"FES_{stem}_PACKAGE_DIR")
-                self.assertEqual(recipe.package_selection_env,
-                                 f"FES_{stem}_PACKAGE_SELECTION")
-                self.assertEqual(recipe.pnr["qsf"], qsf)
-                with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
-                    recipes.recipe_for(core_id, board="de25-nano")
-
     def test_pcxt_diagnostic_package_is_not_registered(self):
         with self.assertRaises(ValueError):
             recipes.recipe_for("fes.pcxt")

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdint>
+#include "pal_sprite_slot.h"
 static unsigned memory(unsigned address){
  unsigned a=address&0x3fff;
  if(a>=0x7f8&&a<=0x7ff)return 0x80+(a-0x7f8);
@@ -29,7 +30,7 @@ int main(int argc,char **argv){
   t.other_ba_n=1;t.cpu_data=0xa5;t.ram_data=0;t.raster=0;t.cycle=1;t.ypos=0x3232323232323232ULL;
   auto tick=[&](){t.clk=0;t.eval();t.clk=1;t.eval();};tick();t.reset=0;
   for(unsigned line=0;line<130;++line)for(unsigned cycle=1;cycle<=63;++cycle){
-   t.raster=line;t.cycle=cycle;t.expanded=expanded;t.expansion_write=0;
+   t.raster=line;t.cycle=cycle;t.schedule=pal_sprite_slot(cycle);t.expanded=expanded;t.expansion_write=0;
    if(mode==2&&line==50&&cycle==56)t.enabled=1;
    bool active=(line>50||(line==50&&cycle>=(mode==2?56:55)))&&
        (mode==3||line<50+(mode==1?42:21)||(line==50+(mode==1?42:21)&&cycle<16));

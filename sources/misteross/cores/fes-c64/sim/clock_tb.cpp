@@ -15,8 +15,9 @@ int main(int argc,char **argv) {
         std::printf("SID preparation guard masks oscillator=%x envelope=%x expected27\n",top.prepared,top.envelope_prepared);
         return 1;
     }
-    unsigned paln_phase=0, paln_tod_phase=0, paln_cycles=0;
-    unsigned ntsc_phase=0, tod_phase=0, last_phi=0, drive_cycles=0, sid_results=0, active_cycles=0;
+    // The first edge loads each region's rate over the PAL reset value.
+    unsigned paln_phase=985248u-1023440u, paln_tod_phase=0, paln_cycles=0;
+    unsigned ntsc_phase=985248u-1022730u, tod_phase=0, last_phi=0, drive_cycles=0, sid_results=0, active_cycles=0;
     for(unsigned tick=0;tick<52224000;++tick) {
         for(unsigned i=0;i<system.size();++i) {
             phase[i]+=cpu[i];
@@ -71,8 +72,10 @@ int main(int argc,char **argv) {
         sid_results += top.sid_done;
         top.clk=1;top.eval();top.clk=0;top.eval();
     }
-    if (paln_cycles!=1023440 || count[0]!=985248 || drive_cycles!=1000000 || active_cycles!=1022730-15 ||
-        sid_results+1!=active_cycles) {
+    // The first PAL step leaves the NTSC and PAL-N second one Phi short, about
+    // 50 edges after the last one: enough for its SID result.
+    if (paln_cycles!=1023440-1 || count[0]!=985248 || drive_cycles!=1000000 || active_cycles!=1022730-16 ||
+        sid_results!=active_cycles) {
         std::fprintf(stderr, "NTSC active Phi %u, SID results %u, drive Phi %u\n",
                      active_cycles, sid_results, drive_cycles);
         return 1;
