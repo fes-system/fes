@@ -6,7 +6,9 @@ Part of [Current build architecture](../architecture.md).
 
 `scripts/kit.py` is a thin operator client of FogCast's target lease and native
 RBF upload APIs. It retains one in-memory lease during an interactive session,
-renews every 20 seconds, streams regular RBF files with an explicit bounded
+renews every 20 seconds (a renewal without an answer, or with a temporary
+server error, is repeated 3 seconds later while the last confirmed lease runs;
+a refusal ends the lease at once), streams regular RBF files with an explicit bounded
 length (1 byte–32 MiB), and releases on exit. A development-RBF `CORE_TIMEOUT`
 after programming keeps that lease so the operator can inspect a non-MiSTer
 image before Stop. Stop follows FogCast's development reboot handshake when
