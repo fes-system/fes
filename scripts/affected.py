@@ -1124,6 +1124,10 @@ def plan(paths, producer=True):
             selected.add('parent')
             reasons.append(f'{path}: generated HIL planner inventory; component sources unchanged')
             continue
+        if path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            selected.add('parent')
+            reasons.append(f'{path}: DE25 kit test steps and games; component sources unchanged')
+            continue
         if path == 'config/core-library.toml':
             selected.add('parent')
             reasons.append(f'{path}: published catalog metadata; component sources unchanged')
