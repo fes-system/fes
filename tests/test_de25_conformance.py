@@ -31,23 +31,11 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(vars_ + 1, e_line)
         self.assertEqual(data[-1], 0x80)
         display = data[d_file - 0x4009:vars_ - 0x4009]
-        # Collapsed, as a 1 KiB ZX81 saves it: a full 793-byte display fills
-        # the 1 KiB ZX81 and 2 KiB TS1000, which then refuse keys.
-        self.assertEqual(display, b"\x76" + conf.zx81_text("FES TAPE OK") + b"\x76" * 24)
-        self.assertLess(len(data), 256)
-        nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
-        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
-
-    def test_zx81_p_full_display(self):
-        # The 16 KiB TS1500 loads the full display; the collapsed one left it blank.
-        data = conf.zx81_p("FES TAPE OK", collapsed=False)
-        d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
-        self.assertEqual(0x4009 + len(data), e_line)
-        display = data[d_file - 0x4009:vars_ - 0x4009]
         self.assertEqual(len(display), 1 + 24 * 33)
         self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
         self.assertEqual(display.count(0x76), 25)
-        self.assertEqual(conf.FIXTURES["zx81-fes-tape-ok-full.p"](), data)
+        nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
+        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
     def test_zx80_o_layout(self):
         data = conf.zx80_o("FES TAPE OK")
@@ -865,10 +853,7 @@ class Spec(unittest.TestCase):
         audio = "fes.audio.pcm-s16-stereo-48k"
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
-            "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.zx80": [audio, "fes.media.zx81-tape"],
+            "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write", "fes.machine.model"],
             "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
             "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
                                 "fes.media.spectrum-snapshot-128"],
@@ -898,72 +883,40 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
-        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.gba"]["not_applicable"]), [audio])
-        # The Timex models run the ZX81's steps, SAVE round trip included.
-        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
-        # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
-        swapped = lambda step: {k: ([v[0], "zx81-fes-tape-ok.p"] if k == "media" else v) for k, v in step.items()}
-        self.assertEqual([swapped(s) for s in spec["fes.ts1500"]["steps"]], spec["fes.zx81"]["steps"])
-        self.assertEqual({k: v for k, v in spec["fes.ts1500"].items() if k != "steps"},
-                         {k: v for k, v in spec["fes.zx81"].items() if k != "steps"})
-        # The ZX80 has no tape write or SAVE listing; its only API read gets
-        # the entry's current cassette so selecting it remains retryable.
-        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
-        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
-        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
-                             for step in spec["fes.zx80"]["steps"]))
-        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
-        # cassette, selected before launch as the tenfoot shelf does.
-        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
-        self.assertNotIn("change-tape", zx80)
-        self.assertIn("core-media-select", zx80)
 
-    def test_same_as_names_one_core_with_its_own_steps(self):
-        steps = [{"name": "a", "keys": ["p"]}]
-        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
-        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
-        for cores in ({"fes.y": {"same_as": "fes.missing"}},
-                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
-                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
-            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
-                conf.load_spec(self.write(cores))
+    def test_zx81_runs_every_model_and_is_put_back(self):
+        steps = conf.load_spec()["cores"]["fes.zx81"]["steps"]
+        models = [(i, s["put"]["machine_model"]) for i, s in enumerate(steps) if "put" in s]
+        # The Timex machines run with the memory they were sold with.
+        self.assertEqual([(m["model"], m["memory"]) for _, m in models], [(2, 1), (3, 1), (1, 0), (0, 0)])
+        self.assertEqual(models[-1][0], len(steps) - 1, "the last step leaves the setup as a ZX81")
+        for (start, _), (end, _) in zip(models, models[1:]):
+            loads = [s for s in steps[start:end] if s.get("expect", {}).get("ocr") == "FES TAPE OK"]
+            self.assertEqual(len(loads), 1)
+        zx80 = steps[models[2][0]:]
+        # A ZX80 .o is the entry's cassette, selected before launch.
+        self.assertEqual([s["cli"][0] for s in zx80 if "cli" in s],
+                         ["core-media-install", "core-media-select", "launch", "stop"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(s.get("expect", {})) for s in zx80))
 
-    def test_same_as_swaps_named_fixtures_only(self):
-        steps = [{"name": "a", "media": ["change-tape", "zx81-fes-tape-ok.p"]},
-                 {"name": "b", "cli": ["core-media-install", "fixture:zx81-fes-tape-ok.p"]},
-                 {"name": "c", "keys": ["p"]}]
-        swap = {"zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"}
-        spec = conf.load_spec(self.write({"fes.x": {"steps": steps},
-                                          "fes.y": {"same_as": "fes.x", "fixtures": swap}}))
-        self.assertEqual(spec["cores"]["fes.x"]["steps"], steps)
-        y = spec["cores"]["fes.y"]["steps"]
-        self.assertEqual(y[0]["media"], ["change-tape", "zx81-fes-tape-ok-full.p"])
-        self.assertEqual(y[1]["cli"], ["core-media-install", "fixture:zx81-fes-tape-ok-full.p"])
-        self.assertEqual(y[2], steps[2])
-        for bad, why in (({"zx81-fes-tape-ok.p": "missing.p"}, "unknown fixture"),
-                         ({"zx80-fes-tape-ok.o": "zx81-fes-tape-ok-full.p"}, "uses no fixture")):
-            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, why):
-                conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "fixtures": bad}}))
+    def test_put_is_the_body_of_an_api_step(self):
+        for bad in ({"name": "a", "keys": ["p"], "put": {}}, {"name": "a", "api": "/api/v1/x", "put": "body"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "put"):
+                conf.load_spec(self.write({"fes.x": {"steps": [bad]}}))
 
     def test_key_gap_is_bounded_seconds(self):
         steps = [{"name": "a", "keys": ["p"]}]
-        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}, "fes.y": {"same_as": "fes.x"}}))
-        self.assertEqual(spec["cores"]["fes.y"]["key_gap"], 0.6)
+        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}}))
+        self.assertEqual(spec["cores"]["fes.x"]["key_gap"], 0.6)
         for gap in (0.1, 3, True, "0.6"):
             with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "key_gap"):
                 conf.load_spec(self.write({"fes.x": {"key_gap": gap, "steps": steps}}))
 
-    def test_zx81_family_paces_keys_and_ts1500_loads_the_full_display(self):
-        cores = conf.load_spec()["cores"]
-        for core in ("fes.zx81", "fes.ts1000", "fes.ts1500"):
-            self.assertGreaterEqual(cores[core]["key_gap"], 0.5, core)
-        media = lambda core: [s["media"][1] for s in cores[core]["steps"] if "media" in s]
-        self.assertEqual(media("fes.zx81"), ["zx81-fes-tape-ok.p"])
-        self.assertEqual(media("fes.ts1000"), ["zx81-fes-tape-ok.p"])
-        self.assertEqual(media("fes.ts1500"), ["zx81-fes-tape-ok-full.p"])
+    def test_zx81_paces_keys(self):
+        self.assertGreaterEqual(conf.load_spec()["cores"]["fes.zx81"]["key_gap"], 0.5)
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
@@ -1335,11 +1288,25 @@ class Run(unittest.TestCase):
         self.assertFalse(report["checks"]["made"]["ok"])
         self.assertIn("no such image", report["checks"]["made"]["detail"])
 
+    def test_put_sends_the_filled_body(self):
+        steps = [{"name": "read", "api": "/api/v1/x", "bind": {"revision": "revision"}},
+                 {"name": "set", "api": "/api/v1/x", "put": {"expected_revision": "{revision}", "machine_model": {"model": 1}}}]
+        host, calls = FakeHost(), []
+
+        def req(path, data=None, method=None):
+            calls.append((path, data, method))
+            return {"revision": "r1"}
+
+        host.req = req
+        self.assertEqual(self.run_steps(steps, host, [])["verdict"], "PASS")
+        self.assertEqual(calls, [("/api/v1/x", None, None),
+                                 ("/api/v1/x", {"expected_revision": "r1", "machine_model": {"model": 1}}, "PUT")])
+
     def test_zx80_tape_selection_is_idempotent(self):
-        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        spec = conf.load_spec()["cores"]["fes.zx81"]["steps"]
         named = {step.get("name"): step for step in spec if step.get("name")}
-        steps = [named[name] for name in ("session_game", "tape_imported",
-                                          "tape_selection_read", "tape_selected")]
+        steps = [named[name] for name in ("session_game", "zx80_tape_imported",
+                                          "zx80_tape_selection_read", "zx80_tape_selected")]
         tape_id = "a" * 64
         for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
             with self.subTest(current_media=entry):

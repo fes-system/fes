@@ -2059,7 +2059,7 @@ remain in the native machine and MiSTer drivers.
 
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
-and setup action follow the selected ZX81, ZX80, TS1000 or TS1500 model.
+and setup action follow the selected machine.
 The setup action lists installed packages for that model. A failed package
 inspection is skipped with a notice while
 usable sibling packages remain selectable; inventory and connection failures
@@ -3952,7 +3952,7 @@ Refresh creates ordinary visible library entries without downloading their
 cassettes. The receiving host must already have the source entry's exact sealed
 package installed, for the same core id, with a cassette unit that reads ZX81
 `.p` programs; other packages and media roles are skipped. No core id is
-named: a Timex model or a community ZX81 core shares tapes the same way. Firmware
+named: a community ZX81 core shares tapes the same way. Firmware
 is selected on the kit through the existing machine setup. A durable mapping
 of source ID and source game ID gives each imported title a stable local game
 ID, including when titles have identical names. Refresh keeps that first
@@ -5056,8 +5056,9 @@ service boundary rather than classifying them as invalid media.
 
 `protocol/core_media.go` projects supported transport semantics from exact
 package ABI/interface declarations. When a shared unit has machine-specific
-source images, its capability also reports that format: `fes.zx80` uses raw
-`.o` files for next-start setup, while ZX81 and Timex packages use `.p` files.
+source images, its capability also reports that format. A ZX81 family
+package (`fes.machine.model` with the ZX81 tape) takes `.p` and ZX80 `.o` files
+for next-start setup; an installed one-model `fes.zx80` package takes `.o` only.
 The offline
 `core-media-capabilities` API/CLI separates `import_max_bytes` storage policy
 from each role's `min_bytes`/`max_bytes`, format and transport. It explicitly
@@ -5641,9 +5642,14 @@ presentation, without changing immutable admission or shared wire definitions.
 The hardware projection carries each setup's core ID through the tenfoot action;
 bundled starter cassettes appear only where the entry's installed package
 declares a `fes.media.zx81-tape` cassette unit taking `.p` programs
-(`protocol.ReadsZX81ProgramTapes`), so the ZX81 and Timex models get them and
-the ZX80 does not. ZX80 next-start setup
-imports raw `.o` cassettes; ZX81 and Timex setups import `.p` programs. The
+(`protocol.ReadsZX81ProgramTapes`), so an installed one-model
+`fes.zx80` package gets none. ZX81 next-start setup imports `.p` programs and raw
+ZX80 `.o` programs. The name of the selected tape picks the machine:
+`SetCoreEntryMediaName` sets the title's model to ZX80 for a `.o` file and takes
+it back to ZX81 for a `.p` file (`fogcast/family_core.go`). The same file moves a
+title of a retired one-model core to the installed `fes.zx81` family package when
+it is launched, with its model, ROM, media and saves; if the move fails, the
+title starts on its old package. The
 live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
 After a successful ZX81 or ZX80 cassette import and media selection, tenfoot
@@ -6129,7 +6135,7 @@ can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
 passed to the runtime, even under a restrictive process umask. Whether a package
 saves is read from its installed descriptor, not its core id: a package that
-does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+does not declare `fes.media.zx81-tape-write` (a one-model ZX80 package, or any non-ZX81 core)
 skips this bookkeeping. The launched play keeps its package id, so that check
 needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write

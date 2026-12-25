@@ -758,8 +758,7 @@ def fpga_cores(path):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'sh4'), 'DE25 HPS window consumers'
             if name in ('fes_computer_mailbox.v', 'fes_display_plane.v'):
                 return ('zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5'), 'DE25 computer mailbox and display-plane consumers'
-            if name in ('fes_zx81_core.v', 'zx81_machine.sv', 'zx81_machine_clock.v',
-                        'zx81_top.v'):
+            if name in ('fes_zx81_core.v', 'zx81_machine_clock.v', 'zx81_top.v'):
                 return ('zx81',), 'DE25 local ZX81 computer consumer'
         if parts[2] == 'zx81':
             # The machine board loads zx81/build.py; Dreamcast's scanout closure does not.

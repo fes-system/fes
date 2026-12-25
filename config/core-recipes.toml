@@ -214,83 +214,12 @@ toolchain = "quartus"
 front_end = "quartus-lite"
 producer_script = "scripts/build_fes_zx81_quartus.py"
 producer_module = "scripts.build_fes_zx81_quartus"
-producer_arguments = ["--model", "zx81"]
-producer_options = { model = "zx81" }
 authenticate = "authenticate_tools"
 lock_path = "cores/fes-zx81/quartus.lock"
 selection_filename = "fes-zx81.package-selection.toml"
 package_dir_env = "FES_ZX81_PACKAGE_DIR"
 package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
-quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
-
-[recipes.quartus]
-version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
-edition = "lite"
-device_family = "cyclonev"
-seeds = [1, 2, 3]
-threads = 4
-
-[[recipes]]
-core_id = "fes.zx80"
-identity_version = 2
-toolchain = "quartus"
-front_end = "quartus-lite"
-producer_script = "scripts/build_fes_zx81_quartus.py"
-producer_module = "scripts.build_fes_zx81_quartus"
-producer_arguments = ["--model", "zx80"]
-producer_options = { model = "zx80" }
-authenticate = "authenticate_tools"
-lock_path = "cores/fes-zx81/quartus.lock"
-selection_filename = "fes-zx80.package-selection.toml"
-package_dir_env = "FES_ZX80_PACKAGE_DIR"
-package_selection_env = "FES_ZX80_PACKAGE_SELECTION"
-quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
-
-[recipes.quartus]
-version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
-edition = "lite"
-device_family = "cyclonev"
-seeds = [1, 2, 3]
-threads = 4
-
-[[recipes]]
-core_id = "fes.ts1000"
-identity_version = 2
-toolchain = "quartus"
-front_end = "quartus-lite"
-producer_script = "scripts/build_fes_zx81_quartus.py"
-producer_module = "scripts.build_fes_zx81_quartus"
-producer_arguments = ["--model", "ts1000"]
-producer_options = { model = "ts1000" }
-authenticate = "authenticate_tools"
-lock_path = "cores/fes-zx81/quartus.lock"
-selection_filename = "fes-ts1000.package-selection.toml"
-package_dir_env = "FES_TS1000_PACKAGE_DIR"
-package_selection_env = "FES_TS1000_PACKAGE_SELECTION"
-quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
-
-[recipes.quartus]
-version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
-edition = "lite"
-device_family = "cyclonev"
-seeds = [1, 2, 3]
-threads = 4
-
-[[recipes]]
-core_id = "fes.ts1500"
-identity_version = 2
-toolchain = "quartus"
-front_end = "quartus-lite"
-producer_script = "scripts/build_fes_zx81_quartus.py"
-producer_module = "scripts.build_fes_zx81_quartus"
-producer_arguments = ["--model", "ts1500"]
-producer_options = { model = "ts1500" }
-authenticate = "authenticate_tools"
-lock_path = "cores/fes-zx81/quartus.lock"
-selection_filename = "fes-ts1500.package-selection.toml"
-package_dir_env = "FES_TS1500_PACKAGE_DIR"
-package_selection_env = "FES_TS1500_PACKAGE_SELECTION"
-quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+quartus_role = "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
 
 [recipes.quartus]
 version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
@@ -1666,78 +1595,6 @@ selection_filename = "fes-zx81.package-selection.toml"
 package_dir_env = "FES_ZX81_PACKAGE_DIR"
 package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
 quartus_role = "primary DE25 BRAM ZX81 package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
-threads = 2
-
-[[recipes]]
-core_id = "fes.zx80"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_zx81_package.py"
-producer_module = "boards.de25nano.producers.build_zx81_package"
-producer_arguments = ["--model", "zx80"]
-producer_options = { model = "zx80" }
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-zx80.package-selection.toml"
-package_dir_env = "FES_ZX80_PACKAGE_DIR"
-package_selection_env = "FES_ZX80_PACKAGE_SELECTION"
-quartus_role = "DE25 BRAM ZX80 package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
-threads = 2
-
-[[recipes]]
-core_id = "fes.ts1000"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_zx81_package.py"
-producer_module = "boards.de25nano.producers.build_zx81_package"
-producer_arguments = ["--model", "ts1000"]
-producer_options = { model = "ts1000" }
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-ts1000.package-selection.toml"
-package_dir_env = "FES_TS1000_PACKAGE_DIR"
-package_selection_env = "FES_TS1000_PACKAGE_SELECTION"
-quartus_role = "DE25 BRAM TS1000 package producer"
-
-[recipes.quartus]
-version = "26.3.0"
-edition = "pro"
-device_family = "agilex5"
-seeds = [1]
-threads = 2
-
-[[recipes]]
-core_id = "fes.ts1500"
-board = "de25-nano"
-toolchain = "quartus"
-front_end = "quartus-pro"
-identity_version = 2
-producer_script = "boards/de25nano/producers/build_zx81_package.py"
-producer_module = "boards.de25nano.producers.build_zx81_package"
-producer_arguments = ["--model", "ts1500"]
-producer_options = { model = "ts1500" }
-authenticate = "_authenticate_tools"
-lock_path = "boards/de25nano/quartus.lock"
-selection_filename = "fes-ts1500.package-selection.toml"
-package_dir_env = "FES_TS1500_PACKAGE_DIR"
-package_selection_env = "FES_TS1500_PACKAGE_SELECTION"
-quartus_role = "DE25 BRAM TS1500 package producer"
 
 [recipes.quartus]
 version = "26.3.0"

@@ -323,7 +323,7 @@
       "paths": [],
       "recipe": true,
       "optional": false,
-      "quartus_role": "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
+      "quartus_role": "primary ZX81 package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
       "recipe_gpu_router": null,
       "producer_script": "scripts/build_fes_zx81_quartus.py",
       "library_standing": "supported",
@@ -336,9 +336,9 @@
       },
       "board": "de10",
       "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx81`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Media: format-3 `machine-rom` plus `fes.media.zx81-tape` and tape-write (`.p`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `supported`. Not in the bootstrap image. ZX80, TS1000 and TS1500 are other models of this shell.",
+      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
+      "features": "Settings: model (ZX81, ZX80, TS1000 or TS1500) and memory (16K or as sold), `fes.machine.model`. Media: format-3 `machine-rom` (the 8 KiB ZX81 ROM, then the 4 KiB ZX80 ROM) plus `fes.media.zx81-tape` and tape-write (`.p`, `.o` as a ZX80). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through `fes_display_plane`. No expansion socket in the Quartus package; the 16K RAM and Zon X carts are not in that package. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "notes": "Library standing `supported`. Not in the bootstrap image. One core for the ZX81, ZX80, TS1000 and TS1500.",
       "evidence": [
         "config/core-recipes.toml",
         "config/core-library.toml",
@@ -385,217 +385,25 @@
         "path": "sources/misteross/cores/fes-zx81/quartus.lock",
         "version": "17.0.2 Build 602"
       },
-      "primary_toolchain": "quartus"
-    },
-    {
-      "id": "fes.zx80",
-      "label": "`fes.zx80`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
-      "recipe_gpu_router": null,
-      "producer_script": "scripts/build_fes_zx81_quartus.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "1eecf877"
-      },
-      "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model zx80`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Media: format-3 linked `zx80-rom` firmware plus tape load (`fes.media.zx81-tape`); the producer omits tape-write for this model. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as ZX81. Experimental: PAL, 4 KiB ROM, 1 KiB RAM, no NMI. Not in the bootstrap image. No sealed package and no hardware acceptance are recorded in core alignment.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "sources/misteross/scripts/build_fes_zx81_oss.py",
-        "sources/misteross/cores/fes-zx81/quartus.lock",
-        "sources/misteross/scripts/build_fes_zx81_quartus.py",
-        "config/advisory-pnr-recipes.toml"
-      ],
-      "tier_role": "play",
-      "family": "zx81",
-      "variant": "ZX80",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-25",
-        "last_rtl_sha": "6442d2ec0",
-        "last_rtl_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "6442d2ec0",
-        "last_host_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "1",
-      "quartus_lock": {
-        "path": "sources/misteross/cores/fes-zx81/quartus.lock",
-        "version": "17.0.2 Build 602"
-      },
-      "primary_toolchain": "quartus"
-    },
-    {
-      "id": "fes.ts1000",
-      "label": "`fes.ts1000`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
-      "recipe_gpu_router": null,
-      "producer_script": "scripts/build_fes_zx81_quartus.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "1eecf877"
-      },
-      "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1000`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Media: format-3 linked `ts1000-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 2 KiB RAM. Not in the bootstrap image.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "sources/misteross/scripts/build_fes_zx81_oss.py",
-        "sources/misteross/cores/fes-zx81/quartus.lock",
-        "sources/misteross/scripts/build_fes_zx81_quartus.py",
-        "config/advisory-pnr-recipes.toml"
-      ],
-      "tier_role": "play",
-      "family": "zx81",
-      "variant": "TS1000",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-25",
-        "last_rtl_sha": "6442d2ec0",
-        "last_rtl_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "6442d2ec0",
-        "last_host_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "1",
-      "quartus_lock": {
-        "path": "sources/misteross/cores/fes-zx81/quartus.lock",
-        "version": "17.0.2 Build 602"
-      },
-      "primary_toolchain": "quartus"
-    },
-    {
-      "id": "fes.ts1500",
-      "label": "`fes.ts1500`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)",
-      "recipe_gpu_router": null,
-      "producer_script": "scripts/build_fes_zx81_quartus.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "1eecf877"
-      },
-      "board": "de10",
-      "router": "Quartus Lite is the registered package producer (Quartus where nextpnr closure is hard). The nextpnr producer `scripts/build_fes_zx81_oss.py` remains an advisory lane through `config/advisory-pnr-recipes.toml` and accepts `--gpu-router HIP` or `CUDA`.",
-      "quartus": "Quartus (primary, policy). policy: Deano 2026-11-15. Quartus Lite 17.0.2 Build 602: `scripts/build_fes_zx81_quartus.py --model ts1500`, seeds [1, 2, 3] all passing the complete TimeQuest gate, an independent seed-1 RBF repeat, the m10k-1024x10-v1 ROM map with an update-MIF self-test, and post-fit HPS DDR evidence. No expansion socket in the current Quartus package.",
-      "features": "Media: format-3 linked `ts1500-firmware`, tape and tape-write. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: fixed 720p60 through the session display plane. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as ZX81. Experimental: NTSC, 8 KiB ROM, 16 KiB RAM. Not in the bootstrap image.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-zx81/toolchain.lock",
-        "sources/misteross/scripts/build_fes_zx81_oss.py",
-        "sources/misteross/cores/fes-zx81/quartus.lock",
-        "sources/misteross/scripts/build_fes_zx81_quartus.py",
-        "config/advisory-pnr-recipes.toml"
-      ],
-      "tier_role": "play",
-      "family": "zx81",
-      "variant": "TS1500",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-25",
-        "last_rtl_sha": "6442d2ec0",
-        "last_rtl_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_host_change": "2026-10-25",
-        "last_host_sha": "6442d2ec0",
-        "last_host_subject": "Support ZX81-family models (ZX80, TS1000, TS1500) (#1054)",
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "quality_tier": "1",
-      "quartus_lock": {
-        "path": "sources/misteross/cores/fes-zx81/quartus.lock",
-        "version": "17.0.2 Build 602"
-      },
-      "primary_toolchain": "quartus"
+      "primary_toolchain": "quartus",
+      "variants": [
+        {
+          "name": "ZX81",
+          "kind": "model"
+        },
+        {
+          "name": "ZX80",
+          "kind": "model"
+        },
+        {
+          "name": "TS1000",
+          "kind": "model"
+        },
+        {
+          "name": "TS1500",
+          "kind": "model"
+        }
+      ]
     },
     {
       "id": "fes.coleco",
@@ -2560,7 +2368,6 @@
   "needs_deano": [
     "SMS and SG-1000 are outside the first-party catalog; their development recipes remain registered. Tier aging uses owned RTL on 2026-10-06 and kit diagnostics on 2026-09-29. The catalog flag was not used.",
     "Pong catalog standing is supported. No owned RTL in the 60-day window, so the tier is stale. The catalog flag was not used.",
-    "ZX80, TS1000 and TS1500 share the ZX81 shell. Kit notes name fes.zx81 (2026-10-22), not those three. The 2026-10-25 model commit is after that note.",
     "Apple II kit diagnostic is 2026-09-27. Owned RTL is 2026-10-06 (#549). No later kit note was found.",
     "Open issues on each row are title matches, not a full blocker audit.",
     "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
@@ -2582,10 +2389,7 @@
     {
       "label": "ZX81 (ZX81, ZX80, TS1000, TS1500)",
       "ids": [
-        "fes.zx81",
-        "fes.zx80",
-        "fes.ts1000",
-        "fes.ts1500"
+        "fes.zx81"
       ]
     }
   ],
@@ -2644,31 +2448,7 @@
       {
         "label": "ZX81 family",
         "cells": {
-          "fes.zx81": "kit-accepted",
-          "fes.zx80": "kit-accepted",
-          "fes.ts1000": "sealed",
-          "fes.ts1500": "kit-accepted"
-        },
-        "packages": {
-          "fes.zx81": {
-            "sha256": "496f2cde93edac478554bf38b1cd755a75bc2971145d69abbc7e7b51bb7bcdb8",
-            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx81.json",
-            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx81.json"
-          },
-          "fes.zx80": {
-            "sha256": "f406b30391c764d1e446922822297591fdd261431c8a5ef2ae4e3c0fdbc34aa5",
-            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx80.json",
-            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-zx80.json"
-          },
-          "fes.ts1000": {
-            "sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
-            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1000.json"
-          },
-          "fes.ts1500": {
-            "sha256": "14b71d74af42368e2bf7a50dc20d9c9452c07e6a71211a4df19551716ccaca9d",
-            "evidence": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1500.json",
-            "acceptance": "docs/validation/2026-12-05-de25-zx81-family-k12/acceptance-receipt-ts1500.json"
-          }
+          "fes.zx81": "builds"
         },
         "issues": [
           2262,
@@ -2677,8 +2457,8 @@
           2527,
           2659
         ],
-        "proven": "the stock-RAM packages from #2610 (1 KiB ZX81 and ZX80, 2 KiB TS1000, 16 KiB TS1500; sealed at `b041c4ad`, same RBF and BUILD_ID as the #2610 reseal) in claim K12, 4–5 December 2026, run in short slices with the kit released between them (`docs/validation/2026-12-05-de25-zx81-family-k12/`). Smoke, conformance and restore pass on all four packages in each counted claim, except one TS1500 smoke `home_after_stop` black still in claim K12s7 (smoke passed in every other claim). ZX81: Z1 1K Tetris, two 335 s runs, 16 restarts after a loss and line clears in each; Z2 Slicer, 19 and 27 bar crossings reaching row 9, with a death on a bar in each. ZX80: Z6 Complex Maths… WITH DRAGONS!, runs of 304 s and 310 s with 17 sums each, right and wrong in turn; all 16 screen-checked sums judged correctly; the first two match EightyOne. TS1500: Z5 Quack!, two 805 s runs, 61 and 60 games, about 745 s each outside the front end, a new hiscore, GAME OVER and returns to the front end. Silent audio throughout; no black frame in 16800 cadence or 6600 in-play frames. Earlier: ZX80 and TS1500 corpus on the 16 KiB packages in K4 (`docs/validation/2026-12-01-de25-zx81-game-acceptance/`); MENU and ZX81 baseline promotion, F12 to the media selector (`docs/validation/2026-11-16-de25-kit-parity/`).",
-        "missing": "TS1000: corpus is inconclusive in K12. Z3 1K Tetris: r1 passes, r2 restarts after each loss but clears no line. Z4 Slicer: 1 of 3 runs crosses bars (8 crossings). The 2 KiB TS1000 drops typed keys (#2659); acceptance waits on that fix or two whole-objective Z3 and Z4 runs. TS1500: one smoke `home_after_stop` black still in K12s7 is open. Zon X and 16K carts wait on expansions."
+        "proven": "nothing for the one core yet. The four packages it replaces, one per model with stock RAM, passed claim K12, 4–5 December 2026 (`docs/validation/2026-12-05-de25-zx81-family-k12/`): ZX81, ZX80 and TS1500 were kit-accepted and TS1000 was sealed.",
+        "missing": "a smoke and conformance run of the one core, then the game corpus on its models. The 2 KiB TS1000 dropped typed keys in K12 (#2659), and one TS1500 smoke `home_after_stop` was black in K12s7. Zon X and 16K carts wait on expansions."
       },
       {
         "label": "Spectrum family",

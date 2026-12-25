@@ -491,12 +491,18 @@ func TestLibraryPersistenceVolatileDiskImagesAndZX81Tape(t *testing.T) {
 	}
 
 	// 1. Volatile core data inspect & unsupported update.
-	vol, apiErr := target.InspectCoreData(ctx, int64(len(zxBytes)), bytes.NewReader(zxBytes), zxReq.PackageID)
+	ramSpec, ok := runtimeadmission.FindDE25StandardCore("fes.ramtest")
+	if !ok {
+		t.Fatal("missing fes.ramtest")
+	}
+	ramReq, ramFiles, _, _ := standardPackageFixture(t, loader, ramSpec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	ramBytes := ramFiles[ramReq.Path]
+	vol, apiErr := target.InspectCoreData(ctx, int64(len(ramBytes)), bytes.NewReader(ramBytes), ramReq.PackageID)
 	if apiErr != nil || vol.Mode != "volatile" || vol.PaddleSpeed != protocol.PaddleNormal || vol.Revision != protocol.MediaRecordAbsent {
 		t.Fatalf("InspectCoreData(volatile) = %+v err=%v", vol, apiErr)
 	}
-	if _, updErr := target.UpdateCoreSettings(ctx, int64(len(zxBytes)), bytes.NewReader(zxBytes), protocol.CoreSettingsUpdate{
-		ExpectedPackageID: zxReq.PackageID,
+	if _, updErr := target.UpdateCoreSettings(ctx, int64(len(ramBytes)), bytes.NewReader(ramBytes), protocol.CoreSettingsUpdate{
+		ExpectedPackageID: ramReq.PackageID,
 		ExpectedRevision:  protocol.MediaRecordAbsent,
 		PaddleSpeed:       protocol.PaddleFast,
 	}); updErr == nil || updErr.Code != protocol.CodeUnsupportedOperation {

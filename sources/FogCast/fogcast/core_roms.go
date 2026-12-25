@@ -1,6 +1,7 @@
 package fogcast
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -145,8 +146,75 @@ func (s *Service) SelectCoreEntryROM(parent context.Context, gameID, packageID, 
 			}
 		}
 	}
+	if mediaID != "" {
+		if mediaID, err = s.machineROMImage(ctx, entry, req, mediaID); err != nil {
+			return catalog.CoreEntryROM{}, err
+		}
+	}
 	value, err := store.SelectCoreEntryROM(ctx, gameID, packageID, romID, sourceSize, expected, mediaID)
 	return value, romSelectionError(err)
+}
+
+// machineROMImage returns the image a firmware requirement takes for a chosen
+// ROM file. A file of one machine of a family image replaces that machine's
+// part of the title's current image, else of the bundled one; every other
+// file is returned unchanged.
+func (s *Service) machineROMImage(ctx context.Context, entry catalog.CoreEntry, req *corepackage.ROM, mediaID string) (string, error) {
+	roms, ok := s.catalog.(coreROMCatalog)
+	media, mediaOK := s.catalog.(coreMediaCatalog)
+	if !ok || !mediaOK {
+		return "", canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	chosen, err := media.CoreMediaInfo(ctx, mediaID)
+	if err != nil {
+		return "", romSelectionError(err)
+	}
+	part, ok := protocol.MachineROMPartFor(req.ID, req.SourceSize, chosen.Size)
+	if !ok || req.Role != protocol.FirmwareRole {
+		return mediaID, nil
+	}
+	image := bytes.Repeat([]byte{0xff}, int(req.SourceSize))
+	base, err := roms.CoreEntryROM(ctx, entry.GameID, req.ID)
+	if err != nil {
+		return "", romSelectionError(err)
+	}
+	baseID := ""
+	if base.MediaID != "" && base.SourceSize == req.SourceSize {
+		baseID = base.MediaID
+	} else if fw, ok := s.bundledFirmwareFor(entry.CoreID, req); ok {
+		baseID = fw.MediaID
+	}
+	if baseID != "" {
+		if image, err = readExactMedia(ctx, media, baseID, req.SourceSize); err != nil {
+			return "", err
+		}
+	}
+	data, err := readExactMedia(ctx, media, mediaID, part.Size)
+	if err != nil {
+		return "", err
+	}
+	copy(image[part.Offset:], data)
+	stored, _, err := media.ImportCoreMediaStream(ctx, req.SourceSize, bytes.NewReader(image))
+	if err != nil {
+		return "", mapCoreMediaError(err)
+	}
+	return stored.MediaID, nil
+}
+
+func readExactMedia(ctx context.Context, media coreMediaCatalog, id string, size int64) ([]byte, error) {
+	object, reader, err := media.OpenCoreMedia(ctx, id)
+	if err != nil {
+		return nil, romSelectionError(err)
+	}
+	defer reader.Close()
+	if object.MediaID != id || object.Size != size {
+		return nil, romAdmissionError()
+	}
+	data, err := io.ReadAll(io.LimitReader(reader, size+1))
+	if err != nil || int64(len(data)) != size {
+		return nil, romAdmissionError()
+	}
+	return data, nil
 }
 func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor) (catalog.CoreEntryROM, []byte, error) {
 	if err := validateROMMediaContract(descriptor); err != nil {
@@ -171,11 +239,11 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 	if descriptor.Core.ID == entry.CoreID && descriptor.Format == 3 && descriptor.ROM != nil && descriptor.ROM.Role == protocol.FirmwareRole {
 		bundled, hasBundled := s.bundledFirmwareFor(entry.CoreID, descriptor.ROM)
 		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && selected.SourceSize == reqSize
-		// A chosen 8 KiB machine-rom is the machine's own BASIC ROM, not tied
-		// to one package build, so it follows the entry to any package that
-		// declares the same ROM. Other firmware carries over only when it is
-		// the bundled image.
-		portable := reqID == "machine-rom" && reqSize == 8192
+		// A chosen machine-rom is the machine's own BASIC ROM, not tied to one
+		// package build, so it follows the entry to any package that declares
+		// the same ROM. Other firmware carries over only when it is the
+		// bundled image.
+		portable := reqID == protocol.MachineROMID && (reqSize == protocol.Zx81ROMBytes || reqSize == protocol.Zx81FamilyROMBytes)
 		switch {
 		case selected.MediaID == "" && hasBundled:
 			selected = bundledFirmwareSelection(entry, descriptor.ROM, bundled)
@@ -197,19 +265,8 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 		}
 		selected.MediaID = mediaID
 	}
-	object, reader, err := media.OpenCoreMedia(ctx, selected.MediaID)
-	if err != nil {
-		return selected, nil, romSelectionError(err)
-	}
-	defer reader.Close()
-	if object.Size != reqSize || object.MediaID != selected.MediaID {
-		return selected, nil, romAdmissionError()
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, reqSize+1))
-	if err != nil || int64(len(data)) != reqSize {
-		return selected, nil, romAdmissionError()
-	}
-	return selected, data, nil
+	data, err := readExactMedia(ctx, media, selected.MediaID, reqSize)
+	return selected, data, err
 }
 
 // rebindCoreFirmware carries a saved firmware binary across package changes

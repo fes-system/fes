@@ -11,10 +11,10 @@ def mux_text():
 def routed_rom():
     return {'modules': {'top': {'cells': {
         f'machine.rom.lane{i}': {'type': 'MISTRAL_M10K',
-            'attributes': {'NEXTPNR_BEL': f'MISTRAL_M10K.5.{73+i}.0'},
+            'attributes': {'NEXTPNR_BEL': f'MISTRAL_M10K.5.{row}.0'},
             'parameters': {'CFG_ABITS': '00001010', 'CFG_DBITS': '00001010',
                            'CFG_ASYNC_READ': '1', 'INIT': '0'*10240}}
-        for i in range(8)}}}}
+        for i, row in enumerate(ZX81_LANE_ROWS)}}}}
 
 
 class ROMMapTests(unittest.TestCase):
@@ -194,12 +194,12 @@ class ROMMapTests(unittest.TestCase):
 
     def test_database_coordinates_and_lane_offsets(self):
         blocks = rom_blocks(parse_ram_offsets(mux_text()), ZX81_LANE_ROWS)
-        self.assertEqual(len(blocks), 8)
+        self.assertEqual(len(blocks), 12)
         self.assertEqual(blocks[0]['bel'], 'M10K.005.073')
-        self.assertEqual(blocks[-1]['source_offset'], 7168)
+        self.assertEqual(blocks[-1]['source_offset'], 11264)
         self.assertEqual(blocks[0]['word_bits'][0][0], (2+86*73+19)*7605+318)
-        self.assertEqual(blocks[-1]['word_bits'][-1][-1], (2+86*80+58)*7605+573)
-        self.assertEqual(len({b for block in blocks for word in block['word_bits'] for b in word}), 81920)
+        self.assertEqual(blocks[-1]['word_bits'][-1][-1], (2+86*55+58)*7605+573)
+        self.assertEqual(len({b for block in blocks for word in block['word_bits'] for b in word}), 122880)
 
     def test_reject_missing_truncated_duplicate_and_out_of_tile_offsets(self):
         source = mux_text()
@@ -227,14 +227,14 @@ class ROMMapTests(unittest.TestCase):
             die = ('7605, 7024, // cram size\n// x to bit x\n{' +
                    ','.join(map(str, SX120F.x_to_bx)) + '}\n// column types\n{' +
                    ','.join(['T_EMPTY']*5+['T_M10K']) + '}\n' +
-                   'sx120f_bel_spans_info[] = {1, 9, 1, 73, 80, 0xff};')
+                   'sx120f_bel_spans_info[] = {1, 9, 2, 52, 55, 73, 80, 0xff};')
             (root/'libmistral/cvd-sx120f.cc').write_text(die)
             (root/'libmistral/cyclonev.h').write_text('y = 2 + 86 * pos2y(pos);')
             cram = bytearray(b'\xff')*((SX120F.cram_sx*SX120F.cram_sy+7)//8)
             with patch('scripts.rom_map.rbf_load', return_value=SimpleNamespace(cram=cram)):
                 mapping, evidence = build_rom_map(root, b'base')
                 self.assertEqual(mapping['base_sha256'], hashlib.sha256(b'base').hexdigest())
-                self.assertEqual(mapping['source_size'], 8192)
+                self.assertEqual(mapping['source_size'], 12288)
                 self.assertEqual(len(evidence['database_sha256']), 3)
                 bit = mapping['blocks'][0]['word_bits'][0][0]
                 cram[bit>>3] &= ~(1 << (bit & 7))

@@ -14,24 +14,6 @@ system = "zx81"
 standing = "supported"
 
 [[cores]]
-core_id = "fes.zx80"
-label = "Sinclair ZX80"
-system = "zx81"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.ts1000"
-label = "Timex Sinclair 1000"
-system = "zx81"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.ts1500"
-label = "Timex Sinclair 1500"
-system = "zx81"
-standing = "experimental"
-
-[[cores]]
 core_id = "fes.coleco"
 label = "ColecoVision"
 system = "coleco"

@@ -135,32 +135,12 @@ var de25StandardCores = []DE25StandardCore{
 		Interfaces: []DE25StandardInterface{
 			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
 			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true},
+			{ID: c.FesComputerInterfaceMachineModelID, Major: 1, Minor: 0, Required: true},
 		},
 		StaticBus: "fes.expansion.zx81-bus",
+		ABIMinor:  1,
 		Gamepad:   true,
-	},
-	{
-		ID: "fes.zx80",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
-	},
-	{
-		ID: "fes.ts1000",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
-	},
-	{
-		ID: "fes.ts1500",
-		Interfaces: []DE25StandardInterface{
-			{ID: c.FesComputerInterfaceMediaZx81TapeID, Major: 1, Minor: 0, Required: true},
-			{ID: c.FesComputerInterfaceMediaZx81TapeWriteID, Major: 1, Minor: 0, Required: true},
-		},
-		Gamepad: true,
 	},
 	{
 		ID: "fes.spectrum",

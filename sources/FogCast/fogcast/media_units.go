@@ -204,7 +204,7 @@ func (s *Service) replaceComputerUnitLocked(ctx, owner context.Context, prior pr
 	case protocol.Zx81TapeInterface():
 		want = protocol.Zx81TapeInterface()
 		expected = &want
-		admitName = protocol.AdmitTapeMediaName
+		admitName = protocol.AdmitZx81FamilyTapeName
 		admitSize = protocol.AdmitZx81TapeSize
 		reqErr = protocol.LiveMediaRequestError
 	case protocol.SpectrumTapeInterface():
