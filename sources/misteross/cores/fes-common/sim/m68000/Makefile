@@ -33,10 +33,13 @@ $(BUILD)/sst/Vm68000: $(SRCS) sst_main.cpp $(BUILD)/steps.h
 	$(VERILATOR) --cc --exe --build -j $(JOBS) -O3 --x-assign fast --x-initial fast $(VFLAGS) --public-flat-rw \
 		-CFLAGS "-O2 -std=c++17 -I$(abspath $(BUILD))" --Mdir $(BUILD)/sst $(SRCS) $(abspath sst_main.cpp) > $(BUILD)/sst.log || { tail -40 $(BUILD)/sst.log; exit 1; }
 
-# $(call vectors,DIRECTORY,NAME) runs every vector file in a directory
+# $(call vectors,DIRECTORY,NAME) runs every vector file in a directory. A runner
+# that stops early fails the target even when the other files all pass.
 define vectors
-	@ls $(1)/*.json.bin | xargs -P $(JOBS) -n 4 $(BUILD)/sst/Vm68000 -v 0 | grep -v '^total' | sort > $(BUILD)/$(2).txt; \
-	awk '{p+=$$2; n+=$$4; if ($$2!=$$4) {bad++; print}} END {printf "$(2): %d of %d vectors pass\n", p, n; exit bad!=0 || n==0}' $(BUILD)/$(2).txt
+	@run=ok; ls $(1)/*.json.bin | xargs -P $(JOBS) -n 4 $(BUILD)/sst/Vm68000 -v 0 > $(BUILD)/$(2).out || run=failed; \
+	grep -v '^total' $(BUILD)/$(2).out | sort > $(BUILD)/$(2).txt; \
+	awk '{p+=$$2; n+=$$4; if ($$2!=$$4) {bad++; print}} END {printf "$(2): %d of %d vectors pass\n", p, n; exit bad!=0 || n==0}' $(BUILD)/$(2).txt && \
+	{ [ $$run = ok ] || { echo "$(2): a test runner failed"; exit 1; }; }
 endef
 
 sst: $(BUILD)/sst/Vm68000
