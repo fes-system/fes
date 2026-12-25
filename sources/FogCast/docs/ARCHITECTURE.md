@@ -2368,8 +2368,8 @@ responses. Focus and nav stamps, plus a copy of launch/stop actions, go to
 by `flight_id` when it is present. Token-like detail keys are dropped.
 `ui.home_room_fallback` carries `room` and `reason` for a `home_room` that
 could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
-`error` for an automatic reopen of a root Home room that failed on its time
-budget. `ui.launcher_action` records an id the allowlist rejected. None is a
+`error` for an automatic reopen of a root Home room or setup step that failed
+on its time budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
 TV overscan insets, the local attract on/off gate, reduced motion, the look
@@ -2402,8 +2402,13 @@ panel. Script errors take the normal error path immediately
 
 Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
-Home shares one limit of three automatic reopens per launcher process across
-both schedules. The count resets after ten minutes of healthy Home operation.
+The open first-run setup step takes Home's place until setup ends, so it
+follows the same policy; its retry waits until no session is running,
+launching or stopping, and reopens the same step and pack revision. Opening
+Home while setup is pending (Back, or the end of a session) also replaces a
+failed setup step with a fresh one. Home and setup share one limit of three
+automatic reopens per launcher process across both schedules. The count resets
+after ten minutes of healthy operation.
 An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
