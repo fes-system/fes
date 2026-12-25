@@ -1,0 +1,131 @@
+{
+  "status": "approved by Deano 2026-12-25 for fes.zx81 only; every fit still needs its own fitted clock/path review",
+  "pr": "fes-system/fes#1168",
+  "reviewed_revision": "0c40f433964ed5ef44c3ce0f72b28e9807f32a79",
+  "policy": "de25-minimal-stock-audio-clocks-v1",
+  "scope": {
+    "core_id": "fes.zx81",
+    "internal_ram_kib": 16,
+    "model": "run-time setting, not in the build record",
+    "removed_core_ids": [
+      "fes.zx80",
+      "fes.ts1000",
+      "fes.ts1500"
+    ]
+  },
+  "unchanged_source_sha256": {
+    "boards/de25nano/zx81-hps/fes_de25_audio.v": "9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33",
+    "cores/fes-common/rtl/fes_audio_output.v": "e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd",
+    "cores/fes-common/rtl/fes_audio_i2s.v": "14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4",
+    "boards/de25nano/zx81-hps/standard-min-clocks.sdc": "7b6f64db6de79aabf8f7801077f45707458d945c1fcf4547caaec02500c54c41"
+  },
+  "changed_source_sha256": {
+    "boards/de25nano/shared-rtl/fes_zx81_min_core.v": {
+      "previous": "6cc4264030d2ec3b5c9612f899c317357bdd13d58ee2f0c97a619bee96f75b24",
+      "current": "eaa5daf1fe862a2726191934d71a1eec99df141c737119e674c11fee0ae3b3b1"
+    },
+    "boards/de25nano/zx81-hps/fes_de25_zx81_min_standard.v": {
+      "previous": "3ceccdc7d5196fdc58b787367a4425ce132e84fd699d6fb88fb46575f3eefda7",
+      "current": "589b3f93821bc439717065238919762cbf28af5bedb137ec795e8fbdde588d7d"
+    },
+    "boards/de25nano/zx81-hps/fes_de25_zx81_min_standard_hw.tcl": {
+      "previous": "c5eac12e8ed541495044629348d2749be7ada74a62d5354a069b56763f340c9c",
+      "current": "f7993c17fc2675585b1bcd17b157b9eb7b77e515897e2f3991c13f3376cbbc33"
+    },
+    "boards/de25nano/zx81-hps/min_build.py": {
+      "previous": "4094085e2d0565712fea33ade076e5f9b796734401a116d8a65ebccc1474b861",
+      "current": "3427380231a80b58a1e0ce61a5f41026293761e8a1b291bd348325a62d3d1c4b"
+    }
+  },
+  "changes": {
+    "fes_zx81_min_core.v": "connects the mailbox's settings words and passes model and memory size to the machine",
+    "fes_de25_zx81_min_standard.v": "one tape size limit for every model; the CPU HDMI response clear is built in logic (LNT-30023)",
+    "fes_de25_zx81_min_standard_hw.tcl": "adds fes_machine_model.sv",
+    "min_build.py": "stages one machine and one ROM image; no model define or model record"
+  },
+  "compiled_audio_wiring": "unchanged",
+  "trial_fit": {
+    "kind": "compile-only; audio_clocks.tcl run on a copy of the fit, not a fitted review record",
+    "timing": "met in all four corners",
+    "lowest_receiver_budget_ns": {
+      "setup": 159.485,
+      "hold": 159.234,
+      "excludes": "board skew and jitter"
+    },
+    "path_delay_min_max_ns": {
+      "Slow fix4 100C": {
+        "sclk_network": [
+          2.111,
+          2.436
+        ],
+        "sclk_output": [
+          5.1,
+          6.028
+        ],
+        "lrclk_network": [
+          2.111,
+          2.436
+        ],
+        "lrclk_output": [
+          4.865,
+          5.984
+        ]
+      },
+      "Slow fix4 0C": {
+        "sclk_network": [
+          2.064,
+          2.439
+        ],
+        "sclk_output": [
+          4.781,
+          5.683
+        ],
+        "lrclk_network": [
+          2.064,
+          2.439
+        ],
+        "lrclk_output": [
+          4.534,
+          5.679
+        ]
+      },
+      "Slow fix4a 0C": {
+        "sclk_network": [
+          2.165,
+          2.542
+        ],
+        "sclk_output": [
+          4.907,
+          5.754
+        ],
+        "lrclk_network": [
+          2.165,
+          2.542
+        ],
+        "lrclk_output": [
+          4.662,
+          5.7
+        ]
+      },
+      "Fast fix4 0C": {
+        "sclk_network": [
+          1.314,
+          1.516
+        ],
+        "sclk_output": [
+          3.075,
+          3.805
+        ],
+        "lrclk_network": [
+          1.314,
+          1.516
+        ],
+        "lrclk_output": [
+          2.858,
+          3.745
+        ]
+      }
+    }
+  },
+  "hardware_acceptance": false
+}
