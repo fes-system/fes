@@ -506,6 +506,37 @@ class MachineProducerTests(unittest.TestCase):
             manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
             self.assertNotIn('source', manifest)
 
+    def test_an_assembled_native_core_names_its_two_published_sources(self):
+        """The commit that native_core.py makes of a family repository and fes is on no server."""
+        repository, commit, fes_ref = 'https://github.com/fes-system/fes-example', 'a' * 40, 'b' * 40
+        outer = self.root.parents[1] / shared.ASSEMBLY_RECORD
+        self.assertFalse(outer.exists())
+        self.addCleanup(outer.unlink, missing_ok=True)
+        assembled = {'repository': repository, 'commit': commit, 'family': 'example',
+                     'fes_ref': fes_ref, 'files': [c64.RECIPE]}
+        outer.write_text(json.dumps(assembled))
+        fields = json.loads(self.record(c64, 'pal'))
+        with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
+            c64.MACHINE._source_table(fields, self.root)
+        source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
+        self.assertEqual((source['repository'], source['revision']), (repository, commit))
+        notice = source['notice']
+        for link in (f'{repository}/tree/{commit}', f'{repository}/archive/{commit}.tar.gz',
+                     f'{REPOSITORY}/tree/{fes_ref}', f'{REPOSITORY}/archive/{fes_ref}.tar.gz',
+                     f'{REPOSITORY}/blob/{fes_ref}/LICENSE', f'{repository}/blob/{commit}/{c64.RECIPE}',
+                     f'commit {self.revision}.'):
+            self.assertIn(link, notice)
+        self.assertNotIn(f'/{self.revision}', notice)
+        for _, path in (*c64.SOURCE_NOTICE.licences, *c64.SOURCE_NOTICE.provenance_links):
+            self.assertIn(f'{REPOSITORY}/blob/{fes_ref}/sources/misteross/{path}', notice)
+        # The build record has the HTTPS form of an SSH origin. The assembled commit's message has
+        # the origin as given, so the command that makes it again must too.
+        ssh = 'git@github.com:fes-system/fes-example.git'
+        outer.write_text(json.dumps({**assembled, 'repository': ssh}))
+        source = c64.MACHINE._source_table({**fields, 'repository': f'{repository}.git'}, self.root)
+        self.assertEqual(source['repository'], repository)
+        self.assertEqual(source['notice'], notice.replace(f'--repo {repository} ', f'--repo {ssh} '))
+
     def test_source_notice_rejects_tampered_input_and_oversized_notice(self):
         import copy
 

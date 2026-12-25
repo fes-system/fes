@@ -240,3 +240,20 @@ func TestAudioStreamHTTPFormatsAuthNoKitLeaseAndConcurrency(t *testing.T) {
 		rp.Body.Close()
 	}
 }
+
+func TestAudioStreamCORS(t *testing.T) {
+	ctrl := &fakeAudioStreamCtrl{}
+	handler := newAudioStreamMux(http.NotFoundHandler(), ctrl, "secret-token", false)
+	wOpt := httptest.NewRecorder()
+	handler.ServeHTTP(wOpt, httptest.NewRequest(http.MethodOptions, "/v1/audio/stream", nil))
+	if wOpt.Code != http.StatusNoContent ||
+		wOpt.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		wOpt.Header().Get("Access-Control-Allow-Headers") != "Authorization" {
+		t.Fatalf("OPTIONS /v1/audio/stream = %d headers=%v", wOpt.Code, wOpt.Header())
+	}
+	wUnauth := httptest.NewRecorder()
+	handler.ServeHTTP(wUnauth, httptest.NewRequest(http.MethodGet, "/v1/audio/stream", nil))
+	if wUnauth.Code != http.StatusUnauthorized || wUnauth.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("unauth GET /v1/audio/stream = %d headers=%v", wUnauth.Code, wUnauth.Header())
+	}
+}

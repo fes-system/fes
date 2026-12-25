@@ -200,6 +200,7 @@ room was opened for, and false for an empty or other held-back ID),
 launcher is not a kit's own display), `room.modal(open)` (true while the room shows a menu of its own: the launcher then delivers Back as `back` and Y as `details` to `on_input` instead of acting on them; call it with false when the menu closes), `room.text_input(on)` (true while the room takes typed text: a physical keyboard's characters reach `on_text` instead of acting as shortcuts, Backspace reaches `on_input` as `backspace` and Enter as `text_done`; the room draws its own field and on-screen keys), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf`,
+`adf` (true when its floppy drives take Amiga disks),
 `maker`, `year`, `system`, `systems` (every system the core plays, its own
 first), `origin`, `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from

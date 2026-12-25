@@ -219,3 +219,36 @@ func TestMenuDisplayFrameController(t *testing.T) {
 		t.Fatalf("unexpected menu frame: meta=%+v data=%x", got.Meta, got.Data)
 	}
 }
+
+func TestDisplayRoutesCORS(t *testing.T) {
+	ctrl := &fakeDisplayFrameCtrl{
+		frame: protocol.CapturedFrame{
+			Meta: protocol.DisplayFrameMetadata{
+				Source:      protocol.DisplayFrameSourceRaw,
+				PixelFormat: protocol.DisplayFramePixelFormatRGB24,
+				Width:       2,
+				Height:      1,
+				Stride:      6,
+				Sequence:    1,
+			},
+			Data: []byte{1, 2, 3, 4, 5, 6},
+		},
+	}
+	handler := newDisplayFrameMux(http.NotFoundHandler(), ctrl, "secret-token", false)
+	for _, path := range []string{"/v1/display/frame", "/v1/display/stream"} {
+		wOpt := httptest.NewRecorder()
+		handler.ServeHTTP(wOpt, httptest.NewRequest(http.MethodOptions, path, nil))
+		if wOpt.Code != http.StatusNoContent ||
+			wOpt.Header().Get("Access-Control-Allow-Origin") != "*" ||
+			wOpt.Header().Get("Access-Control-Allow-Headers") != "Authorization" {
+			t.Fatalf("OPTIONS %s = %d headers=%v", path, wOpt.Code, wOpt.Header())
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/display/frame?format=raw", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("GET /v1/display/frame = %d headers=%v", w.Code, w.Header())
+	}
+}
