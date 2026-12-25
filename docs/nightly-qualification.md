@@ -140,6 +140,11 @@ A result that is missing, unfinished or failed holds its cells back. Rerun the
 failed job, or start the workflow by hand on main.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
+Each preparation gets a private package cache. A pull request can have the
+same design inputs as main but a different recorded revision. The build host
+can share authenticated tools and downloads. Qualification checks the sealed
+revision before staging, and a retry bypasses an older rejected PR candidate
+without modifying it.
 A prepared candidate survives a failed or delayed kit run, and later nights
 keep qualifying that same candidate until something the core owns changes
 again. Candidates enter the qualified store only after applicable hardware
