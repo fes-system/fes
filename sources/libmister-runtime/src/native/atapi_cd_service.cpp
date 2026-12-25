@@ -54,15 +54,17 @@ void NoteCommandDelay(AtapiCdDelayLog* log, std::uint64_t us, const std::uint8_t
 		(std::uint32_t(cdb[4]) << 8) | cdb[5]);
 }
 
-void ReportDelays(const char* kind, AtapiCdDelayLog* log, bool final)
+// Returns whether it emitted an event.
+bool ReportDelays(const char* kind, AtapiCdDelayLog* log, bool final)
 {
 	AtapiCdDelayLog::Delay delay;
-	if (!log->Take(AtapiCdDelayLog::Clock::now(), final, &delay)) return;
+	if (!log->Take(AtapiCdDelayLog::Clock::now(), final, &delay)) return false;
 	EmitDiagnostic(kDiagnosticLayerRuntime, kind, "warning",
 		{DiagnosticInt("max_us", static_cast<std::int64_t>(delay.us)),
 			DiagnosticInt("count", delay.count),
 			DiagnosticInt("opcode", delay.opcode),
 			DiagnosticInt("lba", delay.lba)});
+	return true;
 }
 
 } // namespace
@@ -235,6 +237,19 @@ void AtapiCdService::WorkerMain()
 	AtapiCdDelayLog slow_read_ahead(AtapiCdDelayLog::kSlowReadAheadUs);
 	AtapiCdDelayLog late_worker(AtapiCdDelayLog::kLateWorkerUs);
 	AtapiCdDelayLog::Clock::time_point last_poll = AtapiCdDelayLog::Clock::now();
+	const auto collect_read_ahead = [&]() {
+		const AtapiCdDisc* const disc = service_.device().disc();
+		if (!disc) return;
+		std::uint32_t lba = 0;
+		const std::uint64_t us = disc->TakeSlowestReadAhead(&lba);
+		slow_read_ahead.Note(us, 0, lba);
+	};
+	const auto report = [&](bool final) {
+		bool emitted = ReportDelays("atapi_cd.slow_poll", &slow_polls, final);
+		emitted |= ReportDelays("atapi_cd.slow_read_ahead", &slow_read_ahead, final);
+		emitted |= ReportDelays("atapi_cd.late_worker", &late_worker, final);
+		return emitted;
+	};
 
 	for (;;) {
 		ControlOp op = ControlOp::none;
@@ -264,6 +279,7 @@ void AtapiCdService::WorkerMain()
 		}
 
 		if (op != ControlOp::none) {
+			collect_read_ahead(); // The disc may be about to go.
 			Error op_err;
 			if (!force && service_.device().locked()) {
 				op_err = {ErrorCode::busy, "ATAPI CD tray is locked by the guest OS", "request"};
@@ -326,18 +342,10 @@ void AtapiCdService::WorkerMain()
 			std::this_thread::yield();
 			continue;
 		}
-		if (idle_spins == 64) {
-			++idle_spins;
-			if (const AtapiCdDisc* disc = service_.device().disc()) {
-				std::uint32_t lba = 0;
-				const std::uint64_t us = disc->TakeSlowestReadAhead(&lba);
-				slow_read_ahead.Note(us, 0, lba);
-			}
-			ReportDelays("atapi_cd.slow_poll", &slow_polls, false);
-			ReportDelays("atapi_cd.slow_read_ahead", &slow_read_ahead, false);
-			ReportDelays("atapi_cd.late_worker", &late_worker, false);
-			last_poll = AtapiCdDelayLog::Clock::now();
-		}
+		// Checked on every idle pass: a read-ahead may finish, or a report come due,
+		// while the core asks for nothing. Emitting is not the worker being late.
+		collect_read_ahead();
+		if (report(false)) last_poll = AtapiCdDelayLog::Clock::now();
 		std::unique_lock<std::mutex> lock(mutex_);
 		if (!stop_requested_ && pending_op_ == ControlOp::none) {
 			cv_.wait_for(lock, std::chrono::microseconds(500), [this]() {
@@ -345,9 +353,8 @@ void AtapiCdService::WorkerMain()
 			});
 		}
 	}
-	ReportDelays("atapi_cd.slow_poll", &slow_polls, true);
-	ReportDelays("atapi_cd.slow_read_ahead", &slow_read_ahead, true);
-	ReportDelays("atapi_cd.late_worker", &late_worker, true);
+	collect_read_ahead();
+	report(true);
 }
 
 } // namespace native
