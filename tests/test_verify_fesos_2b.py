@@ -871,6 +871,79 @@ class VerifyTamago2BAudioTests(unittest.TestCase):
             srv.server_close()
             thread.join(timeout=2)
 
+    def test_renew_loop_survives_transient_timeout_and_cleanup_reclaims_expired_lease(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            art = tmp_path / "u-boot.itb"
+            fcore = tmp_path / "core.fcore"
+            art.write_bytes(b"fit")
+            fcore.write_bytes(b"fcore")
+            runner = v2b.Runner(tmp_path / "run-lease", art, fcore, profile=v2b.select_kit_profile("TRWU8J8G"))
+            try:
+                renew_calls = 0
+                renew_recovered = threading.Event()
+                captured_wait_delays: list[float] = []
+
+                orig_event = v2b.threading.Event
+
+                class _FastStopEvent:
+                    def __init__(self) -> None:
+                        self._stopped = orig_event()
+
+                    def wait(self, timeout: float | None = None) -> bool:
+                        if timeout is not None:
+                            captured_wait_delays.append(timeout)
+                        return self._stopped.wait(0.01)
+
+                    def set(self) -> None:
+                        self._stopped.set()
+
+                    def is_set(self) -> bool:
+                        return self._stopped.is_set()
+
+                    def clear(self) -> None:
+                        self._stopped.clear()
+
+                def fake_http_req(base_url, tok, method, path, body=None, headers=None, timeout=30.0):
+                    nonlocal renew_calls
+                    if path == "/v1/kit/claim":
+                        tok_val = "fresh-lease" if (headers or {}).get("X-FogCast-Kit-Lease") is None and renew_calls > 0 else "tok-1"
+                        return 200, {}, json.dumps({"token": tok_val}).encode()
+                    if path == "/v1/kit/renew":
+                        renew_calls += 1
+                        if renew_calls == 1:
+                            raise TimeoutError("simulated MAC pause")
+                        if renew_calls == 2:
+                            return 503, {}, b"{}"
+                        renew_recovered.set()
+                        return 200, {}, b"{}"
+                    if path == "/v1/stop":
+                        return 200, {}, json.dumps({"state": "idle"}).encode()
+                    if path == "/v1/boot/os":
+                        if (headers or {}).get("X-FogCast-Kit-Lease") == "expired-lease":
+                            return 403, {}, json.dumps({"error": {"code": "KIT_LEASE_REQUIRED"}}).encode()
+                        return 200, {}, json.dumps({"rebooting": True}).encode()
+                    raise AssertionError(f"unexpected path {path}")
+
+                runner.http_req = fake_http_req  # type: ignore[method-assign]
+                v2b.threading.Event = _FastStopEvent  # type: ignore[assignment]
+                try:
+                    runner.claim_lease("http://127.0.0.1:8182", "tok", "test")
+                    self.assertTrue(renew_recovered.wait(2.0), "renew loop exited on transient error")
+                    runner.stop_lease_renewal()
+                finally:
+                    v2b.threading.Event = orig_event  # type: ignore[assignment]
+
+                self.assertIn(15.0, captured_wait_delays)
+                self.assertIn(3.0, captured_wait_delays)
+
+                runner._lease_token = "expired-lease"
+                self.assertTrue(runner.cleanup_return_to_linux("http://127.0.0.1:8182", "tok"))
+                self.assertEqual(runner._lease_token, "")
+            finally:
+                runner.stop_lease_renewal()
+                runner.logf.close()
+
 
 if __name__ == "__main__":
     unittest.main()

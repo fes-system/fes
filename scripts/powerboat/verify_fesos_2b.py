@@ -783,6 +783,16 @@ class Runner:
         except urllib.error.HTTPError as exc:
             return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
 
+    def renew_lease(self, base_url: str, tok: str, lease_tok: str) -> int | None:
+        try:
+            rst, _, _ = self.http_req(
+                base_url, tok, "POST", "/v1/kit/renew",
+                body=None, headers={"X-FogCast-Kit-Lease": lease_tok}, timeout=10.0,
+            )
+            return rst
+        except Exception:  # noqa: BLE001
+            return None
+
     def claim_lease(self, base_url: str, tok: str, purpose: str) -> str:
         body = json.dumps({
             "request_id": secrets.token_hex(32),
@@ -802,16 +812,15 @@ class Runner:
         self._lease_stop = stop_ev
 
         def _renew_loop() -> None:
-            while not stop_ev.wait(20.0):
-                try:
-                    rst, _, _ = self.http_req(
-                        base_url, tok, "POST", "/v1/kit/renew",
-                        body=None, headers={"X-FogCast-Kit-Lease": lease_tok}, timeout=10.0,
-                    )
-                    if rst != 200:
-                        return
-                except Exception:  # noqa: BLE001
+            delay = 15.0
+            while not stop_ev.wait(delay):
+                rst = self.renew_lease(base_url, tok, lease_tok)
+                if rst == 200:
+                    delay = 15.0
+                    continue
+                if rst in (401, 403, 404, 409):
                     return
+                delay = 3.0
 
         th = threading.Thread(target=_renew_loop, daemon=True)
         self._lease_thread = th
@@ -829,29 +838,37 @@ class Runner:
     def cleanup_return_to_linux(self, base_url: str, tok: str, owner: str = "verify-fesos-2b-cleanup") -> bool:
         """Stop any active core and request reboot back to Linux under a kit lease."""
         try:
-            cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
-            try:
-                self.http_req(
+            for attempt in range(2):
+                cleanup_lease = self._lease_token or self.claim_lease(base_url, tok, owner)
+                try:
+                    self.http_req(
+                        base_url,
+                        tok,
+                        "POST",
+                        "/v1/stop",
+                        body=None,
+                        headers={"X-FogCast-Kit-Lease": cleanup_lease},
+                        timeout=30.0,
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+                st_b, _, _ = self.http_req(
                     base_url,
                     tok,
                     "POST",
-                    "/v1/stop",
-                    body=None,
-                    headers={"X-FogCast-Kit-Lease": cleanup_lease},
-                    timeout=30.0,
+                    "/v1/boot/os",
+                    body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
+                    headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
+                    timeout=15.0,
                 )
-            except Exception:  # noqa: BLE001
-                pass
-            st_b, _, _ = self.http_req(
-                base_url,
-                tok,
-                "POST",
-                "/v1/boot/os",
-                body=json.dumps({"target": "linux", "persist": False, "reboot": True}).encode(),
-                headers={"Content-Type": "application/json", "X-FogCast-Kit-Lease": cleanup_lease},
-                timeout=15.0,
-            )
-            return st_b == 200
+                if st_b == 200:
+                    return True
+                if attempt == 0 and st_b in (401, 403, 409):
+                    self.stop_lease_renewal()
+                    self._lease_token = ""
+                    continue
+                return False
+            return False
         except Exception:  # noqa: BLE001
             return False
         finally:
@@ -1084,6 +1101,7 @@ class Runner:
         self.log(f"HTTP /v1/stop + /v1/logs delta PASS delta_bytes={len(jdelta['text'])}")
 
         if core_pilot_fcore_bytes is not None:
+            self.renew_lease(base_url, tok, lease_tok)
             st_ci, _, raw_ci = self.http_req(
                 base_url,
                 tok,
@@ -1141,7 +1159,7 @@ class Runner:
                 "/v1/development/insert-media",
                 body=b"\x55" * 256,
                 headers={**cp_u0_hdrs, "Content-Type": "application/octet-stream"},
-                timeout=30.0,
+                timeout=60.0,
             )
             assert st_u0_ins >= 400, f"expected unit 0 rom-load live insert rejection, got {st_u0_ins} {raw_u0_ins[:300]!r}"
             st_s0, _, raw_s0 = self.http_req(base_url, tok, "GET", "/v1/status")
@@ -1154,7 +1172,7 @@ class Runner:
                 "/v1/development/eject-media",
                 body=None,
                 headers=cp_u0_hdrs,
-                timeout=30.0,
+                timeout=60.0,
             )
             assert st_u0_ej >= 400, f"expected unit 0 rom-load live eject rejection, got {st_u0_ej} {raw_u0_ej[:300]!r}"
             st_s1, _, raw_s1 = self.http_req(base_url, tok, "GET", "/v1/status")
@@ -1173,7 +1191,7 @@ class Runner:
                 "/v1/development/insert-media",
                 body=b"\x11" * 512,
                 headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
-                timeout=30.0,
+                timeout=60.0,
             )
             assert st_u1_a == 200, f"core-pilot u1 insert-a status={st_u1_a} body={raw_u1_a[:300]!r}"
             u1_a = [u for u in (json.loads(raw_u1_a).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
@@ -1186,7 +1204,7 @@ class Runner:
                 "/v1/development/insert-media",
                 body=b"\x22" * 768,
                 headers={**cp_u1_hdrs, "Content-Type": "application/octet-stream"},
-                timeout=30.0,
+                timeout=60.0,
             )
             assert st_u1_b == 200, f"core-pilot u1 swap-b status={st_u1_b} body={raw_u1_b[:300]!r}"
             u1_b = [u for u in (json.loads(raw_u1_b).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
@@ -1199,7 +1217,7 @@ class Runner:
                 "/v1/development/eject-media",
                 body=None,
                 headers=cp_u1_hdrs,
-                timeout=30.0,
+                timeout=60.0,
             )
             assert st_u1_ej == 200, f"core-pilot u1 eject status={st_u1_ej} body={raw_u1_ej[:300]!r}"
             u1_ej = [u for u in (json.loads(raw_u1_ej).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
@@ -1207,6 +1225,7 @@ class Runner:
 
             st_cs, _, raw_cs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
             assert st_cs == 200 and json.loads(raw_cs).get("state") == "idle", f"core-pilot stop failed: {st_cs} {raw_cs[:300]!r}"
+            self.renew_lease(base_url, tok, lease_tok)
             res["checks"]["core_pilot"] = {
                 "package_id": cp_pkg_id,
                 "core_id": "fes.core-pilot",
