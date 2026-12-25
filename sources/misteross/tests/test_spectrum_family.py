@@ -196,5 +196,14 @@ class SpectrumPackageTest(test_build_de25_machine_package.MachineProducerFixture
         test_build_de25_machine_package.check_mono_audio(self, build_spectrum_package, "spectrum")
 
 
+class SpectrumQuartusVendorTest(unittest.TestCase):
+    def test_de25_build_and_producer_declare_the_vendor_archive(self):
+        from scripts import quartus_jobs
+        for relative in ("boards/de25nano/spectrum/build.py", "boards/de25nano/producers/build_spectrum_package.py"):
+            with self.subTest(path=relative):
+                self.assertIsNotNone(quartus_jobs._VENDOR_DECL.search((ROOT / relative).read_text(encoding="utf-8")))
+                self.assertEqual(quartus_jobs.resolve_vendor_need(None, ["python3", relative]), "de25")
+
+
 if __name__ == "__main__":
     unittest.main()
