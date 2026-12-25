@@ -21,7 +21,7 @@ side" below for what is there and what is not.
 | Short stack frame | Four words: status register, program counter, format 0 with the vector offset (data sheet figures 14 and 15) |
 | Long stack frame | Seventeen words for bus and address errors, format 15, with the special status word, MOVEM mask, write data, fault address, read data and instruction words where figure 14 puts them. The three "internal information" words are zero |
 | RTE | Unstacks format 0 and format 15; any other format takes the format-error vector, 14 |
-| Interrupts | One requested level in, an acknowledge cycle out, a vector number or an autovector request back. Level 7 is taken on its edge |
+| Interrupts | One requested level in, an acknowledge cycle out, a vector number or an autovector request back. Level 7 is taken on its edge, and again by the level comparison if an instruction (RTE included) lowers the mask below 7 while it is still requested (M68000 User's Manual, 6.3.2) |
 | Bus | Transaction level: one byte or word request held until acknowledged, a long as two words. No pin cycles |
 | Timing | None of the 68070's clock counts. An instruction takes however many clocks its states and the bus need |
 
@@ -205,7 +205,8 @@ CPU alone, with expected results worked out by hand. It covers:
 - ABCD, SBCD and NBCD over every pair of decimal operands and both values
   of X, against decimal arithmetic;
 - an autovectored, a vectored, a masked and a spurious interrupt, and level
-  7 taken once per edge and waking a STOP.
+  7 taken once per edge while the mask stays at 7, taken again when the mask
+  is lowered with it still held, and waking a STOP.
 
 `part` runs programs on `fes_68070` that leave what they saw in memory:
 

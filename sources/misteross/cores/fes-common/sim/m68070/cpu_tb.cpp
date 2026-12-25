@@ -304,6 +304,25 @@ void level_seven() {
     equal("a second edge is taken", bench.d(4), 2);
 }
 
+// M68000 User's Manual 6.3.2: a level 7 still requested when an instruction
+// sets a lower mask is taken by the level comparison, with no new edge.
+void level_seven_mask_lowered() {
+    m68070::Bench bench;
+    bench.poke32(31 * 4, 0x1400);
+    bench.load(ENTRY, {0x4e72, 0x2700, 0x46fc, 0x2000, 0x4e72, 0x2700});   // STOP; MOVE #$2000,SR; STOP
+    bench.load(0x1400, {0x5284, 0x4e73});                                  // ADDQ.L #1,D4; RTE
+    bench.poke32(0, STACK);
+    bench.poke32(4, ENTRY);
+    bench.reset();
+    run_until_stopped(bench);
+    bench.top.ipl = 7;
+    for (int n = 0; n < 5000 && bench.d(4) < 3; ++n) bench.clock();
+    equal("level 7 held is taken again below mask 7", bench.d(4), 3);
+    bench.top.ipl = 0;
+    run_until_stopped(bench);
+    equal("and no more once it is released", bench.d(4), 3);
+}
+
 // A bus error on a write: the long frame's read/write bit, write data and
 // fault address.
 void bus_error_write() {
@@ -352,6 +371,7 @@ int main(int argc, char **argv) {
     interrupt("level 5 at mask 4", 0x2400, 5, 0, false, true, 0x2500, 0x0074);
     interrupt("bus error in the acknowledge is spurious", 0x2000, 2, 0, true, true, 0x2200, 0x0060);
     level_seven();
+    level_seven_mask_lowered();
     std::printf(failures ? "fes_68070_cpu: %d failures\n" : "fes_68070_cpu: PASS\n", failures);
     return failures ? 1 : 0;
 }

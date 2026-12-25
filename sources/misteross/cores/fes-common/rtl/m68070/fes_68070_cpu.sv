@@ -165,6 +165,8 @@ module fes_68070_cpu (
     logic [3:0]  excl_index;
     logic        nmi_pending, ipl7_seen;
 
+    // A level 7 still requested when an instruction lowers the mask is taken
+    // again by the comparison (M68000 User's Manual, 6.3.2).
     wire int_pending = nmi_pending || ipl > sr[10:8];
 
     // ---- Small functions ---------------------------------------------------
