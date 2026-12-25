@@ -50,7 +50,6 @@ CUDA_PRODUCERS = (
     "build_fes_coleco_socket_v2",
     "build_fes_sg1000_oss",
     "build_fes_sms_oss",
-    "build_fes_spectrum_oss",
     "build_fes_zx81_oss",
 )
 
@@ -493,7 +492,6 @@ class FesHipLaneTests(unittest.TestCase):
             "fes.sg1000": "toolchain-fes-sg1000",
             "fes.apple2": "toolchain-fes-apple2",
             "fes.c64": "toolchain-fes-c64",
-            "fes.spectrum": "toolchain-fes-spectrum",
             "fes.riscv": "toolchain-fes-riscv",
             "fes.ramtest": "toolchain-fes-ramtest",
             "fes.atari-st": "toolchain-fes-atari-st",
@@ -585,7 +583,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
         import importlib
 
         from scripts import fes_build_common
-        from scripts.build_fes_spectrum_oss import create_build_record
+        from scripts.build_fes_sms_oss import create_build_record
         from scripts.export_core_package import build_identity
 
         selected = "89"
@@ -612,9 +610,9 @@ class CudaLaneConfigurationTests(unittest.TestCase):
         compiler = {"commands": {"cc": {"path": "/test/cc"}}}
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            spectrum = importlib.import_module("scripts.build_fes_spectrum_oss")
+            sms = importlib.import_module("scripts.build_fes_sms_oss")
             request, _manifest = publish_shared_toolchain(
-                base, lock_path=ROOT / spectrum.SPECTRUM_TOOLCHAIN_LOCK,
+                base, lock_path=ROOT / sms.SMS_TOOLCHAIN_LOCK,
                 gpu_router="CUDA", cuda_architectures=selected
             )
             with patch.dict(
@@ -631,7 +629,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
                             producer.gpu_choice("CUDA"),
                             ("cuda", "unused", configuration),
                         )
-                authenticated = spectrum._authenticate_spectrum_tools(
+                authenticated = sms._authenticate_sms_tools(
                     ROOT, cache_root=request.cache_root, gpu_router="CUDA"
                 )
             identity = authenticated["nextpnr-mistral"].identity
@@ -640,7 +638,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            publish_shared_toolchain(base, lock_path=ROOT / spectrum.SPECTRUM_TOOLCHAIN_LOCK,
+            publish_shared_toolchain(base, lock_path=ROOT / sms.SMS_TOOLCHAIN_LOCK,
                                      gpu_router="CUDA", cuda_architectures="86")
             with patch.dict(
                 os.environ,
@@ -650,7 +648,7 @@ class CudaLaneConfigurationTests(unittest.TestCase):
                 toolchain_cache, "compiler_inventory", return_value=compiler
             ):
                 with self.assertRaises(BuildError):
-                    spectrum._authenticate_spectrum_tools(
+                    sms._authenticate_sms_tools(
                         ROOT, cache_root=base / "shared-cache", gpu_router="CUDA"
                     )
 
@@ -662,9 +660,9 @@ class CudaLaneConfigurationTests(unittest.TestCase):
             from scripts.source_closure import load_manifest
 
             with patch.object(
-                spectrum,
+                sms,
                 "source_roots_for_producer",
-                return_value=AuditedRoots(load_manifest()["build_fes_spectrum_oss"]),
+                return_value=AuditedRoots(load_manifest()["build_fes_sms_oss"]),
             ):
                 return create_build_record(
                     ROOT,
