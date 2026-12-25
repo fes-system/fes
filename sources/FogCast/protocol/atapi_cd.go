@@ -363,6 +363,9 @@ type CueBackingFile struct {
 
 var errWaveFormat = errors.New("not a WAVE file of 44.1 kHz stereo with 16 bits")
 
+// waveSubformatPCM is KSDATAFORMAT_SUBTYPE_PCM as it lies in a file.
+const waveSubformatPCM = "\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71"
+
 // waveSamples finds the samples of a WAVE file that can be a CD's audio track.
 func waveSamples(path string) (offset, size int64, err error) {
 	f, err := os.Open(path)
@@ -388,13 +391,14 @@ func waveSamples(path string) (offset, size int64, err error) {
 		length := int64(binary.LittleEndian.Uint32(chunk[4:]))
 		switch string(chunk[:4]) {
 		case "fmt ":
-			var format [16]byte
-			if _, err := f.ReadAt(format[:], at); err != nil || length < int64(len(format)) {
+			format := make([]byte, min(length, 40))
+			if _, err := f.ReadAt(format, at); err != nil || len(format) < 16 {
 				return 0, 0, errWaveFormat
 			}
-			// PCM, or the extensible form that says the same.
+			// PCM, or the extensible form whose subformat says the same.
 			tag := binary.LittleEndian.Uint16(format[0:])
-			formatOK = (tag == 1 || tag == 0xfffe) && binary.LittleEndian.Uint16(format[2:]) == 2 &&
+			pcm := tag == 1 || tag == 0xfffe && len(format) == 40 && string(format[24:]) == waveSubformatPCM
+			formatOK = pcm && binary.LittleEndian.Uint16(format[2:]) == 2 &&
 				binary.LittleEndian.Uint32(format[4:]) == 44100 && binary.LittleEndian.Uint16(format[14:]) == 16
 		case "data":
 			// A program that wrote to a pipe leaves a length that is too large.

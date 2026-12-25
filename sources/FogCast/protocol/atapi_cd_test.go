@@ -212,6 +212,20 @@ func TestCueDiscWithWaveTracks(t *testing.T) {
 	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err == nil || !strings.Contains(err.Error(), "44.1 kHz") {
 		t.Fatalf("no RIFF header: %v", err)
 	}
+	extensible := func(subformat string) []byte {
+		plain := wave(44100, short)
+		head := append([]byte("RIFF\x00\x00\x00\x00WAVEfmt \x28\x00\x00\x00\xfe\xff"), plain[22:36]...)
+		head = append(head, "\x16\x00\x10\x00\x03\x00\x00\x00"+subformat...)
+		return append(head, plain[36:]...)
+	}
+	write("02.wav", extensible(waveSubformatPCM))
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err != nil {
+		t.Fatalf("extensible PCM: %v", err)
+	}
+	write("02.wav", extensible("\x03"+waveSubformatPCM[1:])) // floating point
+	if _, err := PlanCueDisc(filepath.Join(dir, "disc.cue")); err == nil || !strings.Contains(err.Error(), "44.1 kHz") {
+		t.Fatalf("extensible float: %v", err)
+	}
 	write("data.cue", []byte("FILE \"03.wav\" WAVE\nTRACK 01 MODE1/2352\nINDEX 01 00:00:00\n"))
 	if _, err := PlanCueDisc(filepath.Join(dir, "data.cue")); err == nil || !strings.Contains(err.Error(), "data track") {
 		t.Fatalf("data in a WAVE file: %v", err)
