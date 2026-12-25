@@ -263,8 +263,25 @@ class DE25MenuPackageTests(unittest.TestCase):
         self.assertIn(reader + 'sda_sample', review(directory, edid=True)['HDMI_I2C_SDA']['consumers'])
         with self.assertRaises(producer.BuildError):
             review(directory)
+        for before, after, port, expected in (
+                ('|busy', '|busy,' + reader + 'busy~DUPLICATE', 'HDMI_TX_INT', reader + 'busy~DUPLICATE'),
+                ('|irq_n_seen', '|irq_n_seen,' + reader + 'irq_n_seen~DUPLICATE', 'HDMI_TX_INT',
+                 reader + 'irq_n_seen~DUPLICATE'),
+                ('|sda_sample', '|sda_sample,' + reader + 'sda_sample~DUPLICATE', 'HDMI_I2C_SDA',
+                 reader + 'sda_sample~DUPLICATE'),
+                ('irq_n_seen', 'irq_n_seen~DUPLICATE', 'HDMI_TX_INT', reader + 'irq_n_seen~DUPLICATE')):
+            with self.subTest(edid_duplicate=after):
+                self.assertIn(before, fitted)
+                inventory.write_text(fitted.replace(before, after))
+                self.assertIn(expected, review(directory, edid=True)[port]['consumers'])
+                with self.assertRaises(producer.BuildError):
+                    review(directory)
         for before, after in (('sda_sample', 'received[0]'), ('sda_sample', 'busy'), ('irq_n_seen', 'state[0]'),
-                              ('|busy', '|busy,' + reader + 'busy~DUPLICATE'), (reader + 'busy,', ''),
+                              ('|busy', '|busy,' + reader + 'busy~DUPLICATE_OTHER'),
+                              ('|irq_n_seen', '|irq_n_seen,' + reader + 'irq_n_seen~DUPLICATE~DUPLICATE'),
+                              ('|busy', '|busy,' + reader + 'state[0]~DUPLICATE'),
+                              ('|sda_sample', '|sda_sample,' + reader + 'busy~DUPLICATE'),
+                              (reader + 'busy,', ''),
                               ('hdmi_config|u0|ACK2', 'hdmi_config|u0|ACK4')):
             with self.subTest(mutation=after):
                 self.assertIn(before, fitted)

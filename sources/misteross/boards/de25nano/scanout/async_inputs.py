@@ -108,8 +108,10 @@ def review_reports(directory, *, edid=False):
         consumers = topology[port, 'stage1-fanout'].split(',')
         require(len(set(consumers)) == len(consumers), port + ' duplicate consumer')
         if edid:
-            require(EDID_CONSUMERS[port] <= set(consumers), port + ' lacks the EDID reader')
-        setup = [c for c in consumers if not (edid and c in EDID_CONSUMERS[port])]
+            require(EDID_CONSUMERS[port] <= {c.removesuffix('~DUPLICATE') for c in consumers},
+                    port + ' lacks the EDID reader')
+        setup = [c for c in consumers
+                 if not (edid and c.removesuffix('~DUPLICATE') in EDID_CONSUMERS[port])]
         if port == 'HDMI_I2C_SDA':
             matched = [re.fullmatch(r'fes_video_inst\|hdmi_config\|u0\|ACK([1-3])(?:~DUPLICATE)?', c)
                        for c in setup]
