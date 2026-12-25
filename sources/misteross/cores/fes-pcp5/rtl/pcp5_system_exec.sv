@@ -161,8 +161,10 @@ module pcp5_system_exec (
     wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
     wire [4:0] arriving_head_count = insn_ahead_held ? 5'd16 : arriving_count;
     wire [127:0] next_head_line  = insn_any ? insn_head_line : insn_arriving_line;
-    wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line :
-                                   insn_arriving_ahead ? insn_arriving_line : 128'd0;
+    // With neither line there, the bytes are junk past the fetched count, as
+    // any past the ahead line are. Whether one arrives is known too late to
+    // blank them.
+    wire [127:0] next_ahead_line = insn_ahead_held ? insn_ahead_line : insn_arriving_line;
     // An operand owns its packet until the completion edge clears the claim.
     wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
     wire [127:0] front_bytes = head_bytes;
