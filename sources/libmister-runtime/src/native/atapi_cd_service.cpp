@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "native/atapi_cd_service.hpp"
+#include "native/diagnostic.hpp"
 #include "native/generated/fes_computer.hpp"
 
 #include <chrono>
@@ -9,6 +10,62 @@
 
 namespace mister {
 namespace native {
+
+constexpr std::uint64_t AtapiCdDelayLog::kSlowPollUs;
+constexpr std::uint64_t AtapiCdDelayLog::kSlowReadAheadUs;
+constexpr std::uint64_t AtapiCdDelayLog::kLateWorkerUs;
+constexpr std::uint64_t AtapiCdDelayLog::kReportIntervalUs;
+
+void AtapiCdDelayLog::Note(std::uint64_t us, std::uint8_t opcode, std::uint32_t lba)
+{
+	if (us < threshold_us_) return;
+	++pending_.count;
+	if (us > pending_.us) {
+		pending_.us = us;
+		pending_.opcode = opcode;
+		pending_.lba = lba;
+	}
+}
+
+bool AtapiCdDelayLog::Take(Clock::time_point now, bool final, Delay* out)
+{
+	if (pending_.count == 0) return false;
+	if (!final && reported_ &&
+		now - last_report_ < std::chrono::microseconds(kReportIntervalUs)) return false;
+	*out = pending_;
+	pending_ = Delay();
+	reported_ = true;
+	last_report_ = now;
+	return true;
+}
+
+namespace {
+
+std::uint64_t MicrosecondsBetween(AtapiCdDelayLog::Clock::time_point from,
+	AtapiCdDelayLog::Clock::time_point to)
+{
+	return static_cast<std::uint64_t>(
+		std::chrono::duration_cast<std::chrono::microseconds>(to - from).count());
+}
+
+void NoteCommandDelay(AtapiCdDelayLog* log, std::uint64_t us, const std::uint8_t* cdb)
+{
+	log->Note(us, cdb[0], (std::uint32_t(cdb[2]) << 24) | (std::uint32_t(cdb[3]) << 16) |
+		(std::uint32_t(cdb[4]) << 8) | cdb[5]);
+}
+
+void ReportDelays(const char* kind, AtapiCdDelayLog* log, bool final)
+{
+	AtapiCdDelayLog::Delay delay;
+	if (!log->Take(AtapiCdDelayLog::Clock::now(), final, &delay)) return;
+	EmitDiagnostic(kDiagnosticLayerRuntime, kind, "warning",
+		{DiagnosticInt("max_us", static_cast<std::int64_t>(delay.us)),
+			DiagnosticInt("count", delay.count),
+			DiagnosticInt("opcode", delay.opcode),
+			DiagnosticInt("lba", delay.lba)});
+}
+
+} // namespace
 
 AtapiCdService::~AtapiCdService()
 {
@@ -174,6 +231,10 @@ void AtapiCdService::WorkerMain()
 {
 	std::uint32_t last_seen_seq = service_.last_seq();
 	std::uint64_t idle_spins = 0;
+	AtapiCdDelayLog slow_polls(AtapiCdDelayLog::kSlowPollUs);
+	AtapiCdDelayLog slow_read_ahead(AtapiCdDelayLog::kSlowReadAheadUs);
+	AtapiCdDelayLog late_worker(AtapiCdDelayLog::kLateWorkerUs);
+	AtapiCdDelayLog::Clock::time_point last_poll = AtapiCdDelayLog::Clock::now();
 
 	for (;;) {
 		ControlOp op = ControlOp::none;
@@ -224,11 +285,16 @@ void AtapiCdService::WorkerMain()
 				op_done_cv_.notify_all();
 			}
 			idle_spins = 0;
+			last_poll = AtapiCdDelayLog::Clock::now();
 			continue;
 		}
 
-		const auto t0 = std::chrono::steady_clock::now();
+		const auto t0 = AtapiCdDelayLog::Clock::now();
+		NoteCommandDelay(&late_worker, MicrosecondsBetween(last_poll, t0), service_.last_cdb());
 		const bool progressed = service_.Poll(region, region_bytes);
+		last_poll = AtapiCdDelayLog::Clock::now();
+		const std::uint64_t dt_us = MicrosecondsBetween(t0, last_poll);
+		NoteCommandDelay(&slow_polls, dt_us, service_.last_cdb());
 		const std::uint32_t seq_after = service_.last_seq();
 		const bool new_cmd = seq_after != last_seen_seq;
 		last_seen_seq = seq_after;
@@ -236,9 +302,6 @@ void AtapiCdService::WorkerMain()
 		const bool has_disc_now = service_.device().has_disc();
 		const bool locked_now = service_.device().locked();
 		if (new_cmd || has_disc_now != has_disc_cached_ || locked_now != locked_cached_) {
-			const auto dt_us = static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::microseconds>(
-					std::chrono::steady_clock::now() - t0).count());
 			std::lock_guard<std::mutex> lock(mutex_);
 			has_disc_cached_ = has_disc_now;
 			locked_cached_ = locked_now;
@@ -263,6 +326,18 @@ void AtapiCdService::WorkerMain()
 			std::this_thread::yield();
 			continue;
 		}
+		if (idle_spins == 64) {
+			++idle_spins;
+			if (const AtapiCdDisc* disc = service_.device().disc()) {
+				std::uint32_t lba = 0;
+				const std::uint64_t us = disc->TakeSlowestReadAhead(&lba);
+				slow_read_ahead.Note(us, 0, lba);
+			}
+			ReportDelays("atapi_cd.slow_poll", &slow_polls, false);
+			ReportDelays("atapi_cd.slow_read_ahead", &slow_read_ahead, false);
+			ReportDelays("atapi_cd.late_worker", &late_worker, false);
+			last_poll = AtapiCdDelayLog::Clock::now();
+		}
 		std::unique_lock<std::mutex> lock(mutex_);
 		if (!stop_requested_ && pending_op_ == ControlOp::none) {
 			cv_.wait_for(lock, std::chrono::microseconds(500), [this]() {
@@ -270,6 +345,9 @@ void AtapiCdService::WorkerMain()
 			});
 		}
 	}
+	ReportDelays("atapi_cd.slow_poll", &slow_polls, true);
+	ReportDelays("atapi_cd.slow_read_ahead", &slow_read_ahead, true);
+	ReportDelays("atapi_cd.late_worker", &late_worker, true);
 }
 
 } // namespace native
