@@ -2909,6 +2909,19 @@ bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
 
+`FormatExt4` gives the volume an internal journal. Without one, a power cut can
+leave a directory whose first block was never written, and the software store
+then fails at every start. The journal follows the `mke2fs` sizes up to 64 MiB
+and stops there, because every journal block is zeroed during a new card's first
+start; the zeros keep older contents of the card from being replayed. Linux
+replays the journal at the next mount. The journal protects the file system's
+structure, not file contents that were never synced, and does not repair a
+volume that is already damaged. Volumes formatted earlier keep what they have:
+nothing adds a journal to them. FesOS writes to the volume without using the
+journal, so a power cut during a FesOS write is not covered. It refuses a
+writable mount while the journal needs recovery; after a power cut under Linux,
+Linux must mount the volume once before FesOS can write to it again.
+
 The release store replaces its files on FAT (state, boot records, manifests and
 images) in one order: sync the new file, rename it into place, sync the file
 again, then sync the directory. The second file sync is needed because a FAT
