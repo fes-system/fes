@@ -1067,7 +1067,8 @@ class De25CoreRestoreTests(unittest.TestCase):
         status_before = kit_status.exists()
 
         def run(case: str, files: dict[str, str], *, override: Path | None = None,
-                broken_checkout: bool = False) -> subprocess.CompletedProcess[str]:
+                broken_checkout: bool = False,
+                package_head: str | None = None) -> subprocess.CompletedProcess[str]:
             root = Path(tempfile.mkdtemp(prefix=f"fes-de25-deployed-{case}-"))
             self.addCleanup(shutil.rmtree, root, True)
             checkout = root / "wt"
@@ -1099,9 +1100,11 @@ class De25CoreRestoreTests(unittest.TestCase):
             env["HIL_DE25_FRAMEBUFFER_READER"] = str(reader)
             if override is not None:
                 env["HIL_DE25_MENU_SCRIPTS"] = str(override)
+            if package_head is not None:
+                env["FES_NIGHTLY_SOFTWARE_HEAD"] = head
             result = subprocess.run(
                 ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
-                 "D25", "398", head, str(root / "build"), str(evidence)],
+                 "D25", "398", package_head or head, str(root / "build"), str(evidence)],
                 check=False, capture_output=True, text=True, timeout=30, env=env,
             )
             result.evidence = evidence  # type: ignore[attr-defined]
@@ -1117,6 +1120,12 @@ class De25CoreRestoreTests(unittest.TestCase):
         recorded = (found.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
         self.assertEqual(Path(recorded.split("=", 1)[1]), (found.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
         self.assertTrue((found.evidence / "logs/kit-software-build.log").is_file())  # type: ignore[attr-defined]
+
+        # A nightly's older package: the software comes from the named newer commit.
+        older = run("older-package", modules, package_head="b" * 40)
+        self.assertIn("exact-head managed DE25 kit-software build failed", older.stdout)
+        recorded = (older.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
+        self.assertEqual(Path(recorded.split("=", 1)[1]), (older.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
 
         missing = run("missing", {})
         self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)
