@@ -365,13 +365,13 @@ def fesos_input(path):
             fesos_fogcast_input(path))
 # Simulation-only families use the simulation planner rather than the generic
 # build_fes_* package producer classifier.
-CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'atari-st', 'ramtest', 'riscv', 'pcxt',
+CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
          'de25-combined')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
-SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
+SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
                                    'de25-combined'})
 # The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
 # nightly covers the shared Z80 it also compiles.
@@ -825,6 +825,9 @@ def fpga_cores(path):
                 return ('z80', 'sg1000', 'spectrum', 'zx81'), 'shared original Z80 RTL consumers'
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
+                and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
+            return ('m68000',), 'shared 68000 and its own tests; no core in fes uses it yet'
+        if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'sdram':
@@ -964,6 +967,9 @@ BENCH_INPUTS = {
                               COMMON + 'rtl/fes_audio_capture_fifo.v'}),
     'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
         'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
+    'm68000': frozenset(COMMON + 'rtl/m68000/' + name for name in (
+        'm68000.sv', 'm68000_alu.sv', 'm68000_bus.sv', 'm68000_decode.sv', 'm68000_muldiv.sv',
+        'm68000_pkg.sv', 'm68000_ucode.sv')),
     'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
                         COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
     'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (

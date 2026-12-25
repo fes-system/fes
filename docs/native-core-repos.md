@@ -108,6 +108,26 @@ describes what fes publishes, not how a core is built.
 Assembling today's in-tree Spectrum files as a family repository against a fes
 commit without them gives back the same `sources/misteross` tree.
 
+## Parts that several families share
+
+Families share parts through fes, never through each other's repositories
+(Deano, 2026-12-25).
+
+- A part with one user stays in that family. When a second family needs it, it
+  moves to `cores/fes-common/rtl/<part>`, with its tests in
+  `cores/fes-common/sim/<part>`, and the first family deletes its copy.
+- A shared chip keeps the pins and the behaviour of the real part. Clock
+  enables, address decoding and board timing go in a small wrapper in each
+  core. A part is not forked for one machine.
+- A family takes shared parts from its `fes_ref`. A change to a part runs the
+  part's own tests in the fes PR. It reaches a pinned family when that family
+  moves `fes_ref`, and that PR's CI checks it.
+- MiSTer ports keep the CPUs of their upstream.
+
+The first part moved under this rule is the
+[68000](../sources/misteross/cores/fes-common/rtl/m68000/README.md), which was
+written for the Amiga.
+
 ## Farm cells
 
 The nightly farm (`scripts/nightly_qualification.py`) builds a pinned family's

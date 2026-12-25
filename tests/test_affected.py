@@ -815,6 +815,8 @@ class AffectedTests(unittest.TestCase):
             'scripts/atari_st_slot.py': {'atari-st'},
             'scripts/build_atari_st_slot_card.py': {'atari-st'},
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
+            'cores/fes-common/rtl/m68000/m68000.sv': {'m68000'},
+            'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/fx68k/fx68k.sv': {'atari-st'},
             'cores/fes-common/rtl/fx68k/microrom.mem': {'atari-st'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
@@ -1471,7 +1473,8 @@ class PullRequestNarrowingTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / 'sources/misteross'
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
                    'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
-                   'clock': ['scripts/sim_fes_clock.py']}
+                   'clock': ['scripts/sim_fes_clock.py'],
+                   'm68000': ['cores/fes-common/sim/m68000/Makefile']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():
             text = ''.join((root / name).read_text() for name in recipes[bench])
