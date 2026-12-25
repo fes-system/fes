@@ -119,6 +119,12 @@ Families share parts through fes, never through each other's repositories
 - A shared chip keeps the pins and the behaviour of the real part. Clock
   enables, address decoding and board timing go in a small wrapper in each
   core. A part is not forked for one machine.
+- A shared part depends on nothing else in fes. Its RTL and tests use only
+  their own two folders, the simulator, a compiler and Python, so its tests
+  pass from a copy of `rtl/<part>` and `sim/<part>` alone. That lets parts move
+  to a repository of their own later without a rewrite (Deano, 2026-12-25).
+  `fes-common` code that is tied to the board shells or the build tools is not
+  a shared part in this sense and stays beside them.
 - A family takes shared parts from its `fes_ref`. A change to a part runs the
   part's own tests in the fes PR. It reaches a pinned family when that family
   moves `fes_ref`, and that PR's CI checks it.
