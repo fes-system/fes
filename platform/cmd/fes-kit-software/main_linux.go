@@ -497,6 +497,11 @@ func supervise(ctx context.Context, output io.Writer, faults *storeFaults) error
 						startupErr = err
 					} else if repo != nil {
 						startupErr = engine.Boot(ctx, bootRequest)
+						if storeDamaged(startupErr) {
+							stopErr := controller.Stop(ctx)
+							server.Mu.Unlock()
+							return errors.Join(fmt.Errorf("software startup blocked: %w", startupErr), stopErr)
+						}
 					} else {
 						controller.PermitUpdateBlocked = true
 						startupErr = engine.StartFactory(ctx, factory.ID)
