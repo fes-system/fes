@@ -337,14 +337,16 @@ def verify_receipt(output, *, producer_root=None):
     """Check artifacts and current kernel policy against their producer recipe.
 
     SDK consumers may supply the receipt's authenticated Git source tree. A
-    software update need not rebuild its compatible, immutable base image.
+    software update need not rebuild its compatible, immutable base image, also
+    after the kernel's driver sources changed: it puts no kernel on a kit.
     """
+    source = ROOT if producer_root is None else producer_root
     record = json.loads((output / 'base.json').read_text())
     if (record.get('format') != 1 or record.get('board') != 'de25-nano' or
             record.get('architecture') != 'aarch64' or
             record.get('classification') != 'managed-base-intermediate' or
             not re.fullmatch(r'[0-9a-f]{40}', record.get('fes_revision', '')) or
-            record.get('recipe_sha256') != recipe_key(ROOT if producer_root is None else producer_root) or
+            record.get('recipe_sha256') != recipe_key(source) or
             record.get('sdk_sha256') != sdk_lock()['sdk_sha256'] or
             record.get('builder_image') != sdk_lock()['builder_image'] or
             record.get('normal_runtime_admission') != 'closed' or
@@ -354,7 +356,7 @@ def verify_receipt(output, *, producer_root=None):
         path = output / name
         if path.is_symlink() or not path.is_file() or image.digest(path) != expected:
             raise ValueError('managed base artifact differs: ' + name)
-    owner.selected_kernel(output / 'kernel')
+    owner.selected_kernel(output / 'kernel', source)
     inputs = json.loads((output / 'base-inputs.json').read_text())
     if any(inputs.get(key) != record[key] for key in ('fes_revision', 'recipe_sha256', 'sdk_sha256')):
         raise ValueError('managed base producer inputs differ from receipt')

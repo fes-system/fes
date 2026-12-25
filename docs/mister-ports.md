@@ -71,6 +71,8 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    farm does. Keep the upstream controller's CAS latency and edges wherever
    timing closes with them (CAS 2 does at 86 MHz on the DE25, narrowly, and
    not at 100 MHz; see [DE25 board SDRAM](de25-sdram.md)): the shell times the read from the table, with no extra clock.
+   The shell does not check the controller's rows and refreshes: run it on the
+   shared chip model ([Rows and refresh](de25-sdram.md#rows-and-refresh)).
    Fork CI runs
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
@@ -96,22 +98,15 @@ not listed there.
 
 ### Pins on `main`
 
-| Core ID | Fork | Commit | Release scope |
-| --- | --- | --- | --- |
-| `mister.template` | `fes-system/Template_MiSTer` | `0b8b8782f3415cf3fe3e4154a8c6c65f12b1913d` | `held-back` |
-| `mister.nes` | `fes-system/NES_MiSTer` | `39dbc763cff1681581b362ae82d66a59d9d82afe` | `v2` |
-| `mister.snes` | `fes-system/SNES_MiSTer` | `9710f1a6776158473f737e359965a8de924a30a7` | `v2` |
-| `mister.gba` | `fes-system/GBA_MiSTer` | `fb69e1ecb74c0bb32fce6b52ad28e22869c8f20b` | `v2` |
-| `mister.neogeo` | `fes-system/NeoGeo_MiSTer` | `c01abd94886723c5b473e692d0b4a7582bb30d44` | `v2` |
-
-Every port row uses `origin = "mister-port"` and `boards = ["de25-nano"]`.
+The registry is the list: a port is one `[[cores]]` row with
+`origin = "mister-port"`, `boards = ["de25-nano"]`, its fork, the pinned
+commit and its `release_scope`.
 [config/mister-port-producer.toml](../config/mister-port-producer.toml)
-sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. There is no `mister.psx` pin. Runtime and FogCast can launch PSX discs
-when that package is installed
-([core package library](../sources/FogCast/docs/core-package-library.md));
-PSX is not in the pin registry today. Neo Geo launches `.neo` cartridges
-and MAME set zips only with the user's own BIOS folder (FogCast `[firmware] neogeo_bios`);
-FES never ships the BIOS.
+sets Quartus Pro 26.3.0, Agilex 5, seed 1, two threads for every port. PSX
+launches discs
+([core package library](../sources/FogCast/docs/core-package-library.md)).
+Neo Geo launches `.neo` cartridges and MAME set zips only with the user's own
+BIOS folder (FogCast `[firmware] neogeo_bios`); FES never ships the BIOS.
 
 `config/catalog-v2/official.toml` lists native `fes.*` cores. A
 qualified port's catalog row comes from the fork's `fes/port.toml` at
@@ -121,15 +116,17 @@ and `v2` cores by default. **Show all cores** adds `held-back` cores.
 
 ### Shell version
 
-The live shell is `fes.mister-shell` 1.9
+The live shell is `fes.mister-shell` 1.12
 (`sources/misteross/boards/de25nano/mister_shell/build.py` `INTERFACE`,
 `sources/mister-packages/packages/abi/fes_mister_shell.yaml`). The
 programming profile is `de25-mister-shell-v1`. 1.3 captures the core's
 native picture as RGB565 `FV56` into the HPS DDR window
 (`fes.capture.de25-native`) so CPU HDMI scales and composites. 1.4 offers
 DDRAM, 1.6 bursts file data, 1.7 the second SDRAM chip, 1.8 reports the
-core's `VIDEO_ARX`/`VIDEO_ARY`, and 1.9 the way its `screen_rotate` turns the
-picture, which CPU HDMI then does. Upstream's rules apply to that shape: a ratio,
+core's `VIDEO_ARX`/`VIDEO_ARY`, 1.9 the way its `screen_rotate` turns the
+picture, which CPU HDMI then does, 1.10 hands the core's sound to the network
+stream, 1.11 bursts the words of a disc or SD card read, and 1.12 lets the
+runtime open and close the core's menu. Upstream's rules apply to 1.8's shape: a ratio,
 the full screen when either is 0, or a size in pixels with bit 12 set. CPU HDMI
 always fills the 720 lines and sets the width from the shape, so GBA's 3:2 is
 1080 wide and a shape wider than 16:9 is shown at 16:9. A package built before
@@ -144,14 +141,17 @@ of the shell rebuilds every port; a minor bump rebuilds none
 `altera_pll` becomes an Agilex IOPLL (`fes_mister_core_pll`) referenced
 from that pin. An IOPLL in `CLOCK1_50`'s HVIO bank cannot feed another
 IOPLL through the core clock network, which is why the shell uses the
-pin. In `auto` mode the build keeps one integer-N IOPLL when every
-output fits within 50 ppm; otherwise it selects two cascaded integer
-IOPLLs or HVIO divider modulation. A port that exposes
-`reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`. When one
-HVIO IOPLL on `CLK_50M` misses a setting by more than 50 ppm, a first
-IOPLL (`fes_mister_core_pll_s1`) makes the reference; a setting still
-more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
-14.1 ppm (PAL). Details:
+pin. One integer-N IOPLL makes every output of the PLL, so the core's
+clocks can be a little off: NES is at 0 ppm (NTSC) and -76 ppm (PAL).
+In a port with the FPGA's own LPDDR4, that memory's 166.67 MHz reference
+feeds the core's `pll` if it comes closer from there: PSX is at +91 ppm.
+More than 200 ppm is refused, or, for a PLL with one output, made exact on
+average with HVIO divider modulation. A port that exposes
+`reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`, one IOPLL
+that the core retunes, and the limit holds for each of its settings.
+Read the
+[PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores)
+before you touch a core's clocks. Details:
 [mister_shell README](../sources/misteross/boards/de25nano/mister_shell/README.md).
 
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
@@ -160,17 +160,14 @@ the fork PR that changes them and again in the pin PR that moves to it:
 constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
 for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
 `fes/ddram.toml` (the shell's README says which cores may ask for it).
-Current SDRAM tables:
+Read a port's SDRAM settings in its own `fes/sdram.toml` at the pinned commit.
 
-| Core | CAS latency | Read clock | Controller clock |
-| --- | --- | --- | --- |
-| `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
-| `mister.snes` | 2 | 3 | 0 |
-| `mister.gameboy` | 2 | 3 | 0 |
-| `mister.gba` | 3 | 4 | 0 |
-| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
-| `mister.sdram-probe` | 2 | 2.5 | 0 |
-| `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
+A controller can take the SDRAM's words in registers of its own up to about
+75 MHz at CAS 2 and 90 MHz at CAS 3, as NES, Game Boy, N64 and SVI-328 do. A
+faster one reads through the shell's capture, as SNES, GBA, PSX, Neo Geo and
+Mega Drive do. The shell's timing check counts 1.5 ns for the board, so a read
+that would only work on some kits fails its build
+([DE25 board SDRAM](de25-sdram.md#one-kit-is-not-enough)).
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
@@ -198,12 +195,21 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
 `FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
 
+When a newer pin PR opens here, `.github/workflows/replaced-pins.yml` closes the
+bot's older ones for the same fork. A pin PR stays open if anyone but the bot
+committed to it, or if it has a lane label.
+
+Every pin needs its own package and its own kit test. The package's build
+identity covers the port's commit and its `fes/` tables, and it is compiled into
+the FPGA design: two pins never give the same bitstream, even with the same RTL.
+So collect a port's small changes into one pin.
+
 In this repository:
 
 ```sh
 python3 scripts/cores.py check
 python3 scripts/cores.py pin --repo https://github.com/fes-system/NES_MiSTer \
-  --commit 39dbc763cff1681581b362ae82d66a59d9d82afe
+  --commit <commit on the fork's fes branch>
 ```
 
 `cores.py pin` rewrites one row's `commit`. The producer refuses a pin
@@ -216,7 +222,7 @@ Local fetch, licence gate and shell check, with no Quartus:
 python3 sources/misteross/boards/de25nano/producers/build_mister_port_package.py \
   --port-core-id mister.nes \
   --port-repo https://github.com/fes-system/NES_MiSTer \
-  --port-commit 39dbc763cff1681581b362ae82d66a59d9d82afe \
+  --port-commit <commit on the fork's fes branch> \
   --check-only
 ```
 
@@ -246,7 +252,8 @@ any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM
 entry, with nothing to declare: the runtime reads both from the core's
 configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
-are not supported.
+are not supported. A core that hangs while it reads its save can still be stopped: the game never ran, and its last
+save stays.
 
 On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the

@@ -440,9 +440,8 @@ it does not qualify the DE25 allocation/transport adapters or a DE25 RBF.
 
 The legacy DE25 `fes_de25_zx81_standard.v` wrapper, `zx81-hps/build.py --standard-core`,
 `prepare_standard_component`, `standard-clocks.sdc`, `zx81-standard` link-proof
-profile, and `--static-expansion` producer have been retired; standalone DE25
-ZX81-family packages (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) build
-through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
+profile, and `--static-expansion` producer have been retired; the standalone DE25
+`fes.zx81` package builds through `boards/de25nano/zx81-hps/min_build.py` and the Option-2 minimal-scanout
 CPU-HDMI (`FVI1`) path (`fes_de25_zx81_min_standard`).
 
 `fes_de25_audio.v` connects the standard coherent stereo PCM/I2S path to

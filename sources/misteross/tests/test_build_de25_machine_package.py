@@ -31,16 +31,10 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot'}),
-    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
-    (spectrum, 'plus3', 65536, 'fes.spectrum-plus3', 'spectrum-plus3-firmware',
+    (spectrum, 'spectrum', 163840, 'fes.spectrum', 'spectrum-firmware',
      {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128', 'fes.media.spectrum-snapshot-plus3'}),
-    (spectrum, 'pentagon', 49152, 'fes.pentagon', 'pentagon-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
+      'fes.media.spectrum-disk-trdos', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
+      'fes.media.spectrum-snapshot-plus3', 'fes.persistence.words', 'fes.machine.model'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
     (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
@@ -51,7 +45,7 @@ PRODUCERS = (spectrum, atari_st, c64, pcxt, pc386, cdi)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
 MACHINE_CLOCK = {spectrum: 52222222, atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {spectrum: 0, atari_st: 0, c64: 0, pcxt: 1}
+ABI_MINOR = {spectrum: 1, atari_st: 0, c64: 0, pcxt: 1}
 
 
 class MachineProducerTests(unittest.TestCase):
@@ -440,7 +434,6 @@ class MachineProducerTests(unittest.TestCase):
 
         cases = (
             (atari_st, '520st', (
-                'FX68K 68000 (Jorge Cwik, GPL-3.0-or-later',
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
@@ -503,9 +496,40 @@ class MachineProducerTests(unittest.TestCase):
             self.assertNotIn(path, c64_inputs)
         for path in c64.SOURCE_NOTICE.verified_paths():
             self.assertNotIn(path, st_inputs)
-        for unaffected, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for unaffected, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
             self.assertNotIn('source', manifest)
+
+    def test_an_assembled_native_core_names_its_two_published_sources(self):
+        """The commit that native_core.py makes of a family repository and fes is on no server."""
+        repository, commit, fes_ref = 'https://github.com/fes-system/fes-example', 'a' * 40, 'b' * 40
+        outer = self.root.parents[1] / shared.ASSEMBLY_RECORD
+        self.assertFalse(outer.exists())
+        self.addCleanup(outer.unlink, missing_ok=True)
+        assembled = {'repository': repository, 'commit': commit, 'family': 'example',
+                     'fes_ref': fes_ref, 'files': [c64.RECIPE]}
+        outer.write_text(json.dumps(assembled))
+        fields = json.loads(self.record(c64, 'pal'))
+        with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
+            c64.MACHINE._source_table(fields, self.root)
+        source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
+        self.assertEqual((source['repository'], source['revision']), (repository, commit))
+        notice = source['notice']
+        for link in (f'{repository}/tree/{commit}', f'{repository}/archive/{commit}.tar.gz',
+                     f'{REPOSITORY}/tree/{fes_ref}', f'{REPOSITORY}/archive/{fes_ref}.tar.gz',
+                     f'{REPOSITORY}/blob/{fes_ref}/LICENSE', f'{repository}/blob/{commit}/{c64.RECIPE}',
+                     f'commit {self.revision}.'):
+            self.assertIn(link, notice)
+        self.assertNotIn(f'/{self.revision}', notice)
+        for _, path in (*c64.SOURCE_NOTICE.licences, *c64.SOURCE_NOTICE.provenance_links):
+            self.assertIn(f'{REPOSITORY}/blob/{fes_ref}/sources/misteross/{path}', notice)
+        # The build record has the HTTPS form of an SSH origin. The assembled commit's message has
+        # the origin as given, so the command that makes it again must too.
+        ssh = 'git@github.com:fes-system/fes-example.git'
+        outer.write_text(json.dumps({**assembled, 'repository': ssh}))
+        source = c64.MACHINE._source_table({**fields, 'repository': f'{repository}.git'}, self.root)
+        self.assertEqual(source['repository'], repository)
+        self.assertEqual(source['notice'], notice.replace(f'--repo {repository} ', f'--repo {ssh} '))
 
     def test_source_notice_rejects_tampered_input_and_oversized_notice(self):
         import copy
@@ -520,7 +544,7 @@ class MachineProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
             tampered = Path(temp) / 'sources/misteross'
             shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / 'cores/fes-common/rtl/fx68k/LICENSE'
+            licence_path = tampered / 'cores/fes-atari-st/data/GPL-2.0.txt'
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
                 atari_st.manifest(record, payload, root=tampered)
@@ -588,7 +612,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
             self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
             self.assertNotIn('standard_audio_sample', top)
-        for mono_producer, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for mono_producer, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             mono_spec = mono_producer.MACHINE.spec(ROOT)
             top = mono_spec.board.top_after(mono_spec, model)
             self.assertIn('wire [15:0] standard_audio_sample;', top)

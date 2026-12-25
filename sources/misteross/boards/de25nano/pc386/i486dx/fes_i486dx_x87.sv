@@ -489,6 +489,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     logic        p1_pass_wb, p1_pass_fwd_ok;
     logic [10:0] q_op [QUEUE_DEPTH];
     logic [31:0] q_mem [QUEUE_DEPTH];
+    logic [QUEUE_DEPTH-1:0] q_norm32, q_zero32;
+    logic        wb_zero32, wb_normal32, head_mem_zero32;
     logic [10:0] head_op, head_op_r;
     q_kind_e     head_kind_r;
     logic [25:0] head_dec_r;
@@ -2079,11 +2081,13 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign q_early_pop = q_active && seq == A_CAP && cur != X87_CMP && cur_op_raw[10:9] == 2'b11
                       && !empty[top] && !empty[top + cur_i];
     assign q_swap_slot = top + head_op[2:0];
-    assign q_normal32 = (head_mem[30:23] != 0 && head_mem[30:23] != 8'hff)
-                     || head_mem[30:0] == 0;
+    assign wb_zero32 = (wb_val[30:0] == 31'd0);
+    assign wb_normal32 = (wb_val[30:23] != 8'd0 && wb_val[30:23] != 8'hff) || wb_zero32;
+    assign q_normal32 = (q_head == q_wbptr) ? wb_normal32 : q_norm32[q_slot_t'(q_head)];
+    assign head_mem_zero32 = (q_head == q_wbptr) ? wb_zero32 : q_zero32[q_slot_t'(q_head)];
     assign h_is_push32 = head_dec_r[23] && q_normal32 && empty[push_i];
     assign h_is_push_i32 = head_dec_r[24] && empty[push_i];
-    assign q_push_val = head_mem[30:23] == 0 ? {head_mem[31], 79'd0}
+    assign q_push_val = head_mem_zero32 ? {head_mem[31], 79'd0}
                       : {head_mem[31], (15'(head_mem[30:23]) + 15'd16256), 1'b1, head_mem[22:0], 40'd0};
 
     // Free physical tag finder (marks architectural slots and in-flight non-scalar tags).
@@ -2268,7 +2272,7 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
     assign h_n24_a    = h_p4_fwd_a ? p4_fwd_n24 : (h_p1_fwd_a ? p1.pass_n24 : narrow24_bits[h_ta]);
     assign h_n24_b    = h_is_mem ? 1'b1 : (h_p4_fwd_b ? p4_fwd_n24 : (h_p1_fwd_b ? p1.pass_n24 : narrow24_bits[h_tb]));
     assign h_z_a      = h_p4_fwd_a ? 1'b0 : (h_p1_fwd_a ? p1.pass_zero : (cls_bits[h_ta] == 2'b01));
-    assign h_z_b      = h_is_mem ? (head_mem[30:0] == 31'd0) : (h_p4_fwd_b ? 1'b0 : (h_p1_fwd_b ? p1.pass_zero : (cls_bits[h_tb] == 2'b01)));
+    assign h_z_b      = h_is_mem ? head_mem_zero32 : (h_p4_fwd_b ? 1'b0 : (h_p1_fwd_b ? p1.pass_zero : (cls_bits[h_tb] == 2'b01)));
     assign sc_n24     = (sc_norm.ua.significand[39:0] == 40'd0) && (sc_norm.ub.significand[39:0] == 40'd0);
     assign sc_spec    = sc_norm.ua.is_unsupported || sc_norm.ub.is_unsupported
                      || sc_norm.ua.is_nan || sc_norm.ub.is_nan
@@ -2354,6 +2358,8 @@ module fes_i486dx_x87 #(parameter int QUEUE_DEPTH = 2) (
             end
             if (q_commit) begin
                 q_mem[q_slot_t'(q_wbptr)] <= wb_val;
+                q_norm32[q_slot_t'(q_wbptr)] <= wb_normal32;
+                q_zero32[q_slot_t'(q_wbptr)] <= wb_zero32;
                 q_wbptr <= q_wbptr + q_ptr_t'(1);
             end
             if (flush) q_tail <= q_wbptr;

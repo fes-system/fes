@@ -201,6 +201,159 @@ start:
     vbe 9
     check dword [di],0x0005192a
 
+    ; VBE 2.0 4F0Ah protected mode interface: copy into RAM and invoke in 32-bit PM.
+    mov byte [step],'M'
+    mov ax,0x4f0a
+    mov bx,1
+    int 0x10
+    check ax,0x014f
+    xor bx,bx
+    vbe 10
+    mov ax,es
+    check ax,0xc000
+    cmp cx,8
+    jb fail
+    cmp cx,512
+    ja fail
+    mov [pm_len],cx
+    push ds
+    push es
+    pop ds
+    mov si,di
+    xor ax,ax
+    mov es,ax
+    mov di,buffer
+    rep movsb
+    pop ds
+    mov cx,[pm_len]
+    xor bx,bx
+.pm_off:
+    mov ax,[buffer+bx]
+    cmp ax,8
+    jb fail
+    cmp ax,cx
+    jae fail
+    add bx,2
+    cmp bx,8
+    jb .pm_off
+    mov si,[buffer+6]
+    add si,buffer
+    mov dx,buffer
+    add dx,cx
+.pm_ports_scan:
+    lea ax,[si+4]
+    cmp ax,dx
+    ja fail
+    cmp dword [si],0xffffffff
+    je .pm_ports_ok
+    add si,2
+    jmp .pm_ports_scan
+.pm_ports_ok:
+    mov si,[buffer+0]
+    mov di,[buffer+2]
+    cmp di,si
+    jbe fail
+    add si,buffer
+    add di,buffer
+    dec di
+    cmp byte [di],0xc3
+    jne fail
+.pm_win_scan:
+    cmp si,di
+    je .pm_win_ok
+    cmp byte [si],0xc3
+    je fail
+    inc si
+    jmp .pm_win_scan
+.pm_win_ok:
+    mov [pm_sp],sp
+    cli
+    lgdt [pm_gdtr]
+    mov eax,cr0
+    or al,1
+    mov cr0,eax
+    jmp 0x08:pm32_entry
+bits 32
+pm32_entry:
+    mov ax,0x10
+    mov ds,ax
+    mov es,ax
+    mov ss,ax
+    movzx eax,word [buffer+0]
+    add eax,buffer
+    xor ebx,ebx
+    mov edx,2
+    call eax
+    movzx eax,word [buffer+0]
+    add eax,buffer
+    mov ebx,1
+    xor edx,edx
+    call eax
+    movzx eax,word [buffer+0]
+    add eax,buffer
+    xor ebx,ebx
+    mov edx,32
+    call eax
+    movzx eax,word [buffer+2]
+    add eax,buffer
+    xor ebx,ebx
+    mov ecx,2004
+    xor edx,edx
+    call eax
+    cmp ax,0x004f
+    jne pm32_fail
+    movzx eax,word [buffer+4]
+    add eax,buffer
+    xor ebx,ebx
+    mov ecx,1
+    mov edx,58
+    mov edi,pm_pal
+    call eax
+    cmp ax,0x004f
+    jne pm32_fail
+    mov byte [pm_ok],1
+    jmp pm32_exit
+pm32_fail:
+    mov byte [pm_ok],0
+pm32_exit:
+    jmp 0x18:pm16_exit
+bits 16
+pm16_exit:
+    mov ax,0x20
+    mov ds,ax
+    mov es,ax
+    mov ss,ax
+    mov eax,cr0
+    and al,0xfe
+    mov cr0,eax
+    jmp 0x0000:pm_real_back
+pm_real_back:
+    xor ax,ax
+    mov ds,ax
+    mov es,ax
+    mov ss,ax
+    mov sp,[pm_sp]
+    sti
+    check byte [pm_ok],1
+    mov bx,0x0100
+    vbe 5
+    check dx,2
+    mov bx,1
+    vbe 7
+    check cx,16
+    check dx,10
+    mov dword [buffer],0
+    mov bx,1
+    mov cx,1
+    mov dx,58
+    mov di,buffer
+    vbe 9
+    check dword [buffer],0x00112233
+    xor bx,bx
+    xor cx,cx
+    xor dx,dx
+    vbe 7
+
     ; Six 100-pixel bands of 36 swatches, drawn through eight banks.
     mov byte [step],'C'
     mov bx,0x103
@@ -257,5 +410,19 @@ start:
 
 msg: db 'B',0x1f,'C',0x2f
 pass: db 'VGA VBE PASS',0
+align 8
+pm_gdt:
+    dq 0
+    dq 0x00cf9a000000ffff           ; 0x08: flat 32-bit code
+    dq 0x00cf92000000ffff           ; 0x10: flat 32-bit data
+    dq 0x00009a000000ffff           ; 0x18: 16-bit code
+    dq 0x000092000000ffff           ; 0x20: 16-bit data
+pm_gdtr:
+    dw pm_gdtr-pm_gdt-1
+    dd pm_gdt
+pm_pal: dd 0x00112233
+pm_len: dw 0
+pm_sp:  dw 0
+pm_ok:  db 0
 buffer equ 0x9000
     times 4*1024*1024-($-$$) db 0

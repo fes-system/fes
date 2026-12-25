@@ -14,11 +14,11 @@ func ControllerPorts(core *CorePackageStatus) (ports, keypad bool) {
 			continue
 		}
 		switch contract.ID {
-		case "fes.gamepad.ports":
+		case "fes.gamepad.ports", "fes.input.gamepad":
 			ports = true
 		case "fes.gamepad":
 			ports = ports || core.ABI.ID == MisterShellABIID
-		case "fes.keypad.ports":
+		case "fes.keypad.ports", "fes.input.keypad":
 			keypad = true
 		}
 	}

@@ -175,6 +175,7 @@ func (a *App) sessionSnapshotLocked() SessionSnapshot {
 		ControlsOpen:        a.roomDuringPlay,
 		MediaSelector:       a.needsSessionDisplayLocked() && (a.sessionLiveMediaOfferedLocked() || a.mediaControlsDirect),
 		KeypadSelect:        a.sessionKeypadLocked(),
+		SelectHold:          a.needsSessionDisplayLocked() && !a.sessionKeypadLocked(),
 		KeyboardHID:         a.forwardsKeyboardHIDLocked(),
 		KeyboardUnavailable: a.kitLocalKeyboardUnavailableLocked(),
 		HardwareRoom:        a.playingHardwareRoomAvailableLocked(),

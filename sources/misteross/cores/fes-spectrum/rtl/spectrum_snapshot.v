@@ -15,9 +15,8 @@
 // fetch comes from real memory. The host writes the stream (FogCast
 // internal/spectrumsnapshots): it fills RAM, programs the border, AY and
 // paging through OUT and ends with JP to the snapshot's PC.
-module spectrum_snapshot #(
-    parameter [7:0] MODEL = 8'd0
-) (
+module spectrum_snapshot (
+    input  wire [1:0]  model,   // spectrum_machine's
     input  wire        clk,
     input  wire        reset,
     input  wire        ready,
@@ -47,7 +46,7 @@ module spectrum_snapshot #(
     wire probe_take = state == S_PROBE && stream_valid;
     wire [63:0] probed = {stream_data, header[63:8]};
     wire [7:0] machine = probed[47:40];
-    wire runs = machine == 8'd0 || machine == 8'd1 && MODEL != 8'd0 || machine == 8'd2 && MODEL == 8'd2;
+    wire runs = machine == 8'd0 || machine == 8'd1 && model != 2'd0 || machine == 8'd2 && model == 2'd2;
     wire restore_header = probed[39:0] == MAGIC && runs && probed[63:48] == 16'd0;
     wire read_done = mem_read_q && !mem_read;
     wire run_take = state == S_RUN && read_done && stream_valid;

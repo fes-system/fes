@@ -26,6 +26,7 @@ The product README is [../README.md](../README.md). Accepted decisions live in
 | Change code: worktree, builds, handoff | [Development](development.md), then [agent workflow](agent-workflow.md) |
 | See which cores exist, their ABI, interfaces and standing | [Core status](core-status.md) |
 | See which boards and toolchains each core supports, and its support tier | [Core support matrix](support-matrix.md) |
+| Choose or change a DE25 core's clocks | [PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores) |
 | Port a MiSTer core to the DE25 MiSTer shell | [MiSTer ports](mister-ports.md), pins in [config/cores.toml](../config/cores.toml) |
 | Build a native core family from its own repository | [Native core repositories](native-core-repos.md) ([ADR 0013](adr/0013-native-cores-in-family-repositories.md)) |
 | Install playable cores, firmware and disks from the catalog | [Catalog and first-run](catalog-and-first-run.md), [Core packages](core-packages.md), [kit core library](kit-core-library.md), [catalog design](design/core-catalog-and-game-ui.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md) |
@@ -95,7 +96,7 @@ Use these when the start-here page names the job and you need the steps.
 | Switch HDMI+PR personas and follow CPU-HDMI capture | [DE25 PR-shell personas](de25-pr-shell-personas.md) |
 | Rooms / Stop-idle target design lock | [Idle MENU → rooms](idle-menu-rooms.md). Current idle install paths are [image assembly](image-assembly.md) and `image/build/native-inputs.toml`. |
 | The kit as its own host: topology, remote sources and LAN security | [Mesh under kit-as-host](mesh-kit-host.md) |
-| Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md) |
+| Read the accepted Quartus policy, front-end lanes, identity policies, host leases and GCP burst setup | [Quartus-built cores](design/quartus-cores.md), [RTL front-end lanes](design/rtl-frontend-lanes.md), [Quartus hosts and leases](design/quartus-hosts.md), [GCP burst host](gcp-burst-host.md), [rented build host](hetzner-build-host.md) |
 | See whether cores match current FPGA choices, and the retirement order | [Core alignment](core-alignment.md) |
 | See the plan for shared SDRAM/LPDDR4 controllers and RAM testers | [Shared memory controllers](plans/shared-memory-controllers.md) |
 | See v1 release scope, first-boot setup and firmware licensing | [Catalog and first-run](catalog-and-first-run.md), [v1 first-boot and setup](plans/v1-first-release-first-boot-setup.md), [v1 firmware licensing](plans/v1-firmware-licensing.md) |

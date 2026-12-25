@@ -42,24 +42,6 @@ func nanoROMEncoding(d Descriptor) (string, bool) {
 	return encoding, transports == 1 && encoding != ""
 }
 
-// MaxROMSourceSize bounds a ROM a linker writes into the bitstream's memory
-// blocks. MaxUploadedFirmwareSize bounds one the runtime uploads instead: it
-// is fes.fabric.firmware-upload's FesFirmwareUploadMaxBytes
-// (sources/mister-packages/packages/fabric/fes_fabric_firmware_upload.yaml),
-// which the mailbox endpoint and both runtimes already enforce.
-const (
-	MaxROMSourceSize        = 256 << 10
-	MaxUploadedFirmwareSize = 1 << 20
-)
-
-// maxROMSource is the largest ROM source the package may declare.
-func maxROMSource(d Descriptor) int64 {
-	if FirmwareUpload(d) {
-		return MaxUploadedFirmwareSize
-	}
-	return MaxROMSourceSize
-}
-
 // FirmwareUpload reports a Nano package whose one firmware image the runtime
 // uploads over the fes.computer mailbox at launch. Its payload is programmed
 // unchanged, so no linker runs and the ROM source itself goes to the kit.

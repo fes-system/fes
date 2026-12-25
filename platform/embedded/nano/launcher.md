@@ -259,6 +259,6 @@ launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
 R1 trial (archive DeanoC/fes#2026) ·
 Lifecycle qualification (archive DeanoC/fes#1867)
-Bare-metal FesOS needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
+Bare-metal FesOS needs exact-head HIL on any free DE25 kit. SD boot
 trials need no separate human approval. Flash, JTAG and QSPI writes still
 need the owner's direct message.

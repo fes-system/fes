@@ -62,10 +62,12 @@ def source_roots() -> set[str]:
 def retarget_spectrum_ula_100mhz(source: bytes) -> bytes:
     """Retarget ZX Spectrum 48K ULA from 52.224 MHz to exact 3.5 MHz on 100 MHz clk."""
     replacements = (
-        (b"    localparam integer PHASE_ADD = (MODEL == 1 || MODEL == 2) ? 11823 : 875;\n",
-         b"    localparam integer PHASE_ADD = 7;\n", 1),
-        (b"    localparam integer PHASE_MOD = (MODEL == 1 || MODEL == 2) ? 174080 : 13056;\n",
-         b"    localparam integer PHASE_MOD = 200;\n", 1),
+        (b"    reg [17:0] phase_add = 18'd875, phase_mod = 18'd13056;\n",
+         b"    reg [17:0] phase_add = 18'd7, phase_mod = 18'd200;\n", 1),
+        (b"        phase_add <= model == 2'd1 || model == 2'd2 ? 18'd11823 : 18'd875;\n",
+         b"        phase_add <= 18'd7;\n", 1),
+        (b"        phase_mod <= model == 2'd1 || model == 2'd2 ? 18'd174080 : 18'd13056;\n",
+         b"        phase_mod <= 18'd200;\n", 1),
         (b"    reg [3:0] since_p = 4'd0;\n",
          b"    reg [4:0] since_p = 5'd0;\n", 1),
         (b"    wire slot_end = fast ? since_p == 4'd4 : wrap;\n",
@@ -122,7 +124,6 @@ def stage_sources(project: Path, output: Path) -> str:
         BOARD / "shared-rtl/fes_de25_hps_window_capture.v",
         BOARD / "spectrum/fes_spectrum_firmware_rom.v",
         spec_rtl / "spectrum_bus.vh",
-        spec_rtl / "spectrum_model.vh",
         spec_rtl / "spectrum_contention.sv",
         spec_rtl / "spectrum_snapshot.v",
         spec_rtl / "spectrum_beta.sv",

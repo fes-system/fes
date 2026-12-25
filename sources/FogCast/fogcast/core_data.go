@@ -34,7 +34,7 @@ func (s *Service) CoreProgress(ctx context.Context, gameID string) (CoreDataResu
 	return s.entryCoreData(ctx, gameID, nil)
 }
 func (s *Service) SetCoreSettings(ctx context.Context, gameID string, u protocol.CoreSettingsUpdate) (CoreDataResult, error) {
-	if u.Machine != nil || u.PcxtMachine != nil {
+	if u.MachineRecord() {
 		// The entry names the game; a caller never chooses another record.
 		u.GameID = gameID
 	}
@@ -67,6 +67,11 @@ func (s *Service) entryCoreData(parent context.Context, gameID string, u *protoc
 			return CoreDataResult{}, canonicalError(protocol.CodeBusy, nil)
 		}
 	}
+	if u != nil && u.MachineModel != nil {
+		if err := s.chosenModelROM(ctx, entry, u.MachineModel.Model); err != nil {
+			return CoreDataResult{}, err
+		}
+	}
 	if u != nil {
 		if detach, ok := s.catalog.(interface {
 			DetachKitHostEntry(context.Context, string) error
@@ -95,11 +100,12 @@ func (s *Service) inspectInstalledCoreData(ctx context.Context, id, gameID strin
 	// A per-game machine record is keyed by its library game; Pong's by its core.
 	pc386 := protocol.DeclaresPc386Machine(value.Descriptor)
 	pcxt := protocol.DeclaresPcxtMachine(value.Descriptor)
+	model := protocol.DeclaresMachineModel(value.Descriptor)
 	game := ""
-	if pc386 || pcxt {
+	if pc386 || pcxt || model {
 		game = gameID
 	}
-	if (u != nil && (pc386 != (u.Machine != nil) || pcxt != (u.PcxtMachine != nil))) || (game != "" && !protocol.ValidMediaGameID(game)) {
+	if (u != nil && (pc386 != (u.Machine != nil) || pcxt != (u.PcxtMachine != nil) || model != (u.MachineModel != nil))) || (game != "" && !protocol.ValidMediaGameID(game)) {
 		return CoreDataResult{}, canonicalError(protocol.CodeBadRequest, nil)
 	}
 	if u != nil && game != "" {

@@ -77,13 +77,7 @@ SOURCES = (set(pc.SOURCES) | {pc.BOARD + "pcp5/" + name for name in LOCAL_FILES}
            {fit_boot.ADAPTOR, fit_boot.LEAN, *FP_FILES, *cpu_sources()})
 
 
-FES_BIOS = False
-
-
-def select_fes_bios():
-    global FES_BIOS, SOURCES
-    FES_BIOS = True
-    SOURCES = SOURCES | pc.fes_bios_sources()
+SOURCES |= pc.fes_bios_sources()
 
 
 def selected(model=None):
@@ -121,7 +115,7 @@ def record_parameters(root, model=None):
         capture = pc.capture_parameters(AT_MODEL)
     return {"front_end": "yosys-seal-netlist", "guest_rates": json.dumps(guest_rates(model), sort_keys=True),
             "i486": pc.I486, "vbe": pc.VBE,
-            **pc.firmware_parameters(root, fes_bios=FES_BIOS),
+            **pc.firmware_parameters(root, fes_bios=True),
             "cpu": "pcp5_at_cpu", "x87_present": True, "at_model": AT_MODEL, "lean_motherboard": True,
             "clock_profile": PROFILE, "pll_ip_sha256": CLOCK["pll_ip_sha256"],
             "presenter_removed": True, "native_capture": json.dumps(capture, sort_keys=True),
@@ -151,7 +145,7 @@ def component_files(sources, model=None):
     if mailboxes is not None:
         core.update({name: sources[pc.BOARD + "pcp5/" + name] for name in mailboxes.RTL})
     derivations = {}
-    elaborate = partial(pc.machine_netlist, fes_bios=True) if FES_BIOS else pc.machine_netlist
+    elaborate = partial(pc.machine_netlist, fes_bios=True)
 
     def netlist(*arguments):
         return fit_boot.boot_netlist(*arguments, connect=boot["connect"], bus=boot["bus"], core=core,

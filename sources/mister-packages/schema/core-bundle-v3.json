@@ -370,28 +370,10 @@
                     ]
                   }
                 }
-              },
-              "rom": {
-                "properties": {
-                  "source_size": {
-                    "maximum": 1048576
-                  }
-                }
               }
             }
           }
         ]
-      },
-      "else": {
-        "properties": {
-          "rom": {
-            "properties": {
-              "source_size": {
-                "maximum": 262144
-              }
-            }
-          }
-        }
       }
     }
   ]

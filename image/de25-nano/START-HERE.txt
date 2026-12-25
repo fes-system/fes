@@ -1,0 +1,26 @@
+A new DE25-Nano needs one more step, once
+-----------------------------------------
+Its start-up memory (flash) still has the factory contents. Until FES has
+changed them, the screen stays black. Follow the light marked HPS_LED instead.
+With the HDMI socket on the left, it is near the bottom edge of the board, next
+to the HPS_KEY button. Ignore the row of green lights below it: one of those
+always blinks on a new board.
+
+1. Put the card in the board, connect the network cable and switch it on. Wait
+   a minute or two, until HPS_LED blinks slowly (one second on, one second off).
+2. On a phone or computer in the same network, open http://fes-setup.local/
+   If that name does not open, look in your router's list of devices for a name
+   that starts with fes-de25- and open its address, such as http://192.168.1.20/
+3. Choose "Set up this board". It takes about 5 minutes. HPS_LED blinks fast:
+   do not switch the board off then, or it might not start again. Do not press
+   the HPS_RST button either.
+4. When the page says "Done and checked" and HPS_LED stays on, switch the
+   board's power off and on again. A restart alone is not enough.
+
+FES then starts on the screen, now and from then on. If HPS_LED gives three
+short flashes, there is a problem: leave the board on and do what the page says.
+
+Without a network: start the board once with the card and wait for the slow
+blinking, which can take a few minutes. Switch the board off, put the card in a
+computer and change "INSTALL = no" to "INSTALL = yes" in FLASH-SETUP.TXT. Put
+the card back and switch the board on. Then go on with step 4.

@@ -41,7 +41,7 @@ version = 3
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "cdb49664df932c68a83a332b05bbee47ba7cf2d0"
+commit = "330be1fcca0a69ba6b7ff6d5a09dccc04893d29b"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -49,7 +49,7 @@ release_scope = "held-back"
 core_id = "mister.nes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NES_MiSTer"
-commit = "e34ac1ed51ca46349f3d9054c6407cdfbc9ed543"
+commit = "aace0bf7fa6803c8459f868e7b1f9bc51fe4100c"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -57,7 +57,7 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "c9271f9d9e66a6b5a64df14a09b7f12796054079"
+commit = "5466f1af1edbf01574686dc9fc4c377693bfc1a4"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -65,7 +65,7 @@ release_scope = "v2"
 core_id = "mister.gba"
 origin = "mister-port"
 repo = "https://github.com/fes-system/GBA_MiSTer"
-commit = "78211490f261d68992c25aad6931d76f29fa5085"
+commit = "3c135bcbcc389bcc00833ecf07a92effaac93fe7"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -81,7 +81,7 @@ release_scope = "held-back"
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
-commit = "be3b47e8b0c00517220a6770b8478c7524e9045f"
+commit = "baa11b19f2ff433568295292ed594341cd99fc89"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -129,7 +129,7 @@ release_scope = "v2"
 core_id = "mister.psx"
 origin = "mister-port"
 repo = "https://github.com/fes-system/PSX_MiSTer"
-commit = "ab7c0ba7bf503635ad1da7edcbc9a570c14f5e7a"
+commit = "64710dd6914fb517b7397d6b84afe17c9291d66f"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -137,7 +137,7 @@ release_scope = "held-back"
 core_id = "mister.svi328"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SVI328_MiSTer"
-commit = "2af5c2ee4da8d0dbddd80dbeb6e44d6757a36a58"
+commit = "decfe1ace66214f39e12c20e7f0061532c494a8e"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -161,6 +161,6 @@ release_scope = "held-back"
 core_id = "mister.megadrive"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaDrive_MiSTer"
-commit = "59628fc69b43fcde894c3129c65dc50ece171283"
+commit = "9eaeb1eba473b539bcbfdd627838704286d31568"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"

@@ -53,6 +53,12 @@ class ManagedRamtestBuildTests(unittest.TestCase):
         self.assertEqual(spec.model_clock('fixed126c3')['pll_parameters']['gui_phase_shift2'], '2540.0')
         self.assertIn(b'DRAM_CLK DDIO changed', spec.sdram_constraints('fixed126c3'))
         self.assertIn(b'DRAM_CLK DDIO changed', spec.sdram_constraints('sweep100c3'))
+        # A fixed-PHY model never queries the DDIO it lacks (Design Assistant TMC-20026).
+        fixed = spec.sdram_constraints('sdram')
+        self.assertNotIn(b'dram_clk_ddio', fixed)
+        self.assertIn(b'create_generated_clock -name DRAM_CLK -source $machine_clock_source', fixed)
+        self.assertIn(b'create_generated_clock -name DRAM_CLK -source $dram_clk_ddio',
+                      spec.sdram_constraints('fixed126c3'))
         entry = spec.CLOCKS.MODEL_CLOCKS['fixed126c3']
         try:
             spec.CLOCKS.MODEL_CLOCKS['fixed126c3'] = dict(entry, fixed={'clock': 4, 'phase': 9})

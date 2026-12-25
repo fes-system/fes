@@ -90,8 +90,8 @@ Error De25PrControl::Begin(std::uint64_t deadline)
 	last_time_ = now;
 	if (now >= deadline) return Fail("DE25 PR operation deadline already expired");
 	deadline_ = deadline;
-	wall_deadline_ = std::chrono::steady_clock::now() +
-		std::chrono::milliseconds(std::min<std::uint64_t>(deadline - now, 120000));
+	wall_deadline_ns_ = clock_.MonotonicNs() +
+		std::min<std::uint64_t>(deadline - now, 120000) * 1000000u;
 	return {};
 }
 
@@ -100,7 +100,7 @@ Error De25PrControl::CheckDeadline()
 	const auto now = clock_.NowMs();
 	if (now < last_time_) return Fail("DE25 PR clock moved backwards; completion is uncertain");
 	last_time_ = now;
-	if (now >= deadline_ || std::chrono::steady_clock::now() >= wall_deadline_)
+	if (now >= deadline_ || clock_.MonotonicNs() >= wall_deadline_ns_)
 		return Fail("DE25 PR operation timed out; completion is uncertain");
 	return {};
 }

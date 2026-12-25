@@ -172,12 +172,23 @@ int main(int argc, char** argv) {
     assert(pio(subcode, 14) == std::vector<uint8_t>(
         {0, 0x15, 0, 14, 0x41, 3, 1, 0, 0, 0, 0, 0, 0xb0, 0x5e}));
     assert(pio({0x40, 1, 0, 0, 5}, 5) == std::vector<uint8_t>({0, 0x15, 0, 14, 0x41}));
+    // Raw P-W symbols carry the position in the Q bit, MSB first. Expected
+    // CRCs are complemented CRC-16/XMODEM over the first ten bytes.
+    auto raw_position = [&](uint8_t status, std::array<uint8_t, 12> q) {
+        const auto raw = pio({0x40, 0, 0, 0, 100}, 100);
+        assert(raw[0] == 0 && raw[1] == status && raw[2] == 0 && raw[3] == 100);
+        for (unsigned i = 0; i < 96; ++i)
+            assert(raw[4 + i] == ((q[i / 8] & (0x80 >> (i % 8))) ? 0x40 : 0));
+    };
+    raw_position(0x15, {0x41, 3, 1, 0, 0, 0, 0, 0x10, 2, 0, 0xad, 0x36});
+    assert(pio({0x40, 0, 0, 0, 5}, 5) == std::vector<uint8_t>({0, 0x15, 0, 100, 0}));
     reject({0x40, 2, 0, 0, 14}, 0x24);
     const auto command = [&](std::array<uint8_t, 12> packet) {
         send_packet(1, packet);
         assert(!drive.unsupported() && drive.interrupt() && !drive.dma_valid());
         assert(access(0x9c, 1, false) == 0x40);
     };
+    command({0x40, 0});
     command({0x40, 1}); // No data requested.
     command({0x21, 4}); // A pause before the first play is legal.
     assert(pio(subcode, 14)[1] == 0x12);
@@ -195,6 +206,7 @@ int main(int argc, char** argv) {
     drive.tick(cycle += 200000000);
     assert(pio(subcode, 14) == std::vector<uint8_t>(
         {0, 0x12, 0, 14, 1, 2, 1, 0, 0, 3, 0, 0, 2, 91}));
+    raw_position(0x12, {1, 2, 1, 0, 0, 3, 0, 0, 8, 3, 0x46, 0x16});
     command({0x20, 7});
     drive.tick(cycle += 8000000);
     assert(pio(subcode, 14) == std::vector<uint8_t>(

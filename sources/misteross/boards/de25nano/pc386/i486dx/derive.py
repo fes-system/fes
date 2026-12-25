@@ -1,8 +1,8 @@
 """The DE25's i486DX CPU (#2135, plan docs/validation/2026-11-22-i486dx-core-plan).
 
 The DX is fes_i386_cpu with the 387 on and the 486 identity. It uses
-an 8 KiB two-way L1I and the shared 16 KiB four-way L1D, with load
-forwarding disabled. It is DE25 only. Nothing here is read by a DE10 build: the DE10's
+an 8 KiB two-way L1I, the shared 16 KiB four-way L1D, load forwarding,
+and 32-bit scaled-index late forwarding. It is DE25 only. Nothing here is read by a DE10 build: the DE10's
 CPU closure is scripts/yosys_netlist.py's CPU_SOURCES, and this tree is
 outside it, so the DE10 netlist and BUILD_ID do not move (the plan's "Fork
 and sync").
@@ -11,9 +11,9 @@ Two kinds of difference from the integer core, as the plan sets out:
 - **Forked** instruction cache and x87 wrapper. FORKS pins their upstream
   bytes so an upstream change requires checking each fork.
 - **Derived**: fes_i486dx_cpu is fes_i386_cpu with anchored edits:
-  the module renamed so no tool sees two fes_i386_cpu modules, the L1I
-  and x87 instances retargeted to their forks, and load forwarding off. An anchor that
-  moves fails the build.
+  the module renamed so no tool sees two fes_i386_cpu modules, and the L1I,
+  x87, dfwd, and agu instances retargeted to their forks (with late_scale
+  wired from dfwd to agu). An anchor that moves fails the build.
 
 The decoder, microcode and x87 arithmetic backend are shared verbatim.
 The 387 and the 486 identity are pc386_system's own top parameters
@@ -42,27 +42,35 @@ FORKS = {
                                 "47b63e16fc7403b54cb1bddff15da04ff86381680fe5cb8c90918ae0e927089a"),
     I386 + "fes_x87_slow.sv": (BOARD + "fes_i486dx_x87_slow.sv",
                                "9a486e57ca167d8a81226f6327378e03e2b55916b381ceabca84d9981c9fed31"),
+    I386 + "fes_i386_dfwd.sv": (BOARD + "fes_i486dx_dfwd.sv",
+                                "5e9b4aeb5f9c72210b477bed8a3de05562f790949120e4f5626a2068170e5302"),
+    I386 + "fes_i386_agu.sv": (BOARD + "fes_i486dx_agu.sv",
+                               "790424c71234d13b52aca15dcf06c897c1df7868184047f9704497b620dfb236"),
 }
 
-LDFWD_BEFORE = (b"        d_out.ldfwd = u.cls == fes_i386_pkg::UOP_ALU && (u.op == 5'(fes_i386_pkg::ALU_MOV)"
-                b" || u.op == 5'(fes_i386_pkg::ALU_MOVZX))\n"
-                b"                   && mkind == fes_i386_pkg::MEM_LOAD && !u.mem.in_a"
-                b" && u.size == fes_i386_pkg::SIZE_32 && !u.dst.hi8;\n")
-LDFWD_AFTER = (b"        // i486DX: no load forwarding (#2146 decision 3: 360 ALMs for 1.2% of\n"
-               b"        // DOOM's CPI), so no uop is fes_i386_dfwd's LOAD kind.\n"
-               b"        d_out.ldfwd = 1'b0;\n")
 HEADER_BEFORE = b"// SPDX-License-Identifier: MIT\n"
 HEADER_AFTER = (b"// SPDX-License-Identifier: MIT\n"
                 b"// GENERATED: fes_i486dx_cpu, the DE25's i486DX, is fes_i386_cpu with the edits\n"
-                b"// boards/de25nano/pc386/i486dx/derive.py makes (two-way L1I, x87 queue and\n"
-                b"// no load forwarding). Edit fes_i386_cpu.sv or derive.py.\n")
+                b"// boards/de25nano/pc386/i486dx/derive.py makes (two-way L1I, x87 queue,\n"
+                b"// and scaled-index late forwarding). Edit fes_i386_cpu.sv or derive.py.\n")
 RENAME = (b"module fes_i386_cpu #(", b"module fes_i486dx_cpu #(", 1)
 # (before, after, count in the upstream file).
 CPU_EDITS = (
     (HEADER_BEFORE, HEADER_AFTER, 1),
     RENAME,
     (b"    fes_i386_l1i l1i (\n", b"    fes_i486dx_l1i l1i (\n", 1),
-    (LDFWD_BEFORE, LDFWD_AFTER, 1),
+    (b"    logic [1:0]  late, late_hi;\n", b"    logic [1:0]  late, late_hi, late_scale;\n", 1),
+    (b"    fes_i386_dfwd dfwd (\n", b"    fes_i486dx_dfwd dfwd (\n", 1),
+    (b".row, .last, .late, .late_hi, .stall(lea_stall),",
+     b".row, .last, .late, .late_hi, .late_scale, .stall(lea_stall),", 1),
+    (b"    logic [1:0]  ag_late, ag_late_hi;\n", b"    logic [1:0]  ag_late, ag_late_hi, ag_late_scale;\n", 1),
+    (b"            ag_late <= late;\n            ag_late_hi <= late_hi;\n",
+     b"            ag_late <= late;\n            ag_late_hi <= late_hi;\n            ag_late_scale <= late_scale;\n", 1),
+    (b"            ag_late <= 2'd0;\n            ag_late_hi <= 2'd0;\n",
+     b"            ag_late <= 2'd0;\n            ag_late_hi <= 2'd0;\n            ag_late_scale <= 2'd0;\n", 1),
+    (b"    fes_i386_agu agu (\n", b"    fes_i486dx_agu agu (\n", 1),
+    (b".row(ag_row), .last(ag_last), .disp(ag_disp), .late(ag_late), .late_hi(ag_late_hi),\n",
+     b".row(ag_row), .last(ag_last), .disp(ag_disp), .late(ag_late), .late_hi(ag_late_hi), .late_scale(ag_late_scale),\n", 1),
 )
 
 

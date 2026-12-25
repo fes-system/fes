@@ -404,6 +404,7 @@ type App struct {
 	playPadPair              chordPairs
 	playPadChordSince        time.Time
 	playPadChordFired        bool
+	playPadSetupSince        [localControllerPorts]time.Time
 	playHIDHeld              map[playHIDKey]remoteinput.Event
 	playMice                 map[int]*playMouse
 	playHIDTail              chan struct{}
@@ -577,6 +578,8 @@ type App struct {
 	network settingsNetworkState
 	// coreOptions is the running MiSTer port's menu, shown by Settings → Core settings.
 	coreOptions settingsCoreOptionsState
+	// machineSettings is the same section while no game runs.
+	machineSettings machineSettingsPanel
 	// storage is the host library storage shown by Settings → Storage.
 	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.

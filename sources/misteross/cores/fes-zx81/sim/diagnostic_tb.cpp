@@ -228,6 +228,7 @@ int main(int argc, char **argv) {
     dut.tape_data = 0;
     dut.peek_addr = 0;
 #ifndef DIAGNOSTIC_EXPANSION
+    dut.ram_16k = 1;
     dut.external_ram_data = 0;
     dut.external_peek_data = 0;
     dut.bus_rdata = 0;

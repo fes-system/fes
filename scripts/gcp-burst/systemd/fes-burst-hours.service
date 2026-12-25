@@ -1,0 +1,6 @@
+[Unit]
+Description=Count this month's machine hours and stop the VM at the limit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/fes/burst_hours.py tick

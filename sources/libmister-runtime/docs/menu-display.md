@@ -357,6 +357,13 @@ reactivation records the reason it was spent on; if the next check reports
 the same reason, it is latched, logged once under phase `latched`, and spends
 no further budget until a healthy read clears it.
 
+A DE25 has no splash, so a spent budget there ends in `reboot_required` and the
+kit stays unusable until its software restarts. A stall of the shared memory can
+underflow a healthy DE25 display at any time. Once a reactivated display has
+been seen good over at least one second (`kMenuSteadyMs`), by completed
+presents or healthy checks, the next failure therefore starts a new budget.
+A display that fails sooner after each reactivation still ends.
+
 Both give-ups -- a latched reason and a spent budget -- publish themselves as
 `live.recovery_abandoned`. It is the runtime's verdict rather than a register
 read: true once this loss will get no further reactivation, false on a

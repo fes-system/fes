@@ -217,6 +217,18 @@ constants:
     value: 0x100000000
 interfaces: []
 `,
+		"major2-capability-range": `schema: mister-packages.v1
+kind: abi
+id: fes.core
+major: 2
+minor: 0
+constants: []
+interfaces:
+  - id: fes.video.scanout
+    major: 1
+    minor: 0
+    capability_bit: 64
+`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "invalid.yaml")
@@ -270,7 +282,7 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 	for _, profile := range profiles.Profiles {
 		switch profile.ID {
 		case "fes-gp-v1":
-			if profile.DiagnosticOnly || len(profile.ABIs) != 4 {
+			if profile.DiagnosticOnly || len(profile.ABIs) != 5 {
 				t.Fatalf("FES GP profile = %#v", profile)
 			}
 			if profile.ABIs[0].ID != "fes.simple-game" || profile.ABIs[0].Major != 1 {
@@ -284,6 +296,9 @@ func TestLoadProgrammingProfilesKeepsDiagnosticProfileUnpaired(t *testing.T) {
 			}
 			if profile.ABIs[3].ID != "fes.computer" || profile.ABIs[3].Major != 1 {
 				t.Fatalf("FES GP home-computer pairing = %#v", profile.ABIs[3])
+			}
+			if profile.ABIs[4].ID != "fes.core" || profile.ABIs[4].Major != 2 {
+				t.Fatalf("FES GP fes.core 2.0 pairing = %#v", profile.ABIs[4])
 			}
 		case "mister-megadrive-v1", "mister-sms-v1", "mister-gameboy-v1", "mister-snes-v1", "mister-nes-v1", "mister-pce-v1", "mister-megacd-v1", "mister-gba-v1":
 			if profile.DiagnosticOnly || len(profile.ABIs) != 1 || profile.ABIs[0].ID != "fes.application" || profile.ABIs[0].Major != 1 {
@@ -386,13 +401,17 @@ func TestDe25ProfileMatchesRealBoard(t *testing.T) {
 	if profiles.Platform != board.ID || profiles.Device != board.FPGADevice {
 		t.Fatal("DE25 programming target differs from actual board definition")
 	}
-	want := []struct{ profile, abi string }{
-		{"de25-hps-first-v1", "fes.computer"},
-		{"de25-linux-menu-v1", "fes.application"},
-		{"de25-linux-dreamcast-v1", "fes.application"},
-		{"de25-linux-computer-v1", "fes.computer"},
-		{"de25-linux-static-computer-v1", "fes.computer"},
-		{"de25-mister-shell-v1", "fes.mister-shell"},
+	want := []struct {
+		profile, abi string
+		major        uint16
+	}{
+		{"de25-hps-first-v1", "fes.computer", 1},
+		{"de25-linux-menu-v1", "fes.application", 1},
+		{"de25-linux-dreamcast-v1", "fes.application", 1},
+		{"de25-linux-computer-v1", "fes.computer", 1},
+		{"de25-linux-static-computer-v1", "fes.computer", 1},
+		{"de25-mister-shell-v1", "fes.mister-shell", 1},
+		{"de25-core-v2", "fes.core", 2},
 	}
 	if len(profiles.Profiles) != len(want) {
 		t.Fatalf("got %d DE25 programming profiles, want %d", len(profiles.Profiles), len(want))
@@ -400,8 +419,8 @@ func TestDe25ProfileMatchesRealBoard(t *testing.T) {
 	for i, expected := range want {
 		profile := profiles.Profiles[i]
 		if profile.ID != expected.profile || profile.DiagnosticOnly || len(profile.ABIs) != 1 ||
-			profile.ABIs[0].ID != expected.abi || profile.ABIs[0].Major != 1 {
-			t.Errorf("DE25 programming pair %d: %+v, want %s and %s 1", i, profile, expected.profile, expected.abi)
+			profile.ABIs[0].ID != expected.abi || profile.ABIs[0].Major != expected.major {
+			t.Errorf("DE25 programming pair %d: %+v, want %s and %s %d", i, profile, expected.profile, expected.abi, expected.major)
 		}
 	}
 }

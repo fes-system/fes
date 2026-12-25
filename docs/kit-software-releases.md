@@ -88,6 +88,10 @@ headless-image or managed-base SDK. A managed SDK is authenticated against its
 actual Git producer, allowing later software changes to reuse the immutable
 base. It checks the complete artifact set, current kernel policy, board, configuration and
 archive, then extracts and relocates a private copy in the matched builder.
+The base's own kernel is checked against the driver sources of that producer.
+A later change to those sources leaves the base usable here, because a software
+update puts no kernel on a kit; assembling an image still needs a kernel built
+from the selected source.
 Go targets ARM64 v8.0 while the pack helper stays on amd64. DE25 builds no
 window module. Complete image/bootstrap wiring, physical runtime/MENU binding
 and an actual managed update remain integration work. No daemon admission or
@@ -319,6 +323,16 @@ An autonomous group restart gives the start call its own three-minute timeout,
 followed by a separate three-minute readiness budget. The readiness budget lets
 persistent core-library recovery finish before the agent's health endpoint
 becomes available.
+
+**Damaged data partition.** When three starts in a row fail because the kernel
+cannot read or write `FESDATA3`, the supervisor unmounts it and starts the
+image's own factory software. `GET /v1/kit/software` gives the reason in
+`storage_error`, and installs and activations are refused. The kit stays in this
+state until its next start, which tries the partition again. A failed hash,
+signature, identity, owner or mode check is not such a fault and still blocks the
+start. The count starts again after any other failure. This is a
+deliberate exception to the no-fallbacks rule in `AGENTS.md`, approved by Deano
+on 2026-12-25.
 
 **The kit's FogCast host** (#863 slice 5) is a fourth supervised process, kept
 apart from the service group above:

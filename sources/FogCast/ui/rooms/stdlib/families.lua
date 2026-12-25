@@ -4,8 +4,9 @@
 -- (ZX81, Spectrum, Atari ST, C64, PC/XT, PC 386), then, when the launcher shows all cores,
 -- every other registered family. A family's state comes from the host's
 -- admitted hardware.computers projection for its models, and its game
--- count from the library's titles with media. A selected cassette does not
--- remove a machine from Home. kit.cores supplies the independent local shelf.
+-- count from the library's titles with media and the scanned cartridges its
+-- installed kit cores start. A selected cassette does not remove a machine
+-- from Home. kit.cores supplies the independent local shelf.
 --
 -- families.load(on_change) starts the kit, hardware and library reads;
 -- on_change runs after each answer. families.reload() refreshes all three.
@@ -133,6 +134,8 @@ local host_answered = false -- the last hardware read reached the host
 local titles = nil     -- family id -> number of titles
 local capped = {}      -- family id -> true when its query hit the row limit
 local known = {}       -- family id -> true when its library read succeeded
+local to_scan = {}     -- family id -> family whose scanned cartridges are to be counted
+local scanned = {}     -- family id -> number of them; false until read
 local overfull = {}    -- family id -> machine entries exceeded the query budget
 local library_err = nil
 local on_change = function() end
@@ -224,19 +227,22 @@ local function count_line(n, more)
   return n .. " games"
 end
 
--- The family's game count line, or nil while the library is unknown.
-function M.games(f)
-  if not titles or not known[f.id] then return nil end
-  local n = titles[f.id] or 0
-  if n == 0 and not capped[f.id] then return "No games yet" end
-  return count_line(n, capped[f.id])
+-- The family's number of titles and whether the count is capped, or nil
+-- while it is unknown. None is not known before the kit's shelf is: its
+-- cores may start scanned cartridges.
+function M.title_count(f)
+  local cartridges = scanned[f.id]
+  if not titles or not known[f.id] or to_scan[f.id] or cartridges == false then return nil end
+  local n, more = (titles[f.id] or 0) + (cartridges or 0), capped[f.id] == true
+  if n == 0 and not more and (not kit_rows or kit_error) then return nil end
+  return n, more
 end
 
--- The family's number of titles and whether the count is capped, or nil
--- while the library is unknown.
-function M.title_count(f)
-  if not titles or not known[f.id] then return nil end
-  return titles[f.id] or 0, capped[f.id] == true
+-- The family's game count line, or nil while it is unknown.
+function M.games(f)
+  local n, more = M.title_count(f)
+  if n == 0 and not more then return "No games yet" end
+  return n and count_line(n, more)
 end
 
 -- "4 models: ZX81, ZX80, TS1000, TS1500", or the one model's name.
@@ -277,9 +283,8 @@ function M.details(f)
   for _, word in ipairs(order) do
     lines[#lines + 1] = word .. ": " .. table.concat(models[word], ", ")
   end
-  if titles and known[f.id] then
-    lines[#lines + 1] = "In your library: " .. count_line(titles[f.id] or 0, capped[f.id])
-  end
+  local n, more = M.title_count(f)
+  if n then lines[#lines + 1] = "In your library: " .. count_line(n, more) end
   return lines
 end
 
@@ -450,6 +455,7 @@ local function load_kit()
   local gen = kit_generation
   kit_rows = nil
   kit_error = false
+  to_scan, scanned = {}, {}
   extras_changed()
   if kit == nil or kit.cores == nil then
     kit_rows = {}
@@ -467,6 +473,8 @@ local function load_kit()
           -- An installed computer with no catalog presentation still gets
           -- a family tile and computer screens.
           if r.abi == "fes.computer" and systems.add_bare(r.core_id, r.name) then added = true end
+          local family = r.cartridge and systems.family_by_core[r.core_id]
+          if family then to_scan[family.id], work_left = family, true end
         end
       end
     end
@@ -536,14 +544,14 @@ end
 local function publish_library(gen)
   if gen ~= library_generation then return end
   for _, req in ipairs(requests) do
-    if not req.answered then return end
+    if not req.answered and not req.systems then return end
   end
   local counts, more, answered, oversized, failed = {}, {}, {}, {}, nil
   for _, req in ipairs(requests) do
     if req.err then
       failed = failed or req.err
       if req.overfull then oversized[req.family.id] = true end
-    else
+    elseif not req.systems then
       answered[req.family.id] = true
       counts[req.family.id] = req.count
       more[req.family.id] = req.more
@@ -561,6 +569,15 @@ local function publish_library(gen)
   on_change()
 end
 
+-- A failed read is tried again later when its failure may pass.
+local function plan_retry(req, err, transient)
+  if err and transient and retry_enabled and req.retries < #RETRY_DELAYS then
+    req.retries = req.retries + 1
+    req.due = room.time + RETRY_DELAYS[req.retries]
+  end
+  schedule_next_retry()
+end
+
 local function query_family(req, gen)
   req.due = nil
   if not req.ids then
@@ -573,11 +590,7 @@ local function query_family(req, gen)
     req.cancel = nil
     req.err = err
     req.overfull = err and more or nil
-    if err and transient and retry_enabled and req.retries < #RETRY_DELAYS then
-      req.answered = true
-      req.retries = req.retries + 1
-      req.due = room.time + RETRY_DELAYS[req.retries]
-    elseif err then
+    if err then
       req.answered = true
     else
       req.answered = false
@@ -586,9 +599,40 @@ local function query_family(req, gen)
       work_left = true
       req.more = more or nil
     end
-    schedule_next_retry()
+    plan_retry(req, err, transient)
     publish_library(gen)
   end)
+end
+
+-- A kit core that boots a cartridge image (kit.cores `cartridge`) starts the
+-- scanned cartridges of the systems it plays. They are library rows of those
+-- systems, not core entries, so its family gets a second read, which holds up
+-- no other. The core screen lists the same games.
+local function query_cartridges(req, gen)
+  req.due = nil
+  -- Only the total is wanted: a title counts once, as above.
+  req.cancel = library.window({ platforms = req.systems, limit = 1 }, function(page, err, transient)
+    if gen ~= library_generation then return end
+    req.cancel = nil
+    scanned[req.family.id] = not err and (page.total or 0)
+    plan_retry(req, err, transient)
+    on_change()
+  end)
+end
+
+local function scan_family(family, gen)
+  local played, seen = {}, {}
+  for _, v in ipairs(family.variants) do
+    local r = kit_rows[v.id]
+    for _, id in ipairs(r and r.cartridge and v.systems or {}) do
+      if not seen[id] then seen[id], played[#played + 1] = true, id end
+    end
+  end
+  if not played[1] then return end
+  scanned[family.id] = false
+  local req = { family = family, systems = played, retries = 0 }
+  requests[#requests + 1] = req
+  query_cartridges(req, gen)
 end
 
 -- Count one family's titles across updates. Machine admission comes from
@@ -660,13 +704,20 @@ function M.update()
         if sent == SEND_BATCH then return end
       end
     end
+    for id, family in pairs(to_scan) do
+      if sent == SEND_BATCH then return end
+      to_scan[id] = nil
+      scan_family(family, library_generation)
+      sent = sent + 1
+    end
     if sent > 0 then return end
     work_left = false
   end
   if not next_retry or room.time < next_retry then return end
   for _, req in ipairs(requests) do
     if req.due and room.time >= req.due then
-      query_family(req, library_generation)
+      local read = req.systems and query_cartridges or query_family
+      read(req, library_generation)
       break
     end
   end

@@ -65,7 +65,7 @@ func TestROMWithExpansionUsesOrdinaryLibraryLoad(t *testing.T) {
 				// The CD-i 490's 640 KiB image, which the runtime uploads.
 				link.Role, link.SourceSize = "firmware", 655360
 			case "source over the upload bound":
-				link.SourceSize = corepackage.MaxUploadedFirmwareSize + 1024
+				link.SourceSize = corepackage.MaxUploadROMSize + 1024
 			case "bad programmed hash":
 				link.ProgrammedSHA256 = ""
 			case "bad programmed size":

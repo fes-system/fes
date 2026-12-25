@@ -140,7 +140,8 @@ func (a *App) openHomeRoomAsRootLocked() bool {
 	// Until first-run setup is finished or skipped, every way Home (Start,
 	// the Home command, Settings) opens setup instead.
 	if a.setupPendingLocked() {
-		if a.setupRoomOpenLocked() {
+		// A failed step opens again rather than staying on its error.
+		if a.setupRoomOpenLocked() && a.room.Err() == nil {
 			return true
 		}
 		if a.openSetupStepLocked(a.setupStartStepLocked()) {

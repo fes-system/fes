@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Freeze and run an original IKBD/YM AUTO PRG on the real ST CPU/chipset.
 
-Stock EmuTOS loads the original guest through actual floppy/DMA RTL, then FX68K
+Stock EmuTOS loads the original guest through actual floppy/DMA RTL, then 68000
 executes its ACIA polling, exact keyboard/joystick checks and YM register writes.
 RAM/disk replies use bounded model storage; this does not exercise physical
 SDRAM, mailbox upload, durable publication, video/HDMI transport or hardware.
@@ -35,17 +35,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
-CPU = "cores/fes-common/rtl/fx68k/"
+CPU = "cores/fes-common/rtl/m68000/"
 ROM_SHA256 = "8fbbf8b44fc3e34281eaf8cda5265510e9af9ccda0e3e409111648060d244cfc"
-FLAGS = ["-Wno-" + name for name in (
-    "WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
-    "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP")]
 RTL = [CORE + "rtl/" + name + ".sv" for name in (
     "st_system", "st_cpu", "st_machine", "st_io", "st_mfp", "st_acia", "st_ikbd", "st_ym2149", "st_floppy", "st_floppy_writer")]
 RTL += ["cores/fes-common/rtl/ay/zonx_ay.v"]
-RTL += [CPU + name for name in ("fx68k.sv", "fx68kAlu.sv", "uaddrPla.sv")]
+RTL += [CPU + name for name in (
+    "m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+    "m68000_muldiv.sv", "m68000_bus.sv", "m68000.sv")]
 
-DATA = [CPU + "microrom.mem", CPU + "nanorom.mem", "cores/fes-common/generated/fes_video_part.vh"]
+DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "tests/io_guest_sim_top.sv"
 TEST = PREFIX + CORE + "tests/io_guest_tb.cpp"
 HELPERS = ["scripts/atari_st_io_diagnostic.py", "scripts/sim_atari_st_io_diagnostic.py", "scripts/atari_st_disk_diagnostic.py"]
@@ -149,14 +148,12 @@ def run(args) -> dict:
     header += "constexpr unsigned InputCount=sizeof(Inputs)/sizeof(Inputs[0]);\n"
     (build / "io_events.h").write_text(header)
     write_json(output / "schedule.json", diagnostic.schedule() | {"symbols": symbols})
-    for name in ("microrom.mem", "nanorom.mem"):
-        shutil.copyfile(source / PREFIX / CPU / name, build / name)
     zip_sources(output / "frozen-source.zip", source, identities)
     verilator = shutil.which(args.verilator)
     if verilator is None:
         raise ValueError("Verilator is unavailable")
     command = [verilator, "--cc", "--exe", "--build", "-O2", "-j", "2", "--top-module", "st_io_guest_sim_top"]
-    command += FLAGS + ["-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
+    command += ["-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
     command += [str(source / WRAPPER)] + [str(source / PREFIX / name) for name in RTL]
     command += [str(source / TEST), "-CFLAGS", "-O3 -std=c++17"]
     record = {"schema": 1, "source_revision": revision, "git_compiled_inputs": selected,
@@ -166,7 +163,7 @@ def run(args) -> dict:
               "build_command": command,
               "verilator_version": subprocess.check_output([verilator, "--version"], text=True).strip(),
               "hardware_execution": False, "native_fpga_build": False,
-              "media_fixture": "bounded RAM/disk callbacks; real FX68K/EmuTOS/IKBD/YM/floppy/DMA RTL",
+              "media_fixture": "bounded RAM/disk callbacks; real 68000/EmuTOS/IKBD/YM/floppy/DMA RTL",
               "audio_phase_ticks": args.audio_phase_ticks, "hardware_audio_phase_ticks": diagnostic.PHASE_TICKS,
               "guest_duration_variant": "same emitted instructions, audio wait immediates shortened" if args.audio_phase_ticks != diagnostic.PHASE_TICKS else "full hardware fixture", "pass": False}
     write_json(output / "source-identity.json", record)

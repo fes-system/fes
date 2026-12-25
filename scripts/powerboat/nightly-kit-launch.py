@@ -15,6 +15,7 @@ import tempfile
 BASE = Path.home() / ".local/share/fes-qualification"
 # The farm's own fes-system/fes clone; ~/fes on Powerboat tracks the retired DeanoC/fes.
 REPO = BASE / "fes-system"
+DISTRIBUTION_URL = "https://github.com/fes-system/fes-distribution.git"
 
 
 def run_snapshot(checkout, policy, binding):
@@ -38,6 +39,16 @@ def run_snapshot(checkout, policy, binding):
     sys.stdout.buffer.write(worker.accept(binding))
 
 
+def checkout_distribution(path, commit):
+    """A checkout of fes-distribution at commit."""
+    subprocess.run(["git", "init", "-q", path], check=True)
+    subprocess.run(["git", "-C", path, "fetch", "-q", "--depth=1", DISTRIBUTION_URL, commit], check=True)
+    subprocess.run(["git", "-C", path, "checkout", "-q", "--detach", "FETCH_HEAD"], check=True)
+    if subprocess.check_output(["git", "-C", path, "rev-parse", "HEAD"], text=True).strip() != commit:
+        raise ValueError("distribution checkout is not the requested commit")
+    return path
+
+
 def launch(binding):
     if binding != "--check" and not re.fullmatch("[0-9a-f]{64}", binding):
         raise ValueError("invalid request digest")
@@ -59,6 +70,9 @@ def launch(binding):
             raise ValueError("invalid frozen request")
         subprocess.run([*git, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
         policy_head = request.get("policy_main", head)
+        distribution = request.get("distribution")
+        if distribution is not None and not re.fullmatch("[0-9a-f]{40}", distribution):
+            raise ValueError("invalid distribution commit")
         if "policy_main" in request:
             # A superseded gate or a retained package names a newer policy main.
             if not re.fullmatch("[0-9a-f]{40}", policy_head) or (
@@ -74,6 +88,10 @@ def launch(binding):
             return path
 
         checkout = checkout_at("source", head)
+        if binding != "--check" and distribution is not None:
+            # A distribution nightly's recipes come from its pins (ADR 0015),
+            # so FES_DISTRIBUTION is set before the validator imports them.
+            os.environ["FES_DISTRIBUTION"] = str(checkout_distribution(Path(tmp) / "distribution", distribution))
         policy = checkout if policy_head == head else checkout_at("policy", policy_head)
         if binding != "--check":
             hil = request["hil"]

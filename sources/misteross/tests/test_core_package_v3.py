@@ -83,7 +83,7 @@ class FirmwareUploadBoundTests(unittest.TestCase):
                   'boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh').read_text()
         bound = int(re.search(r"`define FES_FIRMWARE_UPLOAD_MAX_BYTES 32'h([0-9a-fA-F]+)", header)[1], 16)
         for module in (general, de25):
-            self.assertEqual((module.MAX_UPLOADED_FIRMWARE, module.MAX_ROM_SOURCE), (bound, 262_144))
+            self.assertEqual((module.MAX_UPLOAD_ROM_SIZE, module.MAX_PATCHED_ROM_SIZE), (bound, 262_144))
 
 
 if __name__ == '__main__':

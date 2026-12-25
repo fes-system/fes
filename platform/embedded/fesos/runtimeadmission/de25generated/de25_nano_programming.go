@@ -22,4 +22,5 @@ var De25NanoProgrammingProfilePairs = []ProgrammingProfilePair{
 	{Profile: "de25-linux-computer-v1", ABI: "fes.computer", Major: 1},
 	{Profile: "de25-linux-static-computer-v1", ABI: "fes.computer", Major: 1},
 	{Profile: "de25-mister-shell-v1", ABI: "fes.mister-shell", Major: 1},
+	{Profile: "de25-core-v2", ABI: "fes.core", Major: 2},
 }

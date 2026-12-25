@@ -107,6 +107,7 @@ type CueTrack struct {
 	FileOffset int64
 	SectorSize int64
 	IsAudio    bool
+	Control    uint8 // Red Book Q-subchannel control flags (PRE=0x01, DCP=0x02, 4CH=0x08)
 }
 
 // CueSheetError reports a CUE parse failure with its 1-based line number.
@@ -156,6 +157,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 		trackType  string
 		sectorSize int64
 		isAudio    bool
+		control    uint8
 		file       string
 		fileSize   int64
 		pregapLBA  uint32
@@ -190,8 +192,24 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 				catalogLine = lineNo
 			}
 			continue
-		case "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "FLAGS", "POSTGAP":
+		case "CDTEXTFILE", "ISRC", "PERFORMER", "SONGWRITER", "TITLE", "POSTGAP":
 			return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported directive %q", kw)}
+		case "FLAGS":
+			if curIdx < 0 || len(fields) < 2 {
+				return nil, &CueSheetError{Line: lineNo, Message: "FLAGS requires a preceding TRACK and at least one flag"}
+			}
+			for _, f := range fields[1:] {
+				switch strings.ToUpper(f) {
+				case "PRE":
+					rawTracks[curIdx].control |= 0x01
+				case "DCP":
+					rawTracks[curIdx].control |= 0x02
+				case "4CH":
+					rawTracks[curIdx].control |= 0x08
+				default:
+					return nil, &CueSheetError{Line: lineNo, Message: fmt.Sprintf("unsupported track flag %q", f)}
+				}
+			}
 		case "FILE":
 			if len(fields) < 3 || strings.ToUpper(fields[len(fields)-1]) != "BINARY" {
 				return nil, &CueSheetError{Line: lineNo, Message: "FILE requires a filename and BINARY format"}
@@ -322,6 +340,7 @@ func ParseCueSheet(cueText string, fileSize func(name string) (int64, error)) ([
 			FileOffset: fileOffset,
 			SectorSize: tr.sectorSize,
 			IsAudio:    tr.isAudio,
+			Control:    tr.control,
 		})
 		discLBA = endLBA
 	}
@@ -443,10 +462,10 @@ func PlanCueDisc(cuePath string) (*CueDiscPlan, error) {
 		e := plan.Header[32+i*FesCdTrackBytes:]
 		e[0] = tr.Number
 		if tr.IsAudio {
-			e[1] = 0x10
+			e[1] = 0x10 | (tr.Control & 0x0b)
 			e[2] = 0x01
 		} else {
-			e[1] = 0x14
+			e[1] = 0x14 | (tr.Control & 0x0b)
 			e[2] = 0x00
 		}
 		var userOffset uint16

@@ -65,7 +65,7 @@ identity domain. Format 3 requires exactly these ROM keys:
 | --- | --- |
 | `id` | Normal identifier `[a-z][a-z0-9_.-]{0,95}` |
 | `role` | `firmware` or `cartridge` |
-| `source_size` | Integer from 1024, divisible by 1024: at most 262144 for a ROM written into the bitstream, at most 1048576 for a DE25 firmware upload (below) |
+| `source_size` | Integer, 1024 through 262144 inclusive, divisible by 1024; through 1048576 with `fes.fabric.firmware-upload` |
 | `file` | Exactly `rom-map.json` |
 | `size` | Exact map byte length, integer 1 through 33554432 |
 | `sha256` | Exact map digest, 64 lowercase hexadecimal characters |
@@ -93,7 +93,7 @@ and that interface fixes the map encoding and the source sizes:
 | Required interface | Map `encoding` | `source_size` | Delivery |
 | --- | --- | --- | --- |
 | `fes.embedded.rom` 1.0 | `cpu-csr-v1` | exactly 4096 or 8192 | the held-ROM endpoint |
-| `fes.fabric.firmware-upload` 1.0 | `gp-firmware-upload-v1` | 1024 through 1048576 (the endpoint's `FesFirmwareUploadMaxBytes`), divisible by 1024 | [launch-time upload](firmware-upload.md) over the fes.computer mailbox |
+| `fes.fabric.firmware-upload` 1.0 | `gp-firmware-upload-v1` | 1024 through 1048576, divisible by 1024 | [launch-time upload](firmware-upload.md) over the fes.computer mailbox |
 
 Declaring both, neither, either one as optional or at another version, or a
 map encoding that is not the declared interface's, rejects. The map is at most

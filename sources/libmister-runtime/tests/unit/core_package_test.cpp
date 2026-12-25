@@ -5,6 +5,8 @@
 #include "native/core_package.hpp"
 #include "native/core_driver.hpp"
 #include "native/de25_core_contract.hpp"
+#include "native/generated/de10_nano_programming.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/sha256.hpp"
 
 #include <algorithm>
@@ -855,6 +857,7 @@ void TestSharedFormat3IdentityAndManifestFixtures()
 		{"invalid-source-size-1025", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-0", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-263168", "maps/valid-basic.json", "", false},
+		{"invalid-nano-upload-over-bound", "maps/valid-nano-upload-16384.json", "", false},
 		{"invalid-rom-unknown-field", "maps/valid-basic.json", "", false},
 		{"invalid-rom-missing-field", "maps/valid-basic.json", "", false},
 		{"invalid-v2-with-rom", "maps/valid-basic.json", "", false},
@@ -1461,6 +1464,23 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    assert(CheckCoreCompatibility(other_controller,NativePlatform::de25_nano).ok());
   }
  }
+ // One Spectrum core has both disk controllers because its setting chooses
+ // the model that uses one. Without the setting two controllers are refused.
+ auto models=mister_test::De25SpectrumModelsDescriptor();
+ assert(CheckCoreCompatibility(models,NativePlatform::de25_nano).ok());
+ for(const char* removed:{"fes.machine.model","fes.persistence.words"}) {
+  auto fixed=models;
+  for(auto i=fixed.interfaces.begin();i!=fixed.interfaces.end();++i)
+   if(i->id==removed){fixed.interfaces.erase(i);break;}
+  assert(!CheckCoreCompatibility(fixed,NativePlatform::de25_nano).ok());
+ }
+ {
+  auto no_setting=models;
+  auto& list=no_setting.interfaces;
+  list.erase(std::remove_if(list.begin(),list.end(),[](const mister::CoreInterface& i) {
+   return i.id=="fes.machine.model"||i.id=="fes.persistence.words";}),list.end());
+  assert(!CheckCoreCompatibility(no_setting,NativePlatform::de25_nano).ok());
+ }
  // A ZX81-family machine with no firmware endpoint is format 2; with one
  // declared it takes a sealed firmware image like any other machine.
  auto zx81=mister_test::De25StandardDescriptor();
@@ -1491,6 +1511,18 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
   assert(!CheckDe25StandardComputerContract(static_model).ok());
  }
+ // One core for the family: the same machine with the model as its saved setting.
+ auto family=zx81;family.abi.minor=1;
+ family.interfaces.push_back({"fes.persistence.words",1,0,true});
+ auto no_layout=family;assert(!CheckDe25StandardComputerContract(no_layout).ok());
+ family.interfaces.push_back({"fes.machine.model",1,0,true});
+ assert(CheckDe25StandardComputerContract(family).ok());
+ assert(CheckCoreCompatibility(family,NativePlatform::de25_nano).ok());
+ VersionedContract layout;
+ assert(CorePersistenceLayout(family,&layout).ok()&&layout.id=="fes.machine.model");
+ auto older=family;older.abi.minor=0;assert(!CheckDe25StandardComputerContract(older).ok());
+ auto two=family;two.interfaces.push_back({"fes.pcxt.machine",1,0,true});
+ assert(!CheckDe25StandardComputerContract(two).ok()&&!CorePersistenceLayout(two,&layout).ok());
 }
 
 std::string MapDigest(const std::string& bytes)
@@ -1580,6 +1612,18 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(fault==4)bad.abi.minor=0;
   assert(!CheckDe25StandardComputerContract(bad).ok());
  }
+ // fes.media.pc-floppy-adf turns the drives over to Amiga disks.
+ auto adf=d;adf.interfaces.insert(adf.interfaces.begin()+floppy+1,{"fes.media.pc-floppy-adf",1,0,true});
+ assert(CheckDe25StandardComputerContract(adf).ok());
+ assert(CheckCoreCompatibility(adf,NativePlatform::de25_nano).ok());
+ for(unsigned fault=0;fault<4;++fault) {
+  auto bad=adf;
+  if(fault==0)bad.interfaces[floppy+1].minor=1;
+  if(fault==1)bad.interfaces[floppy+1].major=2;
+  if(fault==2)bad.interfaces[floppy+1].required=false;
+  if(fault==3)bad.interfaces.erase(bad.interfaces.begin()+floppy);       // no floppy drives
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
  auto capture=d;
  capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
  assert(CheckDe25StandardComputerContract(capture).ok());
@@ -1641,20 +1685,13 @@ void TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage()
   package.Add("manifest.toml",manifest);package.Add("core.rbf",payload);package.Add("rom-map.json",map);
   return OpenCorePackage(package.path,"",opened);
  };
- // An uploaded image may pass the 256 KiB a linked ROM may not, up to the
- // endpoint's FesFirmwareUploadMaxBytes and no further.
- for(const int bytes:{1024,16384,32768,196608,262144,655360,1048576}) {
+ for(const int bytes:{1024,16384,32768,196608,262144,524288,1048576}) {
   const std::string name="valid-nano-upload-"+std::to_string(bytes);
   OpenedCorePackage opened;
   assert(open(ReadFile(root+"manifests/"+name+".toml"),ReadFile(root+"maps/"+name+".json"),&opened).ok());
   assert(opened.descriptor.format==3&&opened.descriptor.rom.role=="firmware"&&
    opened.descriptor.rom.source_size==static_cast<std::uint64_t>(bytes));
   assert(RecheckCorePackage(opened).ok()&&CheckFirmwareUploadMap(opened).ok());
- }
- {
-  OpenedCorePackage opened;
-  assert(!open(ReadFile(root+"manifests/invalid-nano-upload-over-bound.toml"),
-   ReadFile(root+"maps/invalid-nano-upload-over-bound.json"),&opened).ok());
  }
  for(const char* name:{"invalid-map-nano-upload-encoding","invalid-map-nano-upload-size",
    "invalid-map-nano-upload-address","invalid-map-nano-upload-device","valid-nano-4096","valid-basic"}) {
@@ -1808,6 +1845,84 @@ void TestStaticPackageSharedStructuralCorpus()
 
 } // namespace
 
+void TestFesCoreV2ContractCompatibility()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	auto make_de25 = []() {
+		CoreDescriptor d;
+		d.format = 6;
+		d.core.id = "fes.pilot";
+		d.target.platform = kDe25NanoProgrammingPlatform;
+		d.target.device = kDe25NanoProgrammingDevice;
+		d.target.programming_profile = "de25-core-v2";
+		d.abi = {FesCoreABIID, FesCoreABIMajor, FesCoreABIMinor};
+		d.build.id = "0123456789abcdef0011223344556677";
+		d.has_media = true;
+		mister::CoreMediaSlot cart;
+		cart.id = "cart";
+		cart.kind = "cartridge";
+		cart.transport = "rom-load";
+		cart.target_index = 0;
+		cart.required = true;
+		mister::CoreMediaSlot disk;
+		disk.id = "disk";
+		disk.kind = "disk";
+		disk.transport = "removable";
+		disk.target_index = 1;
+		disk.hot_swap = true;
+		disk.writable = true;
+		d.media.slots = {cart, disk};
+		d.interfaces = {
+			{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+			{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+			{"fes.fabric.video.display-plane", 1, 0, true},
+			{"fes.fabric.de25-scanout", 1, 3, true},
+			{FesCoreInterfaceAudioPcmS16Stereo48kID, 1, 0, true},
+			{FesCoreInterfaceInputGamepadID, 1, 0, true},
+			{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+			{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+		};
+		return d;
+	};
+	CoreDescriptor ok = make_de25();
+	assert(CheckCoreCompatibility(ok, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_video = make_de25();
+	bad_video.interfaces.erase(bad_video.interfaces.begin());
+	assert(!CheckCoreCompatibility(bad_video, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_blit = make_de25();
+	bad_blit.interfaces.erase(bad_blit.interfaces.begin() + 1);
+	bad_blit.interfaces.push_back({FesCoreInterfaceVideoBlitterID, 1, 0, true});
+	assert(!CheckCoreCompatibility(bad_blit, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_coll = make_de25();
+	bad_coll.has_firmware = true;
+	mister::CoreFirmwareSlot fw;
+	fw.id = "bios";
+	fw.delivery = "rom-load";
+	mister::CoreFirmwareFile f;
+	f.role = "bios";
+	f.target_index = 0;
+	fw.files.push_back(f);
+	bad_coll.firmware.slots.push_back(fw);
+	assert(!CheckCoreCompatibility(bad_coll, NativePlatform::de25_nano).ok());
+	CoreDescriptor bad_stor = make_de25();
+	bad_stor.interfaces.pop_back();
+	assert(!CheckCoreCompatibility(bad_stor, NativePlatform::de25_nano).ok());
+	CoreDescriptor de10 = make_de25();
+	de10.target.platform = kDe10NanoProgrammingPlatform;
+	de10.target.device = kDe10NanoProgrammingDevice;
+	de10.target.programming_profile = "fes-gp-v1";
+	de10.interfaces = {
+		{FesCoreInterfaceVideoScanoutID, 1, 0, true},
+		{FesCoreInterfaceVideoOverlayID, 1, 0, true},
+		{FesCoreInterfaceMemoryHpsDdrID, 1, 0, true},
+		{"fes.fabric.video.display-plane", 1, 0, true},
+		{FesCoreInterfaceStorageRomLoadID, 1, 0, true},
+		{FesCoreInterfaceStorageRemovableID, 1, 0, true},
+	};
+	assert(CheckCoreCompatibility(de10, NativePlatform::de10_nano).ok());
+}
+
 int main()
 {
 	{
@@ -1856,6 +1971,16 @@ int main()
 	TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission();
 	TestOptionalSourceProvenance();
 	TestFormat6DeclarativeSlots();
+	TestFesCoreV2ContractCompatibility();
+	{
+		mister::native::ProgrammingProfile parsed_profile{};
+		assert(mister::native::ParseProgrammingProfile("de25-core-v2", &parsed_profile).ok());
+		assert(parsed_profile == mister::native::ProgrammingProfile::de25_core);
+		mister::native::ContainedCoreDriver contained;
+		mister::native::ContainedCoreDriver fake_gp;
+		mister::native::CoreDriverRegistry registry(&fake_gp, contained, nullptr, mister::native::NativePlatform::de25_nano);
+		assert(registry.Resolve(mister::native::ProgrammingProfile::de25_core) == &fake_gp);
+	}
 	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
 	puts("core_package_test: all groups passed");
 	return 0;

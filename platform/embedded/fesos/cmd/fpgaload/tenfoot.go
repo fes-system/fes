@@ -42,6 +42,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/smp"
 	"github.com/fes-system/fes/platform/embedded/fesos/sshd"
 	"github.com/fes-system/fes/platform/embedded/fesos/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/fesos/usbstorage"
 	fogcastcp "github.com/fes-system/fes/sources/software/contentpage"
 	"github.com/fes-system/fes/sources/software/ui/gfx"
 	"github.com/fes-system/fes/sources/software/ui/rooms"
@@ -551,9 +552,11 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		lease:          lease,
 		storageMetrics: programBlockMetrics,
 		pkgStore:       openedPkgStore,
+		store:          store,
 		g:              activeGIC,
 		wdtSup:         wdtSup,
 		hdmiCtrl:       hdmiCtrl,
+		prSession:      firmwarePRSession,
 		sntpSyncer:     sntpSyncer,
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,
@@ -686,6 +689,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		if activeHub != nil {
 			activeHub.Close()
 		}
+		if mgr := shellRuntime.getUSBStorage(); mgr != nil {
+			mgr.Close()
+			shellRuntime.setUSBStorage(nil)
+		}
 	}()
 	hasPhysicalUSB := programBusHost != nil || programGamepadSource != nil || programKeyboardSource != nil
 	headlessMultiFallback := expectedUSBInput == "multi" && programBusHost == nil
@@ -732,6 +739,22 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 						return store.WriteBTBonds(writeCtx, raw)
 					}
 				}
+				var usbStorageMgr *usbstorage.Manager
+				if programBusHost != nil {
+					usbStorageMgr = usbstorage.NewManager(programBusHost, usbstorage.Config{
+						WallNow: func() time.Time {
+							if t, ok := de25nano.WallTime(); ok {
+								return t
+							}
+							return time.Time{}
+						},
+						OnEvent: func(event string, st usbstorage.DriveStatus) {
+							fmt.Printf("FES_NATIVE_USB_STORAGE event=%s addr=%d mounted=%t label=%q rw=%t err=%q\n",
+								event, st.Address, st.Mounted, st.Label, st.Writable, st.Error)
+						},
+					})
+					shellRuntime.setUSBStorage(usbStorageMgr)
+				}
 				hub, hubErr := usbhub.NewHub(programBusHost, usbhub.Config{
 					Bonds:        bonds,
 					Firmware:     fw,
@@ -739,11 +762,14 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 					OnDeviceEvent: func(ev usbhub.DeviceEvent) {
 						fmt.Printf("FES_NATIVE_USB_HUB event=%s addr=%d iface=%d slot=%d name=%q\n", ev.Kind, ev.Address, ev.Interface, ev.Slot, ev.Name)
 					},
+					OnBusEvent: usbStorageMgr.HandleBusEvent,
 					OnBluetoothTrace: func(msg string) {
 						fmt.Printf("FES_NATIVE_BT_TRACE %s\n", msg)
 					},
 				})
 				if hubErr != nil {
+					usbStorageMgr.Close()
+					shellRuntime.setUSBStorage(nil)
 					panic(hubErr)
 				}
 				activeHub = hub

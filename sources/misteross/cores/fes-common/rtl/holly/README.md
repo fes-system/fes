@@ -12,7 +12,10 @@ greater-or-equal depth testing.
 The managed City Escape profile uses the Agilex 5 floating-point DSPs for
 depth. Triangle setup reads the original binary32 screen X, Y and reciprocal W
 from the TA parameter stream. The rasterizer rounds X and Y to the nearest
-1/256 pixel, with halfway values rounded to even. Depth setup uses the original
+1/256 pixel, with halfway values rounded to even. Triangles outside the
+normal guard band then discard two low bits on both axes for a 1/64-pixel
+grid. This keeps projected coordinates up to about 524,288 pixels in
+range without widening the edge multipliers. Depth setup uses the original
 vertex words independently of this rounding. Two lanes interpolate the reciprocal-depth
 plane at covered pixel centers. The tile stores one nonnegative binary32 word
 per pixel in its existing M20Ks. The visibility, punch-through, translucent
@@ -82,15 +85,21 @@ these runs, one per pixel in the worst case. Holly groups them into 32 buckets b
 primitive tag. Because visibility has already selected one winner per pixel,
 opaque spans can shade in this order before the punch-through and translucent
 passes. Consecutive spans with the same resident primitive can start while
-earlier textured pixels finish. On DE25, a 4 KiB direct-mapped cache supplies
-region headers, list pointers and primitive words. A 32-byte LPDDR4 read fills
-four consecutive words in each linear VRAM bank. Binner, SH-4, loader and
-framebuffer writes invalidate the corresponding physical line. Cached reads
-can complete while the binner owns the scene port. The region walker also
-caches repeated raw vertex batches when the complete batch lies in one
-physical page. A write reservation advances that page's epoch, and a write
-conflict or ineligible range uses the normal VRAM request path. The cache
-never publishes a partial refill or a refill invalidated by a concurrent write.
+earlier textured pixels finish. On DE25, a direct-mapped region cache holds
+4,096 entries of 16 bytes each. A refill takes the selected bank from
+a 32-byte VRAM line. Binner, SH-4, loader and framebuffer writes
+invalidate the affected line. The walker reads vertex words through the
+same cache as the headers and pointers, so it observes writes even within
+a repeated batch.
+
+For an interlaced draw with unrestricted colour range the walker can omit
+rows that the output field discards. Before clearing a tile it reads the
+next descriptor and retains its flags and coordinates. If that descriptor
+can reuse the tile, both parities must survive. The last region, retained
+tiles and no-writeout passes also keep all rows. In type-one mode the
+initial presorted no-writeout header can select a six-word stride without
+changing the global sort mode.
+
 The walker sets up edge weights at the first pixel center of each span and
 stops at its last pixel. The City Escape profile searches for the first
 row's edge crossings in steps of eight, then backs up one pixel at a time
@@ -130,6 +139,9 @@ Continuation, parameter writes to that page and unsafe allocations also
 disable reuse until a fresh initialization.
 STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
+A list initialization or continuation clears the partial strip and retains
+the strip length set by the last polygon header with Group_En enabled.
+A TA reset restores the one-triangle limit.
 An explicit end-of-strip after one or two vertices produces no triangle.
 The TA clears those vertices and retains the polygon header for the next strip.
 An unsupported plain packed polygon can be discarded when every vertex
@@ -219,7 +231,7 @@ intensity color for the supported opaque and translucent polygons, including
 packed 16-bit UVs and two-packet base/offset intensity headers. It expands
 packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
-and natural pitch, with point or bilinear filtering.
+and point or bilinear filtering.
 MODULATE and MODULATE_ALPHA multiply texture RGB by vertex RGB. MODULATE
 uses texture alpha alone. MODULATE_ALPHA multiplies it by vertex alpha
 when UseAlpha is set. For opaque replacement and translucent source-alpha
@@ -238,11 +250,13 @@ of 16 or 256 entries from the mirrored 1,024-word palette. PAL_RAM_CTRL
 selects ARGB1555, RGB565, ARGB4444 or ARGB8888. YUV422 takes luma from
 each pixel and shares chroma across horizontal pairs. Both paths expand
 each tap to ARGB before filtering.
-For linear YUV422 with StrideSel set, STARTRENDER captures TEXT_CONTROL[4:0]
-as the row pitch in units of 32 texels. A zero value or a clear StrideSel
+For linear ARGB1555, RGB565, ARGB4444 and YUV422 with StrideSel set,
+STARTRENDER captures TEXT_CONTROL[4:0] as the row pitch in units of 32
+texels. A zero value or a clear StrideSel
 uses the natural width. UV scaling, wrapping and clamping still use the
-texture dimensions. This lets a movie use 320-pixel rows within a nominal
-512-pixel texture. On indexed textures the same TCW bits select the palette.
+texture dimensions. Virtua Tennis uses 640-pixel RGB565 rows within a
+nominal 1024-pixel texture. Movies can use 320-pixel YUV422 rows within
+a nominal 512-pixel texture. On indexed textures the same TCW bits select the palette.
 
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
@@ -326,7 +340,7 @@ The divider skips a leading UV digit when the vertex bounds guarantee it
 is zero. It can skip a second digit when the UV bounds allow it and each
 varying color or offset lane has the same top bit at all three vertices.
 Zero denominators and samples outside these bounds keep the normal steps.
-A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
+A 16 KiB direct-mapped M20K cache holds 512 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
 aligned twiddled sample fits within a 4×4 block. The next sample can start a
@@ -371,7 +385,10 @@ result into the tile using the selected alpha. In vertex fog mode the
 sampler also interpolates offset alpha. It mixes the shaded RGB toward
 FOG_COL_VERT, captured at STARTRENDER, before destination blending.
 The fragment retains its original alpha. Presorted translucent regions
-follow submission order. Autosorted regions
+follow submission order. Ready 2 Rumble Boxing submits textured translucent
+polygons with depth comparison NEVER. The TA keeps these strips because
+the region selects the depth rule. Presorted regions skip them without
+touching color or depth. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
 submission order breaking ties. The autosorted pass compares reciprocal depth
 with greater-or-equal and keeps the opaque depth through blending. The walker
@@ -385,7 +402,11 @@ alpha, and weight each color by the inverse of the other. MODULATE with
 IgnoreTexA gives a source alpha of one. Single-level MODULATE passes with
 fog disabled can load or add to a second ARGB accumulator per pixel, then
 blend that accumulator over the primary color by its own alpha. Only the
-primary color drains to the framebuffer.
+primary color drains to the framebuffer. The secondary store uses a four-bit
+valid mask per group of four adjacent pixels. A tile clear resets each mask.
+A blend can write one pixel and read another in the same group on the same
+clock. The read then sees the updated mask. A repeat at the same address
+waits until the write completes. Shadow operations use the primary color.
 In type-one mode the walker normally uses five words per region. A first
 header with PreSort and NoWriteout set and LastRegion and KeepZ clear
 selects a six-word stride for the whole array, as seen in Bust-A-Move 4.
@@ -415,6 +436,13 @@ by two, rounded down, after clipping in raster coordinates. Other modes
 keep the linear layout. This implements field addressing only. The three-line
 filter described in the [Dreamcast System Architecture, section 3.4.12.2](https://segaretro.org/images/7/78/DreamcastDevBoxSystemArchitecture.pdf#page=131)
 is unimplemented.
+For 16-bit render targets with FB_W_SOF1 bit 24 set, the base and pitch
+address texture memory. Successive 32-bit words alternate between linear
+VRAM banks. The writer holds both halves of a tile row in the same slot and
+issues one clipped request per occupied bank. Virtua Tennis renders the
+court this way before blending it over the next camera angle. RGB888 keeps
+the linear display layout.
+
 The writer shares the external PVR memory port with texture reads and CPU
 and DMA traffic. The host diagnostic backs
 the shared port with 8 MiB of VRAM.

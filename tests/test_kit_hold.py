@@ -73,6 +73,28 @@ class KitHoldTests(unittest.TestCase):
         with patch.object(Path, "home", return_value=self.home):
             self.assertEqual(worker.kit_is_free("A"), (self.last("A"), False))
 
+    def test_a_joined_kit_is_held_by_its_short_name_or_serial(self) -> None:
+        ledger = self.home / "kit-status/joined-de25-NET254461-STATUS.md"
+        ledger.write_text(FREE_D25.replace("j8g", "461") + "\n")
+        self.assertIn("unknown kit '461'", self.run_cli("hold", "461", "--owner", "bob", "--reason", "bench")[2])
+        with patch.dict(os.environ, {"KIT_HOLD_HOME": str(self.home)}):
+            self.kh = load("kit_hold_joined", ROOT / "scripts/powerboat/kit_hold.py")
+        pool = load("de25_pool_joined", ROOT / "scripts/powerboat/de25_pool.py")
+        with patch.dict(os.environ, {"DE25_KIT_STATUS_DIR": str(self.home / "kit-status"),
+                                     "DE25_LOCKS_DIR": str(self.home / "fes-hil/locks"),
+                                     "DE25_BASELINES_DIR": str(self.home / "baselines")}):
+            # Both tools must take the same locks, or a hold could land in the middle of a job.
+            board = pool.discover_boards()["NET254461"]
+            self.assertEqual(set(self.kh.KITS["461"]["locks"]), set(board["locks"]))
+            self.assertEqual((self.ledger("461"), self.kh.KITS["461"]["kit_id"]), (board["status"], board["kit_id"]))
+            for name in ("461", "net254461"):
+                self.assertEqual(self.run_cli("hold", name, "--owner", "bob", "--reason", "bench")[0], 0)
+                self.assertTrue(self.last("461").startswith("## KIT D25 HELD (de25-461) — owner bob"))
+                self.assertFalse(pool._heading_free(board, self.last("461")))
+                self.assertEqual(self.run_cli("release", name, "--owner", "bob", "--unchanged")[0], 0)
+                self.assertTrue(pool._heading_free(board, self.last("461")))
+        self.assertTrue(any(line.startswith("461 ") for line in self.kh.status_lines()))
+
     def test_status_shows_held_apart_from_restore_incomplete(self) -> None:
         self.run_cli("hold", "J8G", "--owner", "bob", "--reason", "card swap")
         with self.ledger("A").open("a") as h:

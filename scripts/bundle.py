@@ -48,22 +48,25 @@ def digest(path):
 
 
 def _yosys_quartus_gpu_router(env, recipe):
-    """The GPU router of a Yosys-fronted Quartus producer that routes on a GPU."""
+    """Select the locked Yosys slot. Quartus itself does not use a GPU router."""
     if not (_is_de10_pc386(recipe) or (recipe.board == 'de25-nano' and recipe.toolchain == 'quartus'
                                        and recipe.front_end == 'yosys')):
         return None
     source_env = os.environ if env is None else env
     configured = source_env.get('FES_GPU_ROUTER')
     if configured:
+        if configured == 'OFF' and recipe.board == 'de25-nano':
+            return configured
         if configured not in ('HIP', 'CUDA'):
-            raise ValueError('FES_GPU_ROUTER must be HIP or CUDA')
+            raise ValueError('FES_GPU_ROUTER must be HIP or CUDA, or OFF for DE25')
         return configured
     path = source_env.get('PATH', '')
     if shutil.which('hipcc', path=path):
         return 'HIP'
     if shutil.which('nvcc', path=path) or Path('/usr/local/cuda/bin/nvcc').is_file():
         return 'CUDA'
-    return 'HIP'
+    # DE25 uses only Yosys from this slot. A CPU host has no GPU compiler.
+    return 'OFF' if recipe.board == 'de25-nano' else 'HIP'
 
 
 def _yosys_quartus_gpu_router_arguments(env, recipe):
@@ -517,13 +520,9 @@ def _build_package(source, recipe=None, env=None):
         else []
     )
     try:
-        if recipe.core_id == 'fes.pc386':
+        if recipe.core_id in ('fes.pc386', 'fes.pcp5'):
             subprocess.run(
                 [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py", "--rom", "--download"],
-                cwd=source, check=True, env=child_env)
-        if recipe.board == 'de25-nano' and recipe.core_id == 'fes.pcp5':
-            subprocess.run(
-                [sys.executable, "scripts/build_pc386_firmware.py", "--download"],
                 cwd=source, check=True, env=child_env)
         subprocess.run(
             [sys.executable, recipe.producer_script, "--root", str(source),

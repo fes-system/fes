@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // ProgramSource reads an existing Nano export tree over HTTP. It owns no
@@ -212,7 +213,7 @@ func (s *ProgramSource) fetchContent(ctx context.Context, r packagestore.Request
 	add(r.Path, packagestore.MaxInstallBytes)
 	add(r.MetadataPath, 16<<10)
 	for _, source := range r.Sources {
-		add(source.Path, 256<<10)
+		add(source.Path, corepackage.MaxUploadROMSize)
 	}
 	if r.Tape != (packagestore.TapeRequest{}) {
 		add(r.Tape.Path, r.Tape.InputLimit())

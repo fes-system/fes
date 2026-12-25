@@ -42,7 +42,7 @@ PLL_SETTINGS = """altera_pll #(
 \t\t.phase_shift0("0 ps"),
 \t\t.duty_cycle0(50),
 \t\t.output_clock_frequency1("42.954545 MHz"),
-\t\t.phase_shift1("5820 ps"),
+\t\t.phase_shift1("0 ps"),
 \t\t.duty_cycle1(50)
 \t) altera_pll_i ();
 """
@@ -195,6 +195,14 @@ def late_nets(text):
     return sorted(late)
 
 
+def set_phase(root, phase_ps):
+    """Give the fixture core's second clock a phase."""
+    path = root / "rtl/pll/pll_0002.v"
+    text = path.read_text()
+    assert text.count('.phase_shift1("0 ps")') == 1
+    path.write_text(text.replace('.phase_shift1("0 ps")', f'.phase_shift1("{phase_ps} ps")'))
+
+
 class ShellNetsTest(unittest.TestCase):
     def test_nets_are_declared_before_a_port_connection_uses_them(self):
         for path in sorted(HERE.glob("*.v")):
@@ -223,9 +231,11 @@ class PortSpecTest(unittest.TestCase):
         self.assertEqual(spec.GUEST_MEMORY, "core-block-ram")
         self.assertEqual(spec.project_files({}), {"rtl/rom.mif": b"DEPTH = 1;\n"})
 
-    def test_pll_request_is_the_cores_altera_pll_as_a_cascaded_iopll(self):
+    def test_pll_request_is_the_cores_altera_pll_as_one_iopll(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core", pll_mode="single")
+            root = tree(directory)
+            set_phase(root, 5820)
+            spec = build.port_spec(root, "mister.core", pll_mode="single")
         self.assertEqual(spec.clocks[0].mode, "single")
         self.assertEqual(spec.clocks[0].request["gui_use_coreclk"], "true")
         self.assertEqual(spec.clocks[0].request["gui_number_of_clocks"], "2")
@@ -239,6 +249,23 @@ class PortSpecTest(unittest.TestCase):
         self.assertFalse([key for key in request if key.startswith("gui_output_clock_frequency")])
         self.assertEqual(spec.clocks[0].request["gui_phase_shift1"], "5820.0")
         self.assertEqual(spec.clocks[0].request["gui_use_locked"], "true")
+
+    def test_a_phase_is_refused_on_a_pll_that_is_retuned(self):
+        refusal = "pll's outclk_1 asks for a phase of -4365 ps, which the DE25 drops when the core retunes this PLL"
+        with tempfile.TemporaryDirectory() as directory:
+            root = nes_shaped_port(directory)
+            nes_profiles(root)
+            self.assertEqual(build.check_reviewed(root, "mister.nes-shaped"), [])
+            set_phase(root, -4365)
+            with self.assertRaisesRegex(build.PortSpecError, refusal):
+                build.port_spec(root, "mister.nes-shaped")
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.nes-shaped")), refusal)
+        # One that is not keeps its phases.
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            set_phase(root, -4365)
+            self.assertEqual(build.port_spec(root, "mister.core").clocks[0].mode, "single")
+            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
 
     def test_a_generated_plls_frequency_is_compared_as_a_number(self):
         def ip(parameters):
@@ -355,37 +382,29 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn(b"fes_mister_core_pll pll\n(", spec.port_files["Core.sv"][1])
         self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
 
-    def test_auto_selects_cascade_for_fractional_clocks_and_stages_cascade_ctrl(self):
+    def test_a_fractional_clock_gets_one_plain_iopll_within_the_limit(self):
         with tempfile.TemporaryDirectory() as directory:
-            spec = build.port_spec(tree(directory), "mister.core")
-        self.assertEqual(spec.clocks[0].mode, "cascade")
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip"))
-        # The first stage runs at twice the second's reference, halved in fabric:
-        # the DE25 has no free location for the dedicated cascade path.
-        s1, s2 = (spec.clocks[0].requests["fes_mister_core_pll_" + name] for name in ("s1", "s2"))
-        cascade = spec.clocks[0].plan["cascade"]
-        self.assertNotIn("gui_enable_upstream_out_clk", s1)
-        self.assertEqual((s1["gui_operation_mode"], s2["gui_operation_mode"]), ("normal", "direct"))
-        self.assertEqual(cascade["c_mid"] % 2, 0)
-        self.assertEqual(s1["gui_divide_factor_c0"], str(cascade["c_mid"] // 2))
-        self.assertAlmostEqual(float(s2["gui_reference_clock_frequency"]), cascade["mid_hz"] / 1e6, places=5)
-        self.assertNotIn("gui_enable_permit_cal", s2)
-        self.assertEqual(s2["gui_en_hvio_reconf"], "true")
-        files, derived = build.component_files(spec, shell_sources())
-        tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
-        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
-        self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
-        self.assertIn("port/sys/fes_mister_core_pll.v", files)
-        wrapper = files["port/sys/fes_mister_core_pll.v"].decode()
-        self.assertIn("fes_clock_cascade_ctrl", wrapper)
-        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", wrapper)
-        self.assertIn(".refclk(mid_div), .rst(s2_rst), .locked(s2_locked),", wrapper)
-        self.assertIn(".RECAL_ON_INIT(1'b1)", wrapper)
-        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & init_done;", wrapper)
-        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_clock_cascade_ctrl.v VERILOG"), 1)
-        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_pll_reconfig_hvio.v VERILOG"), 1)
-        self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll.v VERILOG"), 1)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
+            # Game Boy's clocks: a VCO of 3,020 MHz brings them closest.
+            path = tree(directory) / "rtl/pll/pll_0002.v"
+            path.write_text(path.read_text().replace("21.477272", "33.554432").replace("42.954545", "67.108864"))
+            spec = build.port_spec(directory, "mister.core")
+            clock, = spec.clocks
+            self.assertEqual(clock.mode, "single")
+            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 33.48, 2)
+            self.assertAlmostEqual(clock.plan["single"]["vco_hz"], 3020e6)
+            self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
+            # From the board's own clock, never from another IOPLL.
+            self.assertEqual(clock.request["gui_reference_clock_frequency"], "50.0")
+            files, _ = build.component_files(spec, shell_sources())
+            for name in ("fes_clock_cascade_ctrl.v", "fes_pll_reconfig_hvio.v", "fes_mister_core_pll.v"):
+                self.assertNotIn("port/sys/" + name, files)
+            # Further off than the limit it is refused, unless the caller names the plan.
+            with mock.patch.object(build, "PLL_LIMIT_PPM", 33.0):
+                message = "one IOPLL is 33.5 ppm off the core's clocks; the shell refuses more than 33 ppm"
+                self.assertEqual(build.check_reviewed(directory, "mister.core"), [message])
+                with self.assertRaisesRegex(build.PortSpecError, message):
+                    build.port_spec(directory, "mister.core")
+                self.assertEqual(build.port_spec(directory, "mister.core", pll_mode="single").clocks[0].mode, "single")
 
     def test_single_output_fractional_audio_can_use_hvio_cdiv_modulation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -732,14 +751,14 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(planned.returncode, 0, planned.stderr)
         lines = planned.stdout.splitlines()
         self.assertEqual(lines[0], "pll mode: hvio-reconfig")
-        self.assertIn("fixed first IOPLL", lines[1])
+        self.assertEqual(lines[1], "  one retunable HVIO IOPLL from CLK_50M")
         for label in ("setting 0", "K=2537933971", "K=2201376898"):
             self.assertEqual(sum(line.startswith(f"  {label} outclk_") for line in lines), 3, planned.stdout)
         self.assertIn("  setting 0 outclk_0: 85.909088 MHz -> ", planned.stdout)
         worst = float(lines[-1].removeprefix("pll worst error: ").removesuffix(" ppm"))
-        self.assertLess(worst, 50.0)
+        self.assertLess(worst, build.PLL_LIMIT_PPM)
         self.assertEqual(simple.returncode, 0, simple.stderr)
-        self.assertTrue(simple.stdout.startswith("pll mode: cascade\n"), simple.stdout)
+        self.assertTrue(simple.stdout.startswith("pll mode: single\n"), simple.stdout)
 
     def test_board_top_gives_the_core_dq_as_one_inout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -777,26 +796,22 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertIn("add_fileset_file port/sys/altddio_out.v VERILOG", tcl)
         self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 9 + len(build.SYS_HELPERS))
 
-    def test_a_port_may_keep_its_retuned_pll_on_one_hvio_iopll(self):
+    def test_a_settings_file_may_still_say_that_no_first_iopll_feeds_its_pll(self):
         import json
         with tempfile.TemporaryDirectory() as directory:
             root = nes_shaped_port(directory)
             nes_profiles(root)
-            entries = json.loads((root / "fes/pll_reconfig_profiles.json").read_text())
-            (root / "fes/pll_reconfig_profiles.json").write_text(
-                json.dumps({"first_stage": False, "profiles": entries}))
-            spec = build.port_spec(root, "mister.nes-shaped")
-            reconfig = spec.clocks[0].plan["hvio_reconfig"]
-            self.assertIsNone(reconfig["stage1"])
-            self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
-            # The 200 ppm retune limit still holds without the first stage.
-            self.assertLessEqual(max(abs(e) for e in [reconfig["base"]["err_ppm"]]), build.RETUNE_LIMIT_PPM)
-            (root / "fes/pll_reconfig_profiles.json").write_text(
-                json.dumps({"first_stage": "no", "profiles": entries}))
-            self.assertTrue(any("first_stage" in p for p in build.check_port(root)))
-            (root / "fes/pll_reconfig_profiles.json").write_text(
-                json.dumps({"first_stages": False, "profiles": entries}))
-            self.assertTrue(any("unknown keys" in p for p in build.check_port(root)))
+            settings = root / build.RECONFIG_PROFILES_FILE
+            entries = json.loads(settings.read_text())
+            plan = build.port_spec(root, "mister.nes-shaped").clocks[0].plan
+            settings.write_text(json.dumps({"first_stage": False, "profiles": entries}))
+            self.assertEqual(build.port_spec(root, "mister.nes-shaped").clocks[0].plan, plan)
+            for keys, message in (({"first_stage": True}, "no IOPLL feeds a core's PLL"),
+                                  ({"first_stage": "no"}, "no IOPLL feeds a core's PLL"),
+                                  ({"first_stages": False}, "unknown keys")):
+                with self.subTest(keys=keys):
+                    settings.write_text(json.dumps({**keys, "profiles": entries}))
+                    self.assertTrue(any(message in p for p in build.check_port(root)))
 
     def test_nes_shaped_reconfig_port_auto_selects_hvio_reconfig_and_stages_cfg(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -813,21 +828,15 @@ proc set_false_path {args} {lappend ::cuts $args}
         self.assertEqual(spec.clocks[0].mode, "hvio-reconfig")
         self.assertTrue(spec.clocks[0].pll.has_reconfig)
         self.assertEqual(spec.clocks[0].pll.fractional_k, 2537933971)
-        # One HVIO IOPLL from 50 MHz misses these clocks by more than 50 ppm, so a
-        # fixed first IOPLL makes its reference and every setting comes close.
+        # One HVIO IOPLL on the board's 50 MHz makes every setting, with counters of its own for each.
         reconfig = spec.clocks[0].plan["hvio_reconfig"]
-        self.assertIsNotNone(reconfig["stage1"])
-        self.assertLess(reconfig["base"]["err_ppm"], 50.0)
-        self.assertTrue(all(p["err_ppm"] < 50.0 for p in reconfig["profiles"]))
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_hvio.ip"))
-        self.assertEqual(reconfig["stage1"]["c_mid"] % 2, 0)
-        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_divide_factor_c0"],
-                         str(reconfig["stage1"]["c_mid"] // 2))
-        self.assertNotIn("gui_enable_upstream_out_clk", spec.clocks[0].requests["fes_mister_core_pll_s1"])
-        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"],
-                         f"{reconfig['stage1']['mid_hz'] / 1e6:.6f}")
+        self.assertEqual([round(p["err_ppm"], 1) for p in (reconfig["base"], *reconfig["profiles"])], [0.0, 0.0, 32.0])
+        self.assertTrue(all(p["err_ppm"] < build.PLL_LIMIT_PPM for p in reconfig["profiles"]))
+        self.assertNotEqual(reconfig["profiles"][1]["c_divs"], reconfig["base"]["c_divs"])
+        self.assertTrue(all(p["c_mask"] == 0b111 for p in reconfig["profiles"]))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_hvio.ip",))
+        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_reference_clock_frequency"], "50.0")
         self.assertNotIn("gui_enable_permit_cal", spec.clocks[0].requests["fes_mister_core_pll_hvio"])
-        self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_s1"]["gui_operation_mode"], "normal")
         self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_operation_mode"], "direct")
         self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_en_hvio_reconf"], "true")
         self.assertEqual(spec.clocks[0].requests["fes_mister_core_pll_hvio"]["gui_number_of_clocks"], "3")
@@ -839,33 +848,25 @@ proc set_false_path {args} {lappend ::cuts $args}
         files, derived = build.component_files(spec, shell_sources())
         tcl = files["fes_de25_mister_shell_hw.tcl"].decode()
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
-        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
+        self.assertNotIn("port/sys/fes_clock_cascade_ctrl.v", files)
         self.assertIn("port/sys/fes_mister_core_pll.v", files)
         self.assertIn("port/sys/fes_mister_core_pll_cfg.v", files)
         self.assertEqual(tcl.count("add_fileset_file port/sys/fes_mister_core_pll_cfg.v VERILOG"), 1)
         pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
         cfg_v = files["port/sys/fes_mister_core_pll_cfg.v"].decode()
         self.assertIn(".core_avl_address(reconfig_to_pll[11:3])", pll_v)
-        self.assertIn("wire cfg_init_done = reconfig_to_pll[20];", pll_v)
-        self.assertIn("always @(posedge s1_clk) mid_div <= ~mid_div;", pll_v)
-        self.assertIn(".refclk(mid_div), .rst(hvio_rst), .locked(hvio_locked)", pll_v)
-        self.assertIn(".pll2_locked(1'b1)", pll_v)
-        self.assertIn("always @(posedge refclk) ready_q <= s1_ready & cfg_init_done;", pll_v)
+        self.assertIn(".refclk(refclk), .rst(rst), .locked(hvio_locked)", pll_v)
         self.assertIn("always @(posedge outclk_0 or negedge hvio_locked)", pll_v)
-        self.assertIn("locked_sync <= {locked_sync[0], ready_q};", pll_v)
+        self.assertIn("locked_sync <= {locked_sync[0], 1'b1};", pll_v)
         self.assertIn("assign locked = locked_sync[1];", pll_v)
-        self.assertNotIn("s1_ready & cfg_init_done & hvio_locked", pll_v)
-        self.assertIn("assign reconfig_from_pll = {54'd0, s1_ready, hvio_locked, avl_rdata};", pll_v)
-        self.assertIn(".RECAL_ON_INIT(1'b1)", cfg_v)
-        self.assertIn(".ref_ready(reconfig_from_pll[9])", cfg_v)
-        self.assertIn(".init_done(cfg_init_done)", cfg_v)
-        self.assertIn("assign reconfig_to_pll = {43'd0, cfg_init_done, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};", cfg_v)
+        self.assertIn("assign reconfig_from_pll = {55'd0, hvio_locked, avl_rdata};", pll_v)
+        self.assertIn("assign reconfig_to_pll = {44'd0, avl_wdata, avl_addr, avl_wr, avl_rd, mgmt_clk};", cfg_v)
         self.assertIn(".NUM_PROFILES(2)", cfg_v)
         self.assertIn("32'd2537933971", cfg_v)
         self.assertIn("32'd2201376898", cfg_v)
-        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 13 + len(build.SYS_HELPERS))
-        # A retune setting the PLLs cannot bring within the limit is refused.
-        with mock.patch.object(build, "RETUNE_LIMIT_PPM", 1e-9):
+        self.assertEqual(derived["fes_de25_mister_shell_hw.tcl"]["port_files"], 12 + len(build.SYS_HELPERS))
+        # A retune setting the PLL cannot bring within the limit is refused.
+        with mock.patch.object(build, "PLL_LIMIT_PPM", 1e-9):
             with self.assertRaisesRegex(build.PortSpecError, "refuses more than"):
                 build.pll_plan(spec.clocks[0].pll, reconfig_profiles=[
                     {"k": 2537933971, "targets_hz": [85909088.0, 42954544.0, 21477272.0]},
@@ -965,12 +966,13 @@ proc set_false_path {args} {lappend ::cuts $args}
 
 
 def psx_shaped_port(directory):
-    """A port shaped like PSX_MiSTer: three fixed clocks from `pll`, and a video
-    clock from `pll2` that pll_cfg retunes between NTSC and PAL."""
+    """A port shaped like PSX_MiSTer: its DDRAM in the FPGA's own memory, three fixed
+    clocks from `pll`, which its table lets be 433 ppm off, and a video clock from
+    `pll2` that pll_cfg retunes between NTSC and PAL."""
     import json
     root = tree(directory)
     (root / "Core.sv").write_text(
-        "module emu;\n" + TIE_OFFS +
+        "module emu;\n" + TIE_OFFS.replace("{DDRAM_CLK, ", "{") + DRIVES_DDRAM +
         "wire [63:0] reconfig_to_pll, reconfig_from_pll;\n"
         "pll pll\n(\n\t.refclk(CLK_50M)\n);\n"
         "pll2 pll2\n(\n\t.refclk(CLK_50M),\n\t.reconfig_to_pll(reconfig_to_pll),\n"
@@ -1008,6 +1010,8 @@ def psx_shaped_port(directory):
         {"k": 2537930535, "targets_hz": [53693175.0]},
         {"k": 2201376898, "targets_hz": [53203425.0]},
     ]))
+    (root / "fes/ddram.toml").write_text(
+        'version = 1\nmemory = "fpga"\nclock = 1\n')
     return root
 
 
@@ -1019,11 +1023,10 @@ class SecondPllTest(unittest.TestCase):
             spec = build.port_spec(root, "mister.psx-shaped")
             plan = build.pll_report(root)
         pll, pll2 = spec.clocks
-        self.assertEqual((pll.name, pll.module, pll.mode), ("pll", "fes_mister_core_pll", "cascade"))
+        self.assertEqual((pll.name, pll.module, pll.mode), ("pll", "fes_mister_core_pll", "single"))
         self.assertEqual((pll2.name, pll2.module, pll2.mode), ("pll2", "fes_mister_core_pll2", "hvio-reconfig"))
-        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll_s1.ip", "fes_mister_core_pll_s2.ip",
-                                         "fes_mister_core_pll2_s1.ip", "fes_mister_core_pll2_hvio.ip"))
-        self.assertTrue(all(p["err_ppm"] < build.RETUNE_LIMIT_PPM for p in pll2.plan["hvio_reconfig"]["profiles"]))
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip", "fes_mister_core_pll2_hvio.ip"))
+        self.assertTrue(all(p["err_ppm"] < build.PLL_LIMIT_PPM for p in pll2.plan["hvio_reconfig"]["profiles"]))
         core = spec.port_files["Core.sv"][1]
         self.assertIn(b"fes_mister_core_pll pll\n(", core)
         self.assertIn(b"fes_mister_core_pll2 pll2\n(", core)
@@ -1033,23 +1036,19 @@ class SecondPllTest(unittest.TestCase):
             self.assertIn("port-pll/" + name, spec.EXTERNAL_SHA256)
         self.assertIn("port-pll2/request.json", spec.EXTERNAL_SHA256)
         parameters = build.record_parameters(spec)
-        self.assertEqual((parameters["core_pll_mode"], parameters["core_pll2_mode"]), ("cascade", "hvio-reconfig"))
-        files, _ = build.component_files(spec, shell_sources())
-        pll_v = files["port/sys/fes_mister_core_pll.v"].decode()
+        self.assertEqual((parameters["core_pll_mode"], parameters["core_pll2_mode"]), ("single", "hvio-reconfig"))
+        files, _ = build.component_files(spec, {path: (ROOT / path).read_bytes() for path in spec.SOURCES
+                                                if (ROOT / path).is_file()})
         pll2_v = files["port/sys/fes_mister_core_pll2.v"].decode()
-        self.assertIn("module fes_mister_core_pll (", pll_v)
-        self.assertIn("fes_mister_core_pll_s2 u_s2 (", pll_v)
+        self.assertNotIn("port/sys/fes_mister_core_pll.v", files)
         self.assertIn("module fes_mister_core_pll2 (", pll2_v)
-        self.assertIn("fes_mister_core_pll2_s1 u_s1 (", pll2_v)
         self.assertIn("fes_mister_core_pll2_hvio u_hvio (", pll2_v)
         self.assertIn(".NUM_PROFILES(2)", files["port/sys/fes_mister_core_pll_cfg.v"].decode())
         self.assertIn("port/sys/fes_pll_reconfig_hvio.v", files)
-        self.assertIn("port/sys/fes_clock_cascade_ctrl.v", files)
-        self.assertEqual(plan[0], "pll mode: cascade")
+        self.assertEqual(plan[0], "pll mode: single")
         self.assertIn("pll2 mode: hvio-reconfig", plan)
         # The shell's signoff names both modules' IOPLL outputs as the core's clocks.
-        for clock in ("soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|pll|u_s2|"
-                      "fes_mister_core_pll_s2_outclk2",
+        for clock in ("soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|pll|fes_mister_core_pll_outclk2",
                       "soc_inst|subsys_periph|fes_scanout|fes_scanout|emu|pll2|u_hvio|"
                       "fes_mister_core_pll2_hvio_outclk0"):
             self.assertRegex(clock, "^" + signoff_bases.CORE + "$")
@@ -1119,6 +1118,7 @@ class FpgaDdrTest(unittest.TestCase):
             self.assertEqual(build.check_reviewed(root, "mister.core"), [])
         self.assertEqual(spec.SOURCES, build.SOURCES | build.fpga_ddr.SOURCES)
         self.assertEqual(spec.FPGA_DDR_HZ, 42954545)
+        self.assertFalse(spec.FPGA_DDR_REFERENCE)
         self.assertEqual(build.record_parameters(spec)["port_ddram_sha256"], build.sha(self.TABLE.encode()))
         sources = self.sources(spec)
         files, derived = build.component_files(spec, sources)
@@ -1228,9 +1228,6 @@ class FpgaDdrTest(unittest.TestCase):
                 (self.TABLE.replace("version = 1", "version = 2"), True, "version 1"),
                 (self.TABLE.replace("fpga", "hps"), True, "HPS DDR window"),
                 (self.TABLE + "extra = 1\n", True, "has the keys"),
-                (self.TABLE + "single_pll_ppm = 0\n", True, "1 to 1000"),
-                (self.TABLE + "single_pll_ppm = 1001\n", True, "1 to 1000"),
-                (self.TABLE + "single_pll_ppm = 450.0\n", True, "whole number"),
                 ("version", True, "fes/ddram.toml")):
             with self.subTest(table=table, drives=drives), tempfile.TemporaryDirectory() as directory:
                 root = self.port(directory, table, drives=drives)
@@ -1238,31 +1235,61 @@ class FpgaDdrTest(unittest.TestCase):
                     build.port_spec(root, "mister.core", pll_mode="single")
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
 
-    def test_one_iopll_only_within_the_reviewed_limit(self):
-        # Two of PSX's clocks: exact from two IOPLLs, 152.46 ppm off from one.
-        def port(directory, extra):
-            root = self.port(directory, self.TABLE + extra)
+    def test_refuses_a_pll_too_far_off_from_either_reference(self):
+        # Two clocks, 3 to 5: 308.53 ppm off from the 50 MHz and from the memory's reference alike.
+        message = "one IOPLL is 308.5 ppm off the core's clocks; the shell refuses more than 200 ppm"
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.port(directory, self.TABLE)
             path = root / "rtl/pll/pll_0002.v"
-            path.write_text(path.read_text().replace("21.477272", "33.868800").replace("42.954545", "67.737600")
-                            .replace("5820 ps", "0 ps"))
-            return root
-        with tempfile.TemporaryDirectory() as directory:
-            root = port(directory, "")
-            self.assertEqual(build.port_spec(root, "mister.core").clocks[0].mode, "cascade")
-        with tempfile.TemporaryDirectory() as directory:
-            root = port(directory, "single_pll_ppm = 153\n")
-            self.assertEqual(build.check_reviewed(root, "mister.core"), [])
-            clock, = build.port_spec(root, "mister.core").clocks
-            self.assertEqual(clock.mode, "single")
-            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 152.46, 2)
-            self.assertIn("pll mode: single", build.pll_report(root))
-            # A plan named on the command line is the caller's own.
-            self.assertEqual(build.port_spec(root, "mister.core", pll_mode="cascade").clocks[0].mode, "cascade")
-        with tempfile.TemporaryDirectory() as directory:
-            root = port(directory, "single_pll_ppm = 152\n")
-            with self.assertRaisesRegex(build.PortSpecError, "152.5 ppm off"):
+            path.write_text(path.read_text().replace("21.477272", "40.012345").replace("42.954545", "66.687242"))
+            self.assertEqual(build.check_port(root), [])
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
+            with self.assertRaisesRegex(build.PortSpecError, message):
                 build.port_spec(root, "mister.core")
-            self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), "152.5 ppm off")
+
+    def test_the_pll_takes_the_memorys_reference_when_that_comes_closer(self):
+        # PSX's clocks: 432 ppm off from the 50 MHz, 91 from the memory's 166.67 MHz.
+        ddr = build.fpga_ddr
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            table = root / ddr.TABLE
+            table.write_text(self.TABLE)
+            self.assertEqual(build.check_reviewed(root, "mister.psx-shaped"), [])
+            spec = build.port_spec(root, "mister.psx-shaped")
+            report = build.pll_report(root)
+            # The pin comes with the memory: without that, one IOPLL is too far off.
+            table.unlink()
+            with self.assertRaisesRegex(build.PortSpecError, "one IOPLL is 432.0 ppm off"):
+                build.pll_report(root)
+        pll, pll2 = spec.clocks
+        self.assertEqual((pll.on_memory_reference, pll2.on_memory_reference), (True, False))
+        self.assertAlmostEqual(pll.plan["single"]["max_err_ppm"], 91.0, 1)
+        self.assertEqual(pll.request["gui_reference_clock_frequency"], "166.666667")
+        self.assertIn("  one IOPLL from the FPGA memory's 166.67 MHz reference: N=14 M=239 VCO 2845.238 MHz", report)
+        core = spec.port_files["Core.sv"][1].decode()
+        self.assertRegex(core, r"fes_mister_core_pll pll\n\([^;]*\.refclk\(FES_FPGA_DDR_REFCLK\)")
+        self.assertRegex(core, r"fes_mister_core_pll2 pll2\n\([^;]*\.refclk\(CLK_50M\)")
+        files, _ = build.component_files(spec, self.sources(spec))
+        self.assertIn(b"input         CLK_50M,\r\ninput         FES_FPGA_DDR_REFCLK,\r\n", files[ddr.EMU_PORTS])
+        shell = files["fes_de25_mister_shell.v"].decode()
+        self.assertIn("    input wire fpga_ddr_refclk\n);", shell)
+        self.assertIn(".CLK_50M(machine_clk), .FES_FPGA_DDR_REFCLK(fpga_ddr_refclk),", shell)
+        self.assertIn(b"add_interface_port fpga_ddr fpga_ddr_refclk refclk Input 1\n",
+                      files["fes_de25_mister_shell_hw.tcl"])
+        top = "//`define ENABLE_LPDDR4B\nmodule golden_top;\nqsys_top soc_inst (\n.a(b));\nendmodule\n"
+        pin = ".fes_scanout_fpga_ddr_refclk(LPDDR4B_REFCLK_p),"
+        self.assertIn(pin, ddr.board_top(top, spec.FPGA_DDR_REFERENCE))
+        self.assertNotIn(pin, ddr.board_top(top))
+
+    def test_a_pll_on_the_memorys_reference_must_be_in_emu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace(".refclk(CLK_50M)", ".refclk(clk_in)", 1))
+            message = r"its instance must be in emu, with \.refclk\(CLK_50M\)"
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.psx-shaped")), message)
+            with self.assertRaisesRegex(build.PortSpecError, message):
+                build.port_spec(root, "mister.psx-shaped")
 
     def test_refuses_a_retuned_ddram_clock(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1451,7 +1478,7 @@ class SdramReadTest(unittest.TestCase):
         shell = sources[build.SDC].decode()
         self.assertTrue(combined.startswith(shell))
         read = combined[len(shell):combined.index("# mister.core's reviewed constraints")]
-        self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 9.500 $sdram_data", read)
         self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data", read)
         self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
         self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
@@ -1490,7 +1517,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.splitlines(), [
-            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -max 7.000 dq",
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
             "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
@@ -1513,7 +1540,6 @@ set sdram_reference ref
 set sdram_data dq
 set ::master top|emu|pll|u_iopll_outclk3
 set ::clocks {top|emu|pll|u_iopll_outclk1 top|emu|pll|u_iopll_outclk3 top|emu|pll2|u_iopll_outclk1 other_outclk1}
-proc foreach_in_collection {name list body} {uplevel 1 [list foreach $name $list $body]}
 proc get_collection_size {c} {return [llength $c]}
 proc get_clocks {args} {
     set pattern [lindex $args end]
@@ -1534,10 +1560,7 @@ proc set_multicycle_path {args} {puts $args}
         self.assertEqual(ran.stdout.splitlines(), [
             f"-{check} -end {clocks} -from dq -rise_to top|emu|pll|u_iopll_outclk1"
             for check, clocks in (("setup", 2), ("hold", 0))])
-        # A cascade's first stage has an output of the same name.
-        cascade = "set ::clocks {top|emu|pll|u_s1|u_iopll_outclk1 top|emu|pll|u_s2|u_iopll_outclk1}\n"
-        self.assertIn("-rise_to top|emu|pll|u_s2|u_iopll_outclk1", run(cascade).stdout)
-        for prefix, message in (("set ::clocks {}\n", "SDRAM controller clock changed"),
+        for prefix, message in (("set ::clocks {}\n", "SDRAM controller clock not found"),
                                 ("set ::master top|emu|pll|u_iopll_outclk1\n", "forwards its controller clock")):
             with self.subTest(message=message):
                 refused = run(prefix)
@@ -1598,9 +1621,9 @@ proc set_multicycle_path {args} {puts $args}
                 '.phase_shift0("0 ps"), .duty_cycle0(50), .output_clock_frequency1("25.000000 MHz"), '
                 '.phase_shift1("0 ps"), .duty_cycle1(50)) altera_pll_i ();\n'
             )
-            reconf_nostage1 = build.port_spec(root, "mister.core")
+            integer_reconf = build.port_spec(root, "mister.core")
         with tempfile.TemporaryDirectory() as directory:
-            cascade = build.port_spec(tree(directory), "mister.core")
+            tree(directory)
             (Path(directory) / "rtl/pll.v").write_text(
                 "module pll (input wire refclk, input wire rst, output wire outclk_0, output wire locked);\nendmodule\n"
             )
@@ -1613,20 +1636,10 @@ proc set_multicycle_path {args} {puts $args}
         with tempfile.TemporaryDirectory() as directory:
             nes_root = nes_shaped_port(directory)
             nes_profiles(nes_root)
-            reconf_stage1 = build.port_spec(nes_root, "mister.nes-shaped")
+            fractional_reconf = build.port_spec(nes_root, "mister.nes-shaped")
 
         has_verilator = shutil.which("verilator") is not None
         stubs = (
-            "module fes_mister_core_pll_s1(input wire refclk, input wire rst, output wire outclk_0, output wire locked);\n"
-            "  assign outclk_0 = refclk; assign locked = !rst;\nendmodule\n"
-            "module fes_mister_core_pll_s2(\n"
-            "  input wire refclk, input wire rst, output wire locked,\n"
-            "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
-            "  output wire [7:0] core_avl_readdata, input wire core_avl_write, input wire [7:0] core_avl_writedata,\n"
-            "  output wire outclk_0, output wire outclk_1\n"
-            ");\n"
-            "  /* verilator lint_off UNUSEDSIGNAL */ wire _u = ^{core_avl_address, core_avl_clk, core_avl_read, core_avl_write, core_avl_writedata}; /* verilator lint_on UNUSEDSIGNAL */\n"
-            "  assign outclk_0 = refclk; assign outclk_1 = refclk; assign locked = !rst; assign core_avl_readdata = 8'd0;\nendmodule\n"
             "module fes_mister_core_pll_hvio(\n"
             "  input wire refclk, input wire rst, output wire locked,\n"
             "  input wire [8:0] core_avl_address, input wire core_avl_clk, input wire core_avl_read,\n"
@@ -1639,10 +1652,9 @@ proc set_multicycle_path {args} {puts $args}
         )
 
         for mode, spec, expected_snippet in (
-            ("cascade", cascade, "always @(posedge outclk_0 or negedge s2_locked)"),
             ("hvio-cdiv", cdiv, "locked_sync <= {locked_sync[0], init_done};"),
-            ("hvio-reconfig-stage1", reconf_stage1, "locked_sync <= {locked_sync[0], ready_q};"),
-            ("hvio-reconfig-nostage1", reconf_nostage1, "locked_sync <= {locked_sync[0], 1'b1};"),
+            ("hvio-reconfig", fractional_reconf, "locked_sync <= {locked_sync[0], 1'b1};"),
+            ("hvio-reconfig-integer", integer_reconf, "locked_sync <= {locked_sync[0], 1'b1};"),
         ):
             with self.subTest(mode=mode):
                 files, _ = build.component_files(spec, sources)
@@ -1865,7 +1877,7 @@ foreach c $::CALLS {puts $c}
                 self.assertEqual(res.returncode, 0, res.stderr)
                 return res.stdout.splitlines()
 
-        # Verify all 5 PLL modes execute cleanly and emit exact locked_sync / audio_sample constraints.
+        # Verify every PLL mode executes cleanly and emits exact locked_sync / audio_sample constraints.
         single_out = run_sdc({}, {})
         self.assertTrue(any("audio_toggle_sync0|d" in l or "at0d" in l for l in single_out))
         self.assertTrue(any("aa0d" in l for l in single_out))
@@ -1888,43 +1900,23 @@ foreach c $::CALLS {puts $c}
             f"{base}|emu|pll|*": ["c1x", "c2x"], f"{base}|emu|pll2|*": ["cvid"]}) if "set_clock_groups" in l]
         self.assertEqual(groups, ["set_clock_groups {-asynchronous -group {c1x c2x} -group cvid}"])
 
-        # Each wrapper's locked_sync[0] is cut from that wrapper's own ready
-        # register only: ready_q, else u_avl|init_done.
+        # A wrapper's locked_sync[0] is cut from that wrapper's own
+        # u_avl|init_done, which only divider modulation has.
         pll, pll2 = f"{base}|emu|pll", f"{base}|emu|pll2"
         locked_d = f"{base}|emu|*|locked_sync[0]|d"
-        cascade = {f"{base}|emu|*|u_s1|fes_mister_core_pll_s1|tennm_ph2_iopll~pll_ctrl_reg": ["s1l"],
-                   f"{base}|emu|*|u_s2|fes_mister_core_pll_s2|tennm_ph2_iopll~pll_ctrl_reg": ["s2l"],
-                   f"{base}|emu|*|u_casc|pll1_lock_sync[0]": ["p1"],
-                   f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]}
-        hvio = {f"{base}|emu|*|u_hvio|fes_mister_core_pll_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"]}
-        for mode, regs, pins, expect in (
-            ("cascade",
-             {**cascade, f"{pll}|ready_q": ["ready_q_reg"], f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"]},
-             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
-             [("ready_q_reg", pll)]),
-            ("hvio-cdiv",
-             {**hvio, f"{base}|emu|*|u_avl|lock_sync[0]": ["al"], f"{pll}|u_avl|init_done": ["avl_init_reg"]},
+        hvio = {f"{base}|emu|*u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg": ["hl"]}
+        retuned = {**hvio, f"{base}|emu|*u_reconfig|lock_sync[0]": ["rl"]}
+        modulated = {**hvio, f"{base}|emu|*u_avl|lock_sync[0]": ["al"]}
+        for mode, regs, pins, expect, locks in (
+            ("hvio-cdiv", {**modulated, f"{pll}|u_avl|init_done": ["avl_init_reg"]},
              {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
-             [("avl_init_reg", pll)]),
-            # A first stage's u_casc|cascade_locked feeds ready_q, not locked_sync
-            # (NES): only ready_q is cut, or the cut covers no paths (TMC-20025).
-            ("hvio-reconfig-stage1",
-             {**hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"], f"{pll}|ready_q": ["ready_q_reg"],
-              f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"]},
-             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"], locked_d: [f"{pll}|locked_sync[0]|d"]},
-             [("ready_q_reg", pll)]),
-            ("hvio-reconfig-nostage1",
-             {**hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"]},
-             {locked_d: [f"{pll}|locked_sync[0]|d"]},
-             []),
-            # Two PLL modules, each cut from its own ready register.
-            ("cascade-and-stage1",
-             {**cascade, **hvio, f"{base}|emu|*|u_reconfig|lock_sync[0]": ["rl"],
-              f"{pll}|ready_q": ["casc_ready_reg"], f"{pll}|u_casc|cascade_locked": ["s1_ready_reg"],
-              f"{pll2}|ready_q": ["ready_q_reg"], f"{pll2}|u_casc|cascade_locked": ["s1_ready_reg"]},
-             {f"{base}|emu|*|u_casc|rst_sync[*]|aclr": ["cr"],
+             [("avl_init_reg", pll)], ["al"]),
+            ("hvio-reconfig", retuned, {locked_d: [f"{pll}|locked_sync[0]|d"]}, [], ["rl"]),
+            # Two PLL modules, each cut from its own ready register if it has one.
+            ("cdiv-and-reconfig", {**modulated, **retuned, f"{pll}|u_avl|init_done": ["avl_init_reg"]},
+             {f"{base}|emu|*|dps_rst_sync[*]|aclr": ["dr"],
               locked_d: [f"{pll}|locked_sync[0]|d", f"{pll2}|locked_sync[0]|d"]},
-             [("casc_ready_reg", pll), ("ready_q_reg", pll2)]),
+             [("avl_init_reg", pll)], ["al", "rl"]),
         ):
             with self.subTest(mode=mode):
                 pins = {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0", "ls_aclr1"], **pins}
@@ -1935,7 +1927,11 @@ foreach c $::CALLS {puts $c}
                 for (launch, wrapper), cut in zip(expect, d_cuts):
                     self.assertIn(f"-from {launch} -to ", cut)
                     self.assertIn(f"{wrapper}|locked_sync", cut)
-                self.assertFalse(any("s1_ready_reg" in l for l in out))
+                self.assertEqual([l for l in out if "-from hl " in l],
+                                 [f"set_false_path {{-from hl -to {lock}}}" for lock in locks])
+        # An HVIO IOPLL's lock that no synchroniser takes stops the build.
+        with self.assertRaisesRegex(AssertionError, "HVIO lock synchroniser changed"):
+            run_sdc(hvio, {})
         bad = {f"{base}|emu|*|locked_sync[*]|aclr": ["ls_aclr0"], locked_d: [f"{pll}|locked_sync[0]~DUP|d"]}
         with self.assertRaises(AssertionError):
             run_sdc({}, bad)
@@ -1977,6 +1973,20 @@ foreach c $::CALLS {puts $c}
             "TMC-20019": {"audio-sample-hold-multicycle": 1},
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
+        # A core on the FPGA memory's reference has the first two findings and no third.
+        capture = (
+            "Status: Failed\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
+            "Max delay for this path exists but no min delay was set. ; ;\n"
+        )
+        with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
+        entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule["TMC-20021"], {"capture-desc-max-delay-no-min": 1})
+        self.assertEqual(by_rule["TMC-20019"], {"audio-sample-hold-multicycle": 1})
 
     def test_an_audio_cap_finding_is_refused(self):
         from boards.de25nano.scanout import machine_findings as mf
@@ -2027,6 +2037,41 @@ foreach c $::CALLS {puts $c}
                 entries = mf.review(cdc, sdc_text, bases, mf.PORT_POLICY)
                 self.assertEqual([{g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries],
                                  [{"aspect": 1}])
+
+    def test_signoff_bases_cover_the_video_measurement_words(self):
+        from boards.de25nano.scanout import machine_findings as mf
+        sdc_text = (HERE / "mister-shell-clocks.sdc").read_text()
+        prefix = "soc_inst|subsys_periph|fes_scanout|fes_scanout|"
+        calc = prefix + "emu|hps_io|video_calc|"
+        shell_clk = "pll_inst|iopll_0_outclk0"
+        core_clk = prefix + "emu|pll|fes_mister_core_pll_outclk0"
+        video_clk = prefix + "emu|pll2|u_hvio|fes_mister_core_pll2_hvio_outclk0"
+
+        def row(bit, words, clocks, sink="dout"):
+            sources = " ".join(f"{calc}{word}[{bit}]" for word in words.split())
+            return f"; {sources} ; {calc}{sink}[{bit}] ; {clocks} ; {core_clk} ; 1 ; ;\n"
+
+        def review(rows):
+            cdc = (
+                "Status: Failed\n"
+                f"; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ; High ; {len(rows)} ; 0 ; synchronizer ;\n"
+                "; CDC-50001 - 1-Bit Asynchronous Transfer Not Synchronized ;\n"
+                "; From ; To ; From Clock ; To Clock ; Synchronizer Chain Length ; Waived ;\n" + "".join(rows)
+            )
+            bases = [b for b in signoff_bases.BASES if b["name"] == "video-calc-words"]
+            (entry,) = mf.review(cdc, sdc_text, bases, mf.PORT_POLICY)
+            return {group["name"]: group["rows"] for group in entry["groups"]}
+
+        # With two PLLs a dout bit takes the shell clock's words and the video clock's, and Quartus names a few of them.
+        shell = [row(bit, "vid_htime vid_pix vid_vtime_hdmi", shell_clk) for bit in range(16)]
+        video = row(8, "vid_int vid_hcnt vid_vcnt", video_clk)
+        both = row(9, "vid_vtime vid_ccnt vid_fclks", f"{shell_clk} {video_clk}")
+        for rows in (shell, shell[:8] + [video, both] + shell[10:]):
+            self.assertEqual(review(rows), {"video-calc-words": 16})
+        for refused in (shell + [video], shell[:15], shell[:15] + [row(15, "hcnt", video_clk)],
+                        shell[:15] + [row(15, "vid_htime", shell_clk, sink="other")]):
+            with self.assertRaises(mf.BuildError):
+                review(refused)
 
     def test_signoff_bases_cover_file_count_crossing_and_hold_multicycle(self):
         from boards.de25nano.scanout import machine_findings as mf
@@ -2117,10 +2162,9 @@ def capture_table(read, latency=3, **more):
             **more}
 
 
-def capture_settings(*rates, common=True):
+def capture_settings(*rates):
     """The retune profiles of a capture_pll, one per rate."""
-    return build.ReconfigProfiles([{"k": k, "targets_hz": [hz, hz]} for k, hz in enumerate(rates)],
-                                  common_counters=common)
+    return [{"k": k, "targets_hz": [hz, hz]} for k, hz in enumerate(rates)]
 
 
 # Mega Drive's controller: 107.386 MHz (NTSC, the fit's setting) and 106.407 MHz (PAL).
@@ -2144,7 +2188,7 @@ class SdramCaptureTest(unittest.TestCase):
                 # A capture clock before DRAM_CLK's edge in the controller's clock.
                 (100.0, 2000, 4, 7000, 1, 8000, 1, False)):
             with self.subTest(mhz=mhz, phase=phase, read=read):
-                timing = build.sdram_capture_timing(capture_pll(mhz, phase), capture_table(read), "t")
+                timing, = build.sdram_capture_timings(capture_pll(mhz, phase), capture_table(read), "t")
                 self.assertEqual((round(timing.sample_ps), timing.setup, round(timing.handoff_ps),
                                   timing.handoff_setup, timing.falling), (sample, setup, handoff, cycles, falling))
                 # The capture edge is a whole number of its clocks after the first one past the launch.
@@ -2173,42 +2217,42 @@ class SdramCaptureTest(unittest.TestCase):
         # The chips' own limit still applies.
         self.assertIn("CAS latency 3 allows", problems(capture_pll(170.0, 4000), capture_table(5))[0])
 
-    def test_a_retuned_pll_keeps_the_captures_proportions(self):
-        pll, table = capture_pll(107.38635, 5500, retuned=True), capture_table(4.5)
+    def test_each_setting_of_a_retuned_pll_has_its_own_capture_edge(self):
+        pll, table = capture_pll(107.38635, 6000, retuned=True), capture_table(4.5)
         profiles = capture_settings(NTSC, PAL)
         self.assertEqual(build.sdram_controller_problems(pll, table, profiles, "t"), [])
         plan = build.pll_plan(pll, reconfig_profiles=profiles, capture=1)
-        reconfig = plan["hvio_reconfig"]
-        for setting in reconfig["profiles"]:
-            self.assertEqual(setting["c_divs"], reconfig["base"]["c_divs"])
-            self.assertLess(setting["err_ppm"], 50.0)
-            # The bridge leaves the C words alone: the capture clock's high time is in one of them.
-            self.assertEqual(setting["c_mask"], 0)
-        stretch = build.retune_stretch(plan)
-        self.assertAlmostEqual(stretch, NTSC / PAL, places=3)
-        # The capture's phase grows with the period; the hold at the pins is timed for it.
-        timing = build.sdram_capture_timing(pll, table, "t", plan)
-        slow = build.sdram_capture_timing(
-            capture_pll(107.38635 / stretch, timing.phase_ps * stretch), table, "t")
-        self.assertEqual((slow.setup, slow.handoff_setup), (timing.setup, timing.handoff_setup))
-        lost = (slow.sample_ps - slow.period_ps) - (timing.sample_ps - timing.period_ps)
-        self.assertGreater(lost, 0)
-        text = build.sdram_read_sdc("mister.fast", table, pll, plan).decode()
-        written = float(re.search(r"set_input_delay -clock DRAM_CLK -min (\S+)", text).group(1))
-        self.assertLessEqual(written, 2.5 - lost / 1000 + 1e-9)
-        self.assertGreater(written, 2.5 - lost / 1000 - 0.0011)
-        self.assertIn("set_input_delay -clock DRAM_CLK -max 5.500", text)
-        # A PLL that is not retuned keeps the chips' own figure.
-        self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500",
-                      build.sdram_read_sdc("mister.fast", table, capture_pll(107.38635, 5500)).decode())
+        base, settings = plan["hvio_reconfig"]["base"], plan["hvio_reconfig"]["profiles"]
+        # The nearest VCO period to 6 ns: 5.926 ns in NTSC and 5.783 ns in PAL.
+        self.assertEqual([(setting["n"], setting["m"], setting["c_divs"], setting["capture_high"])
+                          for setting in (base, *settings)],
+                         [(4, 189, [22, 22], 14), (4, 189, [22, 22], 14), (3, 83, [13, 13], 8)])
+        # The bridge writes each setting's high time into the output's C counter, and half duty into the other's.
+        self.assertEqual([setting["c_mask"] for setting in settings], [0b11, 0b11])
+        self.assertEqual([setting["c_bits"][:2] for setting in settings],
+                         [[build._cv_cnt_bits(22), 14 << 8 | 8], [build._cv_cnt_bits(13), 8 << 8 | 5]])
+        timings = build.sdram_capture_timings(pll, table, "t", plan)
+        self.assertEqual([(round(timing.period_ps), round(timing.sample_ps), round(timing.handoff_ps))
+                          for timing in timings], [(9312, 10582, 8042)] * 2 + [(9398, 10482, 8313)])
+        self.assertEqual({(timing.setup, timing.handoff_setup) for timing in timings}, {(2, 1)})
+        # The fit times NTSC. PAL samples the pins 0.100 ns earlier, and the next word leaves the
+        # capture 1.084 ns after the hand-off edge instead of 1.270.
+        self.assertEqual([round(loss, 3) for loss in build.retune_losses(timings)], [0.100, 0.0, 0.0, 0.186])
+        # A hand-off more than a clock after the capture edge loses hold as the clocks stretch.
+        late = build.sdram_capture_timings(pll, capture_table(5), "t", plan)
+        self.assertEqual({timing.handoff_setup for timing in late}, {2})
+        self.assertEqual([round(loss, 3) for loss in build.retune_losses(late)], [0.100, 0.0, 0.0, 0.228])
+        # A PLL that is not retuned has one setting and loses nothing.
+        fixed = build.sdram_capture_timings(capture_pll(107.38635, 6000), table, "t")
+        self.assertEqual(build.retune_losses(fixed), (0.0, 0.0, 0.0, 0.0))
 
-        def refusal(profiles, table=table, pll=pll):
+        def refusal(profiles, pll=pll, table=table):
             return build.sdram_controller_problems(pll, table, profiles, "t")[0]
         self.assertIn("needs its settings in fes/pll_reconfig_profiles.json", refusal(()))
-        self.assertIn("do not share one set of C counters", refusal(capture_settings(NTSC, PAL, common=False)))
-        self.assertIn("faster than the PLL's own", refusal(capture_settings(NTSC, 108.0e6)))
-        # This hand-off, more than a clock after the capture edge, loses hold as the clocks stretch.
-        self.assertIn("half a clock earlier than read_clock 5", refusal(profiles, table=capture_table(5)))
+        self.assertIn("K=1 is faster than the PLL's own setting", refusal(capture_settings(NTSC, 108.0e6)))
+        # Asked for 4.9 ns, NTSC has an edge after DRAM_CLK's and 90 MHz one before it.
+        self.assertIn("K=1 takes the word on another edge than the PLL's own setting",
+                      refusal(capture_settings(NTSC, 90.0e6), pll=capture_pll(107.38635, 4900, retuned=True)))
         # The controller's own output cannot have a phase either.
         late = build.port.CorePll(50.0, (build.port.PllOutput(0, 107.38635, 1000, 50), pll.outputs[1]), (), True,
                                   None, False)
@@ -2222,7 +2266,7 @@ class SdramCaptureTest(unittest.TestCase):
                 (clock,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles, sdram=(b"", table))
                 base = clock.plan["hvio_reconfig"]["base"]
                 vco_ps, divider = 1e12 / base["vco_hz"], base["c_divs"][1]
-                high = clock.plan["hvio_reconfig"]["capture"]["high"]
+                high = base["capture_high"]
                 # The nearest whole VCO period to the phase asked for, both levels at least one.
                 self.assertIn(high, range(1, divider))
                 if high not in (1, divider - 1):
@@ -2239,40 +2283,27 @@ class SdramCaptureTest(unittest.TestCase):
                 self.assertEqual(late_nets(wrapper), [])
         pll = capture_pll(107.38635, 6000, retuned=True)
         (clock,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles, sdram=(b"", capture_table(4.5)))
-        timing = build.sdram_capture_timing(pll, capture_table(4.5), "t", clock.plan)
-        self.assertAlmostEqual(timing.phase_ps, build.retuned_capture_ps(clock.plan))
-        self.assertIn(f"outclk_1 is the SDRAM capture clock: 6000 ps asked for, {timing.phase_ps:.0f} ps built",
-                      "\n".join(build._clock_report(clock, profiles)))
-        # Without a capture clock in the port's table every output is as the port has it.
-        (plain,) = build.core_clocks({"pll": pll}, reconfig_profiles=profiles)
-        self.assertEqual(plain.requests["fes_mister_core_pll_hvio"]["gui_phase_shift1"], "6000")
-        self.assertNotIn("capture", build.render_core_pll_wrapper(pll, plain.plan).decode())
+        self.assertIn("  outclk_1 is the SDRAM capture clock, 6000 ps asked for: "
+                      "setting 0 5926 ps, 14 of its 22 VCO periods; K=0 5926 ps, 14 of its 22 VCO periods; "
+                      "K=1 5783 ps, 8 of its 13 VCO periods", build._clock_report(clock, profiles))
+        # Without a capture clock in the port's table the phase would be lost: refused.
+        with self.assertRaisesRegex(build.PortSpecError, "outclk_1 asks for a phase of 6000 ps"):
+            build.core_clocks({"pll": pll}, reconfig_profiles=profiles)
+        plain = capture_pll(107.38635, 0, retuned=True)
+        (clock,) = build.core_clocks({"pll": plain}, reconfig_profiles=profiles)
+        self.assertNotIn("capture", build.render_core_pll_wrapper(plain, clock.plan).decode())
 
-    def test_a_tree_with_a_capture_plans_its_retunes_with_common_counters(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = nes_shaped_port(directory)
-            nes_profiles(root)
-            self.assertFalse(build.load_reconfig_profiles(root).common_counters)
-            (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
-            self.assertTrue(build.load_reconfig_profiles(root).common_counters)
-
-    def test_a_capture_leaves_a_retuned_pll2_its_own_counters(self):
-        import json
+    def test_a_capture_leaves_a_retuned_pll2_as_its_settings_say(self):
         with tempfile.TemporaryDirectory() as directory:
             root = psx_shaped_port(directory)
-            settings = root / build.RECONFIG_PROFILES_FILE
-            settings.write_text(json.dumps({"first_stage": False, "profiles": json.loads(settings.read_text())}))
             (root / build.PORT_SDRAM).write_text(SDRAM_TABLE + "capture_clock = 1\n")
-            profiles = build.load_reconfig_profiles(root)
-            self.assertFalse(profiles.common_counters)
-            pll2 = build.port.core_plls(root)["pll2"]
-        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
-        self.assertNotEqual(reconfig["profiles"][1]["c_divs"], reconfig["base"]["c_divs"])
-        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
-        # Asked for one set on a PLL that cannot have it, the plan still writes the counters it chose.
-        profiles.common_counters = True
-        reconfig = build.pll_plan(pll2, reconfig_profiles=profiles)["hvio_reconfig"]
-        self.assertTrue(all(setting["c_mask"] == 1 for setting in reconfig["profiles"]))
+            pll, pll2 = build.core_clocks(build.port.core_plls(root), ddram=build.port_ddram(root),
+                                          sdram=build.port_sdram(root),
+                                          reconfig_profiles=build.load_reconfig_profiles(root))
+        self.assertIsNone(pll2.plan["hvio_reconfig"]["capture"])
+        self.assertNotIn("capture_high", pll2.plan["hvio_reconfig"]["base"])
+        self.assertEqual(pll2.requests["fes_mister_core_pll2_hvio"]["gui_duty_cycle0"], "50.0")
+        self.assertNotIn("capture", build.render_core_pll_wrapper(pll2.pll, pll2.plan, pll2.module).decode())
 
     def test_the_capture_fixture_is_a_port_the_shell_builds(self):
         self.assertEqual(build.check_port(CAPTURE), [])
@@ -2290,14 +2321,14 @@ class SdramCaptureTest(unittest.TestCase):
         read = spec.sdc_bytes(sources)[len(sources[build.SDC]):].decode()
         read = read[:read.index("# mister.sdram-capture's reviewed constraints")]
         for line in ("set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs",
-                     "set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data",
+                     "set_input_delay -clock DRAM_CLK -max 7.000 $sdram_data",
                      "set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data",
                      'set sdram_capture_clock [get_clocks -nowarn "${base}|emu|pll|*_outclk1"]',
                      "set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -setup -end 2 -from $sdram_capture -rise_to $sdram_controller",
                      "set_multicycle_path -hold -end 0 -from $sdram_capture -rise_to $sdram_controller",
-                     "sample 10.317 ns after that DRAM_CLK edge", "9.524 ns after the capture edge"):
+                     "sample 12.381 ns after that DRAM_CLK edge", "9.841 ns after the capture edge"):
             self.assertIn(line, read)
         # Nothing on the read is cut or bounded by hand.
         for banned in ("set_false_path", "set_max_delay", "set_min_delay", "set_clock_groups", "$sdram_data -rise_to "
@@ -2321,7 +2352,7 @@ class SdramCaptureTest(unittest.TestCase):
     def test_a_falling_hand_off_keeps_the_default_analysis(self):
         table = capture_table(4.5)
         text = build.sdram_read_sdc("mister.core", table, capture_pll(100.0, 5500)).decode()
-        self.assertIn('fes_sdram_dq_fall\\[*\\]"]', text)
+        self.assertIn('fes_sdram_dq_fall\\[*\\]*"]', text)
         self.assertIn("the controller's falling edge 4.5 clocks after", text)
         self.assertIn("the default analysis from the capture clock to the controller's", text)
         self.assertEqual(text.count("set_multicycle_path"), 2)
@@ -2343,16 +2374,13 @@ class SdramCaptureTest(unittest.TestCase):
                 # A form the shell does not read.
                 ((("rtl/scan.sv", instance, "fes_sdram_capture #(.FALLING(EDGE)) capture\n\t("),), None,
                  "FALLING written as 0 or 1"),
-                ((("rtl/scan.sv", "\t\t.capture_clock(clk_capture),\n", ""),), None, "its four ports"),
-                # The capture clock's phase is one IOPLL's.
-                ((("rtl/pll/pll_0002.v", "126.000000 MHz", "126.123456 MHz"),), None, "built as one IOPLL")):
+                ((("rtl/scan.sv", "\t\t.capture_clock(clk_capture),\n", ""),), None, "its four ports")):
             with self.subTest(message=message), tempfile.TemporaryDirectory() as directory:
                 root = capture_port(directory, edits, table)
                 with self.assertRaisesRegex(build.PortSpecError, message):
                     build.port_spec(root, "mister.core")
-                if "one IOPLL" not in message:
-                    self.assertTrue(any(re.search(message, problem)
-                                        for problem in build.check_reviewed(root, "mister.core")))
+                self.assertTrue(any(re.search(message, problem)
+                                    for problem in build.check_reviewed(root, "mister.core")))
         with tempfile.TemporaryDirectory() as directory:
             second = "wire [15:0] again;\nfes_sdram_capture again_capture (.capture_clock(clk_capture), " \
                      ".clock(clk), .SDRAM_DQ(SDRAM_DQ), .data(again));\n\tfunction automatic [31:0] advance"
@@ -2369,7 +2397,7 @@ class SdramCaptureTest(unittest.TestCase):
         pll, table = capture_pll(107.38635, 6000, retuned=True), capture_table(4.5)
         plan = build.pll_plan(pll, reconfig_profiles=capture_settings(NTSC, PAL), capture=1)
         retuned = build.sdram_read_sdc("mister.fast", table, pll, plan).decode()
-        fall = build.retuned_capture_ps(plan) / 1000
+        fall = build.retuned_capture_ps(plan["hvio_reconfig"]["base"]) / 1000
         harness = r"""
 set base {top}
 set sdram_reference {ref}
@@ -2380,7 +2408,8 @@ set ::size(ref) 1
 set ::size(ctl) 1
 set ::size(cap_clock) 1
 set ::size(cap) 16
-set ::size(word) 16
+set ::word {}
+for {set bit 0} {$bit < 16} {incr bit} {lappend ::word "top|emu|sdram|capture|EDGE.fes_sdram_dq_EDGE\[$bit\]"}
 set ::loads(dq) {top|emu|sdram|capture|fes_sdram_dq_capture[0] top|emu|sdram|capture|fes_sdram_dq_capture[15]}
 set ::loads(cap) {top|emu|sdram|capture|EDGE.fes_sdram_dq_EDGE[3]}
 proc get_collection_size {c} {return $::size($c)}
@@ -2395,7 +2424,7 @@ proc get_clock_info {args} {return [expr {[lindex $args 0] eq "-waveform" ? $::w
 proc get_registers {args} {
     set name [lindex $args end]
     if {$name eq {top|emu|*fes_sdram_dq_capture[*]}} {return cap}
-    if {$name eq {top|emu|*fes_sdram_dq_EDGE[*]}} {return word}
+    if {$name eq {top|emu|*fes_sdram_dq_EDGE[*]*}} {return $::word}
     error "unexpected registers $name"
 }
 proc get_fanouts {c} {return $::loads($c)}
@@ -2411,11 +2440,19 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
                 path = Path(directory) / "read.tcl"
                 path.write_text(harness.replace("EDGE", edge) + prefix + sdc + "foreach call $::calls {puts $call}\n")
                 return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        def word(place, name):
+            return f"lset ::word {place} {{top|emu|sdram|capture|rise.fes_sdram_dq_rise{name}}}\n"
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
+        # A copied bit, beside its copy or under the copy's name only: the same constraints.
+        copied = word(3, "[3]~DUPLICATE") + word(7, "[7]~_Duplicate_1") + \
+            "lappend ::word {top|emu|sdram|capture|rise.fes_sdram_dq_rise[9]~DUPLICATE}\n" \
+            "lappend ::loads(cap) {top|emu|sdram|capture|rise.fes_sdram_dq_rise[9]~DUPLICATE}\n"
+        self.assertEqual(run(copied).stdout, ran.stdout)
+        self.assertEqual(build.FITTER_COPY, signoff_bases.COPY)
         self.assertEqual(ran.stdout.splitlines(), [
             "set_output_delay -clock DRAM_CLK -max 1.500 outs",
-            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -max 7.000 dq",
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to cap_clock",
             "set_multicycle_path -hold -end 0 -from dq -rise_to cap_clock",
@@ -2425,8 +2462,11 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
                 ("set ::size(ref) 0\n", "declares an SDRAM read but forwards no SDRAM clock"),
                 ("set ::size(ctl) 0\n", "SDRAM controller clock not found"),
                 ("set ::size(cap_clock) 2\n", "SDRAM capture clock not found"),
-                ("set ::size(cap) 15\n", "SDRAM capture registers changed"),
-                ("set ::size(word) 0\n", "SDRAM capture registers changed"),
+                ("set ::size(cap) 15\n", "SDRAM capture registers changed: 15 of 16 in the pins, 16 of 16 bits handed on"),
+                ("set ::word {}\n", "SDRAM capture registers changed: 16 of 16 in the pins, 0 of 16 bits handed on"),
+                # A copy of one bit does not stand in for another bit.
+                (word(15, "[14]~DUPLICATE"), "16 of 16 in the pins, 15 of 16 bits handed on"),
+                (word(3, "[3]~retimed"), "a name the shell does not know: .*fes_sdram_dq_rise\\[3\\]~retimed"),
                 ("lappend ::loads(dq) {top|emu|sdram|dq_reg[0]}\n",
                  "reads DRAM_DQ outside the shell's capture: top|emu|sdram|dq_reg\\[0\\]"),
                 ("lappend ::loads(cap) {top|emu|sdram|early[0]}\n",
@@ -2437,7 +2477,7 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
                 self.assertRegex(refused.stderr, message)
         # A retuned PLL's capture clock is taken on its output's fall. The analysis has
         # that a little off the counter's (a duty cycle in whole percents), which every
-        # check of both steps gives up.
+        # check of both steps gives up, beside what it loses in the PLL's worst setting.
         ran = run(f"set ::wave {{0.000 {fall - 0.027:.3f}}}\n", retuned, "fall")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         calls = ran.stdout.splitlines()
@@ -2448,8 +2488,8 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
             "set_clock_uncertainty -add -setup -from cap_clock -to ctl",
             "set_clock_uncertainty -add -hold -from dram -to cap_clock",
             "set_clock_uncertainty -add -hold -from cap_clock -to ctl"])
-        for call in calls[5:]:
-            self.assertAlmostEqual(float(call.rsplit(" ", 1)[1]), 0.027, places=6)
+        for call, lost in zip(calls[5:], (0.100, 0.0, 0.0, 0.186)):
+            self.assertAlmostEqual(float(call.rsplit(" ", 1)[1]), 0.027 + lost, places=6)
         refused = run("set ::wave {0.000 4.656}\n", retuned, "fall")
         self.assertNotEqual(refused.returncode, 0)
         self.assertRegex(refused.stderr, "SDRAM capture clock falls 1.\\d+ ns off its C counter's edge")

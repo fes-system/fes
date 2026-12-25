@@ -617,6 +617,25 @@ constants:
     value: 2
   - name: FesComputerPcxtMonoTintMax
     value: 2
+  # fes.machine.model 1.0: 4 settings words on tag 5, for a core that is a
+  # family of machines. A core names its own models and memory sizes, and
+  # refuses a value above its last one. Words 2 and 3 are reserved and zero.
+  - name: FesComputerMachineModelTag
+    value: 5
+  - name: FesComputerMachineModelWordCount
+    value: 4
+  - name: FesComputerMachineModelModelIndex
+    value: 0
+  - name: FesComputerMachineModelMemoryIndex
+    value: 1
+  - name: FesComputerMachineModelReserved0Index
+    value: 2
+  - name: FesComputerMachineModelReserved1Index
+    value: 3
+  - name: FesComputerMachineModelModelMax
+    value: 15
+  - name: FesComputerMachineModelMemoryMax
+    value: 15
   # fes.rtc.wall-clock 1.0: four binary words, staged in order; word 3
   # applies them. Weekday counts 1 (Sunday) to 7 as the MC146818 does.
   - name: FesComputerWallClockWordCount
@@ -753,3 +772,7 @@ interfaces:
     major: 1
     minor: 0
     capability_bit: 25
+  - id: fes.machine.model
+    major: 1
+    minor: 0
+    capability_bit: 26

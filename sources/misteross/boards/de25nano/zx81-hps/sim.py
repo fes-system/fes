@@ -46,7 +46,7 @@ def prepare(bench, output=None):
     sources = [HERE / "fes_de25_computer.v", HERE / "video.v",
                SHARED_RTL / "fes_computer_mailbox.v",
                ZX81 / "zx81_keyboard.v", SHARED_RTL / "zx81_machine_clock.v",
-               SHARED_RTL / "zx81_machine.sv", *adapted]
+               ZX81 / "zx81_machine.sv", *adapted]
     sources += [Z80 / (name + ".sv") for name in
                 ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")]
     return output, sources
@@ -124,11 +124,12 @@ def run_min_standard():
         SHARED_RTL / "fes_de25_hps_window_control.v",
         COMMON / "rtl/fes_hps_ddr_guard.v",
         COMMON / "rtl/fes_display_cdc.v",
+        COMMON / "rtl/fes_machine_model.sv",
         scanout / "fes_de25_min_session_display.v",
         scanout / "fes_de25_min_scanout.v",
         ZX81 / "zx81_keyboard.v",
         SHARED_RTL / "zx81_machine_clock.v",
-        SHARED_RTL / "zx81_machine.sv",
+        ZX81 / "zx81_machine.sv",
         *adapted,
         *(Z80 / (name + ".sv") for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos")),
     ]

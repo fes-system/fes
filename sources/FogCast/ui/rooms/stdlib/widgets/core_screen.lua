@@ -392,7 +392,7 @@ local function media_word(g)
   if role == "disk" then return "Disk" end
   if role == "cartridge" then return "Cartridge" end
   if role == "hard-disk" then return "Hard disk" end
-  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "floppy" then return systems.floppy_name(spec(), slot.unit) end
   if role == "cd" then return "CD-ROM" end
   if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
@@ -404,7 +404,7 @@ lst.slot_word = function(slot)
   if role == "disk" then return "Disk" end
   if role == "cartridge" then return "Cartridge" end
   if role == "hard-disk" then return "Hard disk" end
-  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "floppy" then return systems.floppy_name(spec(), slot.unit) end
   if role == "cd" then return "CD-ROM" end
   if role == "cassette" then return spec().disk and "Tape" or ((spec().media or ""):match("^%a+") or "Tape") end
   return ""
@@ -420,7 +420,7 @@ lst.slot_lead = function(slot)
   if role == "cassette" then return "Cassette" end
   if role == "cartridge" then return "Cartridge" end
   if role == "hard-disk" then return "Hard disk" end
-  if role == "floppy" then return slot.unit == 2 and "Floppy B:" or "Floppy A:" end
+  if role == "floppy" then return systems.floppy_name(spec(), slot.unit) end
   if role == "cd" then return "CD-ROM" end
   return spec().disk and "Media" or spec().drive or "Cassette"
 end

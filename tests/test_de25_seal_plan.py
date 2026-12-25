@@ -156,18 +156,13 @@ class SelectionTests(unittest.TestCase):
             sp.plan(recipes, head, [('fes.spectrum', 'pentagon')])
 
     def test_plan_carries_the_per_model_package_core_id(self):
-        head = probed(**{'fes.zx81': {'zx81': ids(), 'zx80': ids(), 'ts1000': ids(), 'ts1500': ids()},
+        head = probed(**{'fes.zx81': {None: ids()},
                          'fes.spectrum': {'48': ids(), '128': ids()}, 'fes.menu': {None: ids()}})
-        head['fes.zx81']['package_core_ids'] = {
-            'zx81': 'fes.zx81', 'zx80': 'fes.zx80', 'ts1000': 'fes.ts1000', 'ts1500': 'fes.ts1500'}
         head['fes.spectrum']['package_core_ids'] = {'48': 'fes.spectrum', '128': 'fes.spectrum128'}
         recipes = {k: self.recipes[k] for k in head}
         jobs = sp.plan(recipes, head, [('fes.zx81', None), ('fes.spectrum', '128'), ('fes.menu', None)])
         self.assertEqual([(j['slug'], j['core_id'], j['package_core_id']) for j in jobs], [
-            ('fes.zx81-zx81', 'fes.zx81', 'fes.zx81'),
-            ('fes.zx81-zx80', 'fes.zx81', 'fes.zx80'),
-            ('fes.zx81-ts1000', 'fes.zx81', 'fes.ts1000'),
-            ('fes.zx81-ts1500', 'fes.zx81', 'fes.ts1500'),
+            ('fes.zx81', 'fes.zx81', 'fes.zx81'),
             ('fes.spectrum-128', 'fes.spectrum', 'fes.spectrum128'),
             ('fes.menu', 'fes.menu', 'fes.menu')])
 
@@ -183,11 +178,8 @@ from boards.de25nano.producers import build_menu_package as menu
 from scripts import de25_seal_plan as sp
 
 print(json.dumps([
-    sp.package_core_id(zx81, 'fes.zx81', 'ts1000'),
-    sp.package_core_id(zx81, 'fes.zx81', 'zx80'),
-    sp.package_core_id(spectrum, 'fes.spectrum', '48'),
-    sp.package_core_id(spectrum, 'fes.spectrum', '128'),
-    sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'),
+    sp.package_core_id(zx81, 'fes.zx81', None),
+    sp.package_core_id(spectrum, 'fes.spectrum', 'spectrum'),
     sp.package_core_id(menu, 'fes.menu', None),
 ]))
 '''
@@ -195,8 +187,7 @@ print(json.dumps([
             [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), [
-            'fes.ts1000', 'fes.zx80', 'fes.spectrum', 'fes.spectrum128',
-            'fes.spectrum-plus3', 'fes.menu'])
+            'fes.zx81', 'fes.spectrum', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})
@@ -470,10 +461,9 @@ if seal_result_is_complete {result}; then echo BLOCK; else echo PROCEED; fi
 
 
 def scope_head():
-    family = {model: ids() for model in ('zx81', 'zx80', 'ts1000', 'ts1500')}
     return probed(**{
         'fes.menu': {None: ids()},
-        'fes.zx81': family, 'fes.zx80': family, 'fes.ts1000': family, 'fes.ts1500': family,
+        'fes.zx81': {None: ids()},
         'fes.c64': {'pal': ids()},
         'fes.spectrum': {'48': ids(), '128': ids(), 'plus3': ids(), 'pentagon': ids()},
         'fes.atari-st': {'520st': ids()},
@@ -491,12 +481,12 @@ class PrScopeTests(unittest.TestCase):
         jobs, scope = sp.plan_pr(self.recipes, self.head, paths, **kwargs)
         return jobs, scope
 
-    def test_zx81_producer_plans_one_model(self):
+    def test_zx81_producer_plans_its_one_package(self):
         jobs, scope = self.jobs([
             'sources/misteross/boards/de25nano/producers/build_zx81_package.py',
             'sources/misteross/tests/test_build_de25_zx81_package.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.zx81', 'zx81')])
-        self.assertEqual(jobs[0]['slug'], 'fes.zx81-zx81')
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.zx81', None)])
+        self.assertEqual(jobs[0]['slug'], 'fes.zx81')
         self.assertFalse(scope['capped'])
         self.assertEqual(len(scope['selection']), 1)
 

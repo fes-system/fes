@@ -35,6 +35,7 @@ enum class ProgrammingProfile {
 	de25_linux_computer_v1,
 	de25_linux_static_computer_v1,
 	de25_mister_shell_v1,
+	de25_core,
 };
 
 struct CoreDriverContext {

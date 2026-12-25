@@ -14,9 +14,10 @@ For a physical reference, Fabien Sanglard measured **26 FPS on a 100 MHz non-MMX
 
 ## Reproduce the checks
 
-The optional [FES AT System BIOS](../fes-pc386/firmware/fes_at/README.md)
-uses `python3 cores/fes-pcp5/sim/at_system.py --fes-bios probe` for its
-POST, Setup and boot disk checks. The production ROM remains the default.
+The DE25 package links the [FES AT System BIOS](../fes-pc386/firmware/fes_at/README.md)
+and FES Super VGA BIOS by default. Run
+`python3 cores/fes-pcp5/sim/at_system.py --fes-bios probe` to check POST,
+Setup and disk boot with the packaged ROM pair.
 
 Run these from `sources/misteross`. The first command needs a C++ compiler, make and Verilator. The optional oracle uses the project's pinned Bochs sources configured as a pre-MMX Pentium.
 
@@ -72,7 +73,7 @@ The combined `a62a995bbc` build ran original Quake's short quit control through 
 
 The full timedemo on `a62a995bbc` scored 5.0 FPS in 195.0 guest seconds with Sound Blaster audio and returned to the FreeCOM prompt. Over the same 969 frame intervals it used 15.86% more clocks than `0ff834ef`. The `--clock performance` profile targets 111.904762 MHz and was not used for this measurement. [Full fixed-clock comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#full-timedemo-and-dos-return-on-the-combined-build)
 
-The `PCP5_HIGH_CLOCK` RTL stages U/V decode before issue and registers instruction translations by page while reusing warm translations. The engine and the memory unit meet through registers in both directions, so a memory transfer takes two clocks longer than its Pentium count and no combinational path crosses between the two. The fes.pcp5 package runs this RTL at the `c51hc` profile, 61.437908 MHz; the `c48` profile, 65.277778 MHz, is fitted as its margin check. The opt-in `target100` profile selects 101.075269 MHz with the same RTL and audio clock. The default simulation profile, `bringup`, remains 61.437908 MHz without it. Run the focused suite with `CLOCK_PROFILE=c48` (or `target100`) and use the same option on the Quake span targets. These simulations do not verify FPGA timing. [100 MHz timing lane](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#100-mhz-timing-lane)
+The `PCP5_HIGH_CLOCK` RTL stages U/V decode before issue and registers instruction translations by page while reusing warm translations. The engine and the memory unit meet through registers in both directions, so a memory transfer takes two clocks longer than its Pentium count and no combinational path crosses between the two. The fes.pcp5 package runs this RTL at the `c48` profile, 65.277778 MHz. The opt-in `target100` profile selects 101.075269 MHz with the same RTL and audio clock. The default simulation profile, `bringup`, remains 61.437908 MHz without it. Run the focused suite with `CLOCK_PROFILE=c48` (or `target100`) and use the same option on the Quake span targets. These simulations do not verify FPGA timing. [100 MHz timing lane](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#100-mhz-timing-lane)
 
 1. Recover steady-state fetch throughput at 61.437908 MHz. Before the data-refill change, the registered successor window reduced the paged paired 16-pixel replay from 894 clocks to 866. [Fetch-window comparison](../../../../docs/validation/2026-12-02-pcp5-quake-host/summary.md#registered-successor-window)
 2. Seal the executable board and run two fresh audible 969-frame demos and a muted control on J8G. The acceptance driver captures HDMI, reads the saved DOS console and verifies kit restore. [Benchmark protocol](../../../../docs/validation/2026-12-02-de25-pcp5-quake-control/summary.md)

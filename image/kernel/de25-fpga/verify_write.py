@@ -21,6 +21,17 @@ def function(source):
     return containment_helper(text) + text[start:text.index('\nstatic int s10_ops_write_complete', start)]
 
 
+def buffer_parts(source):
+    """The buffer size as the preprocessor picks it, and the function that fills a buffer with the write loop."""
+    text = source.decode()
+    start = text.rindex('#if IS_ENABLED(CONFIG_FES_DE25_DMA_PLATFORM)', 0, text.index('#define NUM_SVC_BUFS'))
+    size = text[start:text.index('\n/* Indicates buffer is in use', start)]
+    start = text.index('static int s10_send_buf(struct')
+    send = text[start:text.index('\n/*', start)]
+    start = text.index('static int s10_ops_write(struct')
+    return size, send + '\n' + text[start:text.index('\nstatic int s10_ops_write_complete', start)]
+
+
 def containment_helper(text):
     marker = 'static void s10_contain_failed_request('
     if marker not in text:
@@ -96,11 +107,24 @@ def main():
     disabled_result = subprocess.run([str(disabled.resolve()), 'positive'], check=True,
                                      capture_output=True, timeout=5)
     (args.output / 'disabled.log').write_bytes(disabled_result.stdout + disabled_result.stderr)
+    size, body = buffer_parts(patched)
+    (args.output / 'buffer-size.h').write_text(size)
+    (args.output / 'buffer-function.c').write_text(body)
+    harness = args.output / 'buffer-test.c'
+    harness.write_bytes((LANE / 'buffer_test.c').read_bytes())
+    buffers = {}
+    for label, flags in [('buffers', []), ('buffers-disabled', ['-DCONFIG_FES_DE25_DMA_PLATFORM=0'])]:
+        selected = args.output / label
+        subprocess.run([*command[:6], str(harness), '-o', str(selected), *flags], check=True)
+        proof = subprocess.run([str(selected.resolve())], check=True, capture_output=True, timeout=10)
+        (args.output / (label + '.log')).write_bytes(proof.stdout + proof.stderr)
+        buffers[label] = proof.stdout.decode().splitlines()
+        print(f'{label}: ' + '; '.join(buffers[label]))
     report = {'classification': 'actual pinned write function; injected service and clock',
               'kernel_revision': identity['kernel_revision'], 'manager': identity['files'][name],
               'patch_sha256': identity['patch_sha256'], 'command': command,
               'control': control_result, 'disabled_profile_positive': 'passed', 'cases': result.stdout.decode().splitlines(),
-              'containment_modes': modes,
+              'containment_modes': modes, 'buffers': buffers,
               'hardware_access': False, 'whole_programming_bound': False,
               'sdm_dma_quiescence': False,
               'sha256': {p.name: digest(p.read_bytes()) for p in args.output.iterdir() if p.is_file()}}

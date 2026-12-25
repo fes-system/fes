@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
@@ -107,6 +108,97 @@ func TestCoreOptionTargetsAndProtectedWords(t *testing.T) {
 		b.SetCoreOptionRecords([]corecatalog.CoreRecord{r})
 		if len(b.CoreOptionTargets()) != 0 {
 			t.Errorf("offered %s", name)
+		}
+	}
+}
+
+// A family core's own options pick the model and memory size. The same title
+// can be another model without touching its saved record.
+func TestMachineModelOptions(t *testing.T) {
+	schema := coreoptions.Schema{Layout: "fes.machine.model", Options: []coreoptions.Option{
+		{Group: "Machine", Key: "model", Word: 0, Label: "Model", Help: "Which machine to be.", Default: "first",
+			Choices: []coreoptions.Choice{{ID: "first", Label: "First", Value: 0}, {ID: "second", Label: "Second", Value: 1}}},
+		{Group: "Machine", Key: "memory", Word: 1, Label: "Memory", Help: "How much memory it has.", Default: "small",
+			Choices: []coreoptions.Choice{{ID: "small", Label: "Small", Value: 0}, {ID: "large", Label: "Large", Value: 1}}},
+	}}
+	if err := schema.Validate(); err != nil || !validMachineOptions(schema) {
+		t.Fatalf("family options refused: %v", err)
+	}
+	target := coreoptions.Target{CoreID: "fes.zx81", GameID: "maze", Schema: schema}
+	var profiles coreoptions.Profiles
+	pinOption(t, &profiles, target, coreoptions.Core, "memory", "large")
+	pinOption(t, &profiles, target, coreoptions.Game, "model", "second")
+	for game, want := range map[string][]uint16{"maze": {1, 1, 0, 0}, "other": {0, 1, 0, 0}} {
+		target.GameID = game
+		s := launchSettings{target: target, profiles: profiles}
+		words := s.machineWords(schema.Layout, computer.MachineModelDefaults())
+		if !slices.Equal(words, want) {
+			t.Fatalf("%s: words %v, want %v", game, words, want)
+		}
+		s.removeOverrides(words)
+		if !slices.Equal(words, computer.MachineModelDefaults()) {
+			t.Fatalf("%s: Stop kept the overrides: %v", game, words)
+		}
+	}
+	for tape, want := range map[string]uint16{
+		"": 1, "fesdata3/games/zx81/Maze.O": 1, "fesdata3/games/zx80/maze.p": 1, "fesdata3/games/zx81/maze.p": 0,
+	} {
+		s := launchSettings{target: target, profiles: profiles}
+		s.target.GameID = "maze"
+		saved := []uint16{2, 0, 0, 0}
+		words := s.mediaModel(&selectedProgram{identity: fabricmodel.PackageIdentity{CoreID: "fes.zx81"}}, tape, s.machineWords(schema.Layout, saved))
+		if !slices.Equal(words, []uint16{want, 1, 0, 0}) {
+			t.Errorf("tape %q: words %v, want model %d", tape, words, want)
+		}
+		if s.removeOverrides(words); !slices.Equal(words, saved) {
+			t.Errorf("tape %q: Stop kept %v", tape, words)
+		}
+	}
+	snapshot := func(size int) []byte {
+		data := make([]byte, size)
+		data[24] = 0x80 // SP in RAM
+		_, stream, err := computer.ConvertSpectrumSNA(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	for _, tc := range []struct {
+		path, format string
+		data         []byte
+		saved, want  uint16
+	}{
+		{"", "", nil, 1, 1},
+		{"fesdata3/games/spectrum/a.tap", packagestore.SpectrumTapeFormat, nil, 1, 1},
+		{"fesdata3/games/spectrum128/a.tap", packagestore.SpectrumTapeFormat, nil, 0, 1},
+		{"fesdata3/games/pentagon/a.dsk", packagestore.SpectrumDiskFormat, nil, 0, 3},
+		{"fesdata3/games/spectrum/a.dsk", packagestore.SpectrumDiskFormat, nil, 0, 2},
+		{"fesdata3/games/spectrum/a.sna", packagestore.SpectrumSnapshotFormat, snapshot(49179), 0, 0},
+		{"fesdata3/games/spectrum/b.sna", packagestore.SpectrumSnapshotFormat, snapshot(131103), 0, 1},
+		{"fesdata3/games/spectrum/b.sna", packagestore.SpectrumSnapshotFormat, snapshot(131103), 3, 3},
+	} {
+		program := &selectedProgram{identity: fabricmodel.PackageIdentity{CoreID: "fes.spectrum"}, media0Format: tc.format, tape: tc.data}
+		var s launchSettings
+		saved := []uint16{tc.saved, 0, 0, 0}
+		words := s.mediaModel(program, tc.path, saved)
+		if words[0] != tc.want {
+			t.Errorf("%q over model %d: model %d, want %d", tc.path, tc.saved, words[0], tc.want)
+		}
+		if s.removeOverrides(words); words[0] != tc.saved {
+			t.Errorf("%q: Stop kept model %d", tc.path, words[0])
+		}
+	}
+	for name, mutate := range map[string]func(*coreoptions.Schema){
+		"reserved word":   func(s *coreoptions.Schema) { s.Options[1].Word = 2 },
+		"value past 15":   func(s *coreoptions.Schema) { s.Options[0].Choices[1].Value = 16 },
+		"nonzero default": func(s *coreoptions.Schema) { s.Options[0].Default = "second" },
+	} {
+		bad := schema
+		bad.Options = slices.Clone(schema.Options)
+		bad.Options[0].Choices = slices.Clone(schema.Options[0].Choices)
+		mutate(&bad)
+		if validMachineOptions(bad) {
+			t.Errorf("accepted %s", name)
 		}
 	}
 }

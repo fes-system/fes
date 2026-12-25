@@ -776,7 +776,11 @@ func (h *MultiHost) stepChannel(ch int, now time.Time) {
 		s.pinging = false
 		s.completeSplit = false
 		s.waitingSplit = false
-		s.fault = fmt.Errorf("dwc2: ch %d addr=%d ep=%#x fatal hcint=%#x", ch, s.ownerAddr, s.ep.Address, ints)
+		if ints&(1<<3) != 0 {
+			s.fault = fmt.Errorf("dwc2: ch %d addr=%d ep=%#x %w (hcint=%#x)", ch, s.ownerAddr, s.ep.Address, usb.ErrStall, ints)
+		} else {
+			s.fault = fmt.Errorf("dwc2: ch %d addr=%d ep=%#x fatal hcint=%#x", ch, s.ownerAddr, s.ep.Address, ints)
+		}
 		if !s.ep.In() && s.outPending {
 			s.outPending = false
 			s.outErr = s.fault

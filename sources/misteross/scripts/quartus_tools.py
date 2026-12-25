@@ -327,6 +327,11 @@ LEASE_POOLS = {
         "lite": (canonical_slot("lite", 1), canonical_slot("lite", 2),
                  "/tmp/lander-quartus-lite.lock"),
     },
+    # Rented 128 GB server; its pool file is scripts/build-host/quartus-pool.toml.
+    "fes-hetzner": {
+        "pro": tuple(canonical_slot("pro", n) for n in range(1, 5)),
+        "lite": tuple(canonical_slot("lite", n) for n in range(1, 5)),
+    },
     # On-demand GCE c3d-standard-16 burst host (64 GB / ~62 GiB usable RAM).
     "fes-gcp-burst": {
         "pro": (canonical_slot("pro", 1), canonical_slot("pro", 2)),
@@ -350,11 +355,13 @@ DEFAULT_PRO_FIT_PEAK_GIB = 12
 HOST_PEAK_RSS_GIB = {
     "chip-30x0-ai-dev": {"pro": 9, "lite": 6},
     "powerboat": {"pro": 26, "lite": 6},
+    "fes-hetzner": {"pro": 26, "lite": 6},
     "fes-gcp-burst": {"pro": 26, "lite": 6},
 }
 # Each host's RAM and what it keeps back for everything else. See
 # docs/design/quartus-hosts.md. tests/test_quartus_lease.py checks the pools.
-HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 20), "fes-gcp-burst": (62, 8)}
+HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 20), "fes-hetzner": (124, 12),
+                "fes-gcp-burst": (62, 8)}
 
 
 @dataclass(frozen=True)
@@ -1308,7 +1315,7 @@ def _command_start(command: list[str]) -> int | None:
 
 
 # The hosts with a licensed Quartus, under the names ssh reaches them by.
-QUARTUS_HOSTS = {"powerboat", "chip-30x0-ai-dev", "fes-build-3090", "fes-gcp-burst"}
+QUARTUS_HOSTS = {"powerboat", "chip-30x0-ai-dev", "fes-build-3090", "fes-hetzner", "fes-gcp-burst"}
 
 
 def _ssh_to_quartus_host(texts: list[str]) -> bool:

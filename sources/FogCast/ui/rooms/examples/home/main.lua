@@ -1130,7 +1130,16 @@ local function draw_games(grid)
   footer(grid, "A Play  Y Info  X A-Z  LB/RB Tab  B Back" .. total, painted.name)
 end
 
-local function tile_body(grid, L, i, y, accent)
+-- A game count line in w: all of it, or else the number alone. Text cut short
+-- would show another number ("1..." for 120 games).
+local function count_in(grid, line, w)
+  if retro.measure(grid, line, 8, "pixel") <= w then return line end
+  line = string.gsub(line, " yet$", "")
+  if retro.measure(grid, line, 8, "pixel") <= w then return line end
+  return string.match(line, "^%d+%+?") or "0"
+end
+
+local function tile_body(grid, L, i, y, accent, games)
   local t, tile, x, tw, s = th(), shown[i], L.items[i].x, L.tw, grid.scale
   retro.bevel(grid, x, y, tw, TILE_H)
   retro.rect(grid, x + 2, y + 2, tw - 4, 3, accent)
@@ -1150,12 +1159,14 @@ local function tile_body(grid, L, i, y, accent)
   for n, line in ipairs(lines) do
     retro.text(grid, line, x + 4, y + 36 + (n - 1) * 11, { color = t.on_accent, on = "raised" })
   end
-  local sub = tile.family and (F.games(tile.family) or "") or ""
-  -- FES cores are the norm; only a family with a MiSTer port is badged.
+  -- FES cores are the norm; only a family with a MiSTer port is badged. The
+  -- badge gives way to a number too long to stand beside it.
   local badge = tile.port and (tile.native and "+PORT" or "PORT") or ""
-  local bw = badge ~= "" and retro.measure(grid, badge, 8, "pixel") + 4 or 0
-  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = tw - bw - 8 })
-  if badge ~= "" then
+  local w = tw - 8
+  local beside = badge ~= "" and w - 4 - retro.measure(grid, badge, 8, "pixel") or w
+  local sub = count_in(grid, games, beside)
+  retro.text(grid, sub, x + 4, y + 60, { face = "pixel", color = t.bevel_dark, on = "raised", dim = true, max_w = w })
+  if badge ~= "" and retro.measure(grid, sub, 8, "pixel") <= beside then
     retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, on = "raised", dim = true, align = "right" })
   end
   hit(grid, "tile:" .. i, x, y, tw, TILE_H)
@@ -1179,7 +1190,7 @@ local function draw_tile(grid, L, i, y, accent)
     if tile.family.art.core_icon then painted.icons[tile.family] = icon end
   end
   local key = "tile|" .. wall_generation .. "|" .. class_i .. "|" .. i .. "|" .. y .. "|" .. sub .. "|" .. icon
-  gfx.segment(key, tile_body, grid, L, i, y, accent)
+  gfx.segment(key, tile_body, grid, L, i, y, accent, sub)
   if not in_rail and i == wall_i and not in_menu then focus(grid, L.items[i].x, y, L.tw, TILE_H) end
 end
 

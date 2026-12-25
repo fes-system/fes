@@ -78,7 +78,7 @@ class RemoteBuildTest(unittest.TestCase):
 
     def test_it_uses_a_local_host_and_copies_the_package_back(self):
         options, script = self.command()
-        self.assertIn("--no-burst", options)  # Cloud time needs Deano's word.
+        self.assertNotIn("--burst", options)  # Cloud time needs Deano's word.
         for name, value in (("--host", "auto"), ("--commit", "1" * 40), ("--cap-minutes", "120"),
                             ("--fetch", "/store/tmp/result"), ("--needs-vendor", "de25")):
             self.assertEqual(options[options.index(name) + 1], value)
@@ -196,9 +196,10 @@ class NightlyTest(unittest.TestCase):
 
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
-        receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
-                                                 families=self.families,
-                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
+        receipt.write_bytes(nightly.encoded(dict(dict(main=self.sha, producers_sha=self.sha,
+                                                      families=self.families,
+                                                      run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1"),
+                                                 **getattr(self, "receipt_extra", {}))))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
     def requests(self):
@@ -266,6 +267,21 @@ class NightlyTest(unittest.TestCase):
         self.manifest = dict(COMPATIBLE, build={"revision": self.sha})
         self.run_batch()
         self.assertTrue(all("package_revision" not in r for _b, r in self.requests()))
+
+    def test_fes_nightly_requests_name_no_distribution(self):
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all("distribution" not in r for _b, r in self.requests()))
+
+    def test_a_distribution_request_names_the_pins_of_its_candidates_receipt(self):
+        self.receipt_extra = dict(
+            run_url="https://github.com/fes-system/fes-distribution/actions/runs/2/attempts/1",
+            fes_run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1", distribution="d" * 40)
+        # The distribution checkout has moved on since; the receipt's pins built the candidate.
+        self.patch(nightly, "distribution_commit", return_value="e" * 40)
+        self.run_batch()
+        self.assertTrue(self.requests())
+        self.assertTrue(all(r["distribution"] == "d" * 40 for _b, r in self.requests()))
 
     def pin_family(self, commit="c" * 40, assembled="a" * 40, fes_ref="1" * 40):
         """Pin a native family 'demo' whose one core builds in a fake assembled tree."""

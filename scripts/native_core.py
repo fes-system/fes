@@ -49,6 +49,7 @@ REGISTRY = "config/core-recipes.toml"
 RECORD = "native-core-assembly.json"
 CONTRACT = "fes/core.toml"
 MAKEFILE = "fes/core.mk"
+SMOKE_ROM = "cores/fes-{family}/fes/smoke.rom"
 # Repository files that are not part of the fes tree and are not copied.
 IGNORED = re.compile(r"(README[^/]*|LICEN[CS]E[^/]*|COPYING[^/]*|NOTICE[^/]*|AGENTS\.md|CLAUDE\.md|"
                      r"\.gitignore|\.gitattributes|\.github/.*)")
@@ -233,6 +234,34 @@ def assemble(fes, repo, commit, output):
     return record
 
 
+def smoke_rom(package, scratch):
+    """The ROM image the kit smoke uploads for a sealed native package, or None.
+
+    A family whose real ROM is the user's can keep a free image of its own at
+    SMOKE_ROM. It comes from the commit in the package's [source] table, so it
+    is the one that belongs to the packaged core. An image smaller than the
+    core's ROM is repeated to fill it.
+    """
+    with tarfile.open(package) as archive:
+        manifest = tomllib.loads(archive.extractfile("manifest.toml").read().decode("utf-8"))
+    source, rom = manifest.get("source", {}), manifest.get("rom")
+    prefix = cores.NATIVE_REPOSITORY.format(family="")
+    if rom is None or not source.get("repository", "").startswith(prefix):
+        return None
+    work = Path(scratch) / "family"
+    work.mkdir()
+    tree, family = read_family(source["repository"], source["revision"], work)
+    core, path = manifest["core"]["id"], SMOKE_ROM.format(family=family["family"])
+    if core not in family["cores"]:
+        raise AssemblyError(f"{source['repository']} at {source['revision']} does not list {core}")
+    if path not in tree:
+        return None
+    image = _blob(work, source["revision"], path)
+    if not image or rom["source_size"] % len(image):
+        raise AssemblyError(f"{path}: {len(image)} bytes do not fill the {rom['source_size']} byte ROM of {core}")
+    return image * (rom["source_size"] // len(image))
+
+
 def simulation_matrix(pinned, ci_families, tier="full"):
     """Nightly simulation jobs for the pinned families: one row per make target.
 
@@ -290,12 +319,21 @@ def main(argv=None):
     plan = sub.add_parser("ci-plan", help="a family repository's CI jobs at one commit (JSON)")
     plan.add_argument("--repo", required=True, help="family repository URL or path")
     plan.add_argument("--commit", required=True, help="40-hex family commit")
+    smoke = sub.add_parser("smoke-rom", help="write the kit smoke's ROM for a sealed package, if its family has one")
+    smoke.add_argument("--package", type=Path, required=True, help="sealed .fcore")
+    smoke.add_argument("--output", type=Path, required=True, help="ROM file; not written when there is none")
     sims = sub.add_parser("simulations", help="nightly simulation jobs for the pinned families (JSON)")
     sims.add_argument("--registry", type=Path, default=cores.REGISTRY, help="config/cores.toml")
     args = parser.parse_args(argv)
     try:
         if args.command == "ci-plan":
             print(json.dumps(ci_plan(args.repo, args.commit), sort_keys=True))
+            return 0
+        if args.command == "smoke-rom":
+            with tempfile.TemporaryDirectory(prefix="native-smoke-rom-") as scratch:
+                image = smoke_rom(args.package, scratch)
+            if image is not None:
+                args.output.write_bytes(image)
             return 0
         if args.command == "simulations":
             sys.path.insert(0, str(cores.ROOT))

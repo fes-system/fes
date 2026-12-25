@@ -544,7 +544,9 @@ A DE25 Spectrum or Atari ST package uses the same selection, readiness and
 envelope, but nothing is linked: it requires `fes.fabric.firmware-upload` 1.0,
 the kit stages the selected ROM itself, and the runtime uploads it while the
 machine is held. The returned receipt names the package's unchanged payload as
-the programmed image.
+the programmed image. When the package also declares `fes.media.ata-disk`, the
+entry's hard disk and floppies launch with the ROM. A package with a linked ROM
+and a hard disk is refused.
 
 Format-3 selection is not tied to one machine. A `fes.computer` 1.0 package
 such as `fes.apple2` declares one `firmware` ROM (`apple2-firmware`, 16 KiB)
@@ -573,18 +575,19 @@ package version 0.4.0: BASIC 8 KiB, KERNAL 8 KiB, character ROM 4 KiB, then
 1541 drive ROM 16 KiB; versions 0.2.0/0.3.0 declare 20 KiB and 0.1.0 declares
 16 KiB). The selected package declares the exact required size
 and role `disk` for `fes.media.c64-disk` 1.0: exactly 174,848 bytes, `.d64`,
-media unit 0, read only. The Spectrum models bind `spectrum-firmware` (16 KiB,
-`fes.spectrum`), `spectrum128-firmware` (32 KiB, `fes.spectrum128`),
-`spectrum-plus3-firmware` (64 KiB, `fes.spectrum-plus3` 0.5.0) or `pentagon-firmware`
-(48 KiB, `fes.pentagon` 0.5.0: 128, 48 BASIC, then TR-DOS), and role `cassette`
+media unit 0, read only. `fes.spectrum` binds the 160 KiB `spectrum-firmware`
+(48K, 128K, +3, then Pentagon ROMs; one model's file on its own fills its part),
+and role `cassette`
 for `fes.media.spectrum-tape` 2.0: a `.tzx`, `.tap`, `.pzx` or `.csw` image of
 up to 32 MiB, media unit 0, converted to the unit's PZX stream when it is
-inserted. `fes.pentagon` also has role `disk` for `fes.media.spectrum-disk` 1.0
-with `fes.media.spectrum-disk-trdos`: a `.trd` or `.scl` image of up to 1 MiB,
-media unit 1, converted to the unit's raw track image; launched, it boots
-through TR-DOS. `fes.spectrum-plus3` has role `disk` for the same unit with
-`fes.media.spectrum-disk-plus3`: a standard or extended `.dsk` of up to 1 MiB;
-launched, the +3 menu's Loader boots it. `fes.zx81` on `fes.computer` uses the same
+inserted. Role `disk` is `fes.media.spectrum-disk` 1.0, media unit 1, converted
+to the unit's raw track image and at most 1 MiB. The two controllers the package
+declares name the formats: `fes.media.spectrum-disk-trdos` a `.trd` or `.scl`,
+which makes the title a Pentagon and boots through TR-DOS, and
+`fes.media.spectrum-disk-plus3` a standard or extended `.dsk`, which makes it a
++3 and boots through the menu's Loader. The earlier one-model packages
+(`fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`) bind their own firmware
+and declare at most one controller. `fes.zx81` on `fes.computer` uses the same
 role `cassette` for `fes.media.zx81-tape` 1.0: 1..16,384 bytes, `.p`, media
 unit 0. A previously saved `blob` selection for that package still launches.
 Persist a Spectrum or ZX81 selection with role `cassette`:
@@ -1305,6 +1308,10 @@ reads it. A writable disk keeps its saved image under the
 game and its own base image, whichever drive holds it; the runtime saves it
 before a swap or eject and at Stop. A write-protected disk binds no saved
 image.
+
+A package that also declares `fes.media.pc-floppy-adf` has an Amiga's drives,
+DF0: and DF1: on the same units. Both take an `.adf` of exactly 901,120 bytes
+and no PC image, and a PC's drives take no ADF.
 
 ```sh
 fogcast --api http://127.0.0.1:8787 --json core-entry 'MS-DOS 6.22 setup' PACKAGE_ID floppy DISK1_MEDIA_ID

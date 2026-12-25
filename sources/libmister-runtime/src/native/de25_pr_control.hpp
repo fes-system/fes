@@ -4,7 +4,6 @@
 
 #include "libmister-runtime/runtime.h"
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -68,7 +67,7 @@ private:
 	std::uint32_t sequence_ = 0;
 	std::uint64_t deadline_ = 0;
 	std::uint64_t last_time_ = 0;
-	std::chrono::steady_clock::time_point wall_deadline_;
+	std::uint64_t wall_deadline_ns_ = 0;
 };
 } // namespace native
 } // namespace mister

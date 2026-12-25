@@ -461,9 +461,9 @@ void paged_packet_line_crossing() {
     const unsigned second=1+body, third=1+2*body;
     // Each pass after the first finds every line in the instruction cache.
     // The line after the next is read while pc is still a line short of it,
-    // and completes the packet after a single instruction as it arrives.
+    // and completes the packet after an instruction or a pair as it arrives.
     std::cout<<"warm line-crossing pass: "<<retired_at[third]-retired_at[second]<<" clocks\n";
-    check(retired_at[third]-retired_at[second]==11,
+    check(retired_at[third]-retired_at[second]==10,
           "a warm packet waited more than a clock for the line after the next");
 }
 
@@ -2852,6 +2852,190 @@ void string_move_random(unsigned seed) {
         }
 }
 
+// Clocks a warm loop takes per iteration, its first instruction at each
+// offset of a line in turn: one for each pair or lone instruction and one for
+// the taken branch, whichever line the bytes lie in. Offsets not named in
+// slower take that; those named take the clocks more given.
+void warm_loop_clocks() {
+    struct Shape { const char* name; unsigned clocks; std::vector<uint8_t> body; std::vector<std::array<unsigned,3>> slower; };
+    const std::vector<uint8_t> add6={0x81,0xc3,1,0,0,0};             // ADD EBX,1
+    std::vector<uint8_t> sevens, sixteens;
+    for (unsigned n=0;n<4;++n) { sevens.insert(sevens.end(),add6.begin(),add6.end()); sevens.push_back(0x42); }
+    for (unsigned n=0;n<3;++n) {                                     // CMP [5000h],1 and ADD EBX,1: a pair of sixteen bytes
+        sixteens.insert(sixteens.end(),{0x81,0x3d,0,0x50,0,0,1,0,0,0});
+        sixteens.insert(sixteens.end(),add6.begin(),add6.end());
+    }
+    const std::vector<Shape> shapes={
+        {"alone",2,{},{}},
+        {"four adds",4,{0x01,0xd8,0x01,0xda,0x01,0xd8,0x01,0xda},{}},
+        {"a load",4,{0xa1,0,0x50,0,0,0x01,0xc3},{}},
+        {"seven-byte pairs",6,sevens,{{10,15,1}}},
+        {"sixteen-byte pairs",6,sixteens,{{1,5,2},{6,6,1},{7,13,2},{14,15,3}}}};
+    for (const auto& shape : shapes) for (unsigned offset=0;offset<16;++offset) {
+        unsigned taken[2];
+        for (unsigned r=0;r<2;++r) {
+            Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+                     0x66,0xea,0,1,0,0,8,0});
+            constexpr unsigned start=0x3000;
+            string_entry(m,start);
+            std::vector<uint8_t> code={0xb9,uint8_t(r ? 30 : 10),0,0,0};
+            code.insert(code.end(),16+offset-code.size(),0x90);
+            code.insert(code.end(),shape.body.begin(),shape.body.end());
+            code.push_back(0x49);                                    // DEC ECX; JNZ; HLT
+            code.insert(code.end(),{0x75,uint8_t(16+offset-code.size()-2),0xf4});
+            put_code(m,start,code);
+            while (!m.cpu.stopped) m.tick();
+            taken[r]=m.clocks;
+        }
+        unsigned expected=shape.clocks;
+        for (const auto& s : shape.slower) if (offset>=s[0] && offset<=s[1]) expected+=s[2];
+        if (taken[1]-taken[0]!=20*expected) {
+            std::cerr<<"warm loop, "<<shape.name<<", offset "<<offset<<": "<<(taken[1]-taken[0])/20.0<<" clocks, not "<<expected<<"\n";
+            throw std::runtime_error("a warm loop waited for instruction bytes");
+        }
+    }
+}
+
+// A committed x87 store has no reply. The instruction after it runs into a
+// page not yet translated, which must still be asked for.
+void x87_commit_before_page_end(unsigned bytes) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    std::vector<uint8_t> code={0xdb,0xe3};                           // FNINIT
+    code.insert(code.end(),{0xdb,0x05,0x00,0x50,0,0});               // FILD [5000h]
+    code.insert(code.end(),{0xdb,0x15,0x04,0x50,0,0});               // FIST [5004h], which brings its line in
+    code.insert(code.end(),24,0x90);
+    code.insert(code.end(),{0xdb,0x1d,0x04,0x50,0,0});               // FISTP [5004h]
+    const unsigned start=0x11000-bytes-unsigned(code.size());
+    code.insert(code.end(),{0xb8,0x78,0x56,0x34,0x12,0xf4});         // MOV EAX,12345678h; HLT
+    string_entry(m,start);
+    m.put_dword(0x5000,77);
+    put_code(m,start,code);
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<64;++i) m.tick();
+    check(m.reg(0)==0x12345678 && m.dword(0x5004)==77,"an instruction across a page end after an x87 store was lost");
+}
+
+// Programs of instructions one to ten bytes long, x87 pairs, jumps over
+// junk, calls, returns and stores into later instructions, run a few times
+// over with holds and slow memory, against a model of the same program.
+void fetch_random(unsigned seed) {
+    std::mt19937 random(seed);
+    const auto pick=[&](unsigned n){return unsigned(random()%n);};
+    constexpr unsigned data=0x5000, words=64, stack=0x7000;
+    const unsigned start=0x11000-pick(0x600), passes=1+pick(4);
+    constexpr unsigned regs[6]={0,2,3,5,6,7};
+    enum Kind {Inc,AddByte,AddWord,Move,Xor,Store,Load,Branch,Jump,X87,Patch,Call,Return};
+    struct Op { Kind kind; unsigned at,a,b,c; };                     // at: the immediate's or return's address
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    string_entry(m,start);
+    m.clock_limit=400000;
+    m.free_bus=pick(2); m.beat_gap=1+pick(3);
+    const unsigned latency=pick(40), hold=pick(3) ? 0 : 20+pick(60);
+    std::vector<uint8_t> code={0xdb,0xe3,0xb9,uint8_t(passes),0,0,0};
+    std::array<uint32_t,8> r{};
+    std::array<uint32_t,words> memory{};
+    for (unsigned i=0;i<words;++i) { memory[i]=random()%100000; m.put_dword(data+4*i,memory[i]); }
+    const auto bytes=[&](std::initializer_list<uint8_t> b){code.insert(code.end(),b);};
+    const auto dword=[&](unsigned v){for (int i=0;i<4;++i) code.push_back(v>>(8*i));};
+    const auto here=[&]{return start+unsigned(code.size());};
+    const auto junk=[&](unsigned n){while (n--) code.push_back(random());};
+    for (unsigned i=0;i<6;++i) { r[regs[i]]=random(); code.push_back(0xb8+regs[i]); dword(r[regs[i]]); }
+    const unsigned top=here();
+    std::vector<Op> ops;
+    struct Open { unsigned op, at; }; std::vector<Open> skips;       // short branches awaiting their targets
+    struct Hole { unsigned op, at; }; std::vector<Hole> patches;
+    const unsigned count=30+pick(90), mix=pick(3);
+    for (unsigned n=0;n<count;++n) {
+        while (!skips.empty() && ops[skips[0].op].c==n) {
+            code[skips[0].at-start]=here()-skips[0].at-1; skips.erase(skips.begin());
+        }
+        const unsigned roll=pick(mix==0 ? 7 : 24), d=regs[pick(6)], e=regs[pick(6)], w=pick(words);
+        Op op{};
+        if (roll<7) op.kind=Kind(roll);
+        else if (roll<12) op.kind=Branch; else if (roll<15) op.kind=Jump; else if (roll<18) op.kind=X87;
+        else if (roll<20) op.kind=Patch; else if (roll<22) op.kind=Call; else op.kind=Return;
+        if (op.kind==Branch && !skips.empty()) op.kind=AddByte;
+        op.a=d; op.b=e; op.c=w;
+        switch (op.kind) {
+        case Inc: code.push_back(0x40+d); break;
+        case AddByte: bytes({0x83,uint8_t(0xc0+d),uint8_t(pick(128))}); op.at=here()-1; break;
+        case AddWord: bytes({0x81,uint8_t(0xc0+d)}); op.at=here(); dword(random()); break;
+        case Move: code.push_back(0xb8+d); op.at=here(); dword(random()); break;
+        case Xor: bytes({0x31,uint8_t(0xc0+8*e+d)}); break;
+        case Store: bytes({0xc7,0x05}); dword(data+4*w); op.at=here(); dword(random()%100000); break;
+        case Load: bytes({0x8b,uint8_t(5+8*d)}); dword(data+4*w); break;
+        case Branch:                                                 // CMP r,imm8; JB/JAE/JZ/JNZ over up to three
+            op.b=pick(4); bytes({0x83,uint8_t(0xf8+d),uint8_t(pick(128))}); op.at=here()-1;
+            bytes({uint8_t(0x72+op.b),0}); op.c=n+2+pick(3); skips.push_back({n,here()-1}); break;
+        case Jump: { const unsigned over=pick(24);
+            if (pick(2)) bytes({0xeb,uint8_t(over)}); else { code.push_back(0xe9); dword(over); }
+            junk(over); break; }
+        case X87:                                                    // FILD a; FILD b; FADD; FXCH; FISTP; FISTP
+            op.a=pick(words); op.b=pick(words);
+            bytes({0xdb,0x05}); dword(data+4*op.a); bytes({0xdb,0x05}); dword(data+4*op.b);
+            bytes({0xd8,0xc1,0xd9,0xc9});
+            bytes({0xdb,0x1d}); dword(data+4*w); bytes({0xdb,0x1d}); dword(data+4*((w+7)%words)); break;
+        case Patch: bytes({0xc6,0x05}); patches.push_back({n,here()}); dword(0); op.at=here(); code.push_back(pick(128)); break;
+        case Call: { const unsigned over=pick(20);                   // CALL over junk; POP r
+            code.push_back(0xe8); dword(over); op.at=here(); junk(over); code.push_back(0x58+d); break; }
+        case Return: { const unsigned over=pick(20);                 // PUSH target; RET
+            code.push_back(0x68); dword(here()+5+over); code.push_back(0xc3); junk(over); break; }
+        }
+        ops.push_back(op);
+    }
+    for (const auto& s : skips) { code[s.at-start]=here()-s.at-1; ops[s.op].c=std::min(ops[s.op].c,count); }
+    for (const auto& h : patches) {                                  // an immediate byte, often of the next few
+        std::vector<unsigned> targets;
+        for (unsigned n=0;n<count;++n) if (ops[n].kind==AddByte || ops[n].kind==AddWord || ops[n].kind==Move) targets.push_back(n);
+        std::vector<unsigned> near;
+        for (unsigned n : targets) if (n>h.op && n<h.op+6) near.push_back(n);
+        const auto& from=near.empty() ? targets : near;
+        const unsigned at=from.empty() ? data-4 : ops[from[pick(from.size())]].at;
+        ops[h.op].b=at;
+        for (unsigned i=0;i<4;++i) code[h.at-start+i]=at>>(8*i);
+    }
+    code.push_back(0x49); bytes({0x0f,0x85}); dword(top-(here()+4)); // DEC ECX; JNZ top; HLT
+    code.push_back(0xf4);
+    check(here()<0x13000,"random fetch program is too long");
+    put_code(m,start,code);
+    const auto imm=[&](unsigned at){const auto *c=&code[at-start]; return c[0]|c[1]<<8|c[2]<<16|uint32_t(c[3])<<24;};
+    for (unsigned pass=0;pass<passes;++pass) for (unsigned n=0;n<count;++n) {
+        const Op& op=ops[n];
+        switch (op.kind) {
+        case Inc: ++r[op.a]; break;
+        case AddByte: r[op.a]+=int8_t(code[op.at-start]); break;
+        case AddWord: r[op.a]+=imm(op.at); break;
+        case Move: r[op.a]=imm(op.at); break;
+        case Xor: r[op.a]^=r[op.b]; break;
+        case Store: memory[op.c]=imm(op.at); break;
+        case Load: r[op.a]=memory[op.c]; break;
+        case Branch: { const uint32_t v=int8_t(code[op.at-start]), x=r[op.a];
+            if (op.b==0 ? x<v : op.b==1 ? x>=v : op.b==2 ? x==v : x!=v) n=op.c-1;
+            break; }
+        case X87: { const int64_t a=int32_t(memory[op.a]), sum=a+int32_t(memory[op.b]);
+            memory[op.c]=a; memory[(op.c+7)%words]=sum==int32_t(sum) ? uint32_t(sum) : 0x80000000u; break; }
+        case Patch: if (op.b>=start) code[op.b-start]=code[op.at-start]; break;
+        case Call: r[op.a]=op.at; break;
+        default: break;
+        }
+    }
+    while (!m.cpu.stopped) {
+        const size_t owed=m.beats.size();
+        m.cpu.hold=hold && m.clocks%hold<3;
+        m.tick();
+        if (m.beats.size()>owed) m.response_at+=latency;
+    }
+    m.cpu.hold=0;
+    for (unsigned i=0;i<4000;++i) m.tick();                          // the store buffer drains
+    bool good=m.cpu.pc==here()-1 && m.reg(1)==0 && m.reg(4)==stack;
+    for (unsigned i : regs) good&=m.reg(i)==r[i];
+    for (unsigned i=0;i<words;++i) good&=m.dword(data+4*i)==memory[i];
+    if (!good) std::cerr<<"seed "<<seed<<" stopped at "<<std::hex<<m.cpu.pc<<"\n";
+    check(good,"random fetch program left the wrong result");
+}
+
 // The copy replaces the instructions after its own prefix. Whether the
 // replaced bytes arrive before or after a yield, only the new ones execute.
 void string_move_over_code(bool late) {
@@ -5080,6 +5264,9 @@ int main() {
         for (unsigned wait=0;wait<32;++wait) paged_irq_stream(wait);
         paged_straddling_transfers();
         paged_packet_line_crossing();
+        warm_loop_clocks();
+        for (unsigned bytes=1;bytes<5;++bytes) x87_commit_before_page_end(bytes);
+        for (unsigned seed=1;seed<=60;++seed) fetch_random(seed);
         x87_instruction_clocks();
         x87_store_forwarding();
         int_store_before_dma_read();

@@ -51,5 +51,5 @@ id = "machine-rom"
 role = "firmware"
 source_size = 1049600
 file = "rom-map.json"
-size = 180
-sha256 = "70935887aaa493eb02db3c156e2b29c1f2213077306ec61d87027a395c83d430"
+size = 178
+sha256 = "2bd7cc7ffb629a93ffbdaed0689f80820bea393a0cbf5c406c3e827c054c7e3b"

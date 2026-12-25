@@ -28,8 +28,10 @@ TA_RESET_ASSIGNMENTS = tuple(
 SAMPLER_PATCH = "holly_city_sampler.patch"
 SAMPLER_PATCH_SHA256 = "4bc21a9d9c6212f56bad4c124b8c42d583b05214d121fc16b3489b5bc9729473"
 SAMPLER_SHA256 = "8f8524622ab5921e2d91b4088381f1134bb0a02602d72ac19d6aa35a0b3413f8"
-BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
-BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
+PREVIOUS_BURST_SAMPLER_PATCH_SHA256 = "96a77af4bed21b086d6e1531b778823adf7f8d893f1cfbbfe7bc1b3898d6438a"
+PREVIOUS_BURST_SAMPLER_SHA256 = "8e441afe3719acb23f3839a6b331de1613a9a3627af8ca8e31c0e41e2ceb8276"
+BURST_SAMPLER_PATCH_SHA256 = "1dc1b98be34a64a26ad4085f4d74e836bb0a33ddb8a067b27bdf93d918da56d6"
+BURST_SAMPLER_SHA256 = "93a71f387ee90240b0d19a3a770728dedb7c53669ae7750abbcb2e6652802350"
 BURST_FOOTPRINTS = "holly_footprints.sv"
 BURST_KEY = "dreamcast_burst_placement"
 BURST_POLICY = "cpu-hdmi-wram-ahead-sq-gather-pvr-burst-no-physical-synthesis-v1"
@@ -340,7 +342,7 @@ MAIN_CPU_HDMI_SOURCES = {
     BOARD + "build.py": "a6e6751d8e59e492b60e2d19ab6b044d210f86d87307c792f9f496338aab64d7",
     SH4 + "fes_sh4.sv": "18d729930aed9153332fd768745eea75dc3e6f8f197faedfa3ca85228a34822e",
 }
-BURST_RTL = {
+PREVIOUS_BURST_RTL = {
     SOUL_COMBAT_GDROM: "2a1bf94253a960191648ecd7a4b3e0caa5c1173067a9132437d9585c4cef7f42",
     BOARD + "fes_aica_wave_lookahead.sv": "f83345187128fdef9cc1f4b27698cf6b83c31d10835f6db3002f21109d5aab70",
     BOARD + "fes_aica_wave_store_queue.sv": "0af6156153713b7abdf55239a56f7cfcc0782fe3f00e3a7d0e8802e7695bf0dc",
@@ -388,13 +390,13 @@ BURST_RTL = {
 }
 BURST_PRIOR_CPU_HDMI_SOURCES = {
     **MAIN_CPU_HDMI_SOURCES,
-    **BURST_RTL,
+    **PREVIOUS_BURST_RTL,
     HOLLY + "fes_holly_bin.sv": "ada534d458819f1ccabcd8fa912555a630b1d91896d58b9874e9de318479951c",
     HOLLY + "fes_holly_frame.sv": "63ff02403382d0789b36b48aebec2d57c2118d5ce60507e13415e86cc5ccf7cd",
     HOLLY + "fes_holly_opaque.sv": "f49ed75cb3d6fc6ed21a27e393f6811285f41f353063d2cecb2d7b0a2703a5ef",
     HOLLY + "fes_holly_region.sv": "40cc99438e160b099619dfda984ae7cbdbdd82d38b37752a7c090e99fc61992e",
     HOLLY + "fes_holly_ta.sv": "ac46d378ca8c990652b0c5e8182b32b00f3b597ae4568b66e22ea642fb512eca",
-    BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
+    BOARD + SAMPLER_PATCH: PREVIOUS_BURST_SAMPLER_PATCH_SHA256,
     BOARD + "build.py": "202ce25ad401d837f7f6c6d78790304b14a461b96c41a3cac89904839c743bce",
 }
 BURST_SPRITE_CPU_HDMI_SOURCES = {
@@ -426,7 +428,7 @@ BURST_CLAMP_PUZZLE_CPU_HDMI_SOURCES = {
 }
 BURST_TRILINEAR_CPU_HDMI_SOURCES = {
     **BURST_PRIOR_CPU_HDMI_SOURCES,
-    **BURST_RTL,
+    **PREVIOUS_BURST_RTL,
 }
 BURST_FLAT_OFFSET_CPU_HDMI_SOURCES = {
     **BURST_TRILINEAR_CPU_HDMI_SOURCES,
@@ -443,21 +445,51 @@ BURST_YUV_CPU_HDMI_SOURCES = {
     **BURST_RGB555_CPU_HDMI_SOURCES,
     SH4 + "fes_sh4_bram_system.sv": "00291a6ea0eb2cd24ea3516759e88bdee83c4c8412e0650438e775d5ce925f62",
 }
-BURST_GOURAUD_CPU_HDMI_SOURCES = {
+BURST_TENNIS_CPU_HDMI_SOURCES = {
     **BURST_YUV_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_ta.sv": "a5d30930c0dce874650790696fd1a957b7ab611607bb812ae48a24c06c3d3a7b",
 }
-BURST_CPU_HDMI_SOURCES = {
-    **BURST_GOURAUD_CPU_HDMI_SOURCES,
+BURST_BLENDS_CPU_HDMI_SOURCES = {
+    **BURST_TENNIS_CPU_HDMI_SOURCES,
     HOLLY + "fes_holly_frame.sv": "f4ccc24e0be9e8588306633b038aceea3ca59b2a92af36c94f7783278764bdfd",
     HOLLY + "fes_holly_opaque.sv": "d0594f140e52172ec97e29b273b0eaf0f575bc83f0029a7263d6335370ac3a0f",
     HOLLY + "fes_holly_region.sv": "ca487f3444ca9a08d348e337793c3d4f1dc29a2b1aba5c9957e9c69a5c3932fc",
     HOLLY + "fes_holly_ta.sv": "7c0c60ffa8d1c579d861a6292cd0e5dbbc1bf4673f2487e0c28b728bc0767761",
     HOLLY + "fes_holly_tile.sv": "76654553775f7fb440394880132b5b084de09192abe447499aa793005a388e8d",
 }
-BURST_SOURCE_VARIANTS = (
-    BURST_CPU_HDMI_SOURCES,
-    BURST_GOURAUD_CPU_HDMI_SOURCES,
+BURST_DIRECT_PITCH_CPU_HDMI_SOURCES = {
+    **BURST_BLENDS_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_ta.sv": "bdd38eece7dd330af1ce4a96fc272273298089eadd4f141c30e001037af55c9f",
+}
+BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES = {
+    **BURST_BLENDS_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_frame.sv": "5f11e6bc9cf5d1e43b99197cc4a7713f71632f5129a8a4366d6a38cc063510a6",
+    HOLLY + "fes_holly_region.sv": "959fe0877e8095e1fe8c1fd96ee4b3f598d4e065c82e541e7ff9c7d390c92cd8",
+    HOLLY + "fes_holly_triangle.sv": "72253035b3ef0e94b6c74c6997ac4da125e1e62e13cd5570e87be1375fb9f7ed",
+}
+BURST_DIRECT_RANGE_CPU_HDMI_SOURCES = {
+    **BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_frame.sv": "5f11e6bc9cf5d1e43b99197cc4a7713f71632f5129a8a4366d6a38cc063510a6",
+    HOLLY + "fes_holly_region.sv": "959fe0877e8095e1fe8c1fd96ee4b3f598d4e065c82e541e7ff9c7d390c92cd8",
+    HOLLY + "fes_holly_triangle.sv": "72253035b3ef0e94b6c74c6997ac4da125e1e62e13cd5570e87be1375fb9f7ed",
+}
+BURST_STRIP_LENGTH_CPU_HDMI_SOURCES = {
+    **BURST_DIRECT_RANGE_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_ta.sv": "f8f9a15135a0f10042badced687cab4267fc1a16dbec50c9c48001730809e987",
+}
+BURST_TILE_SORT_CPU_HDMI_SOURCES = {
+    **BURST_STRIP_LENGTH_CPU_HDMI_SOURCES,
+    HOLLY + "fes_holly_region.sv": "a521c54ec2dde8dd6a7c9631492fd14e34d1fef19c0c38550efe1542b545b4e9",
+    HOLLY + "fes_holly_ta.sv": "d39622f60c090e602384e603aba843d26db514a53f49933eace592a0bb975408",
+}
+PREVIOUS_BURST_SOURCE_VARIANTS = (
+    BURST_TILE_SORT_CPU_HDMI_SOURCES,
+    BURST_STRIP_LENGTH_CPU_HDMI_SOURCES,
+    BURST_DIRECT_RANGE_CPU_HDMI_SOURCES,
+    BURST_PROJECTED_RANGE_CPU_HDMI_SOURCES,
+    BURST_DIRECT_PITCH_CPU_HDMI_SOURCES,
+    BURST_BLENDS_CPU_HDMI_SOURCES,
+    BURST_TENNIS_CPU_HDMI_SOURCES,
     BURST_YUV_CPU_HDMI_SOURCES,
     BURST_RGB555_CPU_HDMI_SOURCES,
     BURST_TRILINEAR_CPU_HDMI_SOURCES,
@@ -469,7 +501,67 @@ BURST_SOURCE_VARIANTS = (
     BURST_SPRITE_CPU_HDMI_SOURCES,
     BURST_PRIOR_CPU_HDMI_SOURCES,
 )
-BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d15643464ac1f7a7367d"
+PREVIOUS_BURST_SYSTEM_SHA256 = "78adb0cce9655507e3098a84c18b055027d0725ab770d15643464ac1f7a7367d"
+
+# Keep earlier reports bound to their own sampler, system wrapper and source
+# inventory. The buffered machine also binds the new cache and bus sources.
+BURST_RTL = {
+    **PREVIOUS_BURST_RTL,
+    HOLLY + "narrow_vote_pipe.sv": "ca7545815d62b183f4fde654ce5303dc43171b3a71c91a54703e9e2f897d677b",
+    HOLLY + "fes_holly_ta.sv": BURST_TILE_SORT_CPU_HDMI_SOURCES[HOLLY + "fes_holly_ta.sv"],
+    HOLLY + "fes_holly_framebuffer.sv": "d8847d655b4c241fd6ff1856778e4bb9babe654721cd9dc47bdc54cfd0a2335e",
+    BOARD + "fes_dreamcast_frame_export.sv": "6209d960cb9369f30a81bdc2063a8b4b37e254319792421fff4613725ed29497",
+    BOARD + "fes_dreamcast_frame_capture_window.sv": "397412e9a812139c23af398f62d79636df24233f3de176db492428d7c554db5f",
+    SH4 + "fes_dreamcast_pvr_dma.sv": "33aa92015b6dc888e0106093d5019edf9eaa3a819e75bc1a499188996e855049",
+    SH4 + "wet_voice_mixer.sv": "e49458e94d7f7f37590c144ccabf0f7672140b76320e5043fcfe09a95d8c5ae0",
+    BOARD + "fes_aica_wave_lookahead.sv": "17e8bb65bb512419106de450df798c596681ae26888c9be7ee4aa1b5fbfd7268",
+    BOARD + "fes_aica_wave_store_queue.sv": "7ef7a104538771e8bc5273104f06eef40cb65eda333631a044f33bdfefe8285a",
+    BOARD + "fes_dreamcast_aica_wave_service.sv": "7057936605274c4faf4feee8e0c696fea91e4fc070e0cadfccad517debbf05d2",
+    BOARD + "fes_dreamcast_video_read.sv": "b7521e26878b04edff75bf9f917e5fcf236a2ab2fcc4ee3ba6e802b7453bdb58",
+    BOARD + "fes_dreamcast_vram_axi.sv": "f13bb7d48a7ffdf39f923d08fcb3e518037dd9733210e6a6f0c96a2d33f07a43",
+    HOLLY + "fes_holly_frame.sv": "c893c45af0eb7bcf6a506c49c10977254acdfd0da1678b88afb00656e1db2dfa",
+    HOLLY + "fes_holly_mip_affine.sv": "7c7bb9a3e76b7f1ff8f6c9e0af12a1e0f4d2b97042e3e4efbd9fab44fea7c26d",
+    HOLLY + "fes_holly_plod_setup.sv": "1d7877d0defa56b27e74ef34fe0e045a7052b9a5ebfc5b9dd96353d0b0a9f9f0",
+    HOLLY + "fes_holly_modifier_roster.sv": "c5556ff24db40fb3e8e7a5ebbce082ba01d8a5a7690323be171db9621e20077a",
+    HOLLY + "fes_holly_opaque.sv": "d93d40ad0d14d080bab4e4dfaece656a092cfda062adbb6b7ef13c3e4a40b11b",
+    HOLLY + "fes_holly_quad_lod.sv": "7b026f4ee6de1a71e528c4d3fcf03f43806293a92e50e1f6cae037ea8f7fd5d1",
+    HOLLY + "fes_holly_modifier_clip.sv": "1a169180b07f9321a3c0b9acc3426e8b505889e7326ed4080660ebd8b1f507b1",
+    HOLLY + "fes_holly_modifier_clip_memo.sv": "6212aa62f3088206eb5e36e669e22e3b296f326f34f83186106356ac6dc3d224",
+    HOLLY + "fes_holly_region.sv": "d911ba8d88973c4674e2e3b637ecd6b86f0feb6739686f2e4cfd3511abcb25b1",
+    HOLLY + "fes_holly_region_line.sv": "ab116f46af329d5f291eeb9e23b5839581efb644c512328a99ce3f0e3f77756b",
+    HOLLY + "fes_holly_texture_cache.sv": "32b0f843f41b59a2b8457bd9bf5d11c67b64fcf7dfd45a2294e240fe3f2567c2",
+    HOLLY + "fes_holly_shadow_bits.sv": "828ebc9641cf97da2c9d41c2779c3fa4f7cd7f99d02659a28ec87cf132f3f8ec",
+    HOLLY + "fes_holly_tile.sv": "94fdf04c2bfe45770e1d7e4897b7c5cab7282d61477a3b4fe08058f174d11751",
+    HOLLY + "fes_holly_triangle.sv": "d342b198391bc6a2a8dc2fa3d2c6ef0f70c9c54de00e15c44157496bd469f069",
+    HOLLY + "holly_depth_raster.sv": "3d4573367f606c950620025d281e0c5239fbc4df0ff25a0933aa9f349ddc82c1",
+    HOLLY + "holly_footprints.sv": "81abdfb6b5eade4fa4972fa37705463ba4a99d1e58a358ccaf86560e7e1cdcdd",
+    SH4 + "fes_aica_boot_wet.sv": "622a74edcf37dfaa06f3006f7b575875e3eae6097482354280fd7de707217a7e",
+    SH4 + "fes_dreamcast_g1.sv": "5aaccdc43c4d5b0fec12fcca8480c96b63994b229e1e0af5a9f4981482b48d00",
+    SH4 + "fes_dreamcast_sort_dma.sv": "586a5142e432a9dd370cebc737ff2d0da8eec2f81adddd820538ec40de8cf184",
+    SH4 + "fes_dreamcast_sq_stage.sv": "a3c5641bd6a0ee141770febb41b874054f3a0a43799d2cf4722adcdcf29e5936",
+    SH4 + "fes_sh4.sv": "e6447e410562543da5aec734e6ace4c8e6db57c3c0e55f99e2a80fc34eaced1f",
+    SH4 + "fes_sh4_bram_system.sv": "2dd46d911d2f1430daf499c51a79fb8740b29ae18d0fa73202a428e984418aae",
+    SH4 + "fes_sh4_dcache.sv": "22b7fa1170c4190e533b11925b17374e1715a50e58ab751f021e13a547d617ec",
+    SH4 + "fes_sh4_fp_arithmetic.sv": "18661338c9badc5a43948da08e8378e9fe6f6929a57404752bb2ca794ac0fcda",
+    SH4 + "fes_sh4_fp_dot.sv": "039a00e81342350f95ee37f0b1b27727df15d28dd8aeb0cbd5bcd26cd489923b",
+    SH4 + "fes_sh4_fpu_regs.sv": "e245cd8b12ee9710a0fdb203e40b888eefde3c0c6870048a6d3590dce29b91c6",
+    SH4 + "fes_sh4_icache.sv": "5a4962db3220780d0236aa2c249e196f31ebd187a5ac3211e5904e2e9a61be2b",
+    SH4 + "fes_sh4_integer.sv": "3ee5f04fe680e3058167e527b28f888f5936865ca5780fc6df07deb288ce6ec3",
+    SH4 + "fes_sh4_mmu.sv": "0ffb3a4cc2cb8dd16ea551db348a3f9bd2808c8d2b3d455c726406c461c45003",
+    SH4 + "fes_sh7091.sv": "5c0b7352ccf78076024c48600d76be02bc45840cb83438bc7287058d3e59782b",
+    SH4 + "fes_sh7091_bus.sv": "36f03d1841e8e7f4234f9d5b6ccfda885aa59bfda53aa1507c604c6770220b76",
+    SH4 + "fes_sh7091_dmac.sv": "a9a55aa89ea2d61616849d24a165f1f948728d082f71874acb0677eb833c26e7",
+    SH4 + "fes_sh7091_intc.sv": "d7200bee596c61f54fe8121b8c96909acdd34a24923c12e4dde4a2d2f163a6ea",
+}
+BURST_CPU_HDMI_SOURCES = {
+    **MAIN_CPU_HDMI_SOURCES,
+    **BURST_RTL,
+    BOARD + "cpu_capture.py": "93110d72a58754737129483889e784cf94c12e266da467f18b68f796bdf9b45f",
+    BOARD + SAMPLER_PATCH: BURST_SAMPLER_PATCH_SHA256,
+    BOARD + "build.py": "12367ac073defe5babebde15cbd11fd3a6729c6b8bb88bafa1148cb3c0eb7fa4",
+}
+BURST_SYSTEM_SHA256 = "511775cba1dc67ee2af52ad6351f5619bc7c5fcdcb063431920980e9170a132a"
+BURST_SOURCE_VARIANTS = (BURST_CPU_HDMI_SOURCES, *PREVIOUS_BURST_SOURCE_VARIANTS)
 MMU_SERIAL_SOURCE_VARIANTS = (*BURST_SOURCE_VARIANTS, MAIN_CPU_HDMI_SOURCES, CPU_HDMI_TIMING_SOURCES, MMU_SERIAL_COMPARISON_SOURCES)
 
 
@@ -514,6 +606,7 @@ MVC2_SYSTEM_VARIANTS = (
     (SOUL_MMU_PROTOTYPE_SOURCES, SOUL_REGION_SERVICE_SYSTEM_SHA256),
     (MMU_SERIAL_COMPARISON_SOURCES, SOUL_REGION_SERVICE_SYSTEM_SHA256),
     (MAIN_CPU_HDMI_SOURCES, SOUL_REGION_SERVICE_SYSTEM_SHA256),
+    (BURST_YUV_CPU_HDMI_SOURCES, PREVIOUS_BURST_SYSTEM_SHA256),
     (BURST_CPU_HDMI_SOURCES, BURST_SYSTEM_SHA256),
 )
 SIDECAR_SOURCES = {
@@ -536,16 +629,26 @@ COMPILED_SOURCES = {
 ROOTS = (*COMPILED_SOURCES.values(), BOARD + SAMPLER_PATCH, BOARD + "holly_city.py")
 
 
+def burst_sampler(sources):
+    selected = soul_combat_sources(sources)
+    if selected is BURST_CPU_HDMI_SOURCES:
+        return BURST_SAMPLER_PATCH_SHA256, BURST_SAMPLER_SHA256
+    if selected in PREVIOUS_BURST_SOURCE_VARIANTS:
+        return PREVIOUS_BURST_SAMPLER_PATCH_SHA256, PREVIOUS_BURST_SAMPLER_SHA256
+    raise ValueError("unexpected burst renderer source set")
+
+
 def record_fields(sources, *, preserve_ta_reset=False):
-    burst = sources.get(BOARD + "build.py") == BURST_CPU_HDMI_SOURCES[BOARD + "build.py"]
-    if burst and (not preserve_ta_reset or soul_combat_sources(sources) not in BURST_SOURCE_VARIANTS):
+    builder = BOARD + "build.py"
+    burst = sources.get(builder) in (BURST_CPU_HDMI_SOURCES[builder], BURST_YUV_CPU_HDMI_SOURCES[builder])
+    if burst and not preserve_ta_reset:
         raise ValueError("unexpected burst renderer source set or TA reset")
-    patch = BURST_SAMPLER_PATCH_SHA256 if burst else SAMPLER_PATCH_SHA256
+    patch, sampler = burst_sampler(sources) if burst else (SAMPLER_PATCH_SHA256, SAMPLER_SHA256)
     if (not set(ROOTS) <= sources.keys() or
             sources.get(BOARD + SAMPLER_PATCH) != patch or
             any(sources.get(BOARD + name) != digest for name, digest in OPT_INPUTS.items())):
         raise ValueError("City Escape source record is incomplete or changed")
-    return {KEY: POLICY, "holly_city_sampler_sha256": BURST_SAMPLER_SHA256 if burst else SAMPLER_SHA256,
+    return {KEY: POLICY, "holly_city_sampler_sha256": sampler,
             **({BURST_KEY: BURST_POLICY} if burst else {}),
             **({TA_RESET_KEY: TA_RESET_POLICY} if preserve_ta_reset else {})}
 
@@ -582,7 +685,10 @@ def board_source_hashes(sources, *, hps_only_loader=False):
         compiled.update({path.removeprefix(SH4): selected[path] for path in SOUL_MMU_PROTOTYPE_RTL})
     if selected in MMU_SERIAL_SOURCE_VARIANTS:
         compiled.update({path.removeprefix(SH4): digest for path, digest in MMU_SERIAL_COMPARISON_RTL.items()})
-    if selected in BURST_SOURCE_VARIANTS:
+    if selected in PREVIOUS_BURST_SOURCE_VARIANTS:
+        compiled.update({Path(path).name: selected[path] for path in PREVIOUS_BURST_RTL})
+        return {**compiled, SYSTEM_RTL: PREVIOUS_BURST_SYSTEM_SHA256, SAMPLER_RTL: PREVIOUS_BURST_SAMPLER_SHA256}
+    if selected is BURST_CPU_HDMI_SOURCES:
         compiled.update({Path(path).name: selected[path] for path in BURST_RTL})
         return {**compiled, SYSTEM_RTL: BURST_SYSTEM_SHA256, SAMPLER_RTL: BURST_SAMPLER_SHA256}
     return {**compiled, SYSTEM_RTL: wrapper, SAMPLER_RTL: SAMPLER_SHA256}
@@ -628,7 +734,7 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
                 continue
             if expected_sources in (MVC2_LOADER_SCOPE_SOURCES, MVC2_SCOPED_WRAPPER_SOURCES, SOUL_ISP_PACK_SOURCES,
                                     SOUL_REGION_SERVICE_SOURCES, MMU_SERIAL_COMPARISON_SOURCES, MAIN_CPU_HDMI_SOURCES,
-                                    BURST_CPU_HDMI_SOURCES):
+                                    BURST_YUV_CPU_HDMI_SOURCES, BURST_CPU_HDMI_SOURCES):
                 expected_sources = soul_combat_sources(sources) or expected_sources
             if expected_sources is CPU_HDMI_TIMING_SOURCES and "dreamcast_cpu_capture" not in parameters:
                 raise ValueError("the CPU HDMI timing sources require fixed-slot capture")
@@ -644,7 +750,11 @@ def verify_stage(project, fields, receipt, *, hps_only_loader=False):
             raise ValueError("unexpected fixed-slot capture selection")
         system = checked_file(local, SYSTEM_RTL).read_text()
         # The preceding fitted wrapper hash still binds every original byte.
-        original = cpu_capture.original_system(system, cpu_capture.replace_once)
+        if soul_combat_sources(sources) is BURST_CPU_HDMI_SOURCES:
+            original = cpu_capture.original_system(system, cpu_capture.replace_once)
+        else:
+            original = cpu_capture.replace_once(system, ",\n    output wire capture_running\n);", "\n);")
+            original = cpu_capture.replace_once(original, "    assign capture_running = running;\n", "")
         _require_digest(original.encode(), source_hashes[SYSTEM_RTL], SYSTEM_RTL)
         source_hashes[SYSTEM_RTL] = sha256(system.encode()).hexdigest()
     for name, digest in source_hashes.items():

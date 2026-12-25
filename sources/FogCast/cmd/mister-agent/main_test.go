@@ -82,6 +82,55 @@ func TestLoadOrCreateTargetIDRejectsMalformedPersistedIdentity(t *testing.T) {
 	}
 }
 
+func TestLoadOrCreateTargetIDReplacesEmptyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "target-id")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, err := loadOrCreateTargetID(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !discovery.ValidID(id) {
+		t.Fatalf("ID = %q", id)
+	}
+	if again, err := loadOrCreateTargetID(path, ""); err != nil || again != id {
+		t.Fatalf("second ID = %q, %v, want %q", again, err, id)
+	}
+}
+
+func TestLoadOrCreateTargetIDKeepsOtherContent(t *testing.T) {
+	for name, content := range map[string]string{"newline": "\n", "one byte": "x", "zeros": strings.Repeat("\x00", 37), "cut short": "01234567-89ab"} {
+		path := filepath.Join(t.TempDir(), "target-id")
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadOrCreateTargetID(path, ""); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != content {
+			t.Errorf("%s: file changed to %q, %v", name, got, err)
+		}
+	}
+}
+
+func TestLoadOrCreateTargetIDDoesNotFollowLinkToEmptyFile(t *testing.T) {
+	dir := t.TempDir()
+	path, other := filepath.Join(dir, "target-id"), filepath.Join(dir, "other")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadOrCreateTargetID(path, ""); err == nil {
+		t.Fatal("link to an empty file accepted")
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v, %v", info, err)
+	}
+}
+
 type compositionRuntime struct {
 	reconciled      bool
 	developmentSize int64

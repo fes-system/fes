@@ -317,7 +317,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 `fes.computer` 1.x this host supports (a minor bump is compatible) whose image
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
-no expansion, slot card or part; an ST launch may carry its library disk. The
+no expansion, slot card or part; an ST launch may carry its library disk. A
+machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
+and floppies staged by digest and bound to the game, as an AT does, and the
+agent sends them as `ata_disk` and `floppies` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -391,7 +394,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
-    `Copy`, confirmation-gated `Del`, and `Unzip`.
+    `Copy` (for recognized media extensions under `/usb0/`, defaults into the
+    corresponding scanned `/fesdata3/games/<system>/` directory and runs
+    `packages refresh` after copying into `/fesdata3/games/` or
+    `/fesdata3/disk-images/`), confirmation-gated `Del`, `Unzip`, and
+    confirmation-gated `Install` (plus double-clicking `.fcore` files when
+    writable) running `packages install --select "<path>"` and refreshing any
+    open Packages window.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
     files as read-only hex, gates editing/saving on successful load, and
     serializes saves with `EditRev` tracking.
@@ -404,15 +413,22 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
     gating destructive actions behind confirmation-only requesters.
   - **Packages & Cores:** parses `packages list` alongside `core status`, with
-    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+    `Select`, confirmation-gated `Remove`, confirmation-gated `Stop Core`,
+    `Install...` (prompts for a `.fcore` path pre-filled with `/usb0/` and
+    chains to confirmation-gated `packages install --select "<path>"`), and
+    `Rescan` (`packages refresh`). Async Workbench requests and quick tools use
+    a 90-second timeout to accommodate USB BOT archive reads.
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
-  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
-    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
-    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
-    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, attached pad list, and gamepad control legend alongside `usb`).
+  - **Hardware (BT / HDMI / Audio / USB & Input Tester):** tabbed management
+    for Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`),
+    HDMI (`hdmi status`, 8-bar/grayscale display Test Pattern,
+    confirmation-gated `hdmi reinit`), Audio (`audio status` reporting HDMI
+    48 kHz and PR-shell `0x4d41` FIFO state, plus `Test Left`, `Test Right`,
+    `Test Both`, and `L/R Sweep` running `audio test <mode>`), and USB/Input
+    (live cursor, mouse button, last gamepad command, attached pad list, and
+    gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -440,7 +456,9 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   adds a confirmation-gated `Rollback` button (`boot rollback --reboot`) for
   `FES/UPLOAD.BAK` → `FES/UPLOAD.BIN`. The `Tools` menu includes
   `Backup User Data` (`backup`) and confirmation-gated `Restore Backup...`
-  (`restore "<path>"`).
+  (`restore "<path>"`). Hotplugged FAT32 USB Mass Storage drives appear at
+  `/usb0` (`USB0:` desktop icon and `Windows -> Files: USB0:`) and can be
+  safely unmounted from `Hardware -> USB/Input` via `Eject USB0` (`usb eject`).
 - **Session lifecycle:** Closing the Shell window (or typing `exit`) closes the
   Workbench automatically when no other windows remain open; closing the
   Workbench cancels the shell goroutine and restores Tenfoot navigation.
@@ -655,10 +673,8 @@ local target's coordinator so the session ID and input owner stay stable across
 reattachment. Host shutdown detaches its local resources
 without stopping the target or releasing this grant; an explicit Stop still
 stops the session and releases it. A local grant that is not resumed or renewed
-within the window expires and follows the normal agent cleanup path. A transient
-renewal failure retries within the last confirmed local expiry; it never extends
-that expiry without a valid response. A denial or a changed token or generation
-invalidates the grant. Remote hosts retain their ordinary lease behavior and
+within the window expires and follows the normal agent cleanup path. It renews
+under the same rules as every [host kit lease](#host-kit-lease). Remote hosts
 cannot resume the local grant.
 The host tries the resume before each target observation until the agent
 answers 403 `KIT_LEASE_REQUIRED`, which means it holds no local grant to
@@ -1577,7 +1593,7 @@ display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
 Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home or Select/View opens **Change media** directly over the running
+On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -1740,8 +1756,9 @@ declares one unit-0 medium. A Spectrum shell that also declares
 `fes.media.spectrum-disk` 1.0 and the optional `fes.media.spectrum-disk-trdos`
 1.0 (the Pentagon's Beta 128) has role `disk`, format `spectrum-disk-trdos`,
 names `.trd` and `.scl` up to 1 MiB, on unit 1 beside the cassette; with
-`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A) instead, format
-`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `internal/spectrumdisks`
+`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A), format
+`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `fes.spectrum` declares both,
+and its model decides which drive the machine has. `internal/spectrumdisks`
 converts the disk at insertion to the unit's raw track image, built as Fuse
 1.6.0's `disk.c` builds the disk, and refuses one for the other drive. A
 launch sets the image's boot flag, so the core resets and boots it (into
@@ -1755,7 +1772,11 @@ package and then insert their selected medium into unit 0. A failed insertion
 is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
 (`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
 `protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
-1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:). With
+`fes.media.pc-floppy-adf` 1.0 beside it (DE25 only) the same two slots are an
+Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
+disk: selection, launch, live insertion and their messages all follow the
+declaration. Since either drive reads any ADF, one disk cannot be writable in both.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or
@@ -2039,7 +2060,7 @@ remain in the native machine and MiSTer drivers.
 
 The embedded **Sinclair workbench** (`example.hardware`) reads host-owned hardware
 setups through `GET /api/v1/library/hardware`. Its title, missing-setup notices
-and setup action follow the selected ZX81, ZX80, TS1000 or TS1500 model.
+and setup action follow the selected machine.
 The setup action lists installed packages for that model. A failed package
 inspection is skipped with a notice while
 usable sibling packages remain selectable; inventory and connection failures
@@ -2346,8 +2367,8 @@ responses. Focus and nav stamps, plus a copy of launch/stop actions, go to
 by `flight_id` when it is present. Token-like detail keys are dropped.
 `ui.home_room_fallback` carries `room` and `reason` for a `home_room` that
 could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
-`error` for an automatic reopen of a root Home room that failed on its time
-budget. `ui.launcher_action` records an id the allowlist rejected. None is a
+`error` for an automatic reopen of a root Home room or setup step that failed
+on its time budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
 TV overscan insets, the local attract on/off gate, reduced motion, the look
@@ -2380,8 +2401,13 @@ panel. Script errors take the normal error path immediately
 
 Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
-Home shares one limit of three automatic reopens per launcher process across
-both schedules. The count resets after ten minutes of healthy Home operation.
+The open first-run setup step takes Home's place until setup ends, so it
+follows the same policy; its retry waits until no session is running,
+launching or stopping, and reopens the same step and pack revision. Opening
+Home while setup is pending (Back, or the end of a session) also replaces a
+failed setup step with a fresh one. Home and setup share one limit of three
+automatic reopens per launcher process across both schedules. The count resets
+after ten minutes of healthy operation.
 An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
@@ -2854,7 +2880,10 @@ absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
 last so a power loss before the final commit retries cleanly on the next boot.
 If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
 to generating a random token and writing `agent.toml`. An existing `agent.toml`
-ends it without a write. On-demand partition
+ends it without a write, with one exception: a regular file of exactly 0 bytes,
+which a power loss during an earlier first start can leave on FAT, counts as
+missing. That kit gets a credential again, so a host paired with it before must
+pair again. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -2869,6 +2898,25 @@ when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
 bind and partition mutation are refused while `GET /v1/update` shows trial,
 pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
+A p3 that the kernel cannot read (a failed ext4 checksum, a broken structure, an
+I/O error, or a refused mount) makes `fes-kit-data mount` and `prepare` exit with
+code 5. After three such starts in a row the supervisor runs `fes-kit-data
+detach`: it writes `/run/fogcast/fesdata3.damaged`, removes the binds and
+unmounts p3. While that tmpfs marker exists, `Mount`, `Prepare` and
+`ExpandDataPartition` refuse p3, so nothing writes to it and the kit uses FAT.
+The next start of the kit tries p3 again. Nothing repairs or formats it. See
+"Damaged data partition" in `docs/kit-software-releases.md`.
+
+Small settings files on the kit's FAT partition (key, `target-id`, launcher
+pairing, developer mode, network settings, start picture, launch map) are
+replaced through `internal/atomicwrite`. FAT keeps a file's size and first
+cluster in its directory entry, and Linux writes them there after a rename only
+when the file itself is synced. So `WriteFile` syncs the temporary, renames it,
+and syncs the same open file again; without that, a power loss in the next
+minute leaves an empty file. If the second sync fails, `WriteFile` returns the
+error although the new content is already visible under the final name: callers
+report the write as failed and may repeat it.
+
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
 kit-host mode may use its tmpfs fallback. After confirmation clears the gate,
@@ -2878,6 +2926,27 @@ group once. Health sampling for an old bundle must begin after the selected
 bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
+
+`FormatExt4` gives the volume an internal journal. Without one, a power cut can
+leave a directory whose first block was never written, and the software store
+then fails at every start. The journal follows the `mke2fs` sizes up to 64 MiB
+and stops there, because every journal block is zeroed during a new card's first
+start; the zeros keep older contents of the card from being replayed. Linux
+replays the journal at the next mount. The journal protects the file system's
+structure, not file contents that were never synced, and does not repair a
+volume that is already damaged. Volumes formatted earlier keep what they have:
+nothing adds a journal to them. FesOS writes to the volume without using the
+journal, so a power cut during a FesOS write is not covered. It refuses a
+writable mount while the journal needs recovery; after a power cut under Linux,
+Linux must mount the volume once before FesOS can write to it again.
+
+The release store replaces its files on FAT (state, boot records, manifests and
+images) in one order: sync the new file, rename it into place, sync the file
+again, then sync the directory. The second file sync is needed because a FAT
+rename over an existing file records the new start cluster only in the file's
+inode, and a directory sync does not write that. Without it a power cut leaves
+an entry that points to a freed cluster, and the next start mounts the card
+read-only.
 
 Confirmed appliance releases retain the current image plus one verified
 fallback on FAT, and always protect the factory image as a final recovery
@@ -3024,7 +3093,9 @@ boot starts. U-Boot programs whatever is on FAT at the following boot.
 Confirming a rollback writes the restored image's splash. Prune removes the
 staged splash with the image. Status reports `fat_idle_sha256` and
 `idle_sha256`. A non-trial splash repair failure is logged and returned in
-`splash_warning` without hiding that status. A trial stays unconfirmed until
+`splash_warning` without hiding that status. On a normal boot
+the software supervisor's admission question reads only the release state, not
+the splash; it is asked several times a second during a software switch. A trial stays unconfirmed until
 the publish succeeds.
 
 The host uploads once and activates once. It resolves response loss by reading
@@ -3243,7 +3314,12 @@ Mesh content pull is one of
 those acquiring mutations, so a fresh session's first FPGA mesh launch on a
 free kit claims before Ensure. Mesh content link requires the grant already
 held. Renewal runs every 20 seconds
-against the target's 90-second timeout. Client expiry uses the returned
+against the target's 90-second timeout. A renewal without an answer within
+5 seconds, or with a retryable server error, is repeated 3 seconds later while
+the last confirmed local expiry has not passed, because a kit that is storing a
+large game can stay silent for tens of seconds. A failed attempt never extends
+that expiry. A denial, a malformed reply, or a changed token or generation
+invalidates the grant at once. Client expiry uses the returned
 remaining duration and local monotonic time, so a kit without an RTC works;
 request round-trip time counts against that duration. Status and cache transfers do not claim
 hardware. Discovery's initial grant snapshot and local status grant resumption
@@ -3322,7 +3398,10 @@ updates and target renames preserve it. Preparing an ID requires a writable
 private canonical config via `PATCH /api/v1/library/settings` (`prepare_target`).
 
 The agent uses the configured identity, or persists one in
-`/media/fat/fogcast/target-id` when no identity is configured. Authenticated
+`/media/fat/fogcast/target-id` when no identity is configured. A regular file
+of exactly 0 bytes, which a power loss soon after the first start can leave on
+FAT, counts as missing and gets a new ID. Any other invalid content stays as it
+is and turns discovery off. Authenticated
 health reports it; anonymous health omits it. Advertisement runs independently
 of HTTP startup, waits for an addressed multicast interface, and recreates its
 listeners when interfaces or addresses change. Failed setup retries with capped
@@ -3874,7 +3953,7 @@ Refresh creates ordinary visible library entries without downloading their
 cassettes. The receiving host must already have the source entry's exact sealed
 package installed, for the same core id, with a cassette unit that reads ZX81
 `.p` programs; other packages and media roles are skipped. No core id is
-named: a Timex model or a community ZX81 core shares tapes the same way. Firmware
+named: a community ZX81 core shares tapes the same way. Firmware
 is selected on the kit through the existing machine setup. A durable mapping
 of source ID and source game ID gives each imported title a stable local game
 ID, including when titles have identical names. Refresh keeps that first
@@ -4385,7 +4464,12 @@ actual next cursor to show `+` only when additional titles remain. The filtered
 page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
-list while reporting its machine-admission state. Initial `families.load` dispatches
+list while reporting its machine-admission state. A family with an installed kit
+core that boots a cartridge image also counts the scanned games of the systems
+that core plays, as its system view lists them: the total of one
+`library.window` read, sent once `kit.cores` has answered. Its count stays
+unknown until then and after a failed read, and no family says "No games yet"
+before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
 rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
@@ -4973,8 +5057,9 @@ service boundary rather than classifying them as invalid media.
 
 `protocol/core_media.go` projects supported transport semantics from exact
 package ABI/interface declarations. When a shared unit has machine-specific
-source images, its capability also reports that format: `fes.zx80` uses raw
-`.o` files for next-start setup, while ZX81 and Timex packages use `.p` files.
+source images, its capability also reports that format. A ZX81 family
+package (`fes.machine.model` with the ZX81 tape) takes `.p` and ZX80 `.o` files
+for next-start setup; an installed one-model `fes.zx80` package takes `.o` only.
 The offline
 `core-media-capabilities` API/CLI separates `import_max_bytes` storage policy
 from each role's `min_bytes`/`max_bytes`, format and transport. It explicitly
@@ -5015,6 +5100,8 @@ download, when the core's own configuration string offers "Save Backup RAM", and
 a PSX disc gets its memory card. Stop collects the save before the core is
 unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
 that cannot be collected or stored is a reported failure, never a silent loss.
+A core that never finishes reading the save it was given has not run the game,
+so there is none to collect: Stop ends it and that save stays as it was.
 Nothing is written during play: a power loss loses progress since the last
 Stop. The record layout is `mister.save.image` in
 `sources/mister-packages/docs/media-data.md`. Unknown
@@ -5556,10 +5643,20 @@ presentation, without changing immutable admission or shared wire definitions.
 The hardware projection carries each setup's core ID through the tenfoot action;
 bundled starter cassettes appear only where the entry's installed package
 declares a `fes.media.zx81-tape` cassette unit taking `.p` programs
-(`protocol.ReadsZX81ProgramTapes`), so the ZX81 and Timex models get them and
-the ZX80 does not. ZX80 next-start setup
-imports raw `.o` cassettes; ZX81 and Timex setups import `.p` programs. The
-live-media selector continues to admit `.p` only. Machine-bound
+(`protocol.ReadsZX81ProgramTapes`), so an installed one-model
+`fes.zx80` package gets none. ZX81 next-start setup imports `.p` programs and raw
+ZX80 `.o` programs. The name of the selected tape picks the machine:
+`SetCoreEntryMediaName` sets the title's model to ZX80 for a `.o` file and takes
+it back to ZX81 for a `.p` file (`fogcast/family_core.go`). The same file moves a
+title of a retired one-model core to the installed `fes.zx81` family package when
+it is launched, with its model, ROM, media and saves; if the move fails, the
+title starts on its old package. The Spectrum works the same way: a title of
+`fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` or an older
+`fes.spectrum` package moves to the installed family package, a `.dsk` picks the
++2A/+3, a `.trd` or `.scl` the Pentagon, and a snapshot a model that can run it.
+`LaunchOn` does this once the kit is known, because each kit keeps its own
+models. A launch is refused when the title's model has no ROM in its firmware
+image (`launchModelROM`). The live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
 After a successful ZX81 or ZX80 cassette import and media selection, tenfoot
 records the picked basename with the strict `PUT /api/v1/library/core-entries/{game_id}/media-name`
@@ -5831,6 +5928,33 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+## Unified native core ABI (`fes.core` 2.0, `de25-core-v2`, ADR 0016 Phase 2)
+
+Format-6 packages targeting `fes.core` 2.0 (`de25-core-v2` on DE25 or `fes-gp-v1`
+on DE10) declare generic operational interfaces (`fes.video.scanout`,
+`fes.video.overlay`, `fes.video.blitter`, `fes.audio.pcm-s16-stereo-48k`,
+`fes.audio.host-pcm`, `fes.input.gamepad`/`keypad`/`keyboard`/`pointer`,
+`fes.storage.rom-load`/`removable`/`block`, `fes.persist.state`,
+`fes.rtc.wall-clock`, `fes.memory.hps-ddr`) and `[[media.slots]]` /
+`[[firmware.slots]]` tables with non-colliding `target_index` values.
+
+- **Validation & projection:** `corepackage.SupportedCoreV2ABI` accepts `fes.core`
+  2.0; `corepackage.ValidateDescriptor` rejects colliding `target_index` values
+  across `media.slots` and `rom-load` `firmware.slots`. `protocol.DeclaredCoreMediaCapabilities`
+  maps `rom-load` -> `fes.storage.rom-load` (`cartridge`), `removable` ->
+  `fes.storage.removable` (`disk`), and `block` -> `fes.storage.block` (`hard_disk`)
+  so simultaneous cartridge and removable units coexist (#743).
+- **Host execution path:** `fogcast.RecognizedPlayABI` admits `fes.core` 2.0 on
+  the normal play path; `protocol.SessionDisplayCapable` checks `fes.video.overlay`
+  plus HPS DDR or `de25-scanout` 1.3 + `display-plane`; `protocol.CartridgeSwapCapable`
+  recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
+  `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
+  and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
+  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
+  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
+  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
 (target agent under kit-lease and maintenance guards) and `POST
@@ -5855,7 +5979,11 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+**Settings › Core settings** during a Linux port session. While no game runs,
+the same section edits the `fes.machine.model` record of a family core's titles
+(`ui/tenfoot/settings_machine.go`): it reads and writes
+`/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
+admits for the paired kit. DE25 FesOS uses
 the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path
@@ -5957,13 +6085,46 @@ transition lock:
   without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
   is observed. Visibility preferences persist in `localStorage` under
   `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
-  reduced or hidden kits to the grid.
+  reduced or hidden kits to the grid. Topbar settings (`Mode`, `Source`, `FPS`,
+  `Aspect`, `Filter`, `Layout`, `Volume`, `Meters All`) persist under
+  `fogcast.monitor.settings.v1`, and per-tile aspect overrides and
+  `0°`/`90°`/`270°` rotation toggles (WebGL2 `uRot` shader, Canvas 2D fallback,
+  and transformed MJPEG `<img>`) persist under `fogcast.monitor.tileDisplay.v1`.
+  `Aspect` defaults to `auto` (`monitorassets/aspect.js`), resolving composited
+  `menu`/`display` frames to square pixels, DOS/PC non-square VGA/EGA/CGA raw
+  modes such as `320x400` and `720x400` to `4:3`, handheld LCDs such as Game Boy
+  (`160x144` → `10:9`) and GBA (`240x160` → `3:2`), vertical arcade portrait
+  raw frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
+  `object-fit: fill` sized to the resolved display aspect ratio inside `.screen`
+  (`syncDisplayGeometry` + `ResizeObserver`) so non-square pixel buffers stretch
+  cleanly across grid, focused, fullscreen, and rotated views.
+  Each tile header and `#dock` pill displays kit lease/busy state from
+  `GET /api/v1/status` `connection` (`busy`, `held`, `leased`, `recovery`).
+  Tiles support fullscreen mode (double-click screen, `FS` button, or `F` when
+  a tile is focused or the sole visible tile) and timestamped PNG snapshot
+  downloads (`<target>[-<core>]-<YYYYMMDD-HHMMSS>.png`).
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
   frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
   and leaving control, launch, stop, and library routes on loopback only).
+  Operators may also add optional **direct browser-to-kit** tiles (**+ Direct Kit**)
+  that bypass the host proxy and `StreamHub` fan-out. Entries
+  (`{ id, name, baseUrl, token }`) are stored only in browser `localStorage`
+  (`fogcast.monitor.directKits.v1`) and talk directly to a kit's four read-only
+  endpoints (`GET /v1/status`, `GET /v1/display/frame`,
+  `GET /v1/display/stream`, and `GET /v1/audio/stream`), where Linux
+  `mister-agent` (`internal/httpapi`), `targethttp`, and FesOS `agentapi` enable
+  CORS preflight and explicit `X-FES-*` `Access-Control-Expose-Headers` via
+  `protocol.WrapReadOnlyMonitorCORS` / `protocol.WrapMonitorCORSPaths` without
+  wrapping `http.ResponseWriter` or exposing mutating routes. The monitor CSP
+  adds `http: https:` only to `connect-src` and `img-src`. Tokenized direct
+  tiles stay on `raw` (FESF) video and Blob-based PNG snapshots so `fetch()`
+  can attach `Authorization: Bearer <token>`; host-only MKV recording links are
+  hidden on direct tiles. Unlike `StreamHub` fan-out (the default Option 1
+  workflow), each browser tab opens its own streams directly to each kit (capped
+  at four concurrent streams per kit).
   `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.
@@ -5980,7 +6141,7 @@ can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
 passed to the runtime, even under a restrictive process umask. Whether a package
 saves is read from its installed descriptor, not its core id: a package that
-does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+does not declare `fes.media.zx81-tape-write` (a one-model ZX80 package, or any non-ZX81 core)
 skips this bookkeeping. The launched play keeps its package id, so that check
 needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write

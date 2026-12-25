@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the burst VM's monthly hours every 5 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

@@ -87,6 +87,10 @@ std::string ShaHex(const std::string& s)
 struct Time final : Clock {
 	mutable std::uint64_t now = 0;
 	std::uint64_t NowMs() const override { return now; }
+	// These tests do real file I/O and fsync, so a busy host must not use up
+	// the product's stall bounds. Each read advances: polling still ends.
+	mutable std::uint64_t monotonic_ns = 0;
+	std::uint64_t MonotonicNs() const override { return monotonic_ns += 1000u; }
 };
 
 struct BundlePersonaSpec {
@@ -698,10 +702,12 @@ struct MockBridgePhysMmio final : Mmio {
 	std::uint32_t capabilities = 0x0015u;
 	bool running = false;
 	std::vector<std::uint32_t> read_addrs, write_addrs;
+	std::function<void()> on_read;
 
 	Error Read32(std::uint32_t addr, std::uint32_t* val) override
 	{
 		read_addrs.push_back(addr);
+		if (on_read) on_read();
 		if (addr < De25ComputerCpuBase || addr > De25ComputerCpuBase + 0x1cu)
 			return {ErrorCode::io_failed, "unexpected address", "test"};
 		const std::uint32_t off = addr - De25ComputerCpuBase;
@@ -782,6 +788,15 @@ void BridgeMmioAndGpTests()
 	assert(!gp.Exchange(FesSimpleComputerOpcodeIdentity,
 		FesSimpleComputerIdentityMagic1Index, 0, clk.NowMs() + 50, &rsp).ok());
 	assert(gp.Poisoned());
+
+	// One exchange stays bounded to 100 ms even when NowMs() is stalled.
+	phys.status = 0x7u;
+	FesGp stalled(bridge, clk, FesGpTransport::de25_pr_bridge);
+	phys.on_read = [&] { clk.monotonic_ns += 100u * 1000000u; };
+	const Error late = stalled.Exchange(FesSimpleComputerOpcodeIdentity,
+		FesSimpleComputerIdentityMagic0Index, 0, clk.NowMs() + 500, &rsp);
+	assert(late.message == "FES GP DE25 PR bridge completion deadline exceeded");
+	assert(stalled.Poisoned());
 	std::cout << "De25PrBridgeMmio allowlist and FesGp(de25_pr_bridge) toggle pass\n";
 }
 

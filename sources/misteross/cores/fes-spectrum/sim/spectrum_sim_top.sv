@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Machine simulation: Z80, ULA, memory, tape and a probe card in the edge
-// socket. The build model is the SPECTRUM_MODEL_* define, as in the producer. The
-// bench plays the media store's part on the tape stream and the disk fetch port.
+// socket. The bench chooses the model, writes the ROM and plays the media
+// store's part on the tape stream and the disk fetch port.
 `include "spectrum_bus.vh"
-`include "spectrum_model.vh"
 
 module spectrum_sim_top (
     input  wire        clk_sys,
     input  wire        reset,
+    input  wire [1:0]  model,
     input  wire [39:0] matrix,
     input  wire [4:0]  kempston,
     input  wire        tape_ready,
@@ -42,17 +42,8 @@ module spectrum_sim_top (
     wire [`SP_BUS_REQ-1:0] bus_request;
     wire [`SP_BUS_RSP-1:0] response1;
 
-`ifdef SPECTRUM_ROM_64K
-    localparam ROM_FILE = "build/diagnostics/fes-spectrum/firmware-64k.hex";
-`elsif SPECTRUM_ROM_48K
-    localparam ROM_FILE = "build/diagnostics/fes-spectrum/firmware-48k.hex";
-`elsif SPECTRUM_ROM_32K
-    localparam ROM_FILE = "build/diagnostics/fes-spectrum/firmware-32k.hex";
-`else
-    localparam ROM_FILE = "build/diagnostics/fes-spectrum/firmware.hex";
-`endif
-    spectrum_machine #(.ROM_FILE(ROM_FILE)) machine (
-        .clk_sys(clk_sys), .reset(reset), .matrix(matrix), .kempston(kempston),
+    spectrum_machine machine (
+        .clk_sys(clk_sys), .reset(reset), .model(model), .matrix(matrix), .kempston(kempston),
         .tape_ready(tape_ready), .tape_size(tape_size),
         .tape_stream_enable(tape_stream_enable), .tape_stream_valid(tape_stream_valid),
         .tape_stream_data(tape_stream_data), .tape_stream_take(tape_stream_take),

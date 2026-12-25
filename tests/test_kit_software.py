@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 spec = importlib.util.spec_from_file_location('kit_software', ROOT / 'scripts/kit_software.py')
 kit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(kit)
+KERNEL_SOURCES = 'image/kernel/de25-platform/source.json'
 
 
 class SoftwareWorkflowTests(unittest.TestCase):
@@ -204,7 +205,7 @@ class SoftwareWorkflowTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'unsafe DE25 SDK'):
                 kit.de25_sdk(ROOT, directory)
 
-    def managed_sdk_fixture(self):
+    def managed_sdk_fixture(self, drivers=None):
         repository = self.root / 'producer'; repository.mkdir()
         names = subprocess.check_output(['git', '-C', ROOT, 'ls-files', '-z', '--', 'image', 'scripts']).decode().split('\0')
         for name in filter(None, names):
@@ -214,6 +215,8 @@ class SoftwareWorkflowTests(unittest.TestCase):
                 destination.symlink_to(os.readlink(source))
             else:
                 shutil.copy2(source, destination)
+        if drivers is not None:
+            (repository / KERNEL_SOURCES).write_text(json.dumps(drivers))
         subprocess.run(['git', 'init', '-q', repository], check=True)
         subprocess.run(['git', '-C', repository, 'add', 'image', 'scripts'], check=True)
         subprocess.run(['git', '-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
@@ -252,6 +255,27 @@ class SoftwareWorkflowTests(unittest.TestCase):
             (directory / 'rootfs.ext4').write_bytes(b'tampered base')
             with self.assertRaisesRegex(ValueError, 'artifact differs'):
                 kit.de25_sdk(repository, directory)
+
+    def test_kept_sdk_outlives_a_kernel_driver_change_and_its_kernel_matches_its_producer(self):
+        from tests.test_de25_owner_image import KernelIdentityTests
+        current = json.loads((ROOT / KERNEL_SOURCES).read_text())
+        before = {**current, 'patch_sha256': '1' * 64}
+        repository, directory, record, _ = self.managed_sdk_fixture(drivers=before)
+        shutil.copy2(ROOT / KERNEL_SOURCES, repository / KERNEL_SOURCES)
+        subprocess.run(['git', '-C', repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        'commit', '-qam', 'later kernel driver fixture'], check=True)
+        kernel = KernelIdentityTests().candidate(directory / 'kernel', True)
+
+        def kept(drivers):
+            (directory / 'kernel/kernel-build.json').write_text(json.dumps({**kernel, 'suppliers': drivers}))
+            files = {name: kit.sha(directory / name) for name in record['files']}
+            (directory / 'base.json').write_text(json.dumps({**record, 'files': files}))
+
+        kept(before)
+        self.assertEqual(kit.de25_sdk(repository, directory)['producer_revision'], record['fes_revision'])
+        kept(current)
+        with self.assertRaisesRegex(ValueError, 'retained-programming source profile'):
+            kit.de25_sdk(repository, directory)
 
     def test_headless_sdk_retains_producer_across_factory_edits_but_refuses_compiler_policy_changes(self):
         repository, _, _, _ = self.managed_sdk_fixture()
@@ -328,10 +352,15 @@ class SoftwareWorkflowTests(unittest.TestCase):
         load = kit.load
         def current(path, name):
             return factory if Path(path).name == 'managed_factory.py' else load(path, name)
+        attested = []
+        def kernel_check(kernel, source):
+            attested.append((kernel, factory.recipe_key(source), source != ROOT))
         with patch.object(kit, 'load', side_effect=current), \
                 patch.object(factory, 'selected', return_value=(manifest, packages)), \
-                patch.object(base.owner, 'selected_kernel'), patch.object(boot, 'verify_report'):
+                patch.object(base.owner, 'selected_kernel', side_effect=kernel_check), \
+                patch.object(boot, 'verify_report'):
             selected = kit.de25_sdk(ROOT, directory)
+            self.assertEqual(attested, [(directory / 'kernel', producer_recipe, True)])
             self.assertEqual(selected['profile'], 'managed-factory')
             self.assertEqual(selected['key'], 'factory-' + receipt['recipe_sha256'])
             self.assertEqual(selected['producer_revision'], producer)

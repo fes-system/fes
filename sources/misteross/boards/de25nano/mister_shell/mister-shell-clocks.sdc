@@ -316,45 +316,23 @@ if {[get_collection_size $sdram_reference] == 1} {
     set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
 }
 
-# A core PLL of two IOPLLs (a cascade, or a first stage before a retunable HVIO
-# IOPLL): the first IOPLL's output, halved by mid_div, is the second's
-# reference (build.py MID_DIVIDER). Each PLL module has one mid_div at most.
-set mid_index 0
-foreach_in_collection mid_div [get_registers -nowarn "${base}|emu|*|mid_div"] {
-    set mid_name [get_object_info -name $mid_div]
-    create_generated_clock -name fes_mister_core_pll_mid${mid_index} -divide_by 2 \
-        -source [get_pins -compatibility_mode -nocase "${mid_name}|clk"] $mid_div
-    incr mid_index
-}
-unset mid_index
-
-# Fractional-clock and dynamic-reconfig wrapper CDC paths: each IOPLL lock
-# enters its first synchronizer stage. The captures are named as registers so
-# a lock gated in the wrapper (the HVIO lock behind a first stage) still
-# matches, and an HVIO IOPLL whose lock no synchronizer takes is an error.
+# Fractional-clock and dynamic-reconfig wrapper CDC paths: an HVIO IOPLL's lock
+# enters the first synchronizer stage of the block on its Avalon port. An HVIO
+# IOPLL whose lock no synchronizer takes is an error.
+set hvio_lock [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg"]
 set hvio_lock_cut 0
-foreach {src dst} {
-    u_s1|fes_mister_core_pll*_s1|tennm_ph2_iopll~pll_ctrl_reg {u_casc|pll1_lock_sync[0]}
-    u_s2|fes_mister_core_pll*_s2|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
-    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_avl|lock_sync[0]}
-    u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg {u_reconfig|lock_sync[0]}
-} {
-    set launch [get_keepers -nowarn "${base}|emu|*${src}"]
-    set first [get_keepers -nowarn "${base}|emu|*${dst}"]
-    if {[get_collection_size $launch] > 0 && [get_collection_size $first] > 0} {
-        set_false_path -from $launch -to $first
-        if {[string match u_hvio* $src]} {
-            incr hvio_lock_cut
-        }
+foreach stage {{u_avl|lock_sync[0]} {u_reconfig|lock_sync[0]}} {
+    set first [get_keepers -nowarn "${base}|emu|*${stage}"]
+    if {[get_collection_size $hvio_lock] > 0 && [get_collection_size $first] > 0} {
+        set_false_path -from $hvio_lock -to $first
+        incr hvio_lock_cut
     }
 }
-if {[get_collection_size [get_keepers -nowarn "${base}|emu|*u_hvio|fes_mister_core_pll*_hvio|tennm_ph2_iopll~pll_ctrl_reg"]] > 0 &&
-    $hvio_lock_cut == 0} {
+if {[get_collection_size $hvio_lock] > 0 && $hvio_lock_cut == 0} {
     error "DE25 MiSTer shell HVIO lock synchroniser changed"
 }
 unset hvio_lock_cut
 foreach pat {
-    {u_casc|rst_sync[*]}
     {dps_rst_sync[*]}
     {locked_sync[*]}
 } {
@@ -364,10 +342,8 @@ foreach pat {
     }
 }
 # Each PLL module's wrapper (two modules may each have one) releases its
-# locked_sync from one ready register, as build.py generates it: ready_q (a
-# cascade, or a first stage before an HVIO IOPLL), else the HVIO Avalon init.
-# A first stage's u_casc|cascade_locked feeds ready_q, not locked_sync, and a
-# false path from it would cover no paths (TMC-20025).
+# locked_sync from the IOPLL's lock alone, or with divider modulation from the
+# HVIO Avalon init too, as build.py generates it.
 set locked_first_d [get_pins -compatibility_mode -nocase -nowarn "${base}|emu|*|locked_sync\[0\]|d"]
 set locked_suffix "|locked_sync\[0\]|d"
 foreach_in_collection locked_d $locked_first_d {
@@ -376,11 +352,7 @@ foreach_in_collection locked_d $locked_first_d {
         error "DE25 MiSTer shell core PLL locked_sync pin $locked_name changed"
     }
     set wrapper [string map {[ \\[ ] \\]} [string range $locked_name 0 end-[string length $locked_suffix]]]
-    set locked_launch {}
-    foreach ready {ready_q u_avl|init_done} {
-        set locked_launch [get_registers -nowarn "${wrapper}|${ready}"]
-        if {[get_collection_size $locked_launch] > 0} {break}
-    }
+    set locked_launch [get_registers -nowarn "${wrapper}|u_avl|init_done"]
     if {[get_collection_size $locked_launch] > 0} {
         set_false_path -from $locked_launch -to $locked_d
     }

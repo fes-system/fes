@@ -183,5 +183,5 @@ module st_boot_memory_sim_top #(
     assign capture_height = video.native_capture.capture.height[video.native_capture.capture.write_bank];
     assign capture_rgb = video.native_capture.capture.sample_rgb;
     // Observability does not modify the pinned CPU or supply execution data.
-    assign debug_pc = {system.machine.cpu.cpu.excUnit.PcH, system.machine.cpu.cpu.excUnit.PcL};
+    assign debug_pc = system.machine.cpu.cpu.pc2;
 endmodule

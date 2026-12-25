@@ -1423,6 +1423,10 @@ class JobsTests(unittest.TestCase):
     def setUp(self):
         from scripts import quartus_jobs
         self.jobs = quartus_jobs
+        # The selection tests describe two local hosts, whatever the real list has.
+        hosts = mock.patch.object(quartus_jobs, "LOCAL_HOSTS", ("powerboat", "chip-30x0-ai-dev"))
+        hosts.start()
+        self.addCleanup(hosts.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         root = Path(self.directory.name)
@@ -2585,7 +2589,7 @@ class JobsTests(unittest.TestCase):
 
         with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
-            host, _, ready = self.jobs.pick("pro")
+            host, _, ready = self.jobs.pick("pro", allow_burst=True)
         self.assertEqual(host, "chip-30x0-ai-dev")
         self.assertTrue(ready)
         self.assertNotIn("fes-gcp-burst", probed, "burst host must not be probed while a local slot is free")
@@ -2594,14 +2598,14 @@ class JobsTests(unittest.TestCase):
         table["chip-30x0-ai-dev"]["free"] = 0
         with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
-            host, _, ready = self.jobs.pick("pro")
+            host, _, ready = self.jobs.pick("pro", allow_burst=True)
         self.assertEqual(host, "fes-gcp-burst")
         self.assertTrue(ready)
 
         probed.clear()
         with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)):
-            host, _, ready = self.jobs.pick("pro", allow_burst=False)
+            host, _, ready = self.jobs.pick("pro")
         self.assertEqual(host, "powerboat")
         self.assertFalse(ready)
         self.assertNotIn("fes-gcp-burst", probed)
@@ -2629,7 +2633,7 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
                 mock.patch.object(self.jobs.subprocess, "check_output", return_value="https://github.com/DeanoC/fes\n"), \
                 mock.patch.object(self.jobs, "_dispatch", side_effect=lambda target, script="": fake_dispatch(0)) as launched:
-            code = self.jobs.remote("pro", "auto", "HEAD", "", ["true"])
+            code = self.jobs.remote("pro", "auto", "HEAD", "", ["true"], allow_burst=True)
         self.assertEqual(code, 0)
         woke.assert_called_once()
         self.assertIn("fes-gcp-burst", launched.call_args.args[0])
@@ -2761,7 +2765,7 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
-            host, _, ready = self.jobs.pick("pro", command=command)
+            host, _, ready = self.jobs.pick("pro", command=command, allow_burst=True)
         self.assertIsNone(host)
         self.assertFalse(ready)
         self.assertNotIn("fes-gcp-burst", probed)
@@ -2813,7 +2817,7 @@ class JobsTests(unittest.TestCase):
         with mock.patch.object(self.jobs, "probe", side_effect=fake_probe), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", side_effect=vendor_status) as checked:
-            host, _, ready = self.jobs.pick("pro", command=command, needs_vendor="de25")
+            host, _, ready = self.jobs.pick("pro", command=command, needs_vendor="de25", allow_burst=True)
         self.assertEqual((host, ready), ("fes-gcp-burst", True))
         self.assertIn("fes-gcp-burst", probed)
         checked.assert_called()
@@ -2828,7 +2832,7 @@ class JobsTests(unittest.TestCase):
         with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(table[host])), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
-            host, _, ready = self.jobs.pick("pro", command=["true"])
+            host, _, ready = self.jobs.pick("pro", command=["true"], allow_burst=True)
         self.assertEqual((host, ready), ("fes-gcp-burst", True))
         checked.assert_not_called()
         self.assertEqual(self.jobs.resolve_vendor_need(None, ["python3", "-m", "boards.de25nano.x87.build"]), "")
@@ -2949,7 +2953,7 @@ class JobsTests(unittest.TestCase):
         self.assertEqual(selected[0], "chip-30x0-ai-dev")
         self.assertIn("chip-30x0-ai-dev: 1 free pro slot(s)", logged.getvalue())
 
-    def test_de25_local_fallback_works_without_burst_config_no_burst_and_cached_mismatch(self):
+    def test_de25_local_fallback_works_without_burst_config_or_burst_and_cached_mismatch(self):
         gib = 1024 ** 2
         process_table = {
             "powerboat": {"host": "powerboat", "free": 1, "available_kib": 54 * gib, "home": "/home/u"},
@@ -2967,7 +2971,7 @@ class JobsTests(unittest.TestCase):
         expected_export = f"export FES_DE25_VENDOR_ARCHIVE={self.jobs.DE25_VENDOR_DIR}/{filename}"
         scenarios = (
             ("unconfigured burst", (), True),
-            ("--no-burst", ("fes-gcp-burst",), False),
+            ("burst not asked for", ("fes-gcp-burst",), False),
             ("cached mismatch", ("fes-gcp-burst",), True),
         )
         for label, burst_hosts, allow_burst in scenarios:
@@ -3055,7 +3059,7 @@ class JobsTests(unittest.TestCase):
         with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: dict(self._full_locals(gib)[host])), \
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor") as checked:
-            host, _, ready = self.jobs.pick("pro", command=command)
+            host, _, ready = self.jobs.pick("pro", command=command, allow_burst=True)
         self.assertEqual((host, ready), ("fes-gcp-burst", True))
         checked.assert_not_called()
 
@@ -3070,7 +3074,7 @@ class JobsTests(unittest.TestCase):
                     mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                     mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)) as checked, \
                     contextlib.redirect_stderr(io.StringIO()) as logged:
-                host, _, ready = self.jobs.pick("pro", command=command, **kwargs)
+                host, _, ready = self.jobs.pick("pro", command=command, allow_burst=True, **kwargs)
             return host, ready, checked, logged.getvalue()
 
         host, ready, checked, logged = pick_with()
@@ -3096,6 +3100,13 @@ class JobsTests(unittest.TestCase):
         with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
             self.jobs.main(["pick", "--edition", "pro", "--needs-vendor", "de25"])
         self.assertEqual(picked.call_args.kwargs["needs_vendor"], "de25")
+        self.assertFalse(picked.call_args.kwargs["allow_burst"])
+        with mock.patch.object(self.jobs, "pick", return_value=("powerboat", [], False)) as picked:
+            self.jobs.main(["pick", "--edition", "pro", "--burst"])
+        self.assertTrue(picked.call_args.kwargs["allow_burst"])
+        with mock.patch.object(self.jobs, "remote", return_value=0) as dispatched:
+            self.jobs.main(["remote", "--edition", "pro", "--no-burst", "--", "true"])
+        self.assertFalse(dispatched.call_args.kwargs["allow_burst"])
         gib = 1024 ** 2
         mismatch = "archive on fes-gcp-burst does not match vendor.lock.toml (sha256 aa != lock bb)"
         with mock.patch.object(self.jobs, "probe",
@@ -3103,7 +3114,7 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
                 mock.patch.object(self.jobs, "burst_has_de25_vendor", return_value=(False, mismatch)), \
                 contextlib.redirect_stderr(io.StringIO()) as logged:
-            host, _, ready = self.jobs.pick("pro", needs_vendor="de25")
+            host, _, ready = self.jobs.pick("pro", needs_vendor="de25", allow_burst=True)
         self.assertIsNone(host)
         self.assertFalse(ready)
         self.assertIn("waiting for an eligible burst host", logged.getvalue())

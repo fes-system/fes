@@ -935,8 +935,12 @@ func TestKitSelectStartKeepsStopPriority(t *testing.T) {
 	app.HandleLocalPad(remoteinput.Event{Device: remoteinput.DeviceGamepad, Kind: remoteinput.KindButton, Code: remoteinput.ButtonStart, Action: remoteinput.ActionPress}, now.Add(time.Millisecond))
 	app.Tick(now.Add(time.Millisecond + sessionStopChordHold))
 	waitFor(t, app, "chord Stop", func(s Snapshot) bool { return s.Session.State == "idle" })
-	if stops.Load() != 1 || displays.Load() != 0 || feed.saw(remoteinput.ButtonSelect, remoteinput.ActionPress) || feed.saw(remoteinput.ButtonStart, remoteinput.ActionPress) {
-		t.Fatal("Select/View opened controls or reached core ahead of Stop chord")
+	if stops.Load() != 1 || displays.Load() != 0 || feed.saw(remoteinput.ButtonStart, remoteinput.ActionPress) {
+		t.Fatal("Select/View opened controls or Start reached core ahead of Stop chord")
+	}
+	// The machine had Select before Start completed the chord, so it gets the release too.
+	if feed.count(remoteinput.ButtonSelect, remoteinput.ActionPress) != 1 || feed.count(remoteinput.ButtonSelect, remoteinput.ActionRelease) != 1 {
+		t.Fatalf("Stop chord left Select down in the machine: %+v", feed.snapshot())
 	}
 	mu.Lock()
 	body := stopBody

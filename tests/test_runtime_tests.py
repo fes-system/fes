@@ -58,6 +58,18 @@ class RuntimeChecks(unittest.TestCase):
         self.assertIsNotNone(audit)
         self.assertIsNone(re.search(r'member_count["\']?\s*(?:==|=|-eq)\s*["\']?\d+', audit.group(1)))
 
+    def test_production_hardware_overrides_every_hardware_virtual_method(self):
+        runtime_h = (ROOT / 'sources/libmister-runtime/include/libmister-runtime/runtime.h').read_text()
+        prod_cpp = (ROOT / 'sources/libmister-runtime/src/linux/production_hardware.cpp').read_text()
+        hw_block = runtime_h.split('class Hardware {', 1)[1].split('\n};', 1)[0]
+        hw_methods = set(re.findall(r'\bvirtual\s+[^(\n~]+\b(\w+)\s*\(', hw_block))
+        ph_block = prod_cpp.split('class ProductionHardware', 1)[1].split('\n};', 1)[0]
+        ph_overrides = set(re.findall(r'\b(\w+)\s*\([^)]*\)\s*(?:const\s*)?override', ph_block))
+        self.assertTrue(hw_methods)
+        self.assertEqual(hw_methods - ph_overrides, set())
+        self.assertIn('ServiceConsole', ph_overrides)
+        self.assertIn('hardware_->ServiceConsole(lines)', ph_block)
+
     def fixture(self, root, dependent=True, stale=False):
         for header in HEADERS:
             path = root / header

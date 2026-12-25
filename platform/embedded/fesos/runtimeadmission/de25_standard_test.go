@@ -4,6 +4,7 @@ package runtimeadmission
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	de25gen "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission/generated"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) corepackage.Descriptor {
@@ -62,8 +64,8 @@ func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) co
 
 func TestDE25StandardCoresAdmissionParity(t *testing.T) {
 	cores := DE25StandardCores()
-	if len(cores) != 13 {
-		t.Fatalf("got %d standard cores, want 13", len(cores))
+	if len(cores) != 7 {
+		t.Fatalf("got %d standard cores, want 7", len(cores))
 	}
 	for _, core := range cores {
 		t.Run(core.ID, func(t *testing.T) {
@@ -275,6 +277,21 @@ func TestDE25InterfaceDrivenAdmissionPCP5AndNovelCores(t *testing.T) {
 		t.Fatalf("unknown required interface got %s want unsupported_interface", got)
 	}
 
+	// fes.media.pc-floppy-adf adds no capability and needs the drives.
+	adf := pcp5
+	adf.Interfaces = append(slices.Clone(pcp5.Interfaces), corepackage.Interface{ID: protocol.PcFloppyAdfInterfaceID, Major: 1, Required: true})
+	if err := CheckDE25StandardComputerContract(adf); err != nil {
+		t.Fatalf("pc-floppy-adf: %v", err)
+	}
+	if _, adfCaps, ok := DE25StandardCoreDescriptorCapabilities(adf); !ok || adfCaps != caps {
+		t.Fatalf("pc-floppy-adf capabilities %#x, want %#x", adfCaps, caps)
+	}
+	noDrives := adf
+	noDrives.Interfaces = slices.DeleteFunc(slices.Clone(adf.Interfaces), func(i corepackage.Interface) bool { return i.ID == c.FesComputerInterfaceMediaPcFloppyID })
+	if got := ErrorCode(CheckDE25StandardComputerContract(noDrives)); got != "unsupported_interface" {
+		t.Fatalf("pc-floppy-adf without drives got %s want unsupported_interface", got)
+	}
+
 	// fes.media.pc-floppy requires fes.fabric.de25-hps-window and ABI minor >= 1.
 	pcxt, _ := FindDE25StandardCore("fes.pcxt-dos")
 	noWinFloppy := standardDescriptorFor(t, pcxt, int64(pcxt.FirmwareBytes[0]))
@@ -456,5 +473,163 @@ func TestDE25MisterShellContract(t *testing.T) {
 	}
 	if err := CheckDE25StandardComputerContract(f6Std); err != nil {
 		t.Fatalf("CheckDE25StandardComputerContract(format6): %v", err)
+	}
+}
+
+func TestCoreV2ContractAdmissionAndRejections(t *testing.T) {
+	baseV2 := func(profile, platform, device string, ifaces []corepackage.Interface) corepackage.Descriptor {
+		return corepackage.Descriptor{
+			Format: 2,
+			Core:   corepackage.Core{ID: "fes.test-v2", Name: "Test V2", Version: "1.0.0", Description: "core v2 test"},
+			Target: corepackage.Target{Platform: platform, Device: device, ProgrammingProfile: profile},
+			Payload: corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+			ABI:    corepackage.Contract{ID: DE25CoreV2ABIID, Major: int64(DE25CoreV2ABIMajor), Minor: int64(DE25CoreV2ABIMinor)},
+			Interfaces: ifaces,
+			Build: corepackage.Build{
+				ID:           "0123456789abcdef0123456789abcdef",
+				Repository:   "https://example.invalid/fes.git",
+				Revision:     strings.Repeat("b", 40),
+				RecipeSHA256: strings.Repeat("c", 64),
+				Toolchain:    "quartus-pro 26.3",
+			},
+		}
+	}
+	de25Compat, err := NewDE25Compatibility()
+	if err != nil {
+		t.Fatalf("NewDE25Compatibility: %v", err)
+	}
+	de10Compat, err := NewDE10Compatibility()
+	if err != nil {
+		t.Fatalf("NewDE10Compatibility: %v", err)
+	}
+
+	// Valid Format 6 cartridge (rom-load, unit 0) + disk (removable, unit 1).
+	cartDisk := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+		{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+		{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+		{ID: g.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceInputGamepadID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceStorageRomLoadID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceStorageRemovableID, Major: 1, Minor: 0, Required: true},
+	})
+	cartDisk.Format = 6
+	cartDisk.Media = &corepackage.MediaDeclaration{
+		Slots: []corepackage.MediaSlotDescriptor{
+			{ID: "cart", Kind: "cartridge", Transport: "rom-load", TargetIndex: 0, Required: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".col"}},
+			{ID: "disk0", Kind: "disk", Transport: "removable", TargetIndex: 1, HotSwap: true, Writable: true, MinBytes: 1024, MaxBytes: 1 << 20, Extensions: []string{".dsk"}},
+		},
+	}
+	if err := CheckDE25CoreV2Contract(cartDisk); err != nil {
+		t.Fatalf("CheckDE25CoreV2Contract(cart+disk): %v", err)
+	}
+	if err := de25Compat.checkDescriptor(cartDisk); err != nil {
+		t.Fatalf("de25Compat.checkDescriptor(cart+disk): %v", err)
+	}
+	gotCaps := DE25CoreV2Capabilities(cartDisk)
+	wantCaps := g.FesCoreCapabilityVideoScanout | g.FesCoreCapabilityVideoOverlay |
+		g.FesCoreCapabilityAudioPcmS16Stereo48k | g.FesCoreCapabilityInputGamepad |
+		g.FesCoreCapabilityStorageRomLoad | g.FesCoreCapabilityStorageRemovable
+	if gotCaps != wantCaps {
+		t.Fatalf("DE25CoreV2Capabilities = %#x, want %#x", gotCaps, wantCaps)
+	}
+
+	// Valid DE10 fes.core 2.0 via coreV2Contract.
+	de10CartDisk := baseV2("fes-gp-v1", g.De10NanoProgrammingPlatform, g.De10NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+		{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceStorageRomLoadID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceStorageRemovableID, Major: 1, Minor: 0, Required: true},
+	})
+	de10CartDisk.Format = 6
+	de10CartDisk.Media = cartDisk.Media
+	if err := de10Compat.checkDescriptor(de10CartDisk); err != nil {
+		t.Fatalf("de10Compat.checkDescriptor(cart+disk): %v", err)
+	}
+
+	// Valid Format 2 minimal menu mode.
+	menu := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceVideoOverlayID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceVideoBlitterID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceAudioHostPcmID, Major: 1, Minor: 0, Required: true},
+		{ID: displayPlane, Major: 1, Minor: 0, Required: true},
+		{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+	})
+	if err := CheckDE25CoreV2Contract(menu); err != nil {
+		t.Fatalf("CheckDE25CoreV2Contract(menu): %v", err)
+	}
+
+	// Reject missing fes.video.scanout.
+	noScanout := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceAudioPcmS16Stereo48kID, Major: 1, Minor: 0, Required: true},
+	})
+	if got := ErrorCode(CheckDE25CoreV2Contract(noScanout)); got != "unsupported_interface" {
+		t.Fatalf("missing scanout got %s want unsupported_interface", got)
+	}
+
+	// Reject blitter without overlay.
+	blitOnly := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceVideoBlitterID, Major: 1, Minor: 0, Required: true},
+	})
+	if got := ErrorCode(CheckDE25CoreV2Contract(blitOnly)); got != "unsupported_interface" {
+		t.Fatalf("blitter without overlay got %s want unsupported_interface", got)
+	}
+
+	// Reject host-pcm without pcm-s16-stereo-48k.
+	hostPcmOnly := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceAudioHostPcmID, Major: 1, Minor: 0, Required: true},
+	})
+	if got := ErrorCode(CheckDE25CoreV2Contract(hostPcmOnly)); got != "unsupported_interface" {
+		t.Fatalf("host-pcm without audio got %s want unsupported_interface", got)
+	}
+
+	// Reject storage.block without hps-ddr.
+	blockNoDDR := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+		{ID: g.FesCoreInterfaceStorageBlockID, Major: 1, Minor: 0, Required: true},
+	})
+	if got := ErrorCode(CheckDE25CoreV2Contract(blockNoDDR)); got != "unsupported_interface" {
+		t.Fatalf("block without hps-ddr got %s want unsupported_interface", got)
+	}
+
+	// Reject slot without matching storage interface.
+	missingStorage := baseV2(DE25CoreV2Profile, de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice, []corepackage.Interface{
+		{ID: g.FesCoreInterfaceVideoScanoutID, Major: 1, Minor: 0, Required: true},
+	})
+	missingStorage.Format = 6
+	missingStorage.Media = cartDisk.Media
+	if got := ErrorCode(CheckDE25CoreV2Contract(missingStorage)); got != "unsupported_interface" {
+		t.Fatalf("missing storage iface got %s want unsupported_interface", got)
+	}
+
+	// Reject duplicate media target_index.
+	dupMedia := cartDisk
+	dupMedia.Media = &corepackage.MediaDeclaration{
+		Slots: []corepackage.MediaSlotDescriptor{
+			{ID: "cart", Kind: "cartridge", Transport: "rom-load", TargetIndex: 0, Required: true, MinBytes: 1024, MaxBytes: 1 << 20},
+			{ID: "disk0", Kind: "disk", Transport: "removable", TargetIndex: 0, MinBytes: 1024, MaxBytes: 1 << 20},
+		},
+	}
+	if got := ErrorCode(CheckDE25CoreV2Contract(dupMedia)); got != "invalid_package" {
+		t.Fatalf("dup media target_index got %s want invalid_package", got)
+	}
+
+	// Reject firmware rom-load colliding with media slot.
+	fwCollide := cartDisk
+	fwCollide.Firmware = &corepackage.FirmwareDeclaration{
+		Slots: []corepackage.FirmwareSlotDescriptor{{
+			ID: "bios", Required: true, Delivery: "rom-load",
+			Files: []corepackage.FirmwareFileDescriptor{{Role: "bios", TargetIndex: 0, Sizes: []int64{8192}}},
+		}},
+	}
+	if got := ErrorCode(CheckDE25CoreV2Contract(fwCollide)); got != "invalid_package" {
+		t.Fatalf("fw rom-load collision got %s want invalid_package", got)
 	}
 }

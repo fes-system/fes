@@ -225,7 +225,7 @@ public:
 			const std::uint16_t out = std::uint16_t(ram[at] | (wide ? ram[at + 1] << 8 : 0));
 			if (at + (wide ? 2 : 1) == std::size_t(sector + 1) * 512) {
 				int& active = reading >= 0 ? reading : writing;
-				if (std::size_t(++active) == sectors) active = -1;
+				if (std::size_t(++active) == sectors) active = stuck && reading >= 0 ? 0 : -1;
 				sector = -1;
 			}
 			return command == 0x18 ? out : 0;
@@ -244,6 +244,8 @@ public:
 	bool osd = false, uploading = false;
 	int osd_commands = 0;
 	bool sd_core = false, saves = true, save_level = false, mounted_in_download = false;
+	// The core reads its save over and over, and never gets to the game.
+	bool stuck = false;
 	std::vector<std::uint8_t> ram;
 	std::uint16_t save_bit = 0, mounted = 0;
 	std::uint32_t mount_size = 0;
@@ -1754,6 +1756,55 @@ void TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack()
 	}
 }
 
+void TestACoreStuckReadingItsSaveCanStillBeStopped()
+{
+	for (const bool wide : {false, true}) {
+		FakeShell fake;
+		fake.wide = wide;
+		fake.config = wide ? kSnesConfig : kNesConfig;
+		fake.sd_core = true;
+		fake.save_bit = wide ? 1u << 13 : 1u << 7;
+		fake.ram.assign(8192, 0);
+		fake.stuck = true;
+		SteppingClock clock;
+		De25MisterShellSpi shell(fake, clock);
+		De25MisterShellCoreDriver driver(shell);
+		const CoreDescriptor descriptor = Descriptor();
+		CoreDriverContext context;
+		context.descriptor = &descriptor;
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		std::vector<std::uint8_t> rom(1024, 0x11), saved;
+		std::memcpy(rom.data(), "NES\x1a\x01\x01\x12", 7);
+		std::vector<std::uint8_t> last(8192);
+		for (std::size_t i = 0; i < last.size(); ++i) last[i] = std::uint8_t(i * 5 + 3);
+		auto save = last;
+		assert(driver.LoadCartridge(rom, &save, ~0ull).ok());
+		// The game never ran, so the last save is all there is, at every Stop.
+		for (int stop = 0; stop < 2; ++stop)
+			assert(driver.ReadBackup(&saved, clock.now + 20000000).ok() && saved == last && fake.reading >= 0);
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+
+		// The next game's core is judged on its own load.
+		fake.stuck = false;
+		fake.reading = fake.sector = -1;
+		fake.ram.assign(8192, 0);
+		fake.files.clear();
+		driver.BeginSession();
+		assert(driver.Identify(context, ~0ull).error.ok() && driver.Start(context, ~0ull).error.ok());
+		assert(driver.LoadCartridge(rom, &save, ~0ull).ok());
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == last && fake.ram == last);
+		for (std::size_t i = 0; i < 4096; ++i) fake.ram[i] = std::uint8_t(i * 7 + 1);
+		const auto played = fake.ram;
+		assert(driver.ReadBackup(&saved, ~0ull).ok() && saved == played);
+		// A core that ran the game has a save to lose: one that then reads
+		// without an end still fails the save.
+		fake.stuck = true;
+		fake.reading = 0;
+		assert(!driver.ReadBackup(&saved, clock.now + 100000).ok());
+		assert(driver.Quiesce(context, ~0ull).error.ok());
+	}
+}
+
 void TestADriveTakesTheTypesItsEntryLists()
 {
 	// CoCo 2, Spectrum and Apple II shapes: a file entry, then drives.
@@ -1944,14 +1995,14 @@ void TestTheSaveImageGrowsToWhatTheCoreWrites()
 	MisterSaveImage save({1, 2, 3});
 	std::vector<std::uint8_t> block(512, 0);
 	save.ReadSd(0, 0, 512, &block);
-	assert(block[2] == 3 && block[3] == 0xff && block[511] == 0xff);
+	assert(block[2] == 3 && block[3] == 0xff && block[511] == 0xff && save.read_bytes() == 512);
 	std::fill(block.begin(), block.end(), 9);
 	assert(save.WriteSd(0, 2, 512, block).ok());
 	assert(save.image().size() == 1536 && save.image()[1023] == 0xff && save.image()[1024] == 9 && save.writes() == 1);
 	// Another slot has nothing mounted: zeros, and its writes go nowhere.
 	std::fill(block.begin(), block.end(), 0);
 	save.ReadSd(1, 0, 512, &block);
-	assert(block[0] == 0);
+	assert(block[0] == 0 && save.read_bytes() == 512);
 	assert(save.WriteSd(1, 0, 512, block).ok() && save.writes() == 1);
 	assert(save.WriteSd(0, 2048, 512, block).code == mister::ErrorCode::save_failed);
 }
@@ -2154,6 +2205,7 @@ int main()
 	TestTheCoresMenuSettingsAreReadAndSet();
 	TestTheSaveEntryIsTheCoresOwnMenuTrigger();
 	TestACartridgeSaveIsMountedInTheDownloadAndWrittenBack();
+	TestACoreStuckReadingItsSaveCanStillBeStopped();
 	TestOnlyAFileWithBatteryRamKeepsASave();
 	TestADriveTakesTheTypesItsEntryLists();
 	TestALaunchedDiskIsMountedOnItsDrive();

@@ -533,8 +533,8 @@ class TestPc386NativeCaptureReader(unittest.TestCase):
     def test_source_clock_converts_de25_model_ticks_and_rejects_unknown(self):
         cases = [
             ('de25-486sx', 390, 47),
-            ('de25-486dx', 390, 47),
-            ('de25-pcp5', 765, 47),
+            ('de25-486dx', 375, 47),
+            ('de25-pcp5', 720, 47),
         ]
         for index, (name, num, den) in enumerate(cases, start=1):
             with self.subTest(clock=name):

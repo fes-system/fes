@@ -9,16 +9,18 @@ a free slot.
         Hold a slot of this host's pool for E while COMMAND runs. For a shell
         script, a manual quartus_sh, or a script whose bytes cannot change.
 
-    quartus_jobs.py pick --edition E [--needs-vendor de25]
+    quartus_jobs.py pick --edition E [--burst] [--needs-vendor de25]
         Probe both build hosts and print the one to use: free slots first,
-        then the most available memory. Reads /proc/locks, so it contends for
+        then the most available memory. --burst also considers the paid cloud
+        host when no local host is ready. Reads /proc/locks, so it contends for
         nothing. --needs-vendor de25 (or FES_QUARTUS_NEEDS_VENDOR=de25) requires
         the Terasic resource zip on a burst host before that host is chosen.
 
-    quartus_jobs.py remote --edition E [--host auto|HOST] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] [--fetch DIR] -- COMMAND...
+    quartus_jobs.py remote --edition E [--host auto|HOST] [--burst] [--commit REV] [--label L] [--peak-gib N] [--needs-vendor de25] [--fetch DIR] -- COMMAND...
         Check a pushed commit out, clean, into a new run directory under
         /data/projects/fes-quartus on the chosen host and run COMMAND there
-        from sources/misteross, under `run`. In COMMAND, `{run}` becomes a new run directory on /data and
+        from sources/misteross, under `run`. It waits for a local host; only
+        --burst, or naming the cloud host with --host, uses paid cloud time. In COMMAND, `{run}` becomes a new run directory on /data and
         `{cache}` that host's toolchain cache. Output goes on /data, never to
         /tmp (Powerboat's /tmp is a shared tmpfs). A job that unpacks the DE25
         Terasic zip declares that with --needs-vendor de25, with
@@ -108,15 +110,17 @@ if str(ROOT) not in sys.path:
 from scripts import gcp_burst, qsys_java, quartus_tools, quartus_workloads  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
-# each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
-# on-demand cloud burst host so free local slots never spend cloud credits.
-LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev")
+# each edition's QUARTUS_ROOTDIR there. Local hosts (no hourly charge, the rented
+# fes-hetzner included) are always tried before an on-demand cloud burst host,
+# which costs money and is used only when asked for (--burst or --host).
+LOCAL_HOSTS = ("powerboat", "chip-30x0-ai-dev", "fes-hetzner")
 BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
 TOOLCHAIN_CACHES = {"powerboat": "/data/fes-out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
+                    "fes-hetzner": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 # DE25 producers authenticate the Terasic resource zip against both board
 # locks. sync-from-powerboat.sh installs that exact file here.
@@ -658,14 +662,14 @@ with tempfile.TemporaryDirectory() as tmp:
         return False, f"toolchain probe failed: {error}"
 
 
-def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
+def pick(edition: str, timeout: float = 60, *, allow_burst: bool = False,
          command: list[str] | None = None, needs_vendor: str | None = None,
          revision: str = "HEAD", needs_toolchain: str | None = None,
          exclude: frozenset[str] = frozenset()) -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
-    when no local host can admit the job. A job that declares
+    with ``allow_burst`` and when no local host can admit the job. A job that declares
     ``--needs-vendor de25`` runs only on a host whose Terasic resource zip
     matches vendor.lock.toml."""
     needs_de25 = resolve_vendor_need(needs_vendor, command) == _VENDOR_NAME
@@ -2541,7 +2545,7 @@ def url_has_credentials(url: str) -> bool:
 
 
 def _select_host(edition: str, asked: str, deadline: float, label: str, command: list[str],
-                 commit: str, *, allow_burst: bool = True, needs_vendor: str | None = None,
+                 commit: str, *, allow_burst: bool = False, needs_vendor: str | None = None,
                  needs_toolchain: str | None = None, exclude: frozenset[str] = frozenset()):
     """(host, probes) once a host is ready, or the exit code when the cap ran
     out or no host answered (both notified)."""
@@ -2561,7 +2565,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
             if (needs_de25 and host is None and
                     not any(p.get("vendor_archive_ok") for p in probes) and not can_wake_for_vendor):
                 print("quartus_jobs: no build host has the locked DE25 vendor archive; "
-                      f"install it at {DE25_VENDOR_DIR} on a local host or configure an eligible burst host",
+                      f"install it at {DE25_VENDOR_DIR} on a local host, or pass --burst with an eligible burst host configured",
                       file=sys.stderr, flush=True)
                 return 2
             if not ready and burst_allowed:
@@ -2729,7 +2733,7 @@ def remote_capability_refusal(host: str, run_dir: str, timeout: float = 30) -> b
 
 
 def remote(edition: str, host: str, revision: str, label: str, command: list[str],
-           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = True,
+           cap_minutes: float = DEFAULT_CAP_MINUTES, *, allow_burst: bool = False,
            needs_vendor: str | None = None, needs_toolchain: str | None = None,
            fetch: Path | None = None, _excluded: frozenset[str] = frozenset()) -> int:
     if not command:
@@ -2881,7 +2885,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = commands.add_parser("pick")
     sub.add_argument("--edition", choices=editions, required=True)
     sub.add_argument("--json", action="store_true")
-    sub.add_argument("--no-burst", action="store_true", help="probe local build hosts only")
+    sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                     help="also consider the paid cloud burst host when no local host is ready")
     sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                      help="require this vendor archive on a burst host "
                           "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
@@ -2916,8 +2921,9 @@ def main(argv: list[str] | None = None) -> int:
             sub.add_argument("--commit", default="HEAD")
             sub.add_argument("--fetch", type=Path, default=None, metavar="DIR",
                              help="copy the job's {run}/package to this new local directory when it ends")
-            sub.add_argument("--no-burst", action="store_true",
-                             help="wait for local build hosts instead of spilling to a cloud burst host")
+            sub.add_argument("--burst", action=argparse.BooleanOptionalAction, default=False,
+                             help="spill to the paid cloud burst host when no local host is ready "
+                                  "(default: wait for a local host)")
             sub.add_argument("--needs-vendor", choices=("de25",), default=None,
                              help="require this vendor archive on a burst host "
                                   "(also FES_QUARTUS_NEEDS_VENDOR; unpacking producers declare "
@@ -2932,7 +2938,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.action == "status":
         return status(args.edition)
     if args.action == "pick":
-        host, probes, ready = pick(args.edition, allow_burst=not args.no_burst,
+        host, probes, ready = pick(args.edition, allow_burst=args.burst,
                                    needs_vendor=args.needs_vendor, needs_toolchain=args.needs_toolchain)
         if host is None and not args.json:
             errors = "; ".join(p["error"] for p in probes if "error" in p)
@@ -2973,7 +2979,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"quartus_jobs: extra {entry['action']} {entry['path']}")
         return 0
     return remote(args.edition, args.host, args.commit, args.label, command, args.cap_minutes,
-                  allow_burst=not args.no_burst, needs_vendor=getattr(args, "needs_vendor", None),
+                  allow_burst=args.burst, needs_vendor=getattr(args, "needs_vendor", None),
                   needs_toolchain=getattr(args, "needs_toolchain", None), fetch=getattr(args, "fetch", None))
 
 

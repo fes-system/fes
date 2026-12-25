@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Eight empty 1024x10 lanes for the ZX81 machine ROM.
-// Address [12:10] selects the block and [9:0] selects the lane.
-// ZX81_ROM_4K (the ZX80) keeps the low four lanes, rows 73-76, and ties
-// the upper four to zero. The default compile still instantiates all eight.
+// Twelve empty 1024x10 lanes for the ZX81-family machine ROMs: lanes 0-7 hold
+// the 8 KiB ZX81/Timex ROM and lanes 8-11 the ZX80's 4 KiB ROM.
+// Address [13:10] selects the block and [9:0] selects the word.
 // The sealed OSS image leaves these lanes empty. Launch splices BASIC
 // into the RAM muxes; this file reads no ROM image.
-`include "zx81_model.vh"
 //
 // Cyclone V M10K cannot do a true asynchronous read, so each lane registers
 // its address on clk (CFG_ASYNC_READ=0, live CLK1, B1EN held high). The bank
@@ -27,46 +25,36 @@
 
 module zx81_rom_link (
     input  wire        clk,
-    input  wire [12:0] address,
+    input  wire [13:0] address,
     output reg  [7:0]  data
 );
     wire [7:0] source_data;
 `ifdef VERILATOR
-    reg [7:0] memory [0:8191];
+    reg [7:0] memory [0:12287];
     reg [7:0] sim_stage;
     always @(posedge clk) sim_stage <= memory[address];
     assign source_data = sim_stage;
 `else
     wire [9:0] lane_addr = address[9:0];
-`ifdef ZX81_ROM_4K
-    reg [1:0] bank_d;
-    always @(posedge clk) bank_d <= address[11:10];
-`else
-    reg [2:0] bank_d;
-    always @(posedge clk) bank_d <= address[12:10];
-`endif
-    wire [9:0] q0, q1, q2, q3, q4, q5, q6, q7;
+    reg [3:0] bank_d;
+    always @(posedge clk) bank_d <= address[13:10];
+    wire [9:0] q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11;
     reg [9:0] q;
     always @* begin
-`ifdef ZX81_ROM_4K
         case (bank_d)
-            2'd0: q = q0;
-            2'd1: q = q1;
-            2'd2: q = q2;
-            default: q = q3;
+            4'd0: q = q0;
+            4'd1: q = q1;
+            4'd2: q = q2;
+            4'd3: q = q3;
+            4'd4: q = q4;
+            4'd5: q = q5;
+            4'd6: q = q6;
+            4'd7: q = q7;
+            4'd8: q = q8;
+            4'd9: q = q9;
+            4'd10: q = q10;
+            default: q = q11;
         endcase
-`else
-        case (bank_d)
-            3'd0: q = q0;
-            3'd1: q = q1;
-            3'd2: q = q2;
-            3'd3: q = q3;
-            3'd4: q = q4;
-            3'd5: q = q5;
-            3'd6: q = q6;
-            default: q = q7;
-        endcase
-`endif
     end
     assign source_data = q[7:0];
     (* keep, BEL = "MISTRAL_M10K.5.73.0" *)
@@ -89,7 +77,6 @@ module zx81_rom_link (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q3), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`ifndef ZX81_ROM_4K
     (* keep, BEL = "MISTRAL_M10K.5.77.0" *)
     MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane4 (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
@@ -110,12 +97,26 @@ module zx81_rom_link (
         .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
         .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q7), .ACLR0(1'b0), .ACLR1(1'b0)
     );
-`else
-    assign q4 = 10'd0;
-    assign q5 = 10'd0;
-    assign q6 = 10'd0;
-    assign q7 = 10'd0;
-`endif
+    (* keep, BEL = "MISTRAL_M10K.5.52.0" *)
+    MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane8 (
+        .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
+        .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q8), .ACLR0(1'b0), .ACLR1(1'b0)
+    );
+    (* keep, BEL = "MISTRAL_M10K.5.53.0" *)
+    MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane9 (
+        .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
+        .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q9), .ACLR0(1'b0), .ACLR1(1'b0)
+    );
+    (* keep, BEL = "MISTRAL_M10K.5.54.0" *)
+    MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane10 (
+        .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
+        .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q10), .ACLR0(1'b0), .ACLR1(1'b0)
+    );
+    (* keep, BEL = "MISTRAL_M10K.5.55.0" *)
+    MISTRAL_M10K #(.CFG_ABITS(10), .CFG_DBITS(10), .CFG_ASYNC_READ(0), .INIT(10240'b0)) lane11 (
+        .CLK1(clk), .A1ADDR(10'd0), .A1DATA(10'd0), .A1EN(1'b1),
+        .B1EN(1'b1), .B1ADDR(lane_addr), .B1DATA(q11), .ACLR0(1'b0), .ACLR1(1'b0)
+    );
 `endif
     always @(posedge clk)
         data <= source_data;

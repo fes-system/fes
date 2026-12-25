@@ -52,7 +52,8 @@ public:
 			value.maximum = unit.second.second;
 			units_[unit.first] = value;
 		}
-		machine_words = (capabilities_ & mister::native::generated::FesComputerCapabilityPcxtMachine) ?
+		machine_words = (capabilities_ & (mister::native::generated::FesComputerCapabilityPcxtMachine |
+			mister::native::generated::FesComputerCapabilityMachineModel)) ?
 			std::vector<std::uint16_t>(4, 0) : DefaultMachine();
 		for (std::size_t offset = 0; offset < build_id.size(); offset += 4) {
 			const unsigned first = static_cast<unsigned>(std::stoul(build_id.substr(offset, 2), nullptr, 16));
@@ -121,8 +122,9 @@ public:
 		if (op >= FesComputerOpcodeDataControl && op <= FesComputerOpcodeDataInfo) {
 			// The transport and one layout are advertised together.
 			const std::uint32_t mask = capabilities_ & FesComputerCapabilityPersistenceWords ?
-				(capabilities_ & (FesComputerCapabilityPc386Machine | FesComputerCapabilityPcxtMachine)) : 0;
-			if (!mask || mask == (FesComputerCapabilityPc386Machine | FesComputerCapabilityPcxtMachine))
+				(capabilities_ & (FesComputerCapabilityPc386Machine | FesComputerCapabilityPcxtMachine |
+					FesComputerCapabilityMachineModel)) : 0;
+			if (!mask || (mask & (mask - 1)))
 				return {opcode_error, 0};
 			return Data(op, index, arg);
 		}
@@ -417,7 +419,8 @@ public:
 	// FPGA programming: held, neutral input, empty units, toggle and ACK zero.
 	void Reset()
 	{
-		machine_words = (capabilities_ & mister::native::generated::FesComputerCapabilityPcxtMachine) ?
+		machine_words = (capabilities_ & (mister::native::generated::FesComputerCapabilityPcxtMachine |
+			mister::native::generated::FesComputerCapabilityMachineModel)) ?
 			std::vector<std::uint16_t>(4, 0) : DefaultMachine();
 		disk_state = 1; disk_frozen = disk_saved = disk_error = writer_busy = false; disk_epoch = 0;
 		dirty_chunks.clear(); disk_staged.clear(); disk_geometry.clear(); verify_left = 0;
@@ -569,6 +572,8 @@ public:
 	unsigned abi_minor = 0;
 	// fes.pc386.machine words, the Freeze snapshot and the open restore staging.
 	std::vector<std::uint16_t> machine_words = DefaultMachine();
+	// A fes.machine.model core's last model and memory size.
+	std::uint16_t model_max = 15, memory_max = 15;
 	std::vector<std::uint16_t> data_snapshot;
 	std::map<unsigned, std::uint16_t> data_staging;
 	bool staging_open = false;
@@ -595,6 +600,8 @@ public:
 		}
 	};
 	Floppy floppies[2];
+	// fes.media.pc-floppy-adf: both drives take the Amiga geometry alone.
+	bool floppy_adf = false;
 
 	unsigned verify_reads = 1;
 	bool ata_paged = false;
@@ -629,8 +636,9 @@ private:
 		using namespace mister::native::generated;
 		enum { index_error = 2, argument_error = 3, state_error = 4 };
 		const bool pcxt = (capabilities_ & FesComputerCapabilityPcxtMachine) != 0;
-		const unsigned word_count = pcxt ? 4u : 72u;
-		const std::uint16_t tag = pcxt ? 4 : 3;
+		const bool model = (capabilities_ & FesComputerCapabilityMachineModel) != 0;
+		const unsigned word_count = pcxt || model ? 4u : 72u;
+		const std::uint16_t tag = model ? 5 : pcxt ? 4 : 3;
 		if (op == FesComputerOpcodeDataControl) {
 			if (index) return {index_error, 0};
 			if (arg == FesComputerDataFreeze) {
@@ -648,7 +656,8 @@ private:
 				if (!held || !staging_open || data_staging.size() != word_count) return {state_error, 0};
 				std::vector<std::uint16_t> words;
 				for (const auto& word : data_staging) words.push_back(word.second);
-				const bool valid = pcxt ?
+				const bool valid = model ?
+					(words[0] <= model_max && words[1] <= memory_max && words[2] == 0 && words[3] == 0) : pcxt ?
 					(words[0] <= 2 && words[1] <= 2 && words[2] == 0 && words[3] == 0) :
 					MachineValid(words);
 				if (!valid) return {argument_error, 0};
@@ -744,7 +753,8 @@ private:
 				{80, 2, 15}, {80, 2, 18}, {80, 2, 21}, {80, 2, 36}};
 			bool known = false;
 			for (const auto& format : formats)
-				known |= format[0] == w[2] && format[1] == w[3] && format[2] == arg;
+				known |= !floppy_adf && format[0] == w[2] && format[1] == w[3] && format[2] == arg;
+			known |= floppy_adf && w[2] == 80 && w[3] == 2 && arg == 11;
 			bad = !known || w[2] * w[3] * arg != (w[0] | w[1] << 16);
 		}
 		if (word == 7) bad = arg & ~1u;

@@ -1507,3 +1507,394 @@ func TestWorkbenchDevModeBootRollbackAndBackupRestore(t *testing.T) {
 	app.HandleCommand(CmdSelect, now)
 	waitFor(t, app, "restore executed", func(Snapshot) bool { return hasExec(`restore "/FES/BACKUPS/TEST.ZIP"`) })
 }
+
+func TestWorkbenchUSB0DriveAndEject(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "usb":
+			return "Mode:        multi\nStorage:     mounted (/usb0)\n", 0
+		case "usb eject":
+			return "Ejected /usb0 (safe to remove)\n", 0
+		default:
+			return "ok\n", 0
+		}
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	app.mu.Unlock()
+	defer app.Stop()
+
+	// 1. Desktop exposes USB0: icon.
+	var foundIcon bool
+	for _, ic := range app.Snapshot().Console.Desktop.Icons {
+		if ic.ID == "usb0" && ic.Label == "USB0:" {
+			foundIcon = true
+			break
+		}
+	}
+	if !foundIcon {
+		t.Fatal("expected USB0: desktop icon")
+	}
+
+	// 2. Windows -> Files: USB0: opens /usb0 file manager.
+	app.mu.Lock()
+	app.runMenuActionLocked("win-files-usb0", now)
+	app.mu.Unlock()
+	var foundWin bool
+	for _, w := range app.Snapshot().Console.Desktop.Windows {
+		if w.Kind == winFiles && w.Path == "/usb0" {
+			foundWin = true
+			break
+		}
+	}
+	if !foundWin {
+		t.Fatal("expected Files window opened at /usb0")
+	}
+
+	// 3. Hardware -> USB/Input exposes Eject USB0 button and executes "usb eject".
+	app.mu.Lock()
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	hw.Tab = "usb"
+	btns := hardwareActionButtons(hw, true)
+	app.mu.Unlock()
+	var foundEject bool
+	for _, b := range btns {
+		if b.ID == "hw-usb-eject" {
+			foundEject = true
+			break
+		}
+	}
+	if !foundEject {
+		t.Fatalf("expected hw-usb-eject button, got %+v", btns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-usb-eject", now)
+	app.mu.Unlock()
+	waitFor(t, app, "usb eject executed", func(Snapshot) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == "usb eject" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func TestWorkbenchInstallCoreFromUSBAndCopyGame(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	dfs.dirs["/usb0"] = true
+	dfs.files["/usb0/manic.tzx"] = make([]byte, 1024)
+	dfs.files["/usb0/zx81.fcore"] = make([]byte, 4096)
+	var pkgLists atomic.Int32
+	var copiedSrc, copiedDst string
+	var copyMu sync.Mutex
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "packages list":
+			pkgLists.Add(1)
+			return "* fes.zx81 1.0.0 pkg-1\n", 0
+		case "core status":
+			return "State: idle\n", 0
+		case "packages refresh":
+			return "refreshed core and game library\n", 0
+		default:
+			if strings.HasPrefix(cmdLine, "packages install ") {
+				return "installed and selected fes.zx81 1.0.0 pkg-1\n", 0
+			}
+			return "ok\n", 0
+		}
+	}
+	svc.CopyFile = func(_ context.Context, src, dst string) error {
+		copyMu.Lock()
+		copiedSrc, copiedDst = src, dst
+		copyMu.Unlock()
+		return nil
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	pkgWin := app.openDesktopWindowLocked(winPackages, "")
+	fmWin := app.openDesktopWindowLocked(winFiles, "/usb0")
+	app.mu.Unlock()
+	defer app.Stop()
+
+	waitFor(t, app, "packages and usb0 initial load", func(s Snapshot) bool {
+		if pkgLists.Load() < 1 {
+			return false
+		}
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winFiles && w.Path == "/usb0" && len(w.Entries) == 2 {
+				return true
+			}
+		}
+		return false
+	})
+	app.mu.Lock()
+	fmWin.Selected = 1 // zx81.fcore (sorted by name: manic.tzx, zx81.fcore)
+	app.mu.Unlock()
+	initialLists := pkgLists.Load()
+
+	// 1. fm-install button exists and opens confirm prompt for .fcore.
+	fmBtns := winToolbarButtons(fmWin, true)
+	var hasFMInstall bool
+	for _, b := range fmBtns {
+		if b.ID == "fm-install" {
+			hasFMInstall = true
+			break
+		}
+	}
+	if !hasFMInstall {
+		t.Fatalf("expected fm-install toolbar button, got %+v", fmBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(fmWin, "fm-install", now)
+	p := app.console.desktop.prompt
+	app.mu.Unlock()
+	if p == nil || !p.ConfirmOnly || p.ExecCmd != `packages install --select "/usb0/zx81.fcore"` {
+		t.Fatalf("expected confirm install prompt for zx81.fcore, got %+v", p)
+	}
+	app.HandleCommand(CmdSelect, now)
+	hasExec := func(want string) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+	waitFor(t, app, "packages install executed", func(Snapshot) bool {
+		return hasExec(`packages install --select "/usb0/zx81.fcore"`)
+	})
+	waitFor(t, app, "packages window refreshed after install", func(Snapshot) bool {
+		return pkgLists.Load() > initialLists
+	})
+
+	// 2. fm-install on non-.fcore shows toast instead of prompt.
+	app.mu.Lock()
+	fmWin.Selected = 0 // manic.tzx
+	app.console.desktop.prompt = nil
+	app.runWindowButtonLocked(fmWin, "fm-install", now)
+	toast := app.console.desktop.toast
+	p = app.console.desktop.prompt
+	app.mu.Unlock()
+	if p != nil || toast != "Select a .fcore file first" {
+		t.Fatalf("expected toast for non-.fcore, got prompt=%+v toast=%q", p, toast)
+	}
+
+	// 3. Double-clicking / openDesktopFileLocked on .fcore opens confirm prompt when writable and toasts when read-only.
+	app.mu.Lock()
+	app.openDesktopFileLocked("/usb0/zx81.fcore")
+	p = app.console.desktop.prompt
+	app.mu.Unlock()
+	if p == nil || !p.ConfirmOnly || p.ExecCmd != `packages install --select "/usb0/zx81.fcore"` {
+		t.Fatalf("expected openDesktopFileLocked confirm prompt, got %+v", p)
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt = nil
+	app.desktopSvc.Writable = func() bool { return false }
+	app.openDesktopFileLocked("/usb0/zx81.fcore")
+	toast = app.console.desktop.toast
+	p = app.console.desktop.prompt
+	app.desktopSvc.Writable = func() bool { return true }
+	app.mu.Unlock()
+	if p != nil || toast != "Core install requires writable storage" {
+		t.Fatalf("expected read-only toast, got prompt=%+v toast=%q", p, toast)
+	}
+
+	// 4. fm-copy on /usb0/manic.tzx pre-fills a scanned system dir (/fesdata3/games/spectrum/manic.tzx)
+	// and triggers packages refresh. Unknown extensions keep the .BAK default.
+	app.mu.Lock()
+	fmWin.Selected = 0
+	app.runWindowButtonLocked(fmWin, "fm-copy", now)
+	cpPrompt := app.console.desktop.prompt
+	app.mu.Unlock()
+	if cpPrompt == nil || cpPrompt.Kind != "copy" || cpPrompt.Value != "/fesdata3/games/spectrum/manic.tzx" {
+		t.Fatalf("expected USB game copy prefill /fesdata3/games/spectrum/manic.tzx, got %+v", cpPrompt)
+	}
+	app.mu.Lock()
+	app.runPromptConfirmLocked(now)
+	app.mu.Unlock()
+	waitFor(t, app, "usb game copied and library refreshed", func(Snapshot) bool {
+		copyMu.Lock()
+		ok := copiedSrc == "/usb0/manic.tzx" && copiedDst == "/fesdata3/games/spectrum/manic.tzx"
+		copyMu.Unlock()
+		return ok && hasExec("packages refresh")
+	})
+	if got, ok := defaultUSBGameCopyDest("notes.txt"); ok || got != "" {
+		t.Fatalf("expected unknown extension not to map to a games dir, got (%q, %t)", got, ok)
+	}
+	if got, ok := defaultUSBGameCopyDest("elite.d64"); !ok || got != "/fesdata3/games/c64/elite.d64" {
+		t.Fatalf("expected .d64 to map to c64 games dir, got (%q, %t)", got, ok)
+	}
+
+	// 5. Packages window Install... and Rescan buttons work.
+	pkgBtns := winToolbarButtons(pkgWin, true)
+	var hasPkgInstall, hasPkgRescan bool
+	for _, b := range pkgBtns {
+		if b.ID == "pkg-install" {
+			hasPkgInstall = true
+		}
+		if b.ID == "pkg-rescan" {
+			hasPkgRescan = true
+		}
+	}
+	if !hasPkgInstall || !hasPkgRescan {
+		t.Fatalf("expected pkg-install and pkg-rescan buttons, got %+v", pkgBtns)
+	}
+	app.mu.Lock()
+	app.runWindowButtonLocked(pkgWin, "pkg-install", now)
+	ip := app.console.desktop.prompt
+	app.mu.Unlock()
+	if ip == nil || ip.Kind != "pkg-install-path" || ip.Value != "/usb0/" {
+		t.Fatalf("expected pkg-install-path prompt prefilled /usb0/, got %+v", ip)
+	}
+	app.mu.Lock()
+	app.console.desktop.prompt.Value = "/usb0/custom.fcore"
+	app.runPromptConfirmLocked(now)
+	cp := app.console.desktop.prompt
+	app.mu.Unlock()
+	if cp == nil || !cp.ConfirmOnly || cp.ExecCmd != `packages install --select "/usb0/custom.fcore"` {
+		t.Fatalf("expected pkg-install confirm prompt, got %+v", cp)
+	}
+	app.HandleCommand(CmdSelect, now)
+	waitFor(t, app, "pkg-install executed", func(Snapshot) bool {
+		return hasExec(`packages install --select "/usb0/custom.fcore"`)
+	})
+
+	app.mu.Lock()
+	dfs.mu.Lock()
+	dfs.execs = nil
+	dfs.mu.Unlock()
+	app.runWindowButtonLocked(pkgWin, "pkg-rescan", now)
+	app.mu.Unlock()
+	waitFor(t, app, "pkg-rescan executed", func(Snapshot) bool {
+		return hasExec("packages refresh")
+	})
+}
+
+func TestWorkbenchHardwareAudioTabAndTests(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "audio status":
+			return "HDMI Audio48k:  true\nPR Menu FIFO:   ready (level=0/2048 full=false empty=true)\nFormat:         48000 Hz S16LE stereo\n", 0
+		default:
+			if strings.HasPrefix(cmdLine, "audio test ") {
+				return "Played " + strings.TrimPrefix(cmdLine, "audio test ") + " stereo test (48000 Hz)\n", 0
+			}
+			return "ok\n", 0
+		}
+	}
+	hasExec := func(want string) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	app.mu.Unlock()
+	defer app.Stop()
+
+	// Verify hw-audio toolbar tab exists.
+	var foundTab bool
+	for _, b := range winToolbarButtons(hw, true) {
+		if b.ID == "hw-audio" {
+			foundTab = true
+			break
+		}
+	}
+	if !foundTab {
+		t.Fatalf("expected hw-audio tab in Hardware toolbar")
+	}
+
+	// Switch to Audio tab -> runs "audio status".
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-audio", now)
+	app.mu.Unlock()
+	waitFor(t, app, "audio status loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winHardware && w.Tab == "audio" {
+				for _, ln := range w.Output {
+					if strings.Contains(ln, "48000 Hz S16LE stereo") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// Verify all 4 test buttons fit and execute expected shell commands.
+	wantButtons := []struct{ id, cmd string }{
+		{"hw-audio-left", "audio test left"},
+		{"hw-audio-right", "audio test right"},
+		{"hw-audio-both", "audio test both"},
+		{"hw-audio-sweep", "audio test sweep"},
+	}
+	btns := hardwareActionButtons(hw, true)
+	if len(btns) != len(wantButtons) {
+		t.Fatalf("expected %d audio action buttons, got %+v", len(wantButtons), btns)
+	}
+	for _, wb := range wantButtons {
+		var present bool
+		for _, b := range btns {
+			if b.ID == wb.id {
+				present = true
+				break
+			}
+		}
+		if !present {
+			t.Fatalf("missing button %q in %+v", wb.id, btns)
+		}
+		app.mu.Lock()
+		app.runWindowButtonLocked(hw, wb.id, now)
+		app.mu.Unlock()
+		waitFor(t, app, wb.cmd, func(Snapshot) bool { return hasExec(wb.cmd) })
+	}
+}

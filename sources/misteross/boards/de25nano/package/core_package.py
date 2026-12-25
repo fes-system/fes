@@ -28,11 +28,10 @@ MAX_PAYLOAD_SIZE = 33_554_432
 MAX_ARCHIVE_SIZE = 33 * 1024 * 1024
 MAX_ARCHIVE_SIZE_V3 = 65 * 1024 * 1024
 MAX_ROM_MAP_SIZE = 33_554_432
-# A linked ROM's source fills memory blocks; an uploaded one fills none, so it
-# may reach fes.fabric.firmware-upload's FesFirmwareUploadMaxBytes
-# (sources/mister-packages/packages/fabric/fes_fabric_firmware_upload.yaml).
-MAX_ROM_SOURCE = 262_144
-MAX_UPLOADED_FIRMWARE = 1_048_576
+# The bound of fes.fabric.firmware-upload (FesFirmwareUploadMaxBytes), and that
+# of a ROM patched into the bitstream: the 256 blocks a ROM map can name.
+MAX_UPLOAD_ROM_SIZE = 1024 * 1024
+MAX_PATCHED_ROM_SIZE = 256 * 1024
 FIRMWARE_UPLOAD = "fes.fabric.firmware-upload"
 UPLOAD_ENCODING = "gp-firmware-upload-v1"
 PACKAGE_DOMAIN = b"FES-CORE-PACKAGE-2\n"
@@ -224,7 +223,7 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         _identifier(rom["id"], "rom.id")
         if rom["role"] not in ("firmware", "cartridge"):
             raise PackageError("rom.role must be firmware or cartridge")
-        source_size = _integer(rom["source_size"], "rom.source_size", 1024, MAX_UPLOADED_FIRMWARE)
+        source_size = _integer(rom["source_size"], "rom.source_size", 1024, MAX_UPLOAD_ROM_SIZE)
         if source_size % 1024:
             raise PackageError("rom.source_size must be divisible by 1024")
         if rom["file"] != "rom-map.json":
@@ -244,12 +243,12 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
             if identifier in seen_ids or rom["role"] != role:
                 raise PackageError("duplicate ROM ID or unordered roles")
             seen_ids.add(identifier)
-            size = _integer(rom["source_size"], field + ".source_size", 1024, MAX_ROM_SOURCE)
+            size = _integer(rom["source_size"], field + ".source_size", 1024, 262144)
             offset = _integer(rom["source_offset"], field + ".source_offset", 0, 261120)
             if size % 1024 or offset != total:
                 raise PackageError("ROM source sizes/offsets must be contiguous 1 KiB blocks")
             total += size
-        if total > MAX_ROM_SOURCE:
+        if total > 262144:
             raise PackageError("combined ROM source exceeds 256 KiB")
         rom_map = _exact_dict(root["rom_map"], {"file", "size", "sha256"}, set(), "rom_map")
         if rom_map["file"] != "rom-map.json":
@@ -274,14 +273,14 @@ def _validate_fields(fields: object, payload: bytes | None) -> dict:
         if identifier in seen:
             raise PackageError(f"duplicate interface id: {identifier}")
         seen.add(identifier)
+    if format_version == 3 and target["platform"] != "de25_nano" and root["rom"]["source_size"] > MAX_PATCHED_ROM_SIZE:
+        raise PackageError("a ROM over 256 KiB requires fes.fabric.firmware-upload 1.0")
     if target["platform"] == "de25_nano" and format_version == 3:
         # The one DE25 ROM delivery: the user's firmware sent at launch.
         if root["rom"]["role"] != "firmware" or root["rom"]["size"] > 1024:
             raise PackageError("DE25 format 3 requires a bounded firmware ROM map")
         if {"id": FIRMWARE_UPLOAD, "major": 1, "minor": 0, "required": True} not in interfaces:
             raise PackageError("DE25 format 3 requires fes.fabric.firmware-upload 1.0")
-    elif format_version == 3 and root["rom"]["source_size"] > MAX_ROM_SOURCE:
-        raise PackageError("rom.source_size over 256 KiB requires a DE25 firmware upload")
 
     build = _exact_dict(root["build"], {"id", "repository", "revision", "recipe_sha256", "toolchain"}, set(), "build")
     build_id = _string(build["id"], "build.id")

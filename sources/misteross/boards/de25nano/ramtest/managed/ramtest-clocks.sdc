@@ -263,18 +263,12 @@ set_false_path -from $i2s_lock -to $i2s_data
 # (fes_sdram_de25_sweep) drives it from the pin's DDIO output on the machine
 # clock, high data low and low data high, so there the clock is generated from
 # that cell's clock pin; the fixed PHY inverts the machine clock in the fabric.
-# ramtest-sdram.sdc, which build.py writes per model, requires the DDIO on every
-# sweep-PHY model.
+# ramtest-sdram.sdc, which build.py writes per model and this file sources
+# below, creates DRAM_CLK from the source its model's PHY uses. A fixed-PHY
+# model has no DDIO to look for: an empty pin query fails Design Assistant's
+# TMC-20026.
 set machine_clock_source [get_pins {fes_machine_pll|machine_pll|tennm_ph2_iopll|out_clk[0]}]
 if {[get_collection_size $machine_clock_source] != 1} {error "DE25 RAM Tester machine clock source changed"}
-set dram_clk_ddio [get_pins -compatibility_mode {*dram_clk_ddio|clk}]
-if {[get_collection_size $dram_clk_ddio] == 1} {
-    create_generated_clock -name DRAM_CLK -source $dram_clk_ddio -invert [get_ports {DRAM_CLK}]
-} elseif {[get_collection_size $dram_clk_ddio] == 0} {
-    create_generated_clock -name DRAM_CLK -source $machine_clock_source -invert [get_ports {DRAM_CLK}]
-} else {
-    error "DE25 RAM Tester DRAM_CLK DDIO changed"
-}
 # ISSI IS42/45VM16320G data sheet Rev. 0A, Table 11, for the fitted -6 grade
 # (IS42VM16320G-6BLI, docs/de25-sdram.md; owner's decision 2026-12-20, which
 # replaced the worst of the -5, -6 and -75 grades): command, address and
@@ -289,6 +283,6 @@ set sdram_data [get_ports {DRAM_DQ[*]}]
 if {[get_collection_size $sdram_outputs] != 39 || [get_collection_size $sdram_data] != 16} {
     error "DE25 RAM Tester SDRAM pins changed"
 }
+source [file join [file dirname [info script]] ramtest-sdram.sdc]
 set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs
 set_output_delay -clock DRAM_CLK -min -1.000 $sdram_outputs
-source [file join [file dirname [info script]] ramtest-sdram.sdc]

@@ -159,9 +159,11 @@ func (r *Instance) applyResult(res asyncResult) {
 	}
 	r.noteInputBaseline()
 	args := []lua.LValue{payload, errVal}
-	if res.libraryQuery {
+	switch {
+	case res.libraryQuery:
+		args = append(args, lua.LBool(res.transient), lua.LBool(res.more))
+	case res.api == "library.window" || res.api == "library.releases":
 		args = append(args, lua.LBool(res.transient))
-		args = append(args, lua.LBool(res.more))
 	}
 	if err := r.callSoft("async "+res.source(), res.cb, r.budget.Frame, 0, args...); err != nil {
 		if errors.Is(err, errSoftOverrun) {

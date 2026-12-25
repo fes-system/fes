@@ -136,6 +136,8 @@ func checkContract(d corepackage.Descriptor) error {
 			return CheckDE25StandardComputerContract(d)
 		case DE25MisterShellProfile:
 			return CheckDE25MisterShellContract(d)
+		case DE25CoreV2Profile:
+			return CheckDE25CoreV2Contract(d)
 		}
 	}
 	if nanoComputerProfile(d) && !nanoComputerROM(d) {
@@ -163,6 +165,8 @@ func checkContract(d corepackage.Descriptor) error {
 		}
 	}
 	switch {
+	case d.ABI.ID == g.FesCoreABIID && d.ABI.Major == int64(g.FesCoreABIMajor):
+		return coreV2Contract(d)
 	case d.ABI.ID == g.FesApplicationABIID && d.ABI.Major == int64(g.FesApplicationABIMajor):
 		return applicationContract(d)
 	case isComputer(d):
@@ -174,6 +178,103 @@ func checkContract(d corepackage.Descriptor) error {
 	default:
 		return reject("unsupported_abi", "ABI driver is unavailable")
 	}
+}
+
+func coreV2Contract(d corepackage.Descriptor) error {
+	if d.ABI.Minor > int64(g.FesCoreABIMinor) || d.Core.System != "" {
+		return reject("unsupported_abi", "unsupported fes.core ABI minor or system declaration")
+	}
+	if d.Format != 2 && d.Format != 6 {
+		return reject("unsupported_abi", "fes.core 2.0 requires format 2 or format 6")
+	}
+	seen := make(map[string]bool, len(d.Interfaces))
+	var scanout, overlay, blitter, hpsDDR, audio, hostPCM, plane bool
+	var romLoad, removable, block bool
+	for _, iface := range d.Interfaces {
+		if seen[iface.ID] {
+			return incompatible("duplicate fes.core 2.0 interface")
+		}
+		seen[iface.ID] = true
+		exact10 := iface.Major == 1 && iface.Minor == 0
+		switch iface.ID {
+		case g.FesCoreInterfaceVideoScanoutID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.video.scanout must be required 1.0")
+			}
+			scanout = true
+		case g.FesCoreInterfaceVideoOverlayID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.video.overlay must be required 1.0")
+			}
+			overlay = true
+		case g.FesCoreInterfaceVideoBlitterID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.video.blitter must be required 1.0")
+			}
+			blitter = true
+		case g.FesCoreInterfaceMemoryHpsDdrID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.memory.hps-ddr must be required 1.0")
+			}
+			hpsDDR = true
+		case g.FesCoreInterfaceAudioPcmS16Stereo48kID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.audio.pcm-s16-stereo-48k must be required 1.0")
+			}
+			audio = true
+		case g.FesCoreInterfaceAudioHostPcmID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.audio.host-pcm must be required 1.0")
+			}
+			hostPCM = true
+		case displayPlane:
+			if !iface.Required || !exact10 {
+				return incompatible("display-plane must be required 1.0")
+			}
+			plane = true
+		case g.FesCoreInterfaceInputGamepadID, g.FesCoreInterfaceInputKeypadID,
+			g.FesCoreInterfaceInputKeyboardID, g.FesCoreInterfaceInputPointerID,
+			g.FesCoreInterfacePersistStateID, g.FesCoreInterfaceRtcWallClockID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.core 2.0 operational interface must be required 1.0")
+			}
+		case g.FesCoreInterfaceStorageRomLoadID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.storage.rom-load must be required 1.0")
+			}
+			romLoad = true
+		case g.FesCoreInterfaceStorageRemovableID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.storage.removable must be required 1.0")
+			}
+			removable = true
+		case g.FesCoreInterfaceStorageBlockID:
+			if !iface.Required || !exact10 {
+				return incompatible("fes.storage.block must be required 1.0")
+			}
+			block = true
+		default:
+			if iface.Required {
+				return incompatible("required fes.core 2.0 interface is unsupported")
+			}
+		}
+	}
+	if !scanout {
+		return incompatible("fes.core 2.0 requires fes.video.scanout")
+	}
+	if overlay && (!hpsDDR || !plane) {
+		return incompatible("fes.video.overlay requires HPS DDR and display-plane")
+	}
+	if blitter && !overlay {
+		return incompatible("fes.video.blitter requires fes.video.overlay")
+	}
+	if hostPCM && !audio {
+		return incompatible("fes.audio.host-pcm requires fes.audio.pcm-s16-stereo-48k")
+	}
+	if block && !hpsDDR {
+		return incompatible("fes.storage.block requires fes.memory.hps-ddr")
+	}
+	return checkCoreV2Slots(d, romLoad, removable, block)
 }
 
 func applicationContract(d corepackage.Descriptor) error {

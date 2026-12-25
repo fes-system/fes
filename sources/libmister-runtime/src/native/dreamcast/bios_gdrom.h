@@ -164,21 +164,52 @@ class BiosGdrom {
         complete();
     }
 
+    // GDI supplies track positions, not recorded subchannels. Synthesize
+    // the INDEX 01 position Q frame and leave P and R-W clear.
+    void raw_position(unsigned track, uint8_t control_adr, uint32_t relative) {
+        auto bcd = [](unsigned n) { return uint8_t((n / 10) * 16 + n % 10); };
+        std::array<uint8_t, 12> q{control_adr, bcd(track), 1};
+        auto msf = [&](unsigned at, uint32_t frames) {
+            q[at] = bcd(frames / 4500);
+            q[at + 1] = bcd(frames / 75 % 60);
+            q[at + 2] = bcd(frames % 75);
+        };
+        msf(3, relative);
+        msf(7, head_fad_);
+        uint16_t crc = 0;
+        for (unsigned i = 0; i < 10; ++i) {
+            crc ^= uint16_t(q[i]) << 8;
+            for (unsigned bit = 0; bit < 8; ++bit)
+                crc = uint16_t((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0));
+        }
+        q[10] = uint8_t(~(crc >> 8));
+        q[11] = uint8_t(~crc);
+        for (unsigned i = 0; i < 96; ++i)
+            reply_[4 + i] = (q[i / 8] & (0x80 >> (i % 8))) ? 0x40 : 0;
+    }
+
     void subcode() {
         const unsigned track = media_.track_at(head_fad_);
-        if (packet_[1] != 1 || !track) {
+        if (packet_[1] > 1 || !track) {
             complete(5, 0, 0x24);
             return;
         }
         const auto& t = media_.track(track);
         reply_[1] = uint8_t(audio_.state);
+        const unsigned requested = (packet_[3] << 8) | packet_[4];
+        if (packet_[1] == 0) {
+            reply_[3] = 100;
+            raw_position(track, t.control_adr(), head_fad_ - t.start);
+            reply(std::min(100u, requested));
+            return;
+        }
         reply_[3] = 14;
         reply_[4] = t.control_adr();
         reply_[5] = uint8_t(track);
         reply_[6] = 1; // GDI describes INDEX 01.
         put_fad(7, head_fad_ - t.start);
         put_fad(11, head_fad_);
-        reply(std::min<unsigned>(14, (packet_[3] << 8) | packet_[4]));
+        reply(std::min(14u, requested));
     }
 
     void load_sector() {
@@ -278,7 +309,7 @@ class BiosGdrom {
             audio_.state = Audio::paused;
             complete();
             break;
-        case 0x40: // GET SCD, Q data
+        case 0x40: // GET SCD, raw or Q data
             subcode();
             break;
         case 0x30: // CD READ

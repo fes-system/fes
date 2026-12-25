@@ -171,7 +171,7 @@ func validCorePackageStatus(status protocol.Status) bool {
 		return false
 	}
 	if r := value.ROMLink; r != nil {
-		if !romStatusIDRE.MatchString(r.ROMID) || !lowerHex(r.MapSHA256, 64) || !lowerHex(r.SourceSHA256, 64) || !lowerHex(r.ProgrammedSHA256, 64) || r.SourceSize < 1024 || r.SourceSize > corepackage.MaxUploadedFirmwareSize || r.SourceSize%1024 != 0 || r.ProgrammedSize < 1 || r.ProgrammedSize > corepackage.MaxPayloadSize {
+		if !romStatusIDRE.MatchString(r.ROMID) || !lowerHex(r.MapSHA256, 64) || !lowerHex(r.SourceSHA256, 64) || !lowerHex(r.ProgrammedSHA256, 64) || r.SourceSize < 1024 || r.SourceSize > corepackage.MaxUploadROMSize || r.SourceSize%1024 != 0 || r.ProgrammedSize < 1 || r.ProgrammedSize > corepackage.MaxPayloadSize {
 			return false
 		}
 	}
@@ -228,7 +228,7 @@ func validCorePackageStatus(status protocol.Status) bool {
 			(index > 0 && value.ActiveInterfaces[index-1].ID == contract.ID) {
 			return false
 		}
-		if (contract.ID == "fes.gamepad" || contract.ID == "fes.gamepad.ports") && contract.Major == 1 && contract.Minor == 0 {
+		if (contract.ID == "fes.gamepad" || contract.ID == "fes.gamepad.ports" || contract.ID == protocol.CoreInputGamepadInterface().ID) && contract.Major == 1 && contract.Minor == 0 {
 			gamepad = true
 		}
 	}

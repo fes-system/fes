@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -241,6 +242,24 @@ func TestLiveMediaUnitsAndAdmissionForMultiSlotCores(t *testing.T) {
 	}
 	if !AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "boot.img", 1474560) || AdmitUnitMedia(pc386, protocol.PcFloppyUnitB, "boot.img", 1474560) {
 		t.Fatal("1.44M floppy should fit A: only")
+	}
+	if AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "workbench.adf", protocol.AdfBytes) {
+		t.Fatal("a PC drive admitted an ADF")
+	}
+	amiga := *pc386
+	amiga.MediaUnits = slices.Clone(pc386.MediaUnits)
+	for i := range amiga.MediaUnits {
+		if amiga.MediaUnits[i].Interface == floppy {
+			amiga.MediaUnits[i].MinBytes, amiga.MediaUnits[i].MaxBytes = uint32(protocol.AdfBytes), uint32(protocol.AdfBytes)
+		}
+	}
+	for unit, label := range map[uint8]string{protocol.PcFloppyUnitA: "Floppy DF0:", protocol.PcFloppyUnitB: "Floppy DF1:"} {
+		if !AdmitUnitMedia(&amiga, unit, "workbench.adf", protocol.AdfBytes) || AdmitUnitMedia(&amiga, unit, "boot.img", 1474560) {
+			t.Fatal("Amiga drive", unit)
+		}
+		if u, _ := protocol.MediaUnit(sessionPackageStatus(&amiga), unit); LiveMediaUnitLabel(u) != label {
+			t.Fatal(LiveMediaUnitLabel(u))
+		}
 	}
 	if !AdmitUnitMedia(pc386, protocol.PcFloppyUnitB, "data.ima", 1228800) || AdmitUnitMedia(pc386, protocol.PcFloppyUnitA, "data.ima", 1228800) {
 		t.Fatal("1.2M floppy should fit B: only")

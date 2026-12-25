@@ -91,7 +91,14 @@ func TestOfficialSpecCarriesPresentation(t *testing.T) {
 
 // de25OnlyCores are native cores that exist only on the DE25, so their DE25
 // row has no DE10 row to match.
-var de25OnlyCores = map[string]bool{"fes.pcp5": true}
+var de25OnlyCores = map[string]bool{
+	"fes.pcp5": true,
+	// The Amigas (fes-system/fes-amiga).
+	"fes.amiga": true, "fes.amiga-ntsc": true,
+	"fes.amiga-500plus": true, "fes.amiga-500plus-ntsc": true,
+	"fes.amiga-600": true, "fes.amiga-600-ntsc": true,
+	"fes.amiga-1200": true, "fes.amiga-1200-ntsc": true,
+}
 
 // The paired rows share names, family, scope, licence and presentation across kits.
 func TestOfficialSpecDE25RowsMatchDE10(t *testing.T) {

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The open ZX81 ROM on the real machine: SLOW display timing and picture
-// placement, keyboard entry, the core's LOAD and SAVE traps.
+// placement, keyboard entry, the core's LOAD and SAVE traps. MACHINE is 1k
+// (the stock ZX81), 16k (with 16 KiB) or ts1000 (NTSC, 2 KiB).
 //
-//   Vzx81_machine geometry [N]       frame timing and the ink box (any ROM)
-//   Vzx81_machine check              boot, type and run BASIC, SAVE, LOAD
-//                                    (PAL, or NTSC on the TS1000 build)
-//   Vzx81_machine new-boundary SYMBOLS  observe NEW stopping the frame engine
-//   Vzx81_machine load TAPE.p        LOAD a tape and print its listing
-//   Vzx81_machine sysvar-code        LOAD and autostart code kept in the system
+//   Vzx81_machine MACHINE geometry [N]       frame timing and the ink box (any ROM)
+//   Vzx81_machine MACHINE check              boot, type and run BASIC, SAVE, LOAD
+//                                    (PAL, or NTSC on the TS1000)
+//   Vzx81_machine MACHINE new-boundary SYMBOLS  observe NEW stopping the frame engine
+//   Vzx81_machine MACHINE load TAPE.p        LOAD a tape and print its listing
+//   Vzx81_machine MACHINE sysvar-code        LOAD and autostart code kept in the system
 //                                    variables (1 or 2 KiB)
-//   Vzx81_machine shot OUT.pgm KEYS [FRAMES]  type KEYS, wait, save the picture
+//   Vzx81_machine MACHINE shot OUT.pgm KEYS [FRAMES]  type KEYS, wait, save the picture
 #include "Vzx81_machine.h"
 #include "verilated.h"
 
@@ -940,10 +941,13 @@ uint16_t symbol_address(const char *path, const std::string &wanted) {
     fail("symbol missing from open ROM: " + wanted);
 }
 
-void boot(Machine &m) {
+void boot(Machine &m, const std::string &machine) {
     auto &d = m.dut;
     d.clk_sys = 0;
     d.reset = 1;
+    require(machine == "1k" || machine == "16k" || machine == "ts1000", "unknown machine " + machine);
+    d.model = machine == "ts1000" ? 2 : 0;  // zx81_model.vh ZX81_MODEL_ID_*
+    d.ram_16k = machine == "16k";
     d.keyboard = 0xffffffffffull;
     d.tape_ready = 0;
     d.tape_size = 0;
@@ -968,10 +972,13 @@ int main(int argc, char **argv) {
     // Keep progress visible when the long-running suite writes to CI logs.
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     Verilated::commandArgs(argc, argv);
-    require(argc >= 2, "usage: geometry | check | new-boundary SYMBOLS | load TAPE.p");
+    require(argc >= 3, "usage: 1k|16k|ts1000 geometry | check | new-boundary SYMBOLS | load TAPE.p");
+    const std::string machine = argv[1];
+    ++argv;
+    --argc;
     const std::string mode = argv[1];
     Machine m;
-    boot(m);
+    boot(m, machine);
 
     if (mode == "new-boundary") {
         require(argc == 3, "usage: new-boundary ZX81_OPENROM.sym");
@@ -1084,7 +1091,7 @@ int main(int argc, char **argv) {
 
     // Boot: the same frame and picture position as the Sinclair ROM on this
     // core. PAL: 310 lines, the K cursor's cell at lines 243-250, pixels
-    // 36-43. NTSC (the TS1000 build, 2 KiB): 262 lines, the cell at 219-226.
+    // 36-43. NTSC (the TS1000, 2 KiB): 262 lines, the cell at 219-226.
     const uint16_t ramtop = m.word(0x4004);
     const bool ntsc = m.peek(0x4028) == 31;    // MARGIN, from the 50/60 Hz link
     const std::string profile = ntsc ? "TS1000 2 KiB" : (ramtop == 0x8000 ? "ZX81 16 KiB" : "ZX81 1 KiB");

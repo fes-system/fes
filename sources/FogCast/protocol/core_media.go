@@ -81,6 +81,12 @@ func MediaSlotForUnit(u MediaUnitStatus) (MediaSlot, bool) {
 		role = DiskRole
 	case SpectrumTapeInterface(), Zx81TapeInterface():
 		role = CassetteRole
+	case StorageRomLoadInterface():
+		role = CartridgeRole
+	case StorageRemovableInterface():
+		role = DiskRole
+	case StorageBlockInterface():
+		role = HardDiskRole
 	default:
 		return MediaSlot{}, false
 	}
@@ -208,7 +214,16 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 			exts = append([]string(nil), slot.Extensions...)
 		}
 		iface := RuntimeContract{ID: descriptor.ABI.ID, Major: uint16(descriptor.ABI.Major), Minor: uint16(descriptor.ABI.Minor)}
-		if slot.Transport == "mister-ioctl" || slot.Transport == "mister-sd" {
+		if CoreV2ABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
+			switch slot.Transport {
+			case "rom-load":
+				iface = StorageRomLoadInterface()
+			case "removable":
+				iface = StorageRemovableInterface()
+			case "block":
+				iface = StorageBlockInterface()
+			}
+		} else if slot.Transport == "mister-ioctl" || slot.Transport == "mister-sd" {
 			iface = MediaStreamInterface()
 		}
 		result = append(result, CoreMediaCapability{
@@ -228,6 +243,14 @@ func declaredFormat6Media(descriptor corepackage.Descriptor) []CoreMediaCapabili
 // RequiresCoreMedia applies the application's explicit startup contract. Legacy
 // computer packages retain their existing package-only launch behavior.
 func RequiresCoreMedia(descriptor corepackage.Descriptor) bool {
+	if descriptor.Format == 6 && descriptor.Media != nil {
+		for _, slot := range descriptor.Media.Slots {
+			if slot.Required {
+				return true
+			}
+		}
+		return false
+	}
 	if descriptor.ABI.ID != "fes.application" || descriptor.ABI.Major != 1 || descriptor.ABI.Minor != 0 {
 		return false
 	}

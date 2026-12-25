@@ -32,23 +32,11 @@ class Fixtures(unittest.TestCase):
         self.assertEqual(vars_ + 1, e_line)
         self.assertEqual(data[-1], 0x80)
         display = data[d_file - 0x4009:vars_ - 0x4009]
-        # Collapsed, as a 1 KiB ZX81 saves it: a full 793-byte display fills
-        # the 1 KiB ZX81 and 2 KiB TS1000, which then refuse keys.
-        self.assertEqual(display, b"\x76" + conf.zx81_text("FES TAPE OK") + b"\x76" * 24)
-        self.assertLess(len(data), 256)
-        nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
-        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
-
-    def test_zx81_p_full_display(self):
-        # The 16 KiB TS1500 loads the full display; the collapsed one left it blank.
-        data = conf.zx81_p("FES TAPE OK", collapsed=False)
-        d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
-        self.assertEqual(0x4009 + len(data), e_line)
-        display = data[d_file - 0x4009:vars_ - 0x4009]
         self.assertEqual(len(display), 1 + 24 * 33)
         self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
         self.assertEqual(display.count(0x76), 25)
-        self.assertEqual(conf.FIXTURES["zx81-fes-tape-ok-full.p"](), data)
+        nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
+        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
 
     def test_zx80_o_layout(self):
         data = conf.zx80_o("FES TAPE OK")
@@ -605,6 +593,178 @@ class Fixtures(unittest.TestCase):
         with self.assertRaises(ValueError):
             conf.gba_text_rom("X" * 16)
 
+    @staticmethod
+    def run_megadrive(rom, version, read):
+        """Runs the data cartridge's 68000 code, just the instructions it uses,
+        until it branches to itself. read(address, reader) gives each word that
+        the program compares; the reader is "68000", or "VRAM" or "CRAM" for a
+        DMA there. Returns the VDP's registers, VRAM, CRAM and VSRAM (words)."""
+        d, a, zero, stack, calls = [0] * 8, [0] * 8, [False], [], []
+        regs, vram, cram, vsram = [0] * 32, [0xDEAD] * 0x8000, [0xDEAD] * 64, [0xDEAD] * 40
+        port, first = [0, 0], []  # the data port's code and address; the first half of a command
+
+        def word(at): return struct.unpack_from(">H", rom, at)[0]
+        def long(at): return struct.unpack_from(">I", rom, at)[0]
+        def signed(value, bits): return value - (value >> bits - 1 << bits)
+
+        def data_write(value):
+            memory = {1: vram, 3: cram, 5: vsram}[port[0]]
+            memory[(port[1] >> 1) % len(memory)] = value
+            port[1] += regs[15]
+
+        def data_read():
+            value = {0: vram, 8: cram}[port[0]][port[1] >> 1]
+            port[1] += regs[15]
+            return value if port[0] == 0 else value & 0x0EEE | 0x1000  # CRAM keeps nine bits, the rest is undefined
+
+        def control(value):
+            if not first and value >> 14 == 2:
+                regs[value >> 8 & 31] = value & 0xFF
+            elif not first:
+                first.append(value)
+            else:
+                command = first.pop()
+                port[:] = command >> 14 | value >> 2 & 12, command & 0x3FFF | (value & 3) << 14
+                if value & 0x80:
+                    length, source = regs[20] << 8 | regs[19], (regs[23] << 16 | regs[22] << 8 | regs[21]) * 2
+                    # A DMA is switched on and stays within 128 KiB, where its source would wrap.
+                    assert regs[1] & 0x10 and source >> 17 == (source + 2 * length - 1) >> 17
+                    for at in range(source, source + 2 * length, 2):
+                        data_write(read(at, "VRAM" if port[0] == 1 else "CRAM"))
+
+        def store(address, size, value):
+            if size == 4 and address == 0xA14000:
+                assert value == 0x53454741  # "SEGA", which a console with TMSS waits for
+                return
+            for shift in range(8 * size - 16, -1, -16):
+                {0xC00000: data_write, 0xC00004: control}[address](value >> shift & 0xFFFF)
+
+        def decode(pc):
+            """The instruction at pc: its action, which returns a new pc or None, and the address after it."""
+            op, x = word(pc), word(pc + 2)
+            r, n, near = op & 7, op >> 9 & 7, pc + 2 + signed(x, 16)
+            if op >> 12 in (1, 2, 3):  # move
+                size, mode, to, end = {1: 1, 2: 4, 3: 2}[op >> 12], op >> 3 & 7, op >> 6 & 7, pc + 2
+                mask = (1 << 8 * size) - 1
+                if mode < 2:
+                    source = lambda: (d, a)[mode][r] & mask
+                elif mode == 2:
+                    assert a[r] == 0xC00000
+                    source = data_read
+                elif (mode, r) == (3, 7):
+                    source = stack.pop
+                elif mode == 3:
+                    def source():
+                        a[r] += size
+                        return (read(a[r] - size, "68000") if a[r] > 0x10000 else word(a[r] - size))
+                elif r == 0:
+                    source, end = lambda: long(x), pc + 4
+                elif r == 3:
+                    source, end = lambda: word(pc + 2 + (x & 0xFF) + d[x >> 12]), pc + 4
+                else:
+                    value, end = (long(pc + 2), pc + 6) if size == 4 else (x, pc + 4)
+                    source = lambda: value
+                if to == 0:
+                    def act():
+                        value = source()
+                        d[n], zero[0] = d[n] & ~mask | value, value == 0
+                elif to == 1:
+                    def act(): a[n] = source()
+                elif to == 2:
+                    def act(): store(a[n], size, source())
+                elif to == 4:
+                    def act(): stack[:] = divmod(source(), 0x10000)[::-1]
+                else:
+                    target, end = long(end), end + 4
+                    def act(): store(target, size, source())
+                return act, end
+            if op >> 12 == 7:  # moveq
+                return lambda: d.__setitem__(n, signed(op & 0xFF, 8) & 0xFFFFFFFF), pc + 2
+            if op >> 12 == 6:  # bra, bsr, bne, beq
+                kind, target = op >> 8 & 15, pc + 2 + signed(op & 0xFF, 8)
+                def act():
+                    if kind == 1:
+                        calls.append(pc + 2)
+                    return target if kind < 2 or (kind == 7) == zero[0] else None
+                return act, pc + 2
+            if op & 0xFFF8 == 0x51C8:  # dbra
+                def act():
+                    count = d[r] - 1 & 0xFFFF
+                    d[r] = d[r] & ~0xFFFF | count
+                    return near if count != 0xFFFF else None
+                return act, pc + 4
+            if op & 0xF1FF == 0x41F9:  # lea address,An
+                return lambda: a.__setitem__(n, long(pc + 2)), pc + 6
+            if op & 0xF1F8 in (0x41E8, 0x41F8):  # lea x(Ar),An or x(pc),An
+                return lambda: a.__setitem__(n, near if op & 0x10 else a[r] + signed(x, 16)), pc + 4
+            if op & 0xF1F8 in (0x8040, 0xC040, 0xD040, 0xB140):  # or, and, add Dr,Dn; eor Dn,Dr
+                kind, to = op >> 12, r if op >> 12 == 11 else n
+                def act():
+                    p, q = d[n], d[r]
+                    d[to] = d[to] & ~0xFFFF | {8: p | q, 12: p & q, 13: p + q, 11: p ^ q}[kind] & 0xFFFF
+                return act, pc + 2
+            if op & 0xF1F8 == 0xE088:  # lsr.l
+                return lambda: d.__setitem__(r, d[r] >> (n or 8)), pc + 2
+            action, length = {
+                0x46FC: (lambda: None, 4),                                                      # move to sr
+                0x4845: (lambda: d.__setitem__(5, d[5] >> 16 | (d[5] & 0xFFFF) << 16), 2),      # swap d5
+                0x4A46: (lambda: zero.__setitem__(0, d[6] & 0xFFFF == 0), 2),                   # tst d6
+                0x4E75: (calls.pop, 2),                                                         # rts
+                0xCAFC: (lambda: d.__setitem__(5, (d[5] & 0xFFFF) * x), 4),                     # mulu #x,d5
+                0x0645: (lambda: d.__setitem__(5, d[5] & ~0xFFFF | d[5] + x & 0xFFFF), 4),      # add #x,d5
+                0xB5FC: (lambda: zero.__setitem__(0, a[2] == long(pc + 2)), 6),                 # cmpa.l #x,a2
+                0xC039: (lambda: zero.__setitem__(0, d[0] & version == 0), 6),                  # and.b $A10001,d0
+                0x0839: (lambda: zero.__setitem__(0, not version >> x & 1), 8),                 # btst #x,$A10001
+            }[op]
+            return action, pc + length
+
+        known, pc = {}, long(4)
+        while word(pc) != 0x60FE:
+            if pc not in known:
+                known[pc] = decode(pc)
+            action, following = known[pc]
+            pc = action() or following
+        return regs, vram, cram, vsram
+
+    def test_megadrive_data_cartridge(self):
+        rom = conf.megadrive_data_rom(size=0x20000)  # one block of data
+        pal = conf.megadrive_data_rom(pal=True, size=0x20000)
+        # A header that names the console, the ROM's size and the region, and the sum of the words after it.
+        self.assertEqual((rom[0x100:0x110], rom[0x1F0:0x1F4], pal[0x1F0:0x1F4]), (b"SEGA MEGA DRIVE ", b"U   ", b"E   "))
+        self.assertEqual(rom[:0x1F0] + rom[0x1F1:], pal[:0x1F0] + pal[0x1F1:])
+        self.assertEqual(struct.unpack_from(">4I", rom, 0x1A0), (0, 0x1FFFF, 0xFF0000, 0xFFFFFF))
+        words = struct.unpack(">65536H", rom)
+        self.assertEqual(words[0x18E // 2], sum(words[0x100:]) & 0xFFFF)
+        self.assertEqual(words[0x8000:0x8003], (0x4F5D, 0xCF5C, 0x4F5B))  # block 1, step $7FFF
+        full = conf.megadrive_data_rom()
+        self.assertEqual((len(full), full[0x200:0x2B2]), (1 << 20, rom[0x200:0x2B2]))
+        self.assertEqual(struct.unpack_from(">H", full, 0xFFFFE)[0], (15 * 0x3D29 + 0x1234 + 32767) & 0xFFFF)
+
+        tiles, (fails, ntsc_passes, pal_passes) = conf._nes_text_tiles(
+            [conf.MEGADRIVE_FAIL_TEXT, conf.MEGADRIVE_NTSC_TEXT, conf.MEGADRIVE_PAL_TEXT])
+        for version, rows in ((0xA1, ntsc_passes), (0xE0, pal_passes)):  # overseas NTSC with TMSS, PAL without
+            regs, vram, cram, vsram = self.run_megadrive(rom, version, lambda at, reader: words[at // 2])
+            # The text on rows 14 and 15 of plane A, all else blank; black on white, 32 columns, screen on.
+            self.assertEqual(vram[0x61C0:0x6200], list(rows))
+            self.assertFalse(any(vram[0x400:0x61C0] + vram[0x6200:]))
+            self.assertEqual((cram[:2], vsram[:2], regs[1] & 0x54, regs[2], regs[7], regs[12], regs[16]),
+                             ([0x0EEE, 0], [0, 0], 0x44, 0x30, 0, 0, 0))
+            for tile in range(1 + max(rows)):
+                pixels = b"".join(struct.pack(">H", w) for w in vram[16 * tile:16 * tile + 16])
+                self.assertEqual([int(p) for p in pixels.hex()],
+                                 [line >> bit & 1 for line in tiles[16 * tile:16 * tile + 8] for bit in range(7, -1, -1)])
+        # One bit that arrives too late once, in the second pass, is enough for any reader.
+        for reader in ("68000", "VRAM", "CRAM"):
+            seen = []
+            def late(at, by):
+                if (at, by) == (0x1FFFE, reader):
+                    seen.append(words[at // 2])
+                    return seen[-1] if len(seen) == 1 else seen[-1] & seen[-1] - 1
+                return words[at // 2]
+            with self.subTest(reader=reader):
+                self.assertEqual(self.run_megadrive(rom, 0xA0, late)[1][0x61C0:0x6200], list(fails))
+                self.assertEqual(len(seen), 2)
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:
@@ -657,7 +817,7 @@ class Spec(unittest.TestCase):
 
     def test_checked_in_spec_loads(self):
         spec = conf.load_spec()
-        for core in ("fes.zx81", "fes.spectrum", "fes.spectrum128", "fes.c64", "fes.atari-st"):
+        for core in ("fes.zx81", "fes.spectrum", "fes.c64", "fes.atari-st"):
             self.assertIn(core, spec["cores"])
 
     def test_key_tokens(self):
@@ -700,19 +860,11 @@ class Spec(unittest.TestCase):
         audio = "fes.audio.pcm-s16-stereo-48k"
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
-            "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
-            "fes.zx80": [audio, "fes.media.zx81-tape"],
-            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
-            "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
-                                "fes.media.spectrum-snapshot-128"],
-            "fes.spectrum-plus3": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                                   "fes.media.spectrum-disk-plus3", "fes.media.spectrum-snapshot",
-                                   "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3"],
-            "fes.pentagon": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                             "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot",
-                             "fes.media.spectrum-snapshot-128"],
+            "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write", "fes.machine.model"],
+            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
+                             "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos",
+                             "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
+                             "fes.media.spectrum-snapshot-plus3", "fes.machine.model"],
             "fes.c64": [audio, "fes.media.c64-disk"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
@@ -722,6 +874,8 @@ class Spec(unittest.TestCase):
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "fes.cdi": [audio, "fes.media.atapi-cd"],
+            **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
+                "neogeo", "psx", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -732,72 +886,49 @@ class Spec(unittest.TestCase):
                                                      spec[core].get("not_applicable")),
                              pending.get(core, []), core)
         self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
-        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.nes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.gba"]["not_applicable"]), [audio])
-        # The Timex models run the ZX81's steps, SAVE round trip included.
-        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
-        # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
-        swapped = lambda step: {k: ([v[0], "zx81-fes-tape-ok.p"] if k == "media" else v) for k, v in step.items()}
-        self.assertEqual([swapped(s) for s in spec["fes.ts1500"]["steps"]], spec["fes.zx81"]["steps"])
-        self.assertEqual({k: v for k, v in spec["fes.ts1500"].items() if k != "steps"},
-                         {k: v for k, v in spec["fes.zx81"].items() if k != "steps"})
-        # The ZX80 has no tape write or SAVE listing; its only API read gets
-        # the entry's current cassette so selecting it remains retryable.
-        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
-        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
-        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
-                             for step in spec["fes.zx80"]["steps"]))
-        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
-        # cassette, selected before launch as the tenfoot shelf does.
-        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
-        self.assertNotIn("change-tape", zx80)
-        self.assertIn("core-media-select", zx80)
 
-    def test_same_as_names_one_core_with_its_own_steps(self):
-        steps = [{"name": "a", "keys": ["p"]}]
-        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
-        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
-        for cores in ({"fes.y": {"same_as": "fes.missing"}},
-                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
-                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
-            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
-                conf.load_spec(self.write(cores))
+    def test_zx81_runs_every_model_and_is_put_back(self):
+        steps = conf.load_spec()["cores"]["fes.zx81"]["steps"]
+        models = [(i, s["put"]["machine_model"]) for i, s in enumerate(steps) if "put" in s]
+        # The Timex machines run with the memory they were sold with.
+        self.assertEqual([(m["model"], m["memory"]) for _, m in models], [(2, 1), (3, 1), (1, 0), (0, 0)])
+        self.assertEqual(models[-1][0], len(steps) - 1, "the last step leaves the setup as a ZX81")
+        for (start, _), (end, _) in zip(models, models[1:]):
+            loads = [s for s in steps[start:end] if s.get("expect", {}).get("ocr") == "FES TAPE OK"]
+            self.assertEqual(len(loads), 1)
+        zx80 = steps[models[2][0]:]
+        # A ZX80 .o is the entry's cassette, selected before launch.
+        self.assertEqual([s["cli"][0] for s in zx80 if "cli" in s],
+                         ["core-media-install", "core-media-select", "launch", "stop"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(s.get("expect", {})) for s in zx80))
 
-    def test_same_as_swaps_named_fixtures_only(self):
-        steps = [{"name": "a", "media": ["change-tape", "zx81-fes-tape-ok.p"]},
-                 {"name": "b", "cli": ["core-media-install", "fixture:zx81-fes-tape-ok.p"]},
-                 {"name": "c", "keys": ["p"]}]
-        swap = {"zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"}
-        spec = conf.load_spec(self.write({"fes.x": {"steps": steps},
-                                          "fes.y": {"same_as": "fes.x", "fixtures": swap}}))
-        self.assertEqual(spec["cores"]["fes.x"]["steps"], steps)
-        y = spec["cores"]["fes.y"]["steps"]
-        self.assertEqual(y[0]["media"], ["change-tape", "zx81-fes-tape-ok-full.p"])
-        self.assertEqual(y[1]["cli"], ["core-media-install", "fixture:zx81-fes-tape-ok-full.p"])
-        self.assertEqual(y[2], steps[2])
-        for bad, why in (({"zx81-fes-tape-ok.p": "missing.p"}, "unknown fixture"),
-                         ({"zx80-fes-tape-ok.o": "zx81-fes-tape-ok-full.p"}, "uses no fixture")):
-            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, why):
-                conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "fixtures": bad}}))
+    def test_spectrum_runs_as_every_model_and_is_put_back(self):
+        steps = conf.load_spec()["cores"]["fes.spectrum"]["steps"]
+        models = [s["put"]["machine_model"]["model"] for s in steps if "put" in s]
+        self.assertEqual(models, [1, 2, 3, 0])
+        self.assertIn("put", steps[-1], "the last step leaves the setup as a 48K")
+        # The kit takes a setting only while nothing runs.
+        running = [s["cli"][0] if "cli" in s else "put" for s in steps if "put" in s or s.get("cli", [""])[0] in ("stop", "launch")]
+        self.assertEqual(running, ["stop", "put", "launch"] * 3 + ["stop", "put"])
+
+    def test_put_is_the_body_of_an_api_step(self):
+        for bad in ({"name": "a", "keys": ["p"], "put": {}}, {"name": "a", "api": "/api/v1/x", "put": "body"}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "put"):
+                conf.load_spec(self.write({"fes.x": {"steps": [bad]}}))
 
     def test_key_gap_is_bounded_seconds(self):
         steps = [{"name": "a", "keys": ["p"]}]
-        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}, "fes.y": {"same_as": "fes.x"}}))
-        self.assertEqual(spec["cores"]["fes.y"]["key_gap"], 0.6)
+        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}}))
+        self.assertEqual(spec["cores"]["fes.x"]["key_gap"], 0.6)
         for gap in (0.1, 3, True, "0.6"):
             with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "key_gap"):
                 conf.load_spec(self.write({"fes.x": {"key_gap": gap, "steps": steps}}))
 
-    def test_zx81_family_paces_keys_and_ts1500_loads_the_full_display(self):
-        cores = conf.load_spec()["cores"]
-        for core in ("fes.zx81", "fes.ts1000", "fes.ts1500"):
-            self.assertGreaterEqual(cores[core]["key_gap"], 0.5, core)
-        media = lambda core: [s["media"][1] for s in cores[core]["steps"] if "media" in s]
-        self.assertEqual(media("fes.zx81"), ["zx81-fes-tape-ok.p"])
-        self.assertEqual(media("fes.ts1000"), ["zx81-fes-tape-ok.p"])
-        self.assertEqual(media("fes.ts1500"), ["zx81-fes-tape-ok-full.p"])
+    def test_zx81_paces_keys(self):
+        self.assertGreaterEqual(conf.load_spec()["cores"]["fes.zx81"]["key_gap"], 0.5)
 
     def test_api_step_shape(self):
         for step in ({"name": "a", "api": "http://x/api/v1/session"},
@@ -838,7 +969,7 @@ class Spec(unittest.TestCase):
             conf.load_spec(path)
 
     def test_audio_expectation_needs_min_rms(self):
-        for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}):
+        for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}, {"min_rms": 1, "required": False}):
             path = self.write({"fes.x": {"steps": [{"name": "a", "keys": ["p"], "expect": {"audio": audio}}]}})
             with self.subTest(audio=audio), self.assertRaises(ValueError):
                 conf.load_spec(path)
@@ -1188,11 +1319,25 @@ class Run(unittest.TestCase):
                     self.assertIn("not supplied", report["checks"]["disc"]["detail"])
                     self.assertEqual([c for c in host.calls if c[0] == "core-cd-install"], [])
 
+    def test_put_sends_the_filled_body(self):
+        steps = [{"name": "read", "api": "/api/v1/x", "bind": {"revision": "revision"}},
+                 {"name": "set", "api": "/api/v1/x", "put": {"expected_revision": "{revision}", "machine_model": {"model": 1}}}]
+        host, calls = FakeHost(), []
+
+        def req(path, data=None, method=None):
+            calls.append((path, data, method))
+            return {"revision": "r1"}
+
+        host.req = req
+        self.assertEqual(self.run_steps(steps, host, [])["verdict"], "PASS")
+        self.assertEqual(calls, [("/api/v1/x", None, None),
+                                 ("/api/v1/x", {"expected_revision": "r1", "machine_model": {"model": 1}}, "PUT")])
+
     def test_zx80_tape_selection_is_idempotent(self):
-        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        spec = conf.load_spec()["cores"]["fes.zx81"]["steps"]
         named = {step.get("name"): step for step in spec if step.get("name")}
-        steps = [named[name] for name in ("session_game", "tape_imported",
-                                          "tape_selection_read", "tape_selected")]
+        steps = [named[name] for name in ("session_game", "zx80_tape_imported",
+                                          "zx80_tape_selection_read", "zx80_tape_selected")]
         tape_id = "a" * 64
         for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
             with self.subTest(current_media=entry):
@@ -1705,6 +1850,65 @@ class Main(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             t.join(timeout=2)
+
+    def test_required_sound_is_never_skipped(self) -> None:
+        still, moved = bytes(300), bytes([255]) * 300
+        steps = conf.load_spec()["cores"]["mister.neogeo"]["steps"]
+        # Launched with sound and a moving picture, then the faults one at a time.
+        for source, amplitude, frames, failed in (
+                ("fpga_fifo", 8000.0, (still, moved, still), []),
+                ("fpga_fifo", 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                ("silence", 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                (None, 0.0, (still, moved, still), ["game_plays", "game_still_plays"]),
+                ("fpga_fifo", 8000.0, (still, still, still), ["game_plays", "game_still_plays"]),
+                ("fpga_fifo", 8000.0, (still, moved, moved), ["game_still_plays"])):
+            srv, t, url = (self._start_wav_server(status=404) if source is None else
+                           self._start_wav_server(source=source, amplitude=amplitude, chunks=50))
+            try:
+                with self.subTest(source=source, amplitude=amplitude, failed=failed), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    host = mock.MagicMock()
+                    host.input_session.return_value = "s1"
+                    host.cli.return_value = (0, {}, "ok")
+                    host.req.side_effect = lambda path: {"games": [{"id": "g1"}]} if "games" in path else {}
+                    launched, plays, later = frames
+                    seq = iter([launched, plays, plays, later])
+                    real_sleep = __import__("time").sleep
+                    with mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                         mock.patch("scripts.de25_conformance.rgb", side_effect=lambda path: next(seq)), \
+                         mock.patch("scripts.de25_conformance.time.sleep", side_effect=lambda _: real_sleep(0.15)):
+                        report = conf.run("mister.neogeo", steps, ["fes.audio.pcm-s16-stereo-48k"], host,
+                                          "http://127.0.0.1/frame", Path(tmp) / "out",
+                                          skip_hdmi_audio=True, audio_url=url)
+                    host.cli.assert_any_call("launch", "g1")
+                    self.assertEqual([n for n, c in report["checks"].items() if not c["ok"]], failed, report)
+                    self.assertEqual(report["pending"], [])
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                t.join(timeout=2)
+
+    def test_pad_buttons_are_pressed_and_released(self) -> None:
+        host = conf.Host("http://127.0.0.1", "fogcast", Path("/nonexistent"))
+        for replies, sent, verdict in (([{}, {}], [1, 0], "PASS"), ([{"error": 409}], [1], "FAIL")):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(host, "req", side_effect=replies) as req, \
+                    mock.patch.object(host, "cli", return_value=(0, {}, "ok")) as cli, \
+                    mock.patch.object(host, "input_session", return_value="s1"), \
+                    mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                    mock.patch("scripts.de25_conformance.time.sleep"):
+                report = conf.run("mister.pengo", [
+                    {"name": "launched", "cli": ["launch", "game:a.bin"]}, {"name": "coin", "pad": ["coin"]}],
+                    [], host, "http://127.0.0.1/frame", Path(tmp), games=Path("/games"))
+                cli.assert_called_once_with("launch", "/games/a.bin")
+                events = [call.args[1]["event"] for call in req.call_args_list]
+                self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
+                self.assertEqual(report["verdict"], verdict)
+
+    def test_game_missing_from_the_library_fails(self) -> None:
+        self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")
+        for reply in ({"games": []}, {"games": None}, {}):
+            self.assertEqual(conf.reply_field(reply, "games.0.id"), "")
 
     def test_network_audio_http_404_skips_when_allowed(self) -> None:
         srv, t, url = self._start_wav_server(status=404)

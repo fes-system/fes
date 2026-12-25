@@ -216,15 +216,16 @@ func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Rea
 	desc := insp.Descriptor
 	pc386 := protocol.DeclaresPc386Machine(desc)
 	pcxt := protocol.DeclaresPcxtMachine(desc)
+	model := protocol.DeclaresMachineModel(desc)
 	pong := hasPongPersistence(desc)
-	if (pc386 || pcxt) != (gameID != "") {
+	if (pc386 || pcxt || model) != (gameID != "") {
 		return protocol.CoreDataInspection{}, &protocol.APIError{
 			Code:    protocol.CodeBadRequest,
 			Message: "core data request does not match the package's record",
 			Phase:   "request",
 		}
 	}
-	if !pong && !pc386 && !pcxt {
+	if !pong && !pc386 && !pcxt && !model {
 		return protocol.CoreDataInspection{
 			CoreData: protocol.CoreData{
 				PackageID:   insp.PackageID,
@@ -280,6 +281,24 @@ func (t programTarget) inspectCoreData(ctx context.Context, size int64, r io.Rea
 				Revision:  rec.Revision,
 				GameID:    gameID,
 				Machine:   &settings,
+			},
+			Descriptor: desc,
+		}, nil
+	case model:
+		rec, err := store.ReadGameCoreData(ctx, desc.Core.ID, gameID, cg.FesComputerInterfaceMachineModelID)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		settings := packagestore.SettingsFromMachineModelWords(rec.Words)
+		return protocol.CoreDataInspection{
+			CoreData: protocol.CoreData{
+				PackageID:    insp.PackageID,
+				CoreID:       desc.Core.ID,
+				Layout:       descriptorContract(desc, cg.FesComputerInterfaceMachineModelID),
+				Mode:         "persistent",
+				Revision:     rec.Revision,
+				GameID:       gameID,
+				MachineModel: &settings,
 			},
 			Descriptor: desc,
 		}, nil
@@ -383,14 +402,15 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 	desc := insp.Descriptor
 	pc386 := protocol.DeclaresPc386Machine(desc)
 	pcxt := protocol.DeclaresPcxtMachine(desc)
+	model := protocol.DeclaresMachineModel(desc)
 	pong := hasPongPersistence(desc)
-	if (pc386 != (update.Machine != nil)) || (pcxt != (update.PcxtMachine != nil)) || ((pc386 || pcxt) != (update.GameID != "")) {
-		if !pong && !pc386 && !pcxt {
+	if (pc386 != (update.Machine != nil)) || (pcxt != (update.PcxtMachine != nil)) || (model != (update.MachineModel != nil)) || ((pc386 || pcxt || model) != (update.GameID != "")) {
+		if !pong && !pc386 && !pcxt && !model {
 			return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package has no persistent settings record", Phase: "request"}
 		}
 		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core data request does not match the package's record", Phase: "request"}
 	}
-	if !pong && !pc386 && !pcxt {
+	if !pong && !pc386 && !pcxt && !model {
 		return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package has no persistent settings record", Phase: "request"}
 	}
 
@@ -488,6 +508,35 @@ func (t controllableProgramTarget) UpdateCoreSettings(ctx context.Context, size 
 				Revision:  updated.Revision,
 				GameID:    update.GameID,
 				Machine:   &settings,
+			},
+			Descriptor: desc,
+		}, nil
+	case model:
+		cur, err := store.ReadGameCoreData(ctx, desc.Core.ID, update.GameID, cg.FesComputerInterfaceMachineModelID)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		if cur.Revision != update.ExpectedRevision {
+			return protocol.CoreDataInspection{}, &protocol.APIError{Code: protocol.CodeStaleRevision, Message: packagestore.ErrStaleRevision.Error(), Phase: "request"}
+		}
+		words, err := packagestore.MachineModelWords(*update.MachineModel)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		updated, err := store.WriteGameCoreData(ctx, desc.Core.ID, update.GameID, cg.FesComputerInterfaceMachineModelID, update.ExpectedRevision, words)
+		if err != nil {
+			return protocol.CoreDataInspection{}, apiErrorFromStore(err, "")
+		}
+		settings := packagestore.SettingsFromMachineModelWords(updated.Words)
+		return protocol.CoreDataInspection{
+			CoreData: protocol.CoreData{
+				PackageID:    insp.PackageID,
+				CoreID:       desc.Core.ID,
+				Layout:       descriptorContract(desc, cg.FesComputerInterfaceMachineModelID),
+				Mode:         "persistent",
+				Revision:     updated.Revision,
+				GameID:       update.GameID,
+				MachineModel: &settings,
 			},
 			Descriptor: desc,
 		}, nil
@@ -684,6 +733,7 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 			if !protocol.DeclaresPcFloppy(desc) {
 				return &protocol.APIError{Code: protocol.CodeUnsupportedOperation, Message: "core package does not declare PC floppy drives", Phase: "request"}
 			}
+			adf := protocol.DeclaresPcFloppyAdf(desc)
 			seenWritable := make(map[string]struct{})
 			floppies := make([]StagedFloppyLaunch, 0, len(machine.Floppies))
 			for _, f := range machine.Floppies {
@@ -694,13 +744,12 @@ func (t controllableProgramTarget) LoadLibraryMachineCore(
 				if !probe.Staged {
 					return &protocol.APIError{Code: protocol.CodeBadRequest, Message: "floppy image is not staged on the kit", Phase: "admission"}
 				}
-				drive, ok := protocol.PcFloppyDrive(probe.Size)
-				if !ok || drive != f.Unit {
-					return protocol.PcFloppySizeError(f.Unit, probe.Size)
+				if !protocol.PcFloppyDriveReads(f.Unit, probe.Size, adf) {
+					return protocol.PcFloppySizeError(f.Unit, probe.Size, adf)
 				}
 				if !f.WriteProtected {
 					if _, dup := seenWritable[f.SHA256]; dup {
-						return &protocol.APIError{Code: protocol.CodeIncompatibleData, Message: "same floppy cannot be writable in both A: and B:", Phase: "request"}
+						return &protocol.APIError{Code: protocol.CodeIncompatibleData, Message: "same floppy cannot be writable in both drives", Phase: "request"}
 					}
 					seenWritable[f.SHA256] = struct{}{}
 				}
@@ -780,9 +829,8 @@ func (t controllableProgramTarget) InsertLibraryMedia(ctx context.Context, size 
 	}
 	unit, _ := protocol.MediaUnit(st.CorePackage, b.Unit)
 	if unit.Interface.ID == cg.FesComputerInterfaceMediaPcFloppyID {
-		drive, ok := protocol.PcFloppyDrive(size)
-		if !ok || drive != b.Unit {
-			return st, protocol.PcFloppySizeError(b.Unit, size)
+		if adf := protocol.PcFloppyUnitAdf(unit); !protocol.PcFloppyDriveReads(b.Unit, size, adf) {
+			return st, protocol.PcFloppySizeError(b.Unit, size, adf)
 		}
 	}
 	data, err := readExactMedia(ctx, size, r)

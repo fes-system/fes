@@ -12,6 +12,8 @@ The `de25-linux-dreamcast-v1` CPU HDMI package supports [library Play](../FogCas
 with staged private firmware and a read-only GDI. A package entry boots
 the BIOS with the drive empty. The local diagnostic launcher also takes
 separate files or `--no-disc` in the GDI position.
+The Linux drive answers GET SCD in raw and formatted Q modes. It derives
+the Q position from the mounted track and current sector.
 During play the disc service also checks the loader for memory faults. A fault
 retires that session and starts a return to MENU. After status confirms
 `idle`, select the same title or use the local launcher for a
@@ -100,10 +102,10 @@ HID, controller ports, fixed PCM, cassette/SAVE, session display, shared blend
 plane and allocated scanout1.3. It declares no reserved HPS DDR window. The
 existing BRAM profile remains separate; there is no automatic fallback.
 Software admission does not establish a sealed standard package or hardware
-acceptance. The ZX81-family models use the same shell: `fes.ts1000` and
-`fes.ts1500` declare the ZX81 cassette and SAVE, and `fes.zx80` declares the
-cassette only, with no `fes.media.zx81-tape-write`. None of the three accepts a
-firmware upload, and only the ZX81 package uses the static expansion profile.
+acceptance. `fes.zx81` also declares `fes.persistence.words` and
+`fes.machine.model`, whose words choose the ZX81, ZX80, TS1000 or TS1500 before
+the machine starts. It accepts no firmware upload. The earlier one-model packages
+(`fes.zx80`, `fes.ts1000`, `fes.ts1500`) load through the same shell.
 
 The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a
@@ -215,21 +217,21 @@ descriptors fits one 64 KiB protocol response.
 
 The same profile admits any machine by the interfaces it declares, not by its
 core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see
-ARCHITECTURE.md). Today's packages are `fes.spectrum` and `fes.spectrum128`
-(the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
-`fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
-the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
-`fes.media.spectrum-disk-trdos` 1.0); every Spectrum model also declares,
-optional as on DE10, the snapshot classes its cassette unit restores:
-`fes.media.spectrum-snapshot` 1.0 on all four, `fes.media.spectrum-snapshot-128`
-1.0 on the 128K, +3 and Pentagon, and `fes.media.spectrum-snapshot-plus3` 1.0
-on the +3, `fes.atari-st` (the shell
+ARCHITECTURE.md). Today's packages are `fes.spectrum` (the shell plus
+`fes.media.spectrum-tape` 2.0, `fes.media.spectrum-disk` 1.0 and the
+`fes.machine.model` 1.0 setting and, optional as on DE10, the controllers that
+name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
+`fes.media.spectrum-disk-trdos` 1.0, and the snapshot classes its cassette unit
+restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
+without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
 `fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). The same interfaces under another core id, or in another
+declare 1.0). A core that holds a whole machine family adds
+`fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
+saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.
 Each firmware machine adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
 bitstream is programmed unchanged and the sealed ROM requirement names the

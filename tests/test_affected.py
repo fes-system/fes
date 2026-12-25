@@ -196,6 +196,12 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
             self.assertEqual(result['cores'], [], path)
 
+    def test_kit_test_steps_and_games_run_only_parent_checks(self):
+        for path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
@@ -771,6 +777,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'spectrum', 'pc386'},
+            'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},
             'scripts/sim_fes_pcxt.py': {'pcxt'},
@@ -809,8 +817,8 @@ class AffectedTests(unittest.TestCase):
             'scripts/atari_st_slot.py': {'atari-st'},
             'scripts/build_atari_st_slot_card.py': {'atari-st'},
             'scripts/fetch_atari_st_emutos.py': {'atari-st'},
-            'cores/fes-common/rtl/fx68k/fx68k.sv': {'atari-st'},
-            'cores/fes-common/rtl/fx68k/microrom.mem': {'atari-st'},
+            'cores/fes-common/rtl/m68000/m68000.sv': {'m68000', 'atari-st'},
+            'cores/fes-common/sim/m68000/pins_main.cpp': {'m68000'},
             'cores/fes-common/rtl/fes_video_part_direct.v': {'coleco', 'atari-st', 'pcxt'},
             'cores/fes-common/rtl/fes_video_part_scanlines.v': {'coleco', 'atari-st', 'pcxt'},
             'scripts/test_fes_z80_pin_trace.py': {'z80'},
@@ -1480,6 +1488,7 @@ class PullRequestNarrowingTests(unittest.TestCase):
         recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
                    'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py'],
                    'clock': ['scripts/sim_fes_clock.py'], 'm68070': ['scripts/sim_fes_m68070.py'],
+                   'm68000': ['cores/fes-common/sim/m68000/Makefile'],
                    'cdi': ['scripts/sim_fes_cdi.py', 'boards/de25nano/cdi/sim.py']}
         self.assertEqual(set(recipes), set(BENCH_INPUTS))
         for bench, paths in BENCH_INPUTS.items():

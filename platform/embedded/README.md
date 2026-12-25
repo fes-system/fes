@@ -50,10 +50,10 @@ delegate to each other.
   (QEMU `virt` and DE25-Nano), and 12 QEMU regression runs (`probe`,
   `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`,
   `network`, `network-dhcp`, `tenfoot`, `storage`, `play`).
-- **Kit boundary:** Bare-metal TamaGo needs exact-head HIL on any DE25 kit
-  (J8G or CBL), the same as Linux. A flaky result is investigated and rerun,
+- **Kit boundary:** Bare-metal TamaGo needs exact-head HIL on any free
+  DE25 kit, the same as Linux. A flaky result is investigated and rerun,
   not waived. The `fesos` CI lane above stays the host, QEMU and cross-build
   check. SD boot trials need no separate human approval. Flash, JTAG and QSPI
-  writes still need the owner's direct message. Video jobs default to CBL
-  because the two kits share one HDMI capture switch. Historical DE25
+  writes still need the owner's direct message. Let the kit queue pick
+  the kit; only jobs that need HDMI capture go to J8G. Historical DE25
   bring-up and trial records are preserved under `docs/validation/*de25*`.

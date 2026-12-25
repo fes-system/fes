@@ -21,12 +21,15 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 BOARD = HERE.parent
 ROOT = BOARD.parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.verilator_waivers import lint_config  # noqa: E402
 RUNTIME = ROOT.parent / "libmister-runtime"
 RUNTIME_SOURCES = ("src/native/fes_gp.cpp", "src/native/artifacts.cpp", "src/native/diagnostic.cpp")
 MACHINES = {
-    "spectrum-48": ("spectrum", "48", "mister_test::De25SpectrumCaptureDescriptor(bytes)"),
-    "spectrum-128": ("spectrum", "128", "mister_test::De25SpectrumCaptureDescriptor(bytes)"),
-    "atari-st": ("atari-st", None, "mister_test::De25AtariStCaptureDescriptor()"),
+    "spectrum": ("spectrum", "mister_test::De25SpectrumModelsDescriptor()"),
+    "atari-st": ("atari-st", "mister_test::De25AtariStCaptureDescriptor()"),
 }
 
 
@@ -38,7 +41,7 @@ def load(path, name):
 
 
 def run(name, keep):
-    directory, model, descriptor = MACHINES[name]
+    directory, descriptor = MACHINES[name]
     bench = BOARD / directory
     sim = load(bench / "sim.py", "de25_driver_proof_" + directory.replace("-", "_"))
     spectrum = directory == "spectrum"
@@ -46,24 +49,19 @@ def run(name, keep):
         diagnostic = ROOT / "build/diagnostics/fes-spectrum"
         subprocess.run([sys.executable, str(ROOT / "cores/fes-spectrum/diagnostic/firmware.py"),
                         "--output-dir", str(diagnostic)], cwd=ROOT, check=True)
-        firmware = diagnostic / ("firmware.rom" if model == "48" else "firmware-32k.rom")
-        top, waivers, defines = "fes_de25_spectrum_standard", sim.WAIVERS, sim.MODELS[model]
+        firmware = diagnostic / "firmware.rom"
+        top, waivers = "fes_de25_spectrum_standard", sim.WAIVERS
         parameters = ["-GSDRAM_POWERUP_CYCLES=16"]
-        cflags = f"-DSPECTRUM_BANKS={3 if model == '48' else 8}"
     else:
-        subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/sim/check_sources.py")], cwd=ROOT, check=True)
         diagnostic = ROOT / "build/diagnostics/fes-atari-st"
         subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
                         "--out", str(diagnostic)], cwd=ROOT, check=True)
         firmware = diagnostic / "firmware.rom"
-        top, waivers, defines, parameters, cflags = "fes_de25_atari_st_standard", sim.WAIVERS, [], [], ""
+        top, waivers, parameters = "fes_de25_atari_st_standard", sim.WAIVERS, []
     parent = ROOT / "build/sim/de25-driver-proof"
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=name + "-", dir=parent))
     print(f"DE25 {name} driver proof directory: {output}", flush=True)
-    if not spectrum:
-        for rom in ("microrom.mem", "nanorom.mem"):
-            shutil.copy(sim.CPU / rom, output / rom)
     # The machine's own bench supplies Board. Its main is renamed so that the
     # proof's main is the program; the bench source itself is not edited.
     main = output / "driver_proof_main.cpp"
@@ -76,12 +74,12 @@ def run(name, keep):
         f'#include "{HERE / "driver_proof_tb.cpp"}"\n')
     include = " ".join("-I" + str(path) for path in
                        (RUNTIME / "src", RUNTIME / "include", RUNTIME / "tests/support"))
-    subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    *(["-Wall"] if spectrum else []), *["-Wno-" + waiver for waiver in waivers], *defines,
+    subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
+                    *(["-Wall"] if spectrum else []), *["-Wno-" + waiver for waiver in waivers],
                     "--top-module", top, "--Mdir", str(output), *parameters,
                     "-GBUILD_ID=128'h00112233445566778899aabbccddeeff",
                     *["-I" + str(path) for path in sim.includes()],
-                    "-CFLAGS", f"-O2 -std=c++17 -pthread {cflags} {include}", "-LDFLAGS", "-pthread",
+                    "-CFLAGS", f"-O2 -std=c++17 -pthread {include}", "-LDFLAGS", "-pthread",
                     *map(str, sim.sources(output)), str(main),
                     *(str(RUNTIME / source) for source in RUNTIME_SOURCES)], cwd=ROOT, check=True)
     result = subprocess.run([str(output / ("V" + top)), str(firmware)], cwd=output, check=True,

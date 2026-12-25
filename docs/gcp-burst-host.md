@@ -2,21 +2,25 @@
 
 `fes-gcp-burst` is an optional, on-demand Google Compute Engine VM (`c3d-standard-16`,
 16 AMD Genoa vCPUs, 64 GB / ~62 GiB usable RAM, 400 GB balanced SSD) in **Frankfurt
-(`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy.
+(`europe-west3-a`)** for when `powerboat` and `chip-30x0-ai-dev` are both busy. It costs money, so
+nothing goes there unless a caller asks with `--burst` or `--host fes-gcp-burst`.
+`--no-burst` states the default; older checkouts need it to stay local.
 
 - **Local hosts usually win:** [`quartus_jobs.py`](../sources/misteross/scripts/quartus_jobs.py)
   and [`sim_jobs.py`](../scripts/sim_jobs.py) probe `powerboat` and `chip-30x0-ai-dev`
   first. Quartus DE25 jobs that declare the vendor archive also check that each
   candidate host has the lock-matched archive installed. They use a ready local
-  slot with that archive; if none is ready, an eligible burst host may be probed.
-- **Auto-wake on overflow:** When all local hosts are full and
+  slot with that archive; if none is ready, they wait, or with `--burst` probe an
+  eligible burst host.
+- **Wake on overflow with `--burst`:** When all local hosts are full and
   `~/.config/fes/gcp-burst.toml` exists on the caller, the dispatcher wakes
   `fes-gcp-burst` through the Compute Engine REST API using a wake-only service
   account (no `gcloud` SDK needed on `powerboat` or `chip-30x0-ai-dev`).
 - **Auto-poweroff when idle (~15 min):** `fes-idle-poweroff.timer` runs every 5
   minutes inside the VM and calls `systemctl poweroff` after 3 consecutive idle
   checks (blocked during the first 20 minutes after boot, for 5 minutes after a
-  wake stamp, while any `/tmp/fes-quartus-*.lock` lease is held, while any build
+  wake stamp, for 4 hours after `/tmp/fes-keepawake` was last touched, while any
+  `/tmp/fes-quartus-*.lock` lease is held, while any build
   or simulation process runs, while an interactive SSH login is open, or while
   5-minute loadavg exceeds `0.35`). Once stopped, CPU billing drops to \$0/hr;
   only the 400 GB disk remains (~ \$40/mo against Google AI Ultra's \$100/mo GCP
@@ -182,20 +186,47 @@ What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cl
 python3 sources/misteross/scripts/gcp_burst.py status
 python3 sources/misteross/scripts/gcp_burst.py wake
 
-# Quartus compiles: uses local slots first, auto-wakes fes-gcp-burst on overflow
+# Quartus compiles: local slots only, unless --burst allows fes-gcp-burst on overflow
 cd sources/misteross
 python3 scripts/quartus_jobs.py pick --edition pro
 python3 scripts/quartus_jobs.py remote --edition pro --needs-vendor de25 -- ...
-python3 scripts/quartus_jobs.py remote --edition pro --no-burst -- ...   # local only
+python3 scripts/quartus_jobs.py remote --edition pro --burst -- ...   # paid cloud time when local is full
 
-# Parallel Verilator simulations: prefers idle local hosts, spills to fes-gcp-burst
+# Parallel Verilator simulations: local hosts, unless --burst allows fes-gcp-burst
 python3 scripts/sim_jobs.py status
 python3 scripts/sim_jobs.py remote --core pcxt pc386
-python3 scripts/sim_jobs.py remote -- sim-fes-pcxt-dos sim-fes-de25-x87
+python3 scripts/sim_jobs.py remote --burst -- sim-fes-pcxt-dos sim-fes-de25-x87
 ```
 
 When all jobs finish, `fes-gcp-burst` powers itself off automatically after
 ~15 minutes of inactivity.
+
+### Monthly hour limit
+
+The VM may be on for 60 hours in a calendar month (UTC). Time the machine is on
+is counted, busy or idle, because that is what Google bills.
+[`burst_hours.py`](../scripts/gcp-burst/burst_hours.py) does this in two places:
+
+- **On the VM**, `fes-burst-hours.timer` adds up the hours every 5 minutes in
+  `/var/lib/fes-burst-hours/state.json`. At the limit the VM powers off once no
+  build has run for two checks, and two hours later in any case.
+  `fes-burst-hours-shutdown.service` adds the last few minutes when the VM stops.
+- **On Powerboat**, the user timer `fes-burst-hours-watch.timer` reads that total.
+  At the limit it renames `~/.config/fes/gcp-burst.toml` to
+  `gcp-burst.toml.over-monthly-limit` on Powerboat and `chip-30x0-ai-dev`, so no
+  checkout can start the VM. It puts the file back when the next month starts.
+
+A caller elsewhere with its own copy of the wake config must be added to
+`CALLERS`. Install or update both parts from a checkout on Powerboat:
+
+```sh
+bash scripts/gcp-burst/install-hour-limit.sh
+ssh fes-gcp-burst python3 /usr/local/lib/fes/burst_hours.py status
+```
+
+To change the limit, edit `limit` in the VM's state file. If the VM is already
+held back for the month, also edit `limit` in
+`~/.local/state/fes-burst-hours/last-seen.json` on Powerboat.
 
 ### Quartus run retention
 

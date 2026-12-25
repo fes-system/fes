@@ -70,6 +70,10 @@ func (c *machineLoadControl) UpdateMachineSettings(context.Context, string, stri
 func (c *machineLoadControl) UpdatePcxtMachineSettings(context.Context, string, string, string, string, string, protocol.PcxtMachineSettings) (Protocol2Response, error) {
 	return Protocol2Response{}, io.ErrUnexpectedEOF
 }
+
+func (c *machineLoadControl) UpdateMachineModelSettings(context.Context, string, string, string, string, string, protocol.MachineModelSettings) (Protocol2Response, error) {
+	return Protocol2Response{}, io.ErrUnexpectedEOF
+}
 func (c *machineLoadControl) InspectCoreData(_ context.Context, path, id, _ string) (Protocol2Response, error) {
 	if c.diskOnly {
 		inspection, err := corepackage.InspectPackage(path)

@@ -88,21 +88,15 @@ XT_FIRMWARE = dict(kind='firmware', id='fes-xt-bios', name='FES XT BIOS',
 
 FIRMWARE = (
     XT_FIRMWARE,
-    dict(AMSTRAD, kind='firmware', id='amstrad-spectrum-48k', name='ZX Spectrum 48K ROM',
-         version='48K BASIC (spectrum-roms 20081224)',
-         core_id='fes.spectrum', rom_id='spectrum-firmware', file='spectrum-48k.rom',
-         archive='spectrum-roms', members=('spectrum-roms/48.rom',), size=16384,
-         sha256='d55daa439b673b0e3f5897f99ac37ecb45f974d1862b4dadb85dec34af99cb42'),
-    dict(AMSTRAD, kind='firmware', id='amstrad-spectrum-128k', name='ZX Spectrum 128K ROMs',
-         version='128K ROM 0 and ROM 1 (spectrum-roms 20081224)',
-         core_id='fes.spectrum128', rom_id='spectrum128-firmware', file='spectrum-128k.rom',
-         archive='spectrum-roms', members=('spectrum-roms/128-0.rom', 'spectrum-roms/128-1.rom'),
-         size=32768, sha256='c1ff621d7910105d4ee45c31e9fd8fd0d79a545c78b66c69a562ee1ffbae8d72'),
-    dict(AMSTRAD, kind='firmware', id='amstrad-spectrum-plus3', name='ZX Spectrum +2A/+3 ROMs',
-         version='+3 ROMs 0-3 with +3DOS (spectrum-roms 20081224)',
-         core_id='fes.spectrum-plus3', rom_id='spectrum-plus3-firmware', file='spectrum-plus3.rom',
-         archive='spectrum-roms', members=tuple('spectrum-roms/plus3-%d.rom' % n for n in range(4)),
-         size=65536, sha256='ee8218fa43ecb672ed45370114294228213a82318c6d1b007ec86bee3293d1f2'),
+    # fes.spectrum's one image: the 48K, 128K and +2A/+3 ROMs, then 48 KiB left
+    # blank for the Pentagon, whose ROM the user supplies.
+    dict(AMSTRAD, kind='firmware', id='amstrad-spectrum', name='ZX Spectrum 48K, 128K and +2A/+3 ROMs',
+         version='48K, 128K ROMs 0-1 and +3 ROMs 0-3 (spectrum-roms 20081224)',
+         core_id='fes.spectrum', rom_id='spectrum-firmware', file='spectrum-family.rom',
+         archive='spectrum-roms',
+         members=tuple('spectrum-roms/%s.rom' % name for name in
+                       ('48', '128-0', '128-1', 'plus3-0', 'plus3-1', 'plus3-2', 'plus3-3')),
+         size=163840, sha256='bb74294adb4d399adb35b17501b1dc00258604bff50c223b23ebb3a3a57bf6b1'),
     dict(kind='firmware', id='emutos-192us', name='EmuTOS', version='1.4, 192 KiB US image (etos192us.img)',
          core_id='fes.atari-st', rom_id='atari-st-firmware', file='etos192us.img',
          archive='emutos-192k', members=('emutos-192k-1.4/etos192us.img',), size=196608,
@@ -152,22 +146,13 @@ OPEN_ROM_NOTICE = ('An original ROM written for FES, not derived from Sinclair\'
                    'software under GPL-2.0-or-later; its source is listed with it.')
 CATALOG_FIRMWARE = (
     XT_FIRMWARE,
-    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 ROM',
-         version='open ROM: no trig functions, string arrays or printer yet',
-         core_id='fes.zx81', rom_id='machine-rom', file='zx81-openrom.bin', size=8192,
-         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
-         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
-    dict(kind='firmware', id='fes-open-ts1000', name='FES Open ZX81 ROM',
-         version='open ROM: no trig functions, string arrays or printer yet',
-         core_id='fes.ts1000', rom_id='ts1000-firmware', file='zx81-openrom.bin', size=8192,
-         open_rom='zx81', source_dirs=('sources/misteross/cores/fes-zx81/openrom',),
-         licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
-         notice=OPEN_ROM_NOTICE),
-    dict(kind='firmware', id='fes-open-zx80', name='FES Open ZX80 ROM',
-         version='open ROM, work in progress: SAVE does nothing yet',
-         core_id='fes.zx80', rom_id='zx80-rom', file='zx80-openrom.bin', size=4096,
-         open_rom='zx80', source_dirs=('sources/misteross/cores/fes-zx81/openrom-zx80',),
+    # fes.zx81's one image: the 8 KiB ZX81 ROM, which the Timex models also
+    # run, then the 4 KiB ZX80 ROM.
+    dict(kind='firmware', id='fes-open-zx81', name='FES Open ZX81 and ZX80 ROMs',
+         version='open ROMs: no trig functions, string arrays or printer yet; ZX80 SAVE does nothing yet',
+         core_id='fes.zx81', rom_id='machine-rom', file='zx81-family-openrom.bin', size=12288,
+         open_rom='zx81-family', source_dirs=('sources/misteross/cores/fes-zx81/openrom',
+                                              'sources/misteross/cores/fes-zx81/openrom-zx80'),
          licence='GPL-2.0-or-later', licence_name='GNU General Public License v2 or later',
          notice=OPEN_ROM_NOTICE),
 )
@@ -230,7 +215,7 @@ def build(entry, fetched, archives=ARCHIVES, root=ROOT):
             if member(name, path) not in image:
                 raise ValueError(f"{entry['id']} image does not hold {path} from {name}")
     else:
-        image = b''.join(read_members(archives[entry['archive']]['url'], fetched[entry['archive']], entry['members']))
+        image = b''.join(read_members(archives[entry['archive']]['url'], fetched[entry['archive']], entry['members'])).ljust(entry['size'], b'\xff')
     if len(image) != entry['size'] or sha256(image) != entry['sha256']:
         raise ValueError(f"{entry['id']} image does not match its pinned SHA-256")
     licence = None
@@ -269,7 +254,7 @@ def assemble_open_rom(model, root):
     import build_zx81_openrom
     with tempfile.TemporaryDirectory() as out:
         with contextlib.redirect_stdout(io.StringIO()):
-            return build_zx81_openrom.build(Path(out), model)
+            return b''.join(build_zx81_openrom.build(Path(out), part) for part in ('zx81', 'zx80'))
 
 
 def build_open_rom(entry, root, commit, images):

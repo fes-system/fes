@@ -10,6 +10,26 @@ Nobody touches Deano's harness (~/harnesses on Powerboat) or its processes.
 
 A core's locked nextpnr is only its last known good, not a required pin. If a newer nextpnr closes that core's timing, move the lock forward instead of changing RTL to fit the old version. Timing and seal checks still apply.
 
+## Work folders and disk space
+
+1. Every folder you create for work (scratch builds, worktrees, kit runs, caches) gets an `OWNER` file at its top before you put anything big in it.
+2. `OWNER` says who made it (tool and project or thread), what it is for, and when it can go (`expires:` a date, or `when:` a condition such as "PR 948 merged").
+3. When the job is done, delete your own build outputs (Quartus trees, `out/`, images, vendor zips). Keep only logs and small result files, then set `expires:` to today.
+4. Nothing a script or another job reads may live in a dated work folder. Put lasting files in a named, documented place, and note that place in `OWNER`.
+5. Before deleting anything, check for open files and running jobs, and check that no kit restore record or status file names it.
+6. Never delete or edit a folder whose `OWNER` names someone else. If there is no `OWNER` file, it is not yours: report it, and don't delete it.
+7. A weekly report lists the biggest folders that have no `OWNER` or are past their date. It deletes nothing.
+
+Example `OWNER` file:
+
+```
+owner: claude / FES project / thread "Build arcade loader with Pac-Man"
+purpose: Pac-Man and PSX DE25 fits and kit runs for PR 948
+created: 2026-12-21
+expires: 2027-01-05
+keep: logs/*.log, reports/
+```
+
 ## PR workflow: lanes, merge gate, review, stacks, HIL, ops
 
 This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in every fes-system repository, and in nextpnr, yosys and mistral. [Repositories](#repositories) says what differs outside fes.
@@ -83,7 +103,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ### HIL
 - Run pre-merge HIL in parallel with review. Use any free kit of the required type.
-- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit (J8G or CBL). DE10 paths run on any free DE10 kit (A or B). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI default to J8G: both DE25 kits share one capture switch normally routed to J8G, while CBL's HDMI capture is unusable (USB fault) so non-video jobs prefer CBL. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
+- DE25 paths (Linux board, package, runtime, image, and bare-metal FesOS) run on any free DE25 kit. DE10 paths run on any free DE10 kit (A or B). Do not name a kit: say what the job needs and let the queue pick ([when a kit may be named](docs/ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)). DE25 work stays on Quartus Pro 26.3. A DE10 pass does not satisfy a DE25 check. Jobs that need HDMI capture go to J8G, the only DE25 kit that has it, by passing `--needs-video yes`, not `--kit J8G`. Include `tamago` in the PR title for `platform/embedded/` work. QEMU, host tests and cross-builds stay the CI lane and do not replace kit HIL.
 - Stop after 2 FAILs on the same head and fix instead.
 - Report HIL as started only once the kit is claimed in its status file (see Shared kits below) and the test bundle, image or core under test is loaded on it. A core-only run does not need a bundle install or reflash.
 - For a DE10 kit, restore exactly the baseline bundle and image named in its status file. For a DE25 kit, follow that kit's serial-bound restore record and verifier in `docs/de25-kit-hil.md`. Log a kit FREE only after the applicable restore checks pass. Baselines are promoted only from main HIL passes.
@@ -111,9 +131,10 @@ Whoever creates a repository sets it up for Lander before its first PR:
 ### Hard rules
 - No rebase, force-push or amend.
 - Never relax timing or seal checks.
+- Never feed a DE25 core's PLL from another PLL. Read the [PLL rules](sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores) before you choose or change a core's clocks.
 - For design-v1 records, audited packaging/recording edits do not move `BUILD_ID` and require no rebuild, reseal or HIL when the original sealed package and record are reused unchanged. Toolchain drift is advisory for reuse; rebuilding with a different execution needs fresh timing/seal checks and applicable exact-artifact HIL. A design ID alone is never exact artifact acceptance.
 - `design-v1` is frozen; never edit its sets. `design-v2` (#1984, [design](docs/design/rtl-frontend-lanes.md#design-identity-policies)) keeps every v1 rule and adds two roles that leave the design ID but stay in the record identity: `evidence` (the i386 oracle, the lockstep suite less `yosys_netlist.py`, the pc386 lockstep runners, and fes.pcxt-dos's Verilator lint configuration, testbench C++ and testbench tops under `cores/fes-pcxt/sim`), with its own `identities.evidence` digest, and `firmware-generator` (the pc386 firmware recipe and `firmware.lock`), whose output digests, `rom_hex` included, the record's `firmware` parameter must carry. Never give either role to a file a compiler reads or code the seal process runs. Adding a file to `oracle_sources.toml` adds it to `EVIDENCE_INPUTS` in the same commit; the v2 sets are append-only and never take a path a sealed v2 record holds. A v1-to-v2 move is a one-time design-ID migration and takes a normal reseal. An evidence-only change does not by itself allow reuse of a sealed package: that needs a fresh full lockstep on the current suite against the regenerated CPU netlist (#1984 S3). For fes.pcxt-dos (on design-v2 since #2096), a lint configuration or testbench file added under `cores/fes-pcxt/sim` goes into `PCXT_EVIDENCE_INPUTS` in the same commit; `sim_fes_pcxt.py`, the `.S` programs and the BIOS and FreeDOS locks stay design because the seal runs or reads them. After an evidence-only change there, the sealed fes.pcxt-dos package may be reused once the pcxt sim targets pass in CI on the new configuration (Deano, 22 Nov 2026). That means the full pcxt suite, `sim-fes-pcxt-dos` included: a PR touching `cores/fes-pcxt/sim` runs it in place of the smoke tier (`FULL_TIER_INPUTS` in `scripts/ci_simulations.py`).
-- Do not close PRs without Deano's OK.
+- Do not close PRs without Deano's OK. One kind has it for good (Deano, 25 December 2026): a bot's pin PR (`port-pin/*`) that a newer one replaces. CI closes those; close by hand the ones it leaves open, once nobody works with them.
 
 
 ### Ops & Machines
@@ -130,7 +151,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 
 ## Shared kits and Powerboat (READ FIRST)
 
-Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it; every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Provisioning, flashing, re-imaging and baseline update: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
+Claim any kit in Powerboat `~/kit-status/` (`kitA-STATUS.md`, `kitB-STATUS.md`, `de25-TRWU8J8G-STATUS.md`, `de25-TRWU8CBL-STATUS.md`) before touching it; every DE25 kit claim must go through `de25_pool.py --wait --run` (FIFO queue), not a hand-rolled `flock` or a pool call without `--wait`. Kits of one type are equivalent, so do not pass `--kit` unless the test cannot give a valid result on another kit, and then write the reason in the PR or job notes. Keep Kit B's `usb-storage.quirks=152d:0583:i`, restore and verify that kit's baseline image and bundle before freeing, never run broad `pkill`/`killall` or interactive OAuth/browser logins on Powerboat, and never open unrelated PRs on archived component repos. Full checklist: [docs/ops/shared-kits-and-powerboat.md](docs/ops/shared-kits-and-powerboat.md). Provisioning, flashing, re-imaging and baseline update: [docs/ops/kit-provisioning.md](docs/ops/kit-provisioning.md).
 
 ## Start every task here
 

@@ -157,7 +157,10 @@ Frame capture(Machine &m, std::vector<std::vector<uint8_t>> *raster = nullptr) {
 
 void boot(Machine &m) {
     auto &d = m.dut;
-    d.clk_sys = 0; d.reset = 1; d.keyboard = 0xffffffffffull; d.tape_ready = 0; d.tape_size = 0; d.tape_data = 0;
+    d.clk_sys = 0; d.reset = 1;
+    d.model = 1;  // zx81_model.vh ZX81_MODEL_ID_ZX80
+    d.ram_16k = RAM_16K;
+    d.keyboard = 0xffffffffffull; d.tape_ready = 0; d.tape_size = 0; d.tape_data = 0;
     d.peek_addr = 0; d.bus_rdata = 0; d.bus_peek_data = 0; d.bus_dsel = 0; d.bus_romcs = 0; d.bus_wait = 0;
     d.bus_ram_present = 0; d.save_addr = 0;
     d.eval();

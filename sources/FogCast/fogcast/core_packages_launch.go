@@ -50,6 +50,40 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 	var cd *cdSource
 	var gd *catalog.PceCDImage
 	var imageSHA string
+	// readDisks opens every filled slot's disk and binds it to the game. The
+	// disks stay open for staging until the launch returns.
+	readDisks := func(ctx context.Context, descriptor corepackage.Descriptor) (*protocol.LibraryMachineBinding, time.Duration, error) {
+		machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
+		budget := hardDiskActivationBudget
+		for _, slot := range entry.Media {
+			switch {
+			case slot.Unit == protocol.AtaDiskUnit && slot.Role == protocol.HardDiskRole && protocol.DeclaresAtaDisk(descriptor):
+				source, err := s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytesFor(descriptor))
+				if err != nil {
+					return nil, 0, err
+				}
+				hardDisk, machine.Disk = source, &source.disk
+				budget = max(budget, HardDiskImportBudget(source.disk.Size))
+			case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(descriptor):
+				source, err := s.readLaunchFloppy(ctx, slot, protocol.DeclaresPcFloppyAdf(descriptor))
+				if err != nil {
+					return nil, 0, err
+				}
+				floppies = append(floppies, source)
+				machine.Floppies = append(machine.Floppies, source.floppy)
+			case slot.Unit == protocol.AtapiCdUnit && slot.Role == protocol.CDRole && protocol.DeclaresAtapiCd(descriptor):
+				source, err := s.readLaunchCD(ctx, slot)
+				if err != nil {
+					return nil, 0, err
+				}
+				cd, machine.CD = source, &source.cd
+				budget = max(budget, CdImportBudget(source.cd.Size))
+			default:
+				return nil, 0, protocol.HardDiskRequestError()
+			}
+		}
+		return machine, budget, nil
+	}
 	defer func() {
 		resultErr = errors.Join(resultErr, hardDisk.Close(), cd.Close(), closeCoreEntryMediaList(launchMedia))
 		if gd != nil {
@@ -83,9 +117,10 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{}, err
 		}
 		if (protocol.DeclaresAtaDisk(inspection.Descriptor) || protocol.DeclaresPc386Machine(inspection.Descriptor)) &&
-			(inspection.Descriptor.ROM != nil || inspection.Descriptor.Format == 4) {
-			// Only the AT launch below sends the game and stages the disk;
-			// a ROM-linked launch would send neither.
+			(inspection.Descriptor.ROM != nil || inspection.Descriptor.Format == 4) &&
+			(protocol.DeclaresPc386Machine(inspection.Descriptor) || !corepackage.FirmwareUpload(inspection.Descriptor)) {
+			// Only an uploaded ROM travels with the game's disks; a ROM-linked
+			// launch would send neither the game nor its disks.
 			return coreLoadSource{}, &protocol.APIError{Code: protocol.CodeBadRequest, Phase: "admission",
 				Message: "a package with a hard disk or a pc386 machine record cannot link a ROM"}
 		}
@@ -115,10 +150,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// A PC/XT with uploaded firmware starts from its own disk or the
 			// bundled FreeDOS disk, as a format-2 PC/XT does below.
 			disk := entry
+			uploadedROMWithDisks := protocol.DeclaresAtaDisk(inspection.Descriptor)
 			if inspection.Descriptor.Format == 3 {
 				disk = s.pcxtStartDisk(inspection.Descriptor, entry)
 			}
-			if inspection.Descriptor.Format != 4 && inspection.Descriptor.ROM.Role != "cartridge" {
+			if inspection.Descriptor.Format != 4 && inspection.Descriptor.ROM.Role != "cartridge" && !uploadedROMWithDisks {
 				launchMedia, err = s.readCoreEntrySlots(ctx, inspection.Descriptor, disk)
 				if err != nil {
 					return coreLoadSource{}, err
@@ -148,6 +184,14 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			if err != nil {
 				return coreLoadSource{}, err
 			}
+			if uploadedROMWithDisks && entry.HasMedia() {
+				machine, budget, err := readDisks(ctx, inspection.Descriptor)
+				if err != nil {
+					return coreLoadSource{}, err
+				}
+				source.machine, source.activationBudget = machine, max(source.activationBudget, budget)
+				source.hardDisk, source.floppies, source.cd = hardDisk, floppies, cd
+			}
 			expectedCartID := ""
 			if snap.romSources != nil {
 				expectedCartID = snap.romSources.cartID
@@ -168,40 +212,9 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			// The game keys the disk delta and any machine record. Every filled
 			// slot is staged on the kit by digest and written by the runtime
 			// before release, so nothing is inserted after the core starts.
-			for _, slot := range entry.Media {
-				var slotErr error
-				switch {
-				case slot.Unit == protocol.AtaDiskUnit && slot.Role == protocol.HardDiskRole && protocol.DeclaresAtaDisk(inspection.Descriptor):
-					hardDisk, slotErr = s.readHardDisk(ctx, slot, entry.DiskGeometry, protocol.AtaDiskMaxBytesFor(inspection.Descriptor))
-				case protocol.PcFloppyUnit(slot.Unit) && slot.Role == protocol.FloppyRole && protocol.DeclaresPcFloppy(inspection.Descriptor):
-					var f *floppySource
-					f, slotErr = s.readLaunchFloppy(ctx, slot)
-					if slotErr == nil {
-						floppies = append(floppies, f)
-					}
-				case slot.Unit == protocol.AtapiCdUnit && slot.Role == protocol.CDRole && protocol.DeclaresAtapiCd(inspection.Descriptor):
-					cd, slotErr = s.readLaunchCD(ctx, slot)
-				default:
-					slotErr = protocol.HardDiskRequestError()
-				}
-				if slotErr != nil {
-					return coreLoadSource{}, slotErr
-				}
-			}
-			machine := &protocol.LibraryMachineBinding{GameID: entry.GameID}
-			budget := hardDiskActivationBudget
-			if hardDisk != nil {
-				disk := hardDisk.disk
-				machine.Disk = &disk
-				budget = max(budget, HardDiskImportBudget(disk.Size))
-			}
-			for _, f := range floppies {
-				machine.Floppies = append(machine.Floppies, f.floppy)
-			}
-			if cd != nil {
-				c := cd.cd
-				machine.CD = &c
-				budget = max(budget, CdImportBudget(c.Size))
+			machine, budget, err := readDisks(ctx, inspection.Descriptor)
+			if err != nil {
+				return coreLoadSource{}, err
 			}
 			return coreLoadSource{activationBudget: budget, size: int64(len(data)), body: bytes.NewReader(data),
 				entry: &entry, machine: machine, pc386: protocol.DeclaresPc386Machine(inspection.Descriptor), hardDisk: hardDisk, floppies: floppies, cd: cd}, nil
@@ -295,10 +308,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{size: int64(transport.Len()), body: bytes.NewReader(transport.Bytes()), entry: &entry, composition: &bundle.Composition}, nil
 		}
 		var machine *protocol.LibraryMachineBinding
-		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
+		if protocol.DeclaresPerGameMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil,
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine,
+			pcxtFloppy: protocol.DeclaresPcxtMachine(inspection.Descriptor), machineModel: protocol.DeclaresMachineModel(inspection.Descriptor),
 			typedMedia: misterTypedMedia(inspection.Descriptor, launchMedia)}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
@@ -491,8 +505,10 @@ type coreLoadSource struct {
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
 	// an ATA disk, from the package's declared machine interface.
 	pcxtFloppy bool
-	pc386      bool
-	hardDisk   *hardDiskSource
+	// machineModel says the machine is a family core with a fes.machine.model record.
+	machineModel bool
+	pc386        bool
+	hardDisk     *hardDiskSource
 	// floppies uploads floppy slots for their explicit drives (A: and/or B:).
 	floppies []*floppySource
 	// cd stages a cd entry's ISO/CUE disc for unit 3.

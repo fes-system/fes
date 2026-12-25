@@ -20,12 +20,12 @@
 // connects the plane. Verilator -Wall rejects a first module whose name
 // differs from the filename, so that check is off for the core only.
 // ENABLE_ATA_DISK, ENABLE_PERSISTENCE, ENABLE_PC386_MACHINE,
-// ENABLE_WALL_CLOCK, ENABLE_PCXT_FLOPPY and ENABLE_ATAPI_CD are the 1.1
-// interfaces on capability bits 16..20 and 25. Any of them makes the
-// endpoint minor 1, answering identity word 16. Storage opcodes go to
-// fes_computer_storage over the storage port, held until it replies, as menu
-// opcodes go to the display plane. The persistence opcodes need both of its
-// bits. execution_accepted pulses for every accepted Execution request,
+// ENABLE_WALL_CLOCK, ENABLE_PCXT_FLOPPY, ENABLE_PC_FLOPPY and ENABLE_ATAPI_CD
+// are the 1.1 interfaces on capability bits 16..20, 22 and 25. Any of them
+// makes the endpoint minor 1, answering identity word 16. Storage opcodes go
+// to fes_computer_storage over the storage port, held until it replies, as
+// menu opcodes go to the display plane. The persistence opcodes need both of
+// its bits. execution_accepted pulses for every accepted Execution request,
 // closing restore staging.
 // ENABLE_KEYBOARD_EVENTS is fes.keyboard.events on bit 24, in place of
 // ENABLE_KEYBOARD's rows: its two opcodes are checked here and answered by
@@ -58,8 +58,10 @@ module fes_computer_mailbox_core #(
     parameter bit ENABLE_PERSISTENCE = 0,
     parameter bit ENABLE_PC386_MACHINE = 0,
     parameter bit ENABLE_PCXT_MACHINE = 0,
+    parameter bit ENABLE_MACHINE_MODEL = 0,
     parameter bit ENABLE_WALL_CLOCK = 0,
     parameter bit ENABLE_ATAPI_CD = 0,
+    parameter bit ENABLE_PC_FLOPPY = 0,
     parameter bit ENABLE_MEDIA_BACKPRESSURE = 0,
     parameter bit ENABLE_KEYBOARD_EVENTS = 0,
     parameter integer MEDIA_AW = 18,
@@ -160,11 +162,13 @@ module fes_computer_mailbox_core #(
         (ENABLE_PCXT_FLOPPY ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_CAPABILITY_MASK : 32'd0) |
         (ENABLE_ATAPI_CD ? `FES_COMPUTER_INTERFACE_MEDIA_ATAPI_CD_CAPABILITY_MASK : 32'd0) |
         (PCXT_WRITE ? `FES_COMPUTER_INTERFACE_MEDIA_PCXT_FLOPPY_WRITE_CAPABILITY_MASK : 32'd0) |
+        (ENABLE_PC_FLOPPY ? `FES_COMPUTER_INTERFACE_MEDIA_PC_FLOPPY_CAPABILITY_MASK : 32'd0) |
         (ENABLE_PCXT_MACHINE ? `FES_COMPUTER_INTERFACE_PCXT_MACHINE_CAPABILITY_MASK : 32'd0) |
+        (ENABLE_MACHINE_MODEL ? `FES_COMPUTER_INTERFACE_MACHINE_MODEL_CAPABILITY_MASK : 32'd0) |
         (ENABLE_KEYBOARD_EVENTS ? `FES_COMPUTER_INTERFACE_KEYBOARD_EVENTS_CAPABILITY_MASK : 32'd0);
     localparam [15:0] CAPABILITIES_HIGH = CAPABILITIES_1_1[31:16];
     localparam bit MINOR_1 = CAPABILITIES_HIGH != 16'd0;
-    localparam bit DATA = ENABLE_PERSISTENCE && (ENABLE_PC386_MACHINE || ENABLE_PCXT_MACHINE);
+    localparam bit DATA = ENABLE_PERSISTENCE && (ENABLE_PC386_MACHINE || ENABLE_PCXT_MACHINE || ENABLE_MACHINE_MODEL);
     localparam [15:0] E_OPCODE = 16'(`FES_COMPUTER_ERROR_INVALID_OPCODE);
     localparam [15:0] E_INDEX = 16'(`FES_COMPUTER_ERROR_INVALID_INDEX);
     localparam [15:0] E_ARGUMENT = 16'(`FES_COMPUTER_ERROR_INVALID_ARGUMENT);

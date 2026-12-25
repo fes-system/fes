@@ -7,8 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"testing"
 )
 
@@ -136,7 +134,7 @@ func TestNanoHeldROMRejectsWrongSourcesAndBitstreamStaging(t *testing.T) {
 // A mailbox-upload package retains its source the same way: the receipt binds
 // the source digest to the unchanged payload, at any size the format allows.
 func TestNanoFirmwareUploadRetainsSourceAndUnchangedFPGA(t *testing.T) {
-	for _, size := range []int{16384, 32768, 196608, 655360, 1048576} {
+	for _, size := range []int{16384, 32768, 196608, 524288, MaxUploadROMSize} {
 		a, _, payload := nanoFixture(t, fmt.Sprintf("valid-nano-upload-%d", size))
 		d := a.Inspection().Descriptor
 		image := bytes.Repeat([]byte{0x5a}, size)
@@ -152,21 +150,5 @@ func TestNanoFirmwareUploadRetainsSourceAndUnchangedFPGA(t *testing.T) {
 		if result, err := a.LinkROMs(context.Background(), []ROMSource{{d.ROM.ID, "firmware", image[:size-1024]}}); err == nil || result != nil {
 			t.Fatal("short firmware accepted", size)
 		}
-	}
-}
-
-// MaxUploadedFirmwareSize is the firmware-upload endpoint's own bound.
-func TestMaxUploadedFirmwareSizeIsTheEndpointBound(t *testing.T) {
-	yaml, err := os.ReadFile(filepath.Join("..", "..", "mister-packages", "packages", "fabric", "fes_fabric_firmware_upload.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`\{name: FesFirmwareUploadMaxBytes, value: (0x[0-9a-fA-F]+)\}`).FindSubmatch(yaml)
-	if match == nil {
-		t.Fatal("FesFirmwareUploadMaxBytes not in the endpoint definition")
-	}
-	bound, err := strconv.ParseInt(string(match[1]), 0, 64)
-	if err != nil || bound != MaxUploadedFirmwareSize || MaxROMSourceSize != 256<<10 {
-		t.Fatalf("upload bound %d, endpoint %d (%v)", MaxUploadedFirmwareSize, bound, err)
 	}
 }

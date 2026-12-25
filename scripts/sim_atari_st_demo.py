@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Run an unchanged raw-ST demo disk on actual FX68K/pinned ROM/chipset RTL.
+"""Run an unchanged raw-ST demo disk on actual 68000/pinned ROM/chipset RTL.
 
 This is a bounded loader diagnostic with model ROM/RAM/disk storage, not a
 physical SDRAM, mailbox, HDMI, or raster-effects test by default.
@@ -30,17 +30,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
-CPU = "cores/fes-common/rtl/fx68k/"
+CPU = "cores/fes-common/rtl/m68000/"
 ROM_SHA256 = "8fbbf8b44fc3e34281eaf8cda5265510e9af9ccda0e3e409111648060d244cfc"
-FLAGS = ["-Wno-" + name for name in (
-    "WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
-    "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP")]
 RTL = [CORE + "rtl/" + name + ".sv" for name in (
     "st_system", "st_cpu", "st_machine", "st_io", "st_mfp", "st_acia", "st_ikbd",
     "st_ym2149", "st_ym_filter", "st_ym_mixer", "st_ym_mix_rom", "st_floppy", "st_floppy_writer", "st_native_border", "st_native_low_video")]
 RTL += ["cores/fes-common/rtl/ay/zonx_ay.v"]
-RTL += [CPU + name for name in ("fx68k.sv", "fx68kAlu.sv", "uaddrPla.sv")]
-DATA = [CPU + "microrom.mem", CPU + "nanorom.mem", "cores/fes-common/generated/fes_video_part.vh"]
+RTL += [CPU + name for name in (
+    "m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+    "m68000_muldiv.sv", "m68000_bus.sv", "m68000.sv")]
+DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "sim/st_boot_sim_top.sv"
 HELPERS = ["scripts/sim_atari_st_demo.py", "scripts/atari_st_demo_sim.cpp", PREFIX + CORE + "sim/st_audio_capture.hpp", PREFIX + CORE + "sim/st_keyboard_stimulus.hpp"]
 
@@ -186,15 +185,13 @@ def run(args):
         destination.write_bytes(data)
     (output / "etos192us.img").write_bytes(rom)
     (output / "original.st").write_bytes(disk)
-    for name in ("microrom.mem", "nanorom.mem"):
-        shutil.copyfile(source / PREFIX / CPU / name, build / name)
     schedule_path = output / "keyboard-events.tsv"
     schedule_data = schedule_bytes(args.input_schedule)
     schedule_path.write_bytes(schedule_data)
     archive(output / "frozen-source.zip", source, identities)
     command = [verilator, "--cc", "--exe", "--build", "-O2", "-j", "2", "--top-module", top]
     command += [f"-GRAW_MFP_IACK={int(args.mfp_iack_raw_pin)}", f"-GMFP_IACK_PHASE={args.mfp_iack_phase}", f"-GMFP_WAIT_STATES={args.mfp_wait_states}", f"-GPSG_WAIT_STATES={args.psg_wait_states}"]
-    command += FLAGS + ["-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
+    command += ["-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
     command += [str(source / wrapper)] + [str(source / PREFIX / name) for name in rtl]
     command += [str(source / helpers[1]), "-CFLAGS", "-O3 -std=c++17"]
     record = {"schema": 1, "source_revision": revision, "source_mode": "working-tree diagnostic" if args.working_tree else "selected revision",
@@ -205,7 +202,7 @@ def run(args):
               "seconds_requested": args.seconds, "hardware_execution": False, "native_fpga_build": False,
               "demo_compatibility_asserted": False, "framebuffer_capture": "static RAM/palette reconstruction; no raster or border proof",
               "native_rgb_capture": "production low-resolution capture observed with model RAM/system-clock consumer; no physical SDRAM, HDMI or original GLUE/border oracle",
-              "media_fixture": "read-only bounded disk callbacks; real FX68K/pinned ROM/floppy/DMA RTL",
+              "media_fixture": "read-only bounded disk callbacks; real 68000/pinned ROM/floppy/DMA RTL",
               "capture_completed": False}
     write_json(output / "source-identity.json", record)
     print(f"Compiling frozen loader diagnostic at {revision}; dirty inputs={len(differences)}", flush=True)
@@ -213,8 +210,6 @@ def run(args):
         subprocess.run(command, cwd=source / PREFIX, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     executable = build / ("V" + top)
     record["executable_sha256_before"] = sha(executable.read_bytes())
-    microcode_hashes = {name: sha((build / name).read_bytes()) for name in ("microrom.mem", "nanorom.mem")}
-    record["runtime_microcode_inputs"] = microcode_hashes
     models = [str(path.relative_to(build)) for path in build.iterdir() if path.suffix in (".cpp", ".h")]
     archive(output / "generated-model.zip", build, models)
     record["generated_model_sha256"] = sha((output / "generated-model.zip").read_bytes())
@@ -324,7 +319,6 @@ def run(args):
     record["ram_write_ranges_unchanged"] = not args.ram_write_ranges or ram_ranges_path.read_bytes() == ram_ranges_data
     record["rom_unchanged"] = sha((output / "etos192us.img").read_bytes()) == sha(rom)
     record["original_disk_unchanged"] = (output / "original.st").read_bytes() == disk
-    record["runtime_microcode_unchanged"] = all(sha((build / name).read_bytes()) == digest for name, digest in microcode_hashes.items())
     record["generated_model_unchanged"] = all(sha((build / name).read_bytes()) == digest for name, digest in model_hashes.items())
     record["executable_sha256_after"] = sha(executable.read_bytes())
     metrics = output / "demo-metrics.json"
@@ -333,7 +327,7 @@ def run(args):
     record["artifacts"] = {path.name: sha(path.read_bytes()) for path in output.glob("demo*") if path.is_file()}
     record["capture_completed"] = (record["exit_code"] == 0 and metrics.exists() and record["frozen_inputs_unchanged"]
                                    and record["rom_unchanged"] and record["original_disk_unchanged"] and record["keyboard_schedule_unchanged"] and record["ram_write_ranges_unchanged"]
-                                   and record["generated_model_unchanged"] and record["runtime_microcode_unchanged"] and
+                                   and record["generated_model_unchanged"] and
                                    record["executable_sha256_before"] == record["executable_sha256_after"])
     write_json(output / "demo-proof.json", record)
     print(json.dumps({"capture_completed": record["capture_completed"], "demo_compatibility_asserted": False,

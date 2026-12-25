@@ -274,7 +274,7 @@ module pcp5_at_cpu #(
         .fetch_page_fault,.cpu_fault(memory_fault),.fetch_invalidate,.code_store_hazard,
         .fault_linear(memory_fault_linear),.fault_code(memory_fault_code),
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
-        .cpu_valid(memory_valid),.cpu_fetch_hold,.cpu_hold_ready(cpu_ready),
+        .cpu_valid(memory_valid),.cpu_fetch_hold,.cpu_hold_ready(cpu_ready || cpu_commit),
         .cpu_write(q_write),.cpu_write_intent(q_write_intent),.cpu_probe(q_probe),
         .cpu_commit(memory_valid && q_commit),.cpu_store_busy(memory_store_busy),.cpu_store_room(memory_store_room),
         .cpu_early_write(q_early_write),.cpu_early_intent(q_early_intent),

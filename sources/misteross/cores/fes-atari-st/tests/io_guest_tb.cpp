@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Original AUTO PRG on actual FX68K/stock EmuTOS/IKBD/YM RTL. RAM and disk
+// Original AUTO PRG on the actual 68000/stock EmuTOS/IKBD/YM RTL. RAM and disk
 // are bounded simulation storage. This is guest execution, not physical SDRAM,
 // mailbox delivery, HDMI transport or hardware acceptance.
 #include "Vst_io_guest_sim_top.h"
@@ -130,7 +130,7 @@ struct Boot {
         std::ofstream captured(std::string(prefix)+"-disk.st",std::ios::binary);captured.write(reinterpret_cast<char*>(disk.data()),disk.size());
         std::ofstream metrics(std::string(prefix)+"-guest.json");
         metrics<<"{\"schema\":1,\"system_cycles\":"<<cycles<<",\"program_base\":"<<base<<",\"program_fetches\":"<<fetches<<",\"trap_fetches\":"<<traps<<",\"input_events\":"<<event_index<<",\"audio_phase_mask\":"<<phase_mask<<",\"pcm_samples\":"<<samples<<",\"mfp\":"<<mfp<<",\"vbl\":"<<vbl<<",\"dma_words\":"<<dma<<",\"media_exchanges\":"<<media<<",\"physical_sdram\":false}\n";
-        std::cout<<"Actual FX68K/EmuTOS original IKBD/YM guest PASS\n";dut.final();
+        std::cout<<"Actual 68000/EmuTOS original IKBD/YM guest PASS\n";dut.final();
     }
 };
 int main(int argc,char **argv) {

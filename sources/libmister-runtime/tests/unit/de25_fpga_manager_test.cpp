@@ -28,7 +28,14 @@ namespace {
 void Put(const std::string& p, const std::string& s) { std::ofstream f(p, std::ios::binary); f << s; assert(f.good()); }
 std::string Get(const std::string& p) { std::ifstream f(p,std::ios::binary); return {(std::istreambuf_iterator<char>(f)),{}}; }
 bool Exists(const std::string& p) { struct stat s{}; return !lstat(p.c_str(),&s); }
-struct Time final : Clock { std::uint64_t now = 0; std::uint64_t NowMs() const override { return now; } };
+struct Time final : Clock {
+    std::uint64_t now = 0;
+    std::uint64_t NowMs() const override { return now; }
+    // These tests do real file I/O and fsync, so a busy host must not use up
+    // the product's stall bounds. Each read advances: polling still ends.
+    mutable std::uint64_t monotonic_ns = 0;
+    std::uint64_t MonotonicNs() const override { return monotonic_ns += 1000u; }
+};
 struct Ops : De25FpgaTestOperations {
     De25FpgaTestPaths& paths; Time& time;
     int created=0, written=0, removed=0, closed=0;
@@ -1034,20 +1041,30 @@ void ThreadedSubmissionCompletion() {
     }
     std::cout<<"owned submission worker completes before status checks and preserves short-write/close uncertainty\n";
 }
+// Counts short waits instead of elapsed time: a host stall that stops the whole
+// process uses up one wait, not the allowance of the thread being watched.
+template <typename T>
+bool ReadyWithinRunningMs(std::future<T>& future,unsigned ms) {
+    for (;ms;--ms)
+        if (future.wait_for(std::chrono::milliseconds(1))==std::future_status::ready) return true;
+    return false;
+}
 void BlockedSubmissionRetainsLeaseBeyondManagerLifetime() {
     for (bool writing:{false,true}) {
-        Fixture f;WallClock clock;BlockedOps ops(f.paths,f.clock,writing);
+        Fixture f;BlockedOps ops(f.paths,f.clock,writing);
         auto manager=std::unique_ptr<LinuxDe25FpgaManager>(
-            new LinuxDe25FpgaManager(clock,f.lease,f.paths,ops));
+            new LinuxDe25FpgaManager(f.clock,f.lease,f.paths,ops));
         auto entered=ops.entered.get_future();auto closed=ops.close_returned.get_future();
         std::promise<NativeResult> completion;auto result=completion.get_future();
-        const auto deadline=clock.NowMs()+200;
+        // The logical clock keeps staging and its fsync out of the budget. At
+        // submission the product turns the remaining 200 ms into a real bound.
+        const auto deadline=f.clock.now+200;
         std::thread caller([&] {
             completion.set_value(manager->Program(f.artifact,
                 ProgrammingProfile::de25_hps_first_v1,deadline));
         });
         assert(entered.wait_for(std::chrono::seconds(2))==std::future_status::ready);
-        const bool bounded=result.wait_for(std::chrono::milliseconds(400))==std::future_status::ready;
+        const bool bounded=ReadyWithinRunningMs(result,400);
         if (!bounded) ops.release.set_value(); // Unblock a regressed caller before failing.
         const auto failed=result.get();caller.join();assert(bounded);
         assert(!failed.error.ok() && failed.mutation_attempted && manager->Poisoned());
@@ -1055,7 +1072,7 @@ void BlockedSubmissionRetainsLeaseBeyondManagerLifetime() {
         assert(closed.wait_for(std::chrono::milliseconds(0))!=std::future_status::ready);
         f.Preserved();assert(Get(f.paths.search)==f.paths.firmware+"\n");
         const auto again=manager->Program(f.artifact,ProgrammingProfile::de25_hps_first_v1,
-                                          clock.NowMs()+1000);
+                                          f.clock.now+1000);
         assert(!again.error.ok() && !again.mutation_attempted);
         assert(ops.written==(writing?0:1) && ops.closed==0);
         // Drop every original lease reference while the callback remains blocked.

@@ -87,17 +87,17 @@ def sidecar_ports():
 
 def capture_rtl(instance):
     view = {"clk": "clk", "reset_n": "fabric_reset_n",
-            "frame_start": "previous_vblank && !pvr_vblank",
-            "fb_enable": "pvr_fb_read_control[0]", "scanout_239_enable": "scanout_239_enable",
+            "frame_start": "field_start || capture_retry",
+            "fb_enable": "pvr_fb_read_control[0] && !capture_suppress", "scanout_239_enable": "scanout_239_enable",
             "fb_depth": "pvr_fb_read_control[3:2]", "fb_size": "pvr_fb_read_size[29:0]",
             "fb_address": "pvr_fb_read_address", "scanout_latch": "scanout_latch",
-            "capture_busy": "", "capture_drop": "", "capture_fault": "capture_write_error",
+            "capture_busy": "capture_busy", "capture_drop": "", "capture_fault": "capture_write_error",
             "memory_read": "video_read", "memory_address": "video_address",
             "memory_beats_after_first": "video_beats_after_first", "memory_ready": "video_ready",
             "memory_fault": "video_fault", "memory_pixels": "video_pixels", "win_read": ""}
     return """    reg previous_vblank;
-    reg capture_transfer_fault;
     wire capture_write_error;
+    assign field_start = previous_vblank && !pvr_vblank;
     wire [2:0] capture_guard_fault;
     assign capture_hold = !capture_running || !memory_ready;
     assign capture_fault_port = capture_guard_fault | {2'b0, capture_transfer_fault};
@@ -213,16 +213,45 @@ def replace_once(text, before, after):
     return text.replace(before, after, 1)
 
 
+CAPTURE_PORTS = """,
+    output wire capture_running,
+    input wire capture_start, capture_interrupted,
+    output wire capture_suppress, capture_retry
+);"""
+
+# Observe writes before the memory adapter can combine or retire them.
+# A field request still expires its predecessor even when held for rendering.
+CAPTURE_HISTORY = """
+    wire skip_repeat, defer_capture;
+    assign capture_running = running;
+    assign capture_suppress = skip_repeat || defer_capture;
+    fes_dreamcast_field_history field_history (
+        .clk(clk), .reset(reset || !running || !memory_ready),
+        .interrupted(capture_interrupted || holly_scene_fault || loader_valid || pvr_soft_reset[1]),
+        .fb_address(pvr_fb_read_address), .fb_size(pvr_fb_read_size[29:0]),
+        .fb_depth(pvr_fb_read_control[3:2]), .fb_enable(pvr_fb_read_control[0]),
+        .field_number(pvr_field_number), .scanout_latch(scanout_latch),
+        .scaler(pvr_scaler_control[18:0]), .start_render(trace_render[0]),
+        .frame_done(holly_frame_done),
+        .writing(core_pvr_mem_valid && core_pvr_mem_write && select_vram),
+        .writer(framebuffer_write), .linear(core_pvr_mem_address[24]),
+        .address(core_pvr_mem_address[22:2]),
+        .field_start(capture_start), .vblank(pvr_vblank),
+        .defer_capture(defer_capture), .retry_capture(capture_retry), .skip_repeat(skip_repeat)
+    );
+"""
+
+
 def system_with_running(text, replace_once):
     head, body = text.split(");", 1)
-    body = replace_once(body, "    wire running;\n",
-                        "    wire running;\n    assign capture_running = running;\n")
-    return head.rstrip() + ",\n    output wire capture_running\n);" + body
+    body = replace_once(body, "\nendmodule\n", "\n" + CAPTURE_HISTORY + "endmodule\n")
+    return head.rstrip() + CAPTURE_PORTS + body
 
 
 def original_system(text, replace_once):
-    text = replace_once(text, ",\n    output wire capture_running\n);", "\n);")
-    return replace_once(text, "    assign capture_running = running;\n", "")
+    text = replace_once(text, CAPTURE_PORTS, "\n);")
+    return replace_once(text, CAPTURE_HISTORY, "")
+
 
 
 # The measured AICA setup uses two 50 MHz clocks for tRCD and tRP, and
@@ -254,10 +283,17 @@ def stage_board(dc, scanout, staging):
     old_ports = {name: spec for name, spec in old.items() if name not in dc.LIVE_VIDEO}
     text = dc.header(dc.PROJECT, old_ports | sidecar_ports()) + text.split(");\n", 1)[1]
     anchor = "    wire scanout_latch, scanout_239_enable;\n"
-    text = one(text, anchor, anchor + "    wire capture_running, pvr_vblank;\n")
+    text = one(text, anchor, anchor +
+               "    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
+               "    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n")
     anchor = "        .scanout_latch(scanout_latch),\n        .scanout_239_enable(scanout_239_enable),\n"
     text = one(text, anchor, anchor +
-               "        .capture_running(capture_running),\n")
+               "        .capture_running(capture_running),\n"
+               "        .capture_interrupted(capture_hold || capture_transfer_fault ||\n"
+               "                             (capture_busy && field_start)),\n"
+               "        .capture_start(field_start),\n"
+               "        .capture_suppress(capture_suppress),\n"
+               "        .capture_retry(capture_retry),\n")
     text = one(text, "        .pvr_vblank(),\n", "        .pvr_vblank(pvr_vblank),\n")
     pattern = r"(?ms)^    fes_dreamcast_scanout scanout \(\n.*?^    \);\n"
     text, count = re.subn(pattern, lambda _: capture_rtl(dc.instance), text)

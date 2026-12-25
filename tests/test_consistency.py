@@ -88,7 +88,7 @@ class ConsistencyTest(unittest.TestCase):
 
     def test_selected_sources_and_validation_coverage(self):
         self.assertEqual(self.module.check(self.root, self.sources), {
-            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 48})
+            'generated_files': len(self.module.GENERATED), 'source_pin_copies': 0, 'fixture_copies': 50})
         self.assertIn(
             ('testdata/core-bundle-v5', 'misteross', 'tests/fixtures/core-bundle-v5'),
             self.module.COPIED_TREES)
@@ -124,7 +124,7 @@ class ConsistencyTest(unittest.TestCase):
             'packages/platform/de10_nano.yaml',
             'packages/board/de25_nano.yaml',
             'packages/abi/fes_simple_game.yaml', 'packages/abi/fes_simple_computer.yaml',
-            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml', 'packages/abi/fes_mister_shell.yaml',
+            'packages/abi/fes_application.yaml', 'packages/abi/fes_computer.yaml', 'packages/abi/fes_core.yaml', 'packages/abi/fes_mister_shell.yaml',
             'packages/programming/de10_nano.yaml', 'packages/programming/de25_nano.yaml', 'packages/programming/de25_embedded.yaml'})
 
     def test_pc_floppy_format_tables_agree(self):
@@ -133,15 +133,17 @@ class ConsistencyTest(unittest.TestCase):
         (fogcast / 'protocol').mkdir(parents=True, exist_ok=True)
         (runtime / 'src/native/hardware.cpp').write_text(
             'const Pc386FloppyFormat kPc386FloppyFormats[] = {\n'
-            '\t{368640, 40, 2, 9, kDriveB}, {1474560, 80, 2, 18, kDriveA}, {2949120, 80, 2, 36, 0}};\n')
+            '\t{368640, 40, 2, 9, kDriveB}, {901120, 80, 2, 11, kDrivesAdf}, {1474560, 80, 2, 18, kDriveA},\n'
+            '\t{2949120, 80, 2, 36, 0}};\n')
         (runtime / 'src/native/media_data.hpp').write_text(
             'inline bool PcFloppySizeAdmitted(std::size_t bytes) {\n'
-            '    for (std::size_t size : {368640u, 1474560u, 2949120u})\n')
-        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true},\n'
-              '\t{1474560, 80, 2, 18, true, false},\n\t{2949120, 80, 2, 36, false, false},\n}\n')
+            '    for (std::size_t size : {368640u, 901120u, 1474560u, 2949120u})\n')
+        go = ('var pcFloppyFormats = []PcFloppyFormat{\n\t{368640, 40, 2, 9, false, true, false},\n'
+              '\t{901120, 80, 2, 11, false, false, true},\n'
+              '\t{1474560, 80, 2, 18, true, false, false},\n\t{2949120, 80, 2, 36, false, false, false},\n}\n')
         (fogcast / 'protocol/pc_floppy.go').write_text(go)
-        self.assertEqual(self.module._pc_floppy_formats(self.sources), 3)
-        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('{1474560, 80, 2, 18, true, false}', '{1474560, 80, 2, 18, true, true}'))
+        self.assertEqual(self.module._pc_floppy_formats(self.sources), 4)
+        (fogcast / 'protocol/pc_floppy.go').write_text(go.replace('18, true, false, false}', '18, true, true, false}'))
         with self.assertRaisesRegex(ValueError, 'floppy formats differ'):
             self.module._pc_floppy_formats(self.sources)
         (fogcast / 'protocol/pc_floppy.go').write_text(go)

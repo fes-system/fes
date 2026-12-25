@@ -12,6 +12,7 @@
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_computer.hpp"
 #include "native/pc386_machine.hpp"
+#include "native/machine_model.hpp"
 #include "native/pcxt_machine.hpp"
 
 namespace mister {
@@ -409,9 +410,10 @@ void AppendCapabilities(BoundedOutput* output, const Status& status)
 		output->Append(std::to_string(media.chunk_bytes));
 		output->Append("}");
 	}
-	// Present for every active fes.computer generation, empty without media.
+	// Present for every active fes.computer or fes.core 2.0 generation, empty without media.
 	if (status.generation != 0 && !status.active_package.package_id.empty() &&
-		status.active_package.descriptor.abi.id == native::generated::FesComputerABIID) {
+		(status.active_package.descriptor.abi.id == native::generated::FesComputerABIID ||
+		 status.active_package.descriptor.abi.id == "fes.core")) {
 		output->Append(",\"media_units\":[");
 		for (std::size_t index = 0; index < status.capabilities.media_units.size(); ++index) {
 			const MediaUnitCapability& unit = status.capabilities.media_units[index];
@@ -778,6 +780,13 @@ void AppendCoreData(BoundedOutput* output, const CoreData* core_data)
 		AppendQuoted(output, core_data->game_id);
 		output->Append(",\"pcxt_machine\":{\"video_card\":" + std::to_string(m.video_card) +
 			",\"mono_tint\":" + std::to_string(m.mono_tint) + "}");
+	} else if (core_data->layout.id == native::generated::FesComputerInterfaceMachineModelID) {
+		// A per-game record of a family core: its game and next-launch settings.
+		const MachineModelSettings m = native::ModelSettings(core_data->words);
+		output->Append(",\"game_id\":");
+		AppendQuoted(output, core_data->game_id);
+		output->Append(",\"machine_model\":{\"model\":" + std::to_string(m.model) +
+			",\"memory\":" + std::to_string(m.memory) + "}");
 	} else {
 		// A per-game pc386 record: its game and next-launch settings.
 		const Pc386MachineSettings m = native::Pc386Settings(core_data->words);

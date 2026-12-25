@@ -26,8 +26,7 @@ type FirmwareDataBatcher interface {
 	WithFirmwareDataBatch(func(IO) error) error
 }
 
-// ValidFirmwareUploadSize reports the size envelope of the DE25 mailbox ROM
-// map: whole KiB, up to the endpoint's FesFirmwareUploadMaxBytes.
+// ValidFirmwareUploadSize reports the size envelope of the DE25 mailbox ROM map.
 func ValidFirmwareUploadSize(size int64) bool {
 	return size >= 1024 && size <= int64(g.FesFirmwareUploadMaxBytes) && size%1024 == 0
 }
