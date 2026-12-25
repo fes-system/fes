@@ -121,7 +121,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 - The scripts live in `~/lander-hilq` on Powerboat.
 
 ### Toolchains
-- Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set). For a pushed commit, dispatch with `quartus_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Burst still needs `--burst`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).

@@ -120,8 +120,6 @@ module m68000
         u_q      <= u;
         dec_next <= dec_irn;
     end
-    ustep_t ua;                         // the step as the address unit sees it
-    assign ua = (ADDR_REG != 0) ? u_q : u;
 
     wire [2:0] rx = ir[11:9];
     wire [2:0] ry = ir[2:0];
@@ -153,11 +151,12 @@ module m68000
         AS_USP:   ra_a = 5'd15;
         default:  ra_a = preg(dec.rya, ry, sr_s);
         endcase
-        if (ua.off == AO_XN) ra_a = preg(irc[15], irc[14:12], sr_s);
 
+        // The index register uses port B: port A waits for the MOVEM mask.
         ra_b = (dec.bs == BS_RX) ? preg(dec.rxa, rx, sr_s) : preg(dec.rya, ry, sr_s);
+        if (u.off == AO_XN) ra_b = preg(irc[15], irc[14:12], sr_s);
 
-        case (ua.base)
+        case (u.base)
         AB_AX:   ra_c = preg(1'b1, rx, sr_s);
         AB_SP:   ra_c = preg(1'b1, 3'd7, sr_s);
         AB_SSP:  ra_c = 5'd16;
@@ -169,41 +168,49 @@ module m68000
     wire [31:0] rd_c = {rf_h[ra_c], rf_m[ra_c], rf_l[ra_c]};
 
     // ========================================================= address unit
+    // With ADDR_REG the operands are registered, and so is the sum.
+    logic [31:0] au_base_d, au_off_d, au_base_r, au_off_r;
     logic [31:0] au_base, au_off, au, baddr, baddr_q, s_addr;
+    ustep_t      ua;                                    // the step the sum is for
     logic [31:0] au_q, base_q;                          // for the end of the step
     logic [31:0] inc;
     always_comb begin
         case (dec.size)
-        SZ_B:    inc = ((ua.base == AB_AX ? rx : ry) == 3'd7) ? 32'd2 : 32'd1;
+        SZ_B:    inc = ((u.base == AB_AX ? rx : ry) == 3'd7) ? 32'd2 : 32'd1;
         SZ_W:    inc = 32'd2;
         default: inc = 32'd4;
         endcase
 
-        case (ua.base)
-        AB_EA:    au_base = ea;
-        AB_PCREL: au_base = dec.pcrel ? pc2 : rd_c;
-        AB_PC2:   au_base = pc2;
-        AB_FPC:   au_base = fpc;
-        AB_ZERO:  au_base = 32'd0;
-        AB_ABSL:  au_base = {ea[31:16], irc};
-        AB_VEC:   au_base = {22'd0, vec, 2'b00};
-        default:  au_base = rd_c;
+        case (u.base)
+        AB_EA:    au_base_d = ea;
+        AB_PCREL: au_base_d = dec.pcrel ? pc2 : rd_c;
+        AB_PC2:   au_base_d = pc2;
+        AB_FPC:   au_base_d = fpc;
+        AB_ZERO:  au_base_d = 32'd0;
+        AB_ABSL:  au_base_d = {ea[31:16], irc};
+        AB_VEC:   au_base_d = {22'd0, vec, 2'b00};
+        default:  au_base_d = rd_c;
         endcase
 
-        case (ua.off)
-        AO_P2:   au_off = 32'd2;
-        AO_M2:   au_off = -32'd2;
-        AO_P4:   au_off = 32'd4;
-        AO_M4:   au_off = -32'd4;
-        AO_PINC: au_off = inc;
-        AO_MINC: au_off = -inc;
-        AO_D16:  au_off = {{16{irc[15]}}, irc};
-        AO_D8:   au_off = {{24{irc[7]}}, irc[7:0]};
-        AO_XN:   au_off = irc[11] ? rd_a : {{16{rd_a[15]}}, rd_a[15:0]};
-        AO_BRA:  au_off = (ir[7:0] == 8'd0) ? {{16{irc[15]}}, irc} : {{24{ir[7]}}, ir[7:0]};
-        AO_I:    au_off = i;
-        default: au_off = 32'd0;
+        case (u.off)
+        AO_P2:   au_off_d = 32'd2;
+        AO_M2:   au_off_d = -32'd2;
+        AO_P4:   au_off_d = 32'd4;
+        AO_M4:   au_off_d = -32'd4;
+        AO_PINC: au_off_d = inc;
+        AO_MINC: au_off_d = -inc;
+        AO_D16:  au_off_d = {{16{irc[15]}}, irc};
+        AO_D8:   au_off_d = {{24{irc[7]}}, irc[7:0]};
+        AO_XN:   au_off_d = irc[11] ? rd_b : {{16{rd_b[15]}}, rd_b[15:0]};
+        AO_BRA:  au_off_d = (ir[7:0] == 8'd0) ? {{16{irc[15]}}, irc} : {{24{ir[7]}}, ir[7:0]};
+        AO_I:    au_off_d = i;
+        default: au_off_d = 32'd0;
         endcase
+    end
+    assign ua      = (ADDR_REG != 0) ? u_q       : u;
+    assign au_base = (ADDR_REG != 0) ? au_base_r : au_base_d;
+    assign au_off  = (ADDR_REG != 0) ? au_off_r  : au_off_d;
+    always_comb begin
         au = au_base + au_off;
 
         case (ua.bus)
@@ -213,6 +220,8 @@ module m68000
         endcase
     end
     always_ff @(posedge clk) begin
+        au_base_r <= au_base_d;
+        au_off_r  <= au_off_d;
         au_q    <= au;
         base_q  <= au_base;
         baddr_q <= baddr;

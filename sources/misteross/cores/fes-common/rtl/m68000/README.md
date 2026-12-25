@@ -5,9 +5,9 @@ written for the FES Amiga and moved here so that other cores can use it. It
 contains no RTL or microcode from another core.
 
 The Atari ST runs on it. On 2026-12-25 both boards met timing and booted to the
-TOS 1.04 desktop, with mouse, keyboard and floppy working. The DE10 margin is
-thin: nextpnr reached 52.42 MHz of the 52.22 needed, on the path through the
-address unit.
+TOS 1.04 desktop, with mouse, keyboard and floppy working. On the DE10
+nextpnr reached 52.94 MHz of the 52.22 needed; the slowest path was then in the
+Atari ST's address decoding, not in the CPU.
 
 ## Using it
 
