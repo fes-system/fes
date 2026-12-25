@@ -355,8 +355,94 @@ resumed:
     int 0x15
     jc fail
 %endif
+    mov si, kbd_chain_error
+    ; Verify chained INT 09h handlers (e.g. Tyrian 2000) that read port 60h
+    ; before calling the BIOS INT 09h still populate INT 16h.
+.drain_kbd:
+    mov ah, 0x01
+    int 0x16
+    jz .kbd_drained
+    xor ah, ah
+    int 0x16
+    jmp .drain_kbd
+.kbd_drained:
+    cli
+    xor ax, ax
+    mov es, ax
+    mov eax, [es:0x09*4]
+    mov [old_int09], eax
+    mov word [es:0x09*4], chained_int09
+    mov [es:0x09*4+2], cs
+    mov byte [chained_scan], 0
+    mov al, 0x31                    ; 'n' make
+    call kbc_inject
+    sti
+    mov cx, 0xffff
+.wait_chain:
+    cmp byte [chained_scan], 0x31
+    je .chain_got_scan
+    loop .wait_chain
+    cli
+    jmp .kbd_chain_restore_fail
+.chain_got_scan:
+    mov ah, 0x01
+    int 0x16
+    jz .kbd_chain_restore_fail
+    xor ah, ah
+    int 0x16
+    cmp ax, 0x316e                  ; scancode 0x31, ASCII 'n'
+    jne .kbd_chain_restore_fail
+    cli
+    mov al, 0xb1                    ; 'n' break so no key remains latched
+    call kbc_inject
+    sti
+    mov cx, 0xffff
+.wait_break:
+    cmp byte [chained_scan], 0xb1
+    je .chain_done
+    loop .wait_break
+    cli
+    jmp .kbd_chain_restore_fail
+.chain_done:
+    cli
+    mov eax, [old_int09]
+    mov [es:0x09*4], eax
+    sti
     mov si, passed
     jmp fail
+.kbd_chain_restore_fail:
+    cli
+    mov eax, [old_int09]
+    mov [es:0x09*4], eax
+    sti
+    jmp fail
+kbc_inject:
+    push ax
+    xor cx, cx
+.ibf1:
+    in al, 0x64
+    test al, 2
+    loopnz .ibf1
+    mov al, 0xd2                    ; write keyboard output buffer (triggers IRQ1)
+    out 0x64, al
+    xor cx, cx
+.ibf2:
+    in al, 0x64
+    test al, 2
+    loopnz .ibf2
+    pop ax
+    out 0x60, al
+    ret
+chained_int09:
+    push ax
+    in al, 0x60
+    mov [cs:chained_scan], al
+    pop ax
+    pushf
+    call far [cs:old_int09]
+    iret
+old_int09: dd 0
+chained_scan: db 0
 align 4
 packet: db 16,0
     dw 1,0x9000,0
@@ -400,6 +486,7 @@ slave_chs_error: db 'AT FAIL slave chs',0
 vds_error: db 'AT FAIL vds',0
 invalid: db 'AT FAIL bounds',0
 resume_error: db 'AT FAIL resume',0
+kbd_chain_error: db 'AT FAIL kbd chain',0
 passed: db 'AT BIOS PASS',0
 times 2560-($-$$) db 0
 times 4*1024*1024-($-$$) db 0

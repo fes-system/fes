@@ -66,14 +66,19 @@ init_keyboard:
     jne .failed
     mov al, 0x60
     call kbc_command
-    mov al, 0x65                    ; translation, system, IRQ1, aux off
+    mov al, 0x64                    ; translation, system, aux off, IRQ1 masked during F4/FA
     call kbc_data
     mov al, 0xf4
     call kbc_data
     call kbc_read
     jc .failed
     cmp al, 0xfa
-    je a20_off
+    jne .failed
+    mov al, 0x60
+    call kbc_command
+    mov al, 0x65                    ; translation, system, IRQ1 on, aux off
+    call kbc_data
+    jmp a20_off
 .failed:
     stage 0xe3
     mov byte [es:kbd_bad], 1
@@ -91,10 +96,9 @@ a20_off:
 keyboard_irq:
     push ax
     in al, 0x64
-    and al, 0x21
-    cmp al, 1
-    jne .end
-    in al, 0x60
+    test al, 0x20                   ; ignore auxiliary (PS/2 mouse) byte
+    jnz .end
+    in al, 0x60                     ; read byte (or latched byte if chained INT 09h read 60h)
     call scan_key
 .end:
     pop ax

@@ -152,6 +152,25 @@ class RomTest(unittest.TestCase):
                 (0x01ce, 0x01cf, 0x01d0, 0x03c8, 0x03c9, 0x03da, 0xffff, 0xffff),
             )
 
+    def test_keyboard_irq_chained_int09_contract(self):
+        import tomllib
+        with tempfile.TemporaryDirectory() as work:
+            output = Path(work)
+            rom_path = bios.build(output)
+            rom = rom_path.read_bytes()
+            lock = tomllib.loads((bios.SOURCE / 'roms.lock').read_text())
+            self.assertEqual(hashlib.sha256(rom).hexdigest(), lock['bios'])
+            # keyboard_irq must test AUX_OBF (0x20) rather than requiring OBF=1 (and al, 0x21; cmp al, 1)
+            # so chained INT 09h handlers that read port 0x60 first still populate INT 16h.
+            src = (bios.SOURCE / 'keyboard.inc').read_text()
+            irq_block = src.split('keyboard_irq:', 1)[1].split('scan_key:', 1)[0]
+            self.assertIn('test al, 0x20', irq_block)
+            self.assertNotIn('cmp al, 1', irq_block)
+            self.assertIn('in al, 0x60', irq_block)
+            # Also confirm the assembled handler bytes (50 e4 64 a8 20 75 05 e4 60 e8) are present in fes-at.bin.
+            self.assertIn(bytes.fromhex('50 e4 64 a8 20 75'), rom)
+            self.assertNotIn(bytes.fromhex('50 e4 64 24 21 3c 01 75'), rom)
+
 
 class Machine:
     """QEMU's ISA machine, no APIC, fixed RTC, and the same C0000h bytes as the RTL."""
