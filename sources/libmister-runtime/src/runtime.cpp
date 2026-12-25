@@ -3395,10 +3395,13 @@ Error Runtime::LoadROMCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
 { return impl_->LoadCore(directory, id, "", nullptr, path, "", &link, nullptr, initial_media); }
 Error Runtime::LoadROMLibraryCore(const std::string& directory, const std::string& id,
-	const std::string& root, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
+	const std::string& root, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media,
+	const std::string& game_id)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media);
+	if (initial_media && !game_id.empty() && initial_media->binding.game_id != game_id)
+		return Invalid("initial_media game_id must match request game_id");
+	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media, game_id);
 }
 Error Runtime::LoadROMComposedCore(const std::string& directory, const std::string& id,
 	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)

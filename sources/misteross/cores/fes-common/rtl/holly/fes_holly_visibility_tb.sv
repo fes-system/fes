@@ -22,6 +22,8 @@ module fes_holly_visibility_tb;
     logic [31:0] unused_pair_depth;
     logic signed [46:0] unused_mip_difference;
     fes_holly_triangle dut (
+        .drop_rows(2'b00),
+        .repeat_span(1'b0),
         .mip_mul(1'b0), .mip_y(1'b0), .mip_left('0), .mip_right('0), .mip_difference(unused_mip_difference),
         .cull_mode(2'b0), .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),
         .clk, .reset, .visibility_rows, .discard_rows, .tri_valid,

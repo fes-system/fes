@@ -6,13 +6,14 @@ module aica_wave_service_queue_tb;
     logic [20:2] word_address=19'h48c;
     logic [3:0] mask;
     logic [31:0] wdata;
-    wire direct_owner_live, voice_line_conflict,quiescent,done,look_allowed,look_fill,bridge_valid,bridge_write,bridge_no_fill,snoop;
+    wire direct_owner_live, voice_line_conflict,quiescent,done,write_done,look_allowed,look_fill,bridge_valid,bridge_write,bridge_no_fill,snoop;
     wire [31:0] rdata,bridge_wdata,posts,drains,forwards,barriers;
     wire [20:2] bridge_word,snoop_word;
     wire [3:0] bridge_mask,occupancy,max_occupancy;
     bit look_hit,look_wait=0,bridge_started,bridge_done,bridge_idle;
     logic [31:0] look_data,bridge_rdata;
     fes_aica_wave_store_queue dut(.*);
+    always @(posedge clk) assert(write_done == (done && write));
     // The bridge may drain a queued store on a hit. Return the data
     // immediately but never fill the cache on that same edge.
     always @(posedge clk)

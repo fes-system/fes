@@ -5919,7 +5919,11 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+**Settings › Core settings** during a Linux port session. While no game runs,
+the same section edits the `fes.machine.model` record of a family core's titles
+(`ui/tenfoot/settings_machine.go`): it reads and writes
+`/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
+admits for the paired kit. DE25 FesOS uses
 the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path

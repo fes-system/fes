@@ -328,9 +328,9 @@ func NewLauncherHandler(api http.Handler, config LauncherConfig) (http.Handler, 
 			a.routes.ServeHTTP(w, r)
 			return
 		}
-		if launcherShelfOperation(r.Method, r.URL.Path) {
-			// Saved disk changes live on a kit: the shelf is this kit's, even
-			// when another target remains foreground.
+		if launcherShelfOperation(r.Method, r.URL.Path) || launcherCoreSettingsOperation(r.Method, r.URL.Path) {
+			// Saved disk changes and title settings live on a kit: they are
+			// this kit's, even when another target remains foreground.
 			r = r.WithContext(fogcast.WithSessionTarget(r.Context(), name))
 			a.routes.ServeHTTP(w, r)
 			return

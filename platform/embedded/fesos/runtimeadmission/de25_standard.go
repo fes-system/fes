@@ -99,6 +99,7 @@ var de25MachineInterfaces = []DE25MachineInterface{
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaPcxtFloppyWriteID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{c.FesComputerInterfaceMediaPcxtFloppyID}},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePersistenceWordsID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfacePcxtMachineID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
+	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMachineModelID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMemoryHpsDdrID, Major: 1, Minor: 0, Required: true}, Extends: []string{DE25HPSWindowInterfaceID}, Window: true},
 	{Contract: DE25StandardInterface{ID: DE25HPSWindowInterfaceID, Major: 1, Minor: 0, Required: true}, Extends: []string{c.FesComputerInterfaceMemoryHpsDdrID}, Window: true},
 	{Contract: DE25StandardInterface{ID: c.FesComputerInterfaceMediaAtaDiskID, Major: 1, Minor: 0, Required: true}, ABIMinor: 1, Extends: []string{DE25AtaPagedInterfaceID}, Window: true},
@@ -410,6 +411,8 @@ func capabilityBitForInterface(ifaceID string) uint32 {
 		return c.FesComputerCapabilityMediaAtapiCd
 	case c.FesComputerInterfacePcxtMachineID:
 		return c.FesComputerCapabilityPcxtMachine
+	case c.FesComputerInterfaceMachineModelID:
+		return c.FesComputerCapabilityMachineModel
 	case c.FesComputerInterfaceKeyboardEventsID:
 		return c.FesComputerCapabilityKeyboardEvents
 	default:
@@ -622,10 +625,14 @@ func CheckDE25DeclaredInterfaces(d corepackage.Descriptor) (uint16, error) {
 			}
 		}
 	}
-	pcxtLayout := declaresAny(d, c.FesComputerInterfacePcxtMachineID)
-	pc386Layout := declaresAny(d, c.FesComputerInterfacePc386MachineID)
-	if (pcxtLayout && pc386Layout) ||
-		declaresAny(d, c.FesComputerInterfacePersistenceWordsID) != (pcxtLayout || pc386Layout) {
+	layouts := 0
+	for _, id := range []string{c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfacePc386MachineID,
+		c.FesComputerInterfaceMachineModelID} {
+		if declaresAny(d, id) {
+			layouts++
+		}
+	}
+	if layouts > 1 || declaresAny(d, c.FesComputerInterfacePersistenceWordsID) != (layouts == 1) {
 		return 0, differ()
 	}
 	if staticProfile && !staticBus {

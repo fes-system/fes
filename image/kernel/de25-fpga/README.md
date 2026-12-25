@@ -59,10 +59,14 @@ profile-disabled positive control. The source-function proofs cover:
 - Nine service cases: permanent BUSY, firmware error, cancellation before/during/
   after a call, four-buffer success, repeated OK without progress, clock wrap,
   and real buffer progress over an elapsed interval longer than the inactivity limit.
+  In each the loop runs ahead of ordinary threads and gives that priority back.
 - Fourteen data cases: normal transfer, permanent ENOMEM, silent/notified
   backpressure, simultaneous error/progress, absent callbacks, partial-submit
   EIO, failed claim submission, spurious notifications, expiry during submit,
   clock wrap, expiry between clock reads, and successive fragments sharing a deadline.
+- Seven core sizes through the actual buffer size, send function and write loop:
+  up to 8 MiB in one submission, byte for byte, and 512 KiB pieces with the
+  profile disabled.
 - Fourteen lifecycle cases: two successful cycles; failed init submission,
   timeout or error-plus-OK; data failure; completion submission/timeout/error,
   buffers still locked, time spent submitting, spurious completion, late error

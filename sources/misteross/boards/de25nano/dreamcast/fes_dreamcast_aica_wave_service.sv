@@ -101,8 +101,9 @@ module fes_dreamcast_aica_wave_service (
     assign looked=bus_lookup && bus_lookup_hit;
     assign look_wait=bus_lookup && look_wait_raw;
     wire global_voice=valid && !write && wave_voice_owned && wave_owner==2'd2;
-    wire [20:2] lookup_word={bus_lookup ? word_address[20:4] : voice_word[20:4],
-                            mixer_look ? voice_word[3:2] : word_address[3:2]};
+    // A local mixer read excludes either bus reader. Select the lane
+    // with its tag, before resolving any pending G2 stores.
+    wire [20:2] lookup_word=bus_lookup ? word_address : voice_word;
     wire [16:0] mixer_line=voice_word[20:4];
     assign local_line_busy=(valid && write && word_address[20:4]==mixer_line) ||
                            (arm_store_pending && arm_store_line==mixer_line) ||
@@ -123,7 +124,7 @@ module fes_dreamcast_aica_wave_service (
     wire [20:2] store_word,store_snoop_word;
     wire [3:0] store_mask,store_occupancy,store_max;
     wire [31:0] store_wdata,store_posts,store_drains,store_forwards,store_barriers;
-    wire arch_done;
+    wire arch_done,arch_write_done;
     wire [31:0] arch_rdata;
     wire loader_offer=loader_valid && store_quiescent && look_quiescent && !group_busy && audio_muted;
     always_ff @(posedge clk) begin
@@ -142,7 +143,7 @@ module fes_dreamcast_aica_wave_service (
       .voice_line(mixer_line),.voice_line_conflict(queue_line_busy),
       .reset(transport_fab),.soft_reset(audio_muted),.quiescent(store_quiescent),.direct_owner_live,.enable(POST_DSP_STORES && store_enable),
       .valid(valid&&!loader_owner&&(!group_busy || (!write&&!group_probe_conflict))),.write,.dsp_owner(wave_owner==2'd3),
-      .word_address,.mask,.wdata,.done(arch_done),.rdata(arch_rdata),
+      .word_address,.mask,.wdata,.done(arch_done),.write_done(arch_write_done),.rdata(arch_rdata),
       .look_hit(looked),.look_wait,.look_data,.look_allowed,.look_fill,
       .bridge_valid(store_valid),.bridge_write(store_write),.bridge_no_fill(store_no_fill),.bridge_word(store_word),
       .bridge_mask(store_mask),.bridge_wdata(store_wdata),
@@ -208,7 +209,20 @@ module fes_dreamcast_aica_wave_service (
     wire eligible_start=!g2_pio&&g2_write&&!g2_last&&g2_mask==4'hf&&
                         g2_address[28:21]==8'h04&&g2_address[4:0]==0&&g2_address[20:5]!=16'h0007;
     assign group_route=combine_enable && !g2_pio && (group_busy||eligible_start);
-    assign external_wave_invalidate=group_accept||group_retire;
+    // The service owns both kinds of invalidation. Invalidate once at
+    // architectural write acceptance, independently of a later drain.
+    wire accepted_write=valid&&!loader_owner&&arch_write_done;
+    assign external_wave_invalidate=group_accept||group_retire||accepted_write;
+`ifdef VERILATOR
+    always_ff @(posedge clk) begin
+        assert(accepted_write==(!audio_muted&&valid&&write&&done));
+        if(!audio_muted&&!transport_fab) begin
+            assert(!(mixer_look&&bus_lookup));
+            if(local_voice_ready) assert(lookup_word==voice_word);
+            if(looked) assert(lookup_word==word_address);
+        end
+    end
+`endif
     always_ff @(posedge clk) if(!transport_fab)assert(!(group_forward && arch_done));
     logic [15:0] group_footprint;
     always_ff @(posedge clk)if(group_accept&&!group_busy)group_footprint<=g2_address[20:5];

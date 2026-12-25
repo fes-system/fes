@@ -1,4 +1,4 @@
-module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
+module narrow_vote_pipe #(parameter bit PREPARED_Q=0, CAP_RESULT=0) (
     input logic clk, reset, in_valid, out_ready, half_texture,
     input logic mate_enable,
     input logic [1:0] mate_parity,
@@ -195,7 +195,8 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
 
     // Three independently rounded slices, with a shared one-hot scale
     // for the two legs. The largest slice is max(29,28)-13+8=24.
-    wire [4:0] slice = leg_shift + {1'b0,leg_threshold};
+    // Register the combined bit position before the one-hot DSP scale.
+    (* altera_attribute = "-name ALLOW_REGISTER_RETIMING OFF" *) logic [4:0] slice;
     wire [24:0] leg_scale = 25'h1000000 >> slice;
     wire [16:0] q_scale = 17'h10000 >> leg_shift;
     (* multstyle="dsp" *) wire [46:0] product_a = leg_a * leg_scale;
@@ -233,6 +234,9 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
         if(vote==1 && bound_hi_2>axis_low) axis_low=bound_hi_2;
         if(vote==0 && bound_lo_2<axis_high) axis_high=bound_lo_2;
     end
+    function automatic logic [3:0] bounded(input logic [3:0] level);
+        return CAP_RESULT && level>wide_cap ? wide_cap : level;
+    endfunction
     always_ff @(posedge clk) begin
         if(reset) begin
             busy<=0; step<=0; x_issue<=0; y_issue<=0; axis_valid<=0; msb_valid<=0; scale_valid<=0; valid_1<=0; valid_2<=0; out_valid<=0;
@@ -310,6 +314,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
             leg_q <= q_axis[28:7];
             leg_threshold <= threshold;
             leg_shift <= shift;
+            slice <= shift + {1'b0,threshold};
             scale_valid <= msb_valid;
             scale_possible <= msb_output;
             scale_vote <= slot_possible;
@@ -339,7 +344,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
                     wide_exact<=token_possible_2 && pair_low==pair_high;
                     wide_retry<=token_possible_2 && pair_low!=pair_high &&
                                 (base_2<pair_low || base_2>pair_high);
-                    result<=token_possible_2 && pair_low==pair_high ? pair_low : base_2;
+                    result<=bounded(token_possible_2 && pair_low==pair_high ? pair_low : base_2);
                 end
             endcase
             else if(valid_2) case(tag_2)
@@ -348,10 +353,10 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
                 2: lower_zero<=vote==0;
                 3: begin
                     wide_exact<=0; wide_retry<=0;
-                    if(!token_possible_2) result<=base_2;
-                    else if(upper_any) result<=base_2+1'b1;
-                    else if(base_2!=0 && upper_zero && lower_zero && vote==0) result<=base_2-1'b1;
-                    else result<=base_2;
+                    if(!token_possible_2) result<=bounded(base_2);
+                    else if(upper_any) result<=bounded(base_2+1'b1);
+                    else if(base_2!=0 && upper_zero && lower_zero && vote==0) result<=bounded(base_2-1'b1);
+                    else result<=bounded(base_2);
                 end
             endcase
         end

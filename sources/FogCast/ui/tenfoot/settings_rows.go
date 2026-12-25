@@ -47,7 +47,7 @@ func (a *App) settingsSnapshotLocked() SettingsSnapshot {
 		Open:                true,
 		Section:             a.settingsSection,
 		Title:               a.settingsTitleLocked(),
-		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil,
+		LiveCore:            a.settingsSection == settingsSectionCoreOptions && a.coreProfiles.provider == nil && !a.machineSettingsAvailableLocked(),
 		LiveCoreGameID:      a.coreOptions.gameID,
 		Index:               a.settingsIndex,
 		Rows:                rows,
@@ -95,6 +95,9 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		if a.coreProfiles.provider != nil {
 			return a.coreProfiles.rows()
 		}
+		if a.machineSettingsAvailableLocked() {
+			return a.machineSettingsRowsLocked()
+		}
 		return a.settingsCoreOptionsRowsLocked()
 	case settingsSectionBluetooth:
 		return a.settingsBluetoothRowsLocked()
@@ -122,7 +125,7 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 // Hardware & Picture (row 0) followed by Library & System (row 1).
 func (a *App) settingsSectionsLocked() []string {
 	ids := []string{settingsSectionDisplay, settingsSectionEffects}
-	if len(a.coreProfiles.cores) != 0 || a.settingsCoreOptionsAvailableLocked() {
+	if len(a.coreProfiles.cores) != 0 || a.settingsCoreOptionsAvailableLocked() || a.machineSettingsAvailableLocked() {
 		ids = append(ids, settingsSectionCoreOptions)
 	}
 	if len(a.pads) > 0 {
@@ -185,7 +188,7 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		eff := a.currentScopeEffectiveSettingsLocked()
 		return fmt.Sprintf("%s  ·  %s  ·  %s", cpuHdmiCRTLabel(eff.CpuHdmiCRT), cpuHdmiScaleLabel(eff.CpuHdmiScale), cpuHdmiModeLabel(eff.CpuHdmiMode))
 	case settingsSectionCoreOptions:
-		if a.coreProfiles.provider != nil {
+		if a.coreProfiles.provider != nil || a.machineSettingsAvailableLocked() {
 			return "Next launch"
 		}
 		return "This game's core"
@@ -666,6 +669,16 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsDefaultHint(kind, leave)
 	}
 	id := rows[a.settingsIndex].ID
+	if a.settingsSection == settingsSectionCoreOptions && a.machineSettingsAvailableLocked() {
+		if id != coreOptionTitleRow && !strings.HasPrefix(id, coreOptionPrefix) {
+			return backWord(kind) + " " + leave
+		}
+		extra := "Left/Right"
+		if rows[a.settingsIndex].IsCustom {
+			extra += "  " + westWord(kind) + " reset"
+		}
+		return settingsActionHint(kind, "change", extra, leave)
+	}
 	if a.settingsSection == settingsSectionCoreOptions {
 		if a.coreProfiles.provider == nil && id != coreOptionScopeRow {
 			if option, ok := a.settingsCoreOptionLocked(id); !ok || option.Disabled {

@@ -25,7 +25,9 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     output logic [15:0] instruction,
     output logic [3:0]  a_register,
     output logic        a_from_gbr,
-    input  logic        consume,
+    input  logic        consume, sequential_pc,
+    input  logic        branch_lookup, branch_redirect,
+    input  logic [12:1] branch_target,
     output logic        read_valid, read_line,
     output logic [31:0] read_addr,
     input  logic        read_ready,
@@ -63,6 +65,123 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic start_lookup, start_ram_read, fill, last_fill;
     logic [4:0] checked_operand_a [0:1], refill_operand_a [0:1];
     logic operand_a_from_refill;
+    // One word of lookahead within a live line. A new line, array read,
+    // redirected delay slot or MMU fetch always goes through LOOKUP.
+    // REPLY may write this word, so wait one read edge after a fill.
+    logic ahead_valid;
+    wire [4:1] following = pc[4:1] + 4'd1;
+    wire [4:2] after_next = pc[4:2] + 3'd1;
+    // Probe the next tag and validity bit while the penultimate
+    // word is presented. Stay inside the current 1 KiB tag span and
+    // translation. A snoop, restart, skipped probe or redirect always
+    // forces the ordinary lookup. No line can be fetched on speculation.
+    wire line_end = &pc[4:1];
+    wire [7:0] next_index = {index[7:5], index[4:0]+5'd1};
+    // A same-page branch can ask for its tag before T is available.
+    // On fallthrough keep the sequential word, discarding the tag
+    // without modifying the cache or issuing a memory request.
+    wire target_tag = state == PRESENT && branch_lookup && !valid_write;
+    wire target_probe = target_tag && !sequential_pc;
+    // The CPU qualifies this redirect independently of the general
+    // issue path. Keep both the speculative tag read and the actual
+    // acceptance check on the same edges.
+    wire target_candidate = target_tag && branch_redirect;
+    wire target_issue = target_candidate && !invalidate && !invalidate_all;
+    // Form the sequential read before the branch wins priority.
+    // Only the winning request may capture a probe.
+    wire probe_window = STREAM_WRAM_REFILL && state == PRESENT && pc[4:2] == 3'd6 &&
+                        !valid_write && !(&index[4:0]) && use_cache;
+    wire probe = !target_tag && probe_window;
+`ifdef VERILATOR
+    logic check_turn;
+    always @(posedge clk) begin
+        check_turn <= !reset && !flush && target_issue;
+        if (!reset)
+            assert (target_candidate == (target_probe && consume && cacheable));
+        if (!reset && !flush && target_tag)
+            assert (cacheable && !probe);
+        if (!reset && check_turn) begin
+            assert (state == CHECK && pc == lookup_pc[31:1] && index == lookup_index);
+            assert (fill_word == 0 && use_cache && !array_request);
+            assert (word_q == words[{index,pc[4:2]}] && tag_q == tags[index]);
+        end
+    end
+`endif
+    logic probe_q, next_hit;
+    always_ff @(posedge clk) begin
+        probe_q <= probe && !reset && !flush && !invalidate && !invalidate_all;
+        if (reset || flush || invalidate || invalidate_all || target_probe || state != PRESENT)
+            next_hit <= 0;
+        else if (probe_q)
+            next_hit <= line_valid_q && tag_q == pc[28:10];
+        else if (pc[4:2] != 3'd7)
+            next_hit <= 0;
+    end
+    wire advance_candidate = state == PRESENT && consume && sequential_pc && ahead_valid &&
+                             cacheable && (!line_end || next_hit);
+    // Form the next halfword independently of the cache-consume
+    // decision. An accepted target cannot be sequential. A fresh
+    // lookup and a presented word occupy different states.
+    (* keep *) wire advance_ok = state == PRESENT && sequential_pc && ahead_valid &&
+                                 cacheable && (!line_end || next_hit) && !invalidate && !invalidate_all;
+    wire advance = advance_ok && consume;
+    wire [4:1] low_word = start_lookup ? lookup_pc[4:1] :
+                          sequential_pc ? following : branch_target[4:1];
+    wire load_word = start_lookup || target_issue || advance;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (advance == (advance_candidate && !invalidate && !invalidate_all));
+        assert (!(target_issue && sequential_pc));
+        if (load_word)
+            assert (low_word == (advance ? following :
+                                 target_issue ? branch_target[4:1] : lookup_pc[4:1]));
+    end
+`endif
+    // Consumption always vacates this slot. Only advance can publish
+    // the speculative word immediately. A redirect or a failed lookahead
+    // leaves PRESENT and CHECK or REPLY replaces the word before use.
+    wire take_present = state == PRESENT && consume;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        (target_candidate || (advance_candidate && line_end)) && (invalidate || invalidate_all)
+        |=> state == LOOKUP && !valid_write && !read_valid && !instruction_valid);
+`endif
+    // Once the current low halfword has its partner available, read the
+    // following word independently of the late acceptance decision.
+    // Keep the partner across any stall. A canceled redirect must first
+    // reacquire the current word, exactly as with the ordinary probe.
+    wire read_next = pc[1] || (state == PRESENT && ahead_valid);
+    wire [10:0] ahead_addr = read_next ?
+                            {pc[4:2] == 3'd7 ? next_index : index, after_next} :
+                            {index, pc[4:2]};
+    logic held_upper;
+    logic [15:0] saved_upper;
+    wire [15:0] upper_word = held_upper ? saved_upper : word_q[31:16];
+    always_ff @(posedge clk) begin
+        if (!held_upper)
+            saved_upper <= word_q[31:16];
+        held_upper <= !reset && !flush && state == PRESENT && !pc[1] &&
+                      ahead_valid && !target_probe && !consume;
+    end
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && !flush) begin
+        if (held_upper) assert (state == PRESENT && !pc[1]);
+        if (advance && !pc[1])
+            assert (upper_word == words[{index,pc[4:2]}][31:16]);
+    end
+`endif
+    always_ff @(posedge clk)
+        ahead_valid <= !reset && !flush && !invalidate && !invalidate_all && !target_probe && use_cache &&
+                       (state == CHECK || state == PRESENT ||
+                        (state == REPLY && following[4:2] != 3'd7));
+
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && !flush && advance && line_end) begin
+        assert (sequential_pc && cacheable && !invalidate && !invalidate_all);
+        assert (index[4:0]==pc[9:5] && !(&pc[9:5]) && next_hit);
+        assert (tags[next_index] == pc[28:10] && word_q == words[{next_index,3'b000}]);
+    end
+`endif
 
     // Static operand selection can run on both halfwords before choosing
     // the instruction lane. The CPU still resolves the live register bank.
@@ -93,7 +212,9 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     assign start_ram_read = state == LOOKUP && (array_request || (lookup && !lookup_pc[0] && cacheable));
     assign ram_read_addr = array_request ? array_address : {lookup_index, lookup_pc[4:2]};
     assign ram_write_addr = array_word_write ? array_address : {index, fill_word};
-    assign tag_read_addr = ram_read_addr[10:3];
+    assign tag_read_addr = target_tag ? branch_target[12:5] :
+                           probe_window ? next_index : ram_read_addr[10:3];
+    wire read_tag = start_ram_read || probe_window || target_tag;
     assign tag_write_addr = array_tag_write ? array_address[12:5] : index;
 `ifdef FES_DE25_ICACHE_VALIDITY_TDP
     // The primitive Q is consumed only after a registered lookup. Keep the
@@ -130,8 +251,10 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
 `endif
 
     always_ff @(posedge clk) begin
-        if (start_ram_read) begin
-            word_q <= words[ram_read_addr];
+        if (state == PRESENT || state == CHECK || state == REPLY || start_ram_read)
+            word_q <= words[target_probe ? branch_target[12:2] :
+                            state == LOOKUP ? ram_read_addr : ahead_addr];
+        if (read_tag) begin
             tag_q <= tags[tag_read_addr];
 `ifndef FES_DE25_ICACHE_VALIDITY_TDP
             valid_bank_select <= tag_read_addr[7:4];
@@ -143,25 +266,52 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
             tags[tag_write_addr] <= array_tag_write ? array_wdata[28:10] : pc[28:10];
 
         // A flush may discard these lookup inputs without using them.
-        if (start_lookup) begin
-            pc <= lookup_pc[31:1];
+        if (state == PRESENT && (invalidate || invalidate_all))
+            use_cache <= 1'b0;
+        // Only a published lookup uses the high address and line index.
+        // On a simultaneous snoop a consumed candidate returns to LOOKUP,
+        // which replaces both before another check or request. Keep the
+        // live halfword, validity, RAM writes and state fully qualified.
+        // A redirect and a sequential advance cannot both consume this
+        // instruction. The sequential path never changes the upper page.
+        if (start_lookup || target_candidate)
+            pc[31:13] <= lookup_pc[31:13];
+        if (advance_candidate && line_end) begin
+            pc[9:5] <= next_index[4:0];
+            index <= next_index;
+        end else if (target_candidate) begin
+            pc[12:5] <= branch_target[12:5];
+            index <= branch_target[12:5];
+        end else if (start_lookup) begin
+            pc[12:5] <= lookup_pc[12:5];
             index <= lookup_index;
-            use_cache <= cacheable;
         end
-        // A hit keeps word_q stable from CHECK through PRESENT. These
-        // candidates need no CHECK enable, including during a discarded
-        // lookup. Only PRESENT exposes the selected result.
-        checked_operand_a[0] <= operand_a(word_q[15:0]);
-        checked_operand_a[1] <= operand_a(word_q[31:16]);
-        operand_a_from_refill <= state == REPLY || (state == PRESENT && operand_a_from_refill);
+        if (load_word)
+            pc[4:1] <= low_word;
+        if (target_issue)
+            use_cache <= 1'b1;
+        else if (start_lookup)
+            use_cache <= cacheable;
+        // A held result must survive arbitrary lookahead data on word_q.
+        if (state == CHECK || take_present) begin
+            checked_operand_a[0] <= operand_a(word_q[15:0]);
+            checked_operand_a[1] <= operand_a(upper_word);
+        end
+        operand_a_from_refill <= state == REPLY || (state == PRESENT && !consume && operand_a_from_refill);
 
         // The request PC is fixed during CHECK and REPLY. Select the opcode
         // lane on the existing capture edge so the next CPU decode does
         // not see a word-to-opcode mux. Only PRESENT publishes this value.
-        if (state == CHECK) begin
-            instruction <= pc[1] ? word_q[31:16] : word_q[15:0];
-        end else if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2])) begin
-            instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
+        // The upper lane includes a retained copy when its RAM has advanced.
+        // The late sequential decision affects only publication.
+        if (take_present || state == CHECK ||
+            (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2]))) begin
+            if (state == REPLY)
+                instruction <= pc[1] ? response_data[31:16] : response_data[15:0];
+            else
+                instruction <= (state == PRESENT ? following[1] : pc[1]) ? upper_word : word_q[15:0];
+        end
+        if (state == REPLY && response_valid && (!use_cache || fill_word == pc[4:2])) begin
             refill_operand_a[0] <= operand_a(response_data[15:0]);
             refill_operand_a[1] <= operand_a(response_data[31:16]);
         end
@@ -172,10 +322,10 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     fes_icache_validity_banks validity(
         .clk,.reset,.invalidate_all,.snoop(invalidate),.snoop_index(invalidate_index),
         .update(valid_write),.update_value(valid_value),.update_index(valid_write_index),
-        .lookup(start_ram_read),.lookup_index(tag_read_addr),.lookup_value(line_valid_q)
+        .lookup(read_tag),.lookup_index(tag_read_addr),.lookup_value(line_valid_q)
     );
 `ifdef VERILATOR
-    always @(posedge clk) assert (!(start_ram_read && valid_write));
+    always @(posedge clk) assert (!(read_tag && valid_write));
 `endif
 `else
     // Read one bit from each bank alongside the M20K lookup. Select the
@@ -183,7 +333,7 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
     for (genvar bank = 0; bank < 16; ++bank) begin : valid_banks
         wire [15:0] bank_lines = valid_lines[16*bank+:16];
         always_ff @(posedge clk) begin
-            if (start_ram_read)
+            if (read_tag)
                 valid_bank_bits[bank] <= bank_lines[tag_read_addr[3:0]];
         end
     end
@@ -259,7 +409,10 @@ module fes_sh4_icache #(parameter bit STREAM_WRAM_REFILL = 0) (
                         state <= ARRAY_DONE;
                     end
                     ARRAY_DONE: state <= LOOKUP;
-                    PRESENT: if (consume)
+                    PRESENT: if (target_issue) begin
+                        state <= CHECK;
+                        fill_word <= 3'd0;
+                    end else if (consume && !advance)
                         state <= LOOKUP;
                     DISCARD: if (response_valid && response_last)
                         state <= LOOKUP;
@@ -293,9 +446,11 @@ module fes_icache_validity_banks (
     // lookup mask, even if port A writes the same line on this edge.
     // The subsequent clear commits that invalidation. An intervening local
     // update of the pending line replaces the old invalidation normally.
-    wire write_local=update && !reset && !invalidate_all;
+    // A reset or invalidate-all retires every row via group_live.
+    // Let an in-flight update finish at port A even on that edge.
+    // A row cannot go live again until all 16 lanes are overwritten.
     wire initialize_row=update_value && !group_live[update_index[7:4]];
-    wire initialize=write_local && initialize_row;
+    wire initialize=update && initialize_row;
     // Only the lane selected by clear_index can write port B. Compare
     // the two global indices once rather than qualifying all 16 banks
     // with separate update-lane tests.
@@ -303,12 +458,15 @@ module fes_icache_validity_banks (
     wire clear_update_lane=initialize_row || clear_index[3:0]==update_index[3:0];
     // Port A wins a physical collision with the preceding pending clear.
     // A newly accepted snoop is masked and queued independently below.
-    wire clear_live=clear_pending && !reset && !invalidate_all;
-    (* keep *) wire clear_without_snoop=clear_live &&
+    // Finish the prior snoop even on reset or global invalidation.
+    // These retire all rows and cancel new snoops. Reviving a row
+    // overwrites all its lanes, so the clear cannot become visible.
+    (* keep *) wire clear_without_snoop=clear_pending &&
                                       (!clear_update_row || !clear_update_lane);
     (* keep *) wire [15:0] clear_lane=16'b1 << clear_index[3:0];
-    wire read_zero=!group_live[lookup_index[7:4]] ||
-                   (clear_pending && clear_index==lookup_index);
+    wire pending_row=clear_pending && clear_index[7:4]==lookup_index[7:4];
+    wire pending_hit=pending_row && clear_index[3:0]==lookup_index[3:0];
+    wire read_zero=!group_live[lookup_index[7:4]] || pending_hit;
     always_ff @(posedge clk) begin
         if (reset || invalidate_all) group_live<='0;
         else if (initialize) group_live[update_index[7:4]]<=1;
@@ -330,8 +488,12 @@ module fes_icache_validity_banks (
     for (genvar n=0;n<16;n++) begin : bank
         localparam logic [3:0] LANE=4'(n);
         wire update_lane=initialize_row || LANE==update_index[3:0];
-        wire local_write=write_local && update_lane;
-        wire local_read=lookup && !read_zero && LANE==lookup_index[3:0];
+        wire local_write=update && update_lane;
+        // An inactive row always returns zero through zero_q. Its
+        // physical read can proceed without waiting on the row bitmap.
+        // The bank is fixed here. Suppress a pending clear using its
+        // decoded lane and row so neither waits on the full index match.
+        wire local_read=lookup && LANE==lookup_index[3:0] && !(pending_row && clear_lane[n]);
         wire clear_write=clear_lane[n] && clear_without_snoop;
         wire q;
         /* verilator lint_off PINCONNECTEMPTY */
@@ -361,7 +523,13 @@ module fes_icache_validity_banks (
         assign bank_q[n]=q;
 `ifdef VERILATOR
         always @(posedge clk) begin
+            assert (local_read == (lookup && LANE==lookup_index[3:0] &&
+                                   !(clear_pending && clear_index==lookup_index)));
             assert (!(local_write && local_read));
+            if (lookup && LANE==lookup_index[3:0] && !read_zero)
+                assert (local_read);
+            if (local_read && read_zero)
+                assert (!group_live[lookup_index[7:4]] && !pending_hit);
             assert (!(clear_write && (local_write || local_read) && addr_a==clear_index[7:4]));
         end
 `endif

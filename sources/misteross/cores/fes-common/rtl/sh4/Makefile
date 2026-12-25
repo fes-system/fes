@@ -35,7 +35,7 @@ BIOS_CITY := ../../../../sim/dreamcast-replay.vlt $(filter-out ../holly/fes_holl
 	-DFES_DE25_HOLLY_STREAM_RECIPROCAL=1 -DFES_DE25_HOLLY_GOURAUD_RECIPROCAL=1 \
 	../holly/sim/fp32_atoms.sv "$(abspath ../holly/sim/fp32_atoms.cpp)"
 
-.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test
+.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test sq-stage-test serial-stub-test g1-test
 bios-model:
 	mkdir -p "$(BUILD)/bios"
 	cp fes_sh4_fsca.hex "$(BUILD)/bios"
@@ -86,6 +86,13 @@ pvr-display-test:
 		--Mdir "$(BUILD)/display" fes_dreamcast_pvr_display.sv "$(abspath pvr_display_test.cpp)"
 	"$(BUILD)/display/Vfes_dreamcast_pvr_display"
 
+g1-test:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall \
+		--top-module fes_dreamcast_g1_tb --Mdir "$(BUILD)/g1" \
+		fes_dreamcast_g1.sv fes_dreamcast_g1_tb.sv
+	"$(BUILD)/g1/Vfes_dreamcast_g1_tb"
+
 sq-stage-test:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall \
@@ -100,7 +107,7 @@ serial-stub-test:
 		--top-module fes_sh7091_serial_stub_tb --Mdir "$(BUILD)/serial-stub" $(RTL) fes_sh7091_serial_stub_tb.sv
 	"$(BUILD)/serial-stub/Vfes_sh7091_serial_stub_tb"
 
-test: bios-gdrom-test yuv-test pvr-display-test sq-stage-test serial-stub-test
+test: bios-gdrom-test yuv-test pvr-display-test sq-stage-test serial-stub-test g1-test
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall $(USER_BREAK_DEFINE) --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
 		--Mdir "$(BUILD)/$(SIM_DIR)" $(RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv fes_sh4_gpr_monitor.sv

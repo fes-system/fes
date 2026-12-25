@@ -11,7 +11,7 @@ module fes_holly_modifier_clip_memo #(
     input logic [2:0] cache_slot,
     output logic out_valid,
     input logic out_ready,
-    output logic out_last, done, unsupported,
+    output logic out_last, finishing, unsupported,
     output logic [2:0][25:0] out_x, out_y,
     output logic [2:0][31:0] out_q
 );
@@ -45,7 +45,8 @@ module fes_holly_modifier_clip_memo #(
     logic [2:0][25:0] child_x, child_y;
     logic [2:0][31:0] child_q;
     wire child_start = !reset && state == ENGINE_START;
-    wire child_accept = state == ENGINE && out_ready;
+    logic read_child, present_child;
+    wire child_accept = state == ENGINE && present_child && out_ready;
 
     fes_holly_modifier_clip #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .CAPTURE_INPUTS(0)) child (
         .clk,.reset,.start(child_start),.ready(child_ready),.in_x('0),.in_y('0),.in_q('0),
@@ -115,8 +116,9 @@ module fes_holly_modifier_clip_memo #(
     typedef struct packed {logic [2:0][25:0] x,y; logic [2:0][31:0] q;} payload_t;
     (* ramstyle = "M20K, no_rw_check" *) payload_t values[512];
     payload_t value_q;
-    // The full-width result RAM holds two triangles per key. Longer fans
-    // still stream directly and never publish a partial result. The count
+    // The slot is invalidated on ENGINE_START. Stage each new triangle
+    // through that same RAM so hits and misses share one output path.
+    // Longer fans reuse the slot without publishing any entry. The count
     // RAM encodes invalid, empty, single and pair as 0, 1, 2 and 3.
     logic [1:0] entries [256];
     logic [8:0] clear_index;
@@ -130,26 +132,40 @@ module fes_holly_modifier_clip_memo #(
         if (start || state == NEXT_SLOT) cached <= entries[read_slot];
     end
 
-    wire value_wren = !reset && child_valid && child_accept && !emitted[1];
+    // The child holds the whole triangle until the consumer accepts it.
+    // Use separate write and read edges, even when the consumer is ready.
+    wire value_wren = !reset && state == ENGINE && child_valid && !read_child && !present_child;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            read_child <= 0;
+            present_child <= 0;
+        end else begin
+            read_child <= value_wren;
+            if (read_child || child_accept) present_child <= read_child;
+        end
+    end
     wire fetch_second = state == HIT_EMIT && out_ready && cached == 3 && !second;
     wire value_rden = !reset && ((state == KEY_CHECK && final_word && key_match && cached[1]) ||
-                                fetch_second);
+                                fetch_second || read_child);
+    wire value_offset = read_child ? emitted[0] : fetch_second;
     always_ff @(posedge clk) begin
         if (value_wren) values[{slot,emitted[0]}] <= {child_x,child_y,child_q};
-        if (value_rden) value_q <= values[{slot,fetch_second}];
+        if (value_rden) value_q <= values[{slot,value_offset}];
     end
 
     wire memo_emit = !reset && state == HIT_EMIT;
-    wire bypass_emit = !reset && state == ENGINE && child_valid;
+    wire staged_emit = !reset && present_child;
     assign ready = !reset && !clearing && state == IDLE;
-    assign out_valid = memo_emit || bypass_emit;
-    assign out_last = (memo_emit && (cached == 2 || second)) || (bypass_emit && child_last);
+    assign out_valid = memo_emit || staged_emit;
+    assign out_last = (memo_emit && (cached == 2 || second)) || (staged_emit && child_last);
     // The consumer samples the payload only on the valid/ready handshake.
-    assign out_x = state == HIT_EMIT ? value_q.x : child_x;
-    assign out_y = state == HIT_EMIT ? value_q.y : child_y;
-    assign out_q = state == HIT_EMIT ? value_q.q : child_q;
-    assign done = !reset && state == FINISH;
-    assign unsupported = done && failed;
+    assign out_x = value_q.x;
+    assign out_y = value_q.y;
+    assign out_q = value_q.q;
+    // FINISH describes the registered result. The region controller
+    // discards it on cancellation before advancing to the next object.
+    assign finishing = state == FINISH;
+    assign unsupported = finishing && failed;
 
     // The existing child spends two clocks on each raw word: CONVERT
     // then CONVERT_STORE, which still reads its sign. Read the next input
@@ -265,6 +281,16 @@ module fes_holly_modifier_clip_memo #(
         state == NEXT_SLOT |=> state == KEY_FIRST && field == 0 && vertex == 0);
     assert property (@(posedge clk) disable iff (reset) !(rd_en && wr_en));
     assert property (@(posedge clk) disable iff (reset) !(value_rden && value_wren));
+    assert property (@(posedge clk) disable iff (reset)
+        read_child || present_child |-> state == ENGINE && child_valid && !child_done && entries[slot] == 0);
+    assert property (@(posedge clk) disable iff (reset)
+        present_child |-> !read_child && value_q == {child_x,child_y,child_q});
+    assert property (@(posedge clk) disable iff (reset)
+        value_wren |=> read_child);
+    assert property (@(posedge clk) disable iff (reset)
+        read_child |=> present_child);
+    assert property (@(posedge clk) disable iff (reset)
+        child_accept == (staged_emit && out_ready));
     assert property (@(posedge clk) disable iff (reset) child_start |-> child_ready);
     assert property (@(posedge clk) disable iff (reset)
         out_valid && !out_ready |=> out_valid && $stable({out_x,out_y,out_q,out_last}));

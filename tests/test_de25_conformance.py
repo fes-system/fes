@@ -604,6 +604,178 @@ class Fixtures(unittest.TestCase):
         with self.assertRaises(ValueError):
             conf.gba_text_rom("X" * 16)
 
+    @staticmethod
+    def run_megadrive(rom, version, read):
+        """Runs the data cartridge's 68000 code, just the instructions it uses,
+        until it branches to itself. read(address, reader) gives each word that
+        the program compares; the reader is "68000", or "VRAM" or "CRAM" for a
+        DMA there. Returns the VDP's registers, VRAM, CRAM and VSRAM (words)."""
+        d, a, zero, stack, calls = [0] * 8, [0] * 8, [False], [], []
+        regs, vram, cram, vsram = [0] * 32, [0xDEAD] * 0x8000, [0xDEAD] * 64, [0xDEAD] * 40
+        port, first = [0, 0], []  # the data port's code and address; the first half of a command
+
+        def word(at): return struct.unpack_from(">H", rom, at)[0]
+        def long(at): return struct.unpack_from(">I", rom, at)[0]
+        def signed(value, bits): return value - (value >> bits - 1 << bits)
+
+        def data_write(value):
+            memory = {1: vram, 3: cram, 5: vsram}[port[0]]
+            memory[(port[1] >> 1) % len(memory)] = value
+            port[1] += regs[15]
+
+        def data_read():
+            value = {0: vram, 8: cram}[port[0]][port[1] >> 1]
+            port[1] += regs[15]
+            return value if port[0] == 0 else value & 0x0EEE | 0x1000  # CRAM keeps nine bits, the rest is undefined
+
+        def control(value):
+            if not first and value >> 14 == 2:
+                regs[value >> 8 & 31] = value & 0xFF
+            elif not first:
+                first.append(value)
+            else:
+                command = first.pop()
+                port[:] = command >> 14 | value >> 2 & 12, command & 0x3FFF | (value & 3) << 14
+                if value & 0x80:
+                    length, source = regs[20] << 8 | regs[19], (regs[23] << 16 | regs[22] << 8 | regs[21]) * 2
+                    # A DMA is switched on and stays within 128 KiB, where its source would wrap.
+                    assert regs[1] & 0x10 and source >> 17 == (source + 2 * length - 1) >> 17
+                    for at in range(source, source + 2 * length, 2):
+                        data_write(read(at, "VRAM" if port[0] == 1 else "CRAM"))
+
+        def store(address, size, value):
+            if size == 4 and address == 0xA14000:
+                assert value == 0x53454741  # "SEGA", which a console with TMSS waits for
+                return
+            for shift in range(8 * size - 16, -1, -16):
+                {0xC00000: data_write, 0xC00004: control}[address](value >> shift & 0xFFFF)
+
+        def decode(pc):
+            """The instruction at pc: its action, which returns a new pc or None, and the address after it."""
+            op, x = word(pc), word(pc + 2)
+            r, n, near = op & 7, op >> 9 & 7, pc + 2 + signed(x, 16)
+            if op >> 12 in (1, 2, 3):  # move
+                size, mode, to, end = {1: 1, 2: 4, 3: 2}[op >> 12], op >> 3 & 7, op >> 6 & 7, pc + 2
+                mask = (1 << 8 * size) - 1
+                if mode < 2:
+                    source = lambda: (d, a)[mode][r] & mask
+                elif mode == 2:
+                    assert a[r] == 0xC00000
+                    source = data_read
+                elif (mode, r) == (3, 7):
+                    source = stack.pop
+                elif mode == 3:
+                    def source():
+                        a[r] += size
+                        return (read(a[r] - size, "68000") if a[r] > 0x10000 else word(a[r] - size))
+                elif r == 0:
+                    source, end = lambda: long(x), pc + 4
+                elif r == 3:
+                    source, end = lambda: word(pc + 2 + (x & 0xFF) + d[x >> 12]), pc + 4
+                else:
+                    value, end = (long(pc + 2), pc + 6) if size == 4 else (x, pc + 4)
+                    source = lambda: value
+                if to == 0:
+                    def act():
+                        value = source()
+                        d[n], zero[0] = d[n] & ~mask | value, value == 0
+                elif to == 1:
+                    def act(): a[n] = source()
+                elif to == 2:
+                    def act(): store(a[n], size, source())
+                elif to == 4:
+                    def act(): stack[:] = divmod(source(), 0x10000)[::-1]
+                else:
+                    target, end = long(end), end + 4
+                    def act(): store(target, size, source())
+                return act, end
+            if op >> 12 == 7:  # moveq
+                return lambda: d.__setitem__(n, signed(op & 0xFF, 8) & 0xFFFFFFFF), pc + 2
+            if op >> 12 == 6:  # bra, bsr, bne, beq
+                kind, target = op >> 8 & 15, pc + 2 + signed(op & 0xFF, 8)
+                def act():
+                    if kind == 1:
+                        calls.append(pc + 2)
+                    return target if kind < 2 or (kind == 7) == zero[0] else None
+                return act, pc + 2
+            if op & 0xFFF8 == 0x51C8:  # dbra
+                def act():
+                    count = d[r] - 1 & 0xFFFF
+                    d[r] = d[r] & ~0xFFFF | count
+                    return near if count != 0xFFFF else None
+                return act, pc + 4
+            if op & 0xF1FF == 0x41F9:  # lea address,An
+                return lambda: a.__setitem__(n, long(pc + 2)), pc + 6
+            if op & 0xF1F8 in (0x41E8, 0x41F8):  # lea x(Ar),An or x(pc),An
+                return lambda: a.__setitem__(n, near if op & 0x10 else a[r] + signed(x, 16)), pc + 4
+            if op & 0xF1F8 in (0x8040, 0xC040, 0xD040, 0xB140):  # or, and, add Dr,Dn; eor Dn,Dr
+                kind, to = op >> 12, r if op >> 12 == 11 else n
+                def act():
+                    p, q = d[n], d[r]
+                    d[to] = d[to] & ~0xFFFF | {8: p | q, 12: p & q, 13: p + q, 11: p ^ q}[kind] & 0xFFFF
+                return act, pc + 2
+            if op & 0xF1F8 == 0xE088:  # lsr.l
+                return lambda: d.__setitem__(r, d[r] >> (n or 8)), pc + 2
+            action, length = {
+                0x46FC: (lambda: None, 4),                                                      # move to sr
+                0x4845: (lambda: d.__setitem__(5, d[5] >> 16 | (d[5] & 0xFFFF) << 16), 2),      # swap d5
+                0x4A46: (lambda: zero.__setitem__(0, d[6] & 0xFFFF == 0), 2),                   # tst d6
+                0x4E75: (calls.pop, 2),                                                         # rts
+                0xCAFC: (lambda: d.__setitem__(5, (d[5] & 0xFFFF) * x), 4),                     # mulu #x,d5
+                0x0645: (lambda: d.__setitem__(5, d[5] & ~0xFFFF | d[5] + x & 0xFFFF), 4),      # add #x,d5
+                0xB5FC: (lambda: zero.__setitem__(0, a[2] == long(pc + 2)), 6),                 # cmpa.l #x,a2
+                0xC039: (lambda: zero.__setitem__(0, d[0] & version == 0), 6),                  # and.b $A10001,d0
+                0x0839: (lambda: zero.__setitem__(0, not version >> x & 1), 8),                 # btst #x,$A10001
+            }[op]
+            return action, pc + length
+
+        known, pc = {}, long(4)
+        while word(pc) != 0x60FE:
+            if pc not in known:
+                known[pc] = decode(pc)
+            action, following = known[pc]
+            pc = action() or following
+        return regs, vram, cram, vsram
+
+    def test_megadrive_data_cartridge(self):
+        rom = conf.megadrive_data_rom(size=0x20000)  # one block of data
+        pal = conf.megadrive_data_rom(pal=True, size=0x20000)
+        # A header that names the console, the ROM's size and the region, and the sum of the words after it.
+        self.assertEqual((rom[0x100:0x110], rom[0x1F0:0x1F4], pal[0x1F0:0x1F4]), (b"SEGA MEGA DRIVE ", b"U   ", b"E   "))
+        self.assertEqual(rom[:0x1F0] + rom[0x1F1:], pal[:0x1F0] + pal[0x1F1:])
+        self.assertEqual(struct.unpack_from(">4I", rom, 0x1A0), (0, 0x1FFFF, 0xFF0000, 0xFFFFFF))
+        words = struct.unpack(">65536H", rom)
+        self.assertEqual(words[0x18E // 2], sum(words[0x100:]) & 0xFFFF)
+        self.assertEqual(words[0x8000:0x8003], (0x4F5D, 0xCF5C, 0x4F5B))  # block 1, step $7FFF
+        full = conf.megadrive_data_rom()
+        self.assertEqual((len(full), full[0x200:0x2B2]), (1 << 20, rom[0x200:0x2B2]))
+        self.assertEqual(struct.unpack_from(">H", full, 0xFFFFE)[0], (15 * 0x3D29 + 0x1234 + 32767) & 0xFFFF)
+
+        tiles, (fails, ntsc_passes, pal_passes) = conf._nes_text_tiles(
+            [conf.MEGADRIVE_FAIL_TEXT, conf.MEGADRIVE_NTSC_TEXT, conf.MEGADRIVE_PAL_TEXT])
+        for version, rows in ((0xA1, ntsc_passes), (0xE0, pal_passes)):  # overseas NTSC with TMSS, PAL without
+            regs, vram, cram, vsram = self.run_megadrive(rom, version, lambda at, reader: words[at // 2])
+            # The text on rows 14 and 15 of plane A, all else blank; black on white, 32 columns, screen on.
+            self.assertEqual(vram[0x61C0:0x6200], list(rows))
+            self.assertFalse(any(vram[0x400:0x61C0] + vram[0x6200:]))
+            self.assertEqual((cram[:2], vsram[:2], regs[1] & 0x54, regs[2], regs[7], regs[12], regs[16]),
+                             ([0x0EEE, 0], [0, 0], 0x44, 0x30, 0, 0, 0))
+            for tile in range(1 + max(rows)):
+                pixels = b"".join(struct.pack(">H", w) for w in vram[16 * tile:16 * tile + 16])
+                self.assertEqual([int(p) for p in pixels.hex()],
+                                 [line >> bit & 1 for line in tiles[16 * tile:16 * tile + 8] for bit in range(7, -1, -1)])
+        # One bit that arrives too late once, in the second pass, is enough for any reader.
+        for reader in ("68000", "VRAM", "CRAM"):
+            seen = []
+            def late(at, by):
+                if (at, by) == (0x1FFFE, reader):
+                    seen.append(words[at // 2])
+                    return seen[-1] if len(seen) == 1 else seen[-1] & seen[-1] - 1
+                return words[at // 2]
+            with self.subTest(reader=reader):
+                self.assertEqual(self.run_megadrive(rom, 0xA0, late)[1][0x61C0:0x6200], list(fails))
+                self.assertEqual(len(seen), 2)
+
     def test_every_fixture_is_deterministic(self):
         for name, make in conf.FIXTURES.items():
             if make is conf.pc386_freedos:

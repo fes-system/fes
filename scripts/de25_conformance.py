@@ -516,6 +516,7 @@ NES_FONT = {
     "T": [0x7E, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00],
     "B": [0x7C, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x7C, 0x00],
     "G": [0x3C, 0x66, 0x60, 0x6E, 0x66, 0x66, 0x3E, 0x00],
+    "I": [0x3C, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C, 0x00],
 }
 
 
@@ -742,6 +743,82 @@ def nes_region_rom(pal: bool = True) -> bytes:
     return header + bytes(prg) + bytes(chr_rom)
 
 
+MEGADRIVE_NTSC_TEXT = "SEGA NTSC PASS"
+MEGADRIVE_PAL_TEXT = "SEGA PAL PASS"
+MEGADRIVE_FAIL_TEXT = "SEGA FAIL"
+
+
+def megadrive_data_rom(pal: bool = False, size: int = 1 << 20) -> bytes:
+    """A Mega Drive cartridge that checks every word of its own data and then
+    shows one of the texts above, laid out as nes_text_rom lays out its
+    message. A game still looks right on a core that takes a few SDRAM words
+    too early; here a single wrong bit in 3 million words read shows.
+
+    The data starts at $10000: word i of 64 KiB block b is b * $3D29 + $1234 +
+    i * step, with one of four steps. Twice over, the 68000 reads each block,
+    one DMA copies it to VRAM and 1,024 DMAs of 32 words to CRAM, and every
+    word is compared (in CRAM the nine bits it keeps). The screen is black
+    meanwhile, about 15 s. The header names the region, the text the one that
+    the console reports. Assembled from 68000 source.
+    """
+    nes_tiles, rows = _nes_text_tiles([MEGADRIVE_FAIL_TEXT, MEGADRIVE_NTSC_TEXT, MEGADRIVE_PAL_TEXT])
+    # An NES tile's plane 0 row as eight 4-bit pixels, colour 1 on 0; tile 0 stays blank.
+    tiles = b"".join(bytes((line >> (7 - x) & 1) << 4 | line >> (6 - x) & 1 for x in range(0, 8, 2))
+                     for tile in range(1, 1 + max(map(max, rows))) for line in nes_tiles[16 * tile:16 * tile + 8])
+    code = bytes.fromhex(
+        "46fc2700 41f900c00004 43f900c00000"  # 0200: move #$2700,sr; lea $C00004,a0; lea $C00000,a1: VDP control, data
+        "700f c03900a10001 6708"           # 0210: moveq #15,d0; and.b $A10001,d0; beq 0222: no TMSS
+        "23f8010000a14000"                 # 021A: move.l $100,$A14000: "SEGA"
+        "45fa014a 7012 309a 51c8fffc"      # 0222: lea 036E,a2; moveq #18,d0; move (a2)+,(a0); dbra d0,0228: registers
+        "7c00 20bcc07e0000 3286"           # 022E: moveq #0,d6: no wrong bits yet; colour 63, the backdrop: black
+        "7e01 45f900010000"                # 0238: moveq #1,d7; 023A: lea $10000,a2: a pass
+        "2a0a 4845 7803 c845 d844 383b4072"  # 0240: a block: d5 = a2 >> 16; d4 = steps[d5 & 3]
+        "cafc3d29 06451234"                # 024E: mulu #$3D29,d5; add #$1234,d5: its first word
+        "264a 3605 303c7fff"               # 0256: move.l a2,a3; move d5,d3; move #32767,d0
+        "321b b741 8c41 d644 51c8fff6"     # 025E: d6 |= (a3)+ ^ d3; d3 += d4; dbra d0,025E: the 68000 reads it
+        "264a 223c93009480 287c40000080 614c"  # 026A: a DMA of 32,768 words to VRAM 0
+        "20bc00000000 3605 74ff 303c7fff 6166"  # 027A: VRAM from 0 on, compared
+        "3605 343c0eee 287cc0000080"       # 028A: move d5,d3; move #$0EEE,d2: CRAM's bits; a4: a DMA to CRAM 0
+        "223c93209400 6128"                # 0296: a DMA of 32 words
+        "7020 2080 701f 614a"              # 029E: CRAM from 0 on, compared
+        "47eb0040 300b 66e8"               # 02A6: lea 64(a3),a3; move a3,d0; bne 0296
+        + "244b b5fc" + struct.pack(">I", size).hex() + "6688"  # 02AE: move.l a3,a2; cmpa.l #size,a2; bne 0240
+        + "51cfff80 6042"                  # 02B8: dbra d7,023A; bra 0300
+        "9e37 7fff 5555 0001"              # 02BE: the steps
+        "2081 200b e288"                   # 02C6: a DMA from a3: d1 its length registers, a4 its command
+        "323c9500 1200 3081 e088"          # 02CC: registers 21 to 23: the source, in words
+        "323c9600 1200 3081 e088"
+        "323c9700 1200 3081"
+        "2f0c 309f 309f 4e75"              # 02E8: move.l a4,-(sp); move (sp)+,(a0) twice, from RAM as Sega asks; rts
+        "3211 b741 c242 8c41 d644 51c8fff4 4e75"  # 02F0: d6 |= ((a1) ^ d3) & d2; d3 += d4; dbra d0,02F0; rts
+        "7200 20bc40000000 303c3fff 2281 51c8fffc"  # 0300: clear VRAM
+        "20bc40000010 2281"                # 0312: VSRAM: no scrolling
+        "20bcc0000000 22bc0eee0000"        # 031A: CRAM: white, black
+        "20bc40200000 45fa0252"            # 0326: VRAM $20, tile 1; lea 0580,a2
+        + "303c" + struct.pack(">H", len(tiles) // 2 - 1).hex() + "329a 51c8fffc"  # 0330: the letters
+        + "45fa00c4 4a46 6612"             # 033A: lea 0400,a2; tst d6; bne 0354: wrong bits
+        "45ea0080 0839000600a10001 6704 45ea0080"  # 0342: the NTSC text, or PAL's when bit 6 of $A10001 is set
+        "20bc43800003 703f 329a 51c8fffc"  # 0354: 64 map entries: rows 14 and 15 of plane A, at $C000
+        "30bc8700 20bc8c008144 60fe"       # 0362: backdrop colour 0; 32 columns, screen on; 036C: bra 036C
+        # 036E: H40, screen off, DMA on, planes $C000 and $E000 of 32x32, sprites $F000, backdrop 63, scroll table $FC00
+        "8004 8114 8230 8300 8407 8578 8600 873f 8800 8900 8aff 8b00 8c81 8d3f 8e00 8f02 9000 9100 9200"
+    )
+    rom = bytearray(size)
+    rom[:0x100] = struct.pack(">64I", 0xFFFE00, 0x200, *[0x36C] * 62)  # stack, entry, every exception
+    rom[0x100:0x200] = b" " * 256
+    for at, field in ((0x100, b"SEGA MEGA DRIVE (C)FES  2026.DEC"), (0x120, b"FES DATA CHECK"), (0x150, b"FES DATA CHECK"),
+                      (0x180, b"GM 00000000-00"), (0x190, b"J"), (0x1F0, b"E" if pal else b"U"),
+                      (0x1A0, struct.pack(">4I", 0, size - 1, 0xFF0000, 0xFFFFFF)),
+                      (0x200, code), (0x400, struct.pack(">192H", *b"".join(rows))), (0x580, tiles)):
+        rom[at:at + len(field)] = field
+    for block in range(1, size >> 16):
+        step = (0x9E37, 0x7FFF, 0x5555, 0x0001)[block & 3]
+        struct.pack_into(">32768H", rom, block << 16,
+                         *[(block * 0x3D29 + 0x1234 + i * step) & 0xFFFF for i in range(32768)])
+    struct.pack_into(">H", rom, 0x18E, sum(struct.unpack_from(f">{(size - 0x200) // 2}H", rom, 0x200)) & 0xFFFF)
+    return bytes(rom)
+
+
 # Real NES software: Damian Yerrick's port of Artemio Urbina's 240p Test
 # Suite (GPL-2.0-or-later), an UNROM cartridge with CHR RAM. Fetched from its
 # release at test time and checked against the pinned digest; not committed.
@@ -802,6 +879,8 @@ FIXTURES = {
     "nes-240p-suite.nes": nes_240p_suite,
     "snes-fes-text.sfc": lambda: snes_text_rom("FES SNES OK"),
     "gba-fes-text.gba": lambda: gba_text_rom("FES GBA OK"),
+    "megadrive-fes-data.md": megadrive_data_rom,
+    "megadrive-fes-data-pal.md": lambda: megadrive_data_rom(pal=True),
 }
 
 

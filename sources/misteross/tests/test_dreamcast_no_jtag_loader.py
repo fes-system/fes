@@ -40,9 +40,9 @@ WET_SYSTEM = dict(board_loader=True, board_gdrom=True, menu_controller=True, hps
 # Key each pair (board top, guest system) by the presence of the JTAG master.
 WET_WRAPPERS = {
     True: ("ae4bb5c92650031ce4a41073258b641d652c1defb555897d2f15b4743b5bbccc",
-           "17d42399ebc9902d084757850cd24f55c0148deb0ae3d4c13f31dd5b49d1eab4"),
+           "4dc6f3e3ee2d5ee458f3a151655646dc5926c57871ce71847959e2d12b9a44bd"),
     False: ("6cadd8ff5e6d4b858a2e904631b2606f93f4484200dd895fd949471410890e6e",
-            "9b10794e87ad22fb4521841c94e6ecec4f2a199901778acae6b133c3d68b2e50"),
+            "8b56dcbb60bff909a43459f8c76399349d90ab4b5a91078155c13b2789f21c4c"),
 }
 
 
@@ -108,7 +108,7 @@ class DreamcastNoJtagLoaderTests(unittest.TestCase):
             traced.mkdir()
             build.prepare_system(traced, build.GDROM_RTC, **WET_SYSTEM, jtag_loader=False, marvel_trace=True)
             self.assertEqual(sha256((traced / name).read_bytes()).hexdigest(),
-                             "8ded8db0e2196aeb17dc28420cb585154d9826734e019cc7ecbddcfa5ffd8a80")
+                             "9b57008bcd2341145c16fdc1bdbc4808b8b99d81552954b7c092f93368ca5a03")
             self.assertNotIn(b".trace_gather_b(", (traced / name).read_bytes())
             self.assertEqual(sha256((build.HERE / "build.py").read_bytes()).hexdigest(),
                              city.BURST_CPU_HDMI_SOURCES[city.BOARD + "build.py"])

@@ -176,7 +176,8 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 				request.floppies.empty() ? nullptr : &request.floppies) :
 			request.rom_links.sources.empty() ?
 			runtime_.LoadROMLibraryCore(request.package_path, request.package_id,
-				request.data_root, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+				request.data_root, request.programmed_path, request.rom_link,
+				request.has_initial_media ? &request.initial_media : nullptr, request.game_id) :
 			runtime_.LoadROMsLibraryCore(request.package_path, request.package_id,
 				request.data_root, request.programmed_path, request.rom_links);
 		break;

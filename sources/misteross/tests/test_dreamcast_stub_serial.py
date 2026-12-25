@@ -320,15 +320,35 @@ class DreamcastStubSerialTests(unittest.TestCase):
                 signoff.verify_reviewed_source(project, "dreamcast/fes_sh7091_dmac.sv",
                                                city.BURST_RTL[city.SH4 + "fes_sh7091_dmac.sv"])
                 signoff.verify_reviewed_source(project, "dreamcast/" + build.PROJECT + ".sv",
-                                               "304262238d086ed91e8f58a982302b335beebd8071d865e31594ab9cb59c5e84")
+                                               "0c7cc4f4d861cf5f1bf0e2c59519f69f833625f045e5c1f0a6527278e7c3ae8a")
                 wrapper = project / "dreamcast" / (build.PROJECT + ".sv")
                 original = wrapper.read_bytes()
                 waits = (b",\n                     .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),"
                          b"\n                     .T_RC_PS(67500), .T_RRD_PS(15000)")
                 self.assertEqual(original.count(waits), 1)
-                # The only wrapper delta from the original CPU HDMI board
-                # is the explicit override of the new shared PHY defaults.
-                self.assertEqual(sha256(original.replace(waits, b"")).hexdigest(),
+                # Undo only the field selection wiring before comparing the
+                # shared PHY settings to the previous native scanout.
+                prior = original
+                for new, previous in (
+                    (b"    wire capture_running, pvr_vblank, field_start, capture_busy;\n"
+                     b"    wire capture_suppress, capture_retry;\n    reg capture_transfer_fault;\n",
+                     b"    wire capture_running, pvr_vblank;\n"),
+                    (b"        .capture_interrupted(capture_hold || capture_transfer_fault ||\n"
+                     b"                             (capture_busy && field_start)),\n"
+                     b"        .capture_start(field_start),\n"
+                     b"        .capture_suppress(capture_suppress),\n"
+                     b"        .capture_retry(capture_retry),\n", b""),
+                    (b"    wire capture_write_error;\n    assign field_start = previous_vblank && !pvr_vblank;",
+                     b"    reg capture_transfer_fault;\n    wire capture_write_error;"),
+                    (b".frame_start(field_start || capture_retry)", b".frame_start(previous_vblank && !pvr_vblank)"),
+                    (b".fb_enable(pvr_fb_read_control[0] && !capture_suppress)", b".fb_enable(pvr_fb_read_control[0])"),
+                    (b".capture_busy(capture_busy)", b".capture_busy()"),
+                ):
+                    self.assertEqual(prior.count(new), 1)
+                    prior = prior.replace(new, previous)
+                self.assertEqual(sha256(prior).hexdigest(),
+                                 "304262238d086ed91e8f58a982302b335beebd8071d865e31594ab9cb59c5e84")
+                self.assertEqual(sha256(prior.replace(waits, b"")).hexdigest(),
                                  "9fed47cb55a767bff788b1db0f42fe91d830516202d5fdf2dd3ef3c2d346f5c8")
                 with self.assertRaisesRegex(ValueError, "wave SDRAM timing changed"):
                     wrapper.write_bytes(original.replace(b".T_RP_PS(22500)", b".T_RP_PS(18000)"))

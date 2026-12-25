@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -165,6 +166,7 @@ const (
 	capPersistence                                       = 1 << 17
 	capPC386Machine                                      = 1 << 19
 	capPCXTMachine                                       = 1 << 23
+	capMachineModel                                      = 1 << 26
 )
 
 func newV11Model(caps uint32, minor uint16, window []byte, verifyReads int) *v11Model {
@@ -174,7 +176,7 @@ func newV11Model(caps uint32, minor uint16, window []byte, verifyReads int) *v11
 		caps: caps, minor: minor, window: window, verifyReads: verifyReads,
 		disk: stateEmpty, dirty: map[uint32]bool{},
 	}
-	if caps&capPCXTMachine == 0 || caps&capPC386Machine != 0 {
+	if caps&(capPCXTMachine|capMachineModel) == 0 || caps&capPC386Machine != 0 {
 		copy(m.words[:8], []uint16{0, 0, 0, 0, 0x220, 7, 1, 0})
 	}
 	return m
@@ -207,6 +209,10 @@ func pcxtMachineValid(w []uint16) bool {
 	return len(w) == 4 && w[0] <= 2 && w[1] <= 2 && w[2] == 0 && w[3] == 0
 }
 
+func machineModelValid(w []uint16) bool {
+	return len(w) == 4 && w[0] <= 15 && w[1] <= 15 && w[2] == 0 && w[3] == 0
+}
+
 func (m *v11Model) pcxtLayout() bool {
 	return m.caps&capPCXTMachine != 0 && m.caps&capPC386Machine == 0
 }
@@ -214,6 +220,9 @@ func (m *v11Model) pcxtLayout() bool {
 func (m *v11Model) dataLayout() (wordCount, tag uint32, valid func([]uint16) bool) {
 	if m.pcxtLayout() {
 		return 4, 4, pcxtMachineValid
+	}
+	if m.caps&capMachineModel != 0 && m.caps&capPC386Machine == 0 {
+		return 4, 5, machineModelValid
 	}
 	return 72, 3, machineValid
 }
@@ -268,8 +277,8 @@ func (m *v11Model) step(op, index, arg uint32, identity []uint16) (uint16, uint1
 			return 1, 0
 		}
 	case 24, 25, 26, 27:
-		hasLayout := (m.caps&capPC386Machine != 0) != (m.caps&capPCXTMachine != 0)
-		if m.caps&capPersistence == 0 || !hasLayout {
+		layouts := bits.OnesCount32(m.caps & (capPC386Machine | capPCXTMachine | capMachineModel))
+		if m.caps&capPersistence == 0 || layouts != 1 {
 			return 1, 0
 		}
 	case 28:
@@ -603,7 +612,7 @@ func TestFesComputer11GoldenExchanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	if fixture.ABI.ID != "fes.computer" || fixture.ABI.Tag != 4 || fixture.ABI.Major != 1 || fixture.ABI.Minor != 1 ||
-		len(fixture.Scenarios) != 7 {
+		len(fixture.Scenarios) != 8 {
 		t.Fatalf("fixture identity %+v", fixture.ABI)
 	}
 	for _, s := range fixture.Scenarios {

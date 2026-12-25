@@ -461,6 +461,8 @@ Error DiscoverDe25PrPersonaDescriptor(FesGp& gp, const De25HdmiPrShellPersona& p
 				FesComputerInterfaceMediaPcFloppyMajor, FesComputerInterfaceMediaPcFloppyMinor},
 			{FesComputerCapabilityPcxtMachine, FesComputerInterfacePcxtMachineID,
 				FesComputerInterfacePcxtMachineMajor, FesComputerInterfacePcxtMachineMinor},
+			{FesComputerCapabilityMachineModel, FesComputerInterfaceMachineModelID,
+				FesComputerInterfaceMachineModelMajor, FesComputerInterfaceMachineModelMinor},
 			{FesComputerCapabilityKeyboardEvents, FesComputerInterfaceKeyboardEventsID,
 				FesComputerInterfaceKeyboardEventsMajor, FesComputerInterfaceKeyboardEventsMinor},
 			{FesComputerCapabilityMediaAtapiCd, FesComputerInterfaceMediaAtapiCdID,

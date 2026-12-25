@@ -30,8 +30,17 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
     logic [31:0] memory [0:127];
 
     logic unused_idle;
+    logic dma_line, mem_dma_line;
+    logic [3:0] sq_tap_index;
+    logic [31:0] queue [0:15];
+    wire [31:0] sq_tap_data = queue[sq_tap_index];
     logic [31:0] unused_trace_channel2;
-    fes_sh7091_dmac dma (
+    logic mem_r_last;
+    logic [2:0] last_lane = 0, pending_beats;
+    logic [6:0] reply_index;
+    logic reply_pause;
+    int requests, lines;
+    fes_sh7091_dmac #(.LINE_READS(1)) dma (
         .ddt_valid, .ddt_kind, .ddt_command, .ddt_ready,
         .device_valid, .device_write, .device_last, .device_unit_done(unused_device_unit_done), .device_channel, .device_mask,
         .device_wdata, .device_ready, .device_rdata,
@@ -41,23 +50,53 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .capture_pending, .capture_value(32'h1234_5678), .capture_accept, .irq,
         .serial_request(4'b0), .mem_serial(unused_dma_serial), .mem_valid(dma_valid), .mem_burst(dma_burst), .mem_ready(dma_ready),
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask),
+        .mem_unit_read(dma_line), .mem_r_last,
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
     logic unused_read_line, sq_posted, abort = 0;
     fes_sh7091_bus #(.POST_TA_SQ(1)) arbiter (
-        .clk, .reset, .abort, .cpu_valid, .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata,
+        // Match the system CPU's interlock. A newer access can be
+        // offered by the core but cannot reach arbitration during POST.
+        .sq_tap_index, .sq_tap_data, .dma_line, .mem_dma_line,
+        .clk, .reset, .abort, .cpu_valid(cpu_valid && !sq_posted), .cpu_lock, .cpu_sq, .sq_posted, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata,
         .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
-        .mem_wstrb, .mem_ready, .mem_rvalid, .mem_r_last(1'b1), .mem_read_line(unused_read_line)
+        .mem_wstrb, .mem_ready, .mem_post_ready(mem_ready), .mem_rvalid, .mem_r_last, .mem_read_line(unused_read_line)
     );
 
     always @(posedge clk) begin
         mem_rvalid <= mem_valid && mem_ready && mem_wstrb == 0;
+        mem_r_last <= !mem_dma_line || last_lane == 0;
+        if (reset) begin
+            requests <= 0;
+            lines <= 0;
+            pending_beats <= 0;
+        end else if (pending_beats != 0) begin
+            // A bubble between beats must not release the bus or
+            // consume a stale word from a previous reply.
+            assert (!mem_valid && !cpu_ready && !dma_ready);
+            reply_pause <= !reply_pause;
+            if (!reply_pause) begin
+                mem_rvalid <= 1;
+                mem_rdata <= memory[reply_index];
+                mem_r_last <= pending_beats == 1;
+                pending_beats <= pending_beats - 1'b1;
+                reply_index <= reply_index + 1'b1;
+            end
+        end
         if (mem_valid && mem_ready) begin
             if (mem_wstrb == 0) begin
                 assert (mem_rmask != 0);
                 mem_rdata <= memory[mem_addr[8:2]];
+                requests <= requests + 1;
+                if (mem_dma_line) begin
+                    assert (dma_line && mem_addr[28:26] == 3'b011 && mem_addr[4:0] == 0);
+                    lines <= lines + 1;
+                    reply_index <= mem_addr[8:2] + 1'b1;
+                    reply_pause <= 1;
+                    pending_beats <= last_lane;
+                end
             end else for (int lane = 0; lane < 4; lane++)
                 if (mem_wstrb[lane])
                     memory[mem_addr[8:2]][lane*8 +: 8] <= mem_wdata[lane*8 +: 8];
@@ -122,25 +161,34 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
             else $fatal(1, "TA word %d at %h changed to %h/%h", word_index, base, mem_addr, mem_wdata);
     endtask
 
-    task automatic post_packet(input logic [31:0] base, input bit overlap);
+    task automatic post_packet(input logic [31:0] base, input bit overlap, input int abort_after);
         int sent;
         sent = 0;
         mem_ready = 0;
         cpu_sq = 1;
+        // The CPU commits on one grant. The remaining seven writes
+        // use the reserved bank tap even as the other bank changes.
         for (int i = 0; i < 8; i++) begin
-            // Exercise a full packet behind a stalled head and simultaneous
-            // push/pop on different lanes of the other packet.
-            mem_ready = overlap && i > 0 && i < 5;
-            if (mem_ready) begin
-                check_ta_word(base, sent);
-                sent++;
-            end
-            cpu_wdata = base ^ i;
-            cpu_write(base + 4*i);
-            assert (sq_posted == (i == 7));
+            queue[{base[5],i[2:0]}] = base ^ i;
+            queue[{~base[5],i[2:0]}] = ~(base ^ i);
         end
+        cpu_wdata = base;
+        cpu_write(base);
+        assert (sq_posted && sq_tap_index == {base[5],3'd1});
         cpu_sq = 0;
         cpu_wdata = 32'hcafe_cafe;
+        for (int i = 1; i < 8; i++) begin
+            mem_ready = overlap && i <= 4;
+            abort = i == abort_after;
+            queue[{~base[5],i[2:0]}] = i;
+            #1;
+            assert (sq_posted && !cpu_ready && sq_tap_index == {base[5],i[2:0]});
+            check_ta_word(base,sent);
+            if (mem_ready) sent++;
+            @(negedge clk);
+        end
+        abort = 0;
+        mem_ready = 0;
         if (!overlap) begin
             channel(0, 'h40, 'h1f0, 1, 'h5405);
             wait (dma_valid);
@@ -152,7 +200,7 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         cpu_addr = 'h1c0;
         cpu_valid = 1;
         for (int i = sent; i < 8; i++) begin
-            abort = i == 5;
+            abort = !overlap ? i == 5 : i == abort_after;
             repeat (3) begin
                 @(negedge clk);
                 assert (sq_posted && !cpu_ready);
@@ -211,7 +259,8 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         mem_ready = 0;
         cpu_sq = 1;
         for (int i = 0; i < 8; i++)
-            cpu_write(32'h1000_0000 + 4*i);
+            queue[i] = cpu_wdata ^ i;
+        cpu_write(32'h1000_0000);
         assert (sq_posted && mem_valid);
         reset = 1;
         cpu_sq = 0;
@@ -277,23 +326,31 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         check_reg('h0c, 'h5407);
         write_reg('h0c, 'h5404);
 
-        // Every partial packet can be abandoned. The next grant starts at
-        // lane zero and cannot replay a stale word from the previous grant.
+        // Before the first grant there is no irrevocable packet.
+        // Abort before selection and while selected, then make sure
+        // the next packet cannot inherit a word or a tap cursor.
         mem_ready = 0;
         cpu_sq = 1;
-        for (int count = 1; count < 8; count++) begin
-            for (int i = 0; i < count; i++)
-                cpu_write(32'h1000_0100 + 4*i);
+        for (int before_grant = 0; before_grant < 2; before_grant++) begin
+            cpu_valid = 1;
+            cpu_addr = 32'h1000_0100;
+            cpu_wstrb = 4'hf;
+            queue[0] = cpu_wdata;
+            if (before_grant != 0) @(negedge clk);
             abort = 1;
             #1;
             assert (!cpu_ready && !mem_valid && !sq_posted);
             @(negedge clk);
+            cpu_valid = 0;
             abort = 0;
             @(negedge clk);
             assert (!mem_valid && !sq_posted);
         end
-        post_packet(32'h1000_0180, 0);
-        post_packet(32'h127f_ffe0, 1);
+        post_packet(32'h1000_0180, 0, 3);
+        // Once lane zero is committed a CPU abort at any tap
+        // position must finish the held packet, including the last lane.
+        for (int i = 1; i < 8; i++)
+            post_packet(32'h127f_ffe0, 1, i);
 
         memory['h40] = 'h4433_2211;
         memory['h48] = 'hffcc_aa99;
@@ -454,6 +511,34 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         assert (!ddt_ready);
         wait (unused_idle);
         assert (!ddt_ready && dma.ddt_queued[2] == 0);
+        // Exercise all legal final beats on a real channel-2 DDR
+        // request. An early last leaves only scalar reads for its tail.
+        assert (lines == 0);
+        check_reg('h2c, 'h12c3); // read TE before the next channel reset
+        for (int last = 0; last < 8; last++) begin
+            int previous;
+            previous = requests;
+            last_lane = last[2:0];
+            write_reg('h2c, 0);
+            channel(2, 32'h0c00_0040, 0, 1, 'h12c1);
+            mem_ready = 0;
+            demand_request(2, 0);
+            wait (mem_valid);
+            repeat (3) begin
+                @(negedge clk);
+                assert (mem_valid && mem_dma_line && mem_addr[28:0] == 29'h0c00_0040 &&
+                        !dma_ready && !cpu_ready && dma_burst);
+            end
+            mem_ready = 1;
+            for (int i = 0; i < 8; i++)
+                check_device_write(2, 'hf, 32'h1234_0100 + 32'(i), i == 7);
+            wait (unused_idle);
+            assert (requests-previous == 8-last && lines == last+1 && pending_beats == 0);
+            check_reg('h20, 32'h0c00_0060);
+            check_reg('h28, 0);
+            check_reg('h2c, 'h12c3);
+        end
+        $display("PASS posted SQ reset and arbitration, C2 full and short line replies");
         finished = 1;
     end
 endmodule

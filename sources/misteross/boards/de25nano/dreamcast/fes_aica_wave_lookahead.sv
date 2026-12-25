@@ -172,14 +172,25 @@ module fes_aica_wave_lookahead #(
     end
     logic [20:2] cached_tags[64];
     logic [63:0] cached_valid;
+    logic cached_set;
+    logic [5:0] cached_set_slot;
+
+    // Keep the tag write on the mixer handshake. Decode its valid bit
+    // one cycle later and forward the new slot to the scan immediately.
+    // Invalidation cancels both the pending set and the current fill.
     always_ff @(posedge clk) begin
-        if(transport_reset||audio_reset||cached_invalidate)cached_valid<=0;
-        else if(cached_write)begin
-            cached_valid[demand_slot]<=1;
-            cached_tags[demand_slot]<=cached_word;
+        cached_set_slot<=demand_slot;
+        if(transport_reset||audio_reset||cached_invalidate)begin
+            cached_valid<=0;
+            cached_set<=0;
+        end else begin
+            if(cached_set)cached_valid[cached_set_slot]<=1;
+            cached_set<=cached_write;
+            if(cached_write)cached_tags[demand_slot]<=cached_word;
         end
     end
-    wire first_in_mixer_cache=!second && ctl_q[8:7]==0 && (!address[1] || want_second) && cached_valid[desc_slot] &&
+    wire slot_cached=cached_valid[desc_slot] || (cached_set && cached_set_slot==desc_slot);
+    wire first_in_mixer_cache=!second && ctl_q[8:7]==0 && (!address[1] || want_second) && slot_cached &&
                              cached_tags[desc_slot]==address[20:2];
     wire can_skip=!desc_live || ctl_q[10] || voice_found || first_in_mixer_cache;
     logic [3:0] outstanding;
