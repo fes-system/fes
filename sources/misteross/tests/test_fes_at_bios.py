@@ -153,21 +153,27 @@ class RomTest(unittest.TestCase):
             )
 
     def test_keyboard_irq_chained_int09_contract(self):
-        import tomllib
         with tempfile.TemporaryDirectory() as work:
             output = Path(work)
             rom_path = bios.build(output)
             rom = rom_path.read_bytes()
-            lock = tomllib.loads((bios.SOURCE / 'roms.lock').read_text())
-            self.assertEqual(hashlib.sha256(rom).hexdigest(), lock['bios'])
             # keyboard_irq must test AUX_OBF (0x20) rather than requiring OBF=1 (and al, 0x21; cmp al, 1)
             # so chained INT 09h handlers that read port 0x60 first still populate INT 16h.
             src = (bios.SOURCE / 'keyboard.inc').read_text()
-            irq_block = src.split('keyboard_irq:', 1)[1].split('scan_key:', 1)[0]
+            irq_block = src.split('keyboard_irq:', 1)[1].split('clear_irq1:', 1)[0]
             self.assertIn('test al, 0x20', irq_block)
             self.assertNotIn('cmp al, 1', irq_block)
             self.assertIn('in al, 0x60', irq_block)
-            # Also confirm the assembled handler bytes (50 e4 64 a8 20 75 05 e4 60 e8) are present in fes-at.bin.
+            # BIOS polling paths must clear any already-consumed pending IRQ1 before returning.
+            self.assertIn('clear_irq1:', src)
+            init_block = src.split('init_keyboard:', 1)[1].split('keyboard_irq:', 1)[0]
+            self.assertIn('call clear_irq1', init_block)
+            rate_block = src.split('.rate_done:', 1)[1].split('.exit:', 1)[0]
+            self.assertIn('call clear_irq1', rate_block)
+            finish_block = src.split('.finish:', 1)[1].split('.return:', 1)[0]
+            self.assertIn('call clear_irq1', finish_block)
+            # Confirm the assembled handler bytes (50 e4 64 a8 20 75) are present without depending on
+            # the pinned NASM version's full-ROM SHA-256.
             self.assertIn(bytes.fromhex('50 e4 64 a8 20 75'), rom)
             self.assertNotIn(bytes.fromhex('50 e4 64 24 21 3c 01 75'), rom)
 

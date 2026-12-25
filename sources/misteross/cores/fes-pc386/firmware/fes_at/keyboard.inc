@@ -58,22 +58,23 @@ init_keyboard:
     in al, 0x60
     loop .drain
 .test:
+    mov al, 0x60
+    call kbc_command
+    mov al, 0x64                    ; translation, system, aux off, IRQ1 masked during AA/55 and F4/FA
+    call kbc_data
     mov al, 0xaa
     call kbc_command
     call kbc_read
     jc .failed
     cmp al, 0x55
     jne .failed
-    mov al, 0x60
-    call kbc_command
-    mov al, 0x64                    ; translation, system, aux off, IRQ1 masked during F4/FA
-    call kbc_data
     mov al, 0xf4
     call kbc_data
     call kbc_read
     jc .failed
     cmp al, 0xfa
     jne .failed
+    call clear_irq1
     mov al, 0x60
     call kbc_command
     mov al, 0x65                    ; translation, system, IRQ1 on, aux off
@@ -103,6 +104,35 @@ keyboard_irq:
 .end:
     pop ax
     jmp master_eoi
+
+; Discard a pending IRQ1 in the master 8259 without delivering INT 09h.
+; Used with IF=0 after BIOS polling paths consume port 60h and leave no
+; unread keyboard byte in OBF.
+clear_irq1:
+    push ax
+    push dx
+    in al, 0x64
+    and al, 0x21
+    cmp al, 1                   ; keep IRQ1 if an unread keyboard byte is still in OBF
+    je .done
+    in al, 0x21
+    mov dl, al
+    mov al, 0xfd                ; unmask only IRQ1
+    out 0x21, al
+    mov al, 0x0e                ; OCW3: poll command, keep RR=IRR (required by KF8259)
+    out 0x20, al
+    in al, 0x20                 ; bit 7 set => IRQ1 was latched -> IRR[1]=0, ISR[1]=1
+    test al, 0x80
+    jz .restore
+    mov al, 0x61                ; specific EOI for IRQ1
+    out 0x20, al
+.restore:
+    mov al, dl
+    out 0x21, al
+.done:
+    pop dx
+    pop ax
+    ret
 
 ; Decode one byte. IRQ1 and the mouse exchange both enter with IF clear.
 scan_key:
@@ -348,13 +378,15 @@ keyboard:
     call kbc_data
     call kbc_read
     cmp al, 0xfa
-    jne .exit
+    jne .rate_done
     mov al, bh
     shl al, 5
     or al, bl
     and al, 0x7f
     call kbc_data
     call kbc_read
+.rate_done:
+    call clear_irq1
 .exit:
     pop si
     pop bx
@@ -516,6 +548,7 @@ mouse_service:
 .ok:
     xor ah, ah
 .finish:
+    call clear_irq1
     mov al, 0xae
     call kbc_command
 .return:

@@ -7,7 +7,7 @@ cpu 386
 org 0x7c00
     cmp dl, 0x80
     jne load_error
-    mov ax, 0x0203                  ; load the rest of the test as one request
+    mov ax, 0x0204                  ; load the rest of the test as one request
     mov bx, 0x8000
     mov cx, 3                       ; sector 2 remains scratch across reboots
     xor dh, dh
@@ -407,7 +407,47 @@ resumed:
     cli
     mov eax, [old_int09]
     mov [es:0x09*4], eax
+    ; Verify BIOS polling paths (INT 15h C204h mouse ID, INT 16h AX=0305h)
+    ; clear already-consumed pending IRQ1 so stale output bytes are ignored.
+    mov si, kbd_drain_error
+    mov al, 0x31                    ; 'n' make left in OBF with IRQ1 pending
+    call kbc_inject
+    mov ax, 0xc204                  ; drains 'n' and reads mouse ID 00h
+    int 0x15
+    jc fail
     sti
+    nop
+    nop
+    mov ah, 0x01
+    int 0x16
+    jz fail
+    xor ah, ah
+    int 0x16
+    cmp ax, 0x316e                  ; exactly one 'n', no phantom 0000h
+    jne fail
+    mov ah, 0x01
+    int 0x16
+    jnz fail
+    mov ax, 0x0305                  ; typematic rate polling must not enqueue key
+    mov bx, 0x010b
+    int 0x16
+    sti
+    nop
+    nop
+    mov ah, 0x01
+    int 0x16
+    jnz fail
+    cli
+    mov al, 0xb1                    ; 'n' break so no key remains latched
+    call kbc_inject
+    sti
+    xor cx, cx
+.wait_drain_break:
+    in al, 0x64
+    test al, 1
+    jz .drain_done
+    loop .wait_drain_break
+.drain_done:
     mov si, passed
     jmp fail
 .kbd_chain_restore_fail:
@@ -432,6 +472,11 @@ kbc_inject:
     loopnz .ibf2
     pop ax
     out 0x60, al
+    xor cx, cx
+.obf:
+    in al, 0x64
+    test al, 1
+    loopz .obf
     ret
 chained_int09:
     push ax
@@ -487,6 +532,7 @@ vds_error: db 'AT FAIL vds',0
 invalid: db 'AT FAIL bounds',0
 resume_error: db 'AT FAIL resume',0
 kbd_chain_error: db 'AT FAIL kbd chain',0
+kbd_drain_error: db 'AT FAIL kbd drain',0
 passed: db 'AT BIOS PASS',0
-times 2560-($-$$) db 0
+times 3072-($-$$) db 0
 times 4*1024*1024-($-$$) db 0
