@@ -673,10 +673,8 @@ local target's coordinator so the session ID and input owner stay stable across
 reattachment. Host shutdown detaches its local resources
 without stopping the target or releasing this grant; an explicit Stop still
 stops the session and releases it. A local grant that is not resumed or renewed
-within the window expires and follows the normal agent cleanup path. A transient
-renewal failure retries within the last confirmed local expiry; it never extends
-that expiry without a valid response. A denial or a changed token or generation
-invalidates the grant. Remote hosts retain their ordinary lease behavior and
+within the window expires and follows the normal agent cleanup path. It renews
+under the same rules as every [host kit lease](#host-kit-lease). Remote hosts
 cannot resume the local grant.
 The host tries the resume before each target observation until the agent
 answers 403 `KIT_LEASE_REQUIRED`, which means it holds no local grant to
@@ -3306,7 +3304,12 @@ Mesh content pull is one of
 those acquiring mutations, so a fresh session's first FPGA mesh launch on a
 free kit claims before Ensure. Mesh content link requires the grant already
 held. Renewal runs every 20 seconds
-against the target's 90-second timeout. Client expiry uses the returned
+against the target's 90-second timeout. A renewal without an answer within
+5 seconds, or with a retryable server error, is repeated 3 seconds later while
+the last confirmed local expiry has not passed, because a kit that is storing a
+large game can stay silent for tens of seconds. A failed attempt never extends
+that expiry. A denial, a malformed reply, or a changed token or generation
+invalidates the grant at once. Client expiry uses the returned
 remaining duration and local monotonic time, so a kit without an RTC works;
 request round-trip time counts against that duration. Status and cache transfers do not claim
 hardware. Discovery's initial grant snapshot and local status grant resumption

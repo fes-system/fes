@@ -17,6 +17,12 @@ import (
 
 const KitLeaseHeader = "X-FogCast-Kit-Lease"
 
+const (
+	kitRenewInterval = 20 * time.Second
+	kitRenewTimeout  = 5 * time.Second
+	kitRenewRetry    = 3 * time.Second
+)
+
 // ErrKitLeaseLost supports errors.Is at the client boundary. Its public ownership
 // code survives service normalization; lease loss is not a transport failure.
 var ErrKitLeaseLost = &protocol.APIError{
@@ -333,53 +339,67 @@ func (l *KitLease) invalidateLocked() {
 		l.cancel = nil
 	}
 }
+
+// renewLoop renews every kitRenewInterval. After an attempt the kit left
+// unanswered it asks again after kitRenewRetry, for as long as the last
+// confirmed grant runs: a kit writing a large game to its card can stay
+// silent for tens of seconds and still hold the lease.
 func (l *KitLease) renewLoop(ctx context.Context) {
-	ticker := time.NewTicker(20 * time.Second)
-	defer ticker.Stop()
+	timer := time.NewTimer(kitRenewInterval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			l.renew(ctx)
+		case <-timer.C:
+			if l.renew(ctx) {
+				timer.Reset(kitRenewRetry)
+			} else {
+				timer.Reset(kitRenewInterval)
+			}
 		}
 	}
 }
-func (l *KitLease) renew(parent context.Context) {
+
+// renew makes one renewal attempt. retry reports that the kit neither renewed
+// nor refused the grant, which stays valid until its unchanged local expiry.
+func (l *KitLease) renew(parent context.Context) (retry bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// Release cancels the old loop while holding this mutex. A ticker already
+	// Release cancels the old loop while holding this mutex. A timer already
 	// selected by that loop may only acquire the mutex after a new claim;
 	// cancellation must be checked before inspecting or invalidating its grant.
 	if parent.Err() != nil || l.closed || l.lost || l.grant.Token == "" {
-		return
+		return false
 	}
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-	defer cancel()
-	var next kitLeaseGrant
 	requestStart := time.Now()
 	if !requestStart.Before(l.localExpiry) {
 		l.invalidateLocked()
-		return
+		return false
 	}
+	ctx, cancel := context.WithTimeout(parent, kitRenewTimeout)
+	defer cancel()
+	var next kitLeaseGrant
 	status, err := l.requestStatus(ctx, "/v1/kit/renew", l.grant.Token, &next)
 	if err != nil {
-		// The local agent keeps this exact grant through the restart grace.
-		// A transport outage or retryable server error therefore need not
-		// abandon it: retry on the next tick while local time still proves
-		// the grant valid. Denial and malformed replies fail closed.
-		transient := status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 && status <= 599
-		if !l.localHost || !transient || !time.Now().Before(l.localExpiry) {
+		// The kit keeps this exact grant until it expires or is revoked, and
+		// renewing it twice is harmless. Without an answer, or after a
+		// retryable server error, the grant therefore stands while local time
+		// proves it valid. Denial and malformed replies fail closed.
+		transient := status == 0 || status == http.StatusOK && errors.Is(err, context.DeadlineExceeded) || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500 && status <= 599
+		if !transient || !time.Now().Before(l.localExpiry) {
 			l.invalidateLocked()
+			return false
 		}
-		return
+		return true
 	}
 	if !validKitGrant(next, requestStart) || next.Token != l.grant.Token || next.Status.Generation != l.grant.Status.Generation {
 		l.invalidateLocked()
-		return
+		return false
 	}
 	l.grant = next
 	l.localExpiry = requestStart.Add(time.Duration(next.Status.ExpiresInMS) * time.Millisecond)
+	return false
 }
 func (l *KitLease) request(ctx context.Context, path, token string, result any) error {
 	_, err := l.requestStatus(ctx, path, token, result)
