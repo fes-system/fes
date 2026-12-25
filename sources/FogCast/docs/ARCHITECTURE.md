@@ -996,7 +996,11 @@ optional sealed package ID, and on an appliance boot the bootstrap ticket
 fields mean there is no sealed record (for example an unsealed diagnostic image), not
 that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 (`version`, `revision`, `os`, `arch`) and forwards `target.artifacts` and
-`target.api_version` when the target is reachable. Authenticated target health
+`target.api_version` when the target is reachable. Concurrent `Service.Health`
+observations and `Service.Status` target refreshes coalesce onto one in-flight
+target probe per target, and `Service.Status` reuses the target status observed
+by its connection refresh rather than issuing a duplicate `GET /v1/status`.
+Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
 `selected` and `generation`, and the host forwards them as `target.software`.
