@@ -66,11 +66,11 @@ class OwnershipTest(unittest.TestCase):
         self.assertIn('sources/misteross/boards/de25nano/pcp5', paths)
 
     def test_board_paths_add_to_the_core(self):
-        de25 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum', board='de25-nano'))
-        de10 = core_ownership.owned_paths(recipes.recipe_for('fes.spectrum'))
-        self.assertIn('sources/misteross/boards/de25nano/spectrum', de25)
-        self.assertNotIn('sources/misteross/boards/de25nano/spectrum', de10)
-        self.assertIn('sources/misteross/cores/fes-spectrum', de25)
+        de25 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest', board='de25-nano'))
+        de10 = core_ownership.owned_paths(recipes.recipe_for('fes.ramtest'))
+        self.assertIn('sources/misteross/boards/de25nano/ramtest', de25)
+        self.assertNotIn('sources/misteross/boards/de25nano/ramtest', de10)
+        self.assertIn('sources/misteross/cores/fes-ramtest', de25)
 
     def test_unknown_core_and_escaping_paths_are_refused(self):
         recipe = recipes.recipe_for('fes.menu')
