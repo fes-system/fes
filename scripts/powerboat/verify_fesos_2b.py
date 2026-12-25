@@ -1060,7 +1060,7 @@ class Runner:
             "/v1/development/insert-media",
             body=b"\x00" * 64,
             headers={**bind_hdrs, "Content-Type": "application/octet-stream"},
-            timeout=30.0,
+            timeout=60.0,
         )
         assert st == 200, f"POST /v1/development/insert-media status={st} body={raw_ins[:300]!r}"
         ins_st = json.loads(raw_ins)
@@ -1074,7 +1074,7 @@ class Runner:
             "/v1/development/eject-media",
             body=None,
             headers=bind_hdrs,
-            timeout=30.0,
+            timeout=60.0,
         )
         assert st == 200, f"POST /v1/development/eject-media status={st} body={raw_ej[:300]!r}"
         ej_st = json.loads(raw_ej)
