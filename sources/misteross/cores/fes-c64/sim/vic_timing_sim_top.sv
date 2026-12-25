@@ -33,7 +33,7 @@ module vic_timing_sim_top (
         ram_data <= memory[ram_addr];
     end
     c64_vic dut (
-        .clk_sys(clk_sys),.phi(phi),.cycle_clock(cycle_clock),.cpu_bus_data(8'ha5),
+        .clk_sys(clk_sys),.region(2'd0),.phi(phi),.cycle_clock(cycle_clock),.cpu_bus_data(8'ha5),
         .ba_n(ba_n),.pixel_clk(pixel_clk),.reset(reset),.cs(1'b1),
         .we(we),.reading(reading),.read_sample(read_sample),.addr(addr),.din(din),
         .dout(),.color_cs(1'b1),.color_addr(color_addr),

@@ -15,8 +15,8 @@ module ntsc_timing_sim_top (
     always @(posedge clk)
         memory_data <= address[15:3] == 13'h0ff ? 8'hc0 + {5'b0,address[2:0]} : 8'h00;
 
-    c64_vic #(.NTSC(1)) vic (
-        .clk_sys(clk), .phi(phi), .cycle_clock(phase), .cpu_bus_data(8'hff),
+    c64_vic vic (
+        .clk_sys(clk), .region(2'd1), .phi(phi), .cycle_clock(phase), .cpu_bus_data(8'hff),
         .ba_n(ba_n), .pixel_clk(clk), .reset(reset), .cs(1'b1), .we(we),
         .reading(1'b0), .read_sample(1'b0), .addr(addr), .din(din), .dout(dout),
         .color_cs(1'b0), .color_addr(10'd0), .color_din(8'd0), .color_we(1'b0),

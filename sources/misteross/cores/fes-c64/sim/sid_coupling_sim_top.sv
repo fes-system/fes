@@ -11,7 +11,7 @@ module sid_coupling_sim_top #(parameter bit PREPARE_PHASE=1'b0, parameter bit SE
  output wire [17:0] fade_count[0:2],
  output wire [2:0] rise
 );
- c64_sid #(.PREPARE_PHASE(PREPARE_PHASE),.SEQUENCE_VOICES(SEQUENCE_VOICES)) dut(.clk(clk),.reset(reset),.phi(phi),.cs(cs),.we(we),.addr(addr),.din(din),.dout(),.sample());
+ c64_sid #(.PREPARE_PHASE(PREPARE_PHASE),.SEQUENCE_VOICES(SEQUENCE_VOICES)) dut(.clk(clk),.sid_8580(1'b0),.reset(reset),.phi(phi),.cs(cs),.we(we),.addr(addr),.din(din),.dout(),.sample());
  for(genvar v=0;v<3;v=v+1) begin: observe
   if(PREPARE_PHASE)begin:prepare_check
    always @(posedge clk)

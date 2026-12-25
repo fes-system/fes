@@ -858,7 +858,7 @@ class Spec(unittest.TestCase):
                              "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos",
                              "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
                              "fes.media.spectrum-snapshot-plus3", "fes.machine.model"],
-            "fes.c64": [audio, "fes.media.c64-disk"],
+            "fes.c64": [audio, "fes.media.c64-disk", "fes.machine.model"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
             "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
@@ -905,6 +905,15 @@ class Spec(unittest.TestCase):
         # The kit takes a setting only while nothing runs.
         running = [s["cli"][0] if "cli" in s else "put" for s in steps if "put" in s or s.get("cli", [""])[0] in ("stop", "launch")]
         self.assertEqual(running, ["stop", "put", "launch"] * 3 + ["stop", "put"])
+
+    def test_c64_runs_as_every_model_and_is_put_back(self):
+        steps = conf.load_spec()["cores"]["fes.c64"]["steps"]
+        models = [s["put"]["machine_model"]["model"] for s in steps if "put" in s]
+        self.assertEqual(models, [1, 2, 3, 4, 5, 0])
+        self.assertIn("put", steps[-1], "the last step leaves the setup as a PAL C64")
+        # Each model proves its own clock: the SID pitch follows it.
+        tones = [s["name"] for s in steps if s.get("expect", {}).get("audio", {}).get("tone_hz")]
+        self.assertEqual(len(tones), 6)
 
     def test_put_is_the_body_of_an_api_step(self):
         for bad in ({"name": "a", "keys": ["p"], "put": {}}, {"name": "a", "api": "/api/v1/x", "put": "body"}):

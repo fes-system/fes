@@ -463,7 +463,7 @@ def scope_head():
     return probed(**{
         'fes.menu': {None: ids()},
         'fes.zx81': {None: ids()},
-        'fes.c64': {'pal': ids()},
+        'fes.c64': {'c64': ids()},
         'fes.atari-st': {'520st': ids()},
         'fes.pc386': {'486sx': ids(), '486dx': ids()},
         'fes.pcp5': {None: ids()},
@@ -491,7 +491,7 @@ class PrScopeTests(unittest.TestCase):
     def test_c64_cpu_change_plans_only_that_core(self):
         cpu = 'sources/misteross/boards/de25nano/c64/fes_de25_c64_standard.v'
         jobs, _ = self.jobs([cpu])
-        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'pal')])
+        self.assertEqual([(j['core_id'], j['model']) for j in jobs], [('fes.c64', 'c64')])
         # Shared scanout and fes-common ride along on the same PR and must not add cores.
         mixed, scope = self.jobs([
             cpu,
@@ -500,7 +500,7 @@ class PrScopeTests(unittest.TestCase):
             'sources/misteross/boards/de25nano/shared-rtl/fes_c64_core.v',
             'sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v',
             'sources/misteross/boards/de25nano/machine/board.py'])
-        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'pal')])
+        self.assertEqual([(j['core_id'], j['model']) for j in mixed], [('fes.c64', 'c64')])
         self.assertFalse(scope['capped'])
 
     def test_pcp5_core_rtl_only_plans_only_fes_pcp5(self):
@@ -540,7 +540,7 @@ class PrScopeTests(unittest.TestCase):
             'sources/misteross/boards/de25nano/pc386/build.py']
         jobs, scope = self.jobs(paths)
         self.assertEqual([(j['core_id'], j['model']) for j in jobs],
-                         [('fes.atari-st', '520st'), ('fes.c64', 'pal')])
+                         [('fes.atari-st', '520st'), ('fes.c64', 'c64')])
         self.assertTrue(scope['capped'])
         self.assertEqual(scope['cap'], 2)
         self.assertEqual(scope['dropped'], ['fes.pc386@486sx'])

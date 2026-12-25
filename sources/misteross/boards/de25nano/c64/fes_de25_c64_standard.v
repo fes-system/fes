@@ -151,7 +151,11 @@ module fes_de25_c64_standard #(
         display_index == MENU_CONTROL_CPU_HDMI_INDEX;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
-    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    // Its clear is built in logic: Quartus otherwise puts display_request on the
+    // register clears here and in the mailbox in opposite polarities, which
+    // signoff refuses (LNT-30023).
+    (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *) reg cpu_hdmi_resp_valid = 1'b0;
+    reg cpu_hdmi_resp_error = 1'b0;
     reg [15:0] cpu_hdmi_resp_data = 16'd0;
     always @(posedge machine_clk or negedge machine_reset_n) begin
         if (!machine_reset_n) begin
@@ -213,7 +217,7 @@ module fes_de25_c64_standard #(
     wire sdram_initialized;
     wire [15:0] sdram_writedata, sdram_readdata;
     wire [1:0] sdram_byteenable;
-    wire raw_pixel_valid, raw_frame_done;
+    wire raw_pixel_valid, raw_frame_done, raw_ntsc;
     wire [8:0] raw_pixel_x, raw_pixel_y;
     wire [3:0] raw_pixel_color;
     /* verilator lint_off PINCONNECTEMPTY */
@@ -222,7 +226,7 @@ module fes_de25_c64_standard #(
         .gpo(machine_gpo), .gpi(machine_gpi), .exec_reset(exec_reset),
         .raw_pixel_valid(raw_pixel_valid), .raw_pixel_x(raw_pixel_x),
         .raw_pixel_y(raw_pixel_y), .raw_pixel_color(raw_pixel_color),
-        .raw_frame_done(raw_frame_done),
+        .raw_frame_done(raw_frame_done), .raw_ntsc(raw_ntsc),
         .audio_sample(audio_sample), .display_request(display_request),
         .display_opcode(display_opcode), .display_index(display_index), .display_argument(display_argument),
         .display_response_valid(display_mux_response_valid),
@@ -251,26 +255,26 @@ module fes_de25_c64_standard #(
         .dq_i(dram_dq_i), .dq_o(dram_dq_o), .dq_oe(dram_dq_oe)
     );
 
-    // Colodore PAL 16-entry BGRX8888 palette matching c64_vic.v (PAL_VIDEO = 1).
-    function automatic [31:0] c64_palette_entry(input [3:0] index);
+    // The 16-entry BGRX8888 PAL and NTSC palettes of c64_vic.v.
+    function automatic [31:0] c64_palette_entry(input ntsc, input [3:0] index);
         begin
             case (index)
                 4'h0: c64_palette_entry = 32'h00000000;
                 4'h1: c64_palette_entry = 32'h00FFFFFF;
-                4'h2: c64_palette_entry = 32'h00813338;
-                4'h3: c64_palette_entry = 32'h0075CEC8;
-                4'h4: c64_palette_entry = 32'h008E3C97;
-                4'h5: c64_palette_entry = 32'h0056AC4D;
-                4'h6: c64_palette_entry = 32'h002E2C9B;
-                4'h7: c64_palette_entry = 32'h00EDF171;
-                4'h8: c64_palette_entry = 32'h008E5029;
-                4'h9: c64_palette_entry = 32'h00553800;
-                4'hA: c64_palette_entry = 32'h00C46C71;
-                4'hB: c64_palette_entry = 32'h004A4A4A;
-                4'hC: c64_palette_entry = 32'h007B7B7B;
-                4'hD: c64_palette_entry = 32'h00A9FF9F;
-                4'hE: c64_palette_entry = 32'h00706DEB;
-                default: c64_palette_entry = 32'h00B2B2B2;
+                4'h2: c64_palette_entry = ntsc ? 32'h007C352B : 32'h00813338;
+                4'h3: c64_palette_entry = ntsc ? 32'h005AA6B1 : 32'h0075CEC8;
+                4'h4: c64_palette_entry = ntsc ? 32'h00694185 : 32'h008E3C97;
+                4'h5: c64_palette_entry = ntsc ? 32'h005D8643 : 32'h0056AC4D;
+                4'h6: c64_palette_entry = ntsc ? 32'h00212E78 : 32'h002E2C9B;
+                4'h7: c64_palette_entry = ntsc ? 32'h00CFBE6F : 32'h00EDF171;
+                4'h8: c64_palette_entry = ntsc ? 32'h00894A26 : 32'h008E5029;
+                4'h9: c64_palette_entry = ntsc ? 32'h005B3300 : 32'h00553800;
+                4'hA: c64_palette_entry = ntsc ? 32'h00AF6459 : 32'h00C46C71;
+                4'hB: c64_palette_entry = ntsc ? 32'h00434343 : 32'h004A4A4A;
+                4'hC: c64_palette_entry = ntsc ? 32'h006B6B6B : 32'h007B7B7B;
+                4'hD: c64_palette_entry = ntsc ? 32'h00A0CB84 : 32'h00A9FF9F;
+                4'hE: c64_palette_entry = ntsc ? 32'h005665B3 : 32'h00706DEB;
+                default: c64_palette_entry = ntsc ? 32'h00959595 : 32'h00B2B2B2;
             endcase
         end
     endfunction
@@ -279,7 +283,7 @@ module fes_de25_c64_standard #(
     reg [119:0] cap_pack = 120'd0;
     reg         cap_line_we = 1'b0;
     reg [9:0]   cap_line_y = 10'd0;
-    reg [5:0]   cap_line_beat = 6'd0;
+    reg [4:0]   cap_line_beat = 5'd0;
     reg [127:0] cap_line_data = 128'd0;
     reg         cap_frame_done = 1'b0;
     reg [63:0]  machine_clocks = 64'd0;
@@ -293,18 +297,19 @@ module fes_de25_c64_standard #(
             end else begin
                 cap_line_we <= 1'b1;
                 cap_line_y <= {1'b0, raw_pixel_y};
-                cap_line_beat <= {1'b0, raw_pixel_x[8:4]};
+                cap_line_beat <= raw_pixel_x[8:4];
                 cap_line_data <= {4'd0, raw_pixel_color, cap_pack};
             end
         end
     end
 
+    wire frame_ntsc;
     wire [5:0] pal_beat;
     wire [127:0] pal_data = {
-        c64_palette_entry({pal_beat[1:0], 2'd3}),
-        c64_palette_entry({pal_beat[1:0], 2'd2}),
-        c64_palette_entry({pal_beat[1:0], 2'd1}),
-        c64_palette_entry({pal_beat[1:0], 2'd0})
+        c64_palette_entry(frame_ntsc, {pal_beat[1:0], 2'd3}),
+        c64_palette_entry(frame_ntsc, {pal_beat[1:0], 2'd2}),
+        c64_palette_entry(frame_ntsc, {pal_beat[1:0], 2'd1}),
+        c64_palette_entry(frame_ntsc, {pal_beat[1:0], 2'd0})
     };
 
     wire [27:0] raw_address, p0_address;
@@ -313,14 +318,15 @@ module fes_de25_c64_standard #(
     wire [127:0] raw_writedata, p0_writedata;
     wire [15:0] raw_byteenable, p0_byteenable;
 
-    fes_de25_raw_capture #(
-        .FRAME_WIDTH(384), .FRAME_HEIGHT(272),
+    fes_de25_raw_capture_dyn #(
         .CAPTURE_BASE(28'h000A0000), .SLOT_WORDS(28'h00020000),
-        .STRIDE_WORDS(16'd50), .PALETTE_WORDS(7'd4), .LINE_BEAT_BITS(5)
+        .STRIDE_WORDS(16'd50), .PALETTE_WORDS(7'd4), .LINE_BEAT_BITS(5), .META_BITS(1)
     ) raw_capture (
         .clk(machine_clk), .reset(p0_reset),
         .line_we(cap_line_we), .line_y(cap_line_y), .line_beat(cap_line_beat),
         .line_data(cap_line_data), .frame_done(cap_frame_done),
+        .frame_width(10'd384), .frame_height(raw_ntsc ? 10'd247 : 10'd272),
+        .frame_beats(5'd24), .frame_meta(raw_ntsc), .active_meta(frame_ntsc),
         .pal_beat(pal_beat), .pal_data(pal_data),
         .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .clocks(machine_clocks),

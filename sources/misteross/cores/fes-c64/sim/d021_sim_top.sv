@@ -13,7 +13,7 @@ module d021_sim_top(
  output wire [3:0] frame_ink
 );
  c64_machine machine(
-  .clk_sys(clk),.reset(reset),.keyboard_rows(144'd0),.controller_buttons(16'd0),
+  .clk_sys(clk),.reset(reset),.region(2'd0), .sid_8580(1'b0),.keyboard_rows(144'd0),.controller_buttons(16'd0),
   .media_write_addr(18'd0),.media_write_data(16'd0),.media_write_enable(2'd0),
   .disk_ready(1'b0),.slot1_response(28'd0),.slot2_response(28'd0),
   .slot1_request(),.slot2_request(),.video_clk(1'b0),.red(),.green(),.blue(),
