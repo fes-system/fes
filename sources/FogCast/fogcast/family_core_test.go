@@ -106,7 +106,7 @@ func (c *familyCoreClient) UpdateCoreSettings(ctx context.Context, n int64, r io
 }
 
 func (c *familyCoreClient) Health(context.Context) (protocol.Health, error) {
-	return protocol.Health{TargetID: strings.Repeat("a", 32)}, nil
+	return protocol.Health{APIVersion: "v1", TargetID: strings.Repeat("a", 32)}, nil
 }
 
 type familyCoreFixture struct {
@@ -344,5 +344,42 @@ func TestOldZX81TitleMovesToTheFamilyPackage(t *testing.T) {
 				t.Fatalf("moved ROM image starts %x, second part %x", got[0], got[8192])
 			}
 		})
+	}
+}
+
+func TestLaunchOnNamedKitPreparesTheTitleThere(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.zx81", protocol.MachineROMID, 8192)
+	named := &familyCoreClient{settings: map[string]protocol.MachineModelSettings{}, packageLibraryClient: f.client.packageLibraryClient}
+	f.targets = append(f.targets, TargetConfig{Name: "kit-b", Address: "192.0.2.2", Enabled: true})
+	f.targetClients["kit-b"] = named
+	tape, _, err := f.ImportCoreMedia(ctx, 64, bytes.NewReader(make([]byte, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := func() catalog.CoreEntry {
+		_, _ = f.LaunchOn(ctx, f.entry.GameID, "kit-b", nil)
+		entry, err := f.CoreEntry(ctx, f.entry.GameID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	if entry := launch(); entry.PackageID != f.family.PackageID {
+		t.Fatalf("title did not move: %+v", entry)
+	}
+	if _, err := f.SelectCoreEntryMedia(ctx, f.entry.GameID, f.family.PackageID, protocol.Zx81TapeUnit, "", protocol.CassetteRole, tape.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SetCoreEntryMediaName(ctx, f.entry.GameID, f.family.PackageID, protocol.Zx81TapeUnit, tape.MediaID, "zx80.o"); err != nil {
+		t.Fatal(err)
+	}
+	selected := f.client.settings[f.entry.GameID]
+	launch()
+	if got := named.settings[f.entry.GameID].Model; got != zx80Model {
+		t.Fatalf("launch left model %d on the named kit", got)
+	}
+	if f.client.settings[f.entry.GameID] != selected {
+		t.Fatal("launch changed the selected kit")
 	}
 }
