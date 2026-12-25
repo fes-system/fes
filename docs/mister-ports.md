@@ -192,6 +192,11 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
 `FES_PIN_TOKEN` with write access to fes-system/fes-distribution. Merge a sync PR with a merge commit.
 
+When a newer pin PR opens in fes-distribution, its `replaced-pins.yml` runs
+`scripts/replaced_pins.py` from the pinned fes and closes the bot's older ones
+for the same fork. A pin PR stays open if anyone but the bot committed to it,
+or if it has a lane label.
+
 From a fes checkout, with `FES_DISTRIBUTION` naming a fes-distribution checkout:
 
 ```sh
