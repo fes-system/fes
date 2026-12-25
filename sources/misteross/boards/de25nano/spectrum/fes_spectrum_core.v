@@ -47,7 +47,10 @@ module fes_spectrum_core #(
 );
     // Every model's ROMs in one image, in the page order of spectrum_rom.
     localparam [31:0] FIRMWARE_BYTES = 32'd163840;
-    wire machine_reset = exec_reset || reset_hold;
+    // Registered, so the machine's resets do not all hang on exec_reset, which
+    // signoff refuses (TMC-20602). derive.py splits it further in the machine.
+    (* preserve, dont_merge *) reg machine_reset = 1'b1;
+    always @(posedge clk_sys) machine_reset <= exec_reset || reset_hold;
     wire [31:0] mailbox_gpo, mailbox_gpi;
     wire [17:0] firmware_write_addr;
     wire [15:0] firmware_write_data;

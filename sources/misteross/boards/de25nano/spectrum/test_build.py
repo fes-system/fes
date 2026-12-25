@@ -21,7 +21,7 @@ derive = load("derive")
 
 
 class Derivations(unittest.TestCase):
-    def test_machine_gains_only_the_firmware_port(self):
+    def test_machine_gains_only_the_firmware_port_and_registered_resets(self):
         source = (SPECTRUM / "spectrum_machine.sv").read_bytes()
         result, record = derive.retarget_machine(source)
         self.assertNotIn(b"spectrum_rom", result)
@@ -32,7 +32,7 @@ class Derivations(unittest.TestCase):
         # Every other line of the DE10 machine is compiled as it is.
         kept = set(source.splitlines())
         added = [line for line in result.splitlines() if line not in kept]
-        self.assertEqual(len(added), 10)
+        self.assertEqual(len(added), 27)
 
     def test_a_changed_machine_is_refused(self):
         source = (SPECTRUM / "spectrum_machine.sv").read_bytes()
