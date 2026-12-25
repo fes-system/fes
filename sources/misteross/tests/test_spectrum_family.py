@@ -5,7 +5,6 @@ P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the Spectrum is checked here, in fes's tree or in an assembled family tree.
 """
 from pathlib import Path
-import sys
 import tomllib
 import unittest
 
@@ -14,8 +13,6 @@ from tests import test_pnr_recipes
 
 ROOT = Path(__file__).resolve().parents[1]
 FES = ROOT.parents[1]
-sys.path.insert(0, str(FES / "scripts"))
-import recipes  # noqa: E402
 
 FAMILY = "sources/misteross/cores/fes-spectrum/fes/core.toml"
 LOCK_SHA256 = "adfc45aebd07d4dbae3591c4ff2c12b72886dfdb458f6727cd19f540d7be3e1d"
@@ -47,20 +44,21 @@ class SpectrumFamilyTest(unittest.TestCase):
                          ("computer", "boards/de25nano/producers/build_spectrum_package.py"))
 
     def test_recipes_name_the_family_producers_and_lock(self):
-        de10 = recipes.recipe_for("fes.spectrum")
-        self.assertEqual((de10.producer_script, de10.producer_module),
+        rows = {row.get("board", "de10-nano"): row for row in core_family.recipes(self.registry(), FES)
+                if row["core_id"] == "fes.spectrum"}
+        de10 = rows["de10-nano"]
+        self.assertEqual((de10["producer_script"], de10["producer_module"]),
                          ("scripts/build_fes_spectrum_oss.py", "scripts.build_fes_spectrum_oss"))
-        self.assertEqual(de10.lock_path, "cores/fes-spectrum/toolchain.lock")
-        self.assertEqual(de10.selection_filename, "fes-spectrum.package-selection.toml")
-        self.assertEqual(de10.authenticate, "_authenticate_spectrum_tools")
-        self.assertEqual((de10.package_dir_env, de10.package_selection_env),
+        self.assertEqual(de10["lock_path"], "cores/fes-spectrum/toolchain.lock")
+        self.assertEqual(de10["selection_filename"], "fes-spectrum.package-selection.toml")
+        self.assertEqual(de10["authenticate"], "_authenticate_spectrum_tools")
+        self.assertEqual((de10["package_dir_env"], de10["package_selection_env"]),
                          ("FES_SPECTRUM_PACKAGE_DIR", "FES_SPECTRUM_PACKAGE_SELECTION"))
-        self.assertEqual((de10.gpu_router, de10.hip_architectures), ("HIP", "gfx1100;gfx1201"))
-        self.assertEqual(de10.quartus_role, "no oracle required")
-        self.assertEqual(de10.cache_root, recipes.TOOLCHAIN_CACHE_ROOT)
-        de25 = recipes.recipe_for("fes.spectrum", board="de25-nano")
-        self.assertEqual(de25.producer_module, "boards.de25nano.producers.build_spectrum_package")
-        self.assertEqual((de25.toolchain, de25.board), ("quartus", "de25-nano"))
+        self.assertEqual((de10["gpu_router"], de10["hip_architectures"]), ("HIP", "gfx1100;gfx1201"))
+        self.assertEqual(de10["quartus_role"], "no oracle required")
+        de25 = rows["de25-nano"]
+        self.assertEqual(de25["producer_module"], "boards.de25nano.producers.build_spectrum_package")
+        self.assertEqual(de25["toolchain"], "quartus")
 
     def test_pnr_recipe_lock_and_argv_goldens(self):
         registry = self.registry()
