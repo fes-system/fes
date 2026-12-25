@@ -194,10 +194,10 @@ records why ports are forks behind one versioned shell. The contract is
 - **SDRAM read capture.** Above those rates a controller's own registers
   cannot take `DRAM_DQ`: the chips hold the word for less time than the
   FPGA's pin delays spread over process, voltage and temperature, and the
-  boards differ on top (at Archie's 126 MHz, 4.9 ns against about 5.3 ns
-  before the board's share). A port that fast reads through
-  [`sys/fes_sdram_capture.v`](sys/fes_sdram_capture.v) instead. Its
-  fork changes three things, each marked `// FES:`:
+  boards differ on top. A port that fast reads through
+  [`sys/fes_sdram_capture.v`](sys/fes_sdram_capture.v) instead, up to about
+  117 MHz at CAS 3 ([why no faster](../../../../../docs/de25-sdram.md#with-the-read-timed)).
+  Its fork changes three things, each marked `// FES:`:
 
   1. its PLL gains an output at the controller's rate, with the phase the
      pins are sampled at;
@@ -238,9 +238,9 @@ records why ports are forks behind one versioned shell. The contract is
   ([`sys/altddio_out_cell.v`](sys/altddio_out_cell.v), staged as
   `sys/altddio_out.v`), as in the RAM tester's 126 MHz build; every other
   port keeps the fabric cell. A word read this way reaches the controller
-  later than upstream's own register would have it: at 126 MHz and CAS 3 the
-  fixture's hand-off is 5 clocks after READ where an upstream controller
-  reads at 4, so the fork's state machine waits one clock more.
+  later than upstream's own register would have it: at CAS 3 the fixture's
+  hand-off is 5 clocks after READ where an upstream controller reads at 4,
+  so the fork's state machine waits one clock more.
   `sim.py --capture` is its bench; the fixture is `sim/sdram_capture`.
 
   The PLL may be one the core retunes between NTSC and PAL (Mega Drive's
@@ -510,8 +510,8 @@ bursts of four) reading through `sys/fes_sdram_capture.v`, with the
 controller's clock, `DRAM_CLK` and the capture clock at their real phases and
 a chip model that drives each word when a real chip would, moved by the
 board's delays, and junk between words. The model also checks the power-up
-sequence, both mode registers, tRCD, tRAS, tRC, tRP, tWR and tRFC in clocks
-at 126 MHz, and that a refresh comes often enough. Two scans must match; a
+sequence, both mode registers, tRCD, tRAS, tRC, tRP, tWR and tRFC in clocks,
+and that a refresh comes often enough. Two scans must match; a
 second run with the chip's words a clock late must end in a mismatch. It then
 elaborates the whole fixture behind the shell. On a kit the fixture
 (`mister.sdram-capture`) scans the whole first chip for ever, about two

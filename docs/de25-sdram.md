@@ -105,10 +105,12 @@ by whole VCO periods and show the eye. No core trains its capture yet.
 
 ## 126 MHz CAS 3
 
-The fastest MiSTer SDRAM cores run 126 MHz at CAS 3 (Archie). On the DE25 it
+The fastest MiSTer SDRAM cores run 126 MHz at CAS 3 (Archie). On kit J8G it
 works on a fixed capture phase. The RAM tester's `fixed126c3` model passed six
-kit runs of four full 128 MiB scans in a row on kit J8G (22 December 2026)
-with this recipe:
+runs of four full 128 MiB scans in a row there (22 December 2026) with the
+recipe below. The other two kits get the word later
+([One kit is not enough](#one-kit-is-not-enough)) and have not been tried at
+this rate.
 
 - Capture the read on a second output of the machine clock's own PLL, set in
   the IP about 14.4 ns after the `DRAM_CLK` edge that launches the word
@@ -144,19 +146,27 @@ into the capture registers, so a port must still time its own read path.
 
 ### With the read timed
 
-A capture register in the fabric cannot pass the real read check at 126 MHz.
-The word is valid at the chip for tCK + tOH − tAC = 4.9 ns, and the pins'
-spread between corners is wider than that. Registers in the DQ pins' own
-input cells can: their path from the pad moves far less between corners.
-The MiSTer shell offers that capture to ports as
+A capture register in the fabric cannot pass the real read check much above
+90 MHz. The word is valid at the chip for tCK + tOH − tAC, which is 5.9 ns at
+112.5 MHz and CAS 3, and the pins' spread between corners and the boards' own
+delays take more than that. Registers in the DQ pins' own input cells can: their
+path from the pad moves only about 3 ns between corners. The MiSTer shell offers
+that capture to ports as
 [`sys/fes_sdram_capture.v`](../sources/misteross/boards/de25nano/mister_shell/README.md)
-(a `capture_clock` in the port's `fes/sdram.toml`), and its fixture
-`mister.sdram-capture` is the measured case:
+(a `capture_clock` in the port's `fes/sdram.toml`).
+
+With the board's 1.5 ns ([One kit is not enough](#one-kit-is-not-enough)) the
+setup and hold checks at the capture registers share about tCK − 7.5 ns: 1.4 ns at
+112.5 MHz, 1.1 ns at 116.7 MHz and 0.4 ns at 126 MHz. Fits of one design differ by
+up to 0.5 ns there, so at 126 MHz a build passes or fails by luck, and 117 MHz is
+about the most a port should plan with. The shell's fixture `mister.sdram-capture`
+ran at 126 MHz until its build missed that check by 0.139 ns (25 December 2026).
+It is the measured case at 112.5 MHz, faster than any port:
 
 - The 16 capture registers run on a second output of the controller's PLL,
-  the same 126 MHz set 7619 ps after the controller's clock in the IP. They
-  sample 11.59 ns after the `DRAM_CLK` edge that launches the word.
-- A register on the controller's clock takes the captured word 8.25 ns
+  the same 112.5 MHz set 7937 ps after the controller's clock in the IP. They
+  sample 12.38 ns after the `DRAM_CLK` edge that launches the word.
+- A register on the controller's clock takes the captured word 9.84 ns
   later (a setup multicycle of 2, hold multicycle 0). The word reaches the
   controller five clocks after the edge that puts READ on the pins, one
   clock later than a MiSTer controller's own register at CAS 3, so the
@@ -164,13 +174,13 @@ The MiSTer shell offers that capture to ports as
 - `DRAM_CLK` leaves through the pin's DDIO cell, as above.
 - Quartus solved the IOPLL as N = 1, M = 63, VCO 3150 MHz, which gives the
   read paths 0.060 ns of clock uncertainty.
-- The outputs have half a clock, 3.97 ns, to reach the chips. Against the
-  2.0 ns setup of the worst grade they missed by up to 0.14 ns; against the
-  fitted -6's 1.5 ns they pass, and the shell times a capture port's outputs
+- The outputs have half a clock to reach the chips. At 126 MHz, 3.97 ns, they
+  missed the 2.0 ns setup of the worst grade by up to 0.14 ns; against the
+  fitted -6's 1.5 ns they passed, and the shell times a capture port's outputs
   with that figure. Every other port keeps 2.0 ns.
 
-Worst slack over the four corners, Quartus Pro 26.3, in the build that was
-admitted with no unreviewed finding (23 December 2026):
+Worst slack over the four corners at 126 MHz, Quartus Pro 26.3, before the check
+had the board's 1.5 ns (23 December 2026):
 
 | Path | Setup | Hold |
 | --- | --- | --- |
@@ -180,11 +190,10 @@ admitted with no unreviewed finding (23 December 2026):
 | Commands and masks | +0.427 ns | +2.571 ns |
 | Write data | +0.430 ns | +0.656 ns |
 
-The read's worst setup was +0.696 ns in two earlier fits of the same design,
-so it moves by about 0.5 ns with placement. On kit J8G the fixture, which
-writes and reads back the whole first chip for ever in bursts of four, a
-scan about every two seconds, stayed green (every scan matching) for
-139 s or more, the whole of each run, in each of four runs.
+The read's worst setup was +0.696 ns in two earlier fits of the same design. On
+kit J8G the fixture at 126 MHz, which writes and reads back the whole first chip
+for ever in bursts of four, a scan about every two seconds, stayed green (every
+scan matching) for 139 s or more, the whole of each run, in each of four runs.
 
 ### On a PLL the core retunes
 

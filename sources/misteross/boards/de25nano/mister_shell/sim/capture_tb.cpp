@@ -4,23 +4,24 @@
 // against a model of the board's SDRAM chip that answers when a real one
 // would.
 //
-// Time runs in fiftieths of the controller's clock. The controller's clock
-// rises at tick 0 of each clock and DRAM_CLK, its inverse, at tick 25. The capture
-// clock rises at tick 48, as the fixture's PLL sets it (7619 ps of 7937). The
+// Time runs in 56ths of the controller's clock. The controller's clock rises
+// at tick 0 of each clock and DRAM_CLK, its inverse, at tick 28. The capture
+// clock rises at tick 50, as the fixture's PLL sets it (7937 ps of 8889). The
 // chip takes a command on DRAM_CLK's rising edge and drives each word of a
 // read from kDelay ticks after the DRAM_CLK edge that launches it (CAS
 // latency - 1 clocks after the READ, then one a clock) until kDelay ticks
 // after the next: the data sheet's window moved by the board's clock-out and
-// data-in delays, which the bench takes as 48 ticks (7.6 ns), the middle
+// data-in delays, which the bench takes as 50 ticks (7.9 ns), the middle
 // of what the build's timing analysis admits for this sample point. Outside a
 // word's window the pins carry a value no word has.
 //
 // The model checks the controller's use of the chip: the power-up sequence
 // and both mode registers, ACTIVE only on a closed bank and column commands
-// only on an open one, tRCD, tRAS, tRC, tRP, tWR and tRFC in clocks at
-// 126 MHz, a refresh often enough, and that DQ is never driven from both
-// ends. The bench then requires two matching scans (every word written and
-// read back as itself and as its complement) and a third begun.
+// only on an open one, tRCD, tRAS, tRC, tRP, tWR and tRFC in the controller's
+// own clock counts (enough up to 126 MHz), a refresh often enough, and that DQ
+// is never driven from both ends. The bench then requires two matching scans
+// (every word written and read back as itself and as its complement) and a
+// third begun.
 //
 // --late moves the chip's words a clock later. The run must then end in a
 // mismatch: it shows the bench would notice a capture that took the wrong
@@ -38,7 +39,7 @@
 
 namespace {
 constexpr unsigned kCasLatency = 3, kBurst = 4;
-constexpr int kTicks = 50, kDramRise = 25, kCaptureRise = 48, kCaptureFall = 23, kDelay = 48;
+constexpr int kTicks = 56, kDramRise = 28, kCaptureRise = 50, kCaptureFall = 22, kDelay = 50;
 // Clocks at 126 MHz for the IS42VM16320G-6 (parts.toml).
 constexpr int64_t kRcd = 3, kRas = 6, kRc = 8, kRp = 3, kWr = 2, kRfc = 11, kMrd = 2;
 constexpr int64_t kRefreshEvery = 200 + 64;

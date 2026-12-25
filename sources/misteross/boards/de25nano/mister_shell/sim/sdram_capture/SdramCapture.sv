@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // fes.mister-shell bench fixture: an upstream-shaped MiSTer emu whose only
-// work is an SDRAM scan at 126 MHz and CAS latency 3 through the shell's read
-// capture (rtl/scan.sv and sys/fes_sdram_capture.v): MiSTer's fastest SDRAM
-// rate (Archie), which a controller's own registers cannot take from the
-// DE25's pins (docs/de25-sdram.md). It writes and reads back the whole first
-// chip, over and over, with a new pattern each time.
+// work is an SDRAM scan at 112.5 MHz and CAS latency 3 through the shell's read
+// capture (rtl/scan.sv and sys/fes_sdram_capture.v): faster than any port, and
+// more than a controller's own registers can take from the DE25's pins
+// (docs/de25-sdram.md). It writes and reads back the whole first chip, over and
+// over, with a new pattern each time.
 //
 // It has upstream's hps_io, a 320x240 picture (blue until two scans have
 // matched, then green; red from the first mismatch on, for good, with state
@@ -28,8 +28,8 @@ assign {AUDIO_L, AUDIO_R, AUDIO_S, AUDIO_MIX} = '0;
 assign {SD_SCK, SD_MOSI, SD_CS, UART_RTS, UART_DTR, USER_OUT} = '0;
 assign ADC_BUS = 'Z;
 
-// outclk_0 is the SDRAM controller's 126 MHz, outclk_1 the capture's clock
-// (the same rate, 7619 ps later: fes/sdram.toml's capture_clock), and
+// outclk_0 is the SDRAM controller's 112.5 MHz, outclk_1 the capture's clock
+// (the same rate, 7937 ps later: fes/sdram.toml's capture_clock), and
 // outclk_2 42 MHz for hps_io and the picture.
 wire clk, clk_capture, clk_sys, locked;
 

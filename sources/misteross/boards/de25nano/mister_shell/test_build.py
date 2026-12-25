@@ -2283,7 +2283,7 @@ class SdramCaptureTest(unittest.TestCase):
                      "set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -setup -end 2 -from $sdram_capture -rise_to $sdram_controller",
                      "set_multicycle_path -hold -end 0 -from $sdram_capture -rise_to $sdram_controller",
-                     "sample 11.587 ns after that DRAM_CLK edge", "8.254 ns after the capture edge"):
+                     "sample 12.381 ns after that DRAM_CLK edge", "9.841 ns after the capture edge"):
             self.assertIn(line, read)
         # Nothing on the read is cut or bounded by hand.
         for banned in ("set_false_path", "set_max_delay", "set_min_delay", "set_clock_groups", "$sdram_data -rise_to "
