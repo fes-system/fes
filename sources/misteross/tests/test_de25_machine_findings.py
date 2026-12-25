@@ -524,6 +524,58 @@ class RetimedTensionProofTests(unittest.TestCase):
                 retimed_tension.retained_targets(selected)
 
 
+def check_min_scanout_frame_status(test, core, sdc_name):
+    """A min-scanout board's table reviews 0 or 1 rows of each frame-status flag (#548)."""
+    prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
+    sys_clock = 'pll_inst|iopll_0_outclk0'
+    underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+                 PIXEL, sys_clock, 'Asynchronous transfer', '']
+    started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
+               PIXEL, sys_clock, 'Asynchronous transfer', '']
+    shell = mf.table_module(mf.PORT_SHELL_TABLE, 'signoff_shell_frame_status_all')
+    rejected = {
+        'frame_complete_ok, not part of this review': [
+            prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
+            PIXEL, sys_clock, 'Asynchronous transfer', ''],
+        'the underflow flag without the display|memory hierarchy': [
+            prefix.replace('display|memory|', '') + 'frame_underflow_pix',
+            prefix.replace('display|memory|', '') + 'frame_underflow_cap',
+            PIXEL, sys_clock, 'Asynchronous transfer', ''],
+        'clocks reversed': [
+            prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
+            sys_clock, PIXEL, 'Asynchronous transfer', ''],
+        'a fitter duplicate, outside the named registers': [
+            prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
+            PIXEL, sys_clock, 'Asynchronous transfer', ''],
+    }
+    table = mf.bases(core)
+    by_name = {basis['name']: basis for basis in table.BASES}
+    for name in ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow'):
+        basis = by_name[name]
+        test.assertEqual(
+            (basis['rule'], basis['count'], basis['minimum'], basis['sdc']),
+            ('CDC-50001', 1, 0, table.MIN_SCANOUT_SDC),
+            (core, name),
+        )
+        test.assertEqual(basis['qualifier'], shell.MIN_SCANOUT_FRAME_STATUS, (core, name))
+    sdc = (ROOT / 'boards/de25nano' / sdc_name).read_text()
+    for rows in ([underflow], [started], [underflow, started]):
+        [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
+        groups = {group['name']: group['rows'] for group in entry['groups']}
+        test.assertEqual(groups['min-scanout-frame-underflow'], int(underflow in rows), core)
+        test.assertEqual(groups['min-scanout-frame-started-ok'], int(started in rows), core)
+        if 'window-base' in groups:
+            test.assertEqual(groups['window-base'], 0, core)
+    # Zero-violation PASS produces no CDC-50001 entry.
+    test.assertEqual(mf.review(report({}), sdc, table.BASES), [])
+    for label, row in rejected.items():
+        with test.subTest(core=core, label=label), test.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
+            mf.review(report({'CDC-50001': (CDC, [underflow, started, row])}), sdc, table.BASES)
+    with test.subTest(core=core, label='duplicate underflow row'), test.assertRaisesRegex(
+            mf.BuildError, 'min-scanout-frame-underflow covers 2 rows'):
+        mf.review(report({'CDC-50001': (CDC, [underflow, underflow])}), sdc, table.BASES)
+
+
 class MachineFindingsTests(unittest.TestCase):
     def window_base_rows(self):
         w = S.replace('system|', '') + 'window_control|'
@@ -1085,69 +1137,21 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual(TABLE.toggle_assignment(removed), ())
         self.assertIs(TABLE.select_bases(removed), TABLE.BASES)
 
-    def test_spectrum_and_c64_admit_the_scanout_frame_underflow_row(self):
+    def test_min_scanout_boards_admit_the_scanout_frame_underflow_row(self):
         """All remaining fes_de25_min_scanout boards review frame-status flags for 0 or 1 rows each.
 
         Quartus Pro 26.3 reports either, both, or neither of frame_started_ok and
         frame_underflow in CDC-50001 depending on fit/seed (#548, matching pc386 #504
         and mister_shell). clocks_min.sdc bounds both unconditionally.
         """
-        prefix = 'soc_inst|subsys_periph|fes_scanout|fes_scanout|display|memory|'
-        sys_clock = 'pll_inst|iopll_0_outclk0'
-        underflow = [prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
-                     PIXEL, sys_clock, 'Asynchronous transfer', '']
-        started = [prefix + 'frame_started_ok_pix', prefix + 'frame_started_ok_cap',
-                   PIXEL, sys_clock, 'Asynchronous transfer', '']
-        shell = mf.table_module(mf.PORT_SHELL_TABLE, 'signoff_shell_frame_status_all')
-        rejected = {
-            'frame_complete_ok, not part of this review': [
-                prefix + 'frame_complete_ok_pix', prefix + 'frame_complete_ok_cap',
-                PIXEL, sys_clock, 'Asynchronous transfer', ''],
-            'the underflow flag without the display|memory hierarchy': [
-                prefix.replace('display|memory|', '') + 'frame_underflow_pix',
-                prefix.replace('display|memory|', '') + 'frame_underflow_cap',
-                PIXEL, sys_clock, 'Asynchronous transfer', ''],
-            'clocks reversed': [
-                prefix + 'frame_underflow_pix', prefix + 'frame_underflow_cap',
-                sys_clock, PIXEL, 'Asynchronous transfer', ''],
-            'a fitter duplicate, outside the named registers': [
-                prefix + 'frame_underflow_pix~DUPLICATE', prefix + 'frame_underflow_cap',
-                PIXEL, sys_clock, 'Asynchronous transfer', ''],
-        }
         boards = (
             ('fes.c64', 'c64/c64-clocks.sdc'),
-            ('fes.spectrum', 'spectrum/spectrum-clocks.sdc'),
             ('fes.atari-st', 'atari-st/atari-st-clocks.sdc'),
             ('fes.pcxt-dos', 'pcxt/pcxt-clocks.sdc'),
             ('fes.ramtest', 'ramtest/managed/ramtest-clocks.sdc'),
         )
         for core, sdc_name in boards:
-            table = mf.bases(core)
-            by_name = {basis['name']: basis for basis in table.BASES}
-            for name in ('min-scanout-frame-started-ok', 'min-scanout-frame-underflow'):
-                basis = by_name[name]
-                self.assertEqual(
-                    (basis['rule'], basis['count'], basis['minimum'], basis['sdc']),
-                    ('CDC-50001', 1, 0, table.MIN_SCANOUT_SDC),
-                    (core, name),
-                )
-                self.assertEqual(basis['qualifier'], shell.MIN_SCANOUT_FRAME_STATUS, (core, name))
-            sdc = (ROOT / 'boards/de25nano' / sdc_name).read_text()
-            for rows in ([underflow], [started], [underflow, started]):
-                [entry] = mf.review(report({'CDC-50001': (CDC, rows)}), sdc, table.BASES)
-                groups = {group['name']: group['rows'] for group in entry['groups']}
-                self.assertEqual(groups['min-scanout-frame-underflow'], int(underflow in rows), core)
-                self.assertEqual(groups['min-scanout-frame-started-ok'], int(started in rows), core)
-                if 'window-base' in groups:
-                    self.assertEqual(groups['window-base'], 0, core)
-            # Zero-violation PASS produces no CDC-50001 entry.
-            self.assertEqual(mf.review(report({}), sdc, table.BASES), [])
-            for label, row in rejected.items():
-                with self.subTest(core=core, label=label), self.assertRaisesRegex(mf.BuildError, 'matches 0 bases'):
-                    mf.review(report({'CDC-50001': (CDC, [underflow, started, row])}), sdc, table.BASES)
-            with self.subTest(core=core, label='duplicate underflow row'), self.assertRaisesRegex(
-                    mf.BuildError, 'min-scanout-frame-underflow covers 2 rows'):
-                mf.review(report({'CDC-50001': (CDC, [underflow, underflow])}), sdc, table.BASES)
+            check_min_scanout_frame_status(self, core, sdc_name)
 
     def test_pc386_reviews_the_minimal_scanout_frame_status_flags(self):
         """pc386 reviews the frame-status flags as the shell does, 0 or 1 rows each.
