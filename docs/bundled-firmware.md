@@ -125,7 +125,8 @@ python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware
 It assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the
 one 12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
 [`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
-which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
+which takes a few minutes. An older `fes.zx81` package that takes an 8 KiB ROM
+gets the ZX81 part of the same image. The licence is GPL-2.0-or-later with the GPL-2.0
 text beside the image; `origins` and `sources` are the commit's assembler
 files, font and build scripts on GitHub, each with its SHA-256. The commit
 must be pushed, and the tree must match it, or nothing is staged. Publish the

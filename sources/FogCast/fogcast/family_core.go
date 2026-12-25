@@ -33,28 +33,32 @@ func familyModelFor(coreID string, next corepackage.Descriptor) (familyModel, bo
 
 // moveToFamilyCore moves a title of a retired single-machine core to the
 // installed family core before it starts. The old package still runs, so a
-// title that cannot move now starts as it always did.
-func (s *Service) moveToFamilyCore(ctx context.Context, entry catalog.CoreEntry) {
+// title that cannot move now starts as it always did. It returns the entry to
+// start.
+func (s *Service) moveToFamilyCore(ctx context.Context, entry catalog.CoreEntry) catalog.CoreEntry {
 	if _, ok := familyModels[entry.CoreID]; !ok || s.corePackages == nil {
-		return
+		return entry
 	}
 	current, err := s.installedCoreInspection(ctx, entry.PackageID)
 	if err != nil {
-		return
+		return entry
 	}
 	packages, err := s.corePackages.List(ctx)
 	if err != nil {
-		return
+		return entry
 	}
 	for _, next := range packages {
 		if _, ok := familyModelFor(entry.CoreID, next.Descriptor); !ok || next.Descriptor.Target != current.Descriptor.Target {
 			continue
 		}
-		if _, err := s.SelectCoreEntry(ctx, entry.GameID, entry.PackageID, next.PackageID); err != nil {
+		moved, err := s.SelectCoreEntry(ctx, entry.GameID, entry.PackageID, next.PackageID)
+		if err != nil {
 			log.Printf("title %s stays on %s: %v", entry.GameID, entry.CoreID, err)
+			return entry
 		}
-		return
+		return moved
 	}
+	return entry
 }
 
 // moveCoreEntryLocked saves the model on the kit, then moves the title. The
@@ -117,33 +121,33 @@ func (s *Service) movedEntryROM(ctx context.Context, entry catalog.CoreEntry, ol
 // zx80Model is the family model that loads .o files; the others load .p.
 const zx80Model = 1
 
-// pickModelForTape switches a family title to a machine that can load the tape
-// just chosen for it: a .o file needs the ZX80, a .p file any other model. The
-// tape stays chosen when the kit cannot take the setting now.
-func (s *Service) pickModelForTape(ctx context.Context, entry catalog.CoreEntry, unit uint8, name string) {
-	zx80 := protocol.AdmitZx80TapeMediaName(name)
-	if unit != protocol.Zx81TapeUnit || !zx80 && !protocol.AdmitTapeMediaName(name) {
-		return
+// pickModelForTape switches a family title to a machine that can load its
+// tape: a .o file needs the ZX80, a .p file any other model. It runs when the
+// tape is chosen and again at launch, since the kit may be away for the first.
+func (s *Service) pickModelForTape(ctx context.Context, entry catalog.CoreEntry) error {
+	tape, ok := entry.Slot(protocol.Zx81TapeUnit)
+	zx80 := protocol.AdmitZx80TapeMediaName(tape.Name)
+	if !ok || !zx80 && !protocol.AdmitTapeMediaName(tape.Name) {
+		return nil
 	}
 	inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
 	if err != nil || !protocol.DeclaresMachineModel(inspection.Descriptor) || !protocol.DeclaresZx81Tape(inspection.Descriptor) {
-		return
+		return nil
 	}
 	saved, err := s.CoreSettings(ctx, entry.GameID)
-	if err == nil {
-		if saved.MachineModel == nil || (saved.MachineModel.Model == zx80Model) == zx80 {
-			return
-		}
-		settings := *saved.MachineModel
-		settings.Model = 0
-		if zx80 {
-			settings.Model = zx80Model
-		}
-		_, err = s.SetCoreSettings(ctx, entry.GameID, protocol.CoreSettingsUpdate{
-			ExpectedPackageID: entry.PackageID, ExpectedRevision: saved.Revision, MachineModel: &settings,
-		})
-	}
 	if err != nil {
-		log.Printf("title %s keeps its model for tape %s: %v", entry.GameID, name, err)
+		return err
 	}
+	if saved.MachineModel == nil || (saved.MachineModel.Model == zx80Model) == zx80 {
+		return nil
+	}
+	settings := *saved.MachineModel
+	settings.Model = 0
+	if zx80 {
+		settings.Model = zx80Model
+	}
+	_, err = s.SetCoreSettings(ctx, entry.GameID, protocol.CoreSettingsUpdate{
+		ExpectedPackageID: entry.PackageID, ExpectedRevision: saved.Revision, MachineModel: &settings,
+	})
+	return err
 }

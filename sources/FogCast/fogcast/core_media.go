@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -191,7 +192,10 @@ func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expected
 	defer cancel()
 	entry, err := store.SetCoreEntryMediaName(ctx, gameID, expectedPackage, unit, mediaID, name)
 	if err == nil {
-		s.pickModelForTape(ctx, entry, unit, name)
+		// The tape stays chosen; the launch tries again.
+		if err := s.pickModelForTape(ctx, entry); err != nil {
+			log.Printf("title %s keeps its model for tape %s until it starts: %v", gameID, name, err)
+		}
 	}
 	return entry, mapCoreMediaError(err)
 }

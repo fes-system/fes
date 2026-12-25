@@ -198,7 +198,10 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, canonicalError(protocol.CodeInternal, nil)
 	}
 	if !directDisc && target == "" {
-		s.moveToFamilyCore(ctx, entry)
+		entry = s.moveToFamilyCore(ctx, entry)
+		if err := s.pickModelForTape(ctx, entry); err != nil {
+			return protocol.CachedLaunchResponse{}, err
+		}
 	}
 	snap, err := s.captureLaunchSnapshot(gameID, target)
 	if err != nil {

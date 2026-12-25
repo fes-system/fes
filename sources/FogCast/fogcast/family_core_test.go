@@ -297,3 +297,42 @@ func TestTapeFilePicksAModelThatLoadsIt(t *testing.T) {
 		expected = tape.MediaID
 	}
 }
+
+func TestLaunchPicksTheModelTheKitMissed(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.ts1000", "ts1000-firmware", 8192)
+	f.moveToFamilyCore(ctx, f.entry)
+	tape, _, err := f.ImportCoreMedia(ctx, 64, bytes.NewReader(make([]byte, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SelectCoreEntryMedia(ctx, f.entry.GameID, f.family.PackageID, protocol.Zx81TapeUnit, "", protocol.CassetteRole, tape.MediaID); err != nil {
+		t.Fatal(err)
+	}
+	f.client.refuse = true
+	if _, err := f.SetCoreEntryMediaName(ctx, f.entry.GameID, f.family.PackageID, protocol.Zx81TapeUnit, tape.MediaID, "zx80.o"); err != nil {
+		t.Fatalf("the tape was not kept: %v", err)
+	}
+	if _, err := f.LaunchOn(ctx, f.entry.GameID, "", nil); err == nil || f.client.settings[f.entry.GameID].Model != 2 {
+		t.Fatalf("launch with an unsaved model: %v", err)
+	}
+	f.client.refuse = false
+	_, _ = f.LaunchOn(ctx, f.entry.GameID, "", nil)
+	if got := f.client.settings[f.entry.GameID].Model; got != zx80Model {
+		t.Fatalf("launch left model %d", got)
+	}
+}
+
+func TestOldZX81PackageTakesItsPartOfTheBundledImage(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.zx81", protocol.MachineROMID, 8192)
+	f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", protocol.MachineROMID, familyImage(0x11, 0x22)), "")
+	selected, data, err := f.readCoreEntryROM(ctx, f.entry, f.old.Descriptor)
+	if err != nil || !selected.BundledDefault || !bytes.Equal(data, bytes.Repeat([]byte{0x11}, 8192)) {
+		t.Fatalf("old package ROM: %+v, %d bytes, %v", selected, len(data), err)
+	}
+	list, err := f.BundledFirmware(ctx)
+	if err != nil || len(list.Firmware) != 1 || !list.Firmware[0].FitsInstalled || list.Firmware[0].Size != protocol.Zx81FamilyROMBytes {
+		t.Fatalf("bundled firmware = %+v, %v", list.Firmware, err)
+	}
+}
