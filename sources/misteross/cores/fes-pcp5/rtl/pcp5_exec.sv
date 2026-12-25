@@ -315,7 +315,10 @@ module pcp5_exec #(
     // reversed reads can wrap the effective offset on the first beat.
     // The wrapper consumes this registered range only for a bounded request.
     // FLDENV checks the complete image; FNSTENV checks individual fields.
-    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address : fp_beat_offset;
+    // By then the operand is prepared, so the check starts from the latched
+    // address and never waits for live address generation.
+    assign bounded_offset = fp_latched_span == SPAN_ENV ? fp_latched_address :
+                            fp_latched_address + {27'd0,fp_beat,2'd0};
     assign bounded_size = fp_latched_span == SPAN_ENV ? 7'd28 :
                          fp_latched_span == SPAN_QWORD && fp_word == 0 ? 7'd8 :
                          fp_latched_span == SPAN_WORD || (fp_latched_span == SPAN_QWORD && fp_word == 2) ? 7'd2 : 7'd4;
@@ -1141,6 +1144,7 @@ module pcp5_exec #(
         assert (!(uv_early && store_send));
         assert (!(x87_early && store_send));
         assert (!store_send || fp_geometry.complete);
+        assert (!(bounded_x87 && fp_mem_valid) || (wide_operand_active && fp_operand_address == fp_latched_address));
         // The saved bytes are the ones the head still holds.
         assert (!fp_head || !fp_geometry.complete || (fp_geometry.opcode == fp_bytes[7:0] &&
                 (fp_geometry.is_wait || fp_geometry.modrm == fp_bytes[15:8]) &&

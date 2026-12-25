@@ -18,6 +18,10 @@ BRINGUP = {'c0': 51, 'pll_ip': 'machine_pll_bringup.ip',
 C48 = {'c0': 48, 'pll_ip': 'machine_pll_c48.ip',
        'pll_ip_sha256': 'f2397073df9ddb22712ef6a88f8eb84a21eaf55dd4123198dc09b511245813fa',
        'parent_sha256': 'f6018116c9de74b5f7ed360555e6e5cfe1404a7ad5ef4d90903dd1bc8c151d22'}
+# The next rung: C0=45, 69.629630 MHz.
+C45 = {'c0': 45, 'pll_ip': 'machine_pll_c45.ip',
+       'pll_ip_sha256': '04d612964fbd82fa0545d160d2feb84414784896a65ecbd8f8aceaebc3f0a442',
+       'parent_sha256': None}
 # Keep the audio master and VCO fixed. C0=31 is the slowest integer
 # divider at or above 100 MHz (101.075269 MHz versus 97.916667 at C0=32).
 TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
@@ -25,7 +29,7 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # Pro 26.3 generated the same reviewed window body and ten
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
-PRIVATE_PROFILES = {'bringup': BRINGUP, 'c48': C48, 'target100': TARGET100}
+PRIVATE_PROFILES = {'bringup': BRINGUP, 'c48': C48, 'c45': C45, 'target100': TARGET100}
 # The fes.pcp5 package's clock profile.
 PACKAGE_PROFILE = 'c48'
 # The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
