@@ -4,12 +4,14 @@ This file moves with the family. fes's tests check the registry, recipe and
 P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the Spectrum is checked here, in fes's tree or in an assembled family tree.
 """
+import hashlib
+import json
 from pathlib import Path
 import tomllib
 import unittest
 
 from scripts import core_family, pnr_recipe
-from tests import test_pnr_recipes
+from tests import test_de25_async_inputs, test_de25_machine_findings, test_pnr_recipes
 
 ROOT = Path(__file__).resolve().parents[1]
 FES = ROOT.parents[1]
@@ -67,6 +69,27 @@ class SpectrumFamilyTest(unittest.TestCase):
         test_pnr_recipes.check_lock(self, entry, LOCK_SHA256)
         test_pnr_recipes.check_goldens(self, "fes.spectrum", RECIPE_SHA256, ARGV_SHA256, ARGV_MATRIX_SHA256)
         self.assertEqual(pnr_recipe.recipe_for("fes.spectrum")["backend"], "HIP")
+
+    def test_signoff_table_reviews_the_min_scanout_frame_status_rows(self):
+        test_de25_machine_findings.check_min_scanout_frame_status(
+            self, "fes.spectrum", "spectrum/spectrum-clocks.sdc")
+
+
+class SpectrumAsyncInputTest(unittest.TestCase):
+    setUp = test_de25_async_inputs.AsyncInputBindingTests.setUp
+
+    def test_binds_to_the_spectrum_computer_recipe(self):
+        record = json.dumps({'format': 1, 'recipe':
+            'boards/de25nano/producers/build_spectrum_package.py', 'revision': 'a' * 40,
+            'parameters': {'core_id': 'fes.spectrum'}}).encode()
+        identity = hashlib.sha256(record).hexdigest()[:32]
+        (self.root / 'build-inputs.json').write_bytes(record)
+        (self.hps / 'inputs.json').write_text(json.dumps({
+            'fes_revision': 'a' * 40, 'computer': {'build_id': identity}}))
+
+        result = test_de25_async_inputs.async_inputs.bindings(self.fit)
+
+        self.assertEqual(result['build_record_sha256'], hashlib.sha256(record).hexdigest())
 
 
 if __name__ == "__main__":

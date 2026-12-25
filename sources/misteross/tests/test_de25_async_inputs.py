@@ -25,19 +25,6 @@ class AsyncInputBindingTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(('fixture: ' + name).encode())
 
-    def test_spectrum_binds_to_the_spectrum_computer_recipe(self):
-        record = json.dumps({'format': 1, 'recipe':
-            'boards/de25nano/producers/build_spectrum_package.py', 'revision': 'a' * 40,
-            'parameters': {'core_id': 'fes.spectrum'}}).encode()
-        identity = hashlib.sha256(record).hexdigest()[:32]
-        (self.root / 'build-inputs.json').write_bytes(record)
-        (self.hps / 'inputs.json').write_text(json.dumps({
-            'fes_revision': 'a' * 40, 'computer': {'build_id': identity}}))
-
-        result = async_inputs.bindings(self.fit)
-
-        self.assertEqual(result['build_record_sha256'], hashlib.sha256(record).hexdigest())
-
     def test_ramtest_accepts_only_its_own_review_recipe(self):
         record = {'format': 1, 'recipe': 'boards/de25nano/producers/build_ramtest_package.py',
                   'revision': 'a' * 40, 'parameters': {
