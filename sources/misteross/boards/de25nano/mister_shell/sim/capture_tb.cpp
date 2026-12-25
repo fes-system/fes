@@ -4,14 +4,14 @@
 // against a model of the board's SDRAM chip that answers when a real one
 // would.
 //
-// Time runs in tenths of the controller's clock. The controller's clock rises
-// at tick 0 of each clock and DRAM_CLK, its inverse, at tick 5. The capture
-// clock rises at tick 8, as the fixture's PLL sets it (6349 ps of 7937). The
+// Time runs in fiftieths of the controller's clock. The controller's clock
+// rises at tick 0 of each clock and DRAM_CLK, its inverse, at tick 25. The capture
+// clock rises at tick 48, as the fixture's PLL sets it (7619 ps of 7937). The
 // chip takes a command on DRAM_CLK's rising edge and drives each word of a
 // read from kDelay ticks after the DRAM_CLK edge that launches it (CAS
 // latency - 1 clocks after the READ, then one a clock) until kDelay ticks
 // after the next: the data sheet's window moved by the board's clock-out and
-// data-in delays, which the bench takes as eight ticks (6.3 ns), the middle
+// data-in delays, which the bench takes as 48 ticks (7.6 ns), the middle
 // of what the build's timing analysis admits for this sample point. Outside a
 // word's window the pins carry a value no word has.
 //
@@ -38,7 +38,7 @@
 
 namespace {
 constexpr unsigned kCasLatency = 3, kBurst = 4;
-constexpr int kTicks = 10, kDramRise = 5, kCaptureRise = 8, kCaptureFall = 3;
+constexpr int kTicks = 50, kDramRise = 25, kCaptureRise = 48, kCaptureFall = 23, kDelay = 48;
 // Clocks at 126 MHz for the IS42VM16320G-6 (parts.toml).
 constexpr int64_t kRcd = 3, kRas = 6, kRc = 8, kRp = 3, kWr = 2, kRfc = 11, kMrd = 2;
 constexpr int64_t kRefreshEvery = 200 + 64;
@@ -181,7 +181,7 @@ int main(int argc, char** argv)
 	const bool late = argc > 1 && std::strcmp(argv[1], "--late") == 0;
 	Vcapture_bench t;
 	Chip chip;
-	chip.delay_ticks = late ? 8 + kTicks : 8;
+	chip.delay_ticks = late ? kDelay + kTicks : kDelay;
 	t.clk = t.clk_capture = 0;
 	t.reset = 1;
 	bool last_dram = false;

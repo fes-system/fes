@@ -89,9 +89,12 @@ CAS 2 and 6 ns at CAS 3, tOH 2.1 ns). Rescaled to the -6 figures, which add
 | 150 MHz CAS 3 | 3.7 ns | about −1.6 ns by the same spread | not fitted; cannot close with a fixed phase |
 | 166.667 MHz CAS 3 | 3.0 ns | about −2.3 ns by the same spread | not fitted; cannot close with a fixed phase |
 
-The rescaled windows are arithmetic on measured fits, not new fits. CAS 3 at
-150 MHz has CAS 2 at 100 MHz's 20 ns read latency, but a narrower window, so
-it is no stand-in. A fixed
+The rescaled windows are arithmetic on measured fits, not new fits. They leave
+out what the boards add
+([One kit is not enough](#one-kit-is-not-enough)): with the 1.5 ns that the
+MiSTer shell's check counts for it, 85.909 MHz CAS 2 does not close either.
+CAS 3 at 150 MHz has CAS 2 at 100 MHz's 20 ns read latency, but a narrower
+window, so it is no stand-in. A fixed
 capture phase cannot cover a spread wider than the valid time, so the chip's
 100 MHz CAS 2 and 166 MHz CAS 3 need a capture that follows the board: a
 clock looped back from `DRAM_CLK`, or a capture phase trained per kit at run
@@ -151,9 +154,9 @@ The MiSTer shell offers that capture to ports as
 `mister.sdram-capture` is the measured case:
 
 - The 16 capture registers run on a second output of the controller's PLL,
-  the same 126 MHz set 6349 ps after the controller's clock in the IP. They
-  sample 10.32 ns after the `DRAM_CLK` edge that launches the word.
-- A register on the controller's clock takes the captured word 9.52 ns
+  the same 126 MHz set 7619 ps after the controller's clock in the IP. They
+  sample 11.59 ns after the `DRAM_CLK` edge that launches the word.
+- A register on the controller's clock takes the captured word 8.25 ns
   later (a setup multicycle of 2, hold multicycle 0). The word reaches the
   controller five clocks after the edge that puts READ on the pins, one
   clock later than a MiSTer controller's own register at CAS 3, so the
@@ -242,14 +245,16 @@ At 7.2 ns the word is taken 11.85 ns after that edge in NTSC and 11.93 ns in PAL
 That is 1.2 ns later than the latest read that still got a wrong word, and 1.1 ns
 before the earliest time the next word can replace it.
 
-So for a port that reads the SDRAM through the capture registers:
+So for a port that reads the board SDRAM:
 
 - Test it on every DE25 kit, not on one.
-- Leave at least 1.5 ns of setup slack at `DRAM_DQ`. A read through registers in
-  the fabric has more delay inside the FPGA, which the slow corners overstate at
-  room temperature, so there the same slack hides more.
+- The MiSTer shell's setup check adds 1.5 ns to tAC (`SDRAM_BOARD_NS`): the 1 ns
+  above and a reserve. A read as early as the Mega Drive's first one now fails
+  its build. Hold is checked without it, because J8G's word is not late. The RAM
+  tester and the native cores have constraints of their own and don't have it.
 
-Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock:
+Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock,
+before the check had the board's 1.5 ns:
 
 | Path | Setup | Hold |
 | --- | --- | --- |
@@ -267,11 +272,12 @@ Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock:
 - The managed DE25 RAM tester (`ramtest_managed/build.py`, `READ_WINDOW_PS`)
   and the MiSTer shell (`mister_shell/build.py`, `SDRAM_CAS` and
   `SDRAM_TOH_NS`) constrain `DRAM_DQ` with the -6 tAC and tOH. Their tests
-  keep them equal to `parts.toml`. The shell refuses a port controller clock
-  above 100 MHz at CAS 2 or 166.667 MHz at CAS 3. The outputs' setup is 1.5 ns
-  in the RAM tester's SDC and, for a port read through the shell's capture,
-  in `mister_shell/build.py` (`SDRAM_CAPTURE_SETUP_NS`); the shell's SDC
-  keeps the worst grade's 2.0 ns for its other ports.
+  keep them equal to `parts.toml`. The shell adds the board's share
+  (`SDRAM_BOARD_NS`) and refuses a port controller clock above 100 MHz at
+  CAS 2 or 166.667 MHz at CAS 3. The outputs' setup is 1.5 ns in the RAM
+  tester's SDC and, for a port read through the shell's capture, in
+  `mister_shell/build.py` (`SDRAM_CAPTURE_SETUP_NS`); the shell's SDC keeps
+  the worst grade's 2.0 ns for its other ports.
 - MiSTer ports describe their controller's read in
   their fork's `fes/sdram.toml` ([MiSTer ports](mister-ports.md), the
   [shell README](../sources/misteross/boards/de25nano/mister_shell/README.md));

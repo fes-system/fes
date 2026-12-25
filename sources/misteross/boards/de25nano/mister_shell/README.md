@@ -174,26 +174,29 @@ records why ports are forks behind one versioned shell. The contract is
 
   `build.py` writes the read's constraints from it after the shell's: the
   chips' access time for that CAS latency (tAC <= 8 ns at 2, 5.5 ns at 3, and
-  tOH >= 2.5 ns, the board's IS42VM16320G-6; see
-  [DE25 board SDRAM](../../../../../docs/de25-sdram.md)) on `DRAM_DQ`, and the
-  multicycle to the capture edge on the controller clock (DRAM_CLK's master),
-  only for registers on that edge. It refuses a port that drives `SDRAM_*`
-  without a table, a table for a core that ties them off, and a controller
-  clock faster than the chips allow at its CAS latency (100 MHz at 2,
-  166.667 MHz at 3) in any PLL setting. The table's digest is the build parameter
-  `port_sdram_sha256`. Upstream controllers take the word `cas_latency + 1`
-  clocks after READ (SNES and NES: 3 at CAS 2). The hold check stays at the
-  capture edge against the next DRAM_CLK edge's word (hold multicycle 0).
+  tOH >= 2.5 ns, the board's IS42VM16320G-6) on `DRAM_DQ`, 1.5 ns more than
+  tAC for the board (`SDRAM_BOARD_NS`: on two of the three kits the word comes
+  later than the analysis says, see
+  [DE25 board SDRAM](../../../../../docs/de25-sdram.md#one-kit-is-not-enough)),
+  and the multicycle to the capture edge on the controller clock (DRAM_CLK's
+  master), only for registers on that edge. It refuses a port that drives
+  `SDRAM_*` without a table, a table for a core that ties them off, and a
+  controller clock faster than the chips allow at its CAS latency (100 MHz at
+  2, 166.667 MHz at 3) in any PLL setting. The table's digest is the build
+  parameter `port_sdram_sha256`. Upstream controllers take the word
+  `cas_latency + 1` clocks after READ. The hold check stays at the capture
+  edge against the next DRAM_CLK edge's word (hold multicycle 0).
   Measured on the DE25 (December 2026, Quartus Pro 26.3), the forwarded
-  clock's pin delay moves about 3 ns between the slow and fast corners. An
-  upstream-shaped CAS 2 read at 85.909 MHz closes with +0.07 ns setup
-  (Slow 100C) and +0.10 ns hold (Fast 0C); NES at CAS 3 with +1.11 / +0.33.
-  At 100 MHz CAS 2 has no window. STA decides, and nothing is relaxed.
-- **SDRAM read capture.** Above about 100 MHz at CAS 3 a controller's own
-  registers cannot take `DRAM_DQ`: the chips hold the word for less time than
-  the FPGA's pin delays spread over process, voltage and temperature (at
-  Archie's 126 MHz, 4.9 ns against about 5.3 ns). A port that fast reads
-  through [`sys/fes_sdram_capture.v`](sys/fes_sdram_capture.v) instead. Its
+  clock's pin delay moves about 3 ns between the slow and fast corners. A
+  controller's own registers can take the word up to about 75 MHz at CAS 2
+  and 90 MHz at CAS 3 (NES: 85.909 MHz at CAS 3). STA decides, and nothing
+  is relaxed.
+- **SDRAM read capture.** Above those rates a controller's own registers
+  cannot take `DRAM_DQ`: the chips hold the word for less time than the
+  FPGA's pin delays spread over process, voltage and temperature, and the
+  boards differ on top (at Archie's 126 MHz, 4.9 ns against about 5.3 ns
+  before the board's share). A port that fast reads through
+  [`sys/fes_sdram_capture.v`](sys/fes_sdram_capture.v) instead. Its
   fork changes three things, each marked `// FES:`:
 
   1. its PLL gains an output at the controller's rate, with the phase the

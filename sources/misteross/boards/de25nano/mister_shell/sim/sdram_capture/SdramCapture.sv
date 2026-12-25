@@ -29,7 +29,7 @@ assign {SD_SCK, SD_MOSI, SD_CS, UART_RTS, UART_DTR, USER_OUT} = '0;
 assign ADC_BUS = 'Z;
 
 // outclk_0 is the SDRAM controller's 126 MHz, outclk_1 the capture's clock
-// (the same rate, 6349 ps later: fes/sdram.toml's capture_clock), and
+// (the same rate, 7619 ps later: fes/sdram.toml's capture_clock), and
 // outclk_2 42 MHz for hps_io and the picture.
 wire clk, clk_capture, clk_sys, locked;
 
