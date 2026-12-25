@@ -112,7 +112,7 @@ MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.
 # The Amigas are a native core family (docs/native-core-repos.md): their pins and PLL
 # IPs are in fes-amiga and are in this tree only when it is assembled. One file holds
 # every model's.
-AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200')
+AMIGA_CORES = tuple('fes.amiga' + machine + standard for machine in ('', '-500plus', '-600', '-1200', '-cd32')
                     for standard in ('', '-ntsc'))
 PER_MODEL_PLLS = {**dict.fromkeys(AMIGA_CORES, 'boards/de25nano/amiga/model_clocks.py'),
                   'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
