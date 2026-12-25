@@ -367,12 +367,12 @@ def fesos_input(path):
 # build_fes_* package producer classifier.
 CORES = ('application', 'pong', 'zx81', 'coleco', 'sg1000', 'sms', 'apple2', 'c64', 'spectrum', 'menu', 'z80', 'm68000', 'atari-st', 'ramtest', 'riscv', 'pcxt',
          'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-         'de25-combined')
+         'de25-combined', 'm68070')
 # Simulations with runtime inputs: a runtime change selects them without the
 # fpga lane, whose producer suites it does not need.
 RUNTIME_SIMULATION_CORES = frozenset({'de25-combined'})
 SIMULATION_ONLY_CORES = frozenset({'application', 'z80', 'm68000', 'pc286', 'pc386', 'pcp5', 'de25-x87', 'de25-ramtest', 'de25-clktest', 'clock', 'sh4', 'sdram',
-                                   'de25-combined'})
+                                   'de25-combined', 'm68070'})
 # The bench of the DE25 combined ZX81 client proof and the ZX81's own RTL. The
 # nightly covers the shared Z80 it also compiles.
 DE25_COMBINED_PROOF_ROOTS = tuple('sources/misteross/' + root for root in (
@@ -846,6 +846,8 @@ def fpga_cores(path):
             if name in ('sim/sdram/fes_sdram_chip.v', 'sim/sdram/fes_sdram_bench.v'):
                 return ('sdram', 'ramtest', 'sh4'), 'shared SDRAM timing model and its simulation consumers'
             return ('sdram', 'ramtest'), 'shared SDRAM controller, its bench and the DE10 RAM tester'
+        if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'm68070':
+            return ('m68070',), 'original SCC68070 CPU and its bench'
         if len(parts) >= 4 and parts[1] == 'fes-common' and parts[2] in ('rtl', 'sim') and parts[3] == 'clock':
             name = '/'.join(parts[2:])
             if name in ('rtl/clock/fes_dps_hvio_avl.v', 'rtl/clock/fes_clock_cascade_ctrl.v', 'rtl/clock/fes_hvio_cdiv_mod.v',
@@ -911,9 +913,11 @@ def fpga_cores(path):
         if parts[1] == 'sim_fes_pc386.py':
             return ('pc386', 'pcp5'), 'AT simulation sources, firmware and DOS image'
         if parts[1] in ('sim_fes_application.py', 'sim_fes_menu.py', 'sim_fes_z80.py', 'sim_fes_riscv.py', 'sim_fes_pcxt.py',
-                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py'):
+                        'sim_fes_ramtest.py', 'sim_fes_sdram.py', 'sim_fes_clock.py', 'sim_fes_m68070.py'):
             core = parts[1][len('sim_fes_'):-len('.py')]
             return (core,), core + ' simulation recipe'
+        if parts[1] == 'fes_68070_oracle.py':
+            return ('m68070',), 'SCC68070 lockstep oracle provisioning'
         if parts[1] in ('pcxt_bios.py', 'build_fes_xt_bios.py', 'sim_fes_pcxt_fdc.py', 'sim_fes_pcxt_write.py',
                          'sim_fes_pcxt_dos.py', 'sim_fes_pcxt_media.py', 'sim_fes_pcxt_media_diag.py',
                          'sim_fes_pcxt_mailbox.py', 'build_pcxt_freedos_image.py', 'pcxt_acceptance_media.py'):
@@ -978,6 +982,10 @@ BENCH_INPUTS = {
         'fes_clock_cascade_ctrl.v', 'fes_hvio_cdiv_mod.v', 'fes_dps_frac_stepper.v',
         'fes_dps_hvio_avl.v', 'fes_pll_reconfig_hvio.v', 'fes_dps_native_phy.v',
         'fes_clock_measure.v')),
+    'm68070': frozenset({COMMON + 'rtl/m68070/' + name for name in (
+        'fes_68070_cpu.sv', 'fes_68070.sv', 'fes_68070_onchip.sv', 'fes_68070_timer.sv', 'fes_68070_uart.sv',
+        'fes_68070_i2c.sv', 'fes_68070_dma.sv')} | {
+        COMMON + 'sim/m68070/cpu_tb.cpp', COMMON + 'sim/m68070/part_tb.cpp'}),
 }
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
