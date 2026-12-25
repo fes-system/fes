@@ -310,8 +310,10 @@ the rest of a burst earlier than the bench does. A PSX controller gave the CPU
 the first word of a cache line two clocks before upstream does. The bench, which
 read each line from front to back, found every word right, and the console stayed
 black: the CPU also jumps from a line's first word to its last, which was not in
-the cache yet. So run a changed controller under the core's own CPU as well, with
-jumps inside a line.
+the cache yet
+([record](validation/2026-12-25-de25-port-kit-tests/summary.md#psx-black-with-the-first-row-timing)).
+So run a changed controller under the core's own CPU as well, with jumps inside a
+line.
 
 ## Where the figures live
 
