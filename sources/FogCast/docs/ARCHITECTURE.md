@@ -3357,7 +3357,10 @@ updates and target renames preserve it. Preparing an ID requires a writable
 private canonical config via `PATCH /api/v1/library/settings` (`prepare_target`).
 
 The agent uses the configured identity, or persists one in
-`/media/fat/fogcast/target-id` when no identity is configured. Authenticated
+`/media/fat/fogcast/target-id` when no identity is configured. A regular file
+of exactly 0 bytes, which a power loss soon after the first start can leave on
+FAT, counts as missing and gets a new ID. Any other invalid content stays as it
+is and turns discovery off. Authenticated
 health reports it; anonymous health omits it. Advertisement runs independently
 of HTTP startup, waits for an addressed multicast interface, and recreates its
 listeners when interfaces or addresses change. Failed setup retries with capped
