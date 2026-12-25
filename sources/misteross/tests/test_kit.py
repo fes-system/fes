@@ -2,11 +2,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import socket
 import tempfile
 import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('kit', Path(__file__).parents[1] / 'scripts/kit.py')
 kit = importlib.util.module_from_spec(spec)
@@ -136,6 +138,70 @@ class KitTests(unittest.TestCase):
             session.mutate('stop')
         self.assertEqual(len(self.calls), before)
         session.close()
+
+    def scripted_session(self, answers, expires_in_ms=90000):
+        """A session whose renewals follow answers, then repeat the last one."""
+
+        grant = {'status': {'state': 'held', 'generation': 'g1', 'expires_in_ms': expires_in_ms},
+                 'token': 'private-lease'}
+        answers, renewals = list(answers), []
+
+        class Scripted:
+            def request(self, path, body=None, token=None, **kwargs):
+                if path != '/v1/kit/renew':
+                    return grant
+                renewals.append(token)
+                answer = answers.pop(0) if len(answers) > 1 else answers[0]
+                if answer is not None:
+                    raise answer
+                return grant
+
+        session = kit.Session(Scripted(), 'agent', 'bringup', interval=.01, retry=.01)
+        self.addCleanup(session.close)
+        return session, renewals
+
+    def test_unanswered_renewal_is_repeated_and_keeps_the_lease(self):
+        silent = kit.KitError('silent', unanswered=True)
+        session, renewals = self.scripted_session(
+            [silent, silent, kit.KitError('busy', 503), None])
+        session.claim()
+        first_deadline = session.deadline
+        end = time.monotonic() + 2
+        while session.deadline == first_deadline and time.monotonic() < end:
+            time.sleep(.005)
+        self.assertGreater(session.deadline, first_deadline)
+        self.assertGreaterEqual(len(renewals), 4)
+        self.assertFalse(session.failed.is_set())
+        self.assertEqual(session.mutate('stop')['token'], 'private-lease')
+
+    def test_refusal_after_an_unanswered_renewal_ends_the_lease(self):
+        session, renewals = self.scripted_session(
+            [kit.KitError('silent', unanswered=True), kit.KitError('refused', 403)])
+        session.claim()
+        self.assertTrue(session.failed.wait(1))
+        self.assertEqual(len(renewals), 2)
+
+    def test_unanswered_renewals_end_at_the_confirmed_expiry(self):
+        session, renewals = self.scripted_session(
+            [kit.KitError('silent', unanswered=True)], expires_in_ms=200)
+        session.claim()
+        deadline = session.deadline
+        self.assertTrue(session.failed.wait(2))
+        self.assertGreaterEqual(time.monotonic(), deadline)
+        self.assertEqual(session.deadline, deadline)
+        self.assertGreater(len(renewals), 1)
+
+    def test_client_tells_silence_from_a_bad_reply(self):
+        silent = socket.create_server(('127.0.0.1', 0))
+        self.addCleanup(silent.close)
+        client = kit.Client(f'http://127.0.0.1:{silent.getsockname()[1]}', 'private-bearer', timeout=.05)
+        with self.assertRaises(kit.KitError) as caught:
+            client.request('/v1/kit/renew', token='private-lease')
+        self.assertTrue(caught.exception.retryable)
+        with patch.object(kit.json, 'loads', side_effect=ValueError):
+            with self.assertRaises(kit.KitError) as caught:
+                self.client.request('/v1/kit/renew', token='private-lease')
+        self.assertFalse(caught.exception.retryable)
 
     def test_invalid_renewal_disables_mutation_and_keeps_original_token(self):
         for grant in (

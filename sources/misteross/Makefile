@@ -102,6 +102,7 @@ help:
 		"  sim-fes-coleco-session  Test the Coleco mailbox, native part raster and live DDR session display" \
 		"  synth-fes-native-video  Diagnostic locked synthesis, requires CACHE_ROOT; no route/seal" \
 		"  sim-fes-z80  Test original NMOS and documented fast Z80 RTL" \
+		"  sim-fes-m68000  Test the shared cycle-accurate 68000" \
 		"  sim-fes-pcp5  Exercise the DE25 Pentium-class integer and x87 execution engine" \
 		"  sim-fes-de25-x87  Check the standalone DE25 x87 arithmetic pipeline against host x87" \
 		"  sim-fes-de25-combined  Run the DE25 combined ZX81 client proof (native client only)" \
@@ -118,11 +119,8 @@ help:
 		"  sim-fes-coleco-quartus  Test RAM/media with supplied Quartus 17 models and Icarus" \
 		"  coleco-diagnostic  Generate the open Coleco Graphics I cartridge and reference image" \
 		"  coleco-sprite-diagnostic  Generate the open Coleco Graphics II sprite cartridge and reference image" \
-		"  build-fes-zx81-quartus  Seal a ZX81-family package with Quartus Lite (MODEL=zx81|zx80|ts1000|ts1500; QUARTUS_ROOTDIR=, CACHE_ROOT=)" \
+		"  build-fes-zx81-quartus  Seal the ZX81 package with Quartus Lite (QUARTUS_ROOTDIR=, CACHE_ROOT=)" \
 		"  build-fes-zx81  Seal FES ZX81 HIP (CACHE_ROOT=; BEST_FMAX=1 GPU_DEVICES=1 uses one selected GPU)" \
-		"  build-fes-zx80  Seal experimental Sinclair ZX80 (package-only; same lock as fes.zx81)" \
-		"  build-fes-ts1000  Seal experimental Timex Sinclair 1000 (package-only; same lock as fes.zx81)" \
-		"  build-fes-ts1500  Seal experimental Timex Sinclair 1500 (package-only; same lock as fes.zx81)" \
 		"  build-fes-coleco-quartus  Quartus oracle (quartus.lock) package for FES ColecoVision" \
 		"  build-fes-coleco  Seal FES ColecoVision v2 socket with HIP (CACHE_ROOT=)" \
 		"  sim-fes-sg1000  Test the FES application SG-1000 machine (Coleco sibling)" \
@@ -262,6 +260,11 @@ sim-pong:
 sim-fes-ramtest:
 	$(require_local_sim)
 	$(PYTHON) scripts/sim_fes_ramtest.py
+
+.PHONY: sim-fes-m68000
+sim-fes-m68000:
+	$(require_local_sim)
+	$(MAKE) -C cores/fes-common/sim/m68000 test VERILATOR="$(VERILATOR)" BUILD="$(CURDIR)/build/sim/fes-m68000"
 
 .PHONY: sim-fes-sdram sim-fes-sdram-smoke
 sim-fes-sdram:
@@ -569,6 +572,9 @@ sim-fes-machine-model:
 sim-fes-zx81-variants:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-zx81-variants
+	@# The same probe for both ROMs: the ZX81's at 0, the ZX80's 4 KiB at 8192.
+	@{ cat cores/fes-zx81/sim/variant_probe.hex; echo '@2000'; \
+		sed -n 1,4096p cores/fes-zx81/sim/variant_probe.hex; } > build/sim/fes-zx81-variants/probe.hex
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_machine -Wall \
 		-Wno-UNUSEDSIGNAL -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-WIDTHTRUNC \
 		-Wno-WIDTHEXPAND -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY \
@@ -576,7 +582,7 @@ sim-fes-zx81-variants:
 		-Wno-CASEX -Wno-BLKSEQ $(VERILATOR_PROCASSINIT) \
 		-Icores/fes-zx81/generated -Icores/fes-common/rtl/z80 -Icores/fes-zx81/rtl \
 		-GEXTERNAL_RAM=1 \
-		-GFIRMWARE_INIT='"$(CURDIR)/cores/fes-zx81/sim/variant_probe.hex"' \
+		-GFIRMWARE_INIT='"$(CURDIR)/build/sim/fes-zx81-variants/probe.hex"' \
 		--Mdir "$(CURDIR)/build/sim/fes-zx81-variants" \
 		cores/fes-zx81/rtl/zx81_machine_clock.v cores/fes-zx81/rtl/zx81_machine.sv \
 		$(FES_Z80_NMOS_RTL) \
@@ -1145,20 +1151,10 @@ sim-fes-coleco-board-sprites sim-fes-coleco-board-sprites-oss: coleco-sprite-dia
 		build/diagnostics/fes-coleco/sprites-16k.rom build/diagnostics/fes-coleco/sprites.rom
 
 build-fes-zx81-quartus:
-	$(PYTHON) scripts/build_fes_zx81_quartus.py --root "$(CURDIR)" --model "$(or $(MODEL),zx81)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
+	$(PYTHON) scripts/build_fes_zx81_quartus.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 build-fes-zx81:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_zx81_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)$(if $(filter 1,$(BEST_FMAX)), --best-fmax$(if $(strip $(GPU_DEVICES)), --gpu-devices "$(GPU_DEVICES)",),)
-
-.PHONY: build-fes-zx80 build-fes-ts1000 build-fes-ts1500
-build-fes-zx80:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_zx81_oss.py --root "$(CURDIR)" --model zx80$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-ts1000:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_zx81_oss.py --root "$(CURDIR)" --model ts1000$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-ts1500:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_zx81_oss.py --root "$(CURDIR)" --model ts1500$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 build-fes-coleco-quartus:
 	$(PYTHON) scripts/build_fes_coleco.py --root "$(CURDIR)"

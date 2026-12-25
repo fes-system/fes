@@ -340,7 +340,7 @@ type standardMockPort struct {
 }
 
 func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID string, dataCount uint16) *standardMockPort {
-	return &standardMockPort{
+	p := &standardMockPort{
 		cpu:       cpu,
 		minor:     minor,
 		caps:      caps,
@@ -355,6 +355,11 @@ func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID st
 		snapMinor: uint16(cg.FesComputerPcxtFloppyLayoutMinor),
 		gpi:       cg.FesComputerSignature,
 	}
+	if caps&cg.FesComputerCapabilityMachineModel != 0 {
+		layout := computer.MachineModelLayout
+		p.dataCount, p.dataTag, p.dataMajor, p.dataMinor = layout.WordCount, layout.Tag, layout.Major, layout.Minor
+	}
+	return p
 }
 
 func (p *standardMockPort) idWord(index uint32) uint16 {
@@ -1461,15 +1466,15 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 		}
 	})
 
-	zx80Spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx80")
+	zx81Spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
 	if !ok {
-		t.Fatal("missing fes.zx80 spec")
+		t.Fatal("missing fes.zx81 spec")
 	}
-	zxReq, zxFiles, _, _ := standardPackageFixture(t, f.r.f.loader, zx80Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	zxReq, zxFiles, _, _ := standardPackageFixture(t, f.r.f.loader, zx81Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
 	for k, v := range zxFiles {
 		f.r.f.files.files[k] = &fstest.MapFile{Data: v}
 	}
-	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx80")
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx81")
 	zxPort = newStandardMockPort(f.r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
 	f.r.f.cpu.port = zxPort
 	f.r.f.loader.boot.cpu = scopeCPU
@@ -1487,7 +1492,7 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 	}
 
 	backend, err := NewProgramBackend(f.s, []ProgramEntry{
-		{ID: "zx80", Title: "ZX80", Request: zxReq},
+		{ID: "zx81", Title: "ZX81", Request: zxReq},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1502,17 +1507,17 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 	wire := &http.Client{Transport: ep}
 	authenticated := targetclient.NewClient(base, bearer, wire).WithKitLease(targetclient.NewKitLease(base, bearer, wire, "host", "test"))
 
-	launchReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"zx80"}`))
+	launchReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"zx81"}`))
 	resp, err := backend.RoundTrip(launchReq)
 	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("zx80 launch with NetworkInMenuOnly failed: resp=%v err=%v", resp, err)
+		t.Fatalf("zx81 launch with NetworkInMenuOnly failed: resp=%v err=%v", resp, err)
 	}
 	if err := lan.link.Available(); err != nil {
-		t.Fatalf("expected network to stay available while zx80 is running: %v", err)
+		t.Fatalf("expected network to stay available while zx81 is running: %v", err)
 	}
 	fetch, ok := f.s.FetchObservation()
 	if !ok || fetch.Scope != "nano-de25-standard-fetch-v1" || fetch.Polls != 1 || fetch.Delta != 0 {
-		t.Fatalf("unexpected zx80 FetchObservation: ok=%v obs=%+v", ok, fetch)
+		t.Fatalf("unexpected zx81 FetchObservation: ok=%v obs=%+v", ok, fetch)
 	}
 	port := f.s.state.computer.port
 	for _, off := range []uint32{cg.FesDe25ComputerFetchCountOffset, cg.FesDe25ComputerFetchAddressOffset} {
@@ -1557,7 +1562,7 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 			t.Fatalf("expected SessionDisplayCapable=false without scanout, got %+v", info.CorePackage.ActiveInterfaces)
 		}
 	}
-	if err != nil || info.State != "active" || info.ObservedCore == nil || *info.ObservedCore != "fes.zx80" ||
+	if err != nil || info.State != "active" || info.ObservedCore == nil || *info.ObservedCore != "fes.zx81" ||
 		info.CorePackage == nil || info.CorePackage.PackageID != status.Identity.PackageID || scopeCPU.checks != beforeChecks+2 {
 		t.Fatalf("ordinary target status lost running standard core: info=%+v err=%v checks=%d before=%d", info, err, scopeCPU.checks, beforeChecks)
 	}
@@ -1569,10 +1574,10 @@ func testDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T, withScan
 		if stopResp != nil && stopResp.Body != nil {
 			_, _ = body.ReadFrom(stopResp.Body)
 		}
-		t.Fatalf("zx80 stop failed: resp=%v err=%v body=%s", stopResp, err, body.String())
+		t.Fatalf("zx81 stop failed: resp=%v err=%v body=%s", stopResp, err, body.String())
 	}
 	if err := lan.link.Available(); err != nil {
-		t.Fatalf("expected network to recover in menu after zx80 stop: %v", err)
+		t.Fatalf("expected network to recover in menu after zx81 stop: %v", err)
 	}
 }
 

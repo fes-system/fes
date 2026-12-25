@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -176,7 +177,8 @@ type coreEntryMediaNameCatalog interface {
 }
 
 // SetCoreEntryMediaName records the basename an imported medium on unit was
-// chosen under. It changes no launch input; a stale selection is a conflict.
+// chosen under. A stale selection is a conflict. A ZX81-family tape also picks
+// a model that loads it; no other launch input changes.
 func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expectedPackage string, unit uint8, mediaID, name string) (catalog.CoreEntry, error) {
 	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) ||
 		protocol.ValidateDigest(mediaID) != nil || !catalog.AdmitSlotMediaName("blob", name) {
@@ -189,6 +191,12 @@ func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expected
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	entry, err := store.SetCoreEntryMediaName(ctx, gameID, expectedPackage, unit, mediaID, name)
+	if err == nil {
+		// The tape stays chosen; the launch tries again.
+		if err := s.pickModelForTape(ctx, entry); err != nil {
+			log.Printf("title %s keeps its model for tape %s until it starts: %v", gameID, name, err)
+		}
+	}
 	return entry, mapCoreMediaError(err)
 }
 

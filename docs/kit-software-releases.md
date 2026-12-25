@@ -324,6 +324,16 @@ followed by a separate three-minute readiness budget. The readiness budget lets
 persistent core-library recovery finish before the agent's health endpoint
 becomes available.
 
+**Damaged data partition.** When three starts in a row fail because the kernel
+cannot read or write `FESDATA3`, the supervisor unmounts it and starts the
+image's own factory software. `GET /v1/kit/software` gives the reason in
+`storage_error`, and installs and activations are refused. The kit stays in this
+state until its next start, which tries the partition again. A failed hash,
+signature, identity, owner or mode check is not such a fault and still blocks the
+start. The count starts again after any other failure. This is a
+deliberate exception to the no-fallbacks rule in `AGENTS.md`, approved by Deano
+on 2026-12-25.
+
 **The kit's FogCast host** (#863 slice 5) is a fourth supervised process, kept
 apart from the service group above:
 

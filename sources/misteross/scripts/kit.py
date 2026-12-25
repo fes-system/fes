@@ -20,16 +20,24 @@ MAX_RBF = 32 << 20
 LOAD_TIMEOUT = 60
 REBOOT_TIMEOUT = 90
 REBOOT_POLL = 0.25
+RENEW_RETRY = 3
 HEADER = 'X-FogCast-Kit-Lease'
 GET_PATHS = frozenset(('/v1/kit/lease', '/v1/health', '/v1/status'))
 ERROR_CODE = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 
 
 class KitError(Exception):
-    def __init__(self, message, status=None, code=None):
+    def __init__(self, message, status=None, code=None, unanswered=False):
         super().__init__(message)
         self.status = status
         self.code = code
+        self.unanswered = unanswered
+
+    @property
+    def retryable(self):
+        """No answer arrived, or the target reported a temporary fault."""
+
+        return self.unanswered or self.status in (408, 429) or (self.status or 0) >= 500
 
 
 def error_code(raw):
@@ -106,7 +114,10 @@ class Client:
             return result
         except KitError:
             raise
-        except (OSError, ValueError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException):
+            raise KitError('target request failed; inspect target status before retrying',
+                           unanswered=True) from None
+        except ValueError:
             raise KitError('target request failed; inspect target status before retrying') from None
         finally:
             connection.close()
@@ -121,9 +132,9 @@ class Client:
 
 
 class Session:
-    def __init__(self, client, owner, purpose, interval=20):
+    def __init__(self, client, owner, purpose, interval=20, retry=RENEW_RETRY):
         self.client, self.owner, self.purpose = client, owner, purpose
-        self.interval = interval
+        self.interval, self.retry = interval, retry
         self.token = None
         self.generation = None
         self.deadline = 0
@@ -177,7 +188,9 @@ class Session:
         return token, generation, deadline
 
     def _renew(self):
-        while not self.done.wait(self.interval):
+        delay = self.interval
+        while not self.done.wait(delay):
+            delay = self.interval
             try:
                 request_start = time.monotonic()
                 if request_start >= self.deadline:
@@ -187,9 +200,14 @@ class Session:
                 if token != self.token or generation != self.generation or time.monotonic() >= self.deadline:
                     raise KitError('lease renewal identity changed or previous lease expired')
                 self.deadline = deadline
-            except KitError:
-                self.failed.set()
-                return
+            except KitError as error:
+                # A kit storing a large game can stay silent for tens of
+                # seconds and still hold the lease. Ask again while the last
+                # confirmed grant runs; a refusal or a bad reply ends it.
+                if not error.retryable or time.monotonic() >= self.deadline:
+                    self.failed.set()
+                    return
+                delay = self.retry
 
     def mutate(self, command, path=None):
         if not self.token or self.failed.is_set() or time.monotonic() >= self.deadline:

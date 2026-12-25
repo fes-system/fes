@@ -46,28 +46,21 @@ class HpsZX81BuildTests(unittest.TestCase):
         output = MB.prepare_standard_component(self.root / "component")
         audit = B.load(B.HERE.parent / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
         mif = (output / "zx8x.mif").read_bytes()
-        expected = (output.parent / "firmware/assembled/zx81-openrom.bin").read_bytes()
-        self.assertEqual(audit.mif_bytes(mif.decode()), expected)
+        assembled = output.parent / "firmware/assembled"
+        zx81 = (assembled / "zx81-openrom.bin").read_bytes()
+        self.assertEqual(audit.mif_bytes(mif.decode()), zx81)
+        # A ZX80 runs the bank above the ZX81's.
+        rows = mif.decode().partition("CONTENT BEGIN\n")[2].splitlines()[8192:12288]
+        self.assertEqual(bytes(int(row.split(":")[1].strip(" ;"), 16) for row in rows),
+                         (assembled / "zx80-openrom.bin").read_bytes())
         self.assertIn(b"DEPTH = 16384;", mif)
         self.assertIn(b"3FFF: FF;", mif)
         sources = MB.capture_standard()
-        machine = "sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv"
-        sources[machine] = sources[machine].replace(b".address_a({1'b0, rom_a[12]", b".address_a({1'b1, rom_a[12]")
+        machine = "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv"
+        sources[machine] = sources[machine].replace(b"= {zx80, rom_address}", b"= {1'b1, rom_address}")
         with mock.patch.object(MB, "capture_standard", return_value=sources):
             with self.assertRaisesRegex(ValueError, "reachable firmware window"):
                 MB.prepare_standard_component(self.root / "wrong-window")
-
-    def test_zx80_component_links_the_4k_open_rom(self):
-        output = MB.prepare_standard_component(self.root / "component", model="zx80")
-        audit = B.load(B.HERE.parent / "link-proof/zx81-ram/audit.py", "standard_firmware_audit")
-        rom = (output.parent / "firmware/assembled/zx80-openrom.bin").read_bytes()
-        self.assertEqual(len(rom), 4096)
-        linked = audit.mif_bytes((output / "zx8x.mif").read_text())
-        self.assertEqual(linked[:4096], rom)
-        self.assertEqual(set(linked[4096:]), {0xff})
-        self.assertEqual(json.loads((output.parent / "component-inputs.json").read_text())["model"], "zx80")
-        with self.assertRaisesRegex(ValueError, "unknown standard ZX81-family model"):
-            MB.prepare_standard_component(self.root / "other", model="zx82")
 
     def test_capture_selects_only_the_owned_board_renderer(self):
         sources = B.capture()
@@ -643,14 +636,10 @@ class HpsZX81BuildTests(unittest.TestCase):
             self.assertEqual(sources[required], (B.ROOT / required).read_bytes())
         with self.assertRaisesRegex(ValueError, "does not support static expansion"):
             MB.prepare_standard_board(None, self.root / "min-exp", expansion_socket=True)
-        with self.assertRaisesRegex(ValueError, "unknown standard ZX81-family model"):
-            MB.prepare_standard_component(self.root / "bad-model", model="zx82")
-        for model in ("zx81", "zx80"):
-            component = MB.prepare_standard_component(self.root / f"min-{model}", model=model)
-            self.assertTrue((component / "fes_de25_zx81_min_standard.v").is_file())
-            self.assertTrue((component / "fes_zx81_raw_capture.v").is_file())
-            self.assertTrue((component / "zx8x.mif").is_file())
-            self.assertFalse((component / "zx81_video_720p_de25.v").exists())
+        component = MB.prepare_standard_component(self.root / "min")
+        for name in ("fes_de25_zx81_min_standard.v", "fes_zx81_raw_capture.v", "fes_machine_model.sv", "zx8x.mif"):
+            self.assertTrue((component / name).is_file(), name)
+        self.assertFalse((component / "zx81_video_720p_de25.v").exists())
 
 
 if __name__ == "__main__":

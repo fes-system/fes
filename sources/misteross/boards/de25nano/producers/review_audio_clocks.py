@@ -25,10 +25,9 @@ MASTER = 'fes_audio_inst|clock|iopll_0_outclk0'
 # the frequency its staged IP names (the shared PLL's x 188/15 /51).
 MACHINE_MASTER = 'fes_machine_pll|machine_pll_outclk1'
 MACHINE_POLICY = 'de25-machine-pll-audio-clocks-v1'
-# The standard ZX81-family base each package may use: its model's stock
-# internal RAM in KiB, keyed by core ID. Deano approved the per-model sizes on
-# 2026-12-03; before that only the 16 KiB base was eligible.
-STANDARD_RAM_KIB = {'fes.zx81': 1, 'fes.zx80': 1, 'fes.ts1000': 2, 'fes.ts1500': 16}
+# The standard ZX81 base's internal RAM in KiB, keyed by core ID. Deano approved
+# this size for the one ZX81 core on 2026-12-25; a model sold with less uses less.
+STANDARD_RAM_KIB = {'fes.zx81': 16}
 PINS = {'CLOCK1_50': 'V16', 'HDMI_SCLK': 'BW1', 'HDMI_LRCLK': 'BR6',
         'HDMI_I2S': 'CB2', 'HDMI_MCLK': 'CF1'}
 CORNERS = {'Slow fix4 100C Model', 'Slow fix4 0C Model',
@@ -55,7 +54,7 @@ def machine(record):
 
 
 def standard_ram(params):
-    """Whether a standard ZX81-family record selects its model's stock internal RAM."""
+    """Whether a standard ZX81-family record selects the reviewed internal RAM."""
     ram = params.get('internal_ram_kib')
     return type(ram) is int and ram == STANDARD_RAM_KIB.get(params.get('core_id'))
 

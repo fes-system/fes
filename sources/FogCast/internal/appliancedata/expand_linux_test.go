@@ -70,6 +70,7 @@ type noopMounter struct{}
 func (noopMounter) MountVolume(string, string) error { return nil }
 func (noopMounter) Bind(string, string) error        { return nil }
 func (noopMounter) Unbind(string, string) error      { return nil }
+func (noopMounter) UnmountVolume(string) error       { return nil }
 
 func makeSparseTestDisk(t *testing.T, totalBytes int64, p3Start, p3Sectors uint64, formatP3 bool) string {
 	t.Helper()
@@ -230,6 +231,24 @@ func TestExpandCreatePartitionAndVerifyE2fsckLinux(t *testing.T) {
 		if out, err := exec.Command(e2fsck, "-fn", partPath).CombinedOutput(); err != nil {
 			t.Fatalf("e2fsck -fn failed: %v\n%s", err, string(out))
 		}
+	}
+}
+
+func TestExpandRefusesADetachedVolumeLinux(t *testing.T) {
+	disk := makeSparseTestDisk(t, 256<<20, 0, 0, false)
+	cfg := ExpandConfig{
+		DiskPath:          disk,
+		MountConfig:       testMountConfig(t, disk),
+		EvaluateGate:      func() (Gate, error) { return Gate{}, nil },
+		KernelOps:         &stubKernelOps{},
+		SkipPartitionWait: true,
+	}
+	cfg.MountConfig.DamagedMarker = filepath.Join(t.TempDir(), "damaged")
+	if err := os.WriteFile(cfg.MountConfig.DamagedMarker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExpandDataPartition(cfg); !errors.Is(err, ErrExpandBlocked) {
+		t.Fatalf("got err=%v, want ErrExpandBlocked", err)
 	}
 }
 

@@ -5,7 +5,6 @@ import json
 import math
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
 if __package__ in (None, ''):
@@ -26,45 +25,13 @@ TOP = 'top'
 OUTPUT_RELATIVE = Path('build/fes-zx81-oss')
 SOCKET_OUTPUT_RELATIVE = OUTPUT_RELATIVE
 
-@dataclass(frozen=True)
-class Model:
-    key: str
-    core_id: str
-    name: str
-    description: str
-    version: str
-    define: str | None
-    rom_id: str
-    rom_lanes: int
-    output: Path
-
-    @property
-    def rom_bytes(self) -> int:
-        return 1024 * self.rom_lanes
-
-    @property
-    def lane_rows(self) -> tuple[int, ...]:
-        return tuple(range(73, 73 + self.rom_lanes))
-
-MODELS = {model.key: model for model in (
-    Model('zx81', 'fes.zx81', 'Zx81', 'ZX81 on the FES computer ABI', '1.7.0', None,
-          'machine-rom', 8, OUTPUT_RELATIVE),
-    Model('zx80', 'fes.zx80', 'ZX80',
-          'Sinclair ZX80: PAL, 4 KiB ROM, 1 KiB internal RAM, no NMI',
-          '0.1.0', 'ZX81_MODEL_ZX80', 'zx80-rom', 4, Path('build/fes-zx80-oss')),
-    Model('ts1000', 'fes.ts1000', 'TS1000',
-          'Timex Sinclair 1000: NTSC, 8 KiB ROM, 2 KiB internal RAM',
-          '0.1.0', 'ZX81_MODEL_TS1000', 'ts1000-firmware', 8, Path('build/fes-ts1000-oss')),
-    Model('ts1500', 'fes.ts1500', 'TS1500',
-          'Timex Sinclair 1500: NTSC, 8 KiB ROM, 16 KiB internal RAM',
-          '0.1.0', 'ZX81_MODEL_TS1500', 'ts1500-firmware', 8, Path('build/fes-ts1500-oss')),
-)}
-
-def model_for(key: str) -> Model:
-    try:
-        return MODELS[key]
-    except KeyError:
-        raise BuildError(f'ZX81 model must be one of {", ".join(MODELS)}') from None
+CORE_ID = 'fes.zx81'
+NAME = 'ZX81'
+DESCRIPTION = 'Sinclair ZX81 and ZX80, Timex Sinclair 1000 and 1500'
+VERSION = '2.0.0'
+# One image: the 8 KiB ZX81/Timex ROM, then the ZX80's 4 KiB ROM.
+ROM_ID = 'machine-rom'
+ROM_BYTES = 1024 * len(rom_map.ZX81_LANE_ROWS)
 SOCKET_TOOLCHAIN_LOCK = 'cores/fes-zx81/toolchain.lock'
 # SHA256 of Git blobs at the lock's Mistral commit; source checkouts are
 # mutable and are not part of FunctionalInvocation's installed support closure.
@@ -89,7 +56,7 @@ PLACER_WEIGHTS = tuple(PNR['search_weights'])
 PLACER_FIRST_PASS_WEIGHTS = tuple(PNR['timing_weights'])
 PLACER_QOR_BUDGET = 24
 PLACER_QOR_CLOCKS = pnr_recipe.required_clocks('fes.zx81')
-RTL_SOURCES = ('cores/fes-zx81/rtl/sys_pll.v', 'cores/fes-zx81/rtl/pixel_pll.v', 'cores/fes-common/rtl/fes_audio_i2s.v', 'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/fes_computer_mailbox.v', 'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v', 'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_rom_link.v', 'cores/fes-zx81/rtl/zx81_expansion_socket.v', 'cores/fes-zx81/rtl/zx81_bus_pack.vh', 'cores/fes-zx81/rtl/zx81_video_720p.v', 'cores/fes-common/rtl/fes_display_cdc.v', 'cores/fes-common/rtl/fes_display_plane.v', 'cores/fes-menu/rtl/fes_menu_control.v', 'cores/fes-menu/rtl/fes_menu_video.v', 'cores/fes-menu/rtl/fes_menu_reader.v', 'cores/fes-common/rtl/fes_hps_ddr.v', 'cores/fes-common/rtl/fes_hps_ddr_guard.v', 'cores/fes-zx81/rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/zx81_machine.sv', 'cores/fes-common/rtl/z80/fes_z80_alu.sv', 'cores/fes-common/rtl/z80/fes_z80_engine.sv', 'cores/fes-common/rtl/z80/fes_z80_bus.sv', 'cores/fes-common/rtl/z80/fes_z80_nmos.sv', 'cores/fes-zx81/rtl/top.v')
+RTL_SOURCES = ('cores/fes-zx81/rtl/sys_pll.v', 'cores/fes-zx81/rtl/pixel_pll.v', 'cores/fes-common/rtl/fes_audio_i2s.v', 'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/fes_computer_mailbox.v', 'cores/fes-zx81/rtl/zx81_keyboard.v', 'cores/fes-zx81/rtl/zx81_tape_store.v', 'cores/fes-zx81/rtl/zx81_dpram.v', 'cores/fes-zx81/rtl/zx81_rom_link.v', 'cores/fes-zx81/rtl/zx81_expansion_socket.v', 'cores/fes-zx81/rtl/zx81_bus_pack.vh', 'cores/fes-zx81/rtl/zx81_video_720p.v', 'cores/fes-common/rtl/fes_display_cdc.v', 'cores/fes-common/rtl/fes_display_plane.v', 'cores/fes-menu/rtl/fes_menu_control.v', 'cores/fes-menu/rtl/fes_menu_video.v', 'cores/fes-menu/rtl/fes_menu_reader.v', 'cores/fes-common/rtl/fes_hps_ddr.v', 'cores/fes-common/rtl/fes_hps_ddr_guard.v', 'cores/fes-zx81/rtl/zx81_machine_clock.v', 'cores/fes-zx81/rtl/zx81_machine.sv', 'cores/fes-common/rtl/fes_machine_model.sv', 'cores/fes-common/rtl/z80/fes_z80_alu.sv', 'cores/fes-common/rtl/z80/fes_z80_engine.sv', 'cores/fes-common/rtl/z80/fes_z80_bus.sv', 'cores/fes-common/rtl/z80/fes_z80_nmos.sv', 'cores/fes-zx81/rtl/top.v')
 # Parent-owned recipe tables pnr_recipe reads for this advisory build.
 PARENT_CONFIG = ('config/core-recipes.toml', 'config/' + pnr_recipe.ADVISORY_NAME)
 PINNED_INPUTS = (RECIPE, 'scripts/compiler_read_audit.py', 'scripts/source_repository.py', 'scripts/fes_build_common.py', 'scripts/pnr_recipe.py', 'scripts/zx81_expansion.py', 'scripts/rom_map.py', 'scripts/cyclonev_rbf.py', ABI_DEFINITION, 'cores/fes-zx81/generated/fes_simple_computer.vh', DDR_ATOM, 'cores/fes-common/generated/fes_application.vh', 'cores/fes-common/generated/fes_display_plane.vh', 'scripts/fes_de10nano_evidence.py', SOCKET_TOOLCHAIN_LOCK, QSF, SDC, 'cores/fes-zx81/rtl/zx81_model.vh', *RTL_SOURCES)
@@ -133,8 +100,7 @@ def _regular_input(root: Path, relative: str) -> Path:
         raise BuildError(f'pinned input must be a regular non-symlink file: {relative}')
     return path
 
-def _require_clean_source(root: Path, *, identity_version: int=2, model: str='zx81') -> tuple[str, str]:
-    model_for(model)
+def _require_clean_source(root: Path, *, identity_version: int=2) -> tuple[str, str]:
     from scripts.fes_build_common import _require_clean_source as require_source, require_committed_parent_config
     source = require_source(root, pinned_inputs=PINNED_INPUTS, identity_version=identity_version)
     # The advisory nextpnr table and the registry it replaces a row of are
@@ -150,35 +116,30 @@ def placement_policy(mode: str) -> tuple[tuple[int, ...], int]:
     raise BuildError(f'unsupported placement mode: {mode}')
 
 @guard_functional_source
-def create_build_record(root: Path, repository: str, revision: str, tool_identities: Mapping[str, str], *, qor_mode: str='first-pass-paired', identity_version: int=2, execution: dict | None=None, gpu_backend: str=FES_GPU_BACKEND, gpu_architectures: str=FES_GPU_ARCHITECTURES, model: str='zx81') -> bytes:
-    machine = model_for(model)
+def create_build_record(root: Path, repository: str, revision: str, tool_identities: Mapping[str, str], *, qor_mode: str='first-pass-paired', identity_version: int=2, execution: dict | None=None, gpu_backend: str=FES_GPU_BACKEND, gpu_architectures: str=FES_GPU_ARCHITECTURES) -> bytes:
     weights, budget = placement_policy(qor_mode)
     fields = {'format': 1, 'repository': repository, 'revision': revision, 'recipe': RECIPE, 'recipe_sha256': _sha256(_regular_input(root, RECIPE)), 'abi_definition': ABI_DEFINITION, 'abi_definition_sha256': _sha256(_regular_input(root, ABI_DEFINITION)), 'dependencies': {}, 'tools': dict(tool_identities), 'parameters': {'device': TARGET, 'gpu_architectures': gpu_architectures, 'gpu_backend': gpu_backend, 'pixel_clock_hz': 74250000, 'sys_clock_hz': 52224000, 'audio_clock_hz': 12288000, 'reference_clock_hz': 50000000, 'router': 'gpu', 'seed': PLACER_SEEDS[0], 'seed_order': ','.join((str(seed) for seed in PLACER_SEEDS)), 'placer_heap_timingweight': PLACER_TIMING_WEIGHT, 'placer_heap_timingweights': ','.join((str(weight) for weight in weights)), 'placer_heap_critexp': PLACER_CRITICALITY_EXPONENT, 'placer_qor_mode': qor_mode, 'placer_qor_budget': budget, 'top': TOP}}
     fields['parameters']['expansion_socket'] = 'zx81-bus-v2'
     fields['parameters']['machine_clock_hz'] = 6500000
     fields['parameters']['cpu_clock_hz'] = 3250000
-    fields['parameters'].update(core_id=machine.core_id, model=machine.key,
-                                model_define=machine.define or 'none',
-                                package_format=3, rom_id=machine.rom_id, rom_role='firmware',
-                                rom_source_size=machine.rom_bytes, rom_encoding='m10k-1024x10-v1',
+    fields['parameters'].update(core_id=CORE_ID, package_format=3, rom_id=ROM_ID, rom_role='firmware',
+                                rom_source_size=ROM_BYTES, rom_encoding='m10k-1024x10-v1',
                                 rom_database_sha256=json.dumps(ROM_DATABASE_SHA256, sort_keys=True, separators=(',', ':')))
     if identity_version != 2:
         raise BuildError('unsupported build identity version')
     fields = functional_record_fields(root, fields, source_roots_for_producer(__name__, PINNED_INPUTS, root), execution, pinned_inputs=PINNED_INPUTS)
     return encode_build_record(fields)
 
-def build_commands(root: Path, output: Path, build_id: str, tools: Mapping[str, Path], seed: int=PLACER_SEEDS[0], *, model: str='zx81') -> tuple[tuple[str, ...], tuple[str, ...]]:
-    machine = model_for(model)
-    relative = machine.output
+def build_commands(root: Path, output: Path, build_id: str, tools: Mapping[str, Path], seed: int=PLACER_SEEDS[0]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    relative = OUTPUT_RELATIVE
     if output != root / relative:
-        raise BuildError(f'{machine.name} OSS output must be {root / relative}')
+        raise BuildError(f'{NAME} OSS output must be {root / relative}')
     if HEX32_RE.fullmatch(build_id) is None:
         raise BuildError('build ID must be 32 lowercase hexadecimal characters')
     if set(tools) != {'yosys', 'nextpnr-mistral'}:
         raise BuildError('build commands require authenticated Yosys and nextpnr-mistral paths')
     sources = ' '.join(RTL_SOURCES)
-    define = f'-D{machine.define} ' if machine.define else ''
-    yosys_program = f"read_verilog -lib {DDR_ATOM}; read_verilog -sv -DFES_ZX81_ROM_LINK=1 {define}-I cores/fes-zx81/generated -I cores/fes-common/generated -I cores/fes-zx81/rtl {sources}; chparam -set BUILD_ID 128'h{build_id} {TOP}; " + f'chparam -set EXPANSION_SOCKET 1 {TOP}; ' + f'synth_intel_alm -nolutram -top {TOP}; stat; write_json {relative.as_posix()}/synth.json'
+    yosys_program = f"read_verilog -lib {DDR_ATOM}; read_verilog -sv -DFES_ZX81_ROM_LINK=1 -I cores/fes-zx81/generated -I cores/fes-common/generated -I cores/fes-zx81/rtl {sources}; chparam -set BUILD_ID 128'h{build_id} {TOP}; " + f'chparam -set EXPANSION_SOCKET 1 {TOP}; ' + f'synth_intel_alm -nolutram -top {TOP}; stat; write_json {relative.as_posix()}/synth.json'
     yosys = (str(tools['yosys']), '-p', yosys_program)
     nextpnr = (str(tools['nextpnr-mistral']), '--json', f'{relative.as_posix()}/synth.json', '--device', TARGET, '--qsf', f'{relative.as_posix()}/socket.qsf', '--sdc', SDC, '--freq', '74.25', '--seed', str(seed), '--placer-heap-timingweight', str(PLACER_TIMING_WEIGHT), '--placer-heap-critexp', str(PLACER_CRITICALITY_EXPONENT), '--router', 'gpu', '--timing-allow-fail', '--rbf', f'{relative.as_posix()}/core.rbf', '--compress-rbf', '--write', f'{relative.as_posix()}/routed.json', '--report', f'{relative.as_posix()}/timing.json', '--detailed-timing-report')
     return (yosys, nextpnr)
@@ -388,15 +349,10 @@ def validate_build_evidence(output: Path, source_root: Path=ROOT, *, gpu_backend
 def _manifest(record: bytes, evidence: dict, repository: str, revision: str, tools: Mapping[str, str]) -> bytes:
     rbf = evidence['rbf']
     record_fields = json.loads(record)
-    machine = model_for(record_fields['parameters'].get('model', 'zx81'))
     toolchain = '; '.join((f'{name} {tools[name]}' for name in sorted(tools)))
-    interfaces = [{'id': 'fes.video.fixed-720p60', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.keyboard.hid', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.gamepad.ports', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.audio.pcm-s16-stereo-48k', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.media.zx81-tape', 'major': 1, 'minor': 0, 'required': True}]
-    # ZX80's cassette entry is $0207, the address where ZX81 SAVE completes.
-    # Tape write belongs to the models that run the ZX81 ROM SAVE path.
-    if machine.key != 'zx80':
-        interfaces.append({'id': 'fes.media.zx81-tape-write', 'major': 1, 'minor': 0, 'required': True})
+    interfaces = [{'id': 'fes.video.fixed-720p60', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.keyboard.hid', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.gamepad.ports', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.audio.pcm-s16-stereo-48k', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.media.zx81-tape', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.media.zx81-tape-write', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.persistence.words', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.machine.model', 'major': 1, 'minor': 0, 'required': True}]
     interfaces.extend(({'id': 'fes.memory.hps-ddr', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.video.session-display', 'major': 1, 'minor': 0, 'required': True}, {'id': 'fes.fabric.video.display-plane', 'major': 1, 'minor': 0, 'required': True}))
-    fields = {'format': 2, 'core': {'id': machine.core_id, 'name': machine.name, 'description': machine.description, 'version': machine.version}, 'target': {'platform': 'de10_nano', 'device': TARGET, 'programming_profile': 'fes-gp-v1'}, 'payload': {'file': 'core.rbf', 'size': rbf['size'], 'sha256': rbf['sha256']}, 'abi': {'id': 'fes.computer', 'major': 1, 'minor': 0}, 'interfaces': interfaces, 'build': {'id': evidence['build_id'], 'repository': repository, 'revision': revision, 'recipe_sha256': record_fields['recipe_sha256'], 'toolchain': toolchain}}
+    fields = {'format': 2, 'core': {'id': CORE_ID, 'name': NAME, 'description': DESCRIPTION, 'version': VERSION}, 'target': {'platform': 'de10_nano', 'device': TARGET, 'programming_profile': 'fes-gp-v1'}, 'payload': {'file': 'core.rbf', 'size': rbf['size'], 'sha256': rbf['sha256']}, 'abi': {'id': 'fes.computer', 'major': 1, 'minor': 1}, 'interfaces': interfaces, 'build': {'id': evidence['build_id'], 'repository': repository, 'revision': revision, 'recipe_sha256': record_fields['recipe_sha256'], 'toolchain': toolchain}}
     if record_fields['parameters'].get('expansion_socket') == 'zx81-bus-v2':
         fields['interfaces'].append({'id': 'fes.expansion.zx81-bus', 'major': 2, 'minor': 0, 'required': False})
     fields['format'] = 3
@@ -404,15 +360,14 @@ def _manifest(record: bytes, evidence: dict, repository: str, revision: str, too
     return encode_manifest(fields)
 
 @guard_functional_source
-def build(root: Path=ROOT, package_store: Path | None=None, *, cache_root: Path | None=None, best_fmax: bool=False, gpu_devices: Sequence[int]=(), identity_version: int=2, gpu_router: str='HIP', toolchain_root: Path | None=None, model: str='zx81') -> Path:
-    machine = model_for(model)
+def build(root: Path=ROOT, package_store: Path | None=None, *, cache_root: Path | None=None, best_fmax: bool=False, gpu_devices: Sequence[int]=(), identity_version: int=2, gpu_router: str='HIP', toolchain_root: Path | None=None) -> Path:
     root = Path(root).resolve()
     package_store = (root / 'build/packages' if package_store is None else Path(package_store)).resolve()
     if package_store != root / 'build/packages':
         raise BuildError(f"FES ZX81 package store must be {root / 'build/packages'}")
     qor_mode = 'staged' if best_fmax else 'first-pass-paired'
     qor_weights, qor_budget = placement_policy(qor_mode)
-    repository, revision = _require_clean_source(root, identity_version=identity_version, model=model)
+    repository, revision = _require_clean_source(root, identity_version=identity_version)
     backend, architectures, _configuration = gpu_choice(gpu_router)
     authenticated = _authenticate_tools(root, cache_root=cache_root, gpu_router=gpu_router, toolchain_root=toolchain_root)
     identities = {name: tool.identity for name, tool in authenticated.items()}
@@ -423,31 +378,31 @@ def build(root: Path=ROOT, package_store: Path | None=None, *, cache_root: Path 
     gpu_devices = tuple(gpu_devices) or (0,)
     extra_env = {'CUDA_DEVICE_ORDER': 'PCI_BUS_ID'} if gpu_router == 'CUDA' else None
     invocation = FunctionalInvocation(authenticated, gpu_devices[0], extra_env=extra_env)
-    record = create_build_record(root, repository, revision, identities, qor_mode=qor_mode, identity_version=identity_version, execution=invocation.inputs, gpu_backend=backend, gpu_architectures=architectures, model=model)
-    output = _prepare_output(root, machine.output)
+    record = create_build_record(root, repository, revision, identities, qor_mode=qor_mode, identity_version=identity_version, execution=invocation.inputs, gpu_backend=backend, gpu_architectures=architectures)
+    output = _prepare_output(root)
     relative = output.relative_to(root)
     (output / 'socket.qsf').write_text(zx81_expansion.shell_qsf((root / QSF).read_text()))
     _write_atomic(output / 'build-inputs.json', record)
     try:
         build_id = build_identity(record)
-        commands = build_commands(root, output, build_id, {name: authenticated[name].path for name in ('yosys', 'nextpnr-mistral')}, model=model)
+        commands = build_commands(root, output, build_id, {name: authenticated[name].path for name in ('yosys', 'nextpnr-mistral')})
         _run_tool(commands[0], root, output / 'yosys.log', **{'env': invocation.env, 'audit_source_root': root}, output_relative=relative)
         if not (output / 'synth.json').is_file():
             raise BuildError('Yosys did not produce synthesis evidence')
         zx81_expansion.prepare_shell_netlist(output / 'synth.json')
         try:
-            winner = route_after_synth(nextpnr=authenticated['nextpnr-mistral'].path, fixture=output / 'synth.json', dest=output, device=TARGET, qsf=output / 'socket.qsf', sdc=root / SDC, freq=PNR['freq'], seeds=PLACER_SEEDS, weights=qor_weights, critexp=PLACER_CRITICALITY_EXPONENT, budget=qor_budget, mode=qor_mode, extra=(), required=PLACER_QOR_CLOCKS, timeout=PNR['timeout_s'], gpu_devices=gpu_devices, accept=zx81_expansion.accept_socket_route, core_id=machine.core_id, **{'env': invocation.env, 'audit_source_root': root})
+            winner = route_after_synth(nextpnr=authenticated['nextpnr-mistral'].path, fixture=output / 'synth.json', dest=output, device=TARGET, qsf=output / 'socket.qsf', sdc=root / SDC, freq=PNR['freq'], seeds=PLACER_SEEDS, weights=qor_weights, critexp=PLACER_CRITICALITY_EXPONENT, budget=qor_budget, mode=qor_mode, extra=(), required=PLACER_QOR_CLOCKS, timeout=PNR['timeout_s'], gpu_devices=gpu_devices, accept=zx81_expansion.accept_socket_route, core_id=CORE_ID, **{'env': invocation.env, 'audit_source_root': root})
         except SearchError as exc:
             raise BuildError(str(exc)) from exc
         evidence = validate_build_evidence(output, root, gpu_backend=backend)
         mapping, map_evidence = rom_map.build_rom_map(database, (output / 'core.rbf').read_bytes(),
                                                      routed=_read_json(output / 'routed.json', 'routed ROM design'),
-                                                     lane_rows=machine.lane_rows, expected_async_read=0)
-        if mapping['source_size'] != machine.rom_bytes:
-            raise BuildError(f'{machine.core_id} ROM map is {mapping["source_size"]} bytes, expected {machine.rom_bytes}')
+                                                     lane_rows=rom_map.ZX81_LANE_ROWS, expected_async_read=0)
+        if mapping['source_size'] != ROM_BYTES:
+            raise BuildError(f'{CORE_ID} ROM map is {mapping["source_size"]} bytes, expected {ROM_BYTES}')
         map_bytes = (json.dumps(mapping, sort_keys=True, separators=(',', ':')) + '\n').encode()
         _write_atomic(output / 'rom-map.json', map_bytes)
-        evidence['rom'] = dict(id=machine.rom_id, role='firmware', source_size=machine.rom_bytes,
+        evidence['rom'] = dict(id=ROM_ID, role='firmware', source_size=ROM_BYTES,
                                file='rom-map.json', size=len(map_bytes), sha256=_sha256(output / 'rom-map.json'))
         evidence['rom_map'] = map_evidence
         evidence['route']['placer_seed'] = winner.seed
@@ -461,13 +416,13 @@ def build(root: Path=ROOT, package_store: Path | None=None, *, cache_root: Path 
         final_tools = _authenticate_tools(root, cache_root=cache_root, gpu_router=gpu_router, toolchain_root=toolchain_root)
         if {name: tool.identity for name, tool in final_tools.items()} != identities:
             raise BuildError('authenticated tool identity changed during build')
-        final_repository, final_revision = _require_clean_source(root, identity_version=identity_version, model=model)
+        final_repository, final_revision = _require_clean_source(root, identity_version=identity_version)
         if (final_repository, final_revision) != (repository, revision):
             raise BuildError('source identity changed during build')
         invocation.verify()
         if rom_map.read_database(database_root, ROM_DATABASE_SHA256) != database:
             raise BuildError('ROM database changed during build')
-        if create_build_record(root, repository, revision, identities, qor_mode=qor_mode, identity_version=identity_version, execution=invocation.inputs, gpu_backend=backend, gpu_architectures=architectures, model=model) != record:
+        if create_build_record(root, repository, revision, identities, qor_mode=qor_mode, identity_version=identity_version, execution=invocation.inputs, gpu_backend=backend, gpu_architectures=architectures) != record:
             raise BuildError('functional source inputs changed during build')
         return export_package(manifest, output / 'core.rbf', package_store, rom_map=output / 'rom-map.json')
     except Exception:
@@ -491,13 +446,11 @@ def main(argv: Sequence[str] | None=None) -> int:
                         help='single physical GPU id used for ZX81 routes (default 0)')
     parser.add_argument('--gpu-router', choices=('HIP', 'CUDA'), default='HIP')
     parser.add_argument('--toolchain-root', type=Path)
-    parser.add_argument('--model', choices=tuple(MODELS), default='zx81',
-                        help='zx81, zx80, ts1000 or ts1500')
     arguments = parser.parse_args(argv)
     try:
         if arguments.print_commands:
             raise BuildError('functional identity requires a controlled build')
-        print(build(arguments.root, arguments.package_output, cache_root=arguments.cache_root, best_fmax=arguments.best_fmax, identity_version=arguments.identity_version, gpu_devices=_parse_ints(arguments.gpu_devices or '0'), gpu_router=arguments.gpu_router, toolchain_root=arguments.toolchain_root, model=arguments.model))
+        print(build(arguments.root, arguments.package_output, cache_root=arguments.cache_root, best_fmax=arguments.best_fmax, identity_version=arguments.identity_version, gpu_devices=_parse_ints(arguments.gpu_devices or '0'), gpu_router=arguments.gpu_router, toolchain_root=arguments.toolchain_root))
     except (BuildError, OSError, ValueError) as exc:
         print(f'build-fes-zx81-oss: {exc}', file=sys.stderr)
         return 1

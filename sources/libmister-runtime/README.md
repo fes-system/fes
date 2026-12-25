@@ -102,10 +102,10 @@ HID, controller ports, fixed PCM, cassette/SAVE, session display, shared blend
 plane and allocated scanout1.3. It declares no reserved HPS DDR window. The
 existing BRAM profile remains separate; there is no automatic fallback.
 Software admission does not establish a sealed standard package or hardware
-acceptance. The ZX81-family models use the same shell: `fes.ts1000` and
-`fes.ts1500` declare the ZX81 cassette and SAVE, and `fes.zx80` declares the
-cassette only, with no `fes.media.zx81-tape-write`. None of the three accepts a
-firmware upload, and only the ZX81 package uses the static expansion profile.
+acceptance. `fes.zx81` also declares `fes.persistence.words` and
+`fes.machine.model`, whose words choose the ZX81, ZX80, TS1000 or TS1500 before
+the machine starts. It accepts no firmware upload. The earlier one-model packages
+(`fes.zx80`, `fes.ts1000`, `fes.ts1500`) load through the same shell.
 
 The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a

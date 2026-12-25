@@ -36,10 +36,9 @@ of the current tree.
 1. FES allows both OSS (`oss`) and Quartus (`quartus`) as product toolchains
    (policy accepted in #1163; see
    [Quartus-built cores](design/quartus-cores.md)). On DE10-Nano, the registered
-   recipes for the ZX81 family (`fes.zx81`, `fes.zx80`, `fes.ts1000`,
-   `fes.ts1500`), PC/XT (`fes.pcxt-dos`) and `fes.pc386` select Quartus Lite
-   17.0.2 (Yosys front end for PC/XT and pc386; Quartus front end for the ZX81
-   family); every other registered DE10 recipe builds the HIP/nextpnr OSS lane,
+   recipes for the ZX81 (`fes.zx81`), PC/XT (`fes.pcxt-dos`) and `fes.pc386` select Quartus Lite
+   17.0.2 (Yosys front end for PC/XT and pc386; Quartus front end for the
+   ZX81); every other registered DE10 recipe builds the HIP/nextpnr OSS lane,
    and nextpnr builds for the Quartus-primary cores are advisory. On DE25-Nano,
    six registered recipes (`fes.menu`, `fes.zx81`, `fes.spectrum`,
    `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`) select Quartus Pro 26.3. A recipe
@@ -79,9 +78,10 @@ of the current tree.
    not a second product CPU. TV80/T80 is the historical selection still
    instantiated by Coleco and SMS. ZX81, SG-1000 and the Spectrum models
    select `fes_z80_nmos`. A sibling already on the first-party
-   CPU does not qualify the others. There is no newer first-party 6502 or
-   68000; `cpu6502` and `fx68k` stay until a replacement exists. Do not add a
-   third Z80.
+   CPU does not qualify the others. There is no newer first-party 6502, so
+   `cpu6502` stays. The first-party 68000 is `m68000` and new cores use it.
+   Atari ST stays on `fx68k` until it has passed on both boards with `m68000`;
+   then `fx68k` is removed. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.
@@ -119,7 +119,7 @@ Playable offerings are catalog installations through the core library, and
 `config/core-library.toml` registers them with a standing: supported
 (`fes.pong`, `fes.zx81`, `fes.coleco`, `fes.ramtest`), experimental
 (`fes.spectrum`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`,
-`fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.atari-st`, `fes.c64`,
+`fes.atari-st`, `fes.c64`,
 `fes.c64-ntsc`, `fes.apple2`, `fes.riscv`, `fes.pcxt-dos`, `fes.pc386`).
 Registration is not acceptance, and no playable package is in the image. SMS
 and SG-1000 retain development recipes but are outside the first-party catalog.
@@ -130,8 +130,7 @@ are unchanged.
 | --- | --- | --- | --- |
 | `fes.menu` | Idle scanout. Not a game. Splash is still the product idle fallback. | Current lock: `cores/fes-menu/toolchain.lock`. | No factory-image acceptance of this bitstream. |
 | `fes.pong` 1.1.0 | ROM-less game. Settings and best rally persist. The [10 Oct kit B load](validation/2026-10-10-optimizer-video-area.md) showed the field and Stop. | `cores/fes-pong/toolchain.lock`, single-PLL gate, optimizer scaler. | That note is a bounded video/Stop check, not gameplay or image acceptance. |
-| `fes.zx81` 1.7.0 | Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.0, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
-| `fes.zx80` 0.1.0, `fes.ts1000` 0.1.0, `fes.ts1500` 0.1.0 | Experimental package-only shells of the ZX81 machine. Not in the factory image. | One shell, `fes_z80_nmos`, sync M10K, format 3. Registered lock `cores/fes-zx81/quartus.lock`; `cores/fes-zx81/toolchain.lock` is advisory. | No sealed package and no hardware acceptance. ZX80 is PAL, 4 KiB ROM, 1 KiB RAM, no NMI. TS1000 is NTSC, 8 KiB ROM, 2 KiB RAM. TS1500 is NTSC, 8 KiB ROM, 16 KiB RAM. |
+| `fes.zx81` 2.0.0 | ZX81, ZX80, TS1000 and TS1500 by setting. Most complete 8-bit machine in the library: live `.p` tape, BASIC SAVE to a library cassette, session display. The registered Quartus package has no expansion socket until #1875; the advisory nextpnr shell keeps bus 2.0. The [2 Oct image diagnostic](validation/2026-10-02-zx81-session-display.md) showed cassette swap with BASIC kept. | `fes.computer` 1.1, `fes_z80_nmos`, sync M10K, shared display plane, format 3. Registered lock: `cores/fes-zx81/quartus.lock` (Quartus Lite). `cores/fes-zx81/toolchain.lock` is the advisory nextpnr lane and the ROM-database pin. | The 2 Oct note covers the earlier opaque plane and does not accept a shared-pin seal. The 1.6.0 display plane, physical keyboard, expansion and audio are not accepted. Completed SAVE images still need a stored library cassette. |
 | `fes.coleco` 1.5.0 | Reduced ColecoVision. Native video parts are mandatory. Optional SGM. An 8 KiB BIOS at `0x0000-0x1fff` plus one exact 16 KiB cartridge mirrored at `0x8000`, padded with `0xff`. Launcher overlay and surround through the session display. | `fes.application` 1.0, native video parts, shared display plane after the part, sync M10K, format 4. Current lock: `cores/fes-coleco/toolchain.lock`. | Still TV80. Not retail-complete. The 3 Oct note does not accept these bytes. The 1.4.0 display plane is not accepted on a kit. The BIOS and cartridge address map of 1.5.0 (archive DeanoC/fes#1120) booted the BIOS title screen and the Donkey Kong cartridge screen on kit A, as an overlay with no gameplay keys. |
 | `fes.sms` 1.4.0 | 32 KiB Master System slice. No mapper. Do not use `fes.mastersystem`. | Sync M10K, format 3. Current lock: `cores/fes-sms/toolchain.lock`. | Still TV80. Named kit audio is artifact-scoped and does not accept a shared-pin seal. |
 | `fes.sg1000` 1.4.0 | 16 KiB slice. | `fes_z80_nmos`, sync M10K, format 3, `fes.application` with two gamepad ports. Current lock: `cores/fes-sg1000/toolchain.lock`. | The earlier 1.2.0 kit audio and 1.3.0 development diagnostics do not qualify 1.4.0. |

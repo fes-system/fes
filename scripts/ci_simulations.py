@@ -29,6 +29,7 @@ TARGETS = {
             'sim-fes-c64-video-b-group', 'sim-fes-c64-system-group'),
     'menu': ('sim-fes-menu',),
     'z80': ('sim-fes-z80',),
+    'm68000': ('sim-fes-m68000',),
     'atari-st': ('sim-fes-atari-st',),
     'ramtest': ('sim-fes-ramtest',),
     'riscv': ('sim-fes-riscv',),

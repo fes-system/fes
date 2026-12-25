@@ -161,54 +161,166 @@
           "expect": {
             "ocr": "FES SAVED"
           }
-        }
-      ],
-      "not_applicable": {
-        "fes.audio.pcm-s16-stereo-48k": "The base ZX81 has no sound hardware: its audio stream carries silence (kit run of #2365 recorded peak RMS 28 through a tape load). Sound comes with the Zon X expansion, which is outside the baseline cell."
-      }
-    },
-    "fes.ts1000": {
-      "same_as": "fes.zx81"
-    },
-    "fes.ts1500": {
-      "same_as": "fes.zx81",
-      "fixtures": {
-        "zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"
-      }
-    },
-    "fes.zx80": {
-      "steps": [
+        },
         {
-          "name": "keyboard_reaches_core",
-          "covers": [
-            "fes.keyboard.hid"
+          "name": "stop_zx81",
+          "cli": [
+            "stop"
           ],
-          "settle": 2,
+          "settle": 5
+        },
+        {
+          "name": "model_ts1000_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ts1000",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1000_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1000_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1000_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
           "keys": [
-            "1"
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
           ],
           "expect": {
-            "idle_max": 0.0001,
-            "change": 0.0003
+            "ocr": "FES TAPE OK"
           }
         },
         {
-          "keys": [
-            "shift+0"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "session_game",
+          "name": "stop_ts1000",
           "cli": [
-            "status"
+            "stop"
           ],
+          "settle": 5
+        },
+        {
+          "name": "model_ts1500_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
           "bind": {
-            "game": "game_id"
+            "revision": "revision"
           }
         },
         {
-          "name": "tape_imported",
+          "name": "model_ts1500",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1500_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1500_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1500_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE OK"
+          }
+        },
+        {
+          "name": "stop_ts1500",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_zx80_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_zx80",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "zx80_tape_imported",
           "cli": [
             "core-media-install",
             "fixture:zx80-fes-tape-ok.o"
@@ -218,14 +330,14 @@
           }
         },
         {
-          "name": "tape_selection_read",
+          "name": "zx80_tape_selection_read",
           "api": "/api/v1/library/core-entries/{game}",
           "bind": {
             "expected_media_id": "media_id"
           }
         },
         {
-          "name": "tape_selected",
+          "name": "zx80_tape_selected",
           "covers": [
             "fes.media.zx81-tape"
           ],
@@ -239,14 +351,7 @@
           ]
         },
         {
-          "name": "stop",
-          "cli": [
-            "stop"
-          ],
-          "settle": 5
-        },
-        {
-          "name": "tape_mounts",
+          "name": "zx80_tape_mounts",
           "covers": [
             "fes.media.zx81-tape"
           ],
@@ -260,9 +365,10 @@
           }
         },
         {
-          "name": "tape_loads",
+          "name": "zx80_tape_loads",
           "covers": [
-            "fes.media.zx81-tape"
+            "fes.media.zx81-tape",
+            "fes.machine.model"
           ],
           "settle": 30,
           "keys": [
@@ -274,43 +380,34 @@
           }
         },
         {
-          "name": "stop_keeps_tape",
+          "name": "stop_zx80",
           "cli": [
             "stop"
           ],
           "settle": 5
         },
         {
-          "name": "relaunched_tape_mounts",
-          "covers": [
-            "fes.media.zx81-tape"
-          ],
-          "cli": [
-            "launch",
-            "{game}"
-          ],
-          "settle": 20,
-          "expect": {
-            "units": true
+          "name": "model_zx81_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
           }
         },
         {
-          "name": "relaunched_tape_loads",
-          "covers": [
-            "fes.media.zx81-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "w",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE OK"
+          "name": "model_zx81",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
           }
         }
       ],
       "not_applicable": {
-        "fes.audio.pcm-s16-stereo-48k": "The ZX80 has no sound hardware: its audio stream carries silence, as on the ZX81."
+        "fes.audio.pcm-s16-stereo-48k": "The base ZX81 has no sound hardware: its audio stream carries silence (kit run of #2365 recorded peak RMS 28 through a tape load). Sound comes with the Zon X expansion, which is outside the baseline cell."
       }
     },
     "fes.spectrum": {

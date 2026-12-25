@@ -249,6 +249,11 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 	if err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}
+	if !directDisc {
+		if err := s.prepareFamilyTitle(ctx, entry, &snap); err != nil {
+			return protocol.CachedLaunchResponse{}, err
+		}
+	}
 	if err := s.meshEnsureBeforeExecute(ctx, snap); err != nil {
 		return protocol.CachedLaunchResponse{}, err
 	}

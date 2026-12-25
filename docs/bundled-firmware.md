@@ -122,9 +122,8 @@ never kit software. `--catalog` stages them instead of the bundled set:
 python3 scripts/bundled_firmware.py --catalog --output /tmp/fes-catalog-firmware --commit <pushed commit>
 ```
 
-It assembles the open ZX81 ROM (as `fes-open-zx81` for `fes.zx81` and
-`fes-open-ts1000` for `fes.ts1000`) and the work-in-progress open ZX80 ROM
-(`fes-open-zx80` for `fes.zx80`) with
+It assembles the open ZX81 ROM and the work-in-progress open ZX80 ROM into the
+one 12 KiB image `fes.zx81` takes (`fes-open-zx81`) with
 [`build_zx81_openrom.py`](../sources/misteross/scripts/build_zx81_openrom.py),
 which takes a few minutes. The licence is GPL-2.0-or-later with the GPL-2.0
 text beside the image; `origins` and `sources` are the commit's assembler

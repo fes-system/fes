@@ -174,8 +174,8 @@ the sealer on that same directory, and that retry still runs.
 - A core is directly targeted only when its own core directory
   (`sources/misteross/cores/fes-<name>/` or that core's
   `boards/de25nano/<name>/` tree) or its own registered producer script
-  changes. A producer shared by a family (the ZX81 script also builds ZX80,
-  TS1000 and TS1500) targets the family's primary recipe, not every member.
+  changes. A producer shared by a family (the Spectrum script also builds the 128K,
+  +3 and Pentagon) targets the family's primary recipe, not every member.
 - One model per targeted core. The producer's first model is the default.
   A changed path whose name contains the model (`128`, `nativepal`) builds
   that model instead. An explicit selection can still be written

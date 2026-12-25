@@ -45,14 +45,12 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: ZX81-family tape-write, the ST's
-# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`. ZX80,
+# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`.
 # C64 and the Spectrum models declare no write interface.
-DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.ts1000', 'fes.ts1500', 'fes.atari-st',
-                             'fes.pcxt-dos', 'fes.pc386'})
+DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
-QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos',
-                                 'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})
+QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos', 'fes.zx81'})
 BOARDS = frozenset({'de10', 'device', 'none'})
 # Human-table feature words. The long `features` string stays in the JSON.
 HIGHLIGHTS = {
@@ -61,9 +59,6 @@ HIGHLIGHTS = {
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
     'fes.zx81': 'tape, keys, HDMI',
-    'fes.zx80': 'tape, keys, HDMI',
-    'fes.ts1000': 'tape, keys, HDMI',
-    'fes.ts1500': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
     'fes.sms': 'cart, keys, HDMI',
     'fes.sg1000': 'cart, pad, HDMI',
@@ -91,6 +86,7 @@ HIGHLIGHTS = {
     'holly': '—',
     'z80': '—',
     'cpu6502': '—',
+    'm68000': '—',
     'fx68k': '—',
     'tv80': '—',
     'sdram': '—',
@@ -104,9 +100,6 @@ DETAILS = {
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.zx80': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.ts1000': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.ts1500': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
     'fes.sms': ('sources/misteross/cores/fes-sms/README.md', 'README'),
     'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
@@ -134,6 +127,7 @@ DETAILS = {
     'holly': ('sources/misteross/cores/fes-common/rtl/holly/README.md', 'README'),
     'z80': ('sources/misteross/cores/fes-common/rtl/z80/README.md', 'README'),
     'cpu6502': ('sources/misteross/cores/fes-common/rtl/cpu6502/README.md', 'README'),
+    'm68000': ('sources/misteross/cores/fes-common/rtl/m68000/README.md', 'README'),
     'fx68k': ('sources/misteross/cores/fes-common/rtl/fx68k/README.md', 'README'),
     'tv80': ('docs/core-alignment.md', 'alignment'),
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
@@ -157,8 +151,7 @@ LADDER_HEADING = '## Tiers'
 LADDER_CONDITIONS = ('once they meet the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
-        'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3', 'fes.pentagon',
+        'fes.zx81', 'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3', 'fes.pentagon',
         'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),

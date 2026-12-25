@@ -44,9 +44,6 @@ DE10-Nano rows (`fcore/de10_nano/…`):
 | Core id | Label | Release scope | Standing |
 | --- | --- | --- | --- |
 | `fes.zx81` | Sinclair ZX81 | v1 | supported |
-| `fes.zx80` | Sinclair ZX80 | v1 | experimental |
-| `fes.ts1000` | Timex Sinclair 1000 | v1 | experimental |
-| `fes.ts1500` | Timex Sinclair 1500 | v1 | experimental |
 | `fes.spectrum` | ZX Spectrum 48K | v1 | experimental |
 | `fes.spectrum128` | ZX Spectrum 128K | v1 | experimental |
 | `fes.spectrum-plus3` | ZX Spectrum +3 | v1 | experimental |

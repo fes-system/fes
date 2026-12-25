@@ -136,7 +136,7 @@ Explicit user Stop (empty-body `POST /api/v1/session/stop`) releases it after
 cleanup. Sofa Soft-stop (tenfoot now-playing B, with `retain_lease: true`)
 keeps the grant after that cleanup. Stop used when replacing a game retains
 it. A client without ownership cannot claim merely to Stop another
-session. Losing renewal disables that client's mutations rather than taking
+session. Losing the lease disables that client's mutations rather than taking
 the kit back automatically. Keep the host running and inspect current ownership
 with `GET /v1/kit/lease`; host health (`GET /api/v1/health`) reconciles the
 selected target identity and discards stale local authority without stopping
@@ -157,7 +157,10 @@ retry the mutation or infer ownership from the package ID alone.
 
 ## Expiry and operator override
 
-A lease lasts **90 seconds** and clients renew every **20 seconds**. If an agent
+A lease lasts **90 seconds** and clients renew every **20 seconds**. A FogCast
+host whose renewal gets no answer within 5 seconds asks again 3 seconds later,
+and keeps the lease until the last confirmed 90 seconds run out. A refusal ends
+it at once. If an agent
 crashes, disappears or stops renewing, the target revokes the lease. Its input
 streams close, admitted operations finish, and input/hardware cleanup runs
 before another owner can claim. The target uses monotonic time; relative expiry
