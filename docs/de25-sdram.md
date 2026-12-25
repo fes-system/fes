@@ -179,21 +179,21 @@ It is the measured case at 112.5 MHz, faster than any port:
   fitted -6's 1.5 ns they passed, and the shell times a capture port's outputs
   with that figure. Every other port keeps 2.0 ns.
 
-Worst slack over the four corners at 126 MHz, Quartus Pro 26.3, before the check
-had the board's 1.5 ns (23 December 2026):
+Worst slack over the four corners, Quartus Pro 26.3, with the board's 1.5 ns in
+the read's setup (25 December 2026):
 
 | Path | Setup | Hold |
 | --- | --- | --- |
-| `DRAM_DQ` to the capture registers (tAC 5.5 ns, tOH 2.5 ns) | +0.239 ns | +1.745 ns |
-| Capture registers to the controller's register | +3.614 ns | +0.254 ns |
-| Address and bank (1.5 ns / 1.0 ns) | +0.366 ns | +2.612 ns |
-| Commands and masks | +0.427 ns | +2.571 ns |
-| Write data | +0.430 ns | +0.656 ns |
+| `DRAM_DQ` to the capture registers (tAC 5.5 ns, tOH 2.5 ns) | +0.654 ns | +0.726 ns |
+| Capture registers to the controller's register | +3.986 ns | +0.818 ns |
+| Address and bank (1.5 ns / 1.0 ns) | +0.839 ns | +3.011 ns |
+| Commands and masks | +0.880 ns | +3.053 ns |
+| Write data | +0.931 ns | +1.119 ns |
 
-The read's worst setup was +0.696 ns in two earlier fits of the same design. On
-kit J8G the fixture at 126 MHz, which writes and reads back the whole first chip
-for ever in bursts of four, a scan about every two seconds, stayed green (every
-scan matching) for 139 s or more, the whole of each run, in each of four runs.
+At 126 MHz the fixture ran on kit J8G only (23 December 2026). It writes and
+reads back the whole first chip for ever in bursts of four, a scan about every
+two seconds, and stayed green (every scan matching) for 139 s or more, the whole
+of each run, in each of four runs.
 
 ### On a PLL the core retunes
 
