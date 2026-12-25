@@ -4,8 +4,8 @@ Bulk validation payloads (images, captures, logs, and large dumps) are stored on
 
 - **Location:** `wizball:/beast/archive/fes-validation/2026-12-24-de25-late-core-piece`
 - **Files archived:** 45
-- **Total bytes:** 773,074
-- **ARCHIVE_SHA256SUMS digest:** `105aed09d18e71f0788fbbf22c484a924b30b17ff1e0a79e1bd3c7cf8d173bdc`
+- **Total bytes:** 773,062
+- **ARCHIVE_SHA256SUMS digest:** `b147b65a2ca5be95864bec2d9e5daa753285e8cb16c99b0e4bfc71032717d404`
 
 ## Archived files
 
@@ -35,7 +35,7 @@ Bulk validation payloads (images, captures, logs, and large dumps) are stored on
 - `job/start.sh` (1,230 bytes)
 - `job/whole.sh` (1,431 bytes)
 - `second-run/OWNER` (269 bytes)
-- `second-run/conditions.json` (6,517 bytes)
+- `second-run/conditions.json` (6,505 bytes)
 - `second-run/counts.json` (610 bytes)
 - `second-run/game.json` (1,522 bytes)
 - `second-run/hang-dmesg.txt` (134,881 bytes)
