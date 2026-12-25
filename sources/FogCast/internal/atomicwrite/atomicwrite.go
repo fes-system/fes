@@ -42,10 +42,21 @@ func SafeTempName(target, temp string) bool {
 // beforeRename is a test hook run with the temporary path just before rename.
 var beforeRename func(temp string)
 
+// syncFile is a variable so that a test can see when a file is synced.
+var syncFile = (*os.File).Sync
+
 // WriteFile atomically replaces path with data. The data is written to a new
 // ".<base>.<random>.tmp" file in the same directory (same filesystem, so the
-// rename is atomic), synced, renamed over path, and the directory is synced
-// (best effort). The temporary is removed on any failure before the rename.
+// rename is atomic), synced, renamed over path, synced again under that name, and
+// the directory is synced (best effort). The temporary is removed on any failure
+// before the rename.
+//
+// The second sync is for FAT, which keeps a file's size and first cluster in its
+// directory entry. After a rename Linux has them only in the file's inode, and
+// syncing the directory does not write them. Until the file itself is synced, a
+// power cut leaves an empty file, or after a replacement an entry that points to
+// a freed cluster. The appliance store, a module of its own, does the same in
+// renameSynced.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	dir := filepath.Dir(path)
 	f, err := os.CreateTemp(dir, TempPattern(path))
@@ -73,20 +84,25 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncFile(f); err != nil {
 		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
 		return err
 	}
 	if beforeRename != nil {
 		beforeRename(temp)
 	}
 	if err := os.Rename(temp, path); err != nil {
+		_ = f.Close()
 		return err
 	}
 	renamed = true
+	if err := syncFile(f); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
 	SyncDir(dir)
 	return nil
 }

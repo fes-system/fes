@@ -19,6 +19,11 @@ const (
 	ext4FirstIno        uint32 = 11
 	ext4RootIno         uint32 = 2
 	ext4LostFoundIno    uint32 = 11
+	ext4JournalIno      uint32 = 8
+	jbd2Magic           uint32 = 0xC03B3998
+	jbd2SuperblockV2    uint32 = 4
+	maxJournalBlocks    uint64 = 16384 // 64 MiB
+	journalZeroBlocks   uint64 = 32    // blocks per write while zeroing the journal
 	ext4ExtentMagic     uint16 = 0xF30A
 	ext4DirTailSize            = 12
 	ext4DirFTDir               = byte(2)
@@ -30,6 +35,7 @@ const (
 	ext4BGInodeUninit   uint16 = 0x0001
 	ext4BGBlockUninit   uint16 = 0x0002
 	ext4BGInodeZeroed   uint16 = 0x0004
+	ext4CompatJournal   uint32 = 0x0004
 	ext4CompatExtAttr   uint32 = 0x0008
 	ext4CompatDirIndex  uint32 = 0x0020
 	ext4IncompatFileTyp uint32 = 0x0002
@@ -78,7 +84,30 @@ func groupHasSuper(group uint32) bool {
 	return group == 0 || group == 1 || isPowerOf(group, 3) || isPowerOf(group, 5) || isPowerOf(group, 7)
 }
 
+// journalBlocks is the journal size for a filesystem of blocks 4 KiB blocks. It
+// follows mke2fs up to 64 MiB and stops there: the whole journal is zeroed
+// while a new card starts for the first time, and mke2fs would take 256 MiB on
+// a 64 GB card.
+func journalBlocks(blocks uint64) uint64 {
+	switch {
+	case blocks < 2048:
+		return 0
+	case blocks < 32768:
+		return 1024
+	case blocks < 256*1024:
+		return 4096
+	case blocks < 512*1024:
+		return 8192
+	default:
+		return maxJournalBlocks
+	}
+}
+
 // FormatExt4 writes a clean 4 KiB-block ext4 filesystem across dev (a partition slice).
+// The filesystem has an internal journal, so that a power cut while Linux
+// writes cannot leave half-written directories behind; only a filesystem below
+// 8 MiB has none. Every journal block is written: what the card held before
+// must never look like a transaction to replay.
 func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 	if dev == nil {
 		return errors.New("ext4part: device required")
@@ -159,6 +188,13 @@ func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 		return errors.New("ext4part: GDT exceeds group 0 capacity")
 	}
 
+	// The journal is one extent in group 0, after the two initial directories.
+	journalLen := journalBlocks(blocksCount)
+	journalStart := 1 + gdtBlocks + 2 + itableBlocks + 2
+	if room := min(blocksCount, uint64(ext4BlocksPerGroup)); journalStart+journalLen+16 > room {
+		return errors.New("ext4part: journal does not fit in group 0")
+	}
+
 	writeBlock := func(blk uint64, data []byte) error {
 		if len(data) != int(ext4BlockSize) {
 			return errors.New("ext4part: invalid block buffer size")
@@ -194,7 +230,7 @@ func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 		if g == 0 {
 			rootDirBlk = groupFirst + usedBlocks
 			lostFoundBlk = groupFirst + usedBlocks + 1
-			usedBlocks += 2
+			usedBlocks += 2 + journalLen
 			freeInodes -= ext4LostFoundIno
 			usedDirs = 2
 			flags = ext4BGInodeZeroed
@@ -284,7 +320,7 @@ func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 	if blocksCount < g0Len {
 		g0Len = blocksCount
 	}
-	g0Used := 1 + gdtBlocks + 2 + itableBlocks + 2
+	g0Used := journalStart + journalLen
 	blkBmp0 := make([]byte, ext4BlockSize)
 	for i := range blkBmp0 {
 		blkBmp0[i] = 0xFF
@@ -341,22 +377,22 @@ func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 	itableStart := 1 + gdtBlocks + 2
 	zeroBlk := make([]byte, ext4BlockSize)
 	firstITBlock := make([]byte, ext4BlockSize)
-	writeDirInode := func(dst []byte, ino uint32, mode uint16, links uint16, dataBlk uint64) {
+	writeInode := func(dst []byte, ino uint32, mode uint16, links uint16, dataBlk, blocks uint64) {
 		binary.LittleEndian.PutUint16(dst[0x00:0x02], mode)
-		binary.LittleEndian.PutUint32(dst[0x04:0x08], ext4BlockSize)
+		binary.LittleEndian.PutUint32(dst[0x04:0x08], uint32(blocks)*ext4BlockSize)
 		binary.LittleEndian.PutUint32(dst[0x08:0x0C], nowUnix)
 		binary.LittleEndian.PutUint32(dst[0x0C:0x10], nowUnix)
 		binary.LittleEndian.PutUint32(dst[0x10:0x14], nowUnix)
 		binary.LittleEndian.PutUint16(dst[0x1A:0x1C], links)
-		binary.LittleEndian.PutUint32(dst[0x1C:0x20], ext4BlockSize/uint32(SectorSize))
+		binary.LittleEndian.PutUint32(dst[0x1C:0x20], uint32(blocks*sectorsPerBlk))
 		binary.LittleEndian.PutUint32(dst[0x20:0x24], ext4InodeExtents)
-		// Extent header + 1 extent covering logical block 0 -> dataBlk.
+		// Extent header + 1 extent covering logical blocks 0.. -> dataBlk..
 		binary.LittleEndian.PutUint16(dst[0x28:0x2A], ext4ExtentMagic)
 		binary.LittleEndian.PutUint16(dst[0x2A:0x2C], 1)
 		binary.LittleEndian.PutUint16(dst[0x2C:0x2E], 4)
 		binary.LittleEndian.PutUint16(dst[0x2E:0x30], 0)
 		binary.LittleEndian.PutUint32(dst[0x34:0x38], 0)
-		binary.LittleEndian.PutUint16(dst[0x38:0x3A], 1)
+		binary.LittleEndian.PutUint16(dst[0x38:0x3A], uint16(blocks))
 		binary.LittleEndian.PutUint16(dst[0x3A:0x3C], uint16(dataBlk>>32))
 		binary.LittleEndian.PutUint32(dst[0x3C:0x40], uint32(dataBlk))
 		binary.LittleEndian.PutUint16(dst[0x80:0x82], ext4ExtraIsize)
@@ -365,13 +401,45 @@ func FormatExt4(dev SectorDevice, opts FormatOptions) error {
 		binary.LittleEndian.PutUint16(dst[0x7C:0x7E], uint16(c))
 		binary.LittleEndian.PutUint16(dst[0x82:0x84], uint16(c>>16))
 	}
-	writeDirInode(firstITBlock[(ext4RootIno-1)*ext4InodeSize:ext4RootIno*ext4InodeSize], ext4RootIno, 0x41ED, 3, rootDirBlk)
-	writeDirInode(firstITBlock[(ext4LostFoundIno-1)*ext4InodeSize:ext4LostFoundIno*ext4InodeSize], ext4LostFoundIno, 0x41C0, 2, lostFoundBlk)
+	writeInode(firstITBlock[(ext4RootIno-1)*ext4InodeSize:ext4RootIno*ext4InodeSize], ext4RootIno, 0x41ED, 3, rootDirBlk, 1)
+	writeInode(firstITBlock[(ext4LostFoundIno-1)*ext4InodeSize:ext4LostFoundIno*ext4InodeSize], ext4LostFoundIno, 0x41C0, 2, lostFoundBlk, 1)
+	if journalLen > 0 {
+		inode := firstITBlock[(ext4JournalIno-1)*ext4InodeSize : ext4JournalIno*ext4InodeSize]
+		writeInode(inode, ext4JournalIno, 0x8180, 1, journalStart, journalLen)
+		binary.LittleEndian.PutUint32(sb[0x5C:0x60], binary.LittleEndian.Uint32(sb[0x5C:0x60])|ext4CompatJournal)
+		binary.LittleEndian.PutUint32(sb[0xE0:0xE4], ext4JournalIno)
+		// Copy of the journal inode's block map and size, for e2fsck.
+		sb[0xFD] = 1
+		copy(sb[0x10C:0x148], inode[0x28:0x64])
+		copy(sb[0x14C:0x150], inode[0x04:0x08])
+	}
 	if err := writeBlock(itableStart, firstITBlock); err != nil {
 		return err
 	}
 	for off := uint64(1); off < itableBlocks; off++ {
 		if err := writeBlock(itableStart+off, zeroBlk); err != nil {
+			return err
+		}
+	}
+
+	// Write an empty journal: a clean version 2 superblock, then zeros.
+	if journalLen > 0 {
+		zeros := make([]byte, journalZeroBlocks*uint64(ext4BlockSize))
+		for off := uint64(0); off < journalLen; off += journalZeroBlocks {
+			n := min(journalZeroBlocks, journalLen-off)
+			if err := dev.WriteSectors((journalStart+off)*sectorsPerBlk, zeros[:n*uint64(ext4BlockSize)]); err != nil {
+				return err
+			}
+		}
+		jsb := make([]byte, ext4BlockSize)
+		binary.BigEndian.PutUint32(jsb[0x00:0x04], jbd2Magic)
+		binary.BigEndian.PutUint32(jsb[0x04:0x08], jbd2SuperblockV2)
+		binary.BigEndian.PutUint32(jsb[0x0C:0x10], ext4BlockSize)
+		binary.BigEndian.PutUint32(jsb[0x10:0x14], uint32(journalLen))
+		binary.BigEndian.PutUint32(jsb[0x14:0x18], 1) // first block of the log
+		binary.BigEndian.PutUint32(jsb[0x18:0x1C], 1) // first sequence number; s_start stays 0: clean
+		binary.BigEndian.PutUint32(jsb[0x40:0x44], 1) // one filesystem uses it
+		if err := writeBlock(journalStart, jsb); err != nil {
 			return err
 		}
 	}

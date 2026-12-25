@@ -301,10 +301,14 @@ class FrameStatusTests(unittest.TestCase):
     # DDRAM is the FPGA's memory (fes/ddram.toml), one row.
     FPGA_DDR = {'fpga-ddr-controller-min-delay-no-max': 'TMC-20021'}
 
-    def test_only_the_frame_status_crop_gp_request_and_ddram_pointer_crossings_may_be_absent(self):
+    # The audio bundle's constraint has no row in a port whose core PLL runs from
+    # the FPGA memory's reference pin (signoff_bases.AUDIO_NO_MIN), one row in every other.
+    AUDIO = {'audio-sample-max-delay-no-min': 'TMC-20021'}
+
+    def test_only_the_frame_status_crop_gp_request_ddram_pointer_and_audio_rows_may_be_absent(self):
         self.assertEqual({b['name'] for b in self.shell.BASES if 'minimum' in b},
-                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR))
-        for name, rule in self.FPGA_DDR.items():
+                         set(self.OPTIONAL_CROSSINGS) | set(self.DDRAM) | set(self.FPGA_DDR) | set(self.AUDIO))
+        for name, rule in (self.FPGA_DDR | self.AUDIO).items():
             basis = self.by_name[name]
             self.assertEqual((basis['rule'], basis['minimum'], basis['count']), (rule, 0, 1))
         for name, rule in self.DDRAM.items():
