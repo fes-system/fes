@@ -82,7 +82,7 @@ class BootTests(unittest.TestCase):
         pc = boot.pc
         dx = boot.fit.MODEL
         base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
-        for name, profile, hz, mhz in (('c48', clocks.C48, 65277778, b'65.277778'),):
+        for name, profile, hz, mhz in (('c45', clocks.C45, 69629630, b'69.629630'),):
             with self.subTest(profile=name), clocks.select(pc, name) as rung:
                 self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
                 self.assertEqual(rung['clock'], pc.VCO / profile['c0'])
@@ -104,7 +104,7 @@ class BootTests(unittest.TestCase):
         # profile takes the mailboxes; bring-up keeps the fabric crossings.
         self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
                       (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
-        expected = {'bringup': (None, False), 'c48': ('PCP5_HIGH_CLOCK', True),
+        expected = {'bringup': (None, False), 'c45': ('PCP5_HIGH_CLOCK', True),
                     'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
         for name, gates in expected.items():
             with self.subTest(profile=name):
@@ -279,7 +279,7 @@ class BootTests(unittest.TestCase):
             output.mkdir()
             args = SimpleNamespace(
                 revision="HEAD", vendor_archive=temp_dir / "vendor.tgz",
-                cache_root=temp_dir / "cache", output=output, seed=2, replay=None, clock="c48",
+                cache_root=temp_dir / "cache", output=output, seed=2, replay=None, clock="c45",
             )
 
             def fake_prepare(prepared_spec, archive, out, revision=None, model=None, **_):
@@ -300,17 +300,17 @@ class BootTests(unittest.TestCase):
                     path.write_text(json.dumps(record))
                 return out, None, None, None
 
-            with clocks.select(pc, "c48"), \
+            with clocks.select(pc, "c45"), \
                     patch.object(pc, "authenticate_front_end"), \
                     patch.object(pc, "component_files", return_value=(
                         {"fes_de25_pc386_standard.v": standard_v, "fes_de25_pc386_standard_hw.tcl": b""},
                         {"pc386_system.v": {}},
                     )), \
                     patch.object(board, "prepare", side_effect=fake_prepare):
-                boot.stage(args, "c48", None)
+                boot.stage(args, "c45", None)
 
             receipt = json.loads((output / "shell-fit.json").read_text())
-        self.assertEqual(receipt["clock_profile"], "c48")
+        self.assertEqual(receipt["clock_profile"], "c45")
         cdc_info = observed["derived"]["fes_display_cdc.v"]
         self.assertNotEqual(cdc_info["sha256"], cdc_info["upstream_sha256"])
 
