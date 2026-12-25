@@ -53,8 +53,9 @@ filesystem with under 30 GiB free (exit 75). A direct `run` that is still
 waiting for memory after --yield-after-minutes (default 3) asks `pick` whether
 another local host is ready. If one is, `run` releases the slot, starts
 nothing, and exits 76 with that host named; resubmit with `remote`. If none
-is ready, it keeps waiting. `--stay`, and every `run` that `remote` starts,
-skip that check. The paid burst host is never chosen or named unless burst
+is ready, it keeps waiting. `--stay` skips that check. A `run` that
+`remote` starts also skips it, because `remote` sets `--deadline-epoch`.
+The paid burst host is never chosen or named unless burst
 was asked for. Exit 76 is recorded as status "other-host-ready" in
 result.json, not as a failed build. It reports the peak resident set size of the job's
 processes, and
@@ -2642,7 +2643,7 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
           (PRUNE_ENV, PRUNE_KEEP_LAST_ENV, PRUNE_MAX_AGE_ENV) if name in os.environ],
         f"printf '%s\\n' {q(json.dumps(job))} > {q(run_dir)}/job.json",
         f"exec python3 scripts/quartus_jobs.py run --edition {q(edition)} --label {q(tag)} "
-        f"--stay --cap-minutes {cap_minutes:g} "
+        f"--cap-minutes {cap_minutes:g} "
         + (f"--deadline-epoch {deadline_epoch:.0f} " if deadline_epoch else "")
         + (f"--peak-gib {DECLARED_PEAK_GIB} " if DECLARED_PEAK_GIB is not None else "") + "-- "
         f"{shlex.join(inner)} > >(tee {q(run_dir)}/job.log) 2>&1",
@@ -3034,7 +3035,7 @@ def main(argv: list[str] | None = None) -> int:
                              help="an absolute end (Unix time) the cap may not pass; set by remote")
             sub.add_argument("--stay", action="store_true",
                              help="keep waiting for memory on this host even if another local host "
-                                  "is ready (remote always passes this)")
+                                  "is ready")
             sub.add_argument("--yield-after-minutes", type=yield_after_minutes,
                              default=None,
                              help="after waiting this long for memory, exit 76 if another local "

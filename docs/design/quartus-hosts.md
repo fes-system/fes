@@ -65,8 +65,9 @@ held.
   ready. If one is, `run` releases the slot, starts nothing, and exits 76
   with that host named; resubmit with `remote`. It does not move the job
   itself. If no other local host is ready, it keeps waiting and keeps the
-  slot, so this waiter still starts when memory frees. `--stay`, and every
-  `run` that `remote` starts, skip that check. Burst is never chosen unless
+  slot, so this waiter still starts when memory frees. `--stay` skips that
+  check. A `run` that `remote` starts also skips it, because `remote` sets
+  `--deadline-epoch` (a flag older heads already accept). Burst is never chosen unless
   it was asked for. A job ended by a relayed signal
   exits nonzero even when its command trapped the signal. Every outcome
   (finished, failed, capped, refused, other-host-ready, wrapper error) goes to

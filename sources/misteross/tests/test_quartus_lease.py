@@ -2265,7 +2265,8 @@ class JobsTests(unittest.TestCase):
         self.assertIn(f"{run_dir}/fit", script)
         self.assertIn("--cache-root=/home/u/fes-toolchain-cache", script)
         self.assertIn("export QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus", script)
-        self.assertIn("scripts/quartus_jobs.py run --edition pro --label x87-fit --stay --cap-minutes 240 --", script)
+        self.assertIn("scripts/quartus_jobs.py run --edition pro --label x87-fit --cap-minutes 240 --", script)
+        self.assertNotIn("--stay", script)
         self.assertIn(f"worktree add -q --detach {run_dir}/src " + "a" * 40, script)
         self.assertLess(script.index("git clone -q --bare --filter=blob:none https://github.com/DeanoC/fes "),
                         script.index("fetch -q origin"))
@@ -2430,7 +2431,7 @@ class JobsTests(unittest.TestCase):
         self.assertIn("1000000 - $(date +%s)", script)
         self.assertIn("bounded git -C", script)
         self.assertIn("--deadline-epoch 1000000 --", script)
-        self.assertIn("--stay --cap-minutes", script)
+        self.assertNotIn("--stay", script)
         self.assertEqual(self.jobs.run("lite", "", ["true"], deadline_epoch=time.time() - 1), 124)
 
     def test_the_caller_hears_a_successful_remote(self):
@@ -3167,15 +3168,18 @@ class JobsTests(unittest.TestCase):
                 mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
                 mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other:
             code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
-                                 cap_seconds=0.4, stay=True, yield_after_seconds=0.05,
+                                 cap_seconds=0.4, yield_after_seconds=0.05,
                                  deadline_epoch=time.time() + 10)
         self.assertEqual(code, 124)
         self.assertFalse(marker.exists())
         other.assert_not_called()
         script, _ = self.jobs.remote_script(
             commit="a" * 40, host="powerboat", home="/h", edition="lite", label="",
-            command=["true"], stamp="s", origin="https://example.invalid/x")
-        self.assertIn("quartus_jobs.py run --edition lite --label job --stay ", script)
+            command=["true"], stamp="s", origin="https://example.invalid/x",
+            deadline_epoch=1_000_000)
+        self.assertIn("quartus_jobs.py run --edition lite --label job --cap-minutes", script)
+        self.assertIn("--deadline-epoch 1000000", script)
+        self.assertNotIn("--stay", script)
 
     def test_yield_never_picks_or_wakes_burst(self):
         probed = []
