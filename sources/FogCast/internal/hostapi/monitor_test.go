@@ -106,11 +106,11 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("nosniff = %q", got)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") {
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") || !strings.Contains(got, "img-src 'self' data: blob: http: https:") || !strings.Contains(got, "connect-src 'self' http: https:") {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`, `option value="auto" selected`} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", "addDirectBtn", "directKitPanel", "directKitForm", "directKitUrl", "directKitToken", `id="dock"`, `option value="auto" selected`} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}

@@ -46,6 +46,7 @@ func computerContract(d corepackage.Descriptor) error {
 			c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
 			c.FesComputerInterfacePersistenceWordsID,
 			c.FesComputerInterfacePc386MachineID, c.FesComputerInterfacePcxtMachineID,
+			c.FesComputerInterfaceMachineModelID,
 			c.FesComputerInterfaceRtcWallClockID:
 			known = true
 		}
@@ -81,7 +82,7 @@ func computerContract(d corepackage.Descriptor) error {
 	for _, id := range []string{c.FesComputerInterfaceMediaAtaDiskID, c.FesComputerInterfaceMediaPcxtFloppyID,
 		c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
 		c.FesComputerInterfacePersistenceWordsID, c.FesComputerInterfacePc386MachineID,
-		c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfaceRtcWallClockID,
+		c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfaceMachineModelID, c.FesComputerInterfaceRtcWallClockID,
 		c.FesComputerInterfaceKeyboardEventsID} {
 		if present[id] && d.ABI.Minor < 1 {
 			return reject("unsupported_abi", "computer capability bits 16..31 require ABI 1.1")
@@ -131,7 +132,8 @@ func computerContract(d corepackage.Descriptor) error {
 			words = true
 			continue
 		}
-		if i.ID != c.FesComputerInterfacePc386MachineID && i.ID != c.FesComputerInterfacePcxtMachineID {
+		if i.ID != c.FesComputerInterfacePc386MachineID && i.ID != c.FesComputerInterfacePcxtMachineID &&
+			i.ID != c.FesComputerInterfaceMachineModelID {
 			continue
 		}
 		if !i.Required || !current(i) {

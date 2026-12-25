@@ -566,6 +566,14 @@ void TestPc386CoreDataProtocol()
 	assert(!Parse(pcxt_update + "{\"video_card\":3,\"mono_tint\":0}}", &request).ok());
 	assert(!Parse(pcxt_update + "{\"video_card\":1}}", &request).ok());
 	assert(!Parse(pcxt_update + "{\"video_card\":1,\"mono_tint\":1},\"machine\":" + machine + "}", &request).ok());
+	const std::string model_update = "{\"protocol\":2,\"operation\":\"update_core_settings\"," + fields +
+		",\"game_id\":\"3d-monster-maze\",\"expected_revision\":\"absent\",\"machine_model\":";
+	assert(Parse(model_update + "{\"model\":3,\"memory\":1}}", &request).ok());
+	assert(request.settings.model && !request.settings.pcxt && !request.settings.pc386 &&
+		request.settings.machine_model.model == 3 && request.settings.machine_model.memory == 1);
+	assert(!Parse(model_update + "{\"model\":16,\"memory\":0}}", &request).ok());
+	assert(!Parse(model_update + "{\"model\":1}}", &request).ok());
+	assert(!Parse(model_update + "{\"model\":1,\"memory\":1},\"pcxt_machine\":{\"video_card\":1,\"mono_tint\":1}}", &request).ok());
 
 	const std::string rom_lib = "{\"protocol\":2,\"operation\":\"load_rom_library_core\"," + fields +
 		",\"game_id\":\"beast-1984\",\"firmware_path\":\"/tmp/bios.bin\",\"rom_link\":{\"rom_id\":\"pcxt-bios\","
@@ -573,6 +581,10 @@ void TestPc386CoreDataProtocol()
 		"\",\"programmed_sha256\":\"" + std::string(64, 'd') + "\",\"source_size\":73728,\"programmed_size\":1}}";
 	assert(Parse(rom_lib, &request).ok() && request.operation == Operation::load_rom_library_core &&
 		request.game_id == "beast-1984" && request.firmware_path == "/tmp/bios.bin");
+	auto linked_lib = rom_lib;
+	linked_lib.replace(linked_lib.find("firmware_path"), 13, "programmed_path");
+	assert(Parse(linked_lib, &request).ok() && request.game_id == "beast-1984" && request.firmware_path.empty() &&
+		request.programmed_path == "/tmp/bios.bin");
 	const std::string rom_lib_media = "{\"path\":\"/disk.img\",\"size\":368640,\"unit\":0,\"data_root\":\"/tmp/media\","
 		"\"game_id\":\"beast-1984\",\"base_media_id\":\"" + std::string(64, 'e') + "\"}";
 	assert(Parse(rom_lib.substr(0, rom_lib.size() - 1) + ",\"initial_media\":" + rom_lib_media + "}", &request).ok() &&
@@ -625,6 +637,11 @@ void TestPc386CoreDataProtocol()
 	data.words = {2, 1, 0, 0};
 	const std::string pcxt_encoded = mister::daemon::EncodeResponse(2, true, status, "fixture", nullptr, &data);
 	assert(pcxt_encoded.find(R"("game_id":"beast-1984","pcxt_machine":{"video_card":2,"mono_tint":1})") != std::string::npos);
+	data.core_id = "fes.zx81";
+	data.layout = {"fes.machine.model", 1, 0};
+	data.words = {3, 1, 0, 0};
+	assert(mister::daemon::EncodeResponse(2, true, status, "fixture", nullptr, &data).find(
+		R"("machine_model":{"model":3,"memory":1})") != std::string::npos);
 }
 
 // The record's CMOS clock: BCD or binary, 12- or 24-hour by register B, the

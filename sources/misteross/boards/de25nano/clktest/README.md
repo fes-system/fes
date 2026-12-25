@@ -9,7 +9,8 @@ reference:
 
 1. **Unpulled single IOPLL baseline (`BASE`)**: `clktest_pll1.outclk_1`
    (`N=5, M=102, C1=83, VCO=1020 MHz -> 12,289,156.63 Hz`, `+94.13 ppm`).
-2. **Technique 1 — Cascaded integer IOPLLs (`CASCADE`)**: `clktest_pll_casc1`
+2. **Technique 1 — Cascaded integer IOPLLs (`CASCADE`)**, a measurement that no core
+   may copy ([PLL rules](../../../cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores)): `clktest_pll_casc1`
    on `CLOCK0_50` (`IOPLL_X63_*` `CAN_CASCADE`, `N=5, M=102, C0=5 -> 204 MHz`)
    routed over core clock routing to `clktest_pll2`
    (`N=17, M=128, C0=125, VCO=1536 MHz -> 12,288,000.00 Hz`, `0.0000 ppm`)

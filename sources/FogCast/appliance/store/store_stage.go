@@ -396,9 +396,6 @@ func (s *Store) publishNewImage(ctx context.Context, m release.Manifest, path st
 	if e = f.Sync(); e != nil {
 		return e
 	}
-	if e = f.Close(); e != nil {
-		return e
-	}
 	if e = ctx.Err(); e != nil {
 		return e
 	}
@@ -410,7 +407,10 @@ func (s *Store) publishNewImage(ctx context.Context, m release.Manifest, path st
 		}
 		return e
 	}
-	if e = os.Rename(tmp, path); e != nil {
+	if e = renameSynced(f, path, (*os.File).Sync); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
 		return e
 	}
 	if e = syncDir(filepath.Dir(path)); e != nil {

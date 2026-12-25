@@ -1608,7 +1608,7 @@ void TestInspectionReportsActualDriverCompatibilityWithoutMutation()
 	std::vector<std::string> computer_11_interfaces;
 	for (const auto& interface : computer_11.interfaces) computer_11_interfaces.push_back(interface.id);
 	std::vector<std::string> expected_11 = computer_interfaces;
-	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
+	expected_11.insert(expected_11.end(), {"fes.keyboard.events", "fes.machine.model", "fes.media.ata-disk", "fes.media.atapi-cd", "fes.media.pc-floppy", "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write", "fes.pc386.machine", "fes.pcxt.machine", "fes.persistence.words",
 		"fes.rtc.wall-clock"});
 	std::sort(expected_11.begin(), expected_11.end());
 	assert(computer_11_interfaces == expected_11);
@@ -5359,6 +5359,80 @@ void TestPcxtLibraryRecordAndSettings()
 	assert(rmdir(games.c_str()) == 0);
 }
 
+void TestMachineModelLibraryRecordAndSettings()
+{
+	using namespace mister::native;
+	using namespace mister::native::generated;
+	const std::uint32_t caps = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityMouseRelative |
+		FesComputerCapabilityPersistenceWords | FesComputerCapabilityMachineModel |
+		FesComputerCapabilityMediaZx81Tape;
+	mister_test::ComputerEndpoint endpoint(caps, {{0, {1, 16375}}},
+		"0123456789abcdef0123456789abcdef");
+	endpoint.abi_minor = 1;
+	endpoint.model_max = 3;
+	FixedClock clock(100);
+	FesGp transport(endpoint, clock);
+	FesGpCoreDriver driver(transport);
+	IntegratedFixture fixture(&driver);
+	fixture.Start();
+	fixture.native.fpga.on_program = [&] { endpoint.Reset(); };
+	TempDirectory package, data;
+	std::string manifest = Pc386Manifest();
+	ReplaceAll(&manifest, "id = \"fes.pc386\"", "id = \"fes.zx81\"");
+	ReplaceAll(&manifest, "id = \"fes.pc386.machine\"", "id = \"fes.machine.model\"");
+	ReplaceAll(&manifest, "id = \"fes.rtc.wall-clock\"", "id = \"fes.media.zx81-tape\"");
+	// The shape of a DE10 family core: a linked ROM and a per-game model.
+	const std::string map = "{}\n";
+	Sha256 hash;
+	hash.Update(map.data(), map.size());
+	ReplaceAll(&manifest, "format = 2", "format = 3");
+	manifest += "\n[rom]\nid = \"machine-rom\"\nrole = \"firmware\"\nsource_size = 12288\n"
+		"file = \"rom-map.json\"\nsize = 3\nsha256 = \"" + Sha256Hex(hash.Final()) + "\"\n";
+	package.File("rom-map.json", map);
+	package.File("manifest.toml", manifest);
+	package.File("core.rbf", ReadText("tests/fixtures/core-bundle-v2/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened;
+	assert(OpenCorePackage(package.path, "", &opened).ok());
+	const std::string id = opened.package_id;
+	mister::CoreData inspected;
+	assert(fixture.runtime.InspectCoreData(package.path, id, data.path, "maze-game", &inspected).ok());
+	assert(inspected.revision == "absent" && inspected.layout.id == FesComputerInterfaceMachineModelID &&
+		inspected.words == MachineModelDefaults());
+	mister::CoreSettingsUpdate update;
+	update.pcxt = true;
+	assert(!fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "maze-game", "absent",
+		update, &inspected).ok());
+	update.pcxt = false;
+	update.model = true;
+	update.machine_model.model = 2;
+	update.machine_model.memory = 1;
+	assert(fixture.runtime.UpdateCoreSettings(package.path, id, data.path, "maze-game", "absent",
+		update, &inspected).ok());
+	assert(inspected.words == std::vector<std::uint16_t>({2, 1, 0, 0}));
+	mister::CoreROMLink link;
+	link.rom_id = opened.descriptor.rom.id;
+	link.map_sha256 = opened.descriptor.rom.sha256;
+	link.source_sha256 = std::string(64, 'a');
+	link.source_size = opened.descriptor.rom.source_size;
+	link.programmed_sha256 = opened.descriptor.payload.sha256;
+	link.programmed_size = opened.descriptor.payload.size;
+	TempDirectory linked;
+	const std::string programmed = linked.File("linked.rbf", ReadText(package.path + "/core.rbf"));
+	// The record is per game, so a linked load that names none is refused.
+	assert(fixture.runtime.LoadROMLibraryCore(package.path, id, data.path, programmed, link).code ==
+		mister::ErrorCode::invalid_request);
+	assert(fixture.runtime.LoadROMLibraryCore(package.path, id, data.path, programmed, link, nullptr, "maze-game").ok());
+	assert(!endpoint.held && fixture.runtime.status().core_data.layout.id == FesComputerInterfaceMachineModelID);
+	assert(endpoint.machine_words == inspected.words);
+	assert(fixture.runtime.Stop().ok());
+
+	const std::string games = data.path + "/games/";
+	const std::string record_dir = games + GameDataNamespace("fes.zx81", "maze-game");
+	assert(unlink((record_dir + "/record.bin").c_str()) == 0 && rmdir(record_dir.c_str()) == 0);
+	assert(rmdir(games.c_str()) == 0);
+}
+
 void TestPersistentReplacementRefreshAndSaveFailureResume()
 {
 	std::vector<std::string> events;
@@ -8908,6 +8982,7 @@ int main(int argc,char** argv)
 	TestPongInputFaultDoesNotCapture();
 	TestPc386LibraryRecordAndWallClock();
 	TestPcxtLibraryRecordAndSettings();
+	TestMachineModelLibraryRecordAndSettings();
 	TestPersistentReplacementRefreshAndSaveFailureResume();
 	TestPersistenceUnsafeResumeRetainsRecoveryOwnership();
 	TestPersistenceContractAdmissionAndVolatileIsolation();

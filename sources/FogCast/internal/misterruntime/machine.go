@@ -81,6 +81,7 @@ type protocol2MachineDataControl interface {
 	InspectMachineCoreData(context.Context, string, string, string, string) (Protocol2Response, error)
 	UpdateMachineSettings(context.Context, string, string, string, string, string, protocol.MachineSettings) (Protocol2Response, error)
 	UpdatePcxtMachineSettings(context.Context, string, string, string, string, string, protocol.PcxtMachineSettings) (Protocol2Response, error)
+	UpdateMachineModelSettings(context.Context, string, string, string, string, string, protocol.MachineModelSettings) (Protocol2Response, error)
 }
 
 // LoadLibraryMachineCore sends load_library_core with the library game that
@@ -148,4 +149,12 @@ func (client *Client) UpdatePcxtMachineSettings(ctx context.Context, path, id, r
 	}
 	return client.coreData(ctx, coreDataRequest{Protocol: 2, Operation: "update_core_settings", PackagePath: path, PackageID: id,
 		DataRoot: root, GameID: gameID, ExpectedRevision: revision, PcxtMachine: &settings})
+}
+
+func (client *Client) UpdateMachineModelSettings(ctx context.Context, path, id, root, gameID, revision string, settings protocol.MachineModelSettings) (Protocol2Response, error) {
+	if !protocol.ValidMediaGameID(gameID) || !protocol.ValidCoreDataRevision(revision) || !settings.Valid() {
+		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	return client.coreData(ctx, coreDataRequest{Protocol: 2, Operation: "update_core_settings", PackagePath: path, PackageID: id,
+		DataRoot: root, GameID: gameID, ExpectedRevision: revision, MachineModel: &settings})
 }

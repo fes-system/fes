@@ -105,6 +105,7 @@ type Handler struct {
 	tokenDigest    [32]byte
 	maxUploadBytes int64
 	mux            *http.ServeMux
+	handler        http.Handler
 
 	requests       atomic.Uint64
 	authFailures   atomic.Uint64
@@ -141,6 +142,7 @@ func New(cfg Config) (*Handler, error) {
 		mux:            http.NewServeMux(),
 	}
 	h.registerRoutes()
+	h.handler = protocol.WrapMonitorCORSPaths(h.mux, "/v1/status")
 	return h, nil
 }
 
@@ -151,7 +153,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer h.activeRequests.Add(-1)
 
 	sw := &statusRecorder{ResponseWriter: w}
-	h.mux.ServeHTTP(sw, r)
+	h.handler.ServeHTTP(sw, r)
 	if sw.status >= http.StatusBadRequest {
 		h.errors.Add(1)
 	}

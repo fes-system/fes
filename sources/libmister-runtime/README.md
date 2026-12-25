@@ -231,7 +231,9 @@ plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
 `fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0). The same interfaces under another core id, or in another
+declare 1.0). A core that holds a whole machine family adds
+`fes.persistence.words` 1.0 and `fes.machine.model` 1.0 (model and memory size,
+saved per game and restored while the core is held in reset) on 1.1. The same interfaces under another core id, or in another
 combination, are admitted the same way.
 Each firmware machine adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
 bitstream is programmed unchanged and the sealed ROM requirement names the

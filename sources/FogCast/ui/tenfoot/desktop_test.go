@@ -1799,3 +1799,102 @@ func TestWorkbenchInstallCoreFromUSBAndCopyGame(t *testing.T) {
 		return hasExec("packages refresh")
 	})
 }
+
+func TestWorkbenchHardwareAudioTabAndTests(t *testing.T) {
+	dfs := newFakeDesktopFS()
+	svc := dfs.services()
+	svc.Exec = func(_ context.Context, cmdLine string) (string, int) {
+		dfs.mu.Lock()
+		dfs.execs = append(dfs.execs, cmdLine)
+		dfs.mu.Unlock()
+		switch cmdLine {
+		case "audio status":
+			return "HDMI Audio48k:  true\nPR Menu FIFO:   ready (level=0/2048 full=false empty=true)\nFormat:         48000 Hz S16LE stereo\n", 0
+		default:
+			if strings.HasPrefix(cmdLine, "audio test ") {
+				return "Played " + strings.TrimPrefix(cmdLine, "audio test ") + " stereo test (48000 Hz)\n", 0
+			}
+			return "ok\n", 0
+		}
+	}
+	hasExec := func(want string) bool {
+		dfs.mu.Lock()
+		defer dfs.mu.Unlock()
+		for _, c := range dfs.execs {
+			if c == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720)
+	app.SetLocalShell(func(ctx context.Context, rw io.ReadWriter) int {
+		<-ctx.Done()
+		return 0
+	})
+	app.SetDesktopServices(svc)
+	now := time.Now()
+	app.mu.Lock()
+	app.openConsoleLocked(now)
+	hw := app.openDesktopWindowLocked(winHardware, "")
+	app.mu.Unlock()
+	defer app.Stop()
+
+	// Verify hw-audio toolbar tab exists.
+	var foundTab bool
+	for _, b := range winToolbarButtons(hw, true) {
+		if b.ID == "hw-audio" {
+			foundTab = true
+			break
+		}
+	}
+	if !foundTab {
+		t.Fatalf("expected hw-audio tab in Hardware toolbar")
+	}
+
+	// Switch to Audio tab -> runs "audio status".
+	app.mu.Lock()
+	app.runWindowButtonLocked(hw, "hw-audio", now)
+	app.mu.Unlock()
+	waitFor(t, app, "audio status loaded", func(s Snapshot) bool {
+		for _, w := range s.Console.Desktop.Windows {
+			if w.Kind == winHardware && w.Tab == "audio" {
+				for _, ln := range w.Output {
+					if strings.Contains(ln, "48000 Hz S16LE stereo") {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	})
+
+	// Verify all 4 test buttons fit and execute expected shell commands.
+	wantButtons := []struct{ id, cmd string }{
+		{"hw-audio-left", "audio test left"},
+		{"hw-audio-right", "audio test right"},
+		{"hw-audio-both", "audio test both"},
+		{"hw-audio-sweep", "audio test sweep"},
+	}
+	btns := hardwareActionButtons(hw, true)
+	if len(btns) != len(wantButtons) {
+		t.Fatalf("expected %d audio action buttons, got %+v", len(wantButtons), btns)
+	}
+	for _, wb := range wantButtons {
+		var present bool
+		for _, b := range btns {
+			if b.ID == wb.id {
+				present = true
+				break
+			}
+		}
+		if !present {
+			t.Fatalf("missing button %q in %+v", wb.id, btns)
+		}
+		app.mu.Lock()
+		app.runWindowButtonLocked(hw, wb.id, now)
+		app.mu.Unlock()
+		waitFor(t, app, wb.cmd, func(Snapshot) bool { return hasExec(wb.cmd) })
+	}
+}

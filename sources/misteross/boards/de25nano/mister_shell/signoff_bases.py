@@ -36,10 +36,9 @@ MIN_SCANOUT_SDC = (
 )
 # The core's clocks are its own IOPLLs' outputs, as the shell names each PLL
 # module's IOPLL (pll, and pll2 when the core has one) in the plan build.py
-# picks: the single IOPLL, the cascade's second stage (u_s2) or the HVIO IOPLL
-# of divider modulation and reconfiguration (u_hvio).
-CORE = E + (r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_s2\|fes_mister_core_pll2?_s2|u_hvio\|fes_mister_core_pll2?_hvio)'
-            r'_outclk\d+')
+# picks: the plain IOPLL, or the HVIO one of divider modulation and
+# reconfiguration (u_hvio).
+CORE = E + r'emu\|pll2?\|(?:fes_mister_core_pll2?|u_hvio\|fes_mister_core_pll2?_hvio)_outclk\d+'
 # A port names its hps_io instance; it is one level below emu.
 CALC = E + r'emu\|[A-Za-z_][A-Za-z0-9_]*\|video_calc\|'
 
@@ -67,7 +66,8 @@ BUNDLE_SDC = ('    set_net_delay -max 10.000 -from $launches -to $captures',
               '    set_max_delay 10.000 -from $launches -to $captures')
 FIRST_STAGE_SDC = ('    set_false_path -from $launches -to $first_d',)
 CALC_HEAD_SDC = ('    set_false_path -to $calc_head',)
-CALC_WORDS_SDC = ('set_false_path -from $calc_words -to $calc_dout',)
+CALC_WORDS_SDC = ('set_false_path -from $calc_words -to $calc_dout',
+                  '    set_clock_groups -asynchronous -group $core_pll_clocks -group $core_pll2_clocks')
 
 GP_REPLY = ('Core to transport: the GP reply word. fes_mister_gp_crossing.v loads reply_payload only while '
             'reply_toggle equals its synchronised echo, flips the toggle, and holds the word until the '
@@ -153,7 +153,12 @@ CALC_INPUTS = ('Core and output raster to clk_100 (the shell\'s clk_sys): hps_io
                'cuts these clock groups whole.')
 CALC_WORDS = ('clk_100 to the core\'s clock: video_calc\'s measurement words, read into dout when the host asks '
               'over UIO. As upstream, a read that lands on an update may tear one word, and the host reads again '
-              'on a resolution change (Deano, 11 Dec 2026).')
+              'on a resolution change (Deano, 11 Dec 2026). In a core with a second PLL the raster\'s own words '
+              '(vid_int, vid_nres, vid_hcnt, ...) are on that PLL\'s clock and cross to dout the same way, between '
+              'the two asynchronous clock groups; with one PLL they are timed. Once a mode has settled they hold '
+              'still, but for vid_int, which alternates in an interlaced one. Every dout bit takes words of both '
+              'kinds, and its row names at most five of their registers: which ones changes from fit to fit, so a '
+              'row may show either clock (N64, 24 Dec 2026).')
 GP_HOLD = ('The GP bundles\' hold is checked one receiving edge earlier: each capture is enabled only after '
            'the toggle\'s two-stage synchroniser (Deano, 11 Dec 2026). Their setup is bounded by set_max_delay, '
            'which overrides a setup multicycle, so none is set.')
@@ -229,8 +234,11 @@ BASES = (
              (CORE, SYS), 3, CALC_HEAD_SDC, CALC_INPUTS),
     crossing('CDC-50001', 'video-calc-output-vsync', MIN_SCANOUT_MEM + 'video_vs' + COPY, CALC + 'vs_hdmi_sync' + COPY,
              (PIXEL, SYS), 1, CALC_HEAD_SDC, CALC_INPUTS),
-    crossing('CDC-50001', 'video-calc-words', CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi)\[(?:\d+|\*)\]' + COPY,
-             CALC + r'dout\[(?:\d+|\*)\]' + COPY, (SYS, CORE), 16, CALC_WORDS_SDC, CALC_WORDS),
+    crossing('CDC-50001', 'video-calc-words',
+             CALC + r'vid_(?:htime|vtime|pix|vtime_hdmi|int|nres|hcnt|vcnt|ccnt|pixrep|de_h|de_v|fclks)'
+                    r'\[(?:\d+|\*)\]' + COPY,
+             CALC + r'dout\[(?:\d+|\*)\]' + COPY, (nodes('(?:%s|%s)' % (SYS, CORE)), CORE), 16,
+             CALC_WORDS_SDC, CALC_WORDS),
     # The fitter reports these two status crossings in some fits and treats them as
     # synchronised in others (an NES fit on 16 Dec 2026 reported neither); each is
     # reviewed for 0 or 1 rows, and its constraint is required either way (Deano, 16 Dec 2026).

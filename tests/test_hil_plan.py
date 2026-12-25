@@ -112,6 +112,8 @@ class HilPlanTest(unittest.TestCase):
         planner = hil_module()
         for path in (
             'scripts/de25_boot_screen.py',
+            'config/de25-conformance.json',
+            'config/de25-hil-games.toml',
             'scripts/de25_conformance.py',
             'scripts/de25_pc386_smoke.py',
             'scripts/de25_quake_benchmark.py',

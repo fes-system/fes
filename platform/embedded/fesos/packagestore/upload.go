@@ -191,7 +191,7 @@ func parseUploadedROMInput(ctx context.Context, data []byte) (UploadedSelection,
 	if err != nil {
 		return UploadedSelection{}, err
 	}
-	romBytes, err := tr.read("rom.bin", 256<<10)
+	romBytes, err := tr.read("rom.bin", corepackage.MaxUploadROMSize)
 	if err != nil {
 		return UploadedSelection{}, err
 	}

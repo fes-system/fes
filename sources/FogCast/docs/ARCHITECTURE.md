@@ -421,11 +421,14 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
-  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
-    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
-    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
-    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, attached pad list, and gamepad control legend alongside `usb`).
+  - **Hardware (BT / HDMI / Audio / USB & Input Tester):** tabbed management
+    for Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`),
+    HDMI (`hdmi status`, 8-bar/grayscale display Test Pattern,
+    confirmation-gated `hdmi reinit`), Audio (`audio status` reporting HDMI
+    48 kHz and PR-shell `0x4d41` FIFO state, plus `Test Left`, `Test Right`,
+    `Test Both`, and `L/R Sweep` running `audio test <mode>`), and USB/Input
+    (live cursor, mouse button, last gamepad command, attached pad list, and
+    gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -2897,6 +2900,14 @@ group once. Health sampling for an old bundle must begin after the selected
 bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
+
+The release store replaces its files on FAT (state, boot records, manifests and
+images) in one order: sync the new file, rename it into place, sync the file
+again, then sync the directory. The second file sync is needed because a FAT
+rename over an existing file records the new start cluster only in the file's
+inode, and a directory sync does not write that. Without it a power cut leaves
+an entry that points to a freed cluster, and the next start mounts the card
+read-only.
 
 Confirmed appliance releases retain the current image plus one verified
 fallback on FAT, and always protect the factory image as a final recovery
@@ -5908,7 +5919,11 @@ core that retunes its memory clock for it: NES, SNES, Neo Geo, Mega Drive) is ke
 reported, but reaches the core only before the next launch's file, because a
 game does not survive the change. A setting that is gone, refused or unreadable
 is recorded in diagnostics and never fails the launch. Tenfoot lists them in
-**Settings › Core settings** during a Linux port session. DE25 FesOS uses
+**Settings › Core settings** during a Linux port session. While no game runs,
+the same section edits the `fes.machine.model` record of a family core's titles
+(`ui/tenfoot/settings_machine.go`): it reads and writes
+`/api/v1/library/core-entries/{game_id}/settings`, which the launcher listener
+admits for the paired kit. DE25 FesOS uses
 the [same section](../../../docs/core-options.md) for local launch profiles.
 
 Read-only network frame capture and streaming share the same DE25 capture path
@@ -6034,6 +6049,22 @@ transition lock:
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
   frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
   and leaving control, launch, stop, and library routes on loopback only).
+  Operators may also add optional **direct browser-to-kit** tiles (**+ Direct Kit**)
+  that bypass the host proxy and `StreamHub` fan-out. Entries
+  (`{ id, name, baseUrl, token }`) are stored only in browser `localStorage`
+  (`fogcast.monitor.directKits.v1`) and talk directly to a kit's four read-only
+  endpoints (`GET /v1/status`, `GET /v1/display/frame`,
+  `GET /v1/display/stream`, and `GET /v1/audio/stream`), where Linux
+  `mister-agent` (`internal/httpapi`), `targethttp`, and FesOS `agentapi` enable
+  CORS preflight and explicit `X-FES-*` `Access-Control-Expose-Headers` via
+  `protocol.WrapReadOnlyMonitorCORS` / `protocol.WrapMonitorCORSPaths` without
+  wrapping `http.ResponseWriter` or exposing mutating routes. The monitor CSP
+  adds `http: https:` only to `connect-src` and `img-src`. Tokenized direct
+  tiles stay on `raw` (FESF) video and Blob-based PNG snapshots so `fetch()`
+  can attach `Authorization: Bearer <token>`; host-only MKV recording links are
+  hidden on direct tiles. Unlike `StreamHub` fan-out (the default Option 1
+  workflow), each browser tab opens its own streams directly to each kit (capped
+  at four concurrent streams per kit).
   `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.

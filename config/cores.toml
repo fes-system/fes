@@ -41,7 +41,7 @@ version = 3
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "cdb49664df932c68a83a332b05bbee47ba7cf2d0"
+commit = "330be1fcca0a69ba6b7ff6d5a09dccc04893d29b"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -49,7 +49,7 @@ release_scope = "held-back"
 core_id = "mister.nes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NES_MiSTer"
-commit = "77a46c15033249e8bc880b06b1b85da65bf169fe"
+commit = "aace0bf7fa6803c8459f868e7b1f9bc51fe4100c"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -57,7 +57,7 @@ release_scope = "v2"
 core_id = "mister.snes"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SNES_MiSTer"
-commit = "696580483b23d12d0316aa0eacdab335952f5f43"
+commit = "5466f1af1edbf01574686dc9fc4c377693bfc1a4"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -65,7 +65,7 @@ release_scope = "v2"
 core_id = "mister.gba"
 origin = "mister-port"
 repo = "https://github.com/fes-system/GBA_MiSTer"
-commit = "78211490f261d68992c25aad6931d76f29fa5085"
+commit = "976e24db57e4c886f7f941e8bfb0af4fbe43385e"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -81,7 +81,7 @@ release_scope = "held-back"
 core_id = "mister.neogeo"
 origin = "mister-port"
 repo = "https://github.com/fes-system/NeoGeo_MiSTer"
-commit = "be3b47e8b0c00517220a6770b8478c7524e9045f"
+commit = "60f71f8d5a2ff588779c0e565d2ba0328225ee2c"
 boards = ["de25-nano"]
 release_scope = "v2"
 
@@ -137,7 +137,7 @@ release_scope = "held-back"
 core_id = "mister.svi328"
 origin = "mister-port"
 repo = "https://github.com/fes-system/SVI328_MiSTer"
-commit = "2af5c2ee4da8d0dbddd80dbeb6e44d6757a36a58"
+commit = "decfe1ace66214f39e12c20e7f0061532c494a8e"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -161,6 +161,6 @@ release_scope = "held-back"
 core_id = "mister.megadrive"
 origin = "mister-port"
 repo = "https://github.com/fes-system/MegaDrive_MiSTer"
-commit = "59628fc69b43fcde894c3129c65dc50ece171283"
+commit = "9eaeb1eba473b539bcbfdd627838704286d31568"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"

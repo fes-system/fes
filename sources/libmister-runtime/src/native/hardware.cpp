@@ -26,7 +26,7 @@
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
 #include "native/generated/fes_pc386_mpu401.hpp"
-#include "native/pcxt_machine.hpp"
+#include "native/machine_record.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
@@ -762,8 +762,7 @@ Error NativeHardware::FlushSave()
 				active_context_, Deadline(clock_, timeouts_.core_io_ms), &core_snapshot_);
 		const std::size_t words = durable_data_.game_id.empty() ?
 			generated::FesGpPongProgressWordCount :
-			durable_data_.layout.id == generated::FesComputerInterfacePcxtMachineID ?
-			generated::FesComputerPcxtMachineWordCount : generated::FesComputerPc386MachineWordCount;
+			FindMachineRecord(durable_data_.layout.id)->word_count;
 		if (error.ok() && core_snapshot_.size() != words)
 			error = {ErrorCode::save_failed, "incomplete core-data snapshot", "core_data"};
 		if (error.ok()) {
@@ -1267,15 +1266,20 @@ Error NativeHardware::UpdateCoreSettings(const std::string& path, const std::str
 	if (!admitted->data_file_)
 		return {
 			ErrorCode::unsupported_interface, "package has no persistent settings", "core_data"};
-	const bool machine = update.pc386 || update.pcxt;
+	const bool machine = update.pc386 || update.pcxt || update.model;
 	if (machine != !data.game_id.empty() ||
 		(update.pc386 && data.layout.id != generated::FesComputerInterfacePc386MachineID) ||
-		(update.pcxt && data.layout.id != generated::FesComputerInterfacePcxtMachineID))
+		(update.pcxt && data.layout.id != generated::FesComputerInterfacePcxtMachineID) ||
+		(update.model && data.layout.id != generated::FesComputerInterfaceMachineModelID))
 		return {ErrorCode::invalid_request, "settings do not match the package's layout", "request"};
 	if (update.pcxt) {
 		data.words = {update.pcxt_machine.video_card, update.pcxt_machine.mono_tint, 0, 0};
 		if (!ValidPcxtMachine(data.words))
 			return {ErrorCode::invalid_request, "invalid pcxt machine settings", "request"};
+	} else if (update.model) {
+		data.words = {update.machine_model.model, update.machine_model.memory, 0, 0};
+		if (!ValidMachineModel(data.words))
+			return {ErrorCode::invalid_request, "invalid machine model settings", "request"};
 	} else if (update.pc386) {
 		// Settings for the next launch; the machine's CMOS words stay.
 		const Pc386MachineSettings& m = update.machine;
@@ -1720,6 +1724,7 @@ Capabilities NativeHardware::capabilities() const
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePersistenceWordsID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePc386MachineID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePcxtMachineID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMachineModelID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfaceKeyboardEventsID,
 			generated::FesComputerInterfaceKeyboardEventsMajor,
 			generated::FesComputerInterfaceKeyboardEventsMinor});

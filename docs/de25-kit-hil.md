@@ -277,6 +277,16 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
+Several MiSTer ports show and play nothing without a game: the Neo Geo,
+PlayStation, Mega Drive and SVI-328, and the Pac-Man, Pengo, Time Pilot and
+Arkanoid boards. Their conformance steps play one from this host's own files,
+named in `config/de25-hil-games.toml` (`FES_DE25_GAMES` and `FES_DE25_BIOS`
+name other folders). An arcade game's MRA file comes from the port's fork at a
+fixed commit. The runner copies the game to a library that goes when the run
+ends, and does not start when a file is missing. The steps start the game, with
+coins where it needs them, and fail on a black or still picture, on silence,
+and when no sound could be recorded.
+
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,

@@ -61,8 +61,11 @@ func ValidateDescriptor(d Descriptor) error {
 		if r.Role != "firmware" && r.Role != "cartridge" {
 			return errors.New("invalid ROM role")
 		}
-		if r.SourceSize < 1024 || r.SourceSize > 262144 || r.SourceSize%1024 != 0 || r.File != "rom-map.json" || r.Size < 1 || r.Size > MaxROMMapSize || !hex64RE.MatchString(r.SHA256) {
+		if r.SourceSize < 1024 || r.SourceSize > MaxUploadROMSize || r.SourceSize%1024 != 0 || r.File != "rom-map.json" || r.Size < 1 || r.Size > MaxROMMapSize || !hex64RE.MatchString(r.SHA256) {
 			return errors.New("invalid ROM metadata")
+		}
+		if r.SourceSize > maxPatchedROMSize && !FirmwareUpload(d) {
+			return errors.New("a ROM over 256 KiB requires fes.fabric.firmware-upload 1.0")
 		}
 	}
 	if err := identifier(d.Core.ID, "core.id"); err != nil {

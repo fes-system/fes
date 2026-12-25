@@ -85,7 +85,8 @@ module fes_holly_sort_tb;
         end
     end
     task automatic run(input bit type_two, tile_presort, global_presort, sorted);
-        int emitted, expected;
+        int emitted, expected, first;
+        first = !sorted && ram[128][31:29] == 0 ? 1 : 0;
         six_words = type_two;
         feed_presort = global_presort;
         ram[0] = {1'b1,1'b0,tile_presort,29'd0};
@@ -96,7 +97,7 @@ module fes_holly_sort_tb;
         while (!done) begin
             if (draw && accepted) begin
                 // Triangle pairs have equal depth and retain submission order.
-                expected = sorted ? COUNT-2-(emitted & ~1)+(emitted & 1) : emitted;
+                expected = sorted ? COUNT-2-(emitted & ~1)+(emitted & 1) : emitted + first;
                 assert (material[51:20] == 32'(expected))
                     else $fatal(1,"triangle %0d got %0d expected %0d",emitted,material[51:20],expected);
                 assert (sorted_translucent == sorted);
@@ -104,7 +105,7 @@ module fes_holly_sort_tb;
             end
             @(negedge clk);
         end
-        assert (emitted == COUNT);
+        assert (emitted == COUNT-first);
         @(negedge clk);
     endtask
     task automatic check_opaque_spans(input int pattern);
@@ -156,6 +157,8 @@ module fes_holly_sort_tb;
         end
         ram[64+COUNT] = 32'hf0000000;
         @(negedge clk); reset = 0;
+        // The same NEVER strip is sorted in one tile and skipped in another.
+        ram[128] = 32'h08800000;
         run(1,0,1,1);
         run(1,1,0,0);
         // A regular type-one header must never read the following word
@@ -163,6 +166,7 @@ module fes_holly_sort_tb;
         ram[5] = 32'h100;
         run(0,1,0,1);
         run(0,0,1,0);
+        ram[128] = 32'hc8800000;
         ram[5] = 32'h80000000;
         $display("Translucent tile sort, equal-depth order, batch continuation and presort PASS");
         // Exercise empty tiles, row boundaries, 1,024 one-pixel runs, holes,

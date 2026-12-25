@@ -8,6 +8,10 @@ delivers input to Maple and services GD-ROM reads. The BIOS, settings
 flash and disc are separate inputs. No firmware or game data is part of
 the FPGA project.
 
+Maple port A identifies its pad as `Dreamcast Controller` in the 30-byte,
+space-padded DEVINFO product field. Sega Bass Fishing checks that name
+before it accepts controller input, even at the memory card prompt.
+
 To stage the hardware for inspection from the FES root, run
 
 ```sh
@@ -1220,10 +1224,13 @@ slot reuse and four input formats. RGB555 expands to RGB565 by repeating
 the high green bit in the low green position. Both use `FV56`.
 BGRX8888 uses `FVC1`, and
 packed BGR888 uses `FV24`. The latter keeps the three native bytes per
-pixel and lets the runtime expand them before scaling. The first prototype
+pixel and lets the runtime expand them before scaling. The exporter
 copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. It also accepts the 227- and 231-line interleaved
-RGB565 fields used by Street Fighter III 3rd Strike. Short fields are padded
+RGB565 fields used by Street Fighter III 3rd Strike. Ready 2 Rumble Boxing
+uses interleaved 320-by-239 BGR888 fields with a 1920-byte source stride.
+The exporter reports width 320 and keeps the FV24 slot stride of 2400 bytes.
+Short fields are padded
 with black to 240 rows. The PVR's latched field address and source stride
 determine which lines are copied.
 

@@ -857,6 +857,7 @@ void TestSharedFormat3IdentityAndManifestFixtures()
 		{"invalid-source-size-1025", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-0", "maps/valid-basic.json", "", false},
 		{"invalid-source-size-263168", "maps/valid-basic.json", "", false},
+		{"invalid-nano-upload-over-bound", "maps/valid-nano-upload-16384.json", "", false},
 		{"invalid-rom-unknown-field", "maps/valid-basic.json", "", false},
 		{"invalid-rom-missing-field", "maps/valid-basic.json", "", false},
 		{"invalid-v2-with-rom", "maps/valid-basic.json", "", false},
@@ -1493,6 +1494,18 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
   assert(!CheckDe25StandardComputerContract(static_model).ok());
  }
+ // One core for the family: the same machine with the model as its saved setting.
+ auto family=zx81;family.abi.minor=1;
+ family.interfaces.push_back({"fes.persistence.words",1,0,true});
+ auto no_layout=family;assert(!CheckDe25StandardComputerContract(no_layout).ok());
+ family.interfaces.push_back({"fes.machine.model",1,0,true});
+ assert(CheckDe25StandardComputerContract(family).ok());
+ assert(CheckCoreCompatibility(family,NativePlatform::de25_nano).ok());
+ VersionedContract layout;
+ assert(CorePersistenceLayout(family,&layout).ok()&&layout.id=="fes.machine.model");
+ auto older=family;older.abi.minor=0;assert(!CheckDe25StandardComputerContract(older).ok());
+ auto two=family;two.interfaces.push_back({"fes.pcxt.machine",1,0,true});
+ assert(!CheckDe25StandardComputerContract(two).ok()&&!CorePersistenceLayout(two,&layout).ok());
 }
 
 std::string MapDigest(const std::string& bytes)
@@ -1655,7 +1668,7 @@ void TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage()
   package.Add("manifest.toml",manifest);package.Add("core.rbf",payload);package.Add("rom-map.json",map);
   return OpenCorePackage(package.path,"",opened);
  };
- for(const int bytes:{1024,16384,32768,196608,262144}) {
+ for(const int bytes:{1024,16384,32768,196608,262144,524288,1048576}) {
   const std::string name="valid-nano-upload-"+std::to_string(bytes);
   OpenedCorePackage opened;
   assert(open(ReadFile(root+"manifests/"+name+".toml"),ReadFile(root+"maps/"+name+".json"),&opened).ok());

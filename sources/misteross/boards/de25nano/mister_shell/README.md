@@ -223,12 +223,14 @@ records why ports are forks behind one versioned shell. The contract is
   126 MHz does not leave at the pins; their hold, and every other port's
   outputs, stay as the shell's SDC has them.
   It refuses a `capture_clock` beside a `forwarded_clock` (the sample point
-  is worked out for a pin clock that is the controller's, inverted), a PLL
-  the plan does not build with both clocks on one IOPLL, an output that is not the controller's rate at
-  half duty, a capture edge within 2% of a clock of an edge it is timed
-  against, a core and a table that do not agree (no instance or more than
+  is worked out for a pin clock that is the controller's, inverted), an
+  output that is not the controller's rate at half duty, a capture edge
+  within 2% of a clock of an edge it is timed against, a core and a table that do not agree (no instance or more than
   one, an instance without the key, `FALLING` against `read_clock`), and, in
-  the fit, any other reader of `DRAM_DQ` or of the capture registers.
+  the fit, any other reader of `DRAM_DQ` or of the capture registers. The
+  router may copy a bit of the hand-off register beside what reads it (three
+  of SNES's 16): the build knows a copy by the bit's name and the fitter's
+  suffix, and checks it like the bit.
   For such a port `SDRAM_CLK` leaves through the pin's own DDIO cell
   ([`sys/altddio_out_cell.v`](sys/altddio_out_cell.v), staged as
   `sys/altddio_out.v`), as in the RAM tester's 126 MHz build; every other
@@ -240,9 +242,8 @@ records why ports are forks behind one versioned shell. The contract is
 
   The PLL may be one the core retunes between NTSC and PAL (Mega Drive's
   107.386 and 106.407 MHz). Such a PLL is an HVIO IOPLL, and it recalibrates
-  at the end of every clock change and, behind a first stage, once after
-  start-up. All its outputs then rise together: a phase set in its IP is gone,
-  while the timing analysis still counts on it
+  at the end of every clock change. All its outputs then rise together: a
+  phase set in its IP is gone, while the timing analysis still counts on it
   ([what the kit showed](../../../../../docs/de25-sdram.md#on-a-pll-the-core-retunes)).
   So the shell gives this capture clock no phase. The output rises with the
   controller's clock and stays high for the phase the core's `altera_pll` asks
@@ -252,23 +253,22 @@ records why ports are forks behind one versioned shell. The contract is
   percents, so the generated constraints give the difference up in both steps
   of the read, in setup and in hold.
 
-  That high time is a count of VCO periods in the output's C counter word, so
-  the plan gives every setting of `fes/pll_reconfig_profiles.json` the same C
-  counters: a retune moves only N and M, and the bridge never writes a C word.
-  Every period, and the high time, is then longer by one ratio in the slower
-  setting. The fit times the PLL's own setting, which must be the fastest, and
-  every check of the read gains time in the slower ones except the hold at the
-  pins, whose loss the generated constraints take off tOH. `build.py` refuses
-  settings without common counters, a setting faster than the PLL's own, a
-  controller clock with a phase, and a hand-off more than a clock after the
-  capture edge (its hold would shrink too; use the edge half a clock earlier).
-- **PLL phases.** An output of the core's PLL may ask for a phase only when the
-  plan is one IOPLL (`build.py plan` says `mode: single`), as N64's and PSX's
-  forwarded SDRAM clocks do. Every other plan has an IOPLL that recalibrates,
-  after start-up or at a retune, and drops its phases while the timing analysis
-  still counts on them. `build.py` refuses such a phase, except the capture
+  Every setting of `fes/pll_reconfig_profiles.json` has N, M and C counters of
+  its own, and with them its own nearest count of VCO periods: Mega Drive's
+  capture clock rises 5.93 ns after the controller's in NTSC (14 of 22 periods)
+  and 5.78 ns in PAL (8 of 13). The bridge writes that high time with the
+  setting's other counters. The fit times the PLL's own setting, which must be
+  the fastest. Where another setting leaves a step of the read less time, in
+  setup or in hold, the generated constraints take the difference off as clock
+  uncertainty. `build.py` refuses a setting faster than the PLL's own, one
+  that takes the word on another edge, and a controller clock with a phase.
+- **PLL phases.** An output of a PLL the core retunes may not ask for a phase:
+  the retune recalibrates the IOPLL and drops it, while the timing analysis
+  still counts on it. `build.py` refuses such a phase, except the capture
   clock's above. Upstream's offset for `CLK_VIDEO` is for an analogue output;
-  behind the shell ask for 0 ps.
+  behind the shell ask for 0 ps. A PLL that is not retuned (`build.py plan`
+  says `mode: single`) keeps its phases, as N64's and PSX's forwarded SDRAM
+  clocks need.
 - **DDRAM (1.4).** The core's `DDRAM_*` reach the same 256 MiB HPS DDR
   window the kernel grants for capture (`fes.fabric.de25-hps-window` 1.0),
   through the shell's one 128-bit window master. Upstream's map is kept: a
@@ -301,7 +301,10 @@ records why ports are forks behind one versioned shell. The contract is
   therefore fetches its whole 32-byte line, and the reads that follow take the
   line's other words at once. Each kept word is given once, a write to the line
   drops it, and it lasts 511 `DDRAM_CLK` clocks at most, so a core that polls a
-  word the HPS writes still sees the change. `sim.py --ddram` is its bench.
+  word the HPS writes still sees the change. `DDRAM_BUSY` is low in every clock
+  that gives a word to a core that does one thing at a time: MiSTer's usual
+  `ddram.sv` (Neo Geo) looks at `DOUT_READY` only then, and stops for ever if it
+  misses a word. `sim.py --ddram` is its bench.
 - **DDRAM on the FPGA's own memory.** The board has 1 GiB of LPDDR4 wired to
   the FPGA alone. A port whose core waits on every DDRAM read (N64) asks for
   it with a reviewed `fes/ddram.toml` in its fork:
@@ -312,15 +315,10 @@ records why ports are forks behind one versioned shell. The contract is
   clock = 2      # the core PLL output that is DDRAM_CLK
   ```
 
-  Its optional `single_pll_ppm = N` builds the core's `pll` as one IOPLL, with
-  every output within N ppm of the core's setting. The two-stage plan the
-  shell picks for exact clocks (PSX) has twice the clock uncertainty, which can
-  fail the memory controller's own hold limit in the `DDRAM_CLK` domain. The
-  number is a reviewed statement that the core runs right that far off; a plan
-  further off is refused. `build.py plan` prints the result. Clock names change
-  with the plan (`pll|fes_mister_core_pll_outclkN` in place of
-  `pll|u_s2|fes_mister_core_pll_s2_outclkN`), so rows of the port's
-  `fes/signoff.toml` that name them change with it.
+  Its optional `single_pll_ppm = N` lets every output of the core's `pll` be
+  up to N ppm off the core's setting, where the shell takes 200 by itself: a
+  reviewed statement that the core runs right that far off (PSX, 433). A plan
+  further off is refused. `build.py plan` prints the result.
 
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
@@ -373,53 +371,35 @@ A port must meet all of these:
   the build's external identity (`port-project/VERILOG_MACRO`).
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
-  shell renames that one instance to `fes_mister_core_pll`. In `auto` mode,
-  `build.py` keeps a single integer-N IOPLL when all outputs fit within
-  50 ppm on Agilex 5 (`A5EB013BB23BE4SCS`), with the plan's own dividers so
-  that clock ratios stay exact, and otherwise selects either two
-  cascaded integer IOPLLs (`fes_clock_cascade_ctrl`) or single-output HVIO
-  `C <-> C+1` divider modulation (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`).
-  The DE25 has one IOPLL location that drives another over the dedicated
-  cascade path, and the GHRD's own PLL holds it, so a cascade's first stage
-  runs at twice the second's reference and `mid_div` halves it onto the core
-  clock network, as for an HVIO first stage below. The second stage is an
-  HVIO IOPLL too: with `permit_cal` it has no placement that takes a core
-  reference (PSX), so it leaves configuration uncalibrated, and
-  `fes_pll_reconfig_hvio` (`RECAL_ON_INIT=1`, no profiles) resets and
-  recalibrates it once the first has locked, holding `locked` until then.
-  PSX's 1x/2x/3x clocks come to 1.1 ppm.
+  shell renames that one instance to `fes_mister_core_pll` and makes all its
+  outputs with one integer-N IOPLL on `CLK_50M`, with the plan's own dividers
+  so that clock ratios stay exact. The clocks can then be a little off the
+  core's own: NES runs right on its NTSC clock and 76 ppm slow in PAL, 0.3 s in
+  an hour. More than 200 ppm in any setting is refused, unless the
+  port's DDRAM table allows it (above). A PLL with one output that is further
+  off than that gets HVIO `C <-> C+1` divider modulation instead
+  (`fes_hvio_cdiv_mod` + `fes_dps_hvio_avl`), which is exact on average.
+
+  No IOPLL runs from another, because a core built that way does not always
+  start: see the
+  [PLL rules](../../../cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores)
+  that every DE25 core follows.
+
   If the port exposes `reconfig_to_pll` / `reconfig_from_pll` and one
   `pll_cfg` instance, the shell selects `hvio-reconfig` mode, renames
   `pll_cfg` to `fes_mister_core_pll_cfg` (`fes_pll_reconfig_hvio`), and
   packs the HVIO `core_avl_*` control signals across the 64-bit conduits;
   ports using `fractional_vco_multiplier = "true"` with dynamic reconfig
   supply their Cyclone V `K` -> `targets_hz` table in
-  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`).
-  When the HVIO IOPLL alone, fed by `CLK_50M`, misses any setting by more
-  than 50 ppm, a fixed first IOPLL (`fes_mister_core_pll_s1`, behind
-  `fes_clock_cascade_ctrl`) makes its reference instead:
-  `pll_calc.best_retune_cascade` picks the frequency that brings every
-  setting closest. Quartus cannot cascade an IOPLL into an HVIO IOPLL, so the
-  first stage runs at twice that reference, a fabric register (`mid_div`)
-  halves it and drives `u_hvio.refclk` over the core clock network. Because `u_hvio` leaves
-  configuration before `u_s1` locks, `u_reconfig` (`RECAL_ON_INIT=1`) runs a
-  full reset and recalibration on `u_hvio` once `s1_ready` rises (and on any
-  `s1_ready` re-assertion) and gates `locked` behind `init_done`. The first
-  stage uses normal compensation and the HVIO IOPLL direct, which keeps the
-  core's clocks near where one HVIO IOPLL on `CLK_50M` puts them; NES comes to
-  24.5 ppm (NTSC) and 14.1 ppm (PAL). A setting still more than 200 ppm off is
-  refused. A port whose IOPLLs would not all fit with that first stage writes
-  `"first_stage": false` in the object form of its profiles file and keeps one
-  HVIO IOPLL on `CLK_50M`: PSX's cascade already takes the IOPLLs the core
-  clock network can feed, and its video clock comes to -167 ppm (NTSC) and
-  +32 ppm (PAL).
+  `fes/pll_reconfig_profiles.json` (or `--reconfig-profiles`), as a list or
+  as `{"profiles": [...]}`. An older file may add `"first_stage": false`,
+  which changes nothing.
 - A port may carry a second PLL module, `pll2` in `rtl/pll2.v` and
   `rtl/pll2/` (1.5), with exactly one instance and the same rules. The shell
-  renames it to `fes_mister_core_pll2` and plans its IOPLLs on their own
-  (`fes_mister_core_pll2_s1`, `_s2`, `_hvio`), so a core can retune one clock
-  without stopping the others: PSX retunes its video clock between NTSC
-  (53.693175 MHz), PAL (53.203425 MHz) and fast forward (85 MHz) while its
-  CPU clocks run on. One of `pll` and `pll2` at most has reconfig ports, and
+  renames it to `fes_mister_core_pll2` and plans it on its own, so a core can
+  retune one clock without stopping the others: PSX retunes its video clock
+  between NTSC (53.693175 MHz), PAL (53.203425 MHz) and fast forward (85 MHz)
+  while its CPU clocks run on. One of `pll` and `pll2` at most has reconfig ports, and
   the core's one `pll_cfg` retunes it; `fes/pll_reconfig_profiles.json` and
   `--reconfig-profiles` describe that module's settings. `--pll-mode` and the
   SDRAM table's `controller_clock` refer to `pll`. `build.py plan` prints

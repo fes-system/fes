@@ -196,6 +196,12 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
             self.assertEqual(result['cores'], [], path)
 
+    def test_kit_test_steps_and_games_run_only_parent_checks(self):
+        for path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
@@ -769,6 +775,8 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'pc386'},
+            'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},
             'scripts/sim_fes_pcxt.py': {'pcxt'},

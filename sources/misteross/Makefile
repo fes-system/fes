@@ -87,6 +87,7 @@ help:
 		"  sim-fes-zx81-diagnostic  Boot the open ZX81 diagnostic firmware: display, keyboard, LOAD/SAVE, RAMTOP (no ROM)" \
 		"  sim-fes-zx81-rom  Read the ZX81 machine ROM port for FES_ZX81_ROM, the 8 KiB BASIC image" \
 		"  sim-fes-zx81-expansion  Test vacant 1 KiB and validation-cart RAMTOP on the Z80-like edge" \
+		"  sim-fes-machine-model  Check a core refuses a model or memory size it does not have" \
 		"  sim-fes-zx81-variants  Probe family variants and verify the ZX80 tape load address" \
 		"  zx81-openrom  Assemble the open ZX81 ROM: build/zx81-openrom/zx81-openrom.bin (8192 bytes)" \
 		"  sim-fes-zx81-openrom  Run the open ZX81 ROM on 1 KiB, 16 KiB and NTSC TS1000 machines: display, keys, BASIC, SAVE, LOAD, autostarted system-variable code" \
@@ -554,6 +555,16 @@ sim-fes-zx81-diagnostic: zx81-diagnostic
 		build/sim/fes-zx81-diagnostic-expansion-$$cart/Vexpansion_machine "$(ZX81_DIAGNOSTIC_HEX)" $$ramtop || exit $$?; \
 	done
 
+.PHONY: sim-fes-machine-model
+sim-fes-machine-model:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-machine-model
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing -Wall $(VERILATOR_PROCASSINIT) \
+		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-machine-model" \
+		--top-module machine_model_tb cores/fes-common/rtl/fes_machine_model.sv \
+		cores/fes-common/sim/machine_model_tb.sv
+	@build/sim/fes-machine-model/Vmachine_model_tb
+
 .PHONY: sim-fes-zx81-variants
 sim-fes-zx81-variants:
 	$(require_local_sim)
@@ -648,7 +659,7 @@ sim-fes-zx80-openrom: zx80-openrom
 
 # The open ROM checks take two hours: they run when a ZX81 change lands on main
 # (scripts/long_simulations.py), not here.
-sim-fes-zx81: sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-expansion sim-fes-display-plane sim-fes-zx81-session sim-fes-zx81-variants sim-fes-zx81-save
+sim-fes-zx81: sim-fes-machine-model sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-expansion sim-fes-display-plane sim-fes-zx81-session sim-fes-zx81-variants sim-fes-zx81-save
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-zx81-video
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module zx81_video_720p -Wall \
@@ -3449,7 +3460,7 @@ sim-fes-c64-session:
 # targets above run in the nightly/manual regression; pushes use smoke.
 .PHONY: sim-fes-zx81-smoke sim-fes-c64-smoke sim-fes-atari-st-smoke sim-fes-pcxt-smoke
 # The ZX81 diagnostic needs no ROM; the BASIC benches run when FES_ZX81_ROM is set.
-sim-fes-zx81-smoke: sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-variants
+sim-fes-zx81-smoke: sim-fes-machine-model sim-fes-zx81-diagnostic sim-fes-zx81-rom sim-fes-zx81-machine sim-fes-zx81-variants
 
 sim-fes-c64-smoke: c64-diagnostic sim-fes-c64-paln-timing sim-fes-c64-paln-display sim-fes-c64-early-ntsc-timing sim-fes-c64-ntsc-timing sim-fes-c64-sid-8580
 	$(require_local_sim)

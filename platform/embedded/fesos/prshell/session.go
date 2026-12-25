@@ -75,7 +75,8 @@ type SessionConfig struct {
 
 // Session coordinates persistent 720p60 HDMI scanout and live PR slot transitions.
 type Session struct {
-	mu sync.Mutex
+	mu            sync.Mutex
+	audioStreamMu sync.Mutex
 
 	fpga      FPGABackend
 	prControl *Controller

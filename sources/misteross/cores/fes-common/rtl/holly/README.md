@@ -379,7 +379,10 @@ result into the tile using the selected alpha. In vertex fog mode the
 sampler also interpolates offset alpha. It mixes the shaded RGB toward
 FOG_COL_VERT, captured at STARTRENDER, before destination blending.
 The fragment retains its original alpha. Presorted translucent regions
-follow submission order. Autosorted regions
+follow submission order. Ready 2 Rumble Boxing submits textured translucent
+polygons with depth comparison NEVER. The TA keeps these strips because
+the region selects the depth rule. Presorted regions skip them without
+touching color or depth. Autosorted regions
 draw triangles back to front by their minimum vertex reciprocal depth, with
 submission order breaking ties. The autosorted pass compares reciprocal depth
 with greater-or-equal and keeps the opaque depth through blending. The walker

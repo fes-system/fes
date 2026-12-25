@@ -265,6 +265,12 @@ module fes_holly_ta_float_tb;
         assert (fault && !strip_valid);
         init_list(1);
         expect_fault = 0;
+        // Ready 2 Rumble Boxing. Keep the polygon for autosorted tiles.
+        init_list(1);
+        packet('{32'h828c000a,32'h06800000,32'h949024ed,32'h04059e40,0,0,0,0});
+        for (int j = 0; j < 3; j++)
+            packet('{j == 2 ? 32'hf0000000 : 32'he0000000, X,Y,Z,U,V,32'hfe686868,0});
+        assert (strip_valid && strip_size == 3 && textured && isp[31:29] == 0);
         short_strips();
         reuse_face();
         group_length();

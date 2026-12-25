@@ -57,15 +57,20 @@ module fes_dreamcast_frame_export (
                       (last_source_row == 10'd238 && scanout_239_enable);
     wire full_mode = last_source_row == 10'd479;
     wire packed16 = !fb_depth[1] && fb_size[9:0] == 10'd319;
-    wire bgr888 = fb_depth == 2'd2 && fb_size[9:0] == 10'd479;
+    // Ready 2 Rumble Boxing alternates 960-byte lines of a 320x478 image.
+    // Keep FV24's fixed destination pitch and publish the native width.
+    wire narrow = fb_depth == 2'd2 && fb_size == {10'd241, 10'd238, 10'd239};
+    wire bgr888 = (fb_depth == 2'd2 && fb_size[9:0] == 10'd479) || narrow;
     wire bgrx8888 = fb_depth == 2'd3 && fb_size[9:0] == 10'd639;
     wire [9:0] woven_modulus = packed16 ? 10'd321 : bgr888 ? 10'd481 : 10'd641;
-    wire woven = field_mode && fb_size[29:20] == woven_modulus;
-    wire [7:0] native_beats = packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
+    wire woven = field_mode && (narrow || fb_size[29:20] == woven_modulus);
+    wire [7:0] native_beats = narrow ? 8'd60 : packed16 ? 8'd80 : bgr888 ? 8'd120 : 8'd160;
     // Conservative bound at 240 source rows even for short fields.
     wire [23:0] linear_limit = packed16 ? 24'h76a000 : bgr888 ? 24'h71f000 : 24'h6d4000;
     wire [23:0] field_limit = packed16 ? 24'h7b5000 : bgr888 ? 24'h78f800 : 24'h76a000;
-    wire [23:0] woven_limit = linear_limit + (packed16 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
+    // The last narrow row ends at base + 238 * 1920 + 960 (exclusive).
+    wire [23:0] woven_limit = narrow ? 24'h790340 :
+                              linear_limit + (packed16 ? 24'd1280 : bgr888 ? 24'd1920 : 24'd2560);
     wire supported = fb_enable && (packed16 || bgr888 || bgrx8888) &&
                      (field_mode || full_mode) && (fb_size[29:20] == 10'd1 || woven) &&
                      fb_address[3:0] == 0 &&
@@ -113,7 +118,7 @@ module fes_dreamcast_frame_export (
                 avm_address = slot_base + SIGNATURE_BEAT;
                 avm_writedata[31:0] = format_magic;
             end
-            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, 16'd640};
+            GEOMETRY: avm_writedata[63:32] = {7'd0, output_rows, row_beats == 8'd60 ? 16'd320 : 16'd640};
             COMMIT: avm_writedata[31:0] = sequence_number;
             default: begin end
         endcase
