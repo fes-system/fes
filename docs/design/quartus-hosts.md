@@ -37,9 +37,12 @@ held.
 - Not leased: `--version` and `--help` probes, and `quartus_pfg`, `quartus_cpf`
   and `quartus_pgm`, which convert or program an existing bitstream in seconds
   and a few hundred MB.
-- A shell script, a manual `quartus_sh`, or a script whose bytes cannot change
-  runs under `python3 scripts/quartus_jobs.py run --edition lite|pro -- …`
-  (from `sources/misteross`).
+- A shell script, a manual `quartus_sh`, uncommitted bytes, or a job that
+  must stay on this host runs under
+  `python3 scripts/quartus_jobs.py run --edition lite|pro -- …`
+  (from `sources/misteross`; add `--stay` when the tree or outputs must stay
+  on this host). A pushed commit should use `remote --host auto`
+  instead, so another host with a free slot and the memory can take the job.
   `run` holds the slot until every process of the job has exited, and `run` is a
   child subreaper, so a process orphaned anywhere in the job (left in the
   background, daemonized, or started by a producer with a scrubbed
@@ -56,11 +59,20 @@ held.
   fit peak. A host-wide lock serialises the check, so two jobs
   cannot both pass on the same free memory, and a job still waiting marks
   itself so that two waiters never reserve memory against each other. The
-  time cap runs from the moment the slot is held, so it covers that wait. A job ended by a relayed signal
+  time cap runs from the moment the slot is held, so it covers that wait. A
+  direct `run` that is still waiting after 3 minutes
+  (`--yield-after-minutes`, default 3) asks whether another local host is
+  ready. If one is, `run` releases the slot, starts nothing, and exits 76
+  with that host named; resubmit with `remote`. It does not move the job
+  itself. If no other local host is ready, it keeps waiting and keeps the
+  slot, so this waiter still starts when memory frees. `--stay`, and every
+  `run` that `remote` starts, skip that check. Burst is never chosen unless
+  it was asked for. A job ended by a relayed signal
   exits nonzero even when its command trapped the signal. Every outcome
-  (finished, failed, capped, refused, wrapper error) goes to
+  (finished, failed, capped, refused, other-host-ready, wrapper error) goes to
   `result.json` in the run directory and, when `FES_QUARTUS_NOTIFY` is set,
-  to that shell command as JSON on stdin.
+  to that shell command as JSON on stdin. Exit 76 is `other-host-ready`, not
+  a failed build.
 - Admission is provided by `quartus_jobs.py run` (and `remote`, which starts
   `run` on the selected host). A producer that calls `locate_quartus` directly
   takes a slot but does not wait for memory or reserve its peak. Starting two
@@ -71,7 +83,7 @@ held.
   second slot. For example, from `sources/misteross`:
 
   ```bash
-  python3 scripts/quartus_jobs.py run --edition lite -- \
+  python3 scripts/quartus_jobs.py run --edition lite --stay -- \
       make build-fes-zx81-quartus QUARTUS_ROOTDIR=/path/to/quartus
   ```
 - `tests/test_quartus_lease.py` fails on any tracked script that could run a
@@ -364,7 +376,13 @@ exports those variables for the job. The DE25 producers set them on
 cd sources/misteross
 python3 scripts/quartus_jobs.py status            # this host's slots and holders
 python3 scripts/quartus_jobs.py pick --edition pro
-python3 scripts/quartus_jobs.py remote --edition lite -- \
+# Pushed commit (HEAD must already be on an origin branch): pick a host,
+# build there, copy {run}/package back. --fetch needs a new directory;
+# {run} is on the chosen host, so a local absolute --package-output would
+# write on that host's disk.
+mkdir -p ../../out
+python3 scripts/quartus_jobs.py remote --edition lite --host auto \
+    --fetch "$PWD/../../out/zx81-package" -- \
     python3 scripts/build_fes_zx81_quartus.py --cache-root {cache} --package-output {run}/package
 ```
 
@@ -466,7 +484,7 @@ The fit phase takes the host's Quartus Pro lease. `de25-seal-remote.sh`
 runs, from the exact head's `sources/misteross`:
 
 ```bash
-python3 scripts/quartus_jobs.py run --edition pro --label de25-seal-<PR>-<sha8> \
+python3 scripts/quartus_jobs.py run --edition pro --stay --label de25-seal-<PR>-<sha8> \
   --cap-minutes <cap> -- bash <seal-dir>/de25-seal-auto.sh <PR> <HEAD> <SELECTION> <KIND>
 ```
 

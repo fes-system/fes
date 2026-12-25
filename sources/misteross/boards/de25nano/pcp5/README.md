@@ -219,7 +219,7 @@ same absolute path and use the matching Git revision. The lease runner
 provides the heartbeat, time cap and completion status.
 
 ```sh
-python3 scripts/quartus_jobs.py run --edition pro --label "pcp5-$arm" --cap-minutes 160 -- \
+python3 scripts/quartus_jobs.py run --edition pro --stay --label "pcp5-$arm" --cap-minutes 160 -- \
   python3 "$fit" --run-prepared --output "$runs/$arm"
 ```
 

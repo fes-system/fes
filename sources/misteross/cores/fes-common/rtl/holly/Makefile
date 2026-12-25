@@ -93,5 +93,5 @@ fit:
 	mkdir -p "$(BUILD)/fit"
 	cp $(RTL) $(addprefix $(TOP).,qpf qsf sdc) "$(BUILD)/fit"
 	cd "$(BUILD)/fit" && FES_QUARTUS_RUN_DIR="$(BUILD)/fit" \
-		python3 "$(QUARTUS_JOBS)" run --edition pro --label "$(TOP)" --cap-minutes 20 -- \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label "$(TOP)" --cap-minutes 20 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
