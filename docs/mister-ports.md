@@ -145,6 +145,8 @@ from that pin. An IOPLL in `CLOCK1_50`'s HVIO bank cannot feed another
 IOPLL through the core clock network, which is why the shell uses the
 pin. One integer-N IOPLL makes every output of the PLL, so the core's
 clocks can be a little off: NES is at 0 ppm (NTSC) and -76 ppm (PAL).
+In a port with the FPGA's own LPDDR4, that memory's 166.67 MHz reference
+feeds the core's `pll` if it comes closer from there: PSX is at +91 ppm.
 More than 200 ppm is refused, or, for a PLL with one output, made exact on
 average with HVIO divider modulation. A port that exposes
 `reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`, one IOPLL
