@@ -2307,7 +2307,7 @@ class SdramCaptureTest(unittest.TestCase):
     def test_a_falling_hand_off_keeps_the_default_analysis(self):
         table = capture_table(4.5)
         text = build.sdram_read_sdc("mister.core", table, capture_pll(100.0, 5500)).decode()
-        self.assertIn('fes_sdram_dq_fall\\[*\\]"]', text)
+        self.assertIn('fes_sdram_dq_fall\\[*\\]*"]', text)
         self.assertIn("the controller's falling edge 4.5 clocks after", text)
         self.assertIn("the default analysis from the capture clock to the controller's", text)
         self.assertEqual(text.count("set_multicycle_path"), 2)
@@ -2363,7 +2363,8 @@ set ::size(ref) 1
 set ::size(ctl) 1
 set ::size(cap_clock) 1
 set ::size(cap) 16
-set ::size(word) 16
+set ::word {}
+for {set bit 0} {$bit < 16} {incr bit} {lappend ::word "top|emu|sdram|capture|EDGE.fes_sdram_dq_EDGE\[$bit\]"}
 set ::loads(dq) {top|emu|sdram|capture|fes_sdram_dq_capture[0] top|emu|sdram|capture|fes_sdram_dq_capture[15]}
 set ::loads(cap) {top|emu|sdram|capture|EDGE.fes_sdram_dq_EDGE[3]}
 proc get_collection_size {c} {return $::size($c)}
@@ -2378,7 +2379,7 @@ proc get_clock_info {args} {return [expr {[lindex $args 0] eq "-waveform" ? $::w
 proc get_registers {args} {
     set name [lindex $args end]
     if {$name eq {top|emu|*fes_sdram_dq_capture[*]}} {return cap}
-    if {$name eq {top|emu|*fes_sdram_dq_EDGE[*]}} {return word}
+    if {$name eq {top|emu|*fes_sdram_dq_EDGE[*]*}} {return $::word}
     error "unexpected registers $name"
 }
 proc get_fanouts {c} {return $::loads($c)}
@@ -2394,8 +2395,16 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
                 path = Path(directory) / "read.tcl"
                 path.write_text(harness.replace("EDGE", edge) + prefix + sdc + "foreach call $::calls {puts $call}\n")
                 return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
+        def word(place, name):
+            return f"lset ::word {place} {{top|emu|sdram|capture|rise.fes_sdram_dq_rise{name}}}\n"
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
+        # A copied bit, beside its copy or under the copy's name only: the same constraints.
+        copied = word(3, "[3]~DUPLICATE") + word(7, "[7]~_Duplicate_1") + \
+            "lappend ::word {top|emu|sdram|capture|rise.fes_sdram_dq_rise[9]~DUPLICATE}\n" \
+            "lappend ::loads(cap) {top|emu|sdram|capture|rise.fes_sdram_dq_rise[9]~DUPLICATE}\n"
+        self.assertEqual(run(copied).stdout, ran.stdout)
+        self.assertEqual(build.FITTER_COPY, signoff_bases.COPY)
         self.assertEqual(ran.stdout.splitlines(), [
             "set_output_delay -clock DRAM_CLK -max 1.500 outs",
             "set_input_delay -clock DRAM_CLK -max 5.500 dq",
@@ -2408,8 +2417,11 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
                 ("set ::size(ref) 0\n", "declares an SDRAM read but forwards no SDRAM clock"),
                 ("set ::size(ctl) 0\n", "SDRAM controller clock not found"),
                 ("set ::size(cap_clock) 2\n", "SDRAM capture clock not found"),
-                ("set ::size(cap) 15\n", "SDRAM capture registers changed"),
-                ("set ::size(word) 0\n", "SDRAM capture registers changed"),
+                ("set ::size(cap) 15\n", "SDRAM capture registers changed: 15 of 16 in the pins, 16 of 16 bits handed on"),
+                ("set ::word {}\n", "SDRAM capture registers changed: 16 of 16 in the pins, 0 of 16 bits handed on"),
+                # A copy of one bit does not stand in for another bit.
+                (word(15, "[14]~DUPLICATE"), "16 of 16 in the pins, 15 of 16 bits handed on"),
+                (word(3, "[3]~retimed"), "a name the shell does not know: .*fes_sdram_dq_rise\\[3\\]~retimed"),
                 ("lappend ::loads(dq) {top|emu|sdram|dq_reg[0]}\n",
                  "reads DRAM_DQ outside the shell's capture: top|emu|sdram|dq_reg\\[0\\]"),
                 ("lappend ::loads(cap) {top|emu|sdram|early[0]}\n",

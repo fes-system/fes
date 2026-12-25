@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 )
 
 func loadSystemWorkbench(t *testing.T, svc Services, gameID, coreID string) *Instance {
@@ -208,6 +211,55 @@ func TestSystemWorkbenchShowsMultipleSavedMediaSlots(t *testing.T) {
 	for _, want := range []string{"Hard disk .img  ·  " + hdd[:8], "Floppy A:  ·  " + floppyA[:8], "CD-ROM  ·  " + cd[:8]} {
 		if !frameHas(frame, want) {
 			t.Fatalf("workbench missing slot %q:\n%s", want, frameText(frame))
+		}
+	}
+}
+
+// amigaPresentations adds an Amiga, whose media profile takes .adf disks.
+func amigaPresentations() []corecatalog.CoreV2 {
+	out := append(coreinfotest.Cores(), corecatalog.CoreV2{
+		CoreID: "fes.amiga", Label: "Amiga 500", System: "amiga", FamilyID: "fes.amiga",
+		CoreClass:    corecatalog.ClassComputer,
+		MediaProfile: corecatalog.MediaProfileV2{Extensions: []string{".adf"}},
+		Presentation: &corecatalog.PresentationV2{FamilyLabel: "Amiga", Mark: "A500", Model: "A500", Media: "Disk .adf"},
+	})
+	coreinfo.SortPresented(out)
+	return out
+}
+
+// An Amiga's floppy slots carry its own drive names on both screens.
+func TestAmigaFloppySlotsNameTheirDrives(t *testing.T) {
+	game := preparedComputer("two-disks", "Two disks", "fes.amiga")
+	game.PackageID = strings.Repeat("a", 64)
+	df0, df1 := strings.Repeat("2", 64), strings.Repeat("3", 64)
+	game.Media = []hostclient.SlotMedia{
+		{Unit: 1, Role: "floppy", MediaID: df0},
+		{Unit: 2, Role: "floppy", MediaID: df1},
+	}
+	svc := c64ServicesWithEmptyHardware{Services: &fakeServices{games: []hostclient.Game{game}}}
+	for _, tc := range []struct {
+		pack string
+		want []string
+	}{
+		{"example.system", []string{"Floppy DF0:  ·  " + df0[:8], "Floppy DF1:  ·  " + df1[:8]}},
+		{"example.core", []string{"Floppy DF0:"}},
+	} {
+		r := newRoom(t, examplePack(t, tc.pack), Options{
+			Services: svc, Width: 1280, Height: 720, InitialGameID: game.ID, InitialCoreID: "fes.amiga",
+			CorePresentations: amigaPresentations,
+		})
+		r.SetSessionState("idle")
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		frame := stepUntil(t, r, func(f Frame) bool { return frameHas(f, tc.want[0]) })
+		for _, want := range tc.want {
+			if !frameHas(frame, want) {
+				t.Fatalf("%s lacks %q:\n%s", tc.pack, want, frameText(frame))
+			}
+		}
+		if text := frameText(frame); strings.Contains(text, "Floppy A:") || strings.Contains(text, "Floppy B:") {
+			t.Fatalf("%s names a PC drive:\n%s", tc.pack, text)
 		}
 	}
 }
