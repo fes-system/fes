@@ -700,7 +700,8 @@ def fpga_cores(path):
                 return ('c64',), 'DE25 C64 package producer'
             if name == 'build_pc386_package.py':
                 return ('pc386',), 'DE25 pc386 package producer'
-            if name == 'build_hdmi_pr_shell_package.py':
+            if name in ('build_hdmi_pr_shell_package.py', 'build_hdmi_pr_shell_release.py',
+                        'build_hdmi_pr_persona_package.py'):
                 return ('zx81', 'pc386'), 'DE25 persistent HDMI+PR shell and core persona producer'
         if len(parts) >= 4 and parts[2] == 'package':
             return ('menu', 'zx81', 'spectrum', 'atari-st', 'c64', 'pcxt', 'pc386', 'pcp5', 'de25-ramtest', 'sh4'), 'DE25 package format implementation'
