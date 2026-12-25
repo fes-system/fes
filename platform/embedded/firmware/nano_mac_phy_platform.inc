@@ -16,7 +16,7 @@ static void phy_write(uint32_t address, uint32_t value)
 static void phy_kick_armed_l4wd0(void)
 {
     /* Keep an OS-armed L4WD0 alive during bounded EL3 KSZ9031 training
-     * (TRAIN_US = 25s > max 21.47s DW WDT period at 100 MHz). Never touch
+     * (TRAIN_US = 45s > max 21.47s DW WDT period at 100 MHz). Never touch
      * L4WD0 while held in reset or unarmed. */
     if ((mmio_read_32(0x10d11028U) & 1U) == 0U &&
         mmio_read_32(0x10d002fcU) == 0x44570120U &&

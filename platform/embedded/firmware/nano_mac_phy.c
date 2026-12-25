@@ -22,7 +22,9 @@ _Static_assert(sizeof(struct fes_nano_mac_phy) == 28, "retained CBL PHY snapshot
 #define OSC_HZ 0x10d12204U
 #define RESET_MASK 0x101U
 #define MDIO_BUSY (1U << 22)
-#define TRAIN_US 25000000U
+#define TRAIN_US 45000000U
+#define TRAIN_RETRY1_US 20000000U
+#define TRAIN_RETRY2_US 33000000U
 #define SAMPLE_US 100000U
 
 struct operation {
@@ -213,6 +215,7 @@ static int train(struct operation *o, const struct fes_nano_mac_phy *p)
 {
     uint64_t start = phy_us();
     int previous = 0;
+    unsigned restarts = 0;
     for (unsigned n = 0; n <= TRAIN_US / SAMPLE_US; n++) {
         uint64_t sample = phy_us();
         uint16_t latch, current, partner, stat, pcs, resolved;
@@ -224,7 +227,14 @@ static int train(struct operation *o, const struct fes_nano_mac_phy *p)
                     (stat & 0xb800) == 0x3800 && (stat & 0xff) != 0xff &&
                     (pcs & 4) && (resolved & 0x78) == 0x48;
         if (ready && previous && (latch & 0x34) == 0x24) return 0;
-        previous = ready;
+        if (!ready && ((restarts == 0 && o->last - start >= TRAIN_RETRY1_US) ||
+                       (restarts == 1 && o->last - start >= TRAIN_RETRY2_US))) {
+            if (restart(o, p->bmcr)) return -1;
+            restarts++;
+            previous = 0;
+        } else {
+            previous = ready;
+        }
         for (unsigned spin = 0; ; spin++) {
             uint64_t now = phy_us();
             if (now < sample || spin >= 10000000 || (!(spin & 255) && guard(o))) return -1;
@@ -253,7 +263,7 @@ static int restore_flp(struct operation *o, const struct fes_nano_mac_phy *p)
 int fes_nano_mac_phy_prepare(struct fes_nano_mac_phy *p, const struct fes_nano_mac_phy_guards *g)
 {
     if (!p || p->begun || !owner(g) || !phy_clock_valid()) return -1;
-    struct operation op = begin(g, 30000000, 0);
+    struct operation op = begin(g, 50000000U, 0);
     if (guard(&op)) return -1;
     uint32_t per0 = phy_read(RESET), mode = phy_read(MODE);
     if ((per0 & RESET_MASK) != RESET_MASK || (mode & 0xc0000000U)) return -1;

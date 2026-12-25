@@ -1060,7 +1060,7 @@ class Runner:
             "/v1/development/insert-media",
             body=b"\x00" * 64,
             headers={**bind_hdrs, "Content-Type": "application/octet-stream"},
-            timeout=60.0,
+            timeout=90.0,
         )
         assert st == 200, f"POST /v1/development/insert-media status={st} body={raw_ins[:300]!r}"
         ins_st = json.loads(raw_ins)
@@ -1074,7 +1074,7 @@ class Runner:
             "/v1/development/eject-media",
             body=None,
             headers=bind_hdrs,
-            timeout=60.0,
+            timeout=90.0,
         )
         assert st == 200, f"POST /v1/development/eject-media status={st} body={raw_ej[:300]!r}"
         ej_st = json.loads(raw_ej)
@@ -1084,7 +1084,7 @@ class Runner:
         self.log("HTTP /v1/development/insert-media + eject-media PASS")
 
         # 6. POST /v1/stop + /v1/logs delta + POST /v1/development/reboot
-        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+        st, _, raw_stop = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
         assert st == 200, f"POST /v1/stop status={st} body={raw_stop[:300]!r}"
         stop_st = json.loads(raw_stop)
         assert stop_st.get("state") == "idle", f"POST /v1/stop did not return idle: {stop_st}"
@@ -1223,7 +1223,7 @@ class Runner:
             u1_ej = [u for u in (json.loads(raw_u1_ej).get("core_package") or {}).get("media_units", []) if u.get("unit") == 1]
             assert u1_ej and u1_ej[0].get("state") == "empty", f"core-pilot u1 eject not empty: {raw_u1_ej[:300]!r}"
 
-            st_cs, _, raw_cs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+            st_cs, _, raw_cs = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
             assert st_cs == 200 and json.loads(raw_cs).get("state") == "idle", f"core-pilot stop failed: {st_cs} {raw_cs[:300]!r}"
             self.renew_lease(base_url, tok, lease_tok)
             res["checks"]["core_pilot"] = {
@@ -1291,7 +1291,7 @@ class Runner:
             )
             assert active_ok, f"active {effective_audio_mode} core audio check failed: {active_info}"
 
-            st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=60.0)
+            st_as, _, raw_as = self.http_req(base_url, tok, "POST", "/v1/stop", body=None, headers=lease_hdr, timeout=90.0)
             assert st_as == 200, f"audio core POST /v1/stop status={st_as} body={raw_as[:300]!r}"
             as_st = json.loads(raw_as)
             assert as_st.get("state") == "idle", f"audio core POST /v1/stop did not return idle: {as_st}"
