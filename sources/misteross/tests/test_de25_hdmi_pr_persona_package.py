@@ -12,6 +12,7 @@ from unittest import mock
 
 from boards.de25nano.producers import build_hdmi_pr_persona_package as personas
 from boards.de25nano.producers import build_hdmi_pr_shell_package as shell
+from boards.de25nano.producers import build_hdmi_pr_shell_release as release_producer
 from scripts.fes_build_common import BuildError
 from scripts.input_identity import validate_identities
 from tests import test_de25_hdmi_pr_shell_cache as fakes
@@ -35,13 +36,14 @@ class PersonaPackageTests(unittest.TestCase):
             mock.patch.object(shell, 'create_build_record', REAL_RECORD),
             mock.patch.object(shell, 'require_clean_source', lambda root, **kw: self.source),
             mock.patch.object(personas, 'quartus_lease', shell.quartus_lease),
+            mock.patch.object(release_producer, 'quartus_lease', shell.quartus_lease),
         ):
             patch.start()
             self.addCleanup(patch.stop)
         self.explore = fakes.FakeExplore(self.state)
 
     def release(self, name='release'):
-        return personas.release_shell(
+        return release_producer.release_shell(
             fakes.MISTEROSS, quartus_root='/fake', vendor_archive=self.work / 'vendor.zip',
             work=self.work / f'{name}-work', output=self.work / name, cache_dir=self.cache_dir)
 

@@ -4,9 +4,9 @@
 A core repository compiles its own persona without the other personas and
 without the shell's sources, vendor archive or IP generation:
 
-* ``release-shell`` (fes) seals the static shell with only its idle persona and
-  writes a shell release: that bundle, the final static snapshot, the base
-  revision's assembler baselines and the generated project.
+* ``build_hdmi_pr_shell_release.py`` (fes) seals the static shell with only its
+  idle persona and writes a shell release: that bundle, the final static
+  snapshot, the base revision's assembler baselines and the generated project.
 * ``build`` (any fes tree, normally an assembled family tree) compiles one
   persona against a shell release and seals a persona package.
 * ``compose`` puts persona packages into the released bundle. The result is an
@@ -104,20 +104,6 @@ def shell_binding(manifest: dict) -> dict:
 
 # Shell release ---------------------------------------------------------------
 
-def _pack_project(project: Path, destination: Path) -> None:
-    """Archive the generated project with fixed owners and times."""
-    def normalized(info):
-        if not (info.isreg() or info.isdir()):
-            raise BuildError('generated shell project holds a link or special file: ' + info.name)
-        info.uid = info.gid = 0
-        info.uname = info.gname = ''
-        info.mtime = 0
-        return info
-    with tarfile.open(destination, 'x', format=tarfile.PAX_FORMAT) as archive:
-        for path in sorted(project.iterdir()):
-            archive.add(path, arcname=path.name, filter=normalized)
-
-
 def verify_release(release: Path) -> tuple[dict, dict]:
     """Check a shell release; return its document and its verified bundle manifest."""
     release = Path(release)
@@ -146,65 +132,6 @@ def verify_release(release: Path) -> tuple[dict, dict]:
     if {'region_id': pof[0], 'hash': pof[1]} != manifest['pof0']:
         raise BuildError('HDMI+PR shell release base evidence differs from its sealed bundle')
     return document, manifest
-
-
-def release_shell(root=ROOT, *, quartus_root, vendor_archive, work, output, license_file=None, cache_dir=None) -> Path:
-    """Seal the static shell with its idle persona and publish it as a shell release."""
-    root = Path(root).resolve()
-    output = _new_path(output)
-    work = _new_path(work)
-    work.mkdir()
-    bundle = shell.build(root, quartus_root=quartus_root, vendor_archive=vendor_archive, output=work / 'shell',
-                         package_output=work / 'bundle', personas=('idle',), license_file=license_file,
-                         cache_dir=cache_dir)
-    manifest = shell.verify_bundle(bundle)
-    summary = json.loads((work / 'shell/build-summary.json').read_text())
-    cache = shell.BuildCache(shell.resolve_cache_dir(root, cache_dir))
-    static = cache.get_entry('static', summary['cache']['static']['key'])
-    if static is None or static['root_qdb']['sha256'] != manifest['root_qdb_sha256']:
-        raise BuildError('build cache does not hold the static snapshot that was just sealed')
-
-    paths, _ = shell.common.authenticate_tools(shell.common.scanout(root), quartus_root)
-    explore = shell._load_explore(root)
-    tools = explore.resolve_quartus(paths['quartus'].parent.parent)
-    with tempfile.TemporaryDirectory(prefix='fes-de25-hdmi-pr-home-') as home:
-        env = shell.common.execution_environment(Path(home), paths, license_file=license_file)
-        with quartus_lease('pro', label='de25 hdmi-pr-shell release'), shell.common.controlled_environment(env):
-            project, _ = explore.prepare_minimal_hdmi_pr_project(
-                work / 'project', Path(vendor_archive).resolve(), tools,
-                ddr_bridge=True, realcore_shell=True, build_id_override=manifest['control_build_id'])
-    source = (manifest['build_id'], shell._require_clean_source(root))
-    if source != (summary['build_id'], (json.loads((bundle / 'build-inputs.json').read_bytes())['repository'],
-                                        summary['revision'])):
-        raise BuildError('shell sources changed while the release was built')
-
-    with tempfile.TemporaryDirectory(prefix='.hdmi-pr-release-', dir=output.parent) as temp:
-        stage = Path(temp) / 'release'
-        stage.mkdir()
-        shutil.copytree(bundle, stage / 'bundle')
-        _pack_project(project, stage / PROJECT_TAR)
-        cache.restore_blob(static['root_qdb'], stage / ROOT_QDB)
-        for field, rel in shell.STATIC_BASE_OUTPUTS:
-            cache.restore_blob(static[field], stage / Path(rel).name)
-        document = {
-            'format': RELEASE_FORMAT,
-            'kind': RELEASE_KIND,
-            'contract': shell.CONTRACT,
-            'shell': shell_binding(manifest),
-            'quartus_version': static['quartus_fingerprint']['version'],
-            'base_row': static['base_row'],
-            'placement': shell.REVIEWED_PLACEMENT,
-            'routing': shell.REVIEWED_ROUTING,
-            'files': {name: {'size': (stage / name).stat().st_size, 'sha256': shell.sha(stage / name)}
-                      for name in RELEASE_FILES},
-        }
-        document['release_id'] = _digest(RELEASE_DOMAIN, document, 'release_id')
-        for name in RELEASE_FILES:
-            (stage / name).chmod(0o444)
-        _write_sealed(stage / 'shell-release.json', _json(document))
-        _publish_no_replace(stage, output)
-    verify_release(output)
-    return output
 
 
 # Persona package -------------------------------------------------------------
@@ -451,16 +378,11 @@ def compose(bundle: Path, packages, output: Path) -> Path:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    quartus = argparse.ArgumentParser(add_help=False)
-    quartus.add_argument('--root', type=Path, default=ROOT)
-    quartus.add_argument('--quartus-root', default=os.environ.get('QUARTUS_ROOTDIR', ''))
-    quartus.add_argument('--license-file', type=Path)
-    quartus.add_argument('--work', type=Path, required=True, help='new directory for the Quartus work')
-    release = sub.add_parser('release-shell', parents=[quartus], help='seal the static shell for persona builds')
-    release.add_argument('--vendor-archive', type=Path, default=os.environ.get('FES_DE25_VENDOR_ARCHIVE') or None)
-    release.add_argument('--build-cache-dir', type=Path)
-    release.add_argument('--output', type=Path, required=True)
-    build = sub.add_parser('build', parents=[quartus], help='compile one persona against a shell release')
+    build = sub.add_parser('build', help='compile one persona against a shell release')
+    build.add_argument('--root', type=Path, default=ROOT)
+    build.add_argument('--quartus-root', default=os.environ.get('QUARTUS_ROOTDIR', ''))
+    build.add_argument('--license-file', type=Path)
+    build.add_argument('--work', type=Path, required=True, help='new directory for the Quartus work')
     build.add_argument('--shell-release', type=Path, required=True)
     build.add_argument('--persona', required=True)
     build.add_argument('--toolchain-cache-root', type=Path, default=os.environ.get('FES_TOOLCHAIN_CACHE_ROOT') or None)
@@ -473,11 +395,7 @@ def main(argv=None):
     check.add_argument('path', type=Path)
     args = parser.parse_args(argv)
     try:
-        if args.command == 'release-shell':
-            print(release_shell(args.root, quartus_root=args.quartus_root, vendor_archive=args.vendor_archive,
-                                work=args.work, output=args.output, license_file=args.license_file,
-                                cache_dir=args.build_cache_dir))
-        elif args.command == 'build':
+        if args.command == 'build':
             print(build_persona(args.root, quartus_root=args.quartus_root, release=args.shell_release,
                                 persona=args.persona, work=args.work, package_output=args.package_output,
                                 license_file=args.license_file, toolchain_cache_root=args.toolchain_cache_root))

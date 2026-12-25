@@ -335,6 +335,8 @@ def classify_path(path):
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
             ('core:de25-hdmi-pr-shell', ()),
+        'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_release.py':
+            ('core:de25-hdmi-pr-shell', ()),
         'sources/misteross/boards/de25nano/producers/build_hdmi_pr_persona_package.py':
             ('core:de25-hdmi-pr-shell', ()),
         'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':

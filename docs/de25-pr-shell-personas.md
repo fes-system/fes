@@ -77,27 +77,26 @@ Bundle `manifest.json` `format` is `2`. Format 1 bundles must be rebuilt.
 
 A core repository does not need the other personas, the vendor archive or the
 shell's IP generation to build its own persona.
-`boards/de25nano/producers/build_hdmi_pr_persona_package.py` splits the bundle
-build into three steps:
+`build_hdmi_pr_shell_release.py` and `build_hdmi_pr_persona_package.py`, both in
+`boards/de25nano/producers/`, split the bundle build into three steps:
 
 ```sh
-P=sources/misteross/boards/de25nano/producers/build_hdmi_pr_persona_package.py
+P=sources/misteross/boards/de25nano/producers
 
 # fes, once per static shell: seal the shell with its idle persona only
-python3 $P release-shell --vendor-archive /path/to/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip \
+python3 $P/build_hdmi_pr_shell_release.py --vendor-archive /path/to/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip \
   --work out/shell-release-work --output out/shell-release
 
 # a family tree assembled by scripts/native_core.py: compile its persona alone
-python3 $P build --shell-release out/shell-release --persona spectrum \
+python3 $P/build_hdmi_pr_persona_package.py build --shell-release out/shell-release --persona spectrum \
   --work out/spectrum-work --package-output out/spectrum-persona
 
 # no Quartus: put persona packages into the released bundle
-python3 $P compose --bundle out/shell-release/bundle --output out/composed \
+python3 $P/build_hdmi_pr_persona_package.py compose --bundle out/shell-release/bundle --output out/composed \
   out/spectrum-persona [out/another-persona ...]
 ```
 
-- Through `quartus_jobs.py remote`, pass `--needs-vendor de25` for
-  `release-shell` only. The other steps need no vendor archive.
+- Only the release step needs the vendor archive.
 - A shell release holds the sealed idle-only bundle, the final static snapshot
   (`root_b2.qdb`), the base revision's assembler baselines and the generated
   project. It contains vendor IP, so keep it on our own build hosts.
