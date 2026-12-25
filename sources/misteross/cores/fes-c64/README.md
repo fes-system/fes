@@ -973,6 +973,22 @@ and uses the mean voice quantization dither. On the 240,813-sample fixture the
 largest PCM difference was 16 signed counts and the largest of 12 gain
 differences was 0.178 dB. These are measurements of the exercised sequences.
 
+The core plays the 8580 at four times VICE's PCM scale, which the bench divides
+out. A full 440 Hz triangle is then 2.3 dB quieter than on the default MOS6581
+path. Two published adjustments made against real chips put the 8580 2 to 3 dB
+below the 6581:
+
+- [VICE bug 1696](https://sourceforge.net/p/vice-emu/bugs/1696/) (2022-03-19):
+  the 8580 constants a tester fitted by matching reSID to a real 6581 and a
+  real 8580 on one mixer give 2.5 dB in reSID.
+- [libsidplayfp 1b33e80](https://github.com/libsidplayfp/libsidplayfp/commit/1b33e80)
+  scales the 6581 by 3/2 and the 8580 by 5/2. Applied to reSID's 6.7 dB
+  difference, that leaves 2.2 dB.
+
+Chips vary, and neither source gives a calibrated voltage. Three full voices
+with the filter at any setting stay below the clip point, except brief peaks of
+three pulse voices at resonance 15 and the lowest cutoffs.
+
 Normal runs use a checked-in reference. VICE's dither uses the host C library's
 `rand()` sequence. The stored reference was generated on Linux with glibc.
 To regenerate the curves and check the reference on that platform:
