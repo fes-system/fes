@@ -112,6 +112,16 @@ class JoinedKitDispatchTests(unittest.TestCase):
         self.assertIsNone(self.hilq.de25_run('TRWU8XYZ'))
 
 
+class JobToolTests(unittest.TestCase):
+    def test_core_test_uses_the_tool_built_with_its_software(self):
+        with tempfile.TemporaryDirectory() as home:
+            hilq, _ = load_hilq(home)
+        baseline = {'built_image_release': '/q/builds/baseline-1/wt/out/appliance/releases/abc'}
+        for kind, tool in (('core+sw', '/q/builds/7-0123abcd/bin/fogcast'), ('core', '/q/builds/baseline-1/bin/fogcast')):
+            entry = {'kind': kind, 'build_dir': '/q/builds/7-0123abcd'}
+            self.assertEqual(hilq.job_fogcast(entry, baseline), tool)
+
+
 class PoolAdapterTests(unittest.TestCase):
     def call(self, kit, label):
         adapter = load('hilq_de25_pool', SCRIPTS / 'hilq-de25-pool.py')
