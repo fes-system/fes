@@ -4,9 +4,10 @@ The shared Motorola 68000: cycle-accurate, with the original external bus. It wa
 written for the FES Amiga and moved here so that other cores can use it. It
 contains no RTL or microcode from another core.
 
-An Atari ST built with it for the DE25 passed Quartus timing and booted to the
-desktop on a board on 2026-12-25, before the pipeline registers were added. The
-present version has only run in simulation.
+The Atari ST runs on it. On 2026-12-25 both boards met timing and booted to the
+TOS 1.04 desktop, with mouse, keyboard and floppy working. The DE10 margin is
+thin: nextpnr reached 52.42 MHz of the 52.22 needed, on the path through the
+address unit.
 
 ## Using it
 
