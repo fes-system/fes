@@ -556,7 +556,7 @@ func (p *programService) setupStandardCore(
 			if openErr != nil {
 				return openErr
 			}
-			disc, discErr := atapicd.FromISOImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
+			disc, discErr := atapicd.FromImage(atapicd.NewReaderAtImage(baseImg, baseImg.Size(), closer))
 			if discErr != nil {
 				_ = closer.Close()
 				return discErr
