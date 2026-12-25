@@ -57,7 +57,7 @@ func waitFinal(t *testing.T, ctrl []byte, seq uint32) uint64 {
 
 func TestServiceLifecycleAndGuestLock(t *testing.T) {
 	ctrl := make([]byte, generated.FesComputerAtapiCdWindowBytes)
-	disc1, err := FromISOBytes(makeISO(4, 0x11))
+	disc1, err := FromBytes(makeISO(4, 0x11))
 	if err != nil {
 		t.Fatalf("FromISOBytes: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestServiceLifecycleAndGuestLock(t *testing.T) {
 	if !svc.IsLocked() {
 		t.Fatal("expected IsLocked() == true")
 	}
-	disc2, err := FromISOBytes(makeISO(2, 0x22))
+	disc2, err := FromBytes(makeISO(2, 0x22))
 	if err != nil {
 		t.Fatalf("FromISOBytes 2: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestServiceLifecycleAndGuestLock(t *testing.T) {
 	if err := svc.EjectDisc(false); err != nil || svc.HasDisc() {
 		t.Fatalf("EjectDisc after unlock failed: err=%v hasDisc=%v", err, svc.HasDisc())
 	}
-	disc3, err := FromISOBytes(makeISO(2, 0x33))
+	disc3, err := FromBytes(makeISO(2, 0x33))
 	if err != nil {
 		t.Fatalf("FromISOBytes 3: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestDeviceMMCCommandsAndModeSelectDataOut(t *testing.T) {
 	}
 
 	iso := makeISO(16, 0xaa)
-	disc, err := FromISOBytes(iso)
+	disc, err := FromBytes(iso)
 	if err != nil {
 		t.Fatalf("FromISOBytes: %v", err)
 	}
@@ -394,7 +394,7 @@ func (b *sparsePatternBacking) ReadAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
-func (b *sparsePatternBacking) Size() int64 { return int64(b.sectors) * int64(SectorBytes) }
+func (b *sparsePatternBacking) Size() int64  { return int64(b.sectors) * int64(SectorBytes) }
 func (b *sparsePatternBacking) Close() error { return nil }
 
 func TestWindowServiceStreamsLargeRead12WithoutFullBuffer(t *testing.T) {
@@ -520,7 +520,7 @@ func (b *failingSectorBacking) ReadAt(p []byte, off int64) (int, error) {
 	return len(p), nil
 }
 
-func (b *failingSectorBacking) Size() int64 { return int64(b.sectors) * int64(SectorBytes) }
+func (b *failingSectorBacking) Size() int64  { return int64(b.sectors) * int64(SectorBytes) }
 func (b *failingSectorBacking) Close() error { return nil }
 
 func TestWindowServiceStreamErrorCompletesWithoutHang(t *testing.T) {
