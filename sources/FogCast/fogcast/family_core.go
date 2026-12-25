@@ -10,37 +10,37 @@ import (
 )
 
 // familyModel is the family core that runs a machine which used to have its
-// own core, and the model setting that selects it.
+// own package, and the model setting that selects it.
 type familyModel struct {
 	coreID string
 	model  uint16
 }
 
-// familyModels lists the retired single-machine cores. A package never names
-// the cores it replaces, so titles made with them are known by core id here.
+// familyModels lists the cores that came as single-machine packages. A package
+// never names the cores it replaces, so titles are known by core id here.
 var familyModels = map[string]familyModel{
+	"fes.zx81":   {coreID: "fes.zx81", model: 0},
 	"fes.zx80":   {coreID: "fes.zx81", model: zx80Model},
 	"fes.ts1000": {coreID: "fes.zx81", model: 2},
 	"fes.ts1500": {coreID: "fes.zx81", model: 3},
 }
 
-// familyModelFor reports the model that keeps a title of an old core the same
-// machine on package next.
-func familyModelFor(coreID string, next corepackage.Descriptor) (familyModel, bool) {
-	family, ok := familyModels[coreID]
-	return family, ok && next.Core.ID == family.coreID && protocol.DeclaresMachineModel(next)
+// familyModelFor reports the model that keeps a title on the single-machine
+// package current the same machine on package next.
+func familyModelFor(current, next corepackage.Descriptor) (familyModel, bool) {
+	family, ok := familyModels[current.Core.ID]
+	return family, ok && !protocol.DeclaresMachineModel(current) && next.Core.ID == family.coreID && protocol.DeclaresMachineModel(next)
 }
 
-// moveToFamilyCore moves a title of a retired single-machine core to the
-// installed family core before it starts. The old package still runs, so a
-// title that cannot move now starts as it always did. It returns the entry to
-// start.
+// moveToFamilyCore moves a title of a single-machine package to the
+// installed family core before it starts. A title that cannot move now
+// keeps its old package. It returns the entry to start.
 func (s *Service) moveToFamilyCore(ctx context.Context, entry catalog.CoreEntry) catalog.CoreEntry {
 	if _, ok := familyModels[entry.CoreID]; !ok || s.corePackages == nil {
 		return entry
 	}
 	current, err := s.installedCoreInspection(ctx, entry.PackageID)
-	if err != nil {
+	if err != nil || protocol.DeclaresMachineModel(current.Descriptor) {
 		return entry
 	}
 	packages, err := s.corePackages.List(ctx)
@@ -48,12 +48,12 @@ func (s *Service) moveToFamilyCore(ctx context.Context, entry catalog.CoreEntry)
 		return entry
 	}
 	for _, next := range packages {
-		if _, ok := familyModelFor(entry.CoreID, next.Descriptor); !ok || next.Descriptor.Target != current.Descriptor.Target {
+		if _, ok := familyModelFor(current.Descriptor, next.Descriptor); !ok || next.Descriptor.Target != current.Descriptor.Target {
 			continue
 		}
 		moved, err := s.SelectCoreEntry(ctx, entry.GameID, entry.PackageID, next.PackageID)
 		if err != nil {
-			log.Printf("title %s stays on %s: %v", entry.GameID, entry.CoreID, err)
+			log.Printf("title %s stays on package %s: %v", entry.GameID, entry.PackageID, err)
 			return entry
 		}
 		return moved

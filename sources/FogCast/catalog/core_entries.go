@@ -552,18 +552,18 @@ func (s *Store) RemoveCoreEntry(ctx context.Context, gameID string) error {
 // SelectCoreEntry replaces an entry's package only when both its core identity
 // and expected current package still match.
 func (s *Store) SelectCoreEntry(ctx context.Context, gameID, coreID, expectedID, packageID string) (CoreEntry, error) {
-	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, coreID, packageID, nil)
+	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, coreID, packageID, false, nil)
 }
 
-// MoveCoreEntry moves an entry to a package of the core that replaced its own,
+// MoveCoreEntry moves an entry to a package of the family core that replaced its own,
 // with the ROM the new package takes when the title had chosen one. The game
 // identity and everything keyed by it stay. An entry with an expansion stays
 // where it is: an expansion fits one package only.
 func (s *Store) MoveCoreEntry(ctx context.Context, gameID, coreID, expectedID, newCoreID, packageID string, rom *CoreEntryROM) (CoreEntry, error) {
-	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, newCoreID, packageID, rom)
+	return s.selectCoreEntry(ctx, gameID, coreID, expectedID, newCoreID, packageID, true, rom)
 }
 
-func (s *Store) selectCoreEntry(ctx context.Context, gameID, coreID, expectedID, newCoreID, packageID string, rom *CoreEntryROM) (CoreEntry, error) {
+func (s *Store) selectCoreEntry(ctx context.Context, gameID, coreID, expectedID, newCoreID, packageID string, move bool, rom *CoreEntryROM) (CoreEntry, error) {
 	if err := validateCoreEntryIDs(gameID, coreID, expectedID, packageID); err != nil {
 		return CoreEntry{}, err
 	}
@@ -588,7 +588,7 @@ func (s *Store) selectCoreEntry(ctx context.Context, gameID, coreID, expectedID,
 	if entry.PackageID != expectedID {
 		return CoreEntry{}, ErrCoreEntryConflict
 	}
-	if newCoreID != coreID {
+	if move {
 		if err := moveCoreEntryChoices(ctx, tx, gameID, packageID, rom); err != nil {
 			return CoreEntry{}, err
 		}

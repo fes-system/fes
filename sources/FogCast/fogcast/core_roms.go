@@ -238,11 +238,11 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 	}
 	if descriptor.Core.ID == entry.CoreID && descriptor.Format == 3 && descriptor.ROM != nil && descriptor.ROM.Role == protocol.FirmwareRole {
 		bundled, hasBundled := s.bundledFirmwareFor(entry.CoreID, descriptor.ROM)
-		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && protocol.AdmitROMFileSize(reqID, reqSize, selected.SourceSize)
+		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && selected.SourceSize == reqSize
 		// A chosen machine-rom is the machine's own BASIC ROM, not tied to one
 		// package build, so it follows the entry to any package that declares
-		// that ROM, and into its part of a family image. Other firmware
-		// carries over only when it is the bundled image.
+		// the same ROM. Other firmware carries over only when it is the
+		// bundled image.
 		portable := reqID == protocol.MachineROMID && (reqSize == protocol.Zx81ROMBytes || reqSize == protocol.Zx81FamilyROMBytes)
 		switch {
 		case selected.MediaID == "" && hasBundled:
@@ -270,7 +270,7 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 }
 
 // rebindCoreFirmware carries a saved firmware binary across package changes
-// only when the active package declares the same named contract for its size.
+// only when the active package declares the same named, exact-size contract.
 // It applies to ZX81 selections, bundled firmware and format-4 title BIOSes.
 // The media digest is the compare-and-swap value, so concurrent user choices
 // are not overwritten.
@@ -279,11 +279,7 @@ func (s *Service) rebindCoreFirmware(ctx context.Context, entry catalog.CoreEntr
 	if !ok {
 		return catalog.CoreEntryROM{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
 	}
-	image, err := s.machineROMImage(ctx, entry, requirement, selected.MediaID)
-	if err != nil {
-		return selected, err
-	}
-	rebound, err := roms.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, requirement.ID, requirement.SourceSize, selected.MediaID, image)
+	rebound, err := roms.SelectCoreEntryROM(ctx, entry.GameID, entry.PackageID, requirement.ID, requirement.SourceSize, selected.MediaID, selected.MediaID)
 	if err == nil {
 		return rebound, nil
 	}

@@ -284,17 +284,14 @@ type Service struct {
 	// bundledFirmware is the imported default firmware, by core and ROM.
 	bundledFirmwareMu sync.Mutex
 	bundledFirmware   []protocol.BundledFirmware
-	// bundledROMParts holds the ZX81 part of a bundled family image, for a
-	// package from before the family core.
-	bundledROMParts []protocol.BundledFirmware
-	pceCDSystemCard string
-	megaCDBIOS      string
-	neoGeoBIOS      string
-	n64Boot         string
-	psxBIOS         string
-	dreamcastBIOS   string
-	dreamcastFlash  string
-	misterBootROMs  map[string]string
+	pceCDSystemCard   string
+	megaCDBIOS        string
+	neoGeoBIOS        string
+	n64Boot           string
+	psxBIOS           string
+	dreamcastBIOS     string
+	dreamcastFlash    string
+	misterBootROMs    map[string]string
 	// bundledDisks are the imported disks, at most one per core.
 	bundledDisks []protocol.BundledDisk
 	// firmwareBundledDir and firmwareCatalogDir are where the objects come

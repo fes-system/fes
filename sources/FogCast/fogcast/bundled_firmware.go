@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -65,7 +64,7 @@ func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 	if !ok {
 		return imported
 	}
-	var loaded, parts []protocol.BundledFirmware
+	var loaded []protocol.BundledFirmware
 	var disks []protocol.BundledDisk
 	for _, fw := range objects {
 		media, _, err := store.ImportCoreMediaStream(ctx, fw.Size, bytes.NewReader(fw.Image))
@@ -96,19 +95,9 @@ func (s *Service) reloadFirmware(ctx context.Context) map[string]bool {
 			item.SourceURL, item.SourceSHA256 = fw.Sources[0].URL, fw.Sources[0].SHA256
 		}
 		loaded = append(loaded, item)
-		if part, ok := protocol.MachineROMPartFor(fw.ROMID, fw.Size, protocol.Zx81ROMBytes); ok {
-			media, _, err := store.ImportCoreMediaStream(ctx, part.Size, bytes.NewReader(fw.Image[part.Offset:part.Offset+part.Size]))
-			if err != nil {
-				bundledFirmwareLogf("fogcast: skip the ZX81 part of %s: import failed: %v", fw.ID, err)
-				continue
-			}
-			item.Size, item.MediaID = media.Size, media.MediaID
-			parts = append(parts, item)
-		}
 	}
 	s.bundledFirmwareMu.Lock()
 	s.bundledFirmware = loaded
-	s.bundledROMParts = parts
 	s.bundledDisks = disks
 	s.bundledFirmwareMu.Unlock()
 	return imported
@@ -148,11 +137,6 @@ func (s *Service) BundledFirmware(ctx context.Context) (protocol.BundledFirmware
 	for i := range list.Firmware {
 		fw := &list.Firmware[i]
 		fw.FitsInstalled = fits[[3]string{fw.CoreID, fw.ROMID, fmt.Sprint(fw.Size)}]
-		for _, part := range s.bundledROMParts {
-			if part.ID == fw.ID && fits[[3]string{part.CoreID, part.ROMID, fmt.Sprint(part.Size)}] {
-				fw.FitsInstalled = true
-			}
-		}
 	}
 	return list, nil
 }
@@ -195,7 +179,7 @@ func (s *Service) bundledFirmwareFor(coreID string, rom *corepackage.ROM) (proto
 	}
 	s.bundledFirmwareMu.Lock()
 	defer s.bundledFirmwareMu.Unlock()
-	for _, fw := range slices.Concat(s.bundledFirmware, s.bundledROMParts) {
+	for _, fw := range s.bundledFirmware {
 		if fw.CoreID == coreID && fw.ROMID == rom.ID && fw.Size == rom.SourceSize {
 			return fw, true
 		}

@@ -323,16 +323,26 @@ func TestLaunchPicksTheModelTheKitMissed(t *testing.T) {
 	}
 }
 
-func TestOldZX81PackageTakesItsPartOfTheBundledImage(t *testing.T) {
-	ctx := context.Background()
-	f := newFamilyCoreFixture(t, "fes.zx81", protocol.MachineROMID, 8192)
-	f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", protocol.MachineROMID, familyImage(0x11, 0x22)), "")
-	selected, data, err := f.readCoreEntryROM(ctx, f.entry, f.old.Descriptor)
-	if err != nil || !selected.BundledDefault || !bytes.Equal(data, bytes.Repeat([]byte{0x11}, 8192)) {
-		t.Fatalf("old package ROM: %+v, %d bytes, %v", selected, len(data), err)
-	}
-	list, err := f.BundledFirmware(ctx)
-	if err != nil || len(list.Firmware) != 1 || !list.Firmware[0].FitsInstalled || list.Firmware[0].Size != protocol.Zx81FamilyROMBytes {
-		t.Fatalf("bundled firmware = %+v, %v", list.Firmware, err)
+func TestOldZX81TitleMovesToTheFamilyPackage(t *testing.T) {
+	for name, fill := range map[string]byte{"bundled ROM": 0, "chosen ROM": 0x5a} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFamilyCoreFixture(t, "fes.zx81", protocol.MachineROMID, 8192)
+			f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.zx81", protocol.MachineROMID, familyImage(0x11, 0x22)), "")
+			want := familyImage(0x11, 0x22)
+			if fill != 0 {
+				f.chooseROM(t, f.old.PackageID, protocol.MachineROMID, "", fill, 8192)
+				want = familyImage(fill, 0x22)
+			}
+			if moved := f.moveToFamilyCore(ctx, f.entry); moved.PackageID != f.family.PackageID || moved.CoreID != "fes.zx81" {
+				t.Fatalf("title did not move: %+v", moved)
+			}
+			if got := f.client.settings[f.entry.GameID]; got != (protocol.MachineModelSettings{}) {
+				t.Fatalf("model = %+v", got)
+			}
+			if got := f.launchROM(t); !bytes.Equal(got, want) {
+				t.Fatalf("moved ROM image starts %x, second part %x", got[0], got[8192])
+			}
+		})
 	}
 }
