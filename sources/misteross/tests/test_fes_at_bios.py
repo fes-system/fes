@@ -146,6 +146,11 @@ class RomTest(unittest.TestCase):
             self.assertEqual(win[-1], 0xC3)
             self.assertNotIn(0xC3, win[:-1])
             self.assertEqual(vga[labels['pm_end'] - 4:labels['pm_end']], b'\xff\xff\xff\xff')
+            ports_bytes = vga[labels['pm_ports']:labels['pm_end']]
+            self.assertEqual(
+                struct.unpack(f'<{len(ports_bytes) // 2}H', ports_bytes),
+                (0x01ce, 0x01cf, 0x01d0, 0x03c8, 0x03c9, 0x03da, 0xffff, 0xffff),
+            )
 
 
 class Machine:
