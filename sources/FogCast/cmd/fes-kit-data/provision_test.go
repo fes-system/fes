@@ -98,6 +98,100 @@ func TestFirstBootLeavesExistingConfigurationAlone(t *testing.T) {
 	}
 }
 
+func TestFirstBootReplacesOnlyAnEmptyConfiguration(t *testing.T) {
+	put := func(t *testing.T, c *card, body string) {
+		t.Helper()
+		if err := os.MkdirAll(c.boot.FATRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(c.path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const note = "agent configuration is empty"
+
+	t.Run("empty", func(t *testing.T) {
+		c := newCard(t, 1)
+		// A kit in use has its data partition: it must not be created again.
+		c.boot.InspectP3 = func() (appliancedata.DataPartitionStatus, error) {
+			return appliancedata.DataPartitionStatus{Action: string(ext4part.ActionExpand), CanExpand: true}, nil
+		}
+		put(t, c, "")
+		if err := c.boot.run(); err != nil {
+			t.Fatal(err)
+		}
+		token := c.token(t)
+		if len(token) != 64 || c.created != 0 {
+			t.Fatalf("token length %d, partitions created %d", len(token), c.created)
+		}
+		if log := c.log.String(); !strings.Contains(log, note) || strings.Contains(log, token) {
+			t.Fatal("the log must name the empty file and not hold the token")
+		}
+		c.log.Reset()
+		if err := c.boot.run(); err != nil || c.token(t) != token || c.log.Len() != 0 {
+			t.Fatalf("the next start changed the repaired card: %v", err)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		c := newCard(t, 1)
+		if err := c.boot.run(); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.token(t)) != 64 || strings.Contains(c.log.String(), note) {
+			t.Fatalf("log %q", c.log.String())
+		}
+	})
+	for name, body := range map[string]string{"one byte": "\n", "zeros": "\x00\x00\x00", "text": "broken"} {
+		t.Run(name, func(t *testing.T) {
+			c := newCard(t, 1)
+			put(t, c, body)
+			if err := c.boot.run(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(c.path); err != nil || string(got) != body || c.created != 0 || c.log.Len() != 0 {
+				t.Fatalf("got %q, %v, created %d, log %q", got, err, c.created, c.log.String())
+			}
+		})
+	}
+	t.Run("unreadable", func(t *testing.T) {
+		c := newCard(t, 1)
+		put(t, c, "owner's")
+		if err := os.Chmod(c.path, 0); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(c.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.boot.run(); err != nil {
+			t.Fatal(err)
+		}
+		if after, err := os.Lstat(c.path); err != nil || !os.SameFile(before, after) || after.Size() != before.Size() || c.created != 0 {
+			t.Fatalf("the unreadable file was replaced: %v, created %d", err, c.created)
+		}
+	})
+	t.Run("link to an empty file", func(t *testing.T) {
+		c := newCard(t, 1)
+		put(t, c, "")
+		target := c.path + ".target"
+		if err := os.Rename(c.path, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, c.path); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.boot.run(); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.Readlink(c.path); err != nil || got != target || c.created != 0 {
+			t.Fatalf("link %q, %v, created %d", got, err, c.created)
+		}
+		if info, err := os.Stat(target); err != nil || info.Size() != 0 {
+			t.Fatalf("the link's target was written: %v", err)
+		}
+	})
+}
+
 func TestFirstBootNeedsMountedFAT(t *testing.T) {
 	c := newCard(t, 1)
 	c.boot.FATMounted = func() (bool, error) { return false, nil }
