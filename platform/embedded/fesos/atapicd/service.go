@@ -16,17 +16,19 @@ import (
 )
 
 const (
-	// RequiredRegionBytes is the contiguous control + PIO ring span starting at
-	// FesPc386AtapiCdControlOffset (0x02000000..0x02400000).
-	RequiredRegionBytes = uint32(generated.FesPc386AtapiCdControlBytes + generated.FesPc386AtapiCdRingBytes)
-	ringBaseOffset      = uint32(generated.FesPc386AtapiCdRingOffset - generated.FesPc386AtapiCdControlOffset)
-	idlePollInterval    = 500 * time.Microsecond
+	// RequiredRegionBytes is the contiguous control page, PIO ring and CD-DA ring
+	// starting at FesPc386AtapiCdControlOffset (0x02000000..0x02500000).
+	RequiredRegionBytes = uint32(generated.FesPc386AtapiCdControlBytes + generated.FesPc386AtapiCdRingBytes +
+		generated.FesPc386AtapiCdCddaBytes)
+	ringBaseOffset   = uint32(generated.FesPc386AtapiCdRingOffset - generated.FesPc386AtapiCdControlOffset)
+	idlePollInterval = 500 * time.Microsecond
 )
 
 var (
 	ErrInvalidRegion = errors.New("atapicd: invalid HPS window region")
 	ErrInactive      = errors.New("atapicd: service is inactive")
 	ErrTrayLocked    = errors.New("atapicd: ATAPI CD tray is locked by the guest OS")
+	ErrAudioBusy     = errors.New("atapicd: CD-DA player did not stop before the media change")
 )
 
 // Stats records ATAPI command throughput and latency observed by Service.
@@ -90,6 +92,7 @@ type WindowService struct {
 	streamOff      int
 	streamLen      int
 	streamErr      *CommandResult
+	cdda           cddaPump
 }
 
 func NewWindowService(device *Device) *WindowService {
@@ -122,6 +125,7 @@ func (w *WindowService) Init(r regionMem) {
 	w.streamOff = 0
 	w.streamLen = 0
 	w.streamErr = nil
+	w.cdda.reset(w.device)
 	w.UpdateHostStatus(r)
 }
 
@@ -312,8 +316,14 @@ func (w *WindowService) pumpDataOut(r regionMem) bool {
 	return progressed
 }
 
-// Poll processes a new ATAPI request or continues pumping active ring data.
+// Poll processes a new ATAPI request, continues pumping active ring data and
+// keeps the CD-DA ring filled.
 func (w *WindowService) Poll(r regionMem) bool {
+	progressed := w.pollPackets(r)
+	return w.cdda.poll(r, w.device) || progressed
+}
+
+func (w *WindowService) pollPackets(r regionMem) bool {
 	progressed := w.UpdateHostStatus(r)
 	reqW0 := r.load64(generated.FesPc386AtapiCdRequestOffset)
 	reqSeq := uint32(reqW0)
@@ -466,6 +476,13 @@ func (s *Service) handleOp(op controlOp) {
 		s.locked = s.window.Device().Locked()
 		s.mu.Unlock()
 		op.resp <- ErrTrayLocked
+		return
+	}
+	if !s.window.cdda.stop(s.region, s.window.Device()) {
+		if op.disc != nil {
+			_ = op.disc.Close()
+		}
+		op.resp <- ErrAudioBusy
 		return
 	}
 	if op.insert {
