@@ -813,7 +813,9 @@ module pcp5_exec #(
                            fp_head ? fp_handshake || queue_enter || (fp_mem_valid && fp_reply && fp_reply_fault) :
                            uv_finish;
     assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
-    assign packet_fp = fp_head || movs_active;
+    // Read only as a packet finishes. An x87 candidate finishes only once
+    // admitted, so the length need not wait for the admission.
+    assign packet_fp = fp_candidate || movs_active;
     assign packet_fp_length = movs_active ? 4'd2 : length;
     assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
@@ -1145,6 +1147,7 @@ module pcp5_exec #(
         assert (!(x87_early && store_send));
         assert (!store_send || fp_geometry.complete);
         assert (!(bounded_x87 && fp_mem_valid) || (wide_operand_active && fp_operand_address == fp_latched_address));
+        assert (reset || !packet_finish || movs_active || fp_candidate == fp_head);
         // The saved bytes are the ones the head still holds.
         assert (!fp_head || !fp_geometry.complete || (fp_geometry.opcode == fp_bytes[7:0] &&
                 (fp_geometry.is_wait || fp_geometry.modrm == fp_bytes[15:8]) &&
