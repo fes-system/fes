@@ -1515,7 +1515,7 @@
         "fes-atari-st"
       ],
       "paths": [
-        "sources/misteross/cores/fes-common/rtl/fx68k"
+        "sources/misteross/cores/fes-common/rtl/m68000"
       ],
       "recipe": true,
       "optional": true,
@@ -1533,7 +1533,7 @@
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
       "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `atari-st-firmware` plus writable geometry-aware `.st` (`fes.media.atari-st-floppy`, write and geometry). Input: `fes.keyboard.hid`, `fes.gamepad.ports` and `fes.mouse.relative`. HDMI: shell raster with Direct/Scanlines parts and a built-in Direct fallback. Display plane is Planned in `docs/display-pipeline.md`. CPU: shared `fx68k`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "features": "Media: format-3 linked `atari-st-firmware` plus writable geometry-aware `.st` (`fes.media.atari-st-floppy`, write and geometry). Input: `fes.keyboard.hid`, `fes.gamepad.ports` and `fes.mouse.relative`. HDMI: shell raster with Direct/Scanlines parts and a built-in Direct fallback. Display plane is Planned in `docs/display-pipeline.md`. CPU: shared `m68000`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
       "notes": "The only recipe with `optional = true`. Library standing is `experimental`, not `supported`. The default profile does not select it. `FES_SKIP_OPTIONAL_CORES=1` or `FES_SKIP_CORES=fes.atari-st` skips place-and-route when a selection includes it. `FES_REQUIRE_ALL_CORES=1` makes that omission fail the build. Deano 2026-10-29: stays Current. Kit HIL pass on the latest RTL is pending and expected soon. STE is fes.atari-ste, Bring-up (queued).",
       "evidence": [
         "config/core-recipes.toml",
@@ -1547,7 +1547,7 @@
         "sources/misteross/AGENTS.md",
         "sources/misteross/cores/fes-atari-st/toolchain.lock",
         "sources/misteross/scripts/build_fes_atari_st_oss.py",
-        "sources/misteross/cores/fes-common/rtl/fx68k/README.md",
+        "sources/misteross/cores/fes-common/rtl/m68000/README.md",
         "tests/test_optional_cores.py"
       ],
       "tier_role": "play",
@@ -2260,7 +2260,7 @@
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
       "features": "Not a system package. First-party cycle-accurate Motorola 68000 with the original pins.",
-      "notes": "Shared RTL under `cores/fes-common/rtl/m68000`, checked by `make -C sources/misteross sim-fes-m68000`. No toolchain lock of its own. Simulation only so far: no core has been built with it here. Each consumer needs its own timing and hardware qualification.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68000`, checked by `make -C sources/misteross sim-fes-m68000`. No toolchain lock of its own. Used by `fes.atari-st`. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/m68000/README.md",
         "docs/core-alignment.md"
@@ -2268,52 +2268,6 @@
       "oss_note": "No bitstream and no toolchain lock of its own.",
       "tier_role": "shared",
       "family": null,
-      "variant": null,
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": null,
-        "last_rtl_sha": null,
-        "last_rtl_subject": null,
-        "last_host_change": null,
-        "last_host_sha": null,
-        "last_host_subject": null,
-        "last_hil_pass": null,
-        "hil_note": null,
-        "hil_scope": null,
-        "open_issues": [],
-        "media_gen": "none",
-        "image_role": "none",
-        "catalog_standing": null
-      },
-      "quality_tier": null
-    },
-    {
-      "id": "fx68k",
-      "label": "`fx68k`",
-      "tier": "shared",
-      "covers": [],
-      "paths": [
-        "sources/misteross/cores/fes-common/rtl/fx68k"
-      ],
-      "recipe": false,
-      "library_standing": null,
-      "in_bootstrap_image": false,
-      "oss_lock": null,
-      "board": "none",
-      "router": "No place-and-route producer. Atari ST authenticates its own lock.",
-      "quartus": "No Quartus flow for this CPU.",
-      "features": "Not a system package. Motorola 68000 used by `fes.atari-st`.",
-      "notes": "FX68K by Jorge Cwik, GPL-3.0-or-later, no local RTL changes recorded in its README. No toolchain lock of its own.",
-      "evidence": [
-        "sources/misteross/cores/fes-common/rtl/fx68k/README.md",
-        "docs/core-alignment.md"
-      ],
-      "oss_note": "No bitstream and no toolchain lock of its own.",
-      "tier_role": "shared",
-      "family": "atari-st",
       "variant": null,
       "signals": {
         "as_of": "2026-10-29",

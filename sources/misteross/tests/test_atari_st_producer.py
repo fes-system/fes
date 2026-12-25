@@ -107,7 +107,6 @@ class AtariSTProducerTests(unittest.TestCase):
             functional = stack.enter_context(patch.object(
                 st, "FunctionalInvocation", return_value=invocation))
             stack.enter_context(patch.object(st, "_prepare_output", return_value=output))
-            stack.enter_context(patch.object(st, "prepare_cpu_inputs"))
             stack.enter_context(patch.object(st, "build_commands", return_value=(("yosys",), ())))
             stack.enter_context(patch.object(st, "_run_tool"))
             stack.enter_context(patch.object(st, "clock_read_only_memories", return_value=[]))
@@ -131,25 +130,6 @@ class AtariSTProducerTests(unittest.TestCase):
                 ROOT.resolve(), cache_root=None, toolchain_root=None, gpu_router="HIP")
             functional.assert_called_once_with(auth, 0, extra_env=None)
 
-    def test_vendor_cpu_adapter_preserves_all_functional_bytes(self):
-        original = (ROOT / st.CPU_VENDOR / 'fx68k.sv').read_bytes()
-        adapted = st.adapted_cpu_source(ROOT)
-        before, after = original.splitlines(keepends=True), adapted.splitlines(keepends=True)
-        self.assertEqual(len(before), len(after))
-        changes = [(left.strip(), right.strip()) for left, right in zip(before, after) if left != right]
-        self.assertEqual(changes, [(b'// synthesis translate off', b'// synthesis translate_off'),
-                                   (b'// synthesis translate on', b'// synthesis translate_on')])
-        self.assertRegex(adapted.decode(), r'regs68L\[i\]\s*<=')
-        self.assertRegex(adapted.decode(), r'regs68H\[i\]\s*<=')
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            vendor = root / st.CPU_VENDOR
-            shutil.copytree(ROOT / st.CPU_VENDOR, vendor)
-            with (vendor / 'nanorom.mem').open('ab') as target:
-                target.write(b'\n')
-            with self.assertRaisesRegex(BuildError, 'vendor digest changed'):
-                st.adapted_cpu_source(root)
-
     def test_build_uses_locked_slang_single_unit_and_selected_video(self):
         from scripts import pnr_recipe
         with (ROOT / st.ST_TOOLCHAIN_LOCK).open('rb') as source:
@@ -170,7 +150,7 @@ class AtariSTProducerTests(unittest.TestCase):
         self.assertIn('-set VIDEO_SCANLINES 0', command[-1])
         with self.assertRaisesRegex(BuildError, 'sealed video part'):
             st.build_commands(ROOT, ROOT / st.OUTPUT_RELATIVE, '0' * 32, tools, video_output='scanlines')
-        self.assertIn('fx68k-slang.sv', command[-1])
+        self.assertIn('../../cores/fes-common/rtl/m68000/m68000.sv', command[-1].split('read_slang')[1])
         self.assertNotIn('--ignore-initial', command[-1])
         self.assertIn('synth_intel_alm -nolutram -top top;', command[-1])
         self.assertNotIn('-nodsp', command[-1])
@@ -466,7 +446,7 @@ class AtariSTProducerTests(unittest.TestCase):
     def test_unused_memory_clock_repair_rejects_writable_or_unrelated_memory(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'synth.json'
-            name = 'machine.system.machine.cpu.cpu.nanoRom.nRam.0.0.0'
+            name = 'machine.system.io.psg.mixer.rom.base_bank_00.0.0.0'
             cell = {'type': 'MISTRAL_M10K',
                     'parameters': {'CFG_DBITS': 20, 'CFG_BYTE_ENABLE': 1, 'CFG_DUAL_CLOCK': 1},
                     'connections': {'CLK1': ['x'], 'CLK2': [5], 'A1EN': ['0']}}
@@ -534,7 +514,6 @@ class AtariSTProducerTests(unittest.TestCase):
                      patch.object(st.rom_map, 'read_database', return_value={}), \
                      patch.object(st, 'FunctionalInvocation', return_value=invocation), \
                      patch.object(st, 'create_build_record', return_value=b'{}'), \
-                     patch.object(st, 'prepare_cpu_inputs'), \
                      patch.object(st, 'build_identity', return_value='0'*32), \
                      patch.object(st, '_run_tool', side_effect=fail_tool), \
                      patch.object(st, 'export_package') as export:
@@ -563,7 +542,6 @@ class AtariSTProducerTests(unittest.TestCase):
                  patch.object(st.rom_map, 'read_database', return_value={}), \
                  patch.object(st, 'FunctionalInvocation', return_value=invocation), \
                  patch.object(st, 'create_build_record', return_value=b'{}'), \
-                 patch.object(st, 'prepare_cpu_inputs'), \
                  patch.object(st, 'build_identity', return_value='0'*32), \
                  patch.object(st, '_run_tool', side_effect=synth), \
                  patch.object(st, 'clock_read_only_memories', return_value=[]), \
@@ -608,7 +586,6 @@ class AtariSTProducerTests(unittest.TestCase):
                  patch.object(st.rom_map, 'read_database', return_value={}), \
                  patch.object(st, 'FunctionalInvocation', return_value=invocation), \
                  patch.object(st, 'create_build_record', return_value=b'{}'), \
-                 patch.object(st, 'prepare_cpu_inputs'), \
                  patch.object(st, 'build_identity', return_value='0'*32), \
                  patch.object(st, '_run_tool', side_effect=synth), \
                  patch.object(st, 'clock_read_only_memories', return_value=[]), \
@@ -650,7 +627,6 @@ class AtariSTProducerTests(unittest.TestCase):
                  patch.object(st, 'ROM_DATABASE_SHA256', database_pins(database)), \
                  patch.object(st, 'FunctionalInvocation', return_value=invocation), \
                  patch.object(st, 'create_build_record', return_value=b'{}'), \
-                 patch.object(st, 'prepare_cpu_inputs'), \
                  patch.object(st, 'build_identity', return_value='0'*32), \
                  patch.object(st, '_run_tool', side_effect=synth), \
                  patch.object(st, 'clock_read_only_memories', return_value=[]), \

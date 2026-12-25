@@ -80,9 +80,8 @@ of the current tree.
    instantiated by Coleco and SMS. ZX81, SG-1000 and the Spectrum models
    select `fes_z80_nmos`. A sibling already on the first-party
    CPU does not qualify the others. There is no newer first-party 6502, so
-   `cpu6502` stays. The first-party 68000 is `m68000` and new cores use it.
-   Atari ST stays on `fx68k` until it has passed on both boards with `m68000`;
-   then `fx68k` is removed. Do not add a third Z80 or 68000.
+   `cpu6502` stays. The first-party 68000 is `m68000`; Atari ST uses it
+   and new cores do too. Do not add a third Z80 or 68000.
 5. One display pipeline: machine source, then an optional video part, then the
    shared display plane, then the HDMI pins. [The display pipeline](display-pipeline.md)
    is the design and lists which shells have each stage.

@@ -65,40 +65,41 @@ module st_cpu #(
         end
     end
 
-    // These unused outputs remain named so bus arbitration, peripheral E
-    // timing and the RESET instruction are explicit boundaries of this slice.
-    wire unused_e, unused_vma_n, unused_bg_n;
-    fx68k cpu (
+    // Nothing else masters the CPU bus and no 6800 peripheral uses E here, so
+    // arbitration, the E clock and the bus enables stay unconnected.
+    wire unused_e, unused_vma_n, unused_bg_n, unused_data_oe, unused_bus_oe;
+    wire reset_instruction, double_fault;
+    m68000 cpu (
         .clk(clk),
-        .extReset(reset),
-        .pwrUp(reset),
-        .enPhi1(phi1_enable),
-        .enPhi2(phi2_enable),
-        .HALTn(1'b1),
-        .BRn(1'b1),
-        .BGACKn(1'b1),
-        .VPAn(vpa_n),
-        .DTACKn(dtack_n),
-        .BERRn(berr_n),
-        .IPL0n(ipl_n[0]),
-        .IPL1n(ipl_n[1]),
-        .IPL2n(ipl_n[2]),
-        .iEdb(rdata),
-        .oEdb(wdata),
-        .eab(addr),
-        .ASn(as_n),
-        .UDSn(uds_n),
-        .LDSn(lds_n),
-        .eRWn(rw),
-        .FC0(fc[0]),
-        .FC1(fc[1]),
-        .FC2(fc[2]),
-        .E(unused_e),
-        .VMAn(unused_vma_n),
-        .BGn(unused_bg_n),
-        .oRESETn(peripheral_reset_n),
-        .oHALTEDn(halted_n)
+        .rst(reset),
+        .clk_en_p(phi1_enable),
+        .clk_en_n(phi2_enable),
+        .addr(addr),
+        .as_n(as_n),
+        .uds_n(uds_n),
+        .lds_n(lds_n),
+        .rw(rw),
+        .data_in(rdata),
+        .data_out(wdata),
+        .data_oe(unused_data_oe),
+        .fc(fc),
+        .dtack_n(dtack_n),
+        .berr_n(berr_n),
+        .vpa_n(vpa_n),
+        .vma_n(unused_vma_n),
+        .e(unused_e),
+        .ipl_n(ipl_n),
+        .br_n(1'b1),
+        .bg_n(unused_bg_n),
+        .bgack_n(1'b1),
+        .reset_in_n(!reset),
+        .halt_in_n(!reset),
+        .reset_out(reset_instruction),
+        .halt_out(double_fault),
+        .bus_oe(unused_bus_oe)
     );
+    assign peripheral_reset_n = !reset_instruction;
+    assign halted_n = !double_fault;
 
     initial begin
         if (CPU_CLOCK_HZ <= 0 || SYSTEM_CLOCK_HZ < 2 * CPU_CLOCK_HZ)

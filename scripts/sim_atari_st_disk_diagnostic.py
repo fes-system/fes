@@ -27,18 +27,17 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = "sources/misteross/"
 CORE = "cores/fes-atari-st/"
-CPU = "cores/fes-common/rtl/fx68k/"
+CPU = "cores/fes-common/rtl/m68000/"
 ROM_SHA256 = "8fbbf8b44fc3e34281eaf8cda5265510e9af9ccda0e3e409111648060d244cfc"
-FLAGS = ["-Wno-" + name for name in (
-    "WIDTH", "TIMESCALEMOD", "MULTIDRIVEN", "INITIALDLY", "ALWCOMBORDER", "UNOPTFLAT",
-    "BLKANDNBLK", "CASEINCOMPLETE", "CASEOVERLAP")]
 RTL = [CORE + "sim/st_memory_sim_top.sv"] + [CORE + "rtl/" + name + ".sv" for name in (
     "st_system", "st_cpu", "st_machine", "st_memory", "st_video_adapter", "st_video",
     "st_io", "st_mfp", "st_acia", "st_ikbd", "st_ym2149", "st_floppy", "st_floppy_writer")]
 RTL += ["cores/fes-ramtest/rtl/sdram_addon_port.v", "cores/fes-common/rtl/fes_video_part_direct.v",
         "cores/fes-common/rtl/fes_video_part_scanlines.v", "cores/fes-common/rtl/ay/zonx_ay.v"]
-RTL += [CPU + name for name in ("fx68k.sv", "fx68kAlu.sv", "uaddrPla.sv")]
-DATA = [CPU + "microrom.mem", CPU + "nanorom.mem", "cores/fes-common/generated/fes_video_part.vh"]
+RTL += [CPU + name for name in (
+    "m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+    "m68000_muldiv.sv", "m68000_bus.sv", "m68000.sv")]
+DATA = ["cores/fes-common/generated/fes_video_part.vh"]
 WRAPPER = PREFIX + CORE + "sim/st_boot_disk_sim_top.sv"
 TEST = PREFIX + CORE + "sim/boot_disk_tb.cpp"
 HELPERS = ["scripts/atari_st_disk_diagnostic.py", "scripts/sim_atari_st_disk_diagnostic.py"]
@@ -91,14 +90,12 @@ def run(args) -> dict:
     (output / "original-auto.st").write_bytes(original)
     (output / "DISKTEST.PRG").write_bytes(diagnostic.build_prg())
     (output / "etos192us.img").write_bytes(rom)
-    for name in ("microrom.mem", "nanorom.mem"):
-        shutil.copyfile(source / PREFIX / CPU / name, build / name)
     zip_sources(output / "frozen-source.zip", source, identities)
     verilator = shutil.which(args.verilator)
     if verilator is None:
         raise ValueError("Verilator is unavailable")
     command = [verilator, "--cc", "--exe", "--build", "-O2", "-j", "2", "--top-module", "st_boot_disk_sim_top"]
-    command += FLAGS + ["-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
+    command += ["-Wno-WIDTH", "-I" + str(source / PREFIX / "cores/fes-common/generated"), "--Mdir", str(build)]
     command += [str(source / WRAPPER)] + [str(source / PREFIX / name) for name in RTL]
     command += [str(source / TEST), "-CFLAGS", "-O3 -std=c++17"]
     record = {"schema": 1, "source_revision": revision, "git_compiled_inputs": selected,
