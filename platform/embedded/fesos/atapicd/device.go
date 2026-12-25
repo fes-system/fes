@@ -59,11 +59,16 @@ type Device struct {
 	asc      uint8
 	ascq     uint8
 
-	currentLBA   uint32
-	audioStatus  AudioStatus
-	audioLBA     uint32
-	audioEndLBA  uint32
-	audioControl AudioControlPage
+	currentLBA    uint32
+	audioStatus   AudioStatus
+	audioStartLBA uint32
+	audioLBA      uint32
+	audioEndLBA   uint32
+	audioControl  AudioControlPage
+	// audioPlaySeq counts PLAY AUDIO commands, audioEpoch every change of the
+	// playback state or volume that a command makes. The CD-DA pump follows both.
+	audioPlaySeq uint32
+	audioEpoch   uint32
 }
 
 // NewDevice constructs an empty closed ATAPI CD-ROM Device.
@@ -78,22 +83,34 @@ func NewDevice() *Device {
 	}
 }
 
-func (d *Device) HasDisc() bool           { return d.disc != nil && !d.trayOpen }
-func (d *Device) TrayOpen() bool          { return d.trayOpen }
-func (d *Device) Locked() bool            { return d.locked }
-func (d *Device) MediaGen() uint8         { return d.mediaGen }
-func (d *Device) SenseKey() uint8         { return d.senseKey }
-func (d *Device) ASC() uint8              { return d.asc }
-func (d *Device) ASCQ() uint8             { return d.ascq }
-func (d *Device) AudioStatus() AudioStatus { return d.audioStatus }
-func (d *Device) AudioLBA() uint32        { return d.audioLBA }
-func (d *Device) AudioEndLBA() uint32     { return d.audioEndLBA }
+func (d *Device) HasDisc() bool                  { return d.disc != nil && !d.trayOpen }
+func (d *Device) TrayOpen() bool                 { return d.trayOpen }
+func (d *Device) Locked() bool                   { return d.locked }
+func (d *Device) MediaGen() uint8                { return d.mediaGen }
+func (d *Device) SenseKey() uint8                { return d.senseKey }
+func (d *Device) ASC() uint8                     { return d.asc }
+func (d *Device) ASCQ() uint8                    { return d.ascq }
+func (d *Device) AudioStatus() AudioStatus       { return d.audioStatus }
+func (d *Device) AudioLBA() uint32               { return d.audioLBA }
+func (d *Device) AudioEndLBA() uint32            { return d.audioEndLBA }
 func (d *Device) AudioControl() AudioControlPage { return d.audioControl }
-func (d *Device) Disc() *Disc             { return d.disc }
+func (d *Device) Disc() *Disc                    { return d.disc }
 
-func (d *Device) SetAudioPosition(lba uint32, status AudioStatus) {
+// syncAudioPosition takes over the position that the core's player reports.
+func (d *Device) syncAudioPosition(lba uint32, completed bool) {
 	d.audioLBA = lba
-	d.audioStatus = status
+	d.currentLBA = lba
+	if completed && (d.audioStatus == AudioPlaying || d.audioStatus == AudioPaused) {
+		d.audioStatus = AudioCompleted
+	}
+}
+
+func (d *Device) clearAudio() {
+	d.audioStatus = AudioNoStatus
+	d.audioStartLBA = 0
+	d.audioLBA = 0
+	d.audioEndLBA = 0
+	d.audioEpoch++
 }
 
 func (d *Device) setSense(key, asc, ascq uint8) {
@@ -110,9 +127,7 @@ func (d *Device) InsertDisc(disc *Disc) {
 	d.disc = disc
 	d.trayOpen = false
 	d.currentLBA = 0
-	d.audioLBA = 0
-	d.audioEndLBA = 0
-	d.audioStatus = AudioNoStatus
+	d.clearAudio()
 	d.mediaEvent = 2 // New Media
 	d.mediaGen++
 	if d.disc != nil {
@@ -132,9 +147,7 @@ func (d *Device) EjectDisc() {
 	}
 	d.trayOpen = true
 	d.locked = false
-	d.audioStatus = AudioNoStatus
-	d.audioLBA = 0
-	d.audioEndLBA = 0
+	d.clearAudio()
 	d.mediaEvent = 3 // Media Removal
 	d.mediaGen++
 	d.setSense(0x02, 0x3a, 0x00)
@@ -142,9 +155,7 @@ func (d *Device) EjectDisc() {
 
 // ResetDevice handles ATAPI DEVICE RESET without ejecting an inserted disc.
 func (d *Device) ResetDevice() {
-	d.audioStatus = AudioNoStatus
-	d.audioLBA = 0
-	d.audioEndLBA = 0
+	d.clearAudio()
 	d.locked = false
 	if d.HasDisc() {
 		d.unitAttention = true
@@ -372,7 +383,7 @@ func (d *Device) handleReadSubChannel(cdb [12]byte) CommandResult {
 	binary.BigEndian.PutUint16(out[2:4], 12)
 	out[4] = 0x01
 	pos := d.currentLBA
-	if d.audioStatus == AudioPlaying || d.audioStatus == AudioPaused {
+	if d.audioStatus == AudioPlaying || d.audioStatus == AudioPaused || d.audioStatus == AudioCompleted {
 		pos = d.audioLBA
 	}
 	if tr := d.disc.FindTrack(pos); tr != nil {
@@ -785,10 +796,13 @@ func (d *Device) handlePlayAudio(lba, length uint32) CommandResult {
 	if tr == nil || !tr.IsAudio {
 		return d.checkCondition(0x05, 0x64, 0x00)
 	}
+	d.audioStartLBA = lba
 	d.audioLBA = lba
 	d.audioEndLBA = lba + length
 	d.audioStatus = AudioPlaying
 	d.currentLBA = lba
+	d.audioPlaySeq++
+	d.audioEpoch++
 	return d.goodNone()
 }
 
@@ -882,6 +896,7 @@ func (d *Device) ExecutePacket(cdb [12]byte) CommandResult {
 		d.currentLBA = lba
 		if d.audioStatus == AudioPlaying || d.audioStatus == AudioPaused {
 			d.audioStatus = AudioNoStatus
+			d.audioEpoch++
 		}
 		return d.goodNone()
 	case 0x42: // READ SUB-CHANNEL
@@ -919,12 +934,14 @@ func (d *Device) ExecutePacket(cdb [12]byte) CommandResult {
 		} else {
 			return d.checkCondition(0x05, 0x2c, 0x00)
 		}
+		d.audioEpoch++
 		return d.goodNone()
 	case 0x4e: // STOP PLAY / SCAN
 		if errRes, ok := d.checkReady(); !ok {
 			return errRes
 		}
 		d.audioStatus = AudioNoStatus
+		d.audioEpoch++
 		return d.goodNone()
 	case 0x46: // GET CONFIGURATION
 		rt := cdb[1] & 0x03
@@ -1030,6 +1047,7 @@ func (d *Device) FinishDataOut(cdb [12]byte, data []byte) CommandResult {
 				d.audioControl.OutPortSel[ch] = data[off+8+ch*2] & 0x0f
 				d.audioControl.Volume[ch] = data[off+9+ch*2]
 			}
+			d.audioEpoch++
 		}
 		off += 2 + pageLen
 	}
