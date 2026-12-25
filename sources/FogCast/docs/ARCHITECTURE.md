@@ -6810,10 +6810,10 @@ needed to qualify boot and persistence on both environments.
 
 Cores declaring `fes.computer` `1.1` with `fes.media.atapi-cd` `1.0` expose
 a read-only secondary-IDE ATAPI CD-ROM unit (`unit 3`, capability bit `25`)
-for `.iso` and `.cue`/`.bin` disc images from 2048 B to 900 MiB (`943,718,400` B):
+for `.iso` and `.cue` disc images (with `.bin`, `.iso` or `.wav` files) from 2048 B to 900 MiB (`943,718,400` B):
 
 ```text
-hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from .cue/.bin)
+hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from a .cue and its files)
   -> internal/hostapi (POST /api/v1/core-media/cd, PUT /api/v1/library/core-entries/{game_id}/media,
        POST /api/v1/session/cd/{insert,eject})
   -> fogcast.Service -> targetclient (X-FogCast-CD-Image on launch,
@@ -6823,6 +6823,12 @@ hostclient / fogcast CLI (core-cd-install builds canonical FESCD01 streams from 
   -> mister-runtime (AtapiCdService worker over FES_WINDOW_GRANT_RW_NC DDR window
        [0x02000000, 0x02500000), CD-DA 44.1 kHz ring producer, + unit-3 fes_computer_mailbox Prepare/Commit/Eject)
 ```
+
+An audio track of a CUE sheet may come from a `WAVE` (or `WAV`) file. `protocol.PlanCueDisc`
+finds the samples in it, and the FESCD01 stream carries only those, with zeros up to the end of
+the last 2352-byte sector, so kits see the same container as for a `.bin`. The file has to be PCM
+(plain, or extensible with the PCM subformat), 44.1 kHz, stereo and 16 bits. `CATALOG`,
+`CDTEXTFILE`, `ISRC`, `PERFORMER`, `SONGWRITER` and `TITLE` lines are skipped; `POSTGAP` is refused.
 
 Catalog schema v31 adds the read-only `cd` role (`media_role = 'cd'`) alongside
 the existing single-image `core_media` store and multi-disc `core_entry_media_set`
