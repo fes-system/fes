@@ -2074,6 +2074,102 @@
       "no_media_video": "a Mega Drive with no game shows a black screen; the launcher offers it only with a game",
       "steps": [
         {
+          "name": "data_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:megadrive-fes-data.md"
+          ],
+          "bind": {
+            "data": "media_id"
+          }
+        },
+        {
+          "name": "data_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive data {stamp}",
+            "{package_id}",
+            "blob",
+            "{data}=megadrive-fes-data.md"
+          ],
+          "bind": {
+            "data_game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "data_right",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{data_game}"
+          ],
+          "settle": 25,
+          "expect": {
+            "ocr": "SEGA NTSC PASS"
+          }
+        },
+        {
+          "name": "pal_data_imported",
+          "cli": [
+            "core-media-install",
+            "fixture:megadrive-fes-data-pal.md"
+          ],
+          "bind": {
+            "pal_data": "media_id"
+          }
+        },
+        {
+          "name": "pal_data_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive PAL data {stamp}",
+            "{package_id}",
+            "blob",
+            "{pal_data}=megadrive-fes-data-pal.md"
+          ],
+          "bind": {
+            "pal_data_game": "game_id"
+          }
+        },
+        {
+          "name": "stop_data",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "pal_data_right",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{pal_data_game}"
+          ],
+          "settle": 25,
+          "expect": {
+            "ocr": "SEGA PAL PASS"
+          }
+        },
+        {
           "name": "game_imported",
           "cli": [
             "core-media-install",
@@ -2100,7 +2196,7 @@
           }
         },
         {
-          "name": "stop",
+          "name": "stop_pal_data",
           "cli": [
             "stop"
           ],

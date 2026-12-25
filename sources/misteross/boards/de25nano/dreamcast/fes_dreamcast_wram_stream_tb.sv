@@ -7,6 +7,10 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     logic ext_mem_valid, ext_mem_read_line, ext_mem_ready, ext_mem_rvalid, ext_mem_r_last;
     logic [3:0] ext_mem_wstrb, ext_mem_rmask, fault;
     logic [31:0] ext_mem_addr, ext_mem_wdata, ext_mem_rdata, retired_pc, fault_pc;
+    logic ext_mem_narrow, ext_mem_pair, ext_mem_bundle;
+    logic [31:0] ext_mem_first;
+    logic [14:0] ext_mem_preview;
+    logic [223:0] ext_mem_victim;
     logic retired, ram_fault;
     logic [24:0] axi_araddr, axi_awaddr;
     logic axi_arvalid, axi_arready, axi_rvalid, axi_rready, axi_rlast;
@@ -26,6 +30,8 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .clk, .cpu_clk, .reset,
         .ext_mem_valid, .ext_mem_read_line, .ext_mem_ready, .ext_mem_rvalid, .ext_mem_r_last,
         .ext_mem_rmask, .ext_mem_wstrb, .ext_mem_addr, .ext_mem_wdata, .ext_mem_rdata,
+        .ext_mem_narrow, .ext_mem_pair, .ext_mem_first,
+        .ext_mem_preview, .ext_mem_bundle, .ext_mem_victim,
         .retired, .retired_pc, .fault, .fault_pc,
         .rtc_tick(1'b0), .bus_tick(1'b0), .watchdog_tick(1'b0), .peripheral_tick(1'b0),
         .sci_rxd(1'b1), .sci_sck(1'b1), .scif_rxd(1'b1), .scif_cts_n(1'b0), .scif_tick(1'b0),
@@ -59,6 +65,8 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .clk, .reset, .memory_ready(1'b1),
         .sys_valid(ext_mem_valid), .sys_ram(ext_work_ram), .sys_flash(1'b0),
         .sys_read_line(ext_mem_read_line), .sys_address(ext_mem_addr[23:0]),
+        .sys_narrow(ext_mem_narrow), .sys_pair(ext_mem_pair), .sys_first(ext_mem_first),
+        .sys_preview(ext_mem_preview), .sys_bundle(ext_mem_bundle), .sys_victim(ext_mem_victim),
         .sys_mask(ext_mem_wstrb), .sys_wdata(ext_mem_wdata), .sys_ready(ext_mem_ready),
         .sys_rvalid(ext_mem_rvalid), .sys_r_last(ext_mem_r_last), .sys_rdata(ext_mem_rdata),
         .axi_araddr, .axi_arvalid, .axi_arready, .axi_rdata, .axi_rresp, .axi_rvalid, .axi_rready, .axi_rlast,
@@ -80,6 +88,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
     logic [14:2] beat_word;
     logic write_done;
     int wr_ar, scalar_wr_reads, stream_req, stream_beat, stream_last, lanes_pending, lock_reads, lock_writes;
+    int pair_count;
     int victim_writes, victim_a_writes, victim_b_writes, full_beats;
 `ifdef FES_DC_WRAM_WRITE_GATHER
     localparam bit GATHER = STREAM;
@@ -103,6 +112,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             scalar_wr_reads <= 0;
             stream_req <= 0;
             stream_beat <= 0;
+            pair_count <= 0;
             stream_last <= 0;
             lanes_pending <= 0;
             lock_reads <= 0;
@@ -176,14 +186,26 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                 end else begin
                     assert (ext_mem_read_line == (GATHER && ext_mem_addr[14:5] == 10'h010))
                         else $fatal(1, "unexpected victim marker at %h", ext_mem_addr);
+                    assert (ext_mem_bundle == ext_mem_read_line)
+                        else $fatal(1, "wrong terminal marker at %h", ext_mem_addr);
                     if (system.system_cpu.mem_lock) begin
                         assert (ext_mem_wstrb == 4'b0100) else $fatal(1, "TAS write was not byte lane two");
                         lock_writes <= lock_writes+1;
                         lock_pending <= 0;
                     end else begin
                         assert (ext_mem_wstrb == 4'hf) else $fatal(1, "victim writeback is not a full word");
-                        victim_writes <= victim_writes+1;
-                        if (ext_mem_addr[14:5] == 10'h010) begin
+                        victim_writes <= victim_writes+(ext_mem_bundle ? 8 : 1);
+                        if (ext_mem_bundle) begin
+                            assert (ext_mem_addr[4:2] == 7 && victim_a_writes == 0)
+                                else $fatal(1, "victim A must arrive once at lane 7");
+                            for (int n=0;n<7;n++)
+                                assert (ext_mem_victim[32*n+:32] ==
+                                        (n==0 ? 32'h4433_6a11 : 32'h4433_2211+32'h0101_0101*n))
+                                    else $fatal(1, "wrong bundled victim word %0d", n);
+                            assert (ext_mem_wdata == 32'h4433_2211+32'h0101_0101*7)
+                                else $fatal(1, "wrong terminal victim word");
+                            victim_a_writes <= 8;
+                        end else if (ext_mem_addr[14:5] == 10'h010) begin
                             assert (int'(ext_mem_addr[4:2]) == victim_a_writes) else $fatal(1, "victim A write lane order");
                             victim_a_writes <= victim_a_writes+1;
                         end else if (ext_mem_addr[14:5] == 10'h210) begin
@@ -193,14 +215,25 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                     end
                 end
             end
+            // A pair carries two adjacent words in one reply. The failed
+            // first beat still returns a single word and ends the stream.
+            assert (!ext_mem_pair || (ext_mem_rvalid && lanes_pending >= 2 && !lane_addr[2]))
+                else $fatal(1, "unexpected paired reply at %h", lane_addr);
             if (lanes_pending != 0) begin
-                assert (ext_mem_rvalid) else $fatal(1, "gap in the eight continuous board replies");
-                assert (ext_mem_rdata == (phase == FIRST_READ_ERROR ? 32'hffff_ffff : ram[int'(lane_addr[14:2])]))
+                int words, pos;
+                words = ext_mem_pair ? 2 : 1;
+                pos = int'(lane_addr[14:2]);
+                assert (ext_mem_rvalid) else $fatal(1, "gap in continuous board replies");
+                if (ext_mem_pair) begin
+                    assert (ext_mem_first == ram[pos]) else $fatal(1, "wrong first word at %h",lane_addr);
+                    pair_count <= pair_count+1;
+                end
+                assert (ext_mem_rdata == (phase == FIRST_READ_ERROR ? 32'hffff_ffff : ram[pos+words-1]))
                     else $fatal(1, "wrong stream lane %h",lane_addr);
-                assert (ext_mem_r_last == (lanes_pending == 1)) else $fatal(1, "early/missing last");
-                lanes_pending <= lanes_pending-1;
-                lane_addr <= lane_addr+4;
-                stream_beat <= stream_beat+1;
+                assert (ext_mem_r_last == (lanes_pending == words)) else $fatal(1, "early/missing last");
+                lanes_pending <= lanes_pending-words;
+                lane_addr <= lane_addr+4*words;
+                stream_beat <= stream_beat+words;
                 if (ext_mem_r_last) stream_last <= stream_last+1;
             end
             if (phase == DIRECT && retired && retired_pc == 32'ha000_000c) begin
@@ -265,7 +298,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
                 ram['h200>>2] == 32'h4433_6a11 && ram['h4200>>2] == 32'h88b7_6655 &&
                 full_beats == int'(GATHER) && victim_writes == 16 && victim_a_writes == 8 && victim_b_writes == 8 && lock_reads == 1 && lock_writes == 1 &&
                 stream_req == (STREAM?2:0) && stream_beat == (STREAM?16:0) && stream_last == (STREAM?2:0) &&
-                scalar_wr_reads == (STREAM?3:19) && wr_ar == 4 && !lock_pending)
+                pair_count == (STREAM?8:0) && scalar_wr_reads == (STREAM?3:19) && wr_ar == 4 && !lock_pending)
             else $fatal(1, "direct A/B/TAS result: A = %h B = %h r8 = %h r10 = %h r11 = %h r12 = %h stream = %0d/%0d wb = %0d a/b = %0d/%0d scalar = %0d lock = %0d/%0d",
                         ram['h200>>2],ram['h4200>>2],system.system_cpu.cpu.gpr[8],system.system_cpu.cpu.gpr[10],
                         system.system_cpu.cpu.gpr[11],system.system_cpu.cpu.gpr[12],stream_req,stream_beat,
@@ -274,7 +307,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             assert (ram[('h200>>2)+i] == 32'h4433_2211+32'h01010101*i) else $fatal(1, "victim A collateral");
             assert (ram[('h4200>>2)+i] == 32'h8877_6655+32'h01010101*i) else $fatal(1, "victim B collateral");
         end
-        $display("WRAM full-line AXI write beats=%0d",full_beats);
+        $display("WRAM full-line AXI write beats=%0d paired replies=%0d",full_beats,pair_count);
         $display("P1 dirty then partial copyback store merge, P2 bypass and TAS PASS stream = %0d CPU-read-requests = %0d physical-AR = %0d",STREAM,stream_req+scalar_wr_reads,wr_ar);
         // Exercise the new eligibility decode with a real UTLB mapping for each C bit.
         for (int cacheable = 0;cacheable<2;cacheable++) begin
@@ -310,7 +343,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
             assert (system.system_cpu.cpu.gpr[8] == 32'h3665_0014 && system.system_cpu.cpu.gpr[9] == 32'h3665_0017 &&
                     system.system_cpu.cpu.gpr[10] == 32'h47 &&
                     stream_req == ((STREAM&&cacheable != 0)?2:0) && stream_last == stream_req &&
-                    stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:16) : 4) &&
+                    pair_count == stream_req*4 && stream_beat == stream_req*8 && scalar_wr_reads == (cacheable != 0 ? (STREAM?0:16) : 4) &&
                     wr_ar == 2 && victim_writes == 0)
                 else $fatal(1, "translated WRAM cacheable = %0d r8 = %h r9 = %h streams = %0d scalar = %0d physical-ar = %0d",
                             cacheable,system.system_cpu.cpu.gpr[8],system.system_cpu.cpu.gpr[9],stream_req,scalar_wr_reads,wr_ar);
@@ -330,7 +363,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         emit('h0c,16'h6972); // line word zero has the ordinary fault response
         begin_case();
         stop_case(32'ha000_000e);
-        assert (fault_injected && wr_ar == 8 && victim_writes == 0 &&
+        assert (pair_count == 0 && fault_injected && wr_ar == 8 && victim_writes == 0 &&
                 system.system_cpu.cpu.gpr[8] == 32'hcc60_fe07 &&
                 system.system_cpu.cpu.gpr[9] == 32'hffff_ffff &&
                 stream_req == (STREAM?1:0) && stream_beat == stream_req &&

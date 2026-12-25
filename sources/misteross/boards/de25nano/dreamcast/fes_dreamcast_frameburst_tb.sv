@@ -53,12 +53,12 @@ module fes_dreamcast_frameburst_tb;
     logic region_snoop;
     logic [17:0] region_snoop_line;
     logic [22:2] region_probe;
-    wire [21:4] region_fill_line = address[24] ? address[21:4] : address[22:5];
+    wire [22:4] region_fill_line = address[24] ? address[22:4] : {address[2],address[22:5]};
     logic region_hit, checked;
     logic [31:0] region_word;
     fes_holly_region_line region_line(
         .clk, .reset(reset || !memory_ready), .fill(ready && valid && !writing && !fault),
-        .fill_line(region_fill_line), .fill_data(read_line),
+        .advance(1'b0), .fill_line(region_fill_line), .fill_data(read_line),
         .snoop(region_snoop), .snoop_line(region_snoop_line),
         .read_address(region_probe), .hit(region_hit), .known(checked), .data(region_word)
     );
@@ -66,14 +66,22 @@ module fes_dreamcast_frameburst_tb;
     wire sys_r_last;
     wire unused_pending, unused_done, unused_unretired, unused_hint_taken, unused_hint_ar;
     wire [7:0] unused_arlen;
+    wire row_inflight, row_retire;
+    wire unused_region_offer, unused_texture_offer, unused_pair;
+    wire [22:4] unused_region_tag;
+    wire [31:0] unused_first;
     fes_dreamcast_vram_axi dut (
+        .row_inflight, .row_retire, .region_offer(unused_region_offer),
+        .texture_offer(unused_texture_offer), .region_line_tag(unused_region_tag),
+        .sys_bundle(1'b0), .sys_victim('0), .sys_preview('0),
+        .sys_narrow(1'b1), .sys_first(unused_first), .sys_pair(unused_pair),
         .texture_select(1'b0), .hint_valid(1'b0), .hint_address('0), .bin_select(1'b0),
         .bin_pending(unused_pending), .bin_done(unused_done), .bin_unretired(unused_unretired),
         .hint_taken(unused_hint_taken), .hint_ar(unused_hint_ar), .axi_arlen(unused_arlen),
         .mvc_bus(unused_mvc_bus),
         .sys_read_line, .sys_r_last,
         .region_snoop, .region_snoop_line,
-        .clk, .reset, .memory_ready, .valid, .write(writing),
+        .clk, .reset, .memory_ready, .valid(valid && !row_inflight), .write(writing),
         .pvr_mem_pack_data({384'd0,PACK_WORD}), .pvr_mem_pack_mask({12'd0,pack_mask}),
         .framebuffer_write(fb), .framebuffer_read, .framebuffer_read_beat, .framebuffer_row_beat,
         .framebuffer_last_lane(last_lane), .address, .mask,
@@ -170,9 +178,9 @@ module fes_dreamcast_frameburst_tb;
 
     always @(posedge clk) begin
         assert (!(dut.line_store && (dut.line_lookup || dut.reply_fetch)));
-        if (dut.scrub_write_d) assert (dut.next_set[10*dut.scrub_way_d+9] == 0);
+        if (dut.scrub_write_d) assert (dut.next_set[7] == 0);
         if (dut.scrub_write) begin
-            assert (dut.line_store && dut.set_index == dut.scrub_index[8:0]);
+            assert (dut.line_store && dut.set_index == dut.scrub_index);
             assert (!dut.cache_ready && !dut.video_hit);
         end
     end
@@ -185,7 +193,13 @@ module fes_dreamcast_frameburst_tb;
         for (int x=first; x<=last; x++) pixels[x%32] = 16'hd000 + 16'(x);
         valid = 1;
         fb = 1;
-        do @(posedge clk); while (!ready);
+        // Hold the row until the final B. The port can service a
+        // different client once both write channels have been accepted.
+        do begin
+            @(posedge clk);
+            assert (!ready && !(row_inflight && framebuffer_read));
+        end while (!row_retire);
+        assert (row_inflight && bready && bvalid);
         @(negedge clk);
         assert (prefetch_count - start_read == last/8 - first/8 + 1);
         for (int beat=first/8; beat<=last/8; beat++)
@@ -631,7 +645,13 @@ module fes_dreamcast_frameburst_tb;
         assert (!dut.cache_ready);
         vram_read(29'h04000404, 1, 0);
         assert (dut.cache_ready);
-        // Lines 8 KiB apart use different sets. Five equal XOR indices force one replacement.
+        // The region validity banks can be deeper than the adapter tags.
+        // Keep the last-clear-cycle check above, then wait for both caches.
+        while (region_line.clearing) begin
+            assert (!region_hit);
+            @(negedge clk);
+        end
+        // Lines 8 KiB apart use different slots. Also force direct evictions at a fixed XOR index.
         vram_read(29'h04000420, 1, 32'hcafe1234);
         vram_read(29'h04000404, 0, 0);
         read_beat[31:0] = 32'hf00d1234;
@@ -641,6 +661,11 @@ module fes_dreamcast_frameburst_tb;
         vram_read(29'h04008460, 1, 32'hf00d1234);
         vram_read(29'h0400c440, 1, 32'hf00d1234);
         vram_read(29'h040104a0, 1, 32'hf00d1234);
+        vram_read(29'h04000420, 0, 32'hcafe1234);
+        vram_read(29'h04014480, 1, 32'hf00d1234);
+        vram_read(29'h04028560, 1, 32'hf00d1234);
+        vram_read(29'h04014480, 1, 32'hf00d1234);
+        vram_read(29'h04014480, 0, 32'hf00d1234);
         read_beat[31:0] = 32'h12344321;
         vram_read(29'h04000420, 1, 32'h12344321);
         vram_read(29'h04000404, 0, 0);
@@ -664,6 +689,13 @@ module fes_dreamcast_frameburst_tb;
         vram_read(29'h05400040, 0, read_beat[63:32]);
         for (int i=0; i<4; i++) begin
             probe_region(21'h100010 + 21'(i), 1, read_beat[64*i+32+:32]);
+            probe_region(21'h000010 + 21'(i), 0, 0);
+        end
+        // A region-line fill retains only the selected half. The
+        // opposite half should hit in the physical-line adapter.
+        vram_read(29'h05000040, 0, read_beat[31:0]);
+        for (int i=0; i<4; i++) begin
+            probe_region(21'h100010 + 21'(i), 0, 0);
             probe_region(21'h000010 + 21'(i), 1, read_beat[64*i+:32]);
         end
         vram_byte_write(0);
@@ -702,7 +734,7 @@ module fes_dreamcast_frameburst_tb;
         // Failed AXI read returns ones on both contracts and cannot poison a
         // pre-existing valid slot with the same index.
         read_response = 2;
-        vram_read(29'h040020a0, 1, 32'hffffffff);
+        vram_read(29'h04014000, 1, 32'hffffffff);
         assert (read_line == '1 && fault);
         read_response = 0;
         vram_read(29'h040000a0, 0, 32'h12344321);
@@ -763,5 +795,8 @@ module fes_dreamcast_frameburst_tb;
         $display("PASS framebuffer synchronous quarter reads, hold/backpressure, split B, and reset/refetch (%0d reads)", prefetch_count);
         $finish;
     end
-    initial #100000 $fatal(1,"framebuffer burst timeout");
+    // Account only for the extra deterministic region clear above.
+    localparam int REGION_ROWS = 1 << $bits(region_line.clear_index);
+    localparam int EXTRA_CLEAR = REGION_ROWS > 2048 ? REGION_ROWS - 2048 : 0;
+    initial #(100000 + 10 * EXTRA_CLEAR) $fatal(1,"framebuffer burst timeout");
 endmodule

@@ -71,6 +71,8 @@ procedure. Forks are created only with Deano's word; nothing here creates one.
    farm does. Keep the upstream controller's CAS latency and edges wherever
    timing closes with them (CAS 2 does at 86 MHz on the DE25, narrowly, and
    not at 100 MHz; see [DE25 board SDRAM](de25-sdram.md)): the shell times the read from the table, with no extra clock.
+   The shell does not check the controller's rows and refreshes: run it on the
+   shared chip model ([Rows and refresh](de25-sdram.md#rows-and-refresh)).
    Fork CI runs
    the same port check on the tree
    (`sources/misteross/boards/de25nano/mister_shell/build.py check --port .`).
@@ -159,6 +161,13 @@ constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
 for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
 `fes/ddram.toml` (the shell's README says which cores may ask for it).
 Read a port's SDRAM settings in its own `fes/sdram.toml` at the pinned commit.
+
+A controller can take the SDRAM's words in registers of its own up to about
+75 MHz at CAS 2 and 90 MHz at CAS 3, as NES, Game Boy, N64 and SVI-328 do. A
+faster one reads through the shell's capture, as SNES, GBA, PSX, Neo Geo and
+Mega Drive do. The shell's timing check counts 1.5 ns for the board, so a read
+that would only work on some kits fails its build
+([DE25 board SDRAM](de25-sdram.md#one-kit-is-not-enough)).
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without

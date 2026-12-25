@@ -29,7 +29,7 @@ class ServiceCoherentDMATests(unittest.TestCase):
             subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                             str(source), "-o", str(binary)], check=True, capture_output=True, timeout=30)
             result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=10)
-            self.assertIn("PASS ten actual-helper", result.stdout)
+            self.assertIn("PASS twelve actual-helper", result.stdout)
 
 PRELUDE = r'''#include <stdint.h>
 #include <stddef.h>
@@ -64,10 +64,12 @@ int main(void){
  check(512*1024,0,false,0,1,0);
  check(1,0x1000,false,0,1,0);
  check(512*1024,0x1ff80000,false,0,1,0);
+ check(8*1024*1024,0x1f800000,false,0,1,0);
+ check(8*1024*1024,0x1f801000,false,-ERANGE,1,1);
  check(8192,0x1ffff000,false,-ERANGE,1,1);
  check(4096,0x20000000,false,-ERANGE,1,1);
  check(4096,UINT64_MAX-4095,false,-ERANGE,1,1);
  check(512*1024,0,true,-ENOMEM,1,0);
- puts("PASS ten actual-helper allocation/fault/boundary cases; no physical DMA");return 0;
+ puts("PASS twelve actual-helper allocation/fault/boundary cases; no physical DMA");return 0;
 }
 '''

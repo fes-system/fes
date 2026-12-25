@@ -23,10 +23,9 @@ module fes_sh4_fp_arithmetic (
     typedef enum logic [5:0] {
         IDLE, CLASSIFY, RESOLVE_CLASS, ALIGN, SUM,
         SHIFT_CARRY, NORMALIZE, ROUND, PACK, DONE,
-        PRODUCT, MIDDLE, COLUMN_1, COLUMN_2, COLUMN_3,
-        COLUMN_4, PRODUCT_NORMALIZE, DIVIDE_PREP, ROOT_PREP,
+        PRODUCT, CROSS_HIGH, CROSS_LOW, HIGH, PRODUCT_NORMALIZE,
         DIGIT_TEST, DIGIT_NEXT, DIGIT_RESULT,
-        CONVERT, INTEGER_FINE, INTEGER_RESULT,
+        CONVERT, INTEGER_RESULT,
         MAC_PRODUCT, MAC_ORDER, MAC_ALIGN, RECIPROCAL_PREP,
         NORMALIZE_SHIFT
     } state_t;
@@ -44,11 +43,13 @@ module fes_sh4_fp_arithmetic (
     localparam logic [3:0] ZERO = 0, NORMAL = 1, SUBNORMAL = 2,
                            INFINITY = 3, QUIET_NAN = 4, SIGNALING_NAN = 5;
     logic [31:0] integer_source;
+    // Keep instruction decode and the parent opcode routing off the
+    // signed exponent tests and the small-significand input.
+    logic narrow_conversion, product_operation;
     logic input_wide, result_wide;
     logic [10:0] input_max_exponent;
     logic [31:0] integer_magnitude, integer_truncated;
     logic signed [12:0] single_exponent;
-    logic [4:0] integer_shift;
     logic fractions_equal, magnitudes_equal;
     logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
@@ -59,6 +60,9 @@ module fes_sh4_fp_arithmetic (
     logic [55:0] mac_significand, addend_significand;
     logic [12:0] mac_distance;
     logic [10:0] a_exponent, b_exponent, max_exponent;
+    // Both exponent biases end in 31. Only the low five bits are
+    // used after the conversion range has been checked.
+    wire [4:0] integer_shift = 5'd30 - a_exponent[4:0];
     logic [51:0] a_fraction, b_fraction;
     logic [52:0] a_sig, b_sig;
     logic a_sign, b_sign, b_input_sign;
@@ -77,14 +81,11 @@ module fes_sh4_fp_arithmetic (
     round_hint_t aligned_hint, direct_hint, normal_hint, round_hint;
     logic [7:0] fine_jam;
     logic aligned_round, direct_round, pack_discarded;
-    logic [53:0] product_a, product_b;
-    (* multstyle = "dsp" *) logic [35:0] partial_low, partial_middle, partial_high;
-    (* multstyle = "dsp" *) logic [36:0] paired_1, paired_2, paired_3;
-    logic [36:0] diagonal_1, diagonal_2_first, diagonal_3;
-    logic [37:0] diagonal_2;
-    logic [19:0] column_carry;
-    logic [37:0] column_1, column_2, column_3;
-    logic [33:0] column_4;
+    logic [26:0] product_a, product_b;
+    (* multstyle = "dsp" *) logic [53:0] limb_product;
+    logic [53:0] product_acc;
+    logic [1:0] product_guard;
+    logic product_jam;
     logic [105:0] product_result;
     logic signed [12:0] product_exponent, incremented_product_exponent, normalized_product_exponent;
 
@@ -103,13 +104,11 @@ module fes_sh4_fp_arithmetic (
     logic [32:0] narrow_dividend, narrow_one, narrow_two, narrow_extra, narrow_rest;
     logic [33:0] try_one, try_two, try_three;
     logic [1:0] narrow_digit;
-    wire narrow_reciprocal_root = reciprocal_root && !wide;
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
     logic discarded, wide_increment, narrow_increment;
-    logic [53:0] wide_mantissa, wide_rounded, rounded;
-    logic [24:0] narrow_mantissa, narrow_rounded;
+    logic [53:0] rounded;
     logic carry, tiny, overflow_result;
     logic exponent_one, exponent_limit, exponent_carry_limit;
     logic [10:0] exponent_increment;
@@ -148,14 +147,22 @@ module fes_sh4_fp_arithmetic (
     assign mac_product_first = mac_delta > 0 || (mac_delta == 0 &&
                                (mac_sig_upper_greater || (mac_sig_upper_equal && mac_sig_lower_ge)));
     assign integer_magnitude = integer_source[31] ? -integer_source : integer_source;
-    // CLASSIFY already orders the magnitudes for alignment. Equality
-    // also includes opposite zeros and two subnormals flushed to zero.
-    assign compare_a_sign = a_class != ZERO && a_sign;
-    assign compare_b_sign = b_class != ZERO && b_sign;
-    assign magnitudes_equal = (a_class == ZERO && b_class == ZERO) || (exponents_equal && fractions_equal);
+    // Compare on the classification edge. The arithmetic path still
+    // registers these decisions before ordering significands. Opposite
+    // signed zeros and subnormals flushed to zero compare equal.
+    wire [3:0] a_kind = classify(a_exponent, input_max_exponent, a_fraction);
+    wire [3:0] b_kind = classify(b_exponent, input_max_exponent, b_fraction);
+    wire same_exp = a_exponent == b_exponent;
+    wire larger_exp = b_exponent > a_exponent;
+    wire larger_frac = b_fraction > a_fraction;
+    wire larger_magnitude = larger_exp || (same_exp && larger_frac);
+    assign fractions_equal = a_fraction == b_fraction;
+    assign compare_a_sign = a_kind != ZERO && a_sign;
+    assign compare_b_sign = b_kind != ZERO && b_sign;
+    assign magnitudes_equal = (a_kind == ZERO && b_kind == ZERO) || (same_exp && fractions_equal);
     assign compare_equal = compare_a_sign == compare_b_sign && magnitudes_equal;
     assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
-                             !magnitudes_equal && (compare_a_sign ? b_larger : !b_larger);
+                             !magnitudes_equal && (compare_a_sign ? larger_magnitude : !larger_magnitude);
 
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
@@ -166,7 +173,13 @@ module fes_sh4_fp_arithmetic (
     end
     // A one-hot scale shifts each limb. Register the DSP products on the
     // former aligned_sig edge, then join their non-overlapping bit ranges.
-    wire [7:0] align_factor = 8'h80 >> distance[2:0];
+    // Load the DSP coefficient alongside the shift distance. The ALIGN
+    // loop removes eight positions per step, so its low three bits and
+    // the coefficient stay fixed. A saturated shift of 56 selects bit 7.
+    logic [7:0] align_factor;
+    function automatic logic [7:0] fine_factor(input logic [12:0] amount);
+        return amount >= 13'd56 ? 8'h80 : (8'h80 >> amount[2:0]);
+    endfunction
     (* multstyle = "dsp" *) logic [25:0] align_low, align_middle;
     (* multstyle = "dsp" *) logic [26:0] align_high;
     logic align_jam;
@@ -179,45 +192,56 @@ module fes_sh4_fp_arithmetic (
         align_high <= small_sig[55:37] * align_factor;
         align_jam <= fine_jam[distance[2:0]];
     end
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && (state == ALIGN || (state == CONVERT && transfer == TO_INT)))
+        assert (align_factor == (8'h80 >> distance[2:0]));
+`endif
     assign aligned_sig = {align_scaled[61:7], align_jam};
+    assign integer_truncated = aligned_sig[55:24];
 
-    // Classification already gives both operands two edges to reach the
-    // product pipeline before any diagonal reads it. Use those edges for
-    // the DSP inputs and outputs, without a shared sequencer clock enable.
+    // Split a 53-bit significand into 27 high bits and 26 low bits.
+    // In binary32 both low limbs are zero, so the first product is
+    // already exact, including the low bits consumed by FMAC. Wide
+    // operations reuse the multiplier for LL, HL, LH and HH in order.
     always_ff @(posedge clk) begin
-        product_a <= {1'b0, a_sig};
-        product_b <= {1'b0, b_sig};
-    end
-    // Independent diagonal pairs can use the native dual-multiply sum.
-    // Keep the pipeline edges and the center product used by binary32.
-    always_ff @(posedge clk) begin
-        partial_low <= product_a[17:0] * product_b[17:0];
-        partial_middle <= product_a[35:18] * product_b[35:18];
-        partial_high <= product_a[53:36] * product_b[53:36];
-        paired_1 <= product_a[17:0] * product_b[35:18] +
-                    product_a[35:18] * product_b[17:0];
-        paired_2 <= product_a[17:0] * product_b[53:36] +
-                    product_a[53:36] * product_b[17:0];
-        paired_3 <= product_a[35:18] * product_b[53:36] +
-                    product_a[53:36] * product_b[35:18];
-    end
-    // The registered DSP outputs are ready on entry to PRODUCT. Form
-    // the diagonals alongside exponent setup and FMAC classification.
-    always_ff @(posedge clk) begin
-        if (state == PRODUCT) begin
-            diagonal_1 <= paired_1;
-            diagonal_2_first <= paired_2;
-            diagonal_3 <= paired_3;
+        // Binary32 needs only the leading 24 bits. Load that one
+        // product on dispatch, in parallel with classification inputs.
+        // The wide path still starts LL after operand capture.
+        if (state == IDLE) begin
+            product_a <= {1'b1, lhs[22:0], 3'b0};
+            product_b <= {1'b1, rhs[22:0], 3'b0};
+        end else begin
+            product_a <= input_wide && (state == CLASSIFY || state == PRODUCT) ?
+                         {1'b0, a_sig[25:0]} : a_sig[52:26];
+            product_b <= input_wide && (state == CLASSIFY || state == RESOLVE_CLASS) ?
+                         {1'b0, b_sig[25:0]} : b_sig[52:26];
         end
-        if (state == MIDDLE)
-            diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial_middle};
-        if (state == COLUMN_3)
+        limb_product <= product_a * product_b;
+        if (state == RESOLVE_CLASS)
             incremented_product_exponent <= product_exponent + 13'sd1;
     end
-    assign column_1 = {1'b0, diagonal_1} + {20'b0, partial_low[35:18]};
-    assign column_2 = diagonal_2 + {18'b0, column_carry};
-    assign column_3 = {1'b0, diagonal_3} + {18'b0, column_carry};
-    assign column_4 = partial_high[33:0] + {14'b0, column_carry};
+    // Each shifted accumulator contributes its low 26 bits to the
+    // completed product before passing its carry into the next column.
+    // The cross sum, including LL's carry, is less than 2^54.
+    wire [53:0] column_base = state == CROSS_LOW ? product_acc : {26'b0, product_acc[53:26]};
+    always_ff @(posedge clk) begin
+        if (state == PRODUCT || state == RESOLVE_CLASS) begin
+            product_acc <= limb_product;
+            product_guard <= 0;
+            product_jam <= 0;
+        end else if (state == CROSS_HIGH || state == CROSS_LOW || state == HIGH) begin
+            product_acc <= column_base + limb_product;
+            // Regardless of the normalization choice, bits 49:0
+            // contribute only sticky information. Jam once per limb.
+            if (state == CROSS_HIGH)
+                product_jam <= |product_acc[25:0];
+            if (state == HIGH) begin
+                product_guard <= product_acc[25:24];
+                product_jam <= product_jam || |product_acc[23:0];
+            end
+        end
+    end
+    assign product_result = {product_acc, product_guard, 49'b0, product_jam};
     assign normalized_product_exponent = product_result[105] ? incremented_product_exponent : product_exponent;
     assign bias = wide ? 11'd1023 : 11'd127;
     assign root_biased_exponent = {1'b0, a_exponent[10:1]} + {1'b0, bias[10:1]} + {10'b0, a_exponent[0]};
@@ -230,11 +254,22 @@ module fes_sh4_fp_arithmetic (
     assign trial_subtrahend = digit_root ? {digit_value, 2'b01} : {4'b0, divisor};
     assign digit = !trial_difference[57];
     assign digit_remainder = digit ? trial_difference[56:0] : trial_original;
-    assign digit_sticky = |remainder || (digit_root && (|radicand));
+    // Each root step consumes two radicand bits per digit. The last
+    // digit has shifted out all 110 bits in double precision and all
+    // 24 significant bits plus alignment in single precision.
+    assign digit_sticky = |remainder;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && state == DIGIT_RESULT && digit_root)
+        assert (radicand == 0);
+`endif
     assign reciprocal_scaled = digit_value[28:0] != 0;
     assign digit_significand = wide ? {digit_value, digit_sticky} :
                                      {digit_value[25:0], 29'b0, digit_sticky};
-    // FSRRA appends two bits d to the partial root q. The trial cost is
+    // All single-precision operations have even digit counts. FSQRT
+    // needs 26 root digits and FSRRA needs 30. FDIV uses a 24-bit
+    // divisor with 29 trailing zeros, fitting the same path as the
+    // 30-bit reciprocal divisor. The final sticky test is unchanged.
+    // Append two bits d to the partial root q. The trial cost is
     // (4*q + d)^2 - 16*q^2 = 8*q*d + d^2. Before the last pair q has
     // at most 28 bits and the remainder is at most 2*q, so bringing
     // down four radicand bits fits in 33 bits. For division, discard
@@ -269,7 +304,7 @@ module fes_sh4_fp_arithmetic (
                           !try_one[33] ? 2'd1 : 2'd0;
     assign narrow_rest = !try_three[33] ? try_three[32:0] : !try_two[33] ? try_two[32:0] :
                          !try_one[33] ? try_one[32:0] : narrow_dividend;
-    assign unrounded_exponent = transfer == TO_SINGLE ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
+    assign unrounded_exponent = narrow_conversion ? single_exponent : product_operation ? normalized_product_exponent : product_exponent;
     assign tiny_shift = $unsigned(13'sd1 - unrounded_exponent);
     assign product_significand = product_result[105] ?
                                  {product_result[105:51], |product_result[50:0]} :
@@ -292,14 +327,24 @@ module fes_sh4_fp_arithmetic (
     end
     assign left_count = exp_result > {7'b0, leading} ? leading : exp_result[3:0] - 4'd1;
     // The existing NORMALIZE_SHIFT edge captures the composed product.
-    // A one-hot factor keeps each limb's shifted bits disjoint.
-    wire [15:0] norm_factor = 16'b1 << normalize_shift;
-    (* multstyle = "dsp" *) wire [33:0] norm_low = norm_sig[17:0] * norm_factor;
-    (* multstyle = "dsp" *) wire [33:0] norm_middle = norm_sig[35:18] * norm_factor;
-    (* multstyle = "dsp" *) wire [35:0] norm_high = norm_sig[55:36] * norm_factor;
-    wire [55:0] norm_scaled = {22'b0, norm_low} |
-                              {4'b0, norm_middle, 18'b0} |
-                              {norm_high[19:0], 36'b0};
+    logic [15:0] norm_factor;
+    // NORMALIZE_SHIFT reads the factor and count from the same
+    // NORMALIZE edge. Keep the one-hot decode off the DSP input.
+    always_ff @(posedge clk)
+        norm_factor <= 16'b1 << left_count;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && state == NORMALIZE_SHIFT)
+        assert (norm_factor == (16'b1 << normalize_shift));
+`endif
+    // Each product owns a disjoint output slice. Include the 15
+    // lower input bits that can shift into it, avoiding an OR of
+    // adjacent DSP results on the feedback path to norm_sig.
+    (* multstyle = "dsp" *) wire [26:0] norm_low = norm_sig[26:0] * norm_factor;
+    (* multstyle = "dsp" *) wire [26:0] norm_mid = norm_sig[38:12] * norm_factor;
+    (* multstyle = "dsp" *) wire [26:0] norm_upper = norm_sig[50:24] * norm_factor;
+    (* multstyle = "dsp" *) wire [19:0] norm_high = norm_sig[55:36] * norm_factor;
+    wire [55:0] norm_scaled = {norm_high[19:15], norm_upper[26:15], norm_mid[26:15], norm_low};
+    wire unused_norm = &{1'b0, norm_high[14:0], norm_upper[14:0], norm_mid[14:0]};
 
     function automatic round_hint_t rounding_hint(
         input logic wide_guard, wide_sticky, wide_low,
@@ -339,59 +384,22 @@ module fes_sh4_fp_arithmetic (
     assign discarded = result_wide ? round_hint.wide_discarded : round_hint.narrow_discarded;
     assign wide_increment = !toward_zero && round_hint.wide_nearest;
     assign narrow_increment = !toward_zero && round_hint.narrow_nearest;
-    assign wide_mantissa = {1'b0, round_sig[55:3]};
-    assign narrow_mantissa = {1'b0, round_sig[55:32]};
-
-    // A bit toggles only when rounding increments and all lower bits
-    // are ones. Reduce each source's lower groups before the source mux.
-    // The local lane reduction still shares the selected mantissa, but
-    // neither source selection nor sticky intent drives the long prefix.
-    for (genvar group = 0; group < 6; ++group) begin : round_wide_group
-        logic lower_groups_full;
-        if (group == 0) begin : first
-            assign lower_groups_full = 1'b1;
-        end else begin : later
-            assign lower_groups_full = aligned_round ? (&aligned_sig[group*9+2:3]) :
-                                       direct_round ? (&direct_round_sig[group*9+2:3]) :
-                                                      (&norm_sig[group*9+2:3]);
-        end
-        for (genvar lane = 0; lane < 9; ++lane) begin : bits
-            logic lower_lanes_full;
-            if (lane == 0) begin : first
-                assign lower_lanes_full = 1'b1;
-            end else begin : later
-                assign lower_lanes_full = &wide_mantissa[group*9+lane-1:group*9];
-            end
-            assign wide_rounded[group*9+lane] = wide_mantissa[group*9+lane] ^
-                (wide_increment && lower_groups_full && lower_lanes_full);
-        end
-    end
-    for (genvar group = 0; group < 5; ++group) begin : round_narrow_group
-        logic lower_groups_full;
-        if (group == 0) begin : first
-            assign lower_groups_full = 1'b1;
-        end else begin : later
-            assign lower_groups_full = aligned_round ? (&aligned_sig[group*5+31:32]) :
-                                       direct_round ? (&direct_round_sig[group*5+31:32]) :
-                                                      (&norm_sig[group*5+31:32]);
-        end
-        for (genvar lane = 0; lane < 5; ++lane) begin : bits
-            logic lower_lanes_full;
-            if (lane == 0) begin : first
-                assign lower_lanes_full = 1'b1;
-            end else begin : later
-                assign lower_lanes_full = &narrow_mantissa[group*5+lane-1:group*5];
-            end
-            assign narrow_rounded[group*5+lane] = narrow_mantissa[group*5+lane] ^
-                (narrow_increment && lower_groups_full && lower_lanes_full);
-        end
-    end
-    assign carry = result_wide ? rounded[53] : rounded[24];
-    assign tiny = exponent_one && !carry && !(result_wide ? rounded[52] : rounded[23]);
+    // Both precision modes share the leading 24 bits. The low 29
+    // bits contribute a carry only for binary64 round-to-nearest.
+    // Test that carry before selecting a source so neither half
+    // waits for a 53-bit incrementer to propagate.
+    wire low_full = aligned_round ? (&aligned_sig[31:3]) :
+                    direct_round ? (&direct_round_sig[31:3]) : (&norm_sig[31:3]);
+    wire increment_high = result_wide ? wide_increment && low_full : narrow_increment;
+    wire [28:0] rounded_low = round_sig[31:3] + {28'b0, wide_increment};
+    wire [24:0] rounded_high = {1'b0, round_sig[55:32]} + {24'b0, increment_high};
+    assign carry = rounded[53];
+    assign tiny = exponent_one && !carry && !rounded[52];
     assign overflow_result = exponent_limit || (carry && exponent_carry_limit);
     assign packed_exponent = tiny ? 11'b0 : carry ? exponent_increment : exp_result;
-    assign packed_fraction = result_wide ? (carry ? rounded[52:1] : rounded[51:0]) :
-                                    {(carry ? rounded[23:1] : rounded[22:0]), 29'b0};
+    // A rounding carry leaves a zero fraction. pack() ignores
+    // the low 29 bits for binary32 including at exact overflow.
+    assign packed_fraction = rounded[51:0];
     // Publish a rounded result on PACK, alongside short paths that
     // complete on DONE. Only the selected payload reaches the CPU.
     always_comb begin
@@ -407,17 +415,115 @@ module fes_sh4_fp_arithmetic (
             packed_causes = {1'b0, tiny && pack_discarded, pack_discarded || reciprocal_root};
         end
     end
-    assign done = state == DONE || state == PACK;
-    assign causes = state == PACK ? {result_causes[5:3], packed_causes} : result_causes;
+    wire comparison = transfer == CMP_EQ || transfer == CMP_GT;
+    // FCMP publishes during classification. Carry that decision
+    // directly from operand acceptance to the next issue edge.
+    logic comparing;
+    always_ff @(posedge clk)
+        comparing <= !reset && state == IDLE && start && comparison;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset) begin
+        assert (comparing == (state == CLASSIFY && comparison));
+        if (comparing) assert (!result_causes[5]);
+    end
+`endif
+    wire signaling = a_kind == SIGNALING_NAN || b_kind == SIGNALING_NAN;
+    wire unordered = signaling || a_kind == QUIET_NAN || b_kind == QUIET_NAN;
+    wire compare_value = !unordered && (transfer == CMP_EQ ? compare_equal : compare_greater);
+    wire compare_invalid = signaling || (transfer == CMP_GT && unordered);
+    // A normal binary32 result rounded toward zero needs no increment.
+    // On the normalization edge the retained bits and the inexact flag
+    // are already available. Cancellation, exponent boundaries and other
+    // rounding modes still use the full normalization and rounding path.
+    // SUM always precedes SHIFT_CARRY and holds exp_result. Check
+    // the range beside the significand addition, before forwarding
+    // completion to the next instruction. The sum bits remain live.
+    logic sum_in_range;
+    always_ff @(posedge clk)
+        sum_in_range <= exp_result != 0 && exp_result < 11'd254;
+    wire truncate_sum = state == SHIFT_CARRY && (sum[56] || sum[55]) && sum_in_range;
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && state == SHIFT_CARRY)
+        assert (sum_in_range == (exp_result != 0 && exp_result < 11'd254));
+`endif
+    // The exponent is available before the last product or quotient
+    // bit. Compare both possible product exponents on that earlier
+    // edge. A carry increments 0..253 into the normal range 1..254.
+    logic base_in_range, raised_in_range;
+    always_ff @(posedge clk) begin
+        base_in_range <= narrow_conversion ?
+                         single_exponent > 0 && single_exponent < 13'sd255 :
+                         product_exponent > 0 && product_exponent < 13'sd255;
+        raised_in_range <= product_exponent >= 0 && product_exponent < 13'sd254;
+    end
+    wire trunc_normal = !narrow_conversion && product_operation && product_result[105] ?
+                        raised_in_range : base_in_range;
+    wire truncate_product = (state == PRODUCT_NORMALIZE || state == DIGIT_RESULT) && trunc_normal;
+    wire truncate_now = toward_zero && !result_wide && (truncate_sum || truncate_product);
+    wire [7:0] trunc_exp = state == SHIFT_CARRY ?
+        exp_result[7:0] + {7'b0,sum[56]} : unrounded_exponent[7:0];
+    wire [22:0] trunc_fraction = state == SHIFT_CARRY ?
+        (sum[56] ? sum[55:33] : sum[54:32]) : product_or_digit_sig[54:32];
+    // Reduce each discarded tail before selecting the source. Product
+    // bit 81 falls below the cut only when normalization shifts by one.
+    wire digit_lost = digit_sticky || (|digit_value[1:0]) || (wide && |digit_value[30:2]);
+    wire product_lost = (|product_result[80:0]) || (product_result[105] && product_result[81]);
+    wire trunc_inexact = reciprocal_root || (state == SHIFT_CARRY ?
+        ((|sum[31:0]) || (sum[56] && sum[32])) : narrow_conversion ? |a_sig[28:0] :
+        product_operation ? product_lost : digit_lost);
+`ifdef VERILATOR
+    always @(posedge clk) if (!reset && (state == PRODUCT_NORMALIZE || state == DIGIT_RESULT)) begin
+        assert (trunc_normal == (unrounded_exponent > 0 && unrounded_exponent < 13'sd255));
+        assert (trunc_inexact == (reciprocal_root || |product_or_digit_sig[31:0]));
+    end
+`endif
+    // FTRC has no rounding phase. Once the aligned magnitude is
+    // registered, publish saturation, sign and invalid together.
+    wire integer_done = state == INTEGER_RESULT;
+    // A magnitude with bit 31 set always produces the signed limit,
+    // including the exact -2^31 case. For smaller negative results, flip
+    // bits above the least significant set bit of the magnitude.
+    // Determine which of the low three bytes are nonzero while
+    // shifting the fraction. Each byte can take any eight adjacent
+    // bits from its 15-bit window, selected by the fine shift.
+    logic [2:0] integer_bytes;
+    wire [14:0] byte_mask = 15'h00ff << distance[2:0];
+    for (genvar j = 0; j < 3; j++) begin : nonzero_byte
+        always_ff @(posedge clk)
+            integer_bytes[j] <= |(small_sig[24+8*j +: 15] & byte_mask);
+    end
+    wire [3:0] integer_below = {|integer_bytes, |integer_bytes[1:0], integer_bytes[0], 1'b0};
+    wire [31:0] integer_value;
+    assign integer_value[31] = negative && (integer_below[3] || (|integer_truncated[31:24]));
+    for (genvar n = 0; n < 31; n++) begin : signed_truncation
+        localparam int B = n/8;
+        wire lower;
+        if (n%8 == 0) begin : byte_boundary
+            assign lower = integer_below[B];
+        end else begin : within_byte
+            assign lower = integer_below[B] || (|integer_truncated[n-1:8*B]);
+        end
+        assign integer_value[n] = integer_truncated[31] ? !negative :
+                                  integer_truncated[n] ^ (negative && lower);
+    end
+    assign done = state == DONE || state == PACK || comparing || truncate_now || integer_done;
+    // Every accepted operand clears E, including comparisons.
+    assign causes[5] = result_causes[5];
+    assign causes[4:0] = comparing ? {compare_invalid, 4'b0} :
+                         truncate_now ? {result_causes[4:3], 2'b0, trunc_inexact} :
+                         state == PACK ? {result_causes[4:3], packed_causes} : result_causes[4:0];
     assign publish_result = done && !result_causes[5];
-    assign value = !publish_result ? held_value : state == PACK ? packed_payload : result_payload;
+    assign value = !publish_result ? held_value : comparing ? {63'b0, compare_value} :
+                   truncate_now ? {32'b0, negative, trunc_exp, trunc_fraction} :
+                   integer_done ? {32'b0, integer_value} :
+                   state == PACK ? packed_payload : result_payload;
     always_ff @(posedge clk) begin
         if (publish_result)
             held_value <= value;
     end
     assign overflow_sum_sig = {sum[56:2], sum[1] || sum[0]};
-    assign product_or_digit_sig = transfer == TO_SINGLE ? {a_sig, 3'b0} :
-                                  multiply ? product_significand : digit_significand;
+    assign product_or_digit_sig = narrow_conversion ? {a_sig, 3'b0} :
+                                  product_operation ? product_significand : digit_significand;
 
     // Sample the fine shift on every alignment edge. Only the last
     // sample, with fewer than eight bits left, reaches SUM or ROUND.
@@ -461,6 +567,8 @@ module fes_sh4_fp_arithmetic (
                 // Format both operands on their capture edge so precision
                 // selection is outside the DSP and alignment paths.
                 integer_source <= lhs[31:0];
+                narrow_conversion <= transfer == TO_SINGLE;
+                product_operation <= multiply;
                 input_wide <= wide && transfer != TO_DOUBLE;
                 if (wide && transfer != TO_DOUBLE) begin
                     {a_sign, a_exponent, a_fraction} <= lhs;
@@ -474,24 +582,44 @@ module fes_sh4_fp_arithmetic (
                 digit_root <= square_root || reciprocal_root;
                 // FLOAT has an integer source. Other conversions need
                 // classification but no binary operand resolution.
+                if (comparison) normal_operands <= 1'b0;
                 state <= transfer == FROM_INT ? CONVERT : CLASSIFY;
             end
             CLASSIFY: begin
+                product_exponent <= $signed({2'b0, a_exponent}) + $signed({2'b0, b_exponent}) -
+                                    (wide ? 13'sd1023 : 13'sd127);
                 single_exponent <= $signed({2'b0, a_exponent}) - 13'sd896;
-                a_class <= classify(a_exponent, input_max_exponent, a_sig[51:0]);
-                b_class <= classify(b_exponent, input_max_exponent, b_sig[51:0]);
+                a_class <= a_kind;
+                b_class <= b_kind;
                 // Register the independent magnitude comparisons before
                 // selecting the operand and exponent for alignment.
-                b_exponent_greater <= b_exponent > a_exponent;
-                exponents_equal <= b_exponent == a_exponent;
-                fractions_equal <= a_sig[51:0] == b_sig[51:0];
-                b_fraction_greater <= b_sig[51:0] > a_sig[51:0];
-                // FTRC only shifts normal values with unbiased exponents
-                // 0 through 31. The shift below is relative to bit 21.
-                integer_shift <= bias[4:0] + 5'd31 - a_exponent[4:0];
-                state <= (transfer inside {TO_INT, TO_DOUBLE, TO_SINGLE}) ? CONVERT : RESOLVE_CLASS;
+                b_exponent_greater <= larger_exp;
+                exponents_equal <= same_exp;
+                b_fraction_greater <= larger_frac;
+                // FTRC uses the ordinary fraction alignment DSPs on
+                // the conversion edge. Truncate below bit 21 before
+                // coarse alignment, never round the integer or jam it.
+                if (transfer == TO_INT) begin
+                    small_sig <= {(a_sig[52:21] >> {integer_shift[4:3], 3'b0}), 24'b0};
+                    distance <= {3'b0, integer_shift[2:0]};
+                    align_factor <= 8'h80 >> integer_shift[2:0];
+                end
+                if (comparison) begin
+                    result_causes[4] <= compare_invalid;
+                    state <= IDLE;
+                end else
+                    state <= (transfer inside {TO_INT, TO_DOUBLE, TO_SINGLE}) ? CONVERT : RESOLVE_CLASS;
             end
             RESOLVE_CLASS: begin
+                // Stage the digit operands independently of exception
+                // classification. Only DIGIT_TEST consumes this work.
+                divisor <= b_sig;
+                radicand <= a_exponent[0] ? {1'b0, a_sig, 56'b0} : {a_sig, 57'b0};
+                remainder <= digit_root ? 57'b0 : b_fraction_greater ?
+                             {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
+                digit_value <= 0;
+                digits_left <= wide ? 6'd55 : (digit_root && reciprocal_root) ? 6'd30 : 6'd26;
+
                 // Only a finite add or subtract consumes these operands.
                 // Prepare them while resolving the operand classes.
                 negative <= b_larger ? b_sign : a_sign;
@@ -500,6 +628,7 @@ module fes_sh4_fp_arithmetic (
                 large_sig <= {b_larger ? b_sig : a_sig, 3'b0};
                 small_sig <= {b_larger ? a_sig : b_sig, 3'b0};
                 distance <= exp_distance >= 11'd56 ? 6'd56 : exp_distance[5:0];
+                align_factor <= fine_factor({2'b0, exp_distance});
                 // FMAC reads the old destination during CLASSIFY. Its class
                 // is first consumed on the following PRODUCT edge.
                 addend_class <= classify({3'b0, addend[30:23]}, 11'd255, {addend[22:0], 29'b0});
@@ -508,15 +637,7 @@ module fes_sh4_fp_arithmetic (
                 state <= DONE;
                 if (transfer == MAC)
                     state <= PRODUCT;
-                else if (transfer == CMP_EQ || transfer == CMP_GT) begin
-                    if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN ||
-                        a_class == QUIET_NAN || b_class == QUIET_NAN) begin
-                        result_payload <= 0;
-                        result_causes[4] <= transfer == CMP_GT || a_class == SIGNALING_NAN ||
-                                            b_class == SIGNALING_NAN;
-                    end else
-                        result_payload <= {63'b0, transfer == CMP_EQ ? compare_equal : compare_greater};
-                end else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
+                else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
                     result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
                     result_causes[4] <= 1'b1;
                 end else if (a_class == QUIET_NAN || (!digit_root && b_class == QUIET_NAN))
@@ -527,9 +648,11 @@ module fes_sh4_fp_arithmetic (
                         result_causes[4] <= 1'b1;
                     end else if (a_class == SUBNORMAL)
                         result_causes[5] <= 1'b1;
-                    else if (a_class == NORMAL)
-                        state <= ROOT_PREP;
-                    else if (reciprocal_root && a_class == ZERO) begin
+                    else if (a_class == NORMAL) begin
+                        negative <= 0;
+                        product_exponent <= $signed({2'b0, root_biased_exponent});
+                        state <= DIGIT_TEST;
+                    end else if (reciprocal_root && a_class == ZERO) begin
                         result_payload <= pack(a_sign, max_exponent, '0);
                         result_causes[3] <= 1'b1;
                     end else
@@ -551,8 +674,11 @@ module fes_sh4_fp_arithmetic (
                         result_causes[3] <= 1'b1;
                     end else if (a_class == ZERO || b_class == INFINITY)
                         result_payload <= pack(a_sign ^ b_sign, 11'b0, 52'b0);
-                    else
-                        state <= DIVIDE_PREP;
+                    else begin
+                        negative <= a_sign ^ b_sign;
+                        product_exponent <= quotient_exponent;
+                        state <= DIGIT_TEST;
+                    end
                 end else if (a_class == INFINITY || b_class == INFINITY)
                     result_payload <= pack(multiply ? a_sign ^ b_sign : a_class == INFINITY ? a_sign : b_sign,
                                   max_exponent, 52'b0);
@@ -564,22 +690,17 @@ module fes_sh4_fp_arithmetic (
                     result_payload <= pack(b_sign, b_exponent, b_sig[51:0]);
                 else if (b_class == ZERO)
                     result_payload <= pack(a_sign, a_exponent, a_sig[51:0]);
-                else
+                else if (multiply && !input_wide) begin
+                    negative <= a_sign ^ b_sign;
+                    state <= PRODUCT_NORMALIZE;
+                end else
                     state <= multiply ? PRODUCT : ALIGN;
             end
             PRODUCT: begin
                 negative <= a_sign ^ b_sign;
-                product_exponent <= $signed({2'b0, a_exponent}) + $signed({2'b0, b_exponent}) -
-                                    (wide ? 13'sd1023 : 13'sd127);
-                // Binary32 significands have 29 trailing zeros. Below bit
-                // 54 the product is zero, and only the upper half of the
-                // middle-limb product carries into column 3. Binary64
-                // overwrites both seeds in columns 1 and 2.
-                product_result[53:0] <= '0;
-                column_carry <= {2'b0, partial_middle[35:18]};
                 state <= DONE;
                 if (transfer != MAC)
-                    state <= input_wide ? MIDDLE : COLUMN_3;
+                    state <= input_wide ? CROSS_HIGH : PRODUCT_NORMALIZE;
                 else if (a_class == SIGNALING_NAN || b_class == SIGNALING_NAN || addend_class == SIGNALING_NAN) begin
                     result_payload <= 64'h7fbf_ffff;
                     result_causes[4] <= 1'b1;
@@ -607,7 +728,7 @@ module fes_sh4_fp_arithmetic (
                     result_payload <= addend_class == ZERO ?
                              pack(mac_product_sign ^ addend[31], '0, '0) : {32'b0, addend};
                 else
-                    state <= input_wide ? MIDDLE : COLUMN_3;
+                    state <= input_wide ? CROSS_HIGH : MAC_PRODUCT;
             end
             MAC_PRODUCT: begin
                 // Preserve the full 48-bit product before aligning the addend.
@@ -656,6 +777,7 @@ module fes_sh4_fp_arithmetic (
                 large_sig <= ({56{mac_large_product}} & mac_significand) | ({56{mac_large_addend}} & addend_significand);
                 small_sig <= ({56{mac_small_product}} & mac_significand) | ({56{mac_small_addend}} & addend_significand);
                 distance <= mac_distance >= 13'd56 ? 6'd56 : mac_distance[5:0];
+                align_factor <= fine_factor(mac_distance);
                 state <= ALIGN;
             end
             CONVERT: begin
@@ -663,7 +785,7 @@ module fes_sh4_fp_arithmetic (
                 state <= DONE;
                 case (transfer)
                     FROM_INT: begin
-                        if (integer_magnitude == 0)
+                        if (integer_source == 0)
                             result_payload <= 0;
                         else begin
                             negative <= integer_source[31];
@@ -682,10 +804,12 @@ module fes_sh4_fp_arithmetic (
                             result_payload <= 0;
                         else begin
                             negative <= a_sign;
-                            // Bits below 21 are fractional even at exponent 31.
-                            // Truncation needs no sticky bit or FP normalization.
-                            integer_truncated <= a_sig[52:21] >> {integer_shift[4:3], 3'b0};
-                            state <= INTEGER_FINE;
+                            // Only unbiased exponents 0..31 reach this arm.
+                            // The top bin has no integer shift. Its low 31
+                            // bits distinguish -2^31 from negative overflow.
+                            result_causes[4] <= integer_shift == 0 &&
+                                                (!a_sign || (|a_fraction[51:21]));
+                            state <= INTEGER_RESULT;
                         end
                     end
                     TO_DOUBLE, TO_SINGLE: begin
@@ -711,18 +835,7 @@ module fes_sh4_fp_arithmetic (
                     default: ;
                 endcase
             end
-            INTEGER_FINE: begin
-                integer_truncated <= integer_truncated >> integer_shift[2:0];
-                state <= INTEGER_RESULT;
-            end
-            INTEGER_RESULT: begin
-                if (integer_truncated[31] && (!negative || integer_truncated[30:0] != 0)) begin
-                    result_payload <= negative ? 64'h8000_0000 : 64'h7fff_ffff;
-                    result_causes[4] <= 1'b1;
-                end else
-                    result_payload <= {32'b0, negative ? -integer_truncated : integer_truncated};
-                state <= DONE;
-            end
+            INTEGER_RESULT: state <= IDLE;
             ALIGN: begin
                 // Iterative eight-bit shifts fold each group into sticky.
                 if (distance >= 8) begin
@@ -738,52 +851,17 @@ module fes_sh4_fp_arithmetic (
                                             {1'b0, large_sig} + {1'b0, aligned_sig};
                 state <= SHIFT_CARRY;
             end
-            MIDDLE: state <= COLUMN_1;
-            COLUMN_1: begin
-                product_result[35:0] <= {column_1[17:0], partial_low[17:0]};
-                column_carry <= column_1[37:18];
-                state <= COLUMN_2;
-            end
-            COLUMN_2: begin
-                product_result[53:36] <= column_2[17:0];
-                column_carry <= column_2[37:18];
-                state <= COLUMN_3;
-            end
-            COLUMN_3: begin
-                product_result[71:54] <= column_3[17:0];
-                column_carry <= column_3[37:18];
-                state <= COLUMN_4;
-            end
-            COLUMN_4: begin
-                product_result[105:72] <= column_4;
-                state <= transfer == MAC ? MAC_PRODUCT : PRODUCT_NORMALIZE;
-            end
-            DIVIDE_PREP: begin
-                negative <= a_sign ^ b_sign;
-                product_exponent <= quotient_exponent;
-                divisor <= b_sig;
-                remainder <= b_fraction_greater ? {3'b0, a_sig, 1'b0} : {4'b0, a_sig};
-                digit_value <= 0;
-                digits_left <= wide ? 6'd55 : 6'd26;
-                state <= DIGIT_TEST;
-            end
-            ROOT_PREP: begin
-                negative <= 0;
-                product_exponent <= $signed({2'b0, root_biased_exponent});
-                radicand <= a_exponent[0] ? {1'b0, a_sig, 56'b0} : {a_sig, 57'b0};
-                remainder <= 0;
-                digit_value <= 0;
-                digits_left <= wide ? 6'd55 : reciprocal_root ? 6'd30 : 6'd26;
-                state <= DIGIT_TEST;
-            end
-            DIGIT_TEST: if (narrow_reciprocal_root) begin
+            CROSS_HIGH: state <= CROSS_LOW;
+            CROSS_LOW: state <= HIGH;
+            HIGH: state <= transfer == MAC ? MAC_PRODUCT : PRODUCT_NORMALIZE;
+            DIGIT_TEST: if (!wide) begin
                 digit_value <= {digit_value[52:0], narrow_digit};
                 remainder <= {narrow_rest, 24'b0};
                 if (digit_root)
                     radicand <= {radicand[105:0], 4'b0};
                 digits_left <= digits_left - 6'd2;
                 if (digits_left == 6'd2)
-                    state <= digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
+                    state <= reciprocal_root && digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
             end else begin
                 trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};
                 trial_original <= trial_dividend;
@@ -816,6 +894,7 @@ module fes_sh4_fp_arithmetic (
                 if (unrounded_exponent <= 0) begin
                     exp_result <= 11'd1;
                     distance <= tiny_shift >= 13'd56 ? 6'd56 : tiny_shift[5:0];
+                    align_factor <= fine_factor(tiny_shift);
                     small_sig <= product_or_digit_sig;
                     state <= ALIGN;
                 end else begin
@@ -854,7 +933,7 @@ module fes_sh4_fp_arithmetic (
                 state <= normalize_more ? NORMALIZE : ROUND;
             end
             ROUND: begin
-                rounded <= result_wide ? wide_rounded : {29'b0, narrow_rounded};
+                rounded <= {rounded_high, rounded_low};
                 state <= PACK;
             end
             PACK: begin
@@ -864,6 +943,11 @@ module fes_sh4_fp_arithmetic (
             DONE: state <= IDLE;
             default: state <= IDLE;
         endcase
+
+        if (truncate_now) begin
+            state <= IDLE;
+            result_causes <= causes;
+        end
 
         // Aborting a state cannot make its scratch writes live. The next
         // accepted operation reloads its inputs before any scratch consumer.

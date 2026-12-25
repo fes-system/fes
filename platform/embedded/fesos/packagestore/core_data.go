@@ -22,11 +22,13 @@ const (
 	pongLayoutID        = "fes.pong.progress"
 	pc386MachineLayout  = cg.FesComputerInterfacePc386MachineID
 	pcxtMachineLayout   = cg.FesComputerInterfacePcxtMachineID
+	machineModelLayout  = cg.FesComputerInterfaceMachineModelID
 	pongMagic           = "FESDATA1"
 	gameMagic           = "FESGAME1"
 	coreDataAbsentRev   = "absent"
 	pc386MachineWordLen = int(cg.FesComputerPc386MachineWordCount)
 	pcxtMachineWordLen  = int(cg.FesComputerPcxtMachineWordCount)
+	machineModelWordLen = int(cg.FesComputerMachineModelWordCount)
 )
 
 var validCoreDataIDRE = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,95}$`)
@@ -56,7 +58,7 @@ type PongCoreDataRecord struct {
 	Revision    string
 }
 
-// GameCoreDataRecord describes a canonical FESGAME1 pc386/pcxt machine record.
+// GameCoreDataRecord describes a canonical FESGAME1 machine record.
 type GameCoreDataRecord struct {
 	CoreID   string
 	GameID   string
@@ -105,6 +107,42 @@ func ApplyPcxtSettingsWords(existing []uint16, s protocol.PcxtMachineSettings) (
 		return nil, fmt.Errorf("%w: invalid pcxt machine record", ErrCorruptData)
 	}
 	return out, nil
+}
+
+// ValidMachineModelWords checks a fes.machine.model 1.0 word slice against machine_model.hpp.
+func ValidMachineModelWords(w []uint16) bool {
+	return len(w) == machineModelWordLen &&
+		uint32(w[cg.FesComputerMachineModelModelIndex]) <= cg.FesComputerMachineModelModelMax &&
+		uint32(w[cg.FesComputerMachineModelMemoryIndex]) <= cg.FesComputerMachineModelMemoryMax &&
+		w[cg.FesComputerMachineModelReserved0Index] == 0 &&
+		w[cg.FesComputerMachineModelReserved1Index] == 0
+}
+
+// MachineModelDefaults returns the default fes.machine.model 1.0 settings words.
+func MachineModelDefaults() []uint16 {
+	return make([]uint16, machineModelWordLen)
+}
+
+// SettingsFromMachineModelWords extracts the settings of a fes.machine.model record.
+func SettingsFromMachineModelWords(w []uint16) protocol.MachineModelSettings {
+	if len(w) < 2 {
+		return protocol.MachineModelSettings{}
+	}
+	return protocol.MachineModelSettings{
+		Model:  w[cg.FesComputerMachineModelModelIndex],
+		Memory: w[cg.FesComputerMachineModelMemoryIndex],
+	}
+}
+
+// MachineModelWords is the fes.machine.model record of valid settings.
+func MachineModelWords(s protocol.MachineModelSettings) ([]uint16, error) {
+	if !s.Valid() {
+		return nil, fmt.Errorf("%w: invalid machine model settings", ErrCorruptData)
+	}
+	words := MachineModelDefaults()
+	words[cg.FesComputerMachineModelModelIndex] = s.Model
+	words[cg.FesComputerMachineModelMemoryIndex] = s.Memory
+	return words, nil
 }
 
 // ValidPc386MachineWords checks a fes.pc386.machine 1.0 word slice against pc386_machine.hpp.
@@ -250,7 +288,7 @@ func EncodeGameCoreData(coreID, gameID, layoutID string, words []uint16) ([]byte
 	if !ValidCoreDataID(coreID) || !protocol.ValidMediaGameID(gameID) {
 		return nil, fmt.Errorf("%w: invalid core-data identity", ErrCorruptData)
 	}
-	if layoutID != pc386MachineLayout && layoutID != pcxtMachineLayout {
+	if !machineRecordLayout(layoutID) {
 		return nil, fmt.Errorf("%w: unsupported core-data layout", ErrIncompatibleData)
 	}
 	if !validMachineRecordWords(layoutID, words) {
@@ -301,13 +339,10 @@ func DecodeGameCoreData(raw []byte, coreID, gameID, wantLayoutID string) (GameCo
 	if !ValidCoreDataID(layout) {
 		return GameCoreDataRecord{}, fmt.Errorf("%w: invalid core-data layout identity", ErrCorruptData)
 	}
-	expectedCount := pc386MachineWordLen
-	if layout == pcxtMachineLayout {
-		expectedCount = pcxtMachineWordLen
-	}
+	expectedCount := len(defaultMachineRecordWords(layout))
 	major := binary.LittleEndian.Uint16(raw[74:76])
 	minor := binary.LittleEndian.Uint16(raw[76:78])
-	if (layout != pc386MachineLayout && layout != pcxtMachineLayout) || major != 1 || minor != 0 || count != expectedCount {
+	if !machineRecordLayout(layout) || major != 1 || minor != 0 || count != expectedCount {
 		return GameCoreDataRecord{}, fmt.Errorf("%w: core-data layout mismatch", ErrIncompatibleData)
 	}
 	if wantLayoutID != "" && layout != wantLayoutID {
@@ -329,9 +364,16 @@ func DecodeGameCoreData(raw []byte, coreID, gameID, wantLayoutID string) (GameCo
 	}, nil
 }
 
+func machineRecordLayout(layoutID string) bool {
+	return layoutID == pc386MachineLayout || layoutID == pcxtMachineLayout || layoutID == machineModelLayout
+}
+
 func validMachineRecordWords(layoutID string, words []uint16) bool {
 	if layoutID == pcxtMachineLayout {
 		return ValidPcxtMachineWords(words)
+	}
+	if layoutID == machineModelLayout {
+		return ValidMachineModelWords(words)
 	}
 	return ValidPc386MachineWords(words)
 }
@@ -339,6 +381,9 @@ func validMachineRecordWords(layoutID string, words []uint16) bool {
 func defaultMachineRecordWords(layoutID string) []uint16 {
 	if layoutID == pcxtMachineLayout {
 		return PcxtMachineDefaults()
+	}
+	if layoutID == machineModelLayout {
+		return MachineModelDefaults()
 	}
 	return Pc386MachineDefaults()
 }
@@ -424,7 +469,7 @@ func (s *Store) WriteCoreData(ctx context.Context, coreID, expectedRev string, p
 
 // ReadGameCoreData reads a per-game machine record (or defaults with Revision="absent") without creating directories.
 func (s *Store) ReadGameCoreData(ctx context.Context, coreID, gameID, wantLayoutID string) (GameCoreDataRecord, error) {
-	if !ValidCoreDataID(coreID) || !protocol.ValidMediaGameID(gameID) || (wantLayoutID != pc386MachineLayout && wantLayoutID != pcxtMachineLayout) {
+	if !ValidCoreDataID(coreID) || !protocol.ValidMediaGameID(gameID) || !machineRecordLayout(wantLayoutID) {
 		return GameCoreDataRecord{}, fmt.Errorf("%w: invalid core-data root or identity", ErrCorruptData)
 	}
 	s.mu.Lock()
@@ -456,7 +501,7 @@ func (s *Store) ReadGameCoreData(ctx context.Context, coreID, gameID, wantLayout
 // WriteGameCoreData atomically updates a per-game machine record with compare-and-swap on expectedRev.
 func (s *Store) WriteGameCoreData(ctx context.Context, coreID, gameID, layoutID, expectedRev string, words []uint16) (GameCoreDataRecord, error) {
 	if !ValidCoreDataID(coreID) || !protocol.ValidMediaGameID(gameID) ||
-		(layoutID != pc386MachineLayout && layoutID != pcxtMachineLayout) ||
+		!machineRecordLayout(layoutID) ||
 		!protocol.ValidCoreDataRevision(expectedRev) {
 		return GameCoreDataRecord{}, ErrState
 	}

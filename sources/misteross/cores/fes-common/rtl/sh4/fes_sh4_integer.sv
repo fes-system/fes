@@ -1,16 +1,19 @@
-// Integer operations that use the extra execution stage. The CPU keeps the
-// decoded instruction and operands stable until retirement.
+// Secondary integer operations. Fixed shifts, compares and lane operations
+// finish in EXECUTE. The split adder and variable shifts need one more edge.
 module fes_sh4_integer (
     input  logic        clk,
     input  logic        capture,
     input  logic [15:0] instruction,
     output logic        recognized,
+    output logic        decode_dt,
+    output logic        direct,
     output logic        use_r0,
     input  logic        execute,
     input  logic [31:0] lhs, rhs,
     input  logic [2:0]  flags,       // M, Q, T
     output logic [31:0] result,
     output logic        write_gpr,
+    output logic        compare_bytes, test_immediate,
     output logic [3:0]  flag_mask,
     output logic [3:0]  flag_value
 );
@@ -24,7 +27,7 @@ module fes_sh4_integer (
 
     kind_t decoded, kind;
     logic is_m, is_q, is_t;
-    logic divide_step, negate, negate_with_carry, decrement, fixed_subtract;
+    logic divide_step, negate, negate_with_carry, fixed_subtract;
     logic subtract, carry_in;
     logic [31:0] left_add, right_add;
     logic unused_low_bit, unused_high_bit;
@@ -32,20 +35,24 @@ module fes_sh4_integer (
     logic [15:0] high_left, high_right;
     logic [32:0] sum;
     logic divide_q;
-    // Shared bidirectional barrel across the existing EXECUTE and
-    // INTEGER_RESULT edges. Reverse for a right shift and complement
-    // around the zero-filling barrel to implement arithmetic sign fill.
-    wire shift_rightward = rhs[31];
-    wire shift_fill = shift_rightward && kind == SHAD && lhs[31];
-    wire [4:0] shift_count = shift_rightward ? 5'd0 - rhs[4:0] : rhs[4:0];
-    logic [31:0] shift_source, shift_partial, shifted_value;
-    logic [2:0] shift_high;
-    logic shift_right_q, shift_fill_q, shift_full_q;
-    wire [31:0] scaled = shift_partial << {shift_high, 2'b0};
-    for (genvar i=0; i<32; i++) begin : shift_direction
-        assign shift_source[i] = (shift_rightward ? lhs[31-i] : lhs[i]) ^ shift_fill;
-        assign shifted_value[i] = (shift_right_q ? scaled[31-i] : scaled[i]) ^ shift_fill_q;
-    end
+    // Select the low or high half of a 64-bit shift for a positive
+    // or negative count. The low three count bits place the operand in
+    // EXECUTE. INTEGER_RESULT only selects a byte-aligned window. The
+    // high word includes the SHAD sign fill even for a count of -32.
+    logic [39:0] shift_partial;
+    logic [2:0] shift_window;
+    wire [63:0] shift_lanes = {{24{shift_partial[39]}}, shift_partial};
+    logic [31:0] shifted_value;
+    always_comb case (shift_window)
+        3'd0: shifted_value = shift_lanes[31:0];
+        3'd1: shifted_value = {shift_lanes[23:0], 8'b0};
+        3'd2: shifted_value = {shift_lanes[15:0], 16'b0};
+        3'd3: shifted_value = {shift_lanes[7:0], 24'b0};
+        3'd4: shifted_value = shift_lanes[63:32];
+        3'd5: shifted_value = shift_lanes[55:24];
+        3'd6: shifted_value = shift_lanes[47:16];
+        default: shifted_value = shift_lanes[39:8];
+    endcase
 
     always_comb begin
         casez (instruction)
@@ -88,21 +95,28 @@ module fes_sh4_integer (
             default: decoded = ILLEGAL;
         endcase
     end
-    // Capture controls with the fetched instruction, ahead of the operand mux.
+    // The prospective decode may be canceled at retirement. Hold the
+    // execution controls until a new operand capture replaces them.
+    assign recognized = decoded != ILLEGAL;
+    assign decode_dt = decoded == DT;
+    // The core captures byte equality and masked zero for every execute.
+    // These two direct instructions select those lanes at writeback.
+    assign compare_bytes = kind == CMP_STR;
+    assign test_immediate = kind == TSTI;
+    assign use_r0 = instruction[15:10] == 6'b110010;
     always_ff @(posedge clk)
         if (capture) begin
             kind <= decoded;
-            recognized <= decoded != ILLEGAL;
-            use_r0 <= instruction[15:10] == 6'b110010; // C8xx through CBxx
+            direct <= decoded inside {DT, CMP_PZ, CMP_PL, CMP_STR, EXTUB, EXTUW, EXTSB, EXTSW,
+                                      SWAPB, SWAPW, XTRCT, TSTI, ANDI, XORI, ORI, ROTL, ROTR,
+                                      ROTCL, ROTCR, SHLL2, SHLR2, SHLL8, SHLR8, SHLL16, SHLR16};
             // The carry setup needs only these opcode fragments, not the
             // encoded kind used by the result mux.
             divide_step <= (instruction & 16'hf00f) == 16'h3004;
             negate <= (instruction & 16'hf00e) == 16'h600a;
             negate_with_carry <= (instruction & 16'hf00f) == 16'h600a;
-            decrement <= (instruction & 16'hf0ff) == 16'h4010;
             fixed_subtract <= (instruction & 16'hf00f) == 16'h300b ||
-                              (instruction & 16'hf00e) == 16'h600a ||
-                              (instruction & 16'hf0ff) == 16'h4010;
+                              (instruction & 16'hf00e) == 16'h600a;
         end
 
     assign is_m = flags[2];
@@ -111,7 +125,7 @@ module fes_sh4_integer (
     assign subtract = fixed_subtract || (divide_step && is_q == is_m);
     assign carry_in = subtract && !(negate_with_carry && is_t);
     assign left_add = divide_step ? {lhs[30:0], is_t} : negate ? 32'b0 : lhs;
-    assign right_add = (decrement ? 32'd1 : rhs) ^ {32{subtract}};
+    assign right_add = rhs ^ {32{subtract}};
     // Share the existing EXECUTE and INTEGER_RESULT clocks between the two
     // carry halves. The low extra bit injects carry without a second adder.
     assign {low_add, unused_low_bit} = {1'b0, left_add[15:0], carry_in} + {1'b0, right_add[15:0], 1'b1};
@@ -120,11 +134,8 @@ module fes_sh4_integer (
             low_saved <= low_add;
             high_left <= left_add[31:16];
             high_right <= right_add[31:16];
-            shift_partial <= shift_source << shift_count[1:0];
-            shift_high <= shift_count[4:2];
-            shift_right_q <= shift_rightward;
-            shift_fill_q <= shift_fill;
-            shift_full_q <= shift_rightward && rhs[4:0] == 0;
+            shift_partial <= {{8{kind == SHAD && lhs[31]}}, lhs} << rhs[2:0];
+            shift_window <= {rhs[31], rhs[4:3]};
         end
     end
     assign {high_add, unused_high_bit} = {1'b0, high_left, low_saved[16]} + {1'b0, high_right, 1'b1};
@@ -141,14 +152,18 @@ module fes_sh4_integer (
         flag_mask = 4'b0000;
         flag_value = 4'b0000;
         case (kind)
-            ADDV, SUBV, NEGC, DT: begin
+            // The main subtractor produces Rn-1 in parallel with this test.
+            DT: begin
+                flag_mask[0] = 1'b1;
+                flag_value[0] = lhs == 32'd1;
+            end
+            ADDV, SUBV, NEGC: begin
                 result = sum[31:0];
                 flag_mask[0] = 1'b1;
                 case (kind)
                     ADDV: flag_value[0] = lhs[31] == rhs[31] && result[31] != lhs[31];
                     SUBV: flag_value[0] = lhs[31] != rhs[31] && result[31] != lhs[31];
-                    NEGC: flag_value[0] = sum[32];
-                    default: flag_value[0] = lhs == 32'd1;
+                    default: flag_value[0] = sum[32];
                 endcase
             end
             NEG_OP: result = sum[31:0];
@@ -158,10 +173,7 @@ module fes_sh4_integer (
                 case (kind)
                     CMP_PZ: flag_value[0] = !lhs[31];
                     CMP_PL: flag_value[0] = !lhs[31] && lhs != 0;
-                    CMP_STR: flag_value[0] = lhs[31:24] == rhs[31:24] ||
-                                             lhs[23:16] == rhs[23:16] ||
-                                             lhs[15:8] == rhs[15:8] || lhs[7:0] == rhs[7:0];
-                    default: flag_value[0] = (lhs & rhs) == 0;
+                    default: flag_value[0] = 1'b0;
                 endcase
             end
             DIV0U, DIV0S: begin
@@ -187,16 +199,14 @@ module fes_sh4_integer (
             SWAPB: result = {rhs[31:16], rhs[7:0], rhs[15:8]};
             SWAPW: result = {rhs[15:0], rhs[31:16]};
             XTRCT: result = {rhs[15:0], lhs[31:16]};
-            ANDI: result = lhs & rhs;
-            XORI: result = lhs ^ rhs;
-            ORI: result = lhs | rhs;
+            // The core shares its truth table and shifts for the data.
+            // Rotations still update T here, including both carry forms.
+            ANDI, XORI, ORI: result = 0;
             ROTL, ROTCL: begin
-                result = {lhs[30:0], kind == ROTCL ? is_t : lhs[31]};
                 flag_mask[0] = 1'b1;
                 flag_value[0] = lhs[31];
             end
             ROTR, ROTCR: begin
-                result = {kind == ROTCR ? is_t : lhs[0], lhs[31:1]};
                 flag_mask[0] = 1'b1;
                 flag_value[0] = lhs[0];
             end
@@ -206,7 +216,7 @@ module fes_sh4_integer (
             SHLR8: result = lhs >> 8;
             SHLL16: result = lhs << 16;
             SHLR16: result = lhs >> 16;
-            SHAD, SHLD: result = shift_full_q ? {32{shift_fill_q}} : shifted_value;
+            SHAD, SHLD: result = shifted_value;
             default: write_gpr = 1'b0;
         endcase
     end

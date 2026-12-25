@@ -250,6 +250,10 @@ func (p *programService) setupStandardCore(
 			layout = computer.PcxtMachineLayout
 			defaults = computer.PcxtMachineDefaults()
 			canonicalLayoutID = cg.FesComputerInterfacePcxtMachineID
+		case caps&cg.FesComputerCapabilityMachineModel != 0:
+			layout = computer.MachineModelLayout
+			defaults = computer.MachineModelDefaults()
+			canonicalLayoutID = cg.FesComputerInterfaceMachineModelID
 		case caps&cg.FesComputerCapabilityPc386Machine != 0:
 			layout = computer.Pc386MachineLayout
 			defaults = computer.Pc386MachineDefaults()
@@ -291,7 +295,7 @@ func (p *programService) setupStandardCore(
 				p.dataGameID = p.launchOptions.GameID
 				p.dataLayoutID = canonicalLayoutID
 				p.dataRevision = rev
-			} else if p.launchOptions == nil && (canonicalLayoutID == cg.FesComputerInterfacePcxtMachineID || canonicalLayoutID == cg.FesComputerInterfacePc386MachineID) {
+			} else if p.launchOptions == nil && (canonicalLayoutID == cg.FesComputerInterfacePcxtMachineID || canonicalLayoutID == cg.FesComputerInterfaceMachineModelID || canonicalLayoutID == cg.FesComputerInterfacePc386MachineID) {
 				saveKey := p.machineSaveKey(program.identity)
 				words := defaults
 				if loaded, ok, loadErr := p.store.LoadMachineWords(ctx, saveKey, int(layout.WordCount)); loadErr == nil && ok {

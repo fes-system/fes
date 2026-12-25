@@ -53,13 +53,16 @@ module fes_sh7091 #(
     output logic        irq_ack,
     output logic        mem_valid,
     output logic        mem_lock,
-    output logic        mem_sq, mem_read_line, sq_posted,
+    output logic        mem_sq, mem_read_line, mem_dma_line, sq_posted,
     output logic [3:0]  mem_rmask,
-    input  logic        mem_ready,
+    input  logic        mem_ready, mem_post_ready,
     output logic [31:0] mem_addr,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
-    input  logic        mem_rvalid, mem_r_last,
+    output logic [14:0] mem_preview,
+    output logic [223:0] mem_victim,
+    input logic mem_rvalid, mem_r_last, mem_pair,
+    input logic [31:0] mem_first,
     input  logic [31:0] mem_rdata,
     output logic [1:0]  refresh_irq,
     output logic [1:0]  sdram_command,
@@ -109,11 +112,13 @@ module fes_sh7091 #(
     logic [31:0] sci_rdata, scif_rdata, dma_rdata;
     logic [31:0] cpu_addr, cpu_wdata, dma_addr, dma_wdata, dmac_rdata, capture_value;
 
-    // Only the local decoders use the predecoded page. Preserve bits 23:18
-    // for the device and SDRAM mode selects and all twelve offset bits.
-    // The external bus and DMA always retain the original addresses.
-    logic cpu_io_page;
-    wire [31:0] local_addr = {{8{cpu_io_page}}, cpu_addr[23:18], 6'b0, cpu_addr[11:0]};
+    // RTC, TMU and SCIF use the upper half of their 1 MiB pages.
+    // Only the BSC uses the mode window selector and full SDRAM offset.
+    // Keep the original address on the external bus and DMA.
+    logic [1:0] cpu_io_page;
+    wire [31:0] local_addr = {{8{cpu_io_page[0]}}, cpu_addr[23:20], 12'b0, cpu_addr[7:0]};
+    wire [31:2] upper_addr = {{8{cpu_io_page[1]}}, cpu_addr[23:20], 12'h800, cpu_addr[7:2]};
+    wire [31:2] bsc_addr = {local_addr[31:19], cpu_addr[18], 6'b0, cpu_addr[11:2]};
 
     logic sleeping, standby_wake, standby_ready, oscillator_enabled;
     logic cpg_select, cpg_rvalid, sci_stop, scif_stop;
@@ -180,7 +185,9 @@ module fes_sh7091 #(
     assign soul_cpu_details = {DOUBLE_CPU_CLOCK ? detail_older : 3'd0, detail_previous};
 `endif
 
-    fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
+    logic [3:0] sq_tap_index;
+    logic [31:0] sq_tap_data;
+    fes_sh4 #(.POST_TA_SQ(POST_TA_SQ), .RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
               .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE),
               .STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) cpu (
 `ifdef FES_DC_GAPC_DIAGNOSTIC
@@ -192,10 +199,12 @@ module fes_sh7091 #(
         .sleeping, .standby, .standby_wake(core_events[0]), .standby_ready,
         .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
         .mem_valid(core_valid), .mem_ready(bus_edge && (local_ready || cpu_ext_ready)),
+        .sq_tap_index, .sq_tap_data, .sq_draining(sq_posted), .sq_bus_edge(bus_edge),
         .mem_sq_ready(bus_edge && cpu_ext_ready), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
-        .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_io_page(cpu_io_page), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata),
-        .mem_read_line(cpu_read_line), .mem_r_last,
-        .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
+        .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_io_page(cpu_io_page), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata), .mem_victim, .mem_preview,
+        .mem_read_line(cpu_read_line), .mem_r_last(bus_edge && mem_r_last),
+        .mem_rvalid(bus_edge ? cpu_rvalid : cpu_ext_rvalid && mem_pair),
+        .mem_rdata(bus_edge ? cpu_rdata : mem_first),
 `ifdef FES_DC_LEAN_TELEMETRY
         .mvc_pc, .mvc_gate, .soul_cpu_sample, .soul_cpu_detail,
 `endif
@@ -204,7 +213,9 @@ module fes_sh7091 #(
 
 `ifdef VERILATOR
     assert property (@(posedge core_clk) core_valid |->
-        cpu_io_page == (&cpu_addr[31:24] && ~|cpu_addr[17:12]));
+        cpu_io_page == {&cpu_addr[31:24] && cpu_addr[19:8] == 12'h800,
+                         (&cpu_addr[31:24] && ~|cpu_addr[19:8]) ||
+                         cpu_addr[31:12] inside {20'hff900, 20'hff940}});
 `endif
 
     // SH-4 on-chip performance counters. Software reads high/low/high to
@@ -246,7 +257,7 @@ module fes_sh7091 #(
     end
 
     fes_sh7091_bsc bsc (
-        .clk, .reset(peripheral_reset), .power_reset, .bus_tick(bus_tick && !standby), .request(cpu_valid), .address(local_addr[31:2]),
+        .clk, .reset(peripheral_reset), .power_reset, .bus_tick(bus_tick && !standby), .request(cpu_valid), .address(bsc_addr),
         .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata), .selected(bsc_select),
         .rvalid(bsc_rvalid), .port_enable(gpio_port_enable), .rdata(bsc_rdata), .refresh_irq, .sdram_command,
         .sdram_mode_set, .sdram_mode_address
@@ -269,7 +280,7 @@ module fes_sh7091 #(
 
     fes_sh7091_tmu tmu (
         .clk, .reset(peripheral_reset), .stopped(module_stop[2]), .bus_standby(standby),
-        .peripheral_tick, .rtc_tick(rtc_tmu_tick), .tclk, .request(cpu_valid), .address(local_addr[31:2]),
+        .peripheral_tick, .rtc_tick(rtc_tmu_tick), .tclk, .request(cpu_valid), .address(upper_addr),
         .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata), .selected(tmu_select),
         .rvalid(tmu_rvalid), .rdata(tmu_rdata), .timer_irq, .tclk_output_enable, .capture_dma,
         .capture_ack(capture_ack || capture_accept), .capture_value
@@ -292,15 +303,17 @@ module fes_sh7091 #(
         .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata[15:0]), .selected(intc_select),
         .rvalid(intc_rvalid), .rdata(intc_rdata),
         .ext_level(standby && !oscillator_enabled ? 4'b0 : irq_level), .ext_event(irq_event),
-        .timer_irq(standby ? 4'b0 : timer_irq), .refresh_irq(standby ? 2'b0 : refresh_irq),
+        .timer_irq(standby ? 4'b0 : timer_irq), .refresh_irq,
         .dma_irq(standby || module_stop[4] ? 5'b0 : dma_irq), .rtc_irq,
-        .sci_irq(sci_stop ? 4'b0 : sci_irq), .scif_irq(scif_stop ? 4'b0 : scif_irq),
-        .gpio_irq(gpio_irq && !standby), .watchdog_irq(watchdog_irq && !standby),
+        .sci_irq(module_stop[0] ? 4'b0 : sci_irq), .scif_irq(module_stop[3] ? 4'b0 : scif_irq),
+        .gpio_irq(gpio_irq && !standby), .watchdog_irq,
         .cpu_ack(cpu_irq_ack), .cpu_above_mask(cpu_irq_above_mask),
         .cpu_event(cpu_irq_event), .ext_ack(irq_ack)
     );
 
-    fes_sh7091_dmac dmac (
+    logic dma_line;
+    fes_sh7091_dmac #(.LINE_READS(STREAM_WRAM_REFILL)) dmac (
+        .mem_unit_read(dma_line), .mem_r_last,
         .clk, .reset(peripheral_reset), .nmi(nmi_request),
         .pause(standby || deep_sleep || module_stop[4] || peripheral_restart_pending), .idle(dma_idle), .stopped(module_stop[4]), .reg_request(cpu_valid), .reg_addr(local_addr[31:2]),
         .reg_rmask(cpu_rmask), .reg_wstrb(cpu_wstrb), .reg_wdata(cpu_wdata), .reg_selected(dmac_select),
@@ -328,7 +341,7 @@ module fes_sh7091 #(
 
     fes_sh7091_rtc rtc (
         .clk, .reset(peripheral_reset), .power_reset, .tick(rtc_tick), .stopped(module_stop[1]),
-        .request(cpu_valid), .address(local_addr[31:2]), .rmask(cpu_rmask), .wstrb(cpu_wstrb),
+        .request(cpu_valid), .address(upper_addr), .rmask(cpu_rmask), .wstrb(cpu_wstrb),
         .wdata(cpu_wdata[15:0]), .selected(rtc_select), .rvalid(rtc_rvalid), .rdata(rtc_rdata),
         .irq(rtc_irq), .tmu_tick(rtc_tmu_tick), .clock_out(tclk_output), .oscillator_enabled
     );
@@ -336,7 +349,7 @@ module fes_sh7091 #(
 `ifdef FES_DC_STUB_SERIAL
     // Register stubs: only the CPU reaches them and the DMAC owns no serial beat.
     assign serial_select[0] = local_addr[31:5] == 27'h7ff0000;
-    assign serial_select[1] = local_addr[31:6] == 26'h3ffa000;
+    assign serial_select[1] = upper_addr[31:6] == 26'h3ffa000;
     assign dma_ready = dma_ext_ready;
     assign dma_rvalid = dma_ext_rvalid;
     assign dma_rdata = mem_rdata;
@@ -359,7 +372,7 @@ module fes_sh7091 #(
     // A DMA beat targeting the serial block holds that local register port
     // for one cycle. A CPU request to the same block retries on the next cycle.
     assign serial_select[0] = local_addr[31:5] == 27'h7ff0000;
-    assign serial_select[1] = local_addr[31:6] == 26'h3ffa000;
+    assign serial_select[1] = upper_addr[31:6] == 26'h3ffa000;
     assign serial_grant[0] = dma_valid && dma_serial[0] && !sci_stop && sci_ready[dma_wstrb == 0];
     assign serial_grant[1] = dma_valid && dma_serial[1] && !scif_stop && scif_ready[dma_wstrb == 0];
     assign dma_ready = (|dma_serial) ? (|serial_grant) : dma_ext_ready;
@@ -394,7 +407,7 @@ module fes_sh7091 #(
 
 `endif
     fes_sh7091_bus #(.POST_TA_SQ(POST_TA_SQ)) bus_mux (
-        .clk, .reset, .abort(peripheral_reset), .sq_posted,
+        .clk, .reset, .abort(peripheral_reset), .sq_posted, .sq_tap_index, .sq_tap_data,
         .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq, .cpu_read_line,
         .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready), .cpu_rvalid(cpu_ext_rvalid),
 `ifdef FES_DC_STUB_SERIAL
@@ -402,8 +415,8 @@ module fes_sh7091 #(
 `else
         .dma_valid(dma_valid && !(|dma_serial)), .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
 `endif
-        .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid),
-        .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid,
+        .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid), .dma_line, .mem_dma_line,
+        .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_post_ready, .mem_rvalid,
 `ifdef FES_DC_GAPC_DIAGNOSTIC
         .trace_cpu_owner,
 `endif
@@ -412,6 +425,11 @@ module fes_sh7091 #(
 
 `ifdef FES_DC_GAPC_DIAGNOSTIC
     assign trace_gap_cpu_abort = (|watchdog_reset) || peripheral_restart;
+`endif
+`ifdef VERILATOR
+    assert property (@(posedge core_clk) core_valid && bsc_select |-> bsc_addr == cpu_addr[31:2]);
+    assert property (@(posedge core_clk) core_valid && local_select && !bsc_select |->
+        (cpu_addr[19] ? upper_addr : local_addr[31:2]) == cpu_addr[31:2]);
 `endif
     assign local_select = pm_select || bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);
 `ifdef FES_DC_STUB_SERIAL

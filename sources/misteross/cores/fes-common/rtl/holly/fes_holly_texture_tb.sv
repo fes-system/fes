@@ -45,6 +45,8 @@ module fes_holly_texture_tb;
     logic unused_dividing;
     logic [4:0] unused_trace_bin;
     fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (
+        .discard_parity(2'b00), .single_word_grant(texture_write),
+        .region_offer(1'b0), .texture_offer(1'b0), .region_line_tag('0),
         .bin_unretired(1'b0),
         .dual_enable(1'b0), .second_ready(1'b0), .second_valid(), .second_address(),
         .opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .scene_pack_data(), .scene_pack_mask(), .*);
@@ -565,7 +567,8 @@ module fes_holly_texture_tb;
             else $fatal(1,"TSP %h produced %h expected %h",tsp,pixels[1][1],expected_pixel);
     endtask
 
-    task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel);
+    task automatic check_accumulators(input logic [31:0] tsp, input logic [15:0] expected_pixel,
+                                     input bit populate_secondary = 1);
         // Seed the primary accumulator with alpha 128. Equal depth lets
         // every following pass operate on the same pixels, in list order.
         uniform_texel = 1;
@@ -581,7 +584,7 @@ module fes_holly_texture_tb;
         packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h8040ff00,0});
         packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h8040ff00,0});
         packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h8040ff00,0});
-        for (int i = 0; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
+        for (int i = populate_secondary ? 0 : 2; i < (tsp[31:24] == 8'h96 ? 3 : 1); ++i) begin
             logic [31:0] control, tint;
             control = tsp;
             tint = 32'hff470000;
@@ -601,8 +604,9 @@ module fes_holly_texture_tb;
         packet('{default:0});
         render_frame();
         uniform_texel = 0;
-        assert (pixels[1][1] == expected_pixel && pixels[31][31] == 0)
-            else $fatal(1,"accumulator TSP %h got %h expected %h",tsp,pixels[1][1],expected_pixel);
+        for (int x = 0; x < 4; ++x)
+            assert (pixels[1][x] == expected_pixel && pixels[31][31] == 0)
+                else $fatal(1,"accumulator TSP %h x=%0d got %h expected %h",tsp,x,pixels[1][x],expected_pixel);
     endtask
 
     task automatic check_sprite_layers();
@@ -975,6 +979,9 @@ module fes_holly_texture_tb;
         check_accumulators(32'h98880040, 16'h63e0);
         check_accumulators(32'h6c9800c0, 16'h67e0);
         check_accumulators(32'h9680e440, 16'ha800);
+        // Read the same quad after a tile clear, before any secondary
+        // writes. Only the green primary contribution should remain.
+        check_accumulators(32'h9680e440, 16'h47e0, 0);
         check_untextured_blend(32'h30580440, 16'h57ff); // ONE/SRCALPHA
         check_untextured_blend(32'h24918440, 16'h67ff); // ONE/ONE
         check_untextured_blend(32'h0c918440, 16'h1be0); // ZERO/INVSRCCOLOR

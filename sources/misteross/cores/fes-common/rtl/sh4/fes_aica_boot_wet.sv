@@ -139,7 +139,14 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
     assign arm_store_line = arm_address[20:4];
     assign g2_store_pending = g2_valid && g2_write && g2_wave;
     assign g2_store_line = g2_address[20:4];
-    assign voice_cache_invalidate = committed_snoop || (WAVE_SERVICE && external_wave_invalidate);
+    // With the external service, its store queue reports the committed
+    // write together with invalidations from the G2 combiner. A local
+    // cache lookup never contributes to this decision.
+    assign voice_cache_invalidate = WAVE_SERVICE ? external_wave_invalidate : committed_snoop;
+`ifdef VERILATOR
+    always_ff @(posedge clk)
+        if (WET && WAVE_SERVICE && !reset && committed_snoop) assert(external_wave_invalidate);
+`endif
 
     wire audio_wave_valid = !reset && (state == WAVE || state == MIX_WAVE);
     wire audio_wave_write = state != MIX_WAVE && write_access;
@@ -439,7 +446,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
             .wave_valid(mixer_request), .wave_word(mixer_word),
             .wave_ready(accept_local_voice || (state == MIX_WAVE && audio_wave_ready)),
             .wave_data(accept_local_voice ? local_voice_data : wave_rdata),
-            .wave_write_done(committed_snoop || (WAVE_SERVICE && external_wave_invalidate)), .wave_write_word(snoop_word),
+            .wave_write_done(voice_cache_invalidate), .wave_write_word(snoop_word),
             .begin_frame(wet_begin),.prefetch(wet_prefetch),.accumulate(wet_accumulate),
             .finish_frame(wet_finish),.send_lane(wet_lane),.send(wet_send),
             .pre_master_l(dry_pre_l),.pre_master_r(dry_pre_r),.frame_master(dry_master),

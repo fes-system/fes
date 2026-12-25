@@ -12,6 +12,20 @@ import (
 const CoreDataRoot = "/media/fat/fogcast/core-data"
 
 func validateCoreDataShape(raw json.RawMessage) error {
+	if model, err := exactRawObject(raw, []string{"package_id", "core_id", "layout", "mode", "revision", "game_id", "machine_model"}, nil); err == nil {
+		// A fes.machine.model record: the library game and its settings.
+		if err := requireRawKinds(model, map[string]rawKind{"package_id": rawString, "core_id": rawString, "layout": rawObject, "mode": rawString, "revision": rawString, "game_id": rawString, "machine_model": rawObject}); err != nil {
+			return err
+		}
+		settings, err := exactRawObject(model["machine_model"], []string{"model", "memory"}, nil)
+		if err != nil {
+			return err
+		}
+		if err := requireRawKinds(settings, map[string]rawKind{"model": rawUnsigned, "memory": rawUnsigned}); err != nil {
+			return err
+		}
+		return validateSupportedInterfaceShape(model["layout"])
+	}
 	if pcxt, err := exactRawObject(raw, []string{"package_id", "core_id", "layout", "mode", "revision", "game_id", "pcxt_machine"}, nil); err == nil {
 		// A fes.pcxt.machine record: the library game and its settings.
 		if err := requireRawKinds(pcxt, map[string]rawKind{"package_id": rawString, "core_id": rawString, "layout": rawObject, "mode": rawString, "revision": rawString, "game_id": rawString, "pcxt_machine": rawObject}); err != nil {
@@ -62,10 +76,11 @@ type coreDataRequest struct {
 	ExpectedRevision string                `json:"expected_revision,omitempty"`
 	PaddleSpeed      *protocol.PaddleSpeed `json:"paddle_speed,omitempty"`
 	// A per-game record is keyed by its library game; its update carries the
-	// machine or pcxt_machine settings in place of paddle_speed.
-	GameID      string                        `json:"game_id,omitempty"`
-	Machine     *protocol.MachineSettings     `json:"machine,omitempty"`
-	PcxtMachine *protocol.PcxtMachineSettings `json:"pcxt_machine,omitempty"`
+	// machine, pcxt_machine or machine_model settings in place of paddle_speed.
+	GameID       string                         `json:"game_id,omitempty"`
+	Machine      *protocol.MachineSettings      `json:"machine,omitempty"`
+	PcxtMachine  *protocol.PcxtMachineSettings  `json:"pcxt_machine,omitempty"`
+	MachineModel *protocol.MachineModelSettings `json:"machine_model,omitempty"`
 }
 
 func (client *Client) InspectCoreData(ctx context.Context, path, id, root string) (Protocol2Response, error) {
@@ -148,9 +163,10 @@ func (r *Runtime) coreDataOperation(ctx context.Context, size int64, body io.Rea
 	// A machine record is per library game; Pong's is per core.
 	pc386 := protocol.DeclaresPc386Machine(staged.Descriptor)
 	pcxt := protocol.DeclaresPcxtMachine(staged.Descriptor)
-	machine := pc386 || pcxt
+	model := protocol.DeclaresMachineModel(staged.Descriptor)
+	machine := pc386 || pcxt || model
 	if machine != (gameID != "") ||
-		(update != nil && (pc386 != (update.Machine != nil) || pcxt != (update.PcxtMachine != nil))) {
+		(update != nil && (pc386 != (update.Machine != nil) || pcxt != (update.PcxtMachine != nil) || model != (update.MachineModel != nil))) {
 		return result, &protocol.APIError{Code: protocol.CodeBadRequest, Message: "core data request does not match the package's record", Phase: "request"}
 	}
 	var response Protocol2Response
@@ -164,6 +180,16 @@ func (r *Runtime) coreDataOperation(ctx context.Context, size int64, body io.Rea
 			response, err = games.InspectMachineCoreData(ctx, staged.Directory, id, CoreDataRoot, gameID)
 		} else {
 			response, err = games.UpdatePcxtMachineSettings(ctx, staged.Directory, id, CoreDataRoot, gameID, update.ExpectedRevision, *update.PcxtMachine)
+		}
+	case model:
+		games, ok := r.control.(protocol2MachineDataControl)
+		if !ok {
+			return result, unsupportedOperationError()
+		}
+		if update == nil {
+			response, err = games.InspectMachineCoreData(ctx, staged.Directory, id, CoreDataRoot, gameID)
+		} else {
+			response, err = games.UpdateMachineModelSettings(ctx, staged.Directory, id, CoreDataRoot, gameID, update.ExpectedRevision, *update.MachineModel)
 		}
 	case pc386:
 		games, ok := r.control.(protocol2MachineDataControl)

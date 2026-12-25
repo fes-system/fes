@@ -215,6 +215,14 @@ func (a *App) openSettingsLocked() {
 		return
 	}
 	hasGameOptions := a.refreshCoreProfilesLocked()
+	a.machineSettings.wanted = ""
+	if a.machineSettingsAvailableLocked() {
+		if d := a.detailPlayLocked(); d.GameID != "" {
+			if _, ok := a.machineSchemaLocked(d.CoreID); ok {
+				a.machineSettings.wanted, hasGameOptions = d.GameID, true
+			}
+		}
+	}
 	a.closeDetailLocked()
 	a.settingsOpen = true
 	a.settingsScopeChanged = false
@@ -424,6 +432,8 @@ func (a *App) handleSettingsLocked(cmd Command) {
 	if a.settingsSection == settingsSectionCoreOptions {
 		if a.coreProfiles.provider != nil {
 			a.handleCoreProfilesLocked(cmd, id)
+		} else if a.machineSettingsAvailableLocked() {
+			a.handleMachineSettingsLocked(cmd, id)
 		} else {
 			a.handleLiveCoreOptionsLocked(cmd, id)
 		}
@@ -553,7 +563,9 @@ func (a *App) openSettingsSectionLocked(id string) {
 	if id == settingsSectionUpdates && !a.updatesLoading {
 		a.refreshSettingsUpdatesLocked(false)
 	}
-	if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
+	if id == settingsSectionCoreOptions && a.machineSettingsAvailableLocked() {
+		a.openMachineSettingsLocked()
+	} else if id == settingsSectionCoreOptions && a.coreProfiles.provider == nil {
 		a.refreshCoreOptionsLocked()
 	}
 	if id == settingsSectionStorage {

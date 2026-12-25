@@ -615,6 +615,7 @@ SHARED_RTL = {
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
+    'fes_machine_model.sv': ('zx81', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
@@ -863,6 +864,8 @@ def fpga_cores(path):
             return ('pcxt', 'pc286'), 'PC/XT DOS disk and PC286 real-mode bootstrap fixture'
         if parts[1:4] == ('fes-pcxt', 'rtl', 'pcxt_machine_settings.sv'):
             return ('pcxt', 'pc386'), 'PC/XT machine settings RTL and shared storage exchange suite'
+        if parts[1:] == ('fes-common', 'sim', 'machine_model_tb.sv'):
+            return ('zx81',), 'family model setting bench, run with the ZX81 simulations'
         if parts[1:4] == ('fes-pc386', 'firmware', 'fes_at'):
             return ('pc286', 'pc386', 'pcp5'), 'Shared FES AT and VGA firmware'
         if parts[1] == 'fes-pc386' and parts[2:] in (

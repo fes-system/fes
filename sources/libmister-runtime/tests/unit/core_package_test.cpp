@@ -1494,6 +1494,18 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
   assert(!CheckDe25StandardComputerContract(static_model).ok());
  }
+ // One core for the family: the same machine with the model as its saved setting.
+ auto family=zx81;family.abi.minor=1;
+ family.interfaces.push_back({"fes.persistence.words",1,0,true});
+ auto no_layout=family;assert(!CheckDe25StandardComputerContract(no_layout).ok());
+ family.interfaces.push_back({"fes.machine.model",1,0,true});
+ assert(CheckDe25StandardComputerContract(family).ok());
+ assert(CheckCoreCompatibility(family,NativePlatform::de25_nano).ok());
+ VersionedContract layout;
+ assert(CorePersistenceLayout(family,&layout).ok()&&layout.id=="fes.machine.model");
+ auto older=family;older.abi.minor=0;assert(!CheckDe25StandardComputerContract(older).ok());
+ auto two=family;two.interfaces.push_back({"fes.pcxt.machine",1,0,true});
+ assert(!CheckDe25StandardComputerContract(two).ok()&&!CorePersistenceLayout(two,&layout).ok());
 }
 
 std::string MapDigest(const std::string& bytes)

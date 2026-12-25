@@ -90,9 +90,9 @@ request. With 2:1 interlacing, a render writes only the selected field
 and advances one stride per pair of raster lines. SCALER_CTL bit 18
 selects the second field and FB_W_SOF2 when set. Vertical filtering
 remains unimplemented. The writer uses the low two mask bits to suppress the
-first and last byte of a clipped halfword. Address, payload, last lane and
-mask stay fixed through the final AXI write response. Holly can fill the
-next row in parallel. Even and odd halfword lanes have separate write paths.
+first and last byte of a clipped halfword. The writer can release a row slot after the adapter
+takes the data. A pending response flag delays frame
+completion until the final response. Even and odd halfword lanes have separate write paths.
 Eight 16-bit banks each hold four beats for each of the two row slots.
 A read returns one 128-bit quarter of the published row on the next clock.
 The build slot can update adjacent halfwords in different banks even when
@@ -122,17 +122,18 @@ peripheral models.
 | Work RAM, 16 MiB | `0x0c000000` (mirrored through `0x0fffffff`) | `0x1000000` |
 
 The SH-4 operand cache can request one aligned whole WRAM line using the
-same Bank B port. The adapter streams eight 32-bit replies on consecutive
-100 MHz edges from its held line or one physical 256-bit LPDDR4 reply.
-The 200 MHz CPU samples only the shared bus edges. A non-OK or malformed
-AXI reply ends the stream as an ordinary scalar reply, so the cache can
-request the remaining words individually. DMA and loader writes cannot
-split an accepted line, and existing RAM tag invalidation still applies.
+same Bank B port. The adapter can return a pair of 32-bit words on each
+100 MHz edge from a held line or one 256-bit LPDDR4 reply. The bridge
+delivers one word per 200 MHz core clock. An early terminal reply lets
+the cache request the remaining words individually. Aligned channel 2
+DMA reads can also use a full line, in the original word order.
+DMA and loader writes cannot split an accepted line. Existing RAM tag
+invalidation still applies.
 
-The external-memory Holly system stages two 32-byte SH-4 store-queue
+The external-memory Holly system stages up to 64 32-byte SH-4 store-queue
 packets. The CPU can fill the next packet while Holly drains the current
 one. The selected owner retains its turn through that packet's last
-accepted word. Ordered guest PVR/TA commands wait for both slots to drain,
+accepted word. Ordered guest PVR/TA commands wait for the queue to drain,
 including any packet the CPU has only partially filled.
 Other boards and the private BRAM diagnostic retain the unbuffered path.
 
@@ -164,10 +165,16 @@ The producer checks the TA reset policy and the fixed burst settings.
 Keep the original 200 MHz SH-4 and 100 MHz Holly constraints and the native
 reset, audio and HPS I/O checks for each new placement.
 
+For tightly packed, page-aligned interlaced RGB888 fields, the CPU
+capture path tracks which display pages have changed. It can skip a clean
+repeat only after observing the alternating pages and a completed draw.
+A capture that targets an active draw waits for completion and expires at
+the next field. Other layouts keep the normal cadence. Run
+`make test-frame-export` to check page changes, retries and write snoops.
+
 The City sampler keeps raw four-tap reuse for direct and VQ textures.
 Indexed and YUV422 requests use the full conversion path because a cached
 halfword alone lacks the palette lane or the neighbouring chroma sample.
-The combined profile needs a fresh fit and hardware qualification.
 
 The City profile selects `FES_DC_WRAM_WRITE_GATHER`. An uninterrupted dirty capacity eviction writes all
 eight words in a single 32-byte beat. A competing system request or loader access waits for the accepted

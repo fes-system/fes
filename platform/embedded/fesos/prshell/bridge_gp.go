@@ -764,6 +764,7 @@ func DiscoverPersona(ctx context.Context, gp *BridgeGP, p Persona, windowOpen bo
 			{cg.FesComputerCapabilityMediaPcFloppy, cg.FesComputerInterfaceMediaPcFloppyID, cg.FesComputerInterfaceMediaPcFloppyMajor, cg.FesComputerInterfaceMediaPcFloppyMinor},
 			{cg.FesComputerCapabilityPcxtMachine, cg.FesComputerInterfacePcxtMachineID, cg.FesComputerInterfacePcxtMachineMajor, cg.FesComputerInterfacePcxtMachineMinor},
 			{cg.FesComputerCapabilityKeyboardEvents, cg.FesComputerInterfaceKeyboardEventsID, cg.FesComputerInterfaceKeyboardEventsMajor, cg.FesComputerInterfaceKeyboardEventsMinor},
+			{cg.FesComputerCapabilityMachineModel, cg.FesComputerInterfaceMachineModelID, cg.FesComputerInterfaceMachineModelMajor, cg.FesComputerInterfaceMachineModelMinor},
 		}, desc.Interfaces)
 		if caps&cg.FesComputerCapabilityMemoryHpsDdr != 0 {
 			desc.Interfaces = append(desc.Interfaces, corepackage.Interface{ID: "fes.fabric.de25-hps-window", Major: 1, Minor: 0, Required: true})

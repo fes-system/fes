@@ -278,6 +278,14 @@ const (
 	FesComputerPcxtMonoTintGreen                        uint32 = 0x1
 	FesComputerPcxtMonoTintAmber                        uint32 = 0x2
 	FesComputerPcxtMonoTintMax                          uint32 = 0x2
+	FesComputerMachineModelTag                          uint32 = 0x5
+	FesComputerMachineModelWordCount                    uint32 = 0x4
+	FesComputerMachineModelModelIndex                   uint32 = 0x0
+	FesComputerMachineModelMemoryIndex                  uint32 = 0x1
+	FesComputerMachineModelReserved0Index               uint32 = 0x2
+	FesComputerMachineModelReserved1Index               uint32 = 0x3
+	FesComputerMachineModelModelMax                     uint32 = 0xf
+	FesComputerMachineModelMemoryMax                    uint32 = 0xf
 	FesComputerWallClockWordCount                       uint32 = 0x4
 	FesComputerWallClockYearWord                        uint32 = 0x0
 	FesComputerWallClockMonthDayWord                    uint32 = 0x1
@@ -389,4 +397,8 @@ const (
 	FesComputerInterfaceMediaAtapiCdMajor               uint16 = 1
 	FesComputerInterfaceMediaAtapiCdMinor               uint16 = 0
 	FesComputerCapabilityMediaAtapiCd                   uint32 = 0x2000000
+	FesComputerInterfaceMachineModelID                         = "fes.machine.model"
+	FesComputerInterfaceMachineModelMajor               uint16 = 1
+	FesComputerInterfaceMachineModelMinor               uint16 = 0
+	FesComputerCapabilityMachineModel                   uint32 = 0x4000000
 )
