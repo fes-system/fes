@@ -75,8 +75,8 @@ interfaces declares ABI 1.1, and a 1.0 manifest declares none. The ATA disk is
 a unit-0 medium and requires `fes.memory.hps-ddr`. The PC floppy
 (`fes.media.pc-floppy`) occupies units 1 and 2 and requires the ATA disk,
 whose Disk operations it shares; it is not a unit-0 medium. The ATAPI CD-ROM
-(`fes.media.atapi-cd`) occupies unit 3 and requires both `fes.media.ata-disk`
-and `fes.memory.hps-ddr`; it is not a unit-0 medium. `fes.persistence.words`
+(`fes.media.atapi-cd`) occupies unit 3 and requires `fes.memory.hps-ddr`, but no
+ATA disk; it is not a unit-0 medium. `fes.persistence.words`
 requires exactly one registered layout, and the only one in this registry is
 `fes.pc386.machine`; each requires the other.
 Expansion interfaces such as `fes.expansion.apple2-bus`,
@@ -670,16 +670,17 @@ way, before the ATA disk. The durable record is `fes.pc386-floppy.image` 1.0
 ## ATAPI CD-ROM
 
 `fes.media.atapi-cd` 1.0 (bit 25) is a secondary-IDE ATAPI CD-ROM drive on
-unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.media.ata-disk` and
-`fes.memory.hps-ddr` and keeps ABI 1.1. Disc data does not pass through
+unit 3 (`FesComputerAtapiCdUnit`). It requires `fes.memory.hps-ddr` and
+keeps ABI 1.1. A core may have it without `fes.media.ata-disk`: the Disk
+operations then have unit 3 alone, and reject the others with `InvalidIndex`. Disc data does not pass through
 `DiskCommit`: the runtime maps `[0x02000000, 0x02500000)`
 (`FesComputerAtapiCdWindowOffset`, `FesComputerAtapiCdWindowBytes`) via an
 uncached read-write window grant and serves MMC-1 commands through the
 `fes.fabric.pc386-atapi-cd` control page and ring.
 
 - **DiskInfo** for unit 3 reports minimum bytes (`2048`), maximum bytes
-  (`943718400`, 900 MiB), chunk `0`, state (`EMPTY=0`, `LOADING=1`,
-  `READY=2`), flags `0`, and wrapping change `epoch` incremented on Commit and
+  (`943718400`, 900 MiB), chunk `0`, state (`EMPTY=1`, `LOADING=2`,
+  `READY=3`), flags `0`, and wrapping change `epoch` incremented on Commit and
   Eject.
 - **DiskControl** accepts `Prepare` (`0`, waits for any in-flight DDR transfer
   in the ATAPI transport to drain), `Commit` (`1`, from `LOADING` to `READY`),
