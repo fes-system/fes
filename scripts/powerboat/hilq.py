@@ -631,6 +631,11 @@ def kit_free(k):
     for p in KITS[k].get("locks") or (KITS[k]["lock"],):
         if lock_held(p, held): return False, f"kit lock held: {p}"
     return True, ""
+def job_fogcast(e, baseline):
+    """fogcast tool for a DE10 core test: the one built with the job's software, or for a core-only job the one built
+    with the baseline host it runs against. Never checked here: hil-core.sh ends NOTSTARTED when the file is missing."""
+    if e["kind"] == "core": return baseline["built_image_release"].partition("/wt/")[0] + "/bin/fogcast"
+    return e["build_dir"] + "/bin/fogcast"
 def manual_job_prs(jobs_dir=None):
     """{PR: job} for live manual lander-watch jobs named <ts>-k<PR>-<tag>: supervisor.pid alive and its
     cmdline names the job dir (guards against pid reuse). Dispatch never starts a run for such a PR:
@@ -918,7 +923,7 @@ def main():
                         "--needs-video", effective_video_mode(e) or "default",
                         kit_arg, n, e["head"], e["build_dir"], str(rd))
             else:
-                runner_env = [f"--setenv=HIL_KIND={e['kind']}"]
+                runner_env = [f"--setenv=HIL_KIND={e['kind']}", f"--setenv=HILQ_FOGCAST_BIN={job_fogcast(e, baseline)}"]
                 if e.get("pc386_lane") == "DE10": runner_env.append("--setenv=HIL_PC386=1")
                 args = ("--collect", "-p", "TimeoutStartSec=0", *runner_env,
                         str(runner), k, n, e["head"], e["build_dir"], str(rd))
