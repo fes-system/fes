@@ -30,19 +30,14 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot'}),
-    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
-    (spectrum, 'plus3', 65536, 'fes.spectrum-plus3', 'spectrum-plus3-firmware',
+    (spectrum, 'spectrum', 163840, 'fes.spectrum', 'spectrum-firmware',
      {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128', 'fes.media.spectrum-snapshot-plus3'}),
-    (spectrum, 'pentagon', 49152, 'fes.pentagon', 'pentagon-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
+      'fes.media.spectrum-disk-trdos', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
+      'fes.media.spectrum-snapshot-plus3', 'fes.persistence.words', 'fes.machine.model'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
-    (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
+    (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
+     {'fes.media.c64-disk', 'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
@@ -50,7 +45,7 @@ PRODUCERS = (spectrum, atari_st, c64, pcxt, pc386)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
 MACHINE_CLOCK = {spectrum: 52222222, atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {spectrum: 0, atari_st: 0, c64: 0, pcxt: 1}
+ABI_MINOR = {spectrum: 1, atari_st: 0, c64: 1, pcxt: 1}
 
 
 class MachineProducerTests(unittest.TestCase):
@@ -439,11 +434,10 @@ class MachineProducerTests(unittest.TestCase):
 
         cases = (
             (atari_st, '520st', (
-                'FX68K 68000 (Jorge Cwik, GPL-3.0-or-later',
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
-            (c64, 'pal', (
+            (c64, 'c64', (
                 'verilog-6502 (Arlet Ottens)',
                 '(C) Arlet Ottens, <arlet@c-scape.nl>',
                 'keep this message, and the copyright notice',
@@ -502,7 +496,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertNotIn(path, c64_inputs)
         for path in c64.SOURCE_NOTICE.verified_paths():
             self.assertNotIn(path, st_inputs)
-        for unaffected, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for unaffected, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
             self.assertNotIn('source', manifest)
 
@@ -515,7 +509,7 @@ class MachineProducerTests(unittest.TestCase):
         assembled = {'repository': repository, 'commit': commit, 'family': 'example',
                      'fes_ref': fes_ref, 'files': [c64.RECIPE]}
         outer.write_text(json.dumps(assembled))
-        fields = json.loads(self.record(c64, 'pal'))
+        fields = json.loads(self.record(c64, 'c64'))
         with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
             c64.MACHINE._source_table(fields, self.root)
         source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
@@ -550,7 +544,7 @@ class MachineProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
             tampered = Path(temp) / 'sources/misteross'
             shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / 'cores/fes-common/rtl/fx68k/LICENSE'
+            licence_path = tampered / 'cores/fes-atari-st/data/GPL-2.0.txt'
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
                 atari_st.manifest(record, payload, root=tampered)
@@ -618,7 +612,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
             self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
             self.assertNotIn('standard_audio_sample', top)
-        for mono_producer, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for mono_producer, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             mono_spec = mono_producer.MACHINE.spec(ROOT)
             top = mono_spec.board.top_after(mono_spec, model)
             self.assertIn('wire [15:0] standard_audio_sample;', top)

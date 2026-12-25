@@ -255,6 +255,58 @@ start:
     repe cmpsw
     mov si, mismatch
     jne fail
+    ; Regression: simulate a CD-ROM driver leaving primary slave (0xB0)
+    ; selected on 0x1F6, then verify INT 13h reset, EDD read, and CHS read.
+    mov si, slave_reset_error
+    mov dx, 0x1f6
+    mov al, 0xb0
+    out dx, al
+    mov ah, 0x00
+    mov dl, 0x80
+    int 0x13
+    jc fail
+    mov dx, 0x1f6
+    mov al, 0xb0
+    out dx, al
+    mov word [0x9000], 0
+    mov si, packet
+    mov ah, 0x42
+    mov dl, 0x80
+    int 0x13
+    mov si, slave_edd_error
+    jc fail
+    mov si, 0x7c00
+    mov di, 0x9000
+    mov cx, 256
+    repe cmpsw
+    mov si, slave_edd_error
+    jne fail
+    mov si, slave_chs_error
+    mov dx, 0x1f6
+    mov al, 0xb0
+    out dx, al
+    mov word [0x9000], 0
+    mov ax, 0x0201
+    mov bx, 0x9000
+    mov cx, 2
+    mov dx, 0x0080
+    int 0x13
+    jc fail
+    mov si, 0x7c00
+    mov di, 0x9000
+    mov cx, 256
+    repe cmpsw
+    mov si, slave_chs_error
+    jne fail
+    ; Regression: INT 4Bh (VDS) must point to a valid IRET stub rather than
+    ; 0000:0000 so UDVD2.SYS does not fault on CD-ROM reads.
+    clc
+    mov ax, 0x8103
+    xor dx, dx
+    int 0x4b
+    mov si, vds_error
+    jc fail
+    mov dl, 0x80
     mov si, invalid
     mov cx, 0                       ; CHS sector zero must be rejected
     mov ax, 0x0201
@@ -342,6 +394,10 @@ geometry: db 'AT FAIL geometry',0
 write_error: db 'AT FAIL write',0
 read_error: db 'AT FAIL read',0
 mismatch: db 'AT FAIL data',0
+slave_reset_error: db 'AT FAIL slave reset',0
+slave_edd_error: db 'AT FAIL slave edd',0
+slave_chs_error: db 'AT FAIL slave chs',0
+vds_error: db 'AT FAIL vds',0
 invalid: db 'AT FAIL bounds',0
 resume_error: db 'AT FAIL resume',0
 passed: db 'AT BIOS PASS',0

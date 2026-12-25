@@ -137,6 +137,7 @@ type programService struct {
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
+	watchdogKick   func() error
 	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
 	wallClockNow   func() time.Time
 	window         *hpswindow.Window
@@ -942,7 +943,32 @@ func (p *programService) configure(ctx context.Context) error {
 	return p.configureTransfer(ctx, p.transfer)
 }
 
+// SetWatchdogKick registers an optional hardware watchdog reload hook called
+// before long EL3 FPGA configuration and MAC acquire transitions.
+func (s *ProgramService) SetWatchdogKick(kick func() error) {
+	if s == nil || s.state == nil {
+		return
+	}
+	p := s.state
+	p.viewMu.Lock()
+	p.watchdogKick = kick
+	p.viewMu.Unlock()
+}
+
+func (p *programService) kickWatchdog() {
+	if p == nil {
+		return
+	}
+	p.viewMu.Lock()
+	kick := p.watchdogKick
+	p.viewMu.Unlock()
+	if kick != nil {
+		_ = kick()
+	}
+}
+
 func (p *programService) configureTransfer(ctx context.Context, transfer *ConfigurationTransfer) error {
+	p.kickWatchdog()
 	clock := newConfigurationClock(p.limits.Now, "native program service")
 	busyDelay := time.Millisecond
 	for {
@@ -950,6 +976,7 @@ func (p *programService) configureTransfer(ctx context.Context, transfer *Config
 		if err := clock.check(ctx, transfer, phase, false); err != nil {
 			return transfer.reject(err)
 		}
+		p.kickWatchdog()
 		done, busy, err := transfer.Advance()
 		if late := clock.check(ctx, transfer, phase, true); late != nil {
 			return transfer.reject(late)

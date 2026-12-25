@@ -10,7 +10,7 @@ module c64_video_sim_top (
  wire [15:0] video_addr;wire [7:0] video_data;
  c64_ram memory(.clk_a(clk_sys),.addr_a(16'd0),.wdata_a(8'd0),.we_a(1'b0),.q_a(),
  .clk_b(clk_sys),.addr_b(video_addr),.q_b(video_data));
- c64_vic vic(.clk_sys(clk_sys),.phi(phi),.pixel_clk(pixel_clk),.reset(reset),
+ c64_vic vic(.clk_sys(clk_sys),.region(2'd0),.phi(phi),.pixel_clk(pixel_clk),.reset(reset),
  .cs(1'b1),.we(we),.reading(reading),.read_sample(read_sample),.addr(addr),.din(din),.dout(vic_dout),.color_cs(1'b1),
  .color_addr(color_addr),.color_din(color_din),.color_we(color_we),.color_dout(),
  .cycle_clock(cycle_clock),.cpu_bus_data(8'd0),.ba_n(),

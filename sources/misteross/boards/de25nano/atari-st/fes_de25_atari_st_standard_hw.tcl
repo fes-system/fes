@@ -21,18 +21,16 @@ foreach file {fes_de25_computer_transport.v sdram_addon_port_de25.v fes_gp_cross
 }
 # The portable machine, mailbox and display sources use SystemVerilog sized
 # casts and typed parameters under a .v name too.
-foreach file {fes_atari_st_core.v fes_firmware_upload.v fes_st_rom_sdram.v
+foreach file {m68000_pkg.sv m68000_ucode.sv m68000_decode.sv m68000_alu.sv
+    m68000_muldiv.sv m68000_bus.sv m68000_de25.sv
+    fes_atari_st_core.v fes_firmware_upload.v fes_st_rom_sdram.v
     fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
     zonx_ay.v
     st_system_de25.sv st_cpu.sv st_machine_de25.sv st_io_de25.sv st_mfp.sv st_acia.sv st_ikbd.sv st_ym2149.sv
     st_ym_filter.sv st_ym_mixer.sv st_ym_mix_rom.sv st_floppy.sv st_floppy_writer.sv
     st_native_low_video_de25.sv st_memory_de25.sv
-    st_media_writer.sv st_media_port.sv fx68k_de25.sv fx68kAlu.sv uaddrPla.sv} {
+    st_media_writer.sv st_media_port.sv} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
-}
-# The 68000 microcode, read by name during elaboration.
-foreach file {microrom.mem nanorom.mem} {
-    add_fileset_file $file OTHER PATH $file
 }
 foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
     add_fileset_file generated/$file VERILOG_INCLUDE PATH generated/$file

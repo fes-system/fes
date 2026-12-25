@@ -321,11 +321,13 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 		if (key_events && std::string(candidate.id) == FesComputerInterfaceKeyboardHidID) continue;
 		if (!De25Declares(descriptor, candidate.id)) return differ();
 	}
-	// A disk unit needs exactly one controller that names its image format,
-	// and the static profile's bus is the ZX81 cassette machine's.
+	// A disk unit needs a controller that names its image format. Two belong
+	// only to a machine whose model setting chooses between them. The static
+	// profile's bus is the ZX81 cassette machine's.
 	const bool plus3 = De25Declares(descriptor, kDe25SpectrumDiskPlus3InterfaceID);
 	const bool trdos = De25Declares(descriptor, kDe25SpectrumDiskTrdosInterfaceID);
-	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos) return differ();
+	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && !plus3 && !trdos) return differ();
+	if (plus3 && trdos && !De25Declares(descriptor, FesComputerInterfaceMachineModelID)) return differ();
 	if (static_profile && !De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeID)) return differ();
 	const bool firmware = DeclaresFirmwareUpload(descriptor);
 	const bool format_ok = static_profile ? descriptor.format == 5u :

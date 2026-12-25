@@ -268,7 +268,7 @@ class Boot {
         // also include the first word's legitimate two-cycle RAM alignment.
         auto *root = dut.rootp;
         if (!dut.reset_sys && dut.debug_cpu_tick &&
-            root->st_boot_memory_sim_top__DOT__system__DOT__machine__DOT__cpu__DOT__cpu__DOT__busControl__DOT__busPhase == 5 &&
+            root->st_boot_memory_sim_top__DOT__system__DOT__machine__DOT__cpu__DOT__cpu__DOT__bus__DOT__phase == 6 &&
             root->st_boot_memory_sim_top__DOT__system__DOT__machine__DOT__target == 1 &&
             root->st_boot_memory_sim_top__DOT__system__DOT__machine__DOT__writing &&
             root->st_boot_memory_sim_top__DOT__system__DOT__machine__DOT__address >= 0x6f600 &&

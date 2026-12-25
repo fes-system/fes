@@ -1,6 +1,7 @@
 # DE25 standard Commodore 64
 
-This lane brings the FES PAL Commodore 64 to the DE25-Nano on the managed
+This lane brings the FES Commodore 64, with every model of the DE10 core's
+Model setting, to the DE25-Nano on the managed
 MENU/ZX81 board recipe: the same GHRD, HDMI shell, kernel-owned allocated
 display and atomic computer transport at peripheral offset `0x10300`, through
 the shared machine builder `../machine/board.py` that the Spectrum and Atari
@@ -66,6 +67,8 @@ build:
   the synchronized strobe, so no crossing register feeds another register
   directly. The first Quartus signoff flagged the DE10 shape as four
   insufficiently constrained 1-bit transfers (CDC-50002).
+- The MOS8580 op-amp tables (`c64_sid_8580_lookup.sv`) become inferred block
+  ROMs with the same registered read.
 - The shared transport is sliced out of the ZX81 computer file.
 
 The opt-in reSID filter chain (`RESID_FILTER`, off in the package) uses
@@ -89,13 +92,16 @@ make build QUARTUS_ROOTDIR=/absolute/altera_pro/26.3 \
 `sim` assembles the open diagnostic firmware (without its cartridge stages,
 since the sockets are vacant) and the synthetic D64, then drives the
 component's Avalon computer slave on three unrelated clocks. It checks
-identity and capabilities (`0x204f`), that execution cannot be released
+identity and capabilities (`0x304f`), that the Model setting refuses an unknown
+model, that execution cannot be released
 without firmware, a wrong size and a wrong CRC, every stored firmware byte in
 each region, every byte of the D64 committed through the mailbox (a 7-byte
 first chunk puts later pairs at odd addresses) into a logical SDRAM model,
 joystick and keyboard input, the diagnostic running to its PASS
 stage (CPU, CIA timers and interrupts, SID audio and the native 1541 reading
-the committed disk), and that a hold keeps the firmware and disk. It then runs the DE10 frame-store bench against the derived store:
+the committed disk), that a hold keeps the firmware and disk, and that the
+captured frame has the model's height and palette. It runs the PAL C64 and the
+NTSC C64C. It then runs the DE10 frame-store bench against the derived store:
 page handoff at three producer rates, reader coherence and every stored
 address. The HPS, scanout memory master, PLLs, SDRAM pad timing and HDMI are not modeled.
 
@@ -109,4 +115,3 @@ clean committed source and an output directory that does not exist.
 - The audio-clock review uses `de25-machine-pll-audio-clocks-v1`, which is
   unreviewed (shared with the Spectrum and Atari ST).
 - Linkable cartridge cards and the expansion socket.
-- The C64 NTSC model, which the DE10 does not build either.

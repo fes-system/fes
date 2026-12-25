@@ -50,7 +50,7 @@ def source_roots() -> set[str]:
         "boards/de25nano/shared-rtl/generated/fes_firmware_upload.vh",
         "cores/fes-common/generated/fes_computer.vh",
         "cores/fes-common/rtl/fes_hps_ddr_guard.v",
-        "cores/fes-common/rtl/fx68k",
+        "cores/fes-common/rtl/m68000",
         "cores/fes-atari-st/rtl",
         "cores/fes-common/rtl/ay/zonx_ay.v",
     }
@@ -105,7 +105,7 @@ def stage_sources(project: Path, output: Path) -> str:
     dst.mkdir(parents=True, exist_ok=True)
     st_derive = load(BOARD / "atari-st/derive.py", "explore_atari_st_derive")
     st_rtl = ROOT / "sources/misteross/cores/fes-atari-st/rtl"
-    fx_dir = ROOT / "sources/misteross/cores/fes-common/rtl/fx68k"
+    cpu_dir = ROOT / "sources/misteross/cores/fes-common/rtl/m68000"
 
     sys_derived, _ = st_derive.retarget_system((st_rtl / "st_system.sv").read_bytes())
     (dst / "st_system.sv").write_bytes(retarget_atari_st_system_100mhz(sys_derived))
@@ -113,8 +113,8 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "st_machine.sv").write_bytes(retarget_atari_st_machine_hps_ddr(mach_derived))
     io_derived, _ = st_derive.retarget_io((st_rtl / "st_io.sv").read_bytes())
     (dst / "st_io.sv").write_bytes(retarget_atari_st_io_100mhz(io_derived))
-    cpu_derived, _ = st_derive.retarget_cpu((fx_dir / "fx68k.sv").read_bytes())
-    (dst / "fx68k.sv").write_bytes(cpu_derived)
+    cpu_derived, _ = st_derive.retarget_cpu((cpu_dir / "m68000.sv").read_bytes())
+    (dst / "m68000.sv").write_bytes(cpu_derived)
     low_derived, _ = st_derive.retarget_native_low_stream((st_rtl / "st_native_low_video.sv").read_bytes())
     (dst / "st_native_low_video.sv").write_bytes(low_derived)
     pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
@@ -123,16 +123,15 @@ def stage_sources(project: Path, output: Path) -> str:
     )
     (dst / "fes_hps_ddr_guard.v").write_bytes(guard_derived)
 
-    # Quartus reads 68000 microcode/nanocode ROM images by bare filename during elaboration.
-    for mem_name in ("microrom.mem", "nanorom.mem"):
-        shutil.copyfile(fx_dir / mem_name, dst / mem_name)
-        shutil.copyfile(fx_dir / mem_name, project / mem_name)
-
     for rel in (
         ROOT / "sources/misteross/cores/fes-common/generated/fes_computer.vh",
         BOARD / "shared-rtl/generated/fes_firmware_upload.vh",
-        fx_dir / "fx68kAlu.sv",
-        fx_dir / "uaddrPla.sv",
+        cpu_dir / "m68000_pkg.sv",
+        cpu_dir / "m68000_ucode.sv",
+        cpu_dir / "m68000_decode.sv",
+        cpu_dir / "m68000_alu.sv",
+        cpu_dir / "m68000_muldiv.sv",
+        cpu_dir / "m68000_bus.sv",
         st_rtl / "st_cpu.sv",
         st_rtl / "st_mfp.sv",
         st_rtl / "st_acia.sv",
@@ -165,12 +164,17 @@ def stage_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
         'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name MAX_FANOUT 256 -to "slot_inst|machine_reset"',
-        'set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to "slot_inst|system|machine|cpu|cpu|excUnit|alu|row[*]"',
+        'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|machine|cpu|cpu"',
+        'set_instance_assignment -name ALLOW_SYNCH_CTRL_USAGE OFF -to "slot_inst|system|machine|cpu|cpu"',
     ]
     for sv in (
-        "fx68kAlu.sv",
-        "uaddrPla.sv",
-        "fx68k.sv",
+        "m68000_pkg.sv",
+        "m68000_ucode.sv",
+        "m68000_decode.sv",
+        "m68000_alu.sv",
+        "m68000_muldiv.sv",
+        "m68000_bus.sv",
+        "m68000.sv",
         "st_cpu.sv",
         "st_mfp.sv",
         "st_acia.sv",

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 `include "fes_computer.vh"
 `include "spectrum_bus.vh"
-`include "spectrum_model.vh"
 // ZX Spectrum machine, control, media and capture for a board without linked
-// ROM lanes or an HPS DDR media window (fes.computer 1.0 with
+// ROM lanes or an HPS DDR media window (fes.computer 1.1 with
 // fes.fabric.firmware-upload). The machine sources are the DE10 core's; this
-// replaces its shell. clk_sys is the machine's 52.224 MHz. Firmware arrives
+// replaces its shell. The fes.machine.model setting chooses the 48K, 128K/+2,
+// +2A/+3 or Pentagon 128. clk_sys is the machine's 52.224 MHz. Firmware arrives
 // through the mailbox front end before execution can be released, the tape
-// (media unit 0) and, on the +2A/+3 and the Pentagon, the disk (media unit 1)
-// live in board SDRAM, and the edge sockets are vacant.
+// (media unit 0) and the disk (media unit 1), which the +2A/+3 and the Pentagon
+// read, live in board SDRAM, and the edge sockets are vacant.
 // Complete 50 Hz frames leave as a 720p60 word for the session display.
 // Board wrappers own clocks, HPS transport, the SDRAM controller and pads,
 // HDMI and audio serialization. No FPGA-family primitive belongs here.
@@ -45,22 +45,17 @@ module fes_spectrum_core #(
     input wire [15:0] sdram_readdata,
     input wire sdram_readdatavalid, sdram_writeresponsevalid
 );
-    localparam integer MODEL = `SPECTRUM_MODEL;
-    localparam bit DISK = MODEL == 2 || MODEL == 3;
-`ifdef SPECTRUM_ROM_64K
-    localparam [31:0] FIRMWARE_BYTES = 32'd65536;
-`elsif SPECTRUM_ROM_48K
-    localparam [31:0] FIRMWARE_BYTES = 32'd49152;
-`elsif SPECTRUM_ROM_32K
-    localparam [31:0] FIRMWARE_BYTES = 32'd32768;
-`else
-    localparam [31:0] FIRMWARE_BYTES = 32'd16384;
-`endif
-    wire machine_reset = exec_reset || reset_hold;
+    // Every model's ROMs in one image, in the page order of spectrum_rom.
+    localparam [31:0] FIRMWARE_BYTES = 32'd163840;
+    // Registered, so the machine's resets do not all hang on exec_reset, which
+    // signoff refuses (TMC-20602). derive.py splits it further in the machine.
+    (* preserve, dont_merge *) reg machine_reset = 1'b1;
+    always @(posedge clk_sys) machine_reset <= exec_reset || reset_hold;
     wire [31:0] mailbox_gpo, mailbox_gpi;
-    wire [15:0] firmware_write_addr, firmware_write_data;
+    wire [17:0] firmware_write_addr;
+    wire [15:0] firmware_write_data;
     wire [1:0] firmware_write_enable;
-    fes_firmware_upload #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
+    fes_firmware_upload #(.AW(18), .BYTES(FIRMWARE_BYTES)) firmware (
         .clk(clk_sys), .gpo(gpo), .gpi(gpi),
         .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
         .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
@@ -74,10 +69,15 @@ module fes_spectrum_core #(
     wire [1:0] media_write_enable, unit0_state, unit1_state;
     wire [31:0] unit0_size, unit1_size;
     wire media_write_ready, media_write_unit;
+    wire storage_request, storage_response_valid, storage_response_error, execution_accepted;
+    wire [6:0] storage_opcode;
+    wire [7:0] storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire [3:0] model;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1),
         .ENABLE_SPECTRUM_TAPE(1), .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(CAPTURE_RAW),
-        .ENABLE_SPECTRUM_DISK(DISK),
+        .ENABLE_SPECTRUM_DISK(1), .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
         .ENABLE_MEDIA_BACKPRESSURE(1), .MEDIA_AW(24),
         .UNIT0_MIN(`FES_COMPUTER_SPECTRUM_TAPE_MIN_BYTES),
         .UNIT0_MAX(`FES_COMPUTER_SPECTRUM_TAPE_MAX_BYTES)
@@ -100,9 +100,20 @@ module fes_spectrum_core #(
         .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
-        .execution_accepted()
+        .storage_request(storage_request), .storage_opcode(storage_opcode),
+        .storage_index(storage_index), .storage_argument(storage_argument),
+        .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error),
+        .storage_response_data(storage_response_data),
+        .execution_accepted(execution_accepted)
+    );
+    // Values are named in cores/fes-spectrum/fes/options.json.
+    fes_machine_model #(.MODEL_MAX(4'd3), .MEMORY_MAX(4'd0)) settings (
+        .clk(clk_sys), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+        .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .model(model), .memory()
     );
 
     // Controller port 0 is a Kempston joystick (bit 0 right, 1 left, 2 down,
@@ -132,8 +143,8 @@ module fes_spectrum_core #(
     // SDRAM and the deck reads it back as a byte stream from byte 0, so the
     // stream never leaves unit 0. The disk image is the next 16 MiB (the unit
     // number is the top address bit) and the disk controller reads its tracks
-    // a byte at a time through the fetch port. A model without a disk never
-    // writes unit 1 or fetches.
+    // a byte at a time through the fetch port. A model without a disk drive
+    // never fetches.
     wire tape_stream_enable, tape_stream_valid, tape_stream_take;
     wire [7:0] tape_stream_data;
     wire disk_fetch, disk_fetch_ready;
@@ -146,7 +157,7 @@ module fes_spectrum_core #(
         .stream_enable(tape_stream_enable), .stream_bytes({1'b0, unit0_size[24:0]}),
         .stream_valid(tape_stream_valid), .stream_data(tape_stream_data),
         .stream_take(tape_stream_take),
-        .fetch(DISK && disk_fetch), .fetch_addr({3'b100, disk_fetch_addr}),
+        .fetch(disk_fetch), .fetch_addr({3'b100, disk_fetch_addr}),
         .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data),
         .address(sdram_address), .read(sdram_read), .write(sdram_write),
         .writedata(sdram_writedata), .byteenable(sdram_byteenable),
@@ -173,9 +184,9 @@ module fes_spectrum_core #(
     wire [15:0] pixel_data;
     wire signed [15:0] slot_audio;
     spectrum_machine machine (
-        .clk_sys(clk_sys), .reset(machine_reset), .matrix(matrix), .kempston(kempston),
+        .clk_sys(clk_sys), .reset(machine_reset), .model(model[1:0]), .matrix(matrix), .kempston(kempston),
         .tape_ready(unit0_state == 2'd3), .tape_size(unit0_size[24:0]),
-        .disk_ready(DISK && unit1_state == 2'd3), .disk_size(unit1_size[22:0]),
+        .disk_ready(unit1_state == 2'd3), .disk_size(unit1_size[22:0]),
         .disk_fetch(disk_fetch), .disk_fetch_addr(disk_fetch_addr),
         .disk_fetch_ready(disk_fetch_ready), .disk_fetch_data(disk_fetch_data),
         .tape_stream_enable(tape_stream_enable), .tape_stream_valid(tape_stream_valid),

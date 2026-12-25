@@ -255,6 +255,12 @@ func TestOpenCoreV2AndCartridgePlusRemovable(t *testing.T) {
 	if err := v.GamepadButtons(context.Background(), 0, 0x0190); err != nil {
 		t.Fatalf("GamepadButtons: %v", err)
 	}
+	if err := v.InsertMedia(context.Background(), 0, []byte("CART99"), time.Time{}); !IsInvalidState(err) {
+		t.Fatalf("live insert cartridge unit 0 expected InvalidState, got: %v", err)
+	}
+	if err := v.EjectMedia(context.Background(), 0); !IsInvalidState(err) {
+		t.Fatalf("live eject cartridge unit 0 expected InvalidState, got: %v", err)
+	}
 	if err := v.InsertMedia(context.Background(), 1, []byte("DISKA"), time.Time{}); err != nil {
 		t.Fatalf("hot-swap disk unit 1 while running: %v", err)
 	}
@@ -270,5 +276,68 @@ func TestOpenCoreV2AndCartridgePlusRemovable(t *testing.T) {
 	info0, err := v.MediaInfo(context.Background(), 0)
 	if err != nil || uint32(info0.State) != g.FesCoreMediaStateEmpty {
 		t.Fatalf("unit 0 after eject: %+v err=%v", info0, err)
+	}
+}
+
+type batchedCoreV2IO struct {
+	*fakeCoreV2IO
+	heldBatches int
+	liveBatches int
+}
+
+func (b *batchedCoreV2IO) WithMediaChunkBatch(send func(IO) error) error {
+	b.heldBatches++
+	return send(b.fakeCoreV2IO)
+}
+
+func (b *batchedCoreV2IO) WithLiveMediaChunkBatch(send func(IO) error) error {
+	b.liveBatches++
+	return send(b.fakeCoreV2IO)
+}
+
+func TestCoreV2InsertMediaUsesChunkBatchers(t *testing.T) {
+	raw, _ := hex.DecodeString("0123456789abcdef0011223344556677")
+	var build [16]byte
+	copy(build[:], raw)
+	caps := g.FesCoreCapabilityVideoScanout | g.FesCoreCapabilityStorageRomLoad | g.FesCoreCapabilityStorageRemovable
+	base := &fakeCoreV2IO{caps: caps, build: build, execReset: true, gpi: g.FesCoreSignature}
+	base.units[0].present = true
+	base.units[0].romLoadOnly = true
+	base.units[0].min, base.units[0].max = 4, 1024
+	base.units[0].state = uint16(g.FesCoreMediaStateEmpty)
+	base.units[1].present = true
+	base.units[1].hotSwap = true
+	base.units[1].min, base.units[1].max = 4, 1024
+	base.units[1].state = uint16(g.FesCoreMediaStateEmpty)
+	io := &batchedCoreV2IO{fakeCoreV2IO: base}
+	now := time.Unix(2000, 0)
+	limits := Limits{Timeout: time.Second, MaxPolls: 16, Now: func() time.Time { now = now.Add(time.Microsecond); return now }, Yield: func() {}}
+	v, err := OpenCoreV2(context.Background(), io, limits, CoreV2Identity{Minor: 0, Capabilities: caps, Build: build})
+	if err != nil {
+		t.Fatalf("OpenCoreV2: %v", err)
+	}
+	if err := v.InsertMedia(context.Background(), 0, make([]byte, 64), time.Time{}); err != nil {
+		t.Fatalf("held insert unit 0: %v", err)
+	}
+	if io.heldBatches != 1 || io.liveBatches != 0 {
+		t.Fatalf("expected 1 held batch and 0 live batches, got held=%d live=%d", io.heldBatches, io.liveBatches)
+	}
+	if err := v.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if err := v.InsertMedia(context.Background(), 1, make([]byte, 768), time.Time{}); err != nil {
+		t.Fatalf("live insert unit 1: %v", err)
+	}
+	if io.heldBatches != 1 || io.liveBatches != 2 {
+		t.Fatalf("expected 1 held batch and 2 live batches, got held=%d live=%d", io.heldBatches, io.liveBatches)
+	}
+	if err := v.Hold(context.Background()); err != nil {
+		t.Fatalf("Hold: %v", err)
+	}
+	if err := v.InsertMedia(context.Background(), 0, make([]byte, 16), time.Time{}); err != nil {
+		t.Fatalf("re-held insert unit 0: %v", err)
+	}
+	if io.heldBatches != 2 || io.liveBatches != 2 {
+		t.Fatalf("expected 2 held batches and 2 live batches after Hold, got held=%d live=%d", io.heldBatches, io.liveBatches)
 	}
 }

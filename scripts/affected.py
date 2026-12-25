@@ -615,7 +615,7 @@ SHARED_RTL = {
     'fes_menu_audio_fifo.v': ('application', 'menu'),
     'fes_sn76489.sv': ('coleco', 'sg1000'),
     'fes_z80_ce.sv': COLECO_CONSUMERS,
-    'fes_machine_model.sv': ('zx81', 'pc386'),
+    'fes_machine_model.sv': ('zx81', 'spectrum', 'c64', 'pc386'),
     'fes_computer_mailbox.v': ('apple2', 'c64', 'spectrum', 'atari-st', 'zx81', 'pc286', 'pc386', 'pcp5', 'pcxt'),
     't80pa.v': ('coleco', 'sms'),
     'fes_video_part_direct.v': ('coleco', 'atari-st', 'pcxt'),
@@ -825,7 +825,9 @@ def fpga_cores(path):
             return ('z80',), 'standalone Z80 simulation fixtures'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'm68000'):
-            return ('m68000',), 'shared 68000 and its own tests; no core in fes uses it yet'
+            if parts[2] == 'sim':
+                return ('m68000',), 'shared 68000 tests'
+            return ('m68000', 'atari-st'), 'shared 68000 and its consumers'
         if (len(parts) >= 4 and parts[1] == 'fes-common'
                 and parts[2] in ('rtl', 'sim') and parts[3] == 'riscv'):
             return ('riscv',), 'original RV32I CPU and its fes.riscv consumer'
@@ -889,8 +891,6 @@ def fpga_cores(path):
                 return ('coleco', 'sms'), 'shared TV80 consumers'
             if len(parts) >= 5 and parts[3] == 'cpu6502':
                 return ('apple2', 'c64'), 'shared 6502 consumers'
-            if len(parts) >= 5 and parts[3] == 'fx68k':
-                return ('atari-st',), 'shared 68000 consumer'
             if len(parts) == 4 and parts[3] in SHARED_RTL:
                 return SHARED_RTL[parts[3]], 'shared RTL consumers'
     if len(parts) == 2 and parts[0] == 'scripts':

@@ -23,7 +23,7 @@ static struct fixture {
     uint16_t reg[32], mmd[32], hi, lo;
     unsigned owns, idle, timer_ok, backward, stuck_mdio, running, wrong_mac;
     unsigned writes, phy_writes, timing_writes, restarts, samples, saturations;
-    unsigned withdraw_at, remove_clock_at, revoke_drain_at, omit_swr, freeze_restart;
+    unsigned withdraw_at, remove_clock_at, revoke_drain_at, omit_swr, freeze_restart, retry_pcs;
 } f;
 
 uint64_t phy_us(void)
@@ -83,6 +83,7 @@ static uint16_t reg_read(unsigned r)
         assert(f.mmd[dev] == 3 || f.mmd[dev] == 4);
         return f.mmd[dev] == 3 ? f.lo : f.hi;
     }
+    if (r == 19 && f.retry_pcs && f.restarts < f.retry_pcs) return 2;
     if (r == 10 && f.samples < f.saturations) return 0x3cff;
     if (r == 31) {
         f.samples++;
@@ -229,7 +230,10 @@ static void verify_rejections(void)
     assert(fes_nano_mac_phy_prepare(&p,&guards)==0 && !f.timing_writes);
     assert(fes_nano_mac_phy_retire(&p,&guards)==0 && f.restarts==1 && !f.timing_writes);
     p=reset_fixture(); f.reg[19]=2; f.step=25;
-    assert(fes_nano_mac_phy_prepare(&p,&guards)!=0 && f.us>=25000000 && f.us<30000000);
+    assert(fes_nano_mac_phy_prepare(&p,&guards)!=0 && f.us>=45000000 && f.us<50000000 && f.restarts==3);
+    assert(fes_nano_mac_phy_retire(&p,&guards)==0);
+    p=reset_fixture(); f.retry_pcs=2; f.step=25;
+    assert(fes_nano_mac_phy_prepare(&p,&guards)==0 && f.restarts==2);
     assert(fes_nano_mac_phy_retire(&p,&guards)==0);
     p=reset_fixture(); f.freeze_restart=1;
     assert(fes_nano_mac_phy_prepare(&p,&guards)!=0 && p.timing_changed && f.us>=500000);

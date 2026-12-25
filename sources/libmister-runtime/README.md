@@ -217,15 +217,13 @@ descriptors fits one 64 KiB protocol response.
 
 The same profile admits any machine by the interfaces it declares, not by its
 core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see
-ARCHITECTURE.md). Today's packages are `fes.spectrum` and `fes.spectrum128`
-(the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
-`fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
-the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
-`fes.media.spectrum-disk-trdos` 1.0); every Spectrum model also declares,
-optional as on DE10, the snapshot classes its cassette unit restores:
-`fes.media.spectrum-snapshot` 1.0 on all four, `fes.media.spectrum-snapshot-128`
-1.0 on the 128K, +3 and Pentagon, and `fes.media.spectrum-snapshot-plus3` 1.0
-on the +3, `fes.atari-st` (the shell
+ARCHITECTURE.md). Today's packages are `fes.spectrum` (the shell plus
+`fes.media.spectrum-tape` 2.0, `fes.media.spectrum-disk` 1.0 and the
+`fes.machine.model` 1.0 setting and, optional as on DE10, the controllers that
+name the disk formats, `fes.media.spectrum-disk-plus3` 1.0 and
+`fes.media.spectrum-disk-trdos` 1.0, and the snapshot classes its cassette unit
+restores, `fes.media.spectrum-snapshot`, `-128` and `-plus3` 1.0; a package
+without the setting declares at most one controller), `fes.atari-st` (the shell
 plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.c64` (the shell plus the read-only `fes.media.c64-disk` 1.0) and
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable

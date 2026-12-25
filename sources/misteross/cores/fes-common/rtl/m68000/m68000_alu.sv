@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FES 68000: arithmetic, logic and single-bit shift unit (combinational).
+// FES 68000: arithmetic, logic and single-bit shift unit.
+//
+// The result is one clk behind the operands and two behind op and size; the
+// flags are one clk behind the result. The inputs hold still for a whole step.
 module m68000_alu
     import m68000_pkg::*;
 (
+    input  logic        clk,
     input  aluop_t      op,
     input  logic [1:0]  size,
     input  logic [31:0] a,          // source
@@ -36,16 +40,16 @@ module m68000_alu
 
     // ---------------------------------------------------------------- adder
     logic is_sub, use_x, neg;
-    always_comb begin
-        is_sub = 1'b0;
-        use_x  = 1'b0;
-        neg    = 1'b0;
+    always_ff @(posedge clk) begin
+        is_sub <= 1'b0;
+        use_x  <= 1'b0;
+        neg    <= 1'b0;
         case (op)
-        A_SUB, A_CMP, A_SUBNF: is_sub = 1'b1;
-        A_ADDX: use_x = 1'b1;
-        A_SUBX: begin is_sub = 1'b1; use_x = 1'b1; end
-        A_NEG:  begin is_sub = 1'b1; neg = 1'b1; end
-        A_NEGX: begin is_sub = 1'b1; neg = 1'b1; use_x = 1'b1; end
+        A_SUB, A_CMP, A_SUBNF: is_sub <= 1'b1;
+        A_ADDX: use_x <= 1'b1;
+        A_SUBX: begin is_sub <= 1'b1; use_x <= 1'b1; end
+        A_NEG:  begin is_sub <= 1'b1; neg <= 1'b1; end
+        A_NEGX: begin is_sub <= 1'b1; neg <= 1'b1; use_x <= 1'b1; end
         default: ;
         endcase
     end
@@ -54,7 +58,7 @@ module m68000_alu
     wire [31:0] add_r   = is_sub ? ~add_s : add_s;
     wire        add_ci  = (use_x & x_in) ^ is_sub;
     wire [31:0] sum     = add_l + add_r + {31'd0, add_ci};
-    wire        sum_m   = msb(sum, size);
+    wire        sum_m   = msb(r, size);           // r is the sum when this counts
     wire        l_m     = msb(add_l, size);
     wire        r_m     = msb(add_r, size);
     wire        carry   = ((l_m & r_m) | ((l_m | r_m) & ~sum_m)) ^ is_sub;
@@ -111,50 +115,58 @@ module m68000_alu
     wire [4:0]  bitno = (size == SZ_L) ? a[4:0] : {2'b00, a[2:0]};
     wire [31:0] bitm  = 32'd1 << bitno;
 
-    logic nz_r;     // N and Z follow the result, V and C clear
+    logic [31:0] res;
     always_comb begin
-        nz_r = 1'b0;
-        r    = sum;
-        f    = ccr;
         case (op)
-        A_MOVE:         begin r = a; nz_r = 1'b1; end
-        A_MOVENF:       r = a;
-        A_ADD, A_SUB, A_NEG:
-                        f = {carry, sum_m, zero(sum, size), ovf, carry};
-        A_CMP:          f = {ccr[4], sum_m, zero(sum, size), ovf, carry};
-        A_ADDX, A_SUBX, A_NEGX:
-                        f = {carry, sum_m, zero(sum, size) & ccr[2], ovf, carry};
-        A_AND:          begin r = a & b; nz_r = 1'b1; end
-        A_OR:           begin r = a | b; nz_r = 1'b1; end
-        A_EOR:          begin r = a ^ b; nz_r = 1'b1; end
-        A_NOT:          begin r = ~b;    nz_r = 1'b1; end
-        A_CLR:          begin r = 32'd0; nz_r = 1'b1; end
-        A_ABCD, A_SBCD, A_NBCD: begin
-            r = {24'd0, bcd_res[7:0]};
-            f = {bcd_c, bcd_res[7], (bcd_res[7:0] == 8'd0) & ccr[2], bcd_v, bcd_c};
-        end
-        A_EXTW:         begin r = {b[31:16], {8{b[7]}}, b[7:0]}; nz_r = 1'b1; end
-        A_EXTL:         begin r = {{16{b[15]}}, b[15:0]}; nz_r = 1'b1; end
-        A_SWAP:         begin r = {b[15:0], b[31:16]}; nz_r = 1'b1; end
-        A_BTST:         begin r = b;         f[2] = ~|(b & bitm); end
-        A_BCHG:         begin r = b ^ bitm;  f[2] = ~|(b & bitm); end
-        A_BCLR:         begin r = b & ~bitm; f[2] = ~|(b & bitm); end
-        A_BSET:         begin r = b | bitm;  f[2] = ~|(b & bitm); end
-        A_SCC:          r = {32{cc}};
-        A_TAS: begin
-            r = {24'd0, 1'b1, b[6:0]};
-            f = {ccr[4], b[7], b[7:0] == 8'd0, 2'b00};
-        end
-        A_ASL, A_LSL, A_ROXL, A_ROL, A_ASR, A_LSR, A_ROXR, A_ROR: begin
-            r    = sh_r;
-            f[4] = (sh_en && op != A_ROL && op != A_ROR) ? sh_out : sh_x;
-            f[3] = msb(sh_r, size);
-            f[2] = zero(sh_r, size);
-            f[1] = sh_v | (sh_en && op == A_ASL && (msb(sh_r, size) != msb(b, size)));
-            f[0] = sh_en ? sh_out : sh_c;
-        end
-        default: ;      // A_ADDNF, A_SUBNF
+        A_MOVE, A_MOVENF:       res = a;
+        A_AND:                  res = a & b;
+        A_OR:                   res = a | b;
+        A_EOR:                  res = a ^ b;
+        A_NOT:                  res = ~b;
+        A_CLR:                  res = 32'd0;
+        A_ABCD, A_SBCD, A_NBCD: res = {24'd0, bcd_res[7:0]};
+        A_EXTW:                 res = {b[31:16], {8{b[7]}}, b[7:0]};
+        A_EXTL:                 res = {{16{b[15]}}, b[15:0]};
+        A_SWAP:                 res = {b[15:0], b[31:16]};
+        A_BTST:                 res = b;
+        A_BCHG:                 res = b ^ bitm;
+        A_BCLR:                 res = b & ~bitm;
+        A_BSET:                 res = b | bitm;
+        A_SCC:                  res = {32{cc}};
+        A_TAS:                  res = {24'd0, 1'b1, b[6:0]};
+        A_ASL, A_LSL, A_ROXL, A_ROL, A_ASR, A_LSR, A_ROXR, A_ROR:
+                                res = sh_r;
+        default:                res = sum;      // add, subtract, compare
         endcase
-        if (nz_r) f = {ccr[4], msb(r, size), zero(r, size), 2'b00};
+    end
+
+    // What the flags need besides the result
+    logic bit_z, bcd_cq, bcd_vq;
+    always_ff @(posedge clk) begin
+        r      <= res;
+        bit_z  <= ~|(b & bitm);
+        bcd_cq <= bcd_c;
+        bcd_vq <= bcd_v;
+    end
+
+    wire r_n = msb(r, size);
+    wire r_z = zero(r, size);
+    always_ff @(posedge clk) begin
+        case (op)
+        A_ADD, A_SUB, A_NEG:    f <= {carry, r_n, r_z, ovf, carry};
+        A_CMP:                  f <= {ccr[4], r_n, r_z, ovf, carry};
+        A_ADDX, A_SUBX, A_NEGX: f <= {carry, r_n, r_z & ccr[2], ovf, carry};
+        A_MOVE, A_AND, A_OR, A_EOR, A_NOT, A_CLR, A_EXTW, A_EXTL, A_SWAP:
+                                f <= {ccr[4], r_n, r_z, 2'b00};
+        A_ABCD, A_SBCD, A_NBCD: f <= {bcd_cq, r[7], (r[7:0] == 8'd0) & ccr[2], bcd_vq, bcd_cq};
+        A_BTST, A_BCHG, A_BCLR, A_BSET:
+                                f <= {ccr[4:3], bit_z, ccr[1:0]};
+        A_TAS:                  f <= {ccr[4], b[7], b[7:0] == 8'd0, 2'b00};
+        A_ASL, A_LSL, A_ROXL, A_ROL, A_ASR, A_LSR, A_ROXR, A_ROR:
+                                f <= {(sh_en && op != A_ROL && op != A_ROR) ? sh_out : sh_x, r_n, r_z,
+                                      sh_v | (sh_en && op == A_ASL && (r_n != msb(b, size))),
+                                      sh_en ? sh_out : sh_c};
+        default:                f <= ccr;
+        endcase
     end
 endmodule

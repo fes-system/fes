@@ -64,8 +64,8 @@ func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) co
 
 func TestDE25StandardCoresAdmissionParity(t *testing.T) {
 	cores := DE25StandardCores()
-	if len(cores) != 10 {
-		t.Fatalf("got %d standard cores, want 10", len(cores))
+	if len(cores) != 7 {
+		t.Fatalf("got %d standard cores, want 7", len(cores))
 	}
 	for _, core := range cores {
 		t.Run(core.ID, func(t *testing.T) {

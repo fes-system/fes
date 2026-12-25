@@ -6,12 +6,12 @@
 // open diagnostic firmware is then uploaded, a PZX tape committed in two
 // chunks lands in SDRAM (a byte pair straddling a halfword), the firmware's
 // loader plays it back from SDRAM, and HID and controller state reach the
-// keyboard matrix. On the +2A/+3 and the Pentagon (SPECTRUM_DISK_BETA or
-// SPECTRUM_DISK_UPD765) a disk image committed to media unit 1 lands 16 MiB
+// keyboard matrix. The fes.machine.model setting chooses the model, which
+// runs its own pages of the image. On the +2A/+3 and the Pentagon a disk image committed to media unit 1 lands 16 MiB
 // up without touching the tape, and the drive's header fetch reads it back
 // through the store's fetch port. The scanout slave and its memory master
 // stay idle.
-// argv: firmware image, PZX tape.
+// argv: firmware image, PZX tape, model (0 48K, 1 128K, 2 +3, 3 Pentagon).
 #include "Vfes_de25_spectrum_standard.h"
 #include "Vfes_de25_spectrum_standard___024root.h"
 #include "verilated.h"
@@ -321,31 +321,30 @@ struct Board {
 
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
-    require(argc == 3, "usage: firmware tape");
+    require(argc == 4, "usage: firmware tape model");
+    const unsigned model = static_cast<unsigned>(std::stoul(argv[3]));
+    const bool beta = model == 3, upd765 = model == 2;
     const std::vector<uint8_t> firmware = read_file(argv[1]);
     const std::vector<uint8_t> tape = read_file(argv[2]);
-    require(firmware.size() == 16384 || firmware.size() == 32768 || firmware.size() == 49152 ||
-            firmware.size() == 65536, "no diagnostic firmware");
+    require(firmware.size() == 163840, "no diagnostic firmware");
+    require(model < 4, "no such model");
     require(tape.size() > 16 && tape.size() <= 512, "no diagnostic tape");
 
     Board board;
     auto& core = board.root;
     require(board.ok(1, 0, 0, "magic") == 0x4546, "identity magic");
     require(board.ok(1, 4, 0, "tag") == 4, "ABI tag");
-    require(board.ok(1, 6, 0, "minor") == 0, "ABI minor");
+    require(board.ok(1, 6, 0, "minor") == 1, "ABI minor");
     // video, keyboard, gamepad, audio, spectrum tape (bits 0-3 and 5), the
-    // HPS DDR window (bit 12), the session display (bit 13) and, on a disk
-    // model, the spectrum disk (bit 15).
-#if defined(SPECTRUM_DISK_BETA) || defined(SPECTRUM_DISK_UPD765)
+    // HPS DDR window (bit 12), the session display (bit 13) and the spectrum
+    // disk (bit 15), then persistence and the machine model (bits 17 and 26).
     require(board.ok(1, 7, 0, "capabilities") == 0xb02f, "capability word");
-#else
-    require(board.ok(1, 7, 0, "capabilities") == 0x302f, "capability word");
-#endif
+    require(board.ok(1, 16, 0, "high capabilities") == 0x0402, "high capability word");
     constexpr uint16_t first_build_word = (SPECTRUM_BUILD_3 >> 24) |
                                           ((SPECTRUM_BUILD_3 >> 8) & 0xff00);
     require(board.ok(1, 8, 0, "build") == first_build_word, "build identity");
 
-    // fes.fabric.firmware-upload: exactly the model's ROM, and no release
+    // fes.fabric.firmware-upload: exactly every model's ROMs, and no release
     // without it.
     const uint32_t bytes = static_cast<uint32_t>(firmware.size());
     require(board.ok(kInfo, 0, 0, "bytes") == (bytes & 0xffff), "firmware size");
@@ -385,6 +384,19 @@ int main(int argc, char** argv) {
     require(board.ok(5, 0, 0, "min lo") == 10, "tape minimum");
     require(board.ok(5, 3, 0, "max hi") == 0x100, "tape maximum high");
     require(board.ok(5, 5, 0, "state") == 1, "tape starts empty");
+    // The setting commits while the machine is held; an unknown model is
+    // refused and leaves the 48K.
+    require(board.ok(27, 1, 0, "layout") == 5, "settings layout is not fes.machine.model");
+    const auto choose = [&](unsigned value) {
+        board.ok(24, 0, 1, "settings begin");
+        for (unsigned word = 0; word < 4; ++word) board.ok(26, word, word == 0 ? value : 0, "settings word");
+    };
+    choose(4);
+    board.refused(24, 0, 2, kErrorArgument, "an unknown model");
+    require(core.fes_de25_spectrum_standard__DOT__core__DOT__model == 0, "the model does not start as the 48K");
+    choose(model);
+    board.ok(24, 0, 2, "settings commit");
+    require(core.fes_de25_spectrum_standard__DOT__core__DOT__model == model, "the setting did not choose the model");
     board.ok(2, 0, 1, "release");
     board.refused(kBegin, 0, 0, kErrorState, "firmware header while running");
 
@@ -430,14 +442,9 @@ int main(int argc, char** argv) {
         }
         require(clocks < 8000000, "no tape pilot from SDRAM (" + std::to_string(matched) + " edges)");
     }
-    // Spectrum bank 2 ($8000) is stored bank 1 of three, or bank 2 of eight.
     const uint8_t loaded[4] = {0xa5, 0x3c, 0x81, 0x7e};
     auto ram = [&](unsigned offset) {
-#if SPECTRUM_BANKS == 3
-        return core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__ram__DOT__bank__BRA__1__KET____DOT__mem[offset];
-#else
         return core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__ram__DOT__bank__BRA__2__KET____DOT__mem[offset];
-#endif
     };
     for (uint64_t clocks = 0;; ++clocks) {
         bool done = true;
@@ -447,7 +454,6 @@ int main(int argc, char** argv) {
         board.run_clocks(1);
     }
 
-#if defined(SPECTRUM_DISK_BETA) || defined(SPECTRUM_DISK_UPD765)
     // fes.media.spectrum-disk 1.0, media unit 1: 8 KiB to 2,834,432 bytes.
     // The image is an 8 KiB header-only raw track disk: byte 8 is 14, which
     // the drive reads as 16 KiB slots, and byte 7 has no launch flag, so the
@@ -460,12 +466,11 @@ int main(int argc, char** argv) {
     disk[7] = 0;
     disk[8] = 14;
     require(tape.size() > 8 && tape[8] != 14, "the tape's byte 8 must differ from the disk's");
-#if defined(SPECTRUM_DISK_BETA)
-    auto& big_slots = core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__beta__DOT__disk__DOT__drives__DOT__big_slots;
-#else
-    auto& big_slots = core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__upd765__DOT__disk__DOT__drives__DOT__big_slots;
-#endif
-    require(!big_slots, "the drive read a header before a disk was committed");
+    const auto big_slots = [&] {
+        return core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__beta__DOT__drives__DOT__big_slots ||
+               core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__upd765__DOT__drives__DOT__big_slots;
+    };
+    require(!big_slots(), "a drive read a header before a disk was committed");
     const uint32_t disk_crc = crc32(disk);
     board.ok(6, 4, disk.size() & 0xffff, "disk begin total");
     board.ok(6, 5, disk.size() >> 16, "disk begin total high");
@@ -485,11 +490,12 @@ int main(int argc, char** argv) {
         require(board.sdram.byte(0x1000000 + i) == disk[i], "disk SDRAM byte " + std::to_string(i) + " differs");
     for (size_t i = 0; i < tape.size(); ++i)
         require(board.sdram.byte(i) == tape[i], "the disk overwrote tape byte " + std::to_string(i));
-    for (uint64_t clocks = 0; !big_slots; ++clocks) {
-        require(clocks < 200000, "the drive did not read the disk header through the fetch port");
-        board.run_clocks(1);
-    }
-#endif
+    // Only the selected model's drive reads the disk.
+    for (uint64_t clocks = 0; clocks < 200000 && !big_slots(); ++clocks) board.run_clocks(1);
+    require(core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__beta__DOT__drives__DOT__big_slots == beta,
+            "the Beta 128 drive read the wrong machine's disk header");
+    require(core.fes_de25_spectrum_standard__DOT__core__DOT__machine__DOT__upd765__DOT__drives__DOT__big_slots == upd765,
+            "the uPD765A drive read the wrong machine's disk header");
 
     // HID usage 0x04 ('A') is bit 4 of keyboard row 0.
     board.ok(3, 0, 1u << 4, "key A");
@@ -552,6 +558,6 @@ int main(int argc, char** argv) {
             "PCM2 slot IEEE CRC-32 mismatch");
     require(board.window_read(0x24) == 0, "window reported fault during capture");
     require(board.read(kFault) == 0, "transport fault");
-    std::cout << "de25 spectrum standard: ok\n";
+    std::cout << "de25 spectrum standard: ok (model " << model << ")\n";
     return 0;
 }

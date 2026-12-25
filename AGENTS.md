@@ -38,8 +38,9 @@ This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok
 - `lane:lander`: Lander's team drives the PR to merge (fixes, review, CI, HIL).
 - `lane:deano`: Deano and his side agents own it. Lander's team does not touch it.
 - `needs:design`: too big for a merge-fix. Add it together with `lane:deano` to hand a PR back.
-- An unlabelled ready PR counts as `lane:lander`.
-- Draft means only "not ready for review". It is not an ownership signal.
+- Lander takes only PRs that carry `lane:lander`. An unlabelled PR is not merged, in any repository. The pin and upstream sync workflows open their PRs without a label, so whoever finishes one adds it.
+- A PR that is reviewed and green but waits for something else (a nightly, another PR, Deano's OK) stays a draft, and its description says what it waits for. Mark it ready and add the label together.
+- Draft means "not ready to merge yet". It is not an ownership signal.
 - To hand off a PR for merge, run a `@codex review` cycle until Codex reports okay (no major issues) or only nitpicky (P3) findings, then mark the PR ready (not draft), add `lane:lander`, and comment why and what is left.
 - To hand off between lanes otherwise, swap the lane label and comment why and what is left.
 - Take `lane:deano` work only when Deano assigned it to you.
@@ -121,7 +122,7 @@ Whoever creates a repository sets it up for Lander before its first PR:
 - The scripts live in `~/lander-hilq` on Powerboat.
 
 ### Toolchains
-- Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set); remote/burst builds use `quartus_jobs.py remote` and `scripts/sim_jobs.py remote`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
+- Quartus is primary for DE25 (`Pro 26.3`, any DE25 kit), pc386, PC/XT, and DE10 ZX81; Cyclone V uses Quartus Lite. All Quartus runs take a `quartus_jobs.py` lease from a listed host pool (unlisted hosts are refused unless `FES_QUARTUS_ALLOW_UNLISTED=1` is set). For a pushed commit, dispatch with `quartus_jobs.py remote --host auto`; use `run` only for uncommitted bytes or a job that must stay local. Burst still needs `--burst`. Full lease, pool config, cache, and burst rules: [docs/ops/toolchains-and-d12.md](docs/ops/toolchains-and-d12.md#toolchains).
 
 ### Shared RTL under D12
 - Cores are applications on the FES OS (Deano, 2026-12-06). A built core package stays in use until something the core owns changes (its paths in `config/core-ownership.toml`, producer script, toolchain lock or recipe), an interface it declares bumps its major version, or someone asks for a rebuild. A minor interface bump is compatible and rebuilds nothing. Full rules: [When a core is rebuilt](docs/nightly-qualification.md#when-a-core-is-rebuilt).

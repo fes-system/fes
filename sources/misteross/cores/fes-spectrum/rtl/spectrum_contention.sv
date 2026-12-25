@@ -10,9 +10,8 @@
 // checked at T2 whatever its high byte. These are Fuse's contend_read,
 // contend_read_no_mreq and contend_port_early/late points. The +2A/+3 gate
 // array contends only MREQ cycles, at their T1. Pentagon never contends.
-module spectrum_contention #(
-    parameter [1:0] STYLE = 2'd1  // 0 none, 1 Sinclair ULA, 2 Amstrad gate array
-) (
+module spectrum_contention (
+    input  wire [1:0]  style,   // 0 none, 1 Sinclair ULA, 2 Amstrad gate array
     input  wire        cycle_present,
     input  wire [2:0]  cycle_kind,
     input  wire [5:0]  cycle_t,
@@ -32,17 +31,17 @@ module spectrum_contention #(
         ula_io_point = 1'b0;
         if (cycle_present) begin
             case (cycle_kind)
-                FETCH: mem_point = cycle_t == 6'd1 || (STYLE == 2'd1 && cycle_t >= 6'd5);
-                MEM_RD, MEM_WR: mem_point = cycle_t == 6'd1 || (STYLE == 2'd1 && cycle_t >= 6'd4);
-                IO_RD, IO_WR: if (STYLE == 2'd1) begin
+                FETCH: mem_point = cycle_t == 6'd1 || (style == 2'd1 && cycle_t >= 6'd5);
+                MEM_RD, MEM_WR: mem_point = cycle_t == 6'd1 || (style == 2'd1 && cycle_t >= 6'd4);
+                IO_RD, IO_WR: if (style == 2'd1) begin
                     mem_point = cycle_t == 6'd1 || cycle_t == 6'd2 || (a[0] && cycle_t >= 6'd3);
                     ula_io_point = cycle_t == 6'd2 && !a[0];
                 end
-                INTERNAL: mem_point = STYLE == 2'd1;
+                INTERNAL: mem_point = style == 2'd1;
                 default: ;
             endcase
         end
     end
 
-    assign request = STYLE != 2'd0 && ((mem_point && a_contended) || ula_io_point);
+    assign request = style != 2'd0 && ((mem_point && a_contended) || ula_io_point);
 endmodule

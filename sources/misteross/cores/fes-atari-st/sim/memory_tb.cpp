@@ -548,7 +548,7 @@ public:
         }
     }
 
-    // Synthetic four-CPU-clock request cadence, not an FX68K instruction.
+    // Synthetic four-CPU-clock request cadence, not a 68000 instruction.
     // Uses physical SDRAM with continuous or CPU-tick-spaced VIDEO requests.
     void video_contended_write_slots(unsigned offset, unsigned video_gap = 0, unsigned words = 512) {
         idle(offset);

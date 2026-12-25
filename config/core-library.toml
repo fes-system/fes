@@ -27,61 +27,13 @@ standing = "experimental"
 
 [[cores]]
 core_id = "fes.c64"
-label = "Commodore 64 (PAL)"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.c64-ntsc"
-label = "Commodore 64 (NTSC)"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.c64-early-ntsc"
-label = "Commodore 64 (early NTSC)"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.c64-pal-n"
-label = "Drean Commodore 64 (PAL-N)"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.c64c"
-label = "Commodore 64C (PAL)"
-system = "c64"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.c64c-ntsc"
-label = "Commodore 64C (NTSC)"
+label = "Commodore 64"
 system = "c64"
 standing = "experimental"
 
 [[cores]]
 core_id = "fes.spectrum"
 label = "ZX Spectrum 48K"
-system = "spectrum"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.spectrum128"
-label = "ZX Spectrum 128K/+2"
-system = "spectrum"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.spectrum-plus3"
-label = "ZX Spectrum +2A/+3"
-system = "spectrum"
-standing = "experimental"
-
-[[cores]]
-core_id = "fes.pentagon"
-label = "Pentagon 128"
 system = "spectrum"
 standing = "experimental"
 

@@ -12,7 +12,7 @@
 # not repeated here. Documentation, signoff_bases.py review tables and test
 # benches inside an owned path rebuild nothing (not_built in
 # scripts/core_ownership.py). Paths are relative to sources/misteross. Variants that
-# share a family (the Spectrum models, the C64 models, ...) own the same
+# share a family (the C64 models, ...) own the same
 # directory and rebuild together.
 version = 1
 
@@ -25,15 +25,7 @@ version = 1
 "fes.sg1000" = ["cores/fes-sg1000"]
 "fes.apple2" = ["cores/fes-apple2"]
 "fes.c64" = ["cores/fes-c64"]
-"fes.c64-ntsc" = ["cores/fes-c64"]
-"fes.c64-early-ntsc" = ["cores/fes-c64"]
-"fes.c64-pal-n" = ["cores/fes-c64"]
-"fes.c64c" = ["cores/fes-c64"]
-"fes.c64c-ntsc" = ["cores/fes-c64"]
 "fes.spectrum" = ["cores/fes-spectrum"]
-"fes.spectrum128" = ["cores/fes-spectrum"]
-"fes.spectrum-plus3" = ["cores/fes-spectrum"]
-"fes.pentagon" = ["cores/fes-spectrum"]
 "fes.riscv" = ["cores/fes-riscv"]
 "fes.pcxt-dos" = ["cores/fes-pcxt"]
 "fes.ramtest" = ["cores/fes-ramtest"]

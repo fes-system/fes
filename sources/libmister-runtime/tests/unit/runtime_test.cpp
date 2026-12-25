@@ -2140,6 +2140,47 @@ void TestComputerSessionDisplayPresentsFramesAndRestoresVideo()
 	assert(f.hardware.keyboard_steps_pending == 0 && f.hardware.keyboard_service_calls == steps + 3);
 }
 
+void TestFesCoreOverlaySessionDisplay()
+{
+	{
+		Fixture f;
+		const std::string id(64, 'a');
+		f.hardware.core_info.descriptor.abi = {"fes.core", 2, 0};
+		f.hardware.core_info.descriptor.interfaces = {
+			{"fes.video.scanout", 1, 0, true},
+			{"fes.video.overlay", 1, 0, true},
+			{"fes.fabric.video.display-plane", 1, 0, true},
+		};
+		f.hardware.supported.abis = {{"fes.core", 2, 0, {
+			{"fes.video.scanout", 1, 0},
+			{"fes.video.overlay", 1, 0},
+			{"fes.fabric.video.display-plane", 1, 0},
+		}}};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/pilot", id).ok());
+		const auto gen = f.runtime.status().generation;
+		assert(f.runtime.SetSessionDisplay(id, gen, true, true).ok());
+		assert(f.runtime.status().menu_display.available);
+		assert(f.runtime.SetSessionDisplay(id, gen, false, false).ok());
+		assert(!f.runtime.status().menu_display.available);
+	}
+	{
+		Fixture f;
+		const std::string id(64, 'b');
+		f.hardware.core_info.descriptor.abi = {"fes.core", 2, 0};
+		f.hardware.core_info.descriptor.interfaces = {
+			{"fes.video.scanout", 1, 0, true},
+		};
+		f.hardware.supported.abis = {{"fes.core", 2, 0, {
+			{"fes.video.scanout", 1, 0},
+		}}};
+		assert(f.runtime.Start().ok());
+		assert(f.runtime.LoadCore("/pilot-no-overlay", id).ok());
+		const auto gen = f.runtime.status().generation;
+		assert(f.runtime.SetSessionDisplay(id, gen, true, true).code == ErrorCode::unsupported_interface);
+	}
+}
+
 void TestSessionDisplayBindingsFocusAndFrameRevocation()
 {
  Fixture f;const std::string id(64,'a');StartSessionDisplayFixture(f,id);
@@ -3581,6 +3622,7 @@ int main(int argc, char** argv)
  TestStartWithSelectedMenuAvoidsSplash();
  TestComputerSessionDisplayPresentsFramesAndRestoresVideo();
  TestSessionDisplayBindingsFocusAndFrameRevocation();
+ TestFesCoreOverlaySessionDisplay();
  TestMatrixKeyboardRejectsPreviousRuntimeInstance();
  TestMissingRuntimeEntropyRefusesKeyboardWrites();
  TestSessionDisplayMachineFocusKeepsInput();

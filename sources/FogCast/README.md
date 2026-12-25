@@ -86,8 +86,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related
-  models into one family: Spectrum's 48K, 128K, +3 and Pentagon 128 share a
-  **Variant** selector. **Next system**
+  models into one family; the installed cores of a family share a **Variant**
+  selector. The ZX81, Spectrum and C64 are one core each, and their **Model** setting
+  picks the machine for each title. **Next system**
   changes families; title editions remain a separate choice. It chooses
   installed package versions and sealed ROMs, saves declared media for the next
   start, and imports/selects expansion cards using the package's real sockets.

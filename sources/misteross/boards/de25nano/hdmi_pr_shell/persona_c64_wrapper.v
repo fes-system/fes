@@ -165,12 +165,12 @@ module hdmi_pr_realcore_slot_c64 (
     wire [`C64_BUS_REQ-1:0] slot1_unused, slot2_unused;
 
     c64_machine #(
-        .SYSTEM_CLOCK_HZ(100_000_000),
-        .NTSC(0),
-        .SID_8580(0)
+        .SYSTEM_CLOCK_HZ(100_000_000)
     ) machine (
         .clk_sys(clk),
         .reset(machine_reset),
+        .region(2'd0),
+        .sid_8580(1'b0),
         .keyboard_rows(keyboard_rows),
         .controller_buttons(controller_buttons),
         .disk_addr(disk_addr),

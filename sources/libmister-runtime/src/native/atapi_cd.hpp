@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace mister {
@@ -40,6 +44,40 @@ struct AtapiCdTrack {
 	bool is_audio = false;
 };
 
+// Reads disc sectors ahead of a sequential reader on its own thread, so that a
+// slow storage read is finished before the core asks for that data. The sectors
+// are only read into the kernel's page cache: every byte a command returns still
+// comes from the command's own read.
+class AtapiCdReadAhead {
+public:
+	explicit AtapiCdReadAhead(std::function<void(std::uint32_t lba)> read);
+	~AtapiCdReadAhead();
+	AtapiCdReadAhead(const AtapiCdReadAhead&) = delete;
+	AtapiCdReadAhead& operator=(const AtapiCdReadAhead&) = delete;
+
+	// Asks for [begin, end). Sectors already read for the previous, overlapping
+	// request are not read again; anything else replaces that request.
+	void Want(std::uint32_t begin, std::uint32_t end);
+
+	// Returns the time in microseconds and the sector of the slowest read since
+	// the last call, or 0. Read-ahead hides a slow read from the command that
+	// needed it, so this is where slow storage shows.
+	std::uint64_t TakeSlowest(std::uint32_t* lba);
+
+private:
+	void ReadLoop();
+
+	std::function<void(std::uint32_t lba)> read_;
+	std::mutex mutex_;
+	std::condition_variable cv_;
+	std::uint32_t next_ = 0;
+	std::uint32_t end_ = 0;
+	bool stop_ = false;
+	std::uint64_t slowest_us_ = 0;
+	std::uint32_t slowest_lba_ = 0;
+	std::thread thread_;
+};
+
 class AtapiCdDisc {
 public:
 	~AtapiCdDisc();
@@ -67,6 +105,15 @@ public:
 	bool ReadUser2048(std::uint32_t lba, std::uint8_t* out2048) const;
 	bool ReadRaw2352(std::uint32_t lba, std::uint8_t* out2352) const;
 
+	// Reads [begin, end), clamped to the disc, ahead of need. Does nothing for a
+	// disc held in memory.
+	void ReadAhead(std::uint32_t begin, std::uint32_t end);
+	bool reading_ahead() const { return read_ahead_ != nullptr; }
+	std::uint64_t TakeSlowestReadAhead(std::uint32_t* lba) const
+	{
+		return read_ahead_ ? read_ahead_->TakeSlowest(lba) : 0;
+	}
+
 private:
 	struct BackingFile {
 		int fd = -1;
@@ -82,6 +129,7 @@ private:
 	std::vector<BackingFile> files_;
 	std::vector<AtapiCdTrack> tracks_;
 	std::uint32_t total_sectors_ = 0;
+	std::unique_ptr<AtapiCdReadAhead> read_ahead_;
 };
 
 struct AtapiCdCommandResult {
@@ -172,6 +220,7 @@ private:
 	std::uint8_t ascq_ = 0;
 
 	std::uint32_t current_lba_ = 0;
+	std::uint32_t read_cd_next_lba_ = 0; // Sector after the last READ CD.
 	AudioStatus audio_status_ = kAudioNoStatus;
 	std::uint32_t audio_start_lba_ = 0;
 	std::uint32_t audio_lba_ = 0;
@@ -198,6 +247,7 @@ public:
 		unsigned timeout_ms = 100);
 
 	std::uint32_t last_seq() const { return last_seq_; }
+	const std::uint8_t* last_cdb() const { return active_cdb_; }
 	bool command_active() const { return active_; }
 	bool cdda_active() const { return cdda_state_ != CddaState::kIdle; }
 

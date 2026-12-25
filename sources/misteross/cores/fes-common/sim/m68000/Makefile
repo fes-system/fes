@@ -24,6 +24,7 @@ test: lint sst corner pins prog
 
 lint:
 	$(VERILATOR) --lint-only $(VFLAGS) $(SRCS)
+	$(VERILATOR) --lint-only $(VFLAGS) -GADDR_REG=1 $(SRCS)
 
 $(BUILD)/steps.h: $(RTL)/m68000_pkg.sv
 	@mkdir -p $(BUILD)
@@ -52,22 +53,28 @@ corner: $(BUILD)/sst/Vm68000
 # Registers without a reset start with random values in the next two.
 PINFLAGS := -O3 --x-assign unique --x-initial unique $(VFLAGS) -CFLAGS "-O2 -std=c++17 -I$(CURDIR)"
 
-$(BUILD)/pins/Vm68000: $(SRCS) pins_main.cpp rig.h opcodes.h
-	@mkdir -p $(BUILD)
-	$(VERILATOR) --cc --exe --build -j $(JOBS) $(PINFLAGS) --Mdir $(BUILD)/pins $(SRCS) $(abspath pins_main.cpp) \
-		> $(BUILD)/pins.log || { tail -40 $(BUILD)/pins.log; exit 1; }
+# The models in *-ar have ADDR_REG = 1 and at least two clks between enables.
+ARFLAGS := -GADDR_REG=1 -CFLAGS -DMIN_GAP=2
+$(BUILD)/pins-ar/Vm68000 $(BUILD)/prog-ar/Vm68000: PINFLAGS += $(ARFLAGS)
 
-pins: $(BUILD)/pins/Vm68000
+$(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000: $(SRCS) pins_main.cpp rig.h opcodes.h
+	@mkdir -p $(BUILD)
+	$(VERILATOR) --cc --exe --build -j $(JOBS) $(PINFLAGS) --Mdir $(@D) $(SRCS) $(abspath pins_main.cpp) \
+		> $(@D).log || { tail -40 $(@D).log; exit 1; }
+
+pins: $(BUILD)/pins/Vm68000 $(BUILD)/pins-ar/Vm68000
 	@printf '%s\n' '-g 0' '-g 1' '-g -5' '-o 0/3' '-o 1/3' '-o 2/3' | xargs -P $(JOBS) -L 1 $<
+	@printf '%s\n' '-g 0' '-g 1' '-g -5' '-o 0/3' '-o 1/3' '-o 2/3' | xargs -P $(JOBS) -L 1 $(word 2,$^)
 
-$(BUILD)/prog/Vm68000: $(SRCS) prog_main.cpp rig.h prog/torture.c
+$(BUILD)/prog/Vm68000 $(BUILD)/prog-ar/Vm68000: $(SRCS) prog_main.cpp rig.h prog/torture.c
 	@mkdir -p $(BUILD)
-	$(VERILATOR) --cc --exe --build -j $(JOBS) $(PINFLAGS) --Mdir $(BUILD)/prog $(SRCS) $(abspath prog_main.cpp) \
-		> $(BUILD)/prog.log || { tail -40 $(BUILD)/prog.log; exit 1; }
+	$(VERILATOR) --cc --exe --build -j $(JOBS) $(PINFLAGS) --Mdir $(@D) $(SRCS) $(abspath prog_main.cpp) \
+		> $(@D).log || { tail -40 $(@D).log; exit 1; }
 
 # see prog_main.cpp for the letters
-prog: $(BUILD)/prog/Vm68000
+prog: $(BUILD)/prog/Vm68000 $(BUILD)/prog-ar/Vm68000
 	@printf '%s\n' - w wvi1 di wd5 hr wvidrh4 | xargs -P $(JOBS) -I '{}' $< prog/torture.hex '{}'
+	@printf '%s\n' - wvidrh4 | xargs -P $(JOBS) -I '{}' $(word 2,$^) prog/torture.hex '{}'
 
 prog-hex:
 	@mkdir -p $(BUILD)

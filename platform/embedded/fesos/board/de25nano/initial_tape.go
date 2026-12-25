@@ -32,6 +32,7 @@ type inputBatcher interface {
 // Optional fixed live apertures available on the same board transport.
 type c64LiveBatcher interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
+	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 	WithC64PickerBatch(uint64, func(computer.IO) error) error
 	WithSessionDisplayBatch(uint64, func(computer.IO) error) error
 	WithMisterShellBatch(uint64, func(computer.IO) error) error

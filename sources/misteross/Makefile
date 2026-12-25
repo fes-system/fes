@@ -199,7 +199,7 @@ help:
 		"  fetch-fes-atari-st-emutos  Fetch the pinned free 192 KiB EmuTOS test ROM" \
 		"  sim-fes-atari-st-emutos-memory  Boot EMUTOS_ROM through SDRAM and capture HDMI RGB" \
 		"  atari-st-diagnostic  Generate two original 192 KiB 68000 firmware inputs" \
-		"  build-fes-c64 / build-fes-c64-ntsc  Seal PAL / NTSC Commodore 64 packages (CACHE_ROOT=)" \
+		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
@@ -1230,6 +1230,31 @@ sim-fes-core-mailbox:
 		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
 	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
 
+sim-fes-de25-core-pilot:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-de25-core-pilot/generated
+	@python3 -c 'import pathlib, sys; sys.path.insert(0, "."); from boards.de25nano.spectrum import derive; src = pathlib.Path("boards/de25nano/zx81-hps/fes_de25_computer.v").read_bytes(); out, _ = derive.transport(src); pathlib.Path("build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v").write_bytes(out)'
+	@cp boards/de25nano/zx81-hps/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
+	@cp boards/de25nano/scanout/generated/fes_de25_scanout.vh build/sim/fes-de25-core-pilot/generated/
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_de25_core_pilot_standard -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY -Wno-SYNCASYNCNET \
+		-GBUILD_ID=128\'h0123456789abcdef0011223344556677 \
+		-Ibuild/sim/fes-de25-core-pilot \
+		-Icores/fes-common/generated \
+		-Iboards/de25nano/scanout \
+		--Mdir "$(CURDIR)/build/sim/fes-de25-core-pilot" \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_standard.v \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_video.v \
+		cores/fes-ramtest/rtl/ram_font.v \
+		cores/fes-common/rtl/fes_core_mailbox.v \
+		cores/fes-common/rtl/fes_display_cdc.v \
+		boards/de25nano/shared-rtl/fes_gp_crossing.v \
+		boards/de25nano/shared-rtl/fes_menu_control.v \
+		boards/de25nano/scanout/fes_de25_min_session_display.v \
+		boards/de25nano/scanout/fes_de25_min_scanout.v \
+		build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v \
+		"$(CURDIR)/boards/de25nano/core_pilot/sim/core_pilot_tb.cpp"
+	@build/sim/fes-de25-core-pilot/Vfes_de25_core_pilot_standard
+
 sim-fes-apple2-machine: apple2-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-apple2-machine
@@ -1338,7 +1363,7 @@ sim-fes-c64-vic-timing:
 sim-fes-c64-ntsc-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-ntsc-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=1 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-ntsc-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/ntsc_display_tb.cpp"
 	@build/sim/fes-c64-ntsc-display/Vc64_vic
@@ -1347,7 +1372,7 @@ sim-fes-c64-ntsc-display:
 sim-fes-c64-paln-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-paln-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=3 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-paln-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/paln_display_tb.cpp"
 	@build/sim/fes-c64-paln-display/Vc64_vic
@@ -1468,7 +1493,7 @@ $(C64_BOOT_TARGETS):
 	$(require_local_sim)
 	@mkdir -p build/sim/$(C64_BOOT_SIM_NAME)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_boot_sim_top $(C64_VERILATOR_FLAGS) $(C64_BOOT_VISIBILITY) --savable \
-		$(if $(findstring -ntsc-,$@),-GNTSC=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
+		$(if $(findstring -ntsc-,$@),-GREGION=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
 		$(if $(findstring -oracle-,$@),-DFES_C64_EXTERNAL_MEDIUM_SIM -CFLAGS -DFES_C64_EXTERNAL_MEDIUM_SIM) \
 		-MAKEFLAGS 'OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3' \
 		--Mdir "$(CURDIR)/build/sim/$(C64_BOOT_SIM_NAME)" \
@@ -1861,12 +1886,9 @@ build-fes-sg1000:
 build-fes-apple2:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_apple2_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: build-fes-c64 build-fes-c64-ntsc
+.PHONY: build-fes-c64
 build-fes-c64:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-c64-ntsc:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)" --model ntsc$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 .PHONY: sms-diagnostic
 sms-diagnostic:
@@ -2242,31 +2264,21 @@ build-fes-riscv:
 
 # Atari 520ST motherboard, shared memory and optional stock-firmware boot.
 ST_CORE := cores/fes-atari-st
-ST_CPU := cores/fes-common/rtl/fx68k
+ST_CPU := cores/fes-common/rtl/m68000
 ST_MFP_WAIT_STATES ?= 4
 ST_DIAGNOSTIC := $(CURDIR)/build/diagnostics/fes-atari-st
-ST_CPU_RTL := $(ST_CPU)/fx68k.sv $(ST_CPU)/fx68kAlu.sv $(ST_CPU)/uaddrPla.sv
+ST_CPU_RTL := $(ST_CPU)/m68000_pkg.sv $(ST_CPU)/m68000_ucode.sv $(ST_CPU)/m68000_decode.sv $(ST_CPU)/m68000_alu.sv \
+	$(ST_CPU)/m68000_muldiv.sv $(ST_CPU)/m68000_bus.sv $(ST_CPU)/m68000.sv
 ST_VIDEO_RTL := $(ST_CORE)/rtl/st_native_border.sv $(ST_CORE)/rtl/st_native_low_video.sv $(ST_CORE)/rtl/st_video.sv cores/fes-common/rtl/fes_video_part_direct.v \
 	cores/fes-common/rtl/fes_video_part_scanlines.v
 ST_MACHINE_RTL := $(ST_CORE)/rtl/st_cpu.sv $(ST_CORE)/rtl/st_machine.sv \
 	$(ST_CORE)/expansions/st_probe.sv $(ST_VIDEO_RTL) $(ST_CPU_RTL)
-# Upstream FX68K uses unpacked structures with independently assigned fields.
-# Keep that preserved source; these suppressions match the qualified simulator.
-# fx68k's ALU evaluates its unique case before reset, with no case matching.
-# Verilator 5.054 checks unique cases by default and stops there; 5.032 did
-# not check them, and fx68k is vendor RTL.
-ST_CPU_FLAGS := -Wno-WIDTH -Wno-TIMESCALEMOD -Wno-MULTIDRIVEN -Wno-INITIALDLY \
-	-Wno-ALWCOMBORDER -Wno-UNOPTFLAT -Wno-BLKANDNBLK -Wno-CASEINCOMPLETE -Wno-CASEOVERLAP \
-	--no-assert-case
 ST_IO_RTL := $(ST_CORE)/rtl/st_io.sv $(ST_CORE)/rtl/st_mfp.sv \
 	$(ST_CORE)/rtl/st_acia.sv $(ST_CORE)/rtl/st_ikbd.sv $(ST_CORE)/rtl/st_ym2149.sv $(ST_CORE)/rtl/st_ym_filter.sv $(ST_CORE)/rtl/st_ym_mixer.sv $(ST_CORE)/rtl/st_ym_mix_rom.sv \
 	$(ST_CORE)/rtl/st_floppy.sv $(ST_CORE)/rtl/st_floppy_writer.sv cores/fes-common/rtl/ay/zonx_ay.v
 
-.PHONY: atari-st-sources atari-st-diagnostic sim-fes-atari-st sim-fes-atari-st-machine sim-fes-atari-st-video
-atari-st-sources:
-	$(PYTHON) $(ST_CORE)/sim/check_sources.py
-
-atari-st-diagnostic: atari-st-sources
+.PHONY: atari-st-diagnostic sim-fes-atari-st sim-fes-atari-st-machine sim-fes-atari-st-video
+atari-st-diagnostic:
 	$(PYTHON) $(ST_CORE)/diagnostic/firmware.py --out $(ST_DIAGNOSTIC)
 
 sim-fes-atari-st: sim-fes-atari-st-ym-counter sim-fes-atari-st-ym-filter sim-fes-atari-st-ym-mixer sim-fes-atari-st-machine sim-fes-atari-st-video sim-fes-atari-st-mfp sim-fes-atari-st-mfp-bus sim-fes-atari-st-mfp-iack-timing sim-fes-atari-st-ram-bus sim-fes-atari-st-input-audio sim-fes-atari-st-io sim-fes-atari-st-psg-wait sim-fes-atari-st-floppy sim-fes-atari-st-floppy-write sim-fes-atari-st-media-port sim-fes-atari-st-media-lifecycle sim-fes-computer-interaction sim-fes-atari-st-mailbox-direct sim-fes-atari-st-memory sim-fes-atari-st-video-adapter sim-fes-atari-st-native-video sim-fes-atari-st-cache-write-coherence sim-fes-atari-st-native-border sim-fes-atari-st-shifter-output sim-fes-atari-st-short-line-video sim-fes-atari-st-media sim-fes-atari-st-media-geometry
@@ -2274,8 +2286,7 @@ sim-fes-atari-st: sim-fes-atari-st-ym-counter sim-fes-atari-st-ym-filter sim-fes
 sim-fes-atari-st-machine: atari-st-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-atari-st-machine
-	@cp $(ST_CPU)/microrom.mem $(ST_CPU)/nanorom.mem build/sim/fes-atari-st-machine/
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_sim_top $(ST_CPU_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_sim_top \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-machine" \
 		$(ST_CORE)/sim/st_sim_top.sv $(ST_MACHINE_RTL) \
 		"$(CURDIR)/$(ST_CORE)/sim/machine_tb.cpp" -CFLAGS '-O2'
@@ -2362,12 +2373,11 @@ sim-fes-atari-st-media-lifecycle:
 		"$(CURDIR)/$(ST_CORE)/sim/media_lifecycle_tb.cpp" -CFLAGS '-O2 -std=c++17'
 	@build/sim/fes-atari-st-media-lifecycle/Vst_media_lifecycle_sim_top
 
-sim-fes-atari-st-emutos: atari-st-sources
+sim-fes-atari-st-emutos:
 	$(require_local_sim)
 	@test -n "$(EMUTOS_ROM)" || (echo 'Set EMUTOS_ROM to a 192 KiB ST image'; exit 1)
 	@mkdir -p build/sim/fes-atari-st-emutos
-	@cp $(ST_CPU)/microrom.mem $(ST_CPU)/nanorom.mem build/sim/fes-atari-st-emutos/
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_sim_top $(ST_CPU_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_sim_top \
 		--Mdir "$(CURDIR)/build/sim/fes-atari-st-emutos" \
 		$(ST_CORE)/sim/st_boot_sim_top.sv $(ST_CORE)/rtl/st_system.sv \
 		$(ST_CORE)/rtl/st_cpu.sv $(ST_CORE)/rtl/st_machine.sv $(ST_IO_RTL) \
@@ -2491,11 +2501,10 @@ sim-fes-atari-st-io:
 	@build/sim/fes-atari-st-io/Vst_io_sim_top
 
 .PHONY: sim-fes-atari-st-mfp-bus
-sim-fes-atari-st-mfp-bus: atari-st-sources
+sim-fes-atari-st-mfp-bus:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-atari-st-mfp-bus
-	@cp $(ST_CPU)/microrom.mem $(ST_CPU)/nanorom.mem build/sim/fes-atari-st-mfp-bus/
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_sim_top $(ST_CPU_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_sim_top \
 		-Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-mfp-bus" \
 		$(ST_CORE)/sim/st_boot_sim_top.sv $(ST_CORE)/rtl/st_system.sv \
 		$(ST_CORE)/rtl/st_cpu.sv $(ST_CORE)/rtl/st_machine.sv $(ST_IO_RTL) \
@@ -2510,12 +2519,11 @@ sim-fes-atari-st-mfp-bus: atari-st-sources
 
 EMUTOS_SECONDS ?= 8
 EMUTOS_CAPTURE ?= $(CURDIR)/build/sim/fes-atari-st-boot-memory/emutos-sdram
-sim-fes-atari-st-emutos-memory: atari-st-sources
+sim-fes-atari-st-emutos-memory:
 	$(require_local_sim)
 	@test -n "$(EMUTOS_ROM)" || (echo 'Set EMUTOS_ROM to a 192 KiB ST image'; exit 1)
 	@mkdir -p build/sim/fes-atari-st-boot-memory
-	@cp $(ST_CPU)/microrom.mem $(ST_CPU)/nanorom.mem build/sim/fes-atari-st-boot-memory/
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_memory_sim_top $(ST_CPU_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_memory_sim_top -Wno-WIDTH \
 		-GMFP_WAIT_STATES=$(ST_MFP_WAIT_STATES) -Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-boot-memory" \
 		$(ST_CORE)/sim/st_boot_memory_sim_top.sv $(ST_CORE)/sim/st_memory_sim_top.sv \
 		$(ST_CORE)/rtl/st_system.sv $(ST_CORE)/rtl/st_cpu.sv $(ST_CORE)/rtl/st_machine.sv \
@@ -2528,11 +2536,10 @@ sim-fes-atari-st-emutos-memory: atari-st-sources
 .PHONY: sim-fes-atari-st-ram-bus sim-fes-atari-st-ram-bus-0 sim-fes-atari-st-ram-bus-1
 sim-fes-atari-st-ram-bus: sim-fes-atari-st-ram-bus-0 sim-fes-atari-st-ram-bus-1
 
-sim-fes-atari-st-ram-bus-0 sim-fes-atari-st-ram-bus-1: sim-fes-atari-st-ram-bus-%: atari-st-sources
+sim-fes-atari-st-ram-bus-0 sim-fes-atari-st-ram-bus-1: sim-fes-atari-st-ram-bus-%:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-atari-st-ram-bus-$*
-	@cp $(ST_CPU)/microrom.mem $(ST_CPU)/nanorom.mem build/sim/fes-atari-st-ram-bus-$*/
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_memory_sim_top $(ST_CPU_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module st_boot_memory_sim_top -Wno-WIDTH \
 		-GEARLY_COMPLETION=$* -GMFP_WAIT_STATES=$(ST_MFP_WAIT_STATES) -Icores/fes-common/generated --Mdir "$(CURDIR)/build/sim/fes-atari-st-ram-bus-$*" \
 		$(ST_CORE)/sim/st_boot_memory_sim_top.sv $(ST_CORE)/sim/st_memory_sim_top.sv \
 		$(ST_CORE)/rtl/st_system.sv $(ST_CORE)/rtl/st_cpu.sv $(ST_CORE)/rtl/st_machine.sv \
@@ -2765,7 +2772,7 @@ sim-fes-c64-sid-8580:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-sid-8580
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -O2 $(C64_VERILATOR_FLAGS) \
-		--top-module c64_sid -GSID_8580=1 -GFILTER_AUDIO=1 \
+		--top-module c64_sid -GFILTER_AUDIO=1 \
 		-GSEQUENCE_VOICES=1 -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-8580" \
 		cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv \
@@ -3277,7 +3284,7 @@ pc286-check-step:
 
 pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
-		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
+		--stay --cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
 define pc286_system_model

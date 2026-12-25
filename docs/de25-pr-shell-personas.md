@@ -43,9 +43,11 @@ Reviewed Logic Lock placement is `X2 Y5 X100 Y49`; routing is
 
 ## Build, verify and pack
 
-Quartus Prime Pro 26.3. Every Quartus run holds the Quartus lease
-(`python3 scripts/quartus_jobs.py run --edition pro -- ...` from
-`sources/misteross`). Nothing here programs a kit.
+Quartus Prime Pro 26.3. Every Quartus run holds the Quartus lease.
+For a pushed commit, dispatch with
+`python3 scripts/quartus_jobs.py remote --edition pro --host auto --needs-vendor de25 -- ...`
+from `sources/misteross`. Use `run` only for uncommitted bytes or a job that
+must stay on this host. Nothing here programs a kit.
 
 ```sh
 python3 sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py \
