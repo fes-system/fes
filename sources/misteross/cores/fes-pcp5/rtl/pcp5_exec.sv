@@ -1103,7 +1103,7 @@ module pcp5_exec #(
         .predecoded_qword_store(!issue_valid && fp_selected_qword_store),
         .mem_rdata(issue_valid ? issue_data[31:0] : fp_operand_low),
         .mem_upper(issue_valid ? {16'd0,issue_data[63:32]} : fp_operand_upper),
-        .issue(fp_handshake || issue_queued),
+        .issue(fp_handshake || issue_queued), .head_waiting(fp_active && !queue_busy),
         .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
         .sequenced(scalar_x87_active),.step(scalar_x87.step),.step_real(scalar_x87.real_layout),
