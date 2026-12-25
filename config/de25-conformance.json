@@ -170,6 +170,134 @@
           "settle": 5
         },
         {
+          "name": "model_ts1000_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ts1000",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1000_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1000_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1000_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE OK"
+          }
+        },
+        {
+          "name": "stop_ts1000",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_ts1500_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ts1500",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 1
+            }
+          }
+        },
+        {
+          "name": "ts1500_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "ts1500_tape_mounts",
+          "covers": [
+            "fes.media.zx81-tape"
+          ],
+          "media": [
+            "change-tape",
+            "zx81-fes-tape-ok.p"
+          ]
+        },
+        {
+          "name": "ts1500_tape_loads",
+          "covers": [
+            "fes.media.zx81-tape",
+            "fes.machine.model"
+          ],
+          "settle": 30,
+          "keys": [
+            "j",
+            "shift+p",
+            "shift+p",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES TAPE OK"
+          }
+        },
+        {
+          "name": "stop_ts1500",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
           "name": "model_zx80_read",
           "api": "/api/v1/library/core-entries/{game}/settings",
           "bind": {

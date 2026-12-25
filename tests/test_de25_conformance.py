@@ -715,12 +715,16 @@ class Spec(unittest.TestCase):
         self.assertEqual(list(spec["mister.snes"]["not_applicable"]), [audio])
         self.assertEqual(list(spec["mister.gba"]["not_applicable"]), [audio])
 
-    def test_zx81_runs_as_a_zx80_and_is_put_back(self):
+    def test_zx81_runs_every_model_and_is_put_back(self):
         steps = conf.load_spec()["cores"]["fes.zx81"]["steps"]
-        models = [(i, s["put"]["machine_model"]["model"]) for i, s in enumerate(steps) if "put" in s]
-        self.assertEqual([m for _, m in models], [1, 0])
+        models = [(i, s["put"]["machine_model"]) for i, s in enumerate(steps) if "put" in s]
+        # The Timex machines run with the memory they were sold with.
+        self.assertEqual([(m["model"], m["memory"]) for _, m in models], [(2, 1), (3, 1), (1, 0), (0, 0)])
         self.assertEqual(models[-1][0], len(steps) - 1, "the last step leaves the setup as a ZX81")
-        zx80 = steps[models[0][0]:]
+        for (start, _), (end, _) in zip(models, models[1:]):
+            loads = [s for s in steps[start:end] if s.get("expect", {}).get("ocr") == "FES TAPE OK"]
+            self.assertEqual(len(loads), 1)
+        zx80 = steps[models[2][0]:]
         # A ZX80 .o is the entry's cassette, selected before launch.
         self.assertEqual([s["cli"][0] for s in zx80 if "cli" in s],
                          ["core-media-install", "core-media-select", "launch", "stop"])
