@@ -315,9 +315,16 @@ records why ports are forks behind one versioned shell. The contract is
   clock = 2      # the core PLL output that is DDRAM_CLK
   ```
 
-  Its optional `single_pll_ppm = N` lets every output of the core's `pll` be
-  up to N ppm off the core's setting, where the shell takes 200 by itself: a
-  reviewed statement that the core runs right that far off (PSX, 433). A plan
+  The memory has a clock pin of its own, its 166.67 MHz reference. The core's
+  `pll` runs from that pin when one plain IOPLL comes closer to the core's
+  clocks from there than from the 50 MHz: PSX is then 91 ppm fast and not
+  432 ppm slow. The shell gives `emu` the input `FES_FPGA_DDR_REFCLK` for it and
+  connects it as the `refclk` of the core's `pll` instance, which must be in
+  `emu`. `pll2`, and a `pll` that the core retunes, stay on the 50 MHz.
+
+  The table's optional `single_pll_ppm = N` lets every output of the core's
+  `pll` be up to N ppm off the core's setting, where the shell takes 200 by
+  itself: a reviewed statement that the core runs right that far off. A plan
   further off is refused. `build.py plan` prints the result.
 
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
@@ -372,7 +379,8 @@ A port must meet all of these:
 - There is exactly one Verilog instance of module `pll`, whose reference is
   `CLK_50M` at 50 MHz. The DE25 GHRD already has a module named `pll`, so the
   shell renames that one instance to `fes_mister_core_pll` and makes all its
-  outputs with one integer-N IOPLL on `CLK_50M`, with the plan's own dividers
+  outputs with one integer-N IOPLL on `CLK_50M` (or on the FPGA memory's
+  reference, above), with the plan's own dividers
   so that clock ratios stay exact. The clocks can then be a little off the
   core's own: NES runs right on its NTSC clock and 76 ppm slow in PAL, 0.3 s in
   an hour. More than 200 ppm in any setting is refused, unless the
