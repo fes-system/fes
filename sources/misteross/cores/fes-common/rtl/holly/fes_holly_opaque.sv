@@ -384,12 +384,16 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             logic [11:0] index_page;
         } address_ctrl_t;
         address_ctrl_t active_ctrl, saved_ctrl, sampler_ctrl;
+        // The mip scale and interpolation paths need the selected values
+        // at the beginning of the cycle. Capture them on the owner edge.
+        wire incoming_interpolate = material[64] &&
+            (material[51:20]!=tri_argb[1] || material[51:20]!=tri_argb[2] ||
+             tri_offset[0]!=tri_offset[1] || tri_offset[0]!=tri_offset[2]);
+        wire [3:0] incoming_width = 4'd3 + {1'b0,material[57:55]};
         always_ff @(posedge clk) begin
             if (load_context) begin
-                active_ctrl.interpolate <= material[64] &&
-                    (material[51:20]!=tri_argb[1] || material[51:20]!=tri_argb[2] ||
-                     tri_offset[0]!=tri_offset[1] || tri_offset[0]!=tri_offset[2]);
-                active_ctrl.width_base <= 4'd3 + {1'b0,material[57:55]};
+                active_ctrl.interpolate <= incoming_interpolate;
+                active_ctrl.width_base <= incoming_width;
                 active_ctrl.height_base <= 4'd3 + {1'b0,material[54:52]};
                 active_ctrl.index_page <= material[19:8]+12'd1;
             end
@@ -428,7 +432,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 {saved.mat[78], saved.mat[70:69], saved.mat[67:65], saved.mat[62]} :
                 {live.mat[78], live.mat[70:69], live.mat[67:65], live.mat[62]};
         end
-        assign sampler_ctrl = sampler_old ? saved_ctrl : active_ctrl;
+        logic [4:0] sampler_scale;
+        always_comb begin
+            sampler_ctrl = sampler_old ? saved_ctrl : active_ctrl;
+            {sampler_ctrl.interpolate,sampler_ctrl.width_base} = sampler_scale;
+        end
         logic [4:0] filter_after;
         // Count both tails before the region grant. Only the choice
         // between the two sampler owners needs the swap decision.
@@ -436,6 +444,21 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             (!next_compatible || filter_after<at_swap);
         (* keep *) wire owner_on_hold = continuing!=0 &&
             (!compatible || filter_after<continuing);
+        wire next_saved = !reset && (swap ? owner_on_swap : owner_on_hold);
+        always_ff @(posedge clk) begin
+            if (next_saved && !swap)
+                sampler_scale <= {saved_ctrl.interpolate,saved_ctrl.width_base};
+            else if (!next_saved && load_context)
+                sampler_scale <= {incoming_interpolate,incoming_width};
+            else
+                sampler_scale <= {active_ctrl.interpolate,active_ctrl.width_base};
+        end
+`ifdef VERILATOR
+        always_ff @(posedge clk) if (!reset)
+            assert(sampler_scale == (sampler_old ?
+                {saved_ctrl.interpolate,saved_ctrl.width_base} :
+                {active_ctrl.interpolate,active_ctrl.width_base}));
+`endif
         always_comb begin
             case ({footprint_push,dequeue && filter_stream(back.mat)})
                 2'b10: filter_after = in_filter+1'b1;

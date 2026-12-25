@@ -143,8 +143,11 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic check_warm_loop = 0, check_alias_load = 1;
 
     logic unused_restart_pending, unused_restart, unused_core_read_line, unused_ext_read_line;
-    logic mem_io_page;
-    assert property (@(posedge clk) valid |-> mem_io_page == (&addr[31:24] && ~|addr[17:12]));
+    logic [1:0] mem_io_page;
+    assert property (@(posedge clk) valid |->
+        mem_io_page == {&addr[31:24] && addr[19:8] == 12'h800,
+                         (&addr[31:24] && ~|addr[19:8]) ||
+                         addr[31:12] inside {20'hff900, 20'hff940}});
     logic [31:0] unused_tap_data;
     logic [223:0] unused_core_victim;
     logic [14:0] unused_core_preview;

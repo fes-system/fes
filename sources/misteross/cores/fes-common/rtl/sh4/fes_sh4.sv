@@ -30,7 +30,7 @@ module fes_sh4 #(
     input  logic [3:0]  sq_tap_index,
     output logic [31:0] sq_tap_data,
     output logic [31:0] mem_addr,
-    output logic        mem_io_page,
+    output logic [1:0]  mem_io_page,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
     output logic [14:0] mem_preview,
@@ -2957,8 +2957,16 @@ gapc_cpu_roles gapc_roles (
                                ({16{wide_read && load_lane[0]}} & load_word[31:16]) |
                                ({16{wide_read && load_lane[1]}} & {8'b0, load_word[31:24]});
 
-    // All SH7091 peripheral pages have an FF prefix and bits 17:12 clear.
-    // Capture that common decode with the address, including on retries.
+    // SH7091 registers use the first 256 bytes of a 512 KiB page.
+    // The two SDRAM mode windows instead use all twelve offset bits.
+    // Register the shared address check with the payload to keep it
+    // out of the accepted-store path to the instruction cache.
+    function automatic logic [1:0] io_page(input logic [31:8] address);
+        io_page[0] = &address[31:24] && !address[19] && ~|address[17:12] &&
+                     (address[23:20] == 4'h9 || (!address[18] && ~|address[11:8]));
+        io_page[1] = &address[31:24] && address[19] && ~|address[18:8];
+    endfunction
+
     // Sample the selected payload before BUS_SEND, independently of fetch
     // cancellation. Only the sequencer may publish the candidate, and both
     // a pending request and an unused locked payload remain stable.
@@ -2967,13 +2975,13 @@ gapc_cpu_roles gapc_roles (
             mem_read_line <= sq_request ? sq_packed : (data_bus_request ? data_bus_read_line : fetch_read_line);
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
-                mem_io_page <= 1'b0;
+                mem_io_page <= 2'b00;
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
                 mem_wstrb <= 4'b1111;
                 mem_wdata <= sq_wdata;
             end else if (data_bus_request) begin
                 mem_addr <= data_bus_addr;
-                mem_io_page <= &data_bus_addr[31:24] && ~|data_bus_addr[17:12];
+                mem_io_page <= io_page(data_bus_addr[31:8]);
                 if (ic_index_mode && !data_bus_writeback)
                     bus_ic_index <= {data_va25, data_index[11:5]};
                 else
@@ -2983,7 +2991,7 @@ gapc_cpu_roles gapc_roles (
                 mem_wdata <= data_bus_wdata;
             end else begin
                 mem_addr <= fetch_read_addr;
-                mem_io_page <= &fetch_read_addr[31:24] && ~|fetch_read_addr[17:12];
+                mem_io_page <= io_page(fetch_read_addr[31:8]);
                 mem_wstrb <= 4'b0;
                 mem_rmask <= 4'b1111;
                 mem_wdata <= 32'b0;
