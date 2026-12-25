@@ -1048,3 +1048,37 @@ and `video_active` ports from `pr_base_b2` and all 14 persona wrappers.
 the single-clock `clk_sys` `fes_hdmi_pr_audio_mux` latch. See
 [boards/de25nano/hdmi_pr_shell/README.md](../../boards/de25nano/hdmi_pr_shell/README.md)
 for persona IDs, timing signoff, and bundle layout.
+
+## DE25 `fes.core` 2.0 Format 6 pilot (`de25-core-v2`)
+
+`boards/de25nano/producers/build_core_pilot_package.py` builds the standalone
+pure-BRAM `fes.core-pilot` package (`programming_profile = "de25-core-v2"`,
+`abi = fes.core 2.0`, `manifest_format = 6`) through `build_machine_package.py`
+using the same Quartus Pro 26.3 timing, CDC/signoff review, and artifact-export
+gates as the standard DE25 ZX81 producer. Its RTL and signoff basis live under
+`boards/de25nano/core_pilot/` (`fes_de25_core_pilot_standard.v`,
+`fes_de25_core_pilot_video.v`, `signoff_bases.py`, and Verilator bench
+`sim/core_pilot_tb.cpp`).
+
+- **Producer invocation** (from `sources/misteross/`):
+  `python3 boards/de25nano/producers/build_core_pilot_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`
+  (supports `--compile-only`, `--license-file`, and `--package-output`).
+- **Host simulation:** `make sim-fes-de25-core-pilot` (exercises identity,
+  video, unit-0 `rom-load` live-swap rejection, unit-1 `removable`
+  hot-swap/eject, gamepad, overlay, and reset hold).
+- **Output paths:**
+  - Compile tree: `build/de25-core_pilot/<build-id>/attempt-*/`
+    (`core.rbf`, `manifest.toml`, `build-inputs.json`, `signoff-timing.json`,
+    `build-summary.json`).
+  - Sealed Format 6 package: `build/packages/<package-id>/` and
+    `build/packages/<package-id>.fcore` (or `--package-output`).
+- **Capabilities and qualification boundary:** pure-BRAM
+  (`BOARD_SDRAM = False`, `WINDOW = False`) pilot exposing unit-0 `rom-load`
+  cartridge (`16..16384` bytes, uploadable only while held in reset), unit-1
+  `removable` disk (`16..16384` bytes, live hot-swap/eject),
+  `fes.video.scanout` 1.0, `fes.video.overlay` 1.0,
+  `fes.fabric.video.display-plane` 1.0, `fes.input.gamepad` 1.0, and
+  `fes.audio.pcm-s16-stereo-48k` 1.0. It is not registered in
+  `config/core-library.toml`. misteross ends at the sealed `.fcore`/RBF
+  artifact; DE25 Linux (`libmister-runtime` + `FogCast`) and bare-metal FesOS
+  qualification are separate hardware gates.
