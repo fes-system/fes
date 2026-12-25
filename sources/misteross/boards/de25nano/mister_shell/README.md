@@ -301,7 +301,10 @@ records why ports are forks behind one versioned shell. The contract is
   therefore fetches its whole 32-byte line, and the reads that follow take the
   line's other words at once. Each kept word is given once, a write to the line
   drops it, and it lasts 511 `DDRAM_CLK` clocks at most, so a core that polls a
-  word the HPS writes still sees the change. `sim.py --ddram` is its bench.
+  word the HPS writes still sees the change. `DDRAM_BUSY` is low in every clock
+  that gives a word to a core that does one thing at a time: MiSTer's usual
+  `ddram.sv` (Neo Geo) looks at `DOUT_READY` only then, and stops for ever if it
+  misses a word. `sim.py --ddram` is its bench.
 - **DDRAM on the FPGA's own memory.** The board has 1 GiB of LPDDR4 wired to
   the FPGA alone. A port whose core waits on every DDRAM read (N64) asks for
   it with a reviewed `fes/ddram.toml` in its fork:
