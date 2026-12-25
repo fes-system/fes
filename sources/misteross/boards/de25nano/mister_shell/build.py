@@ -195,9 +195,8 @@ CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
 # Every core PLL runs from a clock pin of the board, so its clocks can be a
 # little off the core's own: at most this much in any setting, 0.7 s in an hour.
-# A core that needs more says so in its fork (fpga_ddr.SINGLE_PLL). The pin is
-# the 50 MHz one, or for the `pll` of a port with the FPGA's own memory that
-# memory's reference, if it comes closer from there (PSX). No IOPLL runs
+# The pin is the 50 MHz one, or for the `pll` of a port with the FPGA's own memory
+# that memory's reference, if it comes closer from there (PSX). No IOPLL runs
 # from another: Altera does not support an HVIO IOPLL behind one (Agilex 5
 # Clocking and PLL User Guide 813671, PLL Cascading), and cores built that way
 # did not always start on the DE25.
@@ -1632,20 +1631,15 @@ def core_clocks(plls, *, pll_mode="auto", reconfig_profiles=None, ddram=None, sd
     """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
 
     A reviewed DDRAM table (port_ddram) puts the port's memory on the FPGA's own pins, and that memory's
-    reference is a second one `pll` may run from. The table may also say how far off `pll` may be, as one plain IOPLL.
+    reference is a second one `pll` may run from.
     A reviewed SDRAM table (port_sdram) may name an output of `pll` as its capture clock."""
-    limit = ddram[1].get(fpga_ddr.SINGLE_PLL) if ddram is not None and pll_mode == "auto" else None
     capture = sdram[1]["capture_clock"] if sdram_captures(sdram) else None
     clocks = []
     for name, pll in plls.items():
-        single = name == "pll" and limit is not None
-        plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
+        plan = pll_plan(pll, mode=pll_mode if name == "pll" else "auto",
                         reconfig_profiles=reconfig_profiles if pll.has_reconfig else None,
                         capture=capture if name == "pll" else None,
                         second_ref_hz=fpga_ddr.REFERENCE_HZ if name == "pll" and ddram is not None else None)
-        if single and plan["single"]["max_err_ppm"] > limit:
-            raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
-                                f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
         if lost := lost_phases(name, pll, plan):
             raise PortSpecError("; ".join(lost))
         module = CORE_PLL_MODULES[name]
