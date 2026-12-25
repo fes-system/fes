@@ -160,6 +160,33 @@ class De25CoreRestoreTests(unittest.TestCase):
             self.assertIn("sp-s2.sp1", run.stdout)
             self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
 
+    def test_only_a_native_package_asks_its_family_for_a_smoke_rom(self) -> None:
+        source = DRIVER.read_text()
+        staging = source[source.index("SMOKE_ROMS="):]
+        staging = staging[:staging.index("\ndone\n") + 6]
+        self.assertLess(source.index(staging), source.index("CLAIMED=1"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "logs").mkdir()
+            tool = root / "native_core.py"
+            for repository, code, calls in (("fes", 0, 0), ("fes-demo", 0, 1), ("fes-demo", 1, 1)):
+                called = root / "called"
+                called.unlink(missing_ok=True)
+                tool.write_text(f"import sys\nopen({str(called)!r}, 'w').write(' '.join(sys.argv[1:]))\nsys.exit({code})\n")
+                (root / "manifest.toml").write_text(
+                    f'[source]\nrepository = "https://github.com/fes-system/{repository}"\n')
+                package = root / "demo.fcore"
+                subprocess.run(["tar", "-cf", package, "-C", root, "manifest.toml"], check=True)
+                run = subprocess.run(
+                    ["bash", "-c", f"set -euo pipefail; CORE_IDS=(fes.demo); PKGS=({package}); {staging}"],
+                    capture_output=True, text=True,
+                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(root), TMPDIR_PATH=str(root)))
+                with self.subTest(repository=repository, code=code):
+                    self.assertEqual(run.returncode, 3 if code else 0, run.stdout + run.stderr)
+                    self.assertEqual(called.exists(), bool(calls))
+            self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
+            self.assertEqual(called.read_text(), f"smoke-rom --package {package} --output {root}/smoke-roms/fes.demo")
+
     def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
         source = DRIVER.read_text()
         selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))
@@ -386,6 +413,33 @@ class De25CoreRestoreTests(unittest.TestCase):
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertIn("FES XT firmware default missing", result.stderr)
+
+            # A native family's smoke ROM joins hil_rom's table for its own
+            # core. Without one, or with an entry there, the table is as it was.
+            image = root / "smoke.rom"
+            image.write_bytes(b"diag")
+            theirs = ["/bios/other.rom", "b" * 64]
+            ours = [str(image), hashlib.sha256(b"diag").hexdigest()]
+            for name, path, table, expected in (
+                ("none", root / "absent", {"fes.other": theirs}, {"fes.other": theirs}),
+                ("added", image, {"fes.other": theirs}, {"fes.other": theirs, "fes.demo": ours}),
+                ("kept", image, {"fes.demo": theirs}, {"fes.demo": theirs}),
+            ):
+                with self.subTest(smoke_rom=name):
+                    out = root / ("smoke-rom-" + name)
+                    out.mkdir()
+                    (root / "hil_rom.py").write_text(
+                        f"import json\nSOURCES = {table!r}\ndef rom_plan(entry, core_id, current):\n"
+                        f"    open({str(out / 'table.json')!r}, 'w').write(json.dumps(SOURCES))\n")
+                    env = {**os.environ, "C_API": "http://127.0.0.1:19789", "C_CORE_ID": "fes.demo", "C_KIT": "D25",
+                           "C_PKG": "/tmp/core.fcore", "C_SMOKE_ROM": str(path), "TEST_OUT": str(out),
+                           "TEST_FRAMES": json.dumps({"00-home": splash, "10-core": core, "11-core": core,
+                                                      "20-home-after-stop": splash}),
+                           "TEST_ROMS": json.dumps([{"id": "demo"}])}
+                    loader = "import builtins,runpy,sys; sys.path.insert(0, sys.argv[1]); import hil_rom; " \
+                             "builtins.hil_rom = hil_rom; runpy.run_path(sys.argv[2], run_name='__main__')"
+                    subprocess.run(["python3", "-B", "-c", loader, str(root), str(driver)], check=True, env=env)
+                    self.assertEqual(json.loads((out / "table.json").read_text()), expected)
 
             for missing_line in (
                 's = HOME = grab("00-home", 3); check("home_renders", s and s["bright_frac"] > 0.01, str(s))',

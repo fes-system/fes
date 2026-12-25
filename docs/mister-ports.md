@@ -199,6 +199,11 @@ When a newer pin PR opens here, `.github/workflows/replaced-pins.yml` closes the
 bot's older ones for the same fork. A pin PR stays open if anyone but the bot
 committed to it, or if it has a lane label.
 
+Every pin needs its own package and its own kit test. The package's build
+identity covers the port's commit and its `fes/` tables, and it is compiled into
+the FPGA design: two pins never give the same bitstream, even with the same RTL.
+So collect a port's small changes into one pin.
+
 In this repository:
 
 ```sh

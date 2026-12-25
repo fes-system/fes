@@ -325,11 +325,6 @@ records why ports are forks behind one versioned shell. The contract is
   connects it as the `refclk` of the core's `pll` instance, which must be in
   `emu`. `pll2`, and a `pll` that the core retunes, stay on the 50 MHz.
 
-  The table's optional `single_pll_ppm = N` lets every output of the core's
-  `pll` be up to N ppm off the core's setting, where the shell takes 200 by
-  itself: a reviewed statement that the core runs right that far off. A plan
-  further off is refused. `build.py plan` prints the result.
-
   [`fpga_ddr.py`](fpga_ddr.py) then builds the shell with
   [`fes_mister_lpddr.v`](fes_mister_lpddr.v) in place of `fes_mister_ddram`.
   It is an AXI4 manager, 256 bits wide, in the core's own `DDRAM_CLK`, wired
