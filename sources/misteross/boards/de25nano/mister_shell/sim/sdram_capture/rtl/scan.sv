@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // An SDRAM controller that reads through the shell's capture
-// (sys/fes_sdram_capture.v) at 126 MHz and CAS latency 3, MiSTer's fastest
-// SDRAM rate (Archie), and scans the whole chip with it for ever.
+// (sys/fes_sdram_capture.v) at 112.5 MHz and CAS latency 3, and scans the
+// whole chip with it for ever.
 //
 // It is written the way a port's fork changes an upstream controller: it
 // drives SDRAM_DQ itself ('Z when not writing), forwards its clock through
@@ -19,7 +19,7 @@
 // a 32-bit xorshift sequence folded to 16 bits; each odd scan writes the
 // complement of the scan before it, so every cell holds both values, and each
 // pair of scans has its own sequence. A refresh goes between groups at least
-// every REFRESH_CLOCKS clocks.
+// every REFRESH_CLOCKS clocks: 7.1 us, where the chips need one every 7.8 us.
 //
 // The capture's hand-off register loads on the rising edge five clocks after
 // the edge that puts READ on the pins (the fixture's fes/sdram.toml:
@@ -29,7 +29,7 @@
 // result: 0 until two scans have matched, then 1; 2 from the first mismatch
 // on, for good. scans counts finished scans and stops at 255.
 //
-// The clock counts are for 126 MHz and the board's IS42VM16320G-6
+// The command timing is enough up to 126 MHz for the board's IS42VM16320G-6
 // (parts.toml): tRCD and tRP 18 ns (3 clocks), tRAS 42 ns (6), tRC 60 ns (8),
 // tWR 15 ns (2), tRFC 80 ns (11), tMRD 2 clocks.
 module scan #(
@@ -37,7 +37,7 @@ module scan #(
 	// 8 bits or fewer spreads its few groups over banks, rows and columns.
 	parameter integer GROUP_BITS = 23,
 	parameter integer INIT_CLOCKS = 12600,
-	parameter integer REFRESH_CLOCKS = 900
+	parameter integer REFRESH_CLOCKS = 800
 )
 (
 	input  wire        clk,

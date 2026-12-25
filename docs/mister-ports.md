@@ -160,6 +160,13 @@ for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
 `fes/ddram.toml` (the shell's README says which cores may ask for it).
 Read a port's SDRAM settings in its own `fes/sdram.toml` at the pinned commit.
 
+A controller can take the SDRAM's words in registers of its own up to about
+75 MHz at CAS 2 and 90 MHz at CAS 3, as NES, Game Boy, N64 and SVI-328 do. A
+faster one reads through the shell's capture, as SNES, GBA, PSX, Neo Geo and
+Mega Drive do. The shell's timing check counts 1.5 ns for the board, so a read
+that would only work on some kits fails its build
+([DE25 board SDRAM](de25-sdram.md#one-kit-is-not-enough)).
+
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without
 a table, and a controller clock faster than the chips allow at that CAS

@@ -160,6 +160,13 @@ SDRAM_CHIPS_PARAMETER = "add_parameter SDRAM_CHIPS INTEGER 1\n"
 # hold tOH >= 2.5 ns at either latency.
 SDRAM_CAS = {2: {"tck_ns": 10.0, "tac_ns": 8.0}, 3: {"tck_ns": 6.0, "tac_ns": 5.5}}
 SDRAM_TOH_NS = 2.5
+# What the check adds to tAC for the board. The analysis knows no load on the
+# FPGA's pins and no traces, and tAC is the chip's without a load: on two of the
+# three DE25 kits the word comes about 1 ns later than its slowest corner says,
+# and a core whose read passed was black there (docs/de25-sdram.md, "One kit is
+# not enough"). The rest is reserve. The hold check stays without it: the third
+# kit's word is earlier.
+SDRAM_BOARD_NS = 1.5
 # The same table's setup time of the fitted -6 grade's inputs (commands,
 # address, masks and write data): 1.5 ns. The shell's own SDC keeps the worst
 # of the three grades, 2.0 ns, for every other port; a capture port, which is
@@ -1458,7 +1465,8 @@ foreach {{check pins handoff}} {{
 # (sys/fes_sdram_capture.v): CAS latency {latency} on a {timing.period_ps / 1000:.3f} ns clock. The chips
 # drive the word from tAC <= {tac:.1f} ns after the DRAM_CLK edge {latency - 1} clocks after
 # they take READ, and hold it tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6,
-# Rev. 0A, Table 11). The capture registers, in the DQ pins' input cells, run
+# Rev. 0A, Table 11). The setup check adds {SDRAM_BOARD_NS:.1f} ns to tAC for the board
+# (docs/de25-sdram.md). The capture registers, in the DQ pins' input cells, run
 # on the core PLL's outclk_{index}, {phase} ns after the controller's clock: they
 # sample {timing.sample_ps / 1000:.3f} ns after that DRAM_CLK edge, a setup multicycle of {timing.setup} from the
 # default, with hold checked at the same edge against the next DRAM_CLK
@@ -1502,7 +1510,7 @@ foreach_in_collection load [get_fanouts $sdram_capture] {{
     }}
 }}
 set_output_delay -clock DRAM_CLK -max {SDRAM_CAPTURE_SETUP_NS:.3f} $sdram_outputs
-set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
+set_input_delay -clock DRAM_CLK -max {tac + SDRAM_BOARD_NS:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
 set_multicycle_path -setup -end {timing.setup} -from $sdram_data {pin_edge} $sdram_capture_clock
 set_multicycle_path -hold -end 0 -from $sdram_data {pin_edge} $sdram_capture_clock
@@ -1541,7 +1549,8 @@ def sdram_read_sdc(core_id, table, pll=None, plan=None):
 # that puts READ on the pins. The chips drive it from tAC <= {tac:.1f} ns after
 # the DRAM_CLK edge {latency - 1} clocks after they take READ, and hold it
 # tOH >= {SDRAM_TOH_NS:.1f} ns past the next one (IS42VM16320G-6, Rev. 0A,
-# Table 11). The capture edge is {gap} after that DRAM_CLK
+# Table 11). The setup check adds {SDRAM_BOARD_NS:.1f} ns to tAC for the board
+# (docs/de25-sdram.md). The capture edge is {gap} after that DRAM_CLK
 # edge: a setup multicycle of {setup} from the default. Hold is checked at that
 # edge against the next DRAM_CLK edge's word (a hold multicycle of 0, stated).
 # Only registers on the controller clock{owner} take it, and
@@ -1549,7 +1558,7 @@ def sdram_read_sdc(core_id, table, pll=None, plan=None):
 if {{[get_collection_size $sdram_reference] != 1}} {{error "{core_id} declares an SDRAM read but forwards no SDRAM clock"}}
 {controller}
 if {{[get_collection_size $sdram_controller] != 1}} {{error "{core_id} SDRAM controller clock not found"}}
-{master}set_input_delay -clock DRAM_CLK -max {tac:.3f} $sdram_data
+{master}set_input_delay -clock DRAM_CLK -max {tac + SDRAM_BOARD_NS:.3f} $sdram_data
 set_input_delay -clock DRAM_CLK -min {SDRAM_TOH_NS:.3f} $sdram_data
 set_multicycle_path -setup -end {setup} -from $sdram_data {to} $sdram_controller
 set_multicycle_path -hold -end {hold} -from $sdram_data {to} $sdram_controller
