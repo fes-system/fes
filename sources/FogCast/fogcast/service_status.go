@@ -170,8 +170,9 @@ func (s *Service) statusTarget(parent context.Context, target string) (protocol.
 		}
 	}
 	var (
-		status     protocol.Status
-		haveStatus bool
+		status         protocol.Status
+		observedTarget string
+		haveStatus     bool
 	)
 	if s.discoveryEnabledForContext(ctx) {
 		key := SessionTargetFromContext(ctx)
@@ -185,7 +186,7 @@ func (s *Service) statusTarget(parent context.Context, target string) (protocol.
 			s.healthFlights[key] = statusFlight
 		}
 		s.healthFlightMu.Unlock()
-		health, refreshedStatus, gotStatus, err := s.refreshTargetConnectionWithStatus(ctx, true)
+		health, refreshedTarget, refreshedStatus, gotStatus, err := s.refreshTargetConnectionWithStatus(ctx, true)
 		if statusFlight != nil {
 			s.healthFlightMu.Lock()
 			if s.healthFlights[key] == statusFlight {
@@ -204,12 +205,19 @@ func (s *Service) statusTarget(parent context.Context, target string) (protocol.
 			return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 		}
 		if gotStatus {
+			observedTarget = refreshedTarget
 			status = refreshedStatus
 			haveStatus = true
 		}
 	}
+	s.targetMu.RLock()
+	defer s.targetMu.RUnlock()
+	if haveStatus && target == "" && observedTarget != s.selectedTarget {
+		// Selection changed between releasing refreshTargetConnection's lock
+		// and starting reconciliation; observe the newly selected target.
+		haveStatus = false
+	}
 	if !haveStatus {
-		s.targetMu.RLock()
 		var client serviceClient
 		var ok bool
 		if target != "" {
@@ -219,13 +227,11 @@ func (s *Service) statusTarget(parent context.Context, target string) (protocol.
 			client, ok = s.selectedClientLocked()
 		}
 		if !ok {
-			s.targetMu.RUnlock()
 			s.allowSelectedTargetRepair(parent)
 			return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
 		}
 		var err error
 		status, err = client.Status(ctx)
-		s.targetMu.RUnlock()
 		if err != nil {
 			s.allowSelectedTargetRepair(parent)
 			return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
