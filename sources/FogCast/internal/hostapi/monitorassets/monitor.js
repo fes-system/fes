@@ -224,6 +224,10 @@ function normalizeDirectBaseUrl(raw) {
   return parsed.origin + path;
 }
 
+function directKit(id, name, baseUrl, token) {
+  return { id, name, baseUrl, token };
+}
+
 function loadDirectKits() {
   try {
     const raw = window.localStorage.getItem(DIRECT_KITS_KEY);
@@ -237,8 +241,7 @@ function loadDirectKits() {
       const baseUrl = normalizeDirectBaseUrl(entry.baseUrl);
       if (!id || !baseUrl) continue;
       const name = String(entry.name || "").trim() || new URL(baseUrl).host;
-      const token = String(entry.token || "").trim();
-      out.push({ id, name, baseUrl, token });
+      out.push(directKit(id, name, baseUrl, String(entry.token || "").trim()));
     }
     return out;
   } catch (_) {
@@ -1610,9 +1613,8 @@ directKitForm.addEventListener("submit", (ev) => {
     return;
   }
   const name = directKitName.value.trim() || new URL(baseUrl).host;
-  const token = directKitToken.value.trim();
   const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  const kit = { id, name, baseUrl, token };
+  const kit = directKit(id, name, baseUrl, directKitToken.value.trim());
   const list = loadDirectKits();
   list.push(kit);
   saveDirectKits(list);

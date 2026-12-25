@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 	"github.com/fes-system/fes/sources/software/internal/discovery"
 )
 
@@ -20,6 +21,11 @@ func loadOrCreateTargetID(path, configured string) (string, error) {
 		return configured, nil
 	}
 	data, err := os.ReadFile(path)
+	// A power cut soon after the first start can leave the file with its name
+	// but no content. It holds no ID to keep, so make one as on a new card.
+	if err == nil && len(data) == 0 && emptyRegularFile(path) {
+		err = os.ErrNotExist
+	}
 	if err == nil {
 		id := strings.TrimSuffix(string(data), "\n")
 		if !discovery.ValidID(id) {
@@ -41,41 +47,17 @@ func loadOrCreateTargetID(path, configured string) (string, error) {
 }
 
 func persistTargetID(path, id string) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create target identity directory: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".target-id-*")
-	if err != nil {
-		return fmt.Errorf("create target identity: %w", err)
-	}
-	tmpName := tmp.Name()
-	ok := false
-	defer func() {
-		_ = tmp.Close()
-		if !ok {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		return fmt.Errorf("secure target identity: %w", err)
-	}
-	if _, err := tmp.WriteString(id + "\n"); err != nil {
+	if err := atomicwrite.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
 		return fmt.Errorf("write target identity: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("sync target identity: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close target identity: %w", err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("install target identity: %w", err)
-	}
-	ok = true
-	if dirHandle, openErr := os.Open(dir); openErr == nil {
-		_ = dirHandle.Sync()
-		_ = dirHandle.Close()
-	}
 	return nil
+}
+
+// emptyRegularFile reports a file of exactly 0 bytes. A link is not followed.
+func emptyRegularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == 0
 }

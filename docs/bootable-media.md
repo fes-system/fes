@@ -219,8 +219,10 @@ its token and starts on FAT; setup or Settings can create the partition later.
 Nothing is written when the card's FAT isn't mounted. `mister-agent` then makes
 the card's `target_id`, as it does on any card without one.
 
-A card that already has `agent.toml` is never changed, even if that file is
-invalid. The token is not logged. To use such a kit from a FogCast host, copy
+A card that already has `agent.toml` is not changed, even if that file is
+invalid. The one exception is a regular file of exactly 0 bytes, which a power
+cut during an earlier first boot can leave: it counts as missing, and the kit
+gets a new token. A host paired with it before must pair again. The token is not logged. To use such a kit from a FogCast host, copy
 the token from the card's `agent.toml`, or replace the file as described above.
 
 `S20mister-network` names each kit after its Ethernet address, for example
