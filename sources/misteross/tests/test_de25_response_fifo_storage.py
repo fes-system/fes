@@ -213,7 +213,7 @@ class ResponseFifoStorage(unittest.TestCase):
         shared_board = (ROOT / "boards/de25nano/machine/board.py").read_text()
         self.assertNotIn("RESPONSE_FIFO_STORAGE", shared_board)
         self.assertNotIn("response_fifo_memory", shared_board)
-        for other in ("pcxt", "atari-st", "spectrum"):
+        for other in ("pcxt", "atari-st"):
             self.assertNotIn("RESPONSE_FIFO_STORAGE", (ROOT / "boards/de25nano" / other / "build.py").read_text())
 
 

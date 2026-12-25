@@ -5,13 +5,16 @@ P&R mechanisms on fixtures and on cores that stay in fes; what is true only of
 the Spectrum is checked here, in fes's tree or in an assembled family tree.
 """
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tomllib
 import unittest
 
 from scripts import core_family, pnr_recipe
-from tests import test_de25_async_inputs, test_de25_machine_findings, test_pnr_recipes
+from tests import (test_de25_async_inputs, test_de25_machine_constraints, test_de25_machine_findings,
+                   test_de25nano_machines, test_pnr_recipes)
 
 ROOT = Path(__file__).resolve().parents[1]
 FES = ROOT.parents[1]
@@ -90,6 +93,40 @@ class SpectrumAsyncInputTest(unittest.TestCase):
         result = test_de25_async_inputs.async_inputs.bindings(self.fit)
 
         self.assertEqual(result['build_record_sha256'], hashlib.sha256(record).hexdigest())
+
+
+BOARD = ROOT / "boards/de25nano"
+_board_spec = importlib.util.spec_from_file_location("de25_spectrum_family_board", BOARD / "machine/board.py")
+board = importlib.util.module_from_spec(_board_spec)
+_board_spec.loader.exec_module(board)
+SpectrumDerivations = test_de25nano_machines.suite("de25_spectrum_build_tests", "spectrum")
+
+
+class SpectrumMachineTest(unittest.TestCase):
+    """The Spectrum's DE25 machine against the shared DE25 machine rules."""
+
+    @unittest.skipUnless(shutil.which("tclsh"), "Tcl required")
+    def test_sdc_gp_endpoint_patterns_are_literal(self):
+        test_de25_machine_constraints.check_sdc(self, BOARD / "spectrum/spectrum-clocks.sdc")
+
+    def test_uses_the_window_and_no_response_fifo_storage(self):
+        source = (BOARD / "spectrum/build.py").read_text()
+        self.assertIn("\nWINDOW = True\n", source)
+        self.assertNotIn("RESPONSE_FIFO_STORAGE", source)
+        self.assertTrue(board.has_window(board.load(BOARD / "spectrum/build.py", "de25_spectrum_window"), "48"))
+
+    def test_transport_slice_matches_the_atari_st_lane(self):
+        lanes = {}
+        for name in ("spectrum", "atari-st"):
+            spec = importlib.util.spec_from_file_location(f"de25_{name}_derive", BOARD / name / "derive.py")
+            lanes[name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(lanes[name])
+        source = (BOARD / "zx81-hps/fes_de25_computer.v").read_bytes()
+        self.assertEqual(lanes["spectrum"].transport(source)[0], lanes["atari-st"].transport(source)[0])
+
+    @unittest.skipUnless(test_de25nano_machines.TOOLS, "requires Verilator and C++")
+    def test_models_on_the_standard_shell(self):
+        test_de25nano_machines.MachineSimulationTests.simulate(self, "spectrum", 1800)
 
 
 if __name__ == "__main__":

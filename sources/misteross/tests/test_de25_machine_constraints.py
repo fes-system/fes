@@ -9,7 +9,6 @@ import unittest
 
 BOARD = Path(__file__).resolve().parents[1] / "boards/de25nano"
 SDCS = (
-    BOARD / "spectrum/spectrum-clocks.sdc",
     BOARD / "atari-st/atari-st-clocks.sdc",
     BOARD / "c64/c64-clocks.sdc",
     BOARD / "pcxt/pcxt-clocks.sdc",
@@ -24,22 +23,19 @@ def run_tcl(script):
         return subprocess.run(["tclsh", str(path)], text=True, capture_output=True, timeout=10)
 
 
-class MachineConstraintTclTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("tclsh"), "Tcl required")
-    def test_quoted_bracket_patterns_are_literal_for_every_machine(self):
-        for sdc in SDCS:
-            with self.subTest(machine=sdc.parent.name, sdc=sdc.name):
-                content = sdc.read_text()
-                start = content.index("    set launches [remove_from_collection ")
-                end = content.index("    if {[get_collection_size $launches]", start)
-                gp_statements = content[start:end]
-                machine_release = re.findall(
-                    r"^set machine_release \[get_pins .+$", content, re.MULTILINE
-                )
-                # Minimal scanout + synchronous machine_reset uses no async machine_release clear pins.
-                self.assertEqual(len(machine_release), 0)
+def check_sdc(test, sdc):
+    """A machine SDC's GP endpoint patterns stay literal when Tcl evaluates them."""
+    content = sdc.read_text()
+    start = content.index("    set launches [remove_from_collection ")
+    end = content.index("    if {[get_collection_size $launches]", start)
+    gp_statements = content[start:end]
+    machine_release = re.findall(
+        r"^set machine_release \[get_pins .+$", content, re.MULTILINE
+    )
+    # Minimal scanout + synchronous machine_reset uses no async machine_release clear pins.
+    test.assertEqual(len(machine_release), 0)
 
-                script = """
+    script = """
 set base {soc_inst|subsys_periph|machine}
 set register_queries {}
 set pin_queries {}
@@ -74,9 +70,17 @@ if {$register_queries ne [list {*}$expected_register_queries]} {
 }
 puts PASS
 """
-                result = run_tcl(script)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("PASS", result.stdout)
+    result = run_tcl(script)
+    test.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    test.assertIn("PASS", result.stdout)
+
+
+class MachineConstraintTclTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("tclsh"), "Tcl required")
+    def test_quoted_bracket_patterns_are_literal_for_every_machine(self):
+        for sdc in SDCS:
+            with self.subTest(machine=sdc.parent.name, sdc=sdc.name):
+                check_sdc(self, sdc)
 
 
 if __name__ == "__main__":
