@@ -197,9 +197,6 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		}
 		return protocol.CachedLaunchResponse{}, canonicalError(protocol.CodeInternal, nil)
 	}
-	if !directDisc {
-		entry = s.moveToFamilyCore(WithSessionTarget(ctx, target), entry)
-	}
 	snap, err := s.captureLaunchSnapshot(gameID, target)
 	if err != nil {
 		return protocol.CachedLaunchResponse{}, err
@@ -253,12 +250,7 @@ func (s *Service) LaunchOn(ctx context.Context, gameID, target string, progress 
 		return protocol.CachedLaunchResponse{}, err
 	}
 	if !directDisc {
-		// The model is saved per kit, so it goes to the kit placement chose.
-		kit := target
-		if snap.placementUndo.installedName != "" {
-			kit = snap.name
-		}
-		if err := s.pickModelForTape(WithSessionTarget(ctx, kit), entry); err != nil {
+		if err := s.prepareFamilyTitle(ctx, entry, &snap); err != nil {
 			return protocol.CachedLaunchResponse{}, err
 		}
 	}

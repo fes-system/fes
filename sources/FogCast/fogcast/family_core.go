@@ -32,6 +32,43 @@ func familyModelFor(current, next corepackage.Descriptor) (familyModel, bool) {
 	return family, ok && !protocol.DeclaresMachineModel(current) && next.Core.ID == family.coreID && protocol.DeclaresMachineModel(next)
 }
 
+// prepareFamilyTitle moves a title to its family core and picks the model its
+// tape needs. A kit keeps its own models, so this runs once placement has
+// settled which kit starts the title.
+func (s *Service) prepareFamilyTitle(ctx context.Context, entry catalog.CoreEntry, snap *launchSnapshot) error {
+	ctx = WithSessionTarget(ctx, snap.requested)
+	if snap.remoteSelection != nil {
+		// Preparing a remote title gave it its tape.
+		entry = snap.remoteSelection.entry
+	}
+	moved := s.moveToFamilyCore(ctx, entry)
+	if moved.PackageID != entry.PackageID {
+		if err := s.refreshMovedSnapshot(ctx, snap); err != nil {
+			return err
+		}
+	}
+	return s.pickModelForTape(ctx, moved)
+}
+
+// refreshMovedSnapshot captures the composition again after this launch moved
+// its own title, so the drift checks do not refuse it.
+func (s *Service) refreshMovedSnapshot(ctx context.Context, snap *launchSnapshot) error {
+	if snap.remoteSelection != nil {
+		selection, err := s.captureRemoteSelection(ctx, snap.gameID)
+		if err != nil {
+			return err
+		}
+		snap.remoteSelection = &selection
+	}
+	s.meshMu.Lock()
+	project := s.meshExecute.Entry
+	s.meshMu.Unlock()
+	if snap.entryOK && project != nil {
+		snap.entry, snap.entryOK = project(snap.gameID)
+	}
+	return nil
+}
+
 // moveToFamilyCore moves a title of a single-machine package to the
 // installed family core before it starts. A title that cannot move now
 // keeps its old package. It returns the entry to start.

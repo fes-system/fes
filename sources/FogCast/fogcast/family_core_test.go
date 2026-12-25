@@ -16,6 +16,8 @@ import (
 	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -381,5 +383,38 @@ func TestLaunchOnNamedKitPreparesTheTitleThere(t *testing.T) {
 	}
 	if f.client.settings[f.entry.GameID] != selected {
 		t.Fatal("launch changed the selected kit")
+	}
+}
+
+func TestPlacedLaunchMovesTheTitleOnTheChosenKit(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.ts1000", "ts1000-firmware", 8192)
+	placed := &familyCoreClient{settings: map[string]protocol.MachineModelSettings{},
+		packageLibraryClient: &packageLibraryClient{fakeServiceClient: &fakeServiceClient{
+			statusResult: protocol.Status{State: protocol.StateIdle}, meshLeaseGeneration: "gen-owned"}}}
+	f.targets = append(f.targets, TargetConfig{Name: "kit-b", TargetID: "node-b", Address: "http://192.0.2.2:8182", Enabled: true})
+	f.targetClients["kit-b"] = placed
+	f.SetMeshExecuteSession(MeshExecuteSession{Entry: func(id string) (meshcontent.Entry, bool) {
+		entry, _ := fpgaMeshEntry(id)
+		current, err := f.CoreEntry(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Slots[0] = meshcontent.PackageSlot(meshcontent.PackageABI{PackageID: current.PackageID, ABI: "fes.application", Major: 1})
+		return entry, true
+	}})
+	f.SetMeshPlacementAsk(&MeshPlacementAsk{Candidates: []meshplace.Candidate{placeFPGACandidate("node-b", true)}})
+	_, err := f.LaunchOn(ctx, f.entry.GameID, "", nil)
+	if errors.Is(err, ErrLaunchSnapshot) || errors.Is(err, meshcontent.ErrUnboundNode) {
+		t.Fatalf("the move was refused as drift: %v", err)
+	}
+	if entry, err := f.CoreEntry(ctx, f.entry.GameID); err != nil || entry.PackageID != f.family.PackageID {
+		t.Fatalf("title did not move: %+v, %v", entry, err)
+	}
+	if got, ok := placed.settings[f.entry.GameID]; !ok || got.Model != 2 {
+		t.Fatalf("placed kit has model %+v", got)
+	}
+	if _, ok := f.client.settings[f.entry.GameID]; ok {
+		t.Fatal("the model was saved on the kit placement left")
 	}
 }
