@@ -3296,7 +3296,7 @@ std::vector<Computer11Scenario> ReadComputer11Scenarios()
 	for (auto at = source.find("{\"abi_minor\":"); at != std::string::npos;
 		at = source.find("{\"abi_minor\":", at + 1))
 		starts.push_back(at);
-	assert(starts.size() == 7);
+	assert(starts.size() == 8);
 	starts.push_back(source.size());
 	const std::regex row("\\{\"argument\":([0-9]+),\"data\":([0-9]+),\"error\":([0-9]+),"
 		"\"gpi\":([0-9]+),\"gpo\":\\[([0-9]+),([0-9]+)\\],\"index\":([0-9]+),"
@@ -3356,10 +3356,11 @@ std::vector<Computer11Scenario> ReadComputer11Scenarios()
 	assert(result[0].name == "minor-0-endpoint" && result[0].abi_minor == 0);
 	assert(result[1].name == "pc386-persistence-and-wall-clock" && result[1].abi_minor == 1);
 	assert(result[2].name == "pcxt-persistence" && result[2].abi_minor == 1);
-	assert(result[3].name == "pc386-ata-disk");
-	assert(result[4].name == "pc386-pc-floppy" && result[4].final_floppies.size() == 6 &&
-		result[4].floppy_bytes[0] == 737280 && result[4].floppy_bytes[1] == 368640);
-	assert(result[5].name == "persistence-without-layout" && result[6].name == "layout-without-persistence");
+	assert(result[3].name == "machine-model-persistence" && result[3].abi_minor == 1);
+	assert(result[4].name == "pc386-ata-disk");
+	assert(result[5].name == "pc386-pc-floppy" && result[5].final_floppies.size() == 6 &&
+		result[5].floppy_bytes[0] == 737280 && result[5].floppy_bytes[1] == 368640);
+	assert(result[6].name == "persistence-without-layout" && result[7].name == "layout-without-persistence");
 	return result;
 }
 
@@ -3554,6 +3555,37 @@ void TestPcxtMachineIdentityAndPersistence()
 	std::vector<std::uint16_t> invalid = {3, 0, 0, 0};
 	assert(!f.driver.RestoreData(f.context, invalid, kComputerDeadline).ok());
 	std::vector<std::uint16_t> record = {2, 2, 0, 0};
+	assert(f.driver.RestoreData(f.context, record, kComputerDeadline).ok());
+	assert(f.endpoint.machine_words == record);
+	assert(f.driver.Start(f.context, kComputerDeadline).error.ok());
+	std::vector<std::uint16_t> captured;
+	assert(f.driver.CaptureData(f.context, kComputerDeadline, &captured).ok());
+	assert(captured == record);
+	assert(f.driver.ResumeData(f.context, kComputerDeadline).ok());
+}
+
+void TestMachineModelIdentityAndPersistence()
+{
+	auto descriptor = ComputerDescriptor({FesComputerInterfaceVideoFixed720p60ID,
+		FesComputerInterfaceKeyboardHidID, FesComputerInterfaceAudioPcmS16Stereo48kID,
+		FesComputerInterfacePersistenceWordsID, FesComputerInterfaceMachineModelID});
+	descriptor.core.id = "fes.zx81";
+	descriptor.abi.minor = 1;
+	descriptor.interfaces.pop_back();
+	const std::uint32_t live = FesComputerCapabilityVideoFixed720p60 | FesComputerCapabilityKeyboardHid |
+		FesComputerCapabilityAudioPcmS16Stereo48k | FesComputerCapabilityPersistenceWords |
+		FesComputerCapabilityMachineModel;
+	ComputerFixture f(live, {}, descriptor);
+	f.endpoint.abi_minor = 1;
+	f.endpoint.model_max = 3;
+	f.endpoint.memory_max = 1;
+	assert(f.driver.Identify(f.context, kComputerDeadline).error.ok());
+	assert(f.driver.observed_capabilities() == live);
+	// Not a legal record at all, then one this core has no such model for.
+	assert(!f.driver.RestoreData(f.context, {0, 0, 1, 0}, kComputerDeadline).ok());
+	assert(!f.driver.RestoreData(f.context, {4, 0, 0, 0}, kComputerDeadline).ok());
+	assert(f.endpoint.machine_words == std::vector<std::uint16_t>(4, 0));
+	const std::vector<std::uint16_t> record = {3, 1, 0, 0};
 	assert(f.driver.RestoreData(f.context, record, kComputerDeadline).ok());
 	assert(f.endpoint.machine_words == record);
 	assert(f.driver.Start(f.context, kComputerDeadline).error.ok());
@@ -4071,6 +4103,7 @@ int main()
 	TestComputer11ReplaysSharedFixtureThroughEndpoint();
 	TestPc386IdentityPersistenceAndWallClock();
 	TestPcxtMachineIdentityAndPersistence();
+	TestMachineModelIdentityAndPersistence();
 	TestPc386AtaDiskCommitPollAndDirtyMap();
 	TestComputerIdentityCapabilitiesAndDiscovery();
 	TestZx81SaveStaysDirtyUntilAcknowledged();

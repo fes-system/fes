@@ -53,6 +53,7 @@ removable media by unit.
 | fes.pcxt.machine | 23 | The 4-word PC/XT settings layout of the persistence words |
 | fes.keyboard.events | 24 | Key press and release events, one key a request ([key events](#key-events)) |
 | fes.media.atapi-cd | 25 | Unit 3: an ATAPI CD-ROM drive ([ATAPI CD-ROM](#atapi-cd-rom)) |
+| fes.machine.model | 26 | The 4-word model and memory layout of the persistence words, for a core that is a family of machines |
 
 A session display is also declared with the manifest-only
 `fes.fabric.video.display-plane` 1.0, which has no capability bit; see
@@ -774,6 +775,27 @@ Commit (`DataControl` 2) rejects any out-of-range video card (`> 2`), tint
 (`> 2`), or nonzero reserved word with invalid argument (`3`), preserving prior
 live words and staging. Settings take effect on execution release (`Execution`
 1) while held. An absent game record starts `{0, 0, 0, 0}` (`cga`, `white`).
+
+### fes.machine.model 1.0
+
+Layout tag 5, 4 words, paired with `fes.persistence.words` 1.0 on capability
+bit 26 (`fes.computer` 1.1), stored per library game as a `FESGAME1` record.
+One core that can be any machine of its family (ZX81, ZX80 and the Timex
+models, for one) declares it. Words:
+
+| Word | Content | Values | Default |
+| --- | --- | --- | --- |
+| 0 | Model | 0..15, named by the core | 0 |
+| 1 | Memory size | 0..15, named by the core | 0 |
+| 2..3 | Reserved | 0 | 0 |
+
+The layout does not name the values, because each family has its own. The
+core's `fes/options.json` names them, and 0 is always its first model with its
+first memory size. Commit rejects a value above the core's own last model or
+memory size, or a nonzero reserved word, with invalid argument (`3`),
+preserving prior live words and staging. A host rejects a record with a value
+above 15 before it sends anything. Settings take effect on execution release
+while held, so the machine is only ever switched under reset.
 
 ## Wall clock
 

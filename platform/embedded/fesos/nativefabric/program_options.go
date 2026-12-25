@@ -35,6 +35,9 @@ func validMachineOptions(s coreoptions.Schema) bool {
 	case cg.FesComputerInterfacePcxtMachineID:
 		words, valid = computer.PcxtMachineDefaults(), computer.ValidPcxtMachine
 		end = int(cg.FesComputerPcxtReserved0Index)
+	case cg.FesComputerInterfaceMachineModelID:
+		words, valid = computer.MachineModelDefaults(), computer.ValidMachineModel
+		end = int(cg.FesComputerMachineModelReserved0Index)
 	default:
 		return false
 	}
@@ -185,7 +188,8 @@ func (s *launchSettings) machineWords(layout string, words []uint16) []uint16 {
 	}
 	// Do not mask an invalid machine record with an otherwise valid pick.
 	if (layout == cg.FesComputerInterfacePc386MachineID && !computer.ValidPc386Machine(words)) ||
-		(layout == cg.FesComputerInterfacePcxtMachineID && !computer.ValidPcxtMachine(words)) {
+		(layout == cg.FesComputerInterfacePcxtMachineID && !computer.ValidPcxtMachine(words)) ||
+		(layout == cg.FesComputerInterfaceMachineModelID && !computer.ValidMachineModel(words)) {
 		return words
 	}
 	for _, o := range s.target.Schema.Options {

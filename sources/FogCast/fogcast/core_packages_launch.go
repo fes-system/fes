@@ -308,10 +308,11 @@ func (s *Service) launchCoreEntry(parent context.Context, gameID string, snap la
 			return coreLoadSource{size: int64(transport.Len()), body: bytes.NewReader(transport.Bytes()), entry: &entry, composition: &bundle.Composition}, nil
 		}
 		var machine *protocol.LibraryMachineBinding
-		if protocol.DeclaresPcxtMachine(inspection.Descriptor) {
+		if protocol.DeclaresPerGameMachine(inspection.Descriptor) {
 			machine = &protocol.LibraryMachineBinding{GameID: entry.GameID}
 		}
-		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine, pcxtFloppy: machine != nil,
+		return coreLoadSource{size: int64(len(data)), body: bytes.NewReader(data), entry: &entry, machine: machine,
+			pcxtFloppy: protocol.DeclaresPcxtMachine(inspection.Descriptor), machineModel: protocol.DeclaresMachineModel(inspection.Descriptor),
 			typedMedia: misterTypedMedia(inspection.Descriptor, launchMedia)}, nil
 	})
 	status = retainImageSHA(status, imageSHA)
@@ -504,8 +505,10 @@ type coreLoadSource struct {
 	// pcxtFloppy says the machine's unit 0 is the PC/XT floppy rather than
 	// an ATA disk, from the package's declared machine interface.
 	pcxtFloppy bool
-	pc386      bool
-	hardDisk   *hardDiskSource
+	// machineModel says the machine is a family core with a fes.machine.model record.
+	machineModel bool
+	pc386        bool
+	hardDisk     *hardDiskSource
 	// floppies uploads floppy slots for their explicit drives (A: and/or B:).
 	floppies []*floppySource
 	// cd stages a cd entry's ISO/CUE disc for unit 3.

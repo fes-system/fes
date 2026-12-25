@@ -126,7 +126,7 @@ constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-di
 constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
 // The fes.media.pc-floppy drives hold Amiga disks (ADF images) and no PC ones.
 constexpr const char* kDe25PcFloppyAdfInterfaceID = "fes.media.pc-floppy-adf";
-constexpr std::array<De25MachineInterface, 28> kDe25MachineInterfaces = {{
+constexpr std::array<De25MachineInterface, 29> kDe25MachineInterfaces = {{
 	// The ZX81 family's cassette and its SAVE path.
 	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
 	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
@@ -159,6 +159,7 @@ constexpr std::array<De25MachineInterface, 28> kDe25MachineInterfaces = {{
 		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
 	{{generated::FesComputerInterfacePersistenceWordsID, 1, 0}, 1, {}, false},
 	{{generated::FesComputerInterfacePcxtMachineID, 1, 0}, 1, {}, false},
+	{{generated::FesComputerInterfaceMachineModelID, 1, 0}, 1, {}, false},
 	// A machine whose memory is a window in HPS DDR, with its ATA drive
 	// always served on demand over that window.
 	{{generated::FesComputerInterfaceMemoryHpsDdrID, 1, 0}, 0, {kDe25HpsWindowInterfaceID}, true},
@@ -283,10 +284,10 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 		for (std::size_t j = 0; j < i; ++j)
 			if (units[i].unit == units[j].unit && De25Declares(descriptor, units[i].id) &&
 				De25Declares(descriptor, units[j].id)) return differ();
-	const bool pcxt_layout = De25Declares(descriptor, FesComputerInterfacePcxtMachineID);
-	const bool pc386_layout = De25Declares(descriptor, FesComputerInterfacePc386MachineID);
-	if ((pcxt_layout && pc386_layout) ||
-		De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (pcxt_layout || pc386_layout))
+	const int layouts = De25Declares(descriptor, FesComputerInterfacePcxtMachineID) +
+		De25Declares(descriptor, FesComputerInterfacePc386MachineID) +
+		De25Declares(descriptor, FesComputerInterfaceMachineModelID);
+	if (layouts > 1 || De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (layouts == 1))
 		return differ();
 	if (static_profile && !static_bus) return differ();
 	*needed_minor = abi_minor;
