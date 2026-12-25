@@ -2899,6 +2899,15 @@ when the running catalog index is not yet on `/run/fogcast/fesdata3/`. Both
 bind and partition mutation are refused while `GET /v1/update` shows trial,
 pending, or corrupt; the agent still starts and keeps those trees on FAT.
 
+A p3 that the kernel cannot read (a failed ext4 checksum, a broken structure, an
+I/O error, or a refused mount) makes `fes-kit-data mount` and `prepare` exit with
+code 5. After three such starts in a row the supervisor runs `fes-kit-data
+detach`: it writes `/run/fogcast/fesdata3.damaged`, removes the binds and
+unmounts p3. While that tmpfs marker exists, `Mount`, `Prepare` and
+`ExpandDataPartition` refuse p3, so nothing writes to it and the kit uses FAT.
+The next start of the kit tries p3 again. Nothing repairs or formats it. See
+"Damaged data partition" in `docs/kit-software-releases.md`.
+
 While that gate is closed, the helper leaves `/run/fogcast/fesdata3` unmounted;
 the path is on `/run` tmpfs, so persistent-store checks correctly reject it and
 kit-host mode may use its tmpfs fallback. After confirmation clears the gate,

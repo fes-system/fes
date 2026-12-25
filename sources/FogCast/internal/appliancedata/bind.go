@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/fes-system/fes/sources/software/appliance/store"
 )
@@ -21,6 +22,7 @@ const (
 	DefaultLabelDevice     = "/dev/disk/by-label/" + DefaultLabel
 	DefaultMMCDevice       = "/dev/mmcblk0p3"
 	DefaultMountPoint      = "/run/fogcast/fesdata3"
+	DefaultDamagedMarker   = "/run/fogcast/fesdata3.damaged"
 	DefaultFATRoot         = "/media/fat/fogcast"
 	DefaultLibraryFATRoot  = "/media/fat/games"
 	DefaultLibraryDataRoot = DefaultMountPoint + "/games"
@@ -29,6 +31,7 @@ const (
 	SkipPending            = "pending"
 	SkipCorrupt            = "corrupt"
 	SkipUpdate             = "update-status"
+	SkipDamaged            = "damaged"
 )
 
 // gamesMigrationMarker is stored at the p3 root, outside the bound game tree.
@@ -94,6 +97,7 @@ type Mounter interface {
 	MountVolume(source, target string) error
 	Bind(source, target string) error
 	Unbind(volumeRoot, target string) error
+	UnmountVolume(target string) error
 }
 
 // Config locates p3, FAT trees, and the update gate. Zero DevicePresent,
@@ -125,6 +129,9 @@ type Config struct {
 	VerifyMounted func(source, target string) error
 	BindMatches   func(source, target string) (bool, error)
 	Mounter       Mounter
+	// DamagedMarker is written by Detach. While it exists nothing mounts the
+	// data partition. It is on tmpfs, so the next start of the kit tries again.
+	DamagedMarker string
 }
 
 func ProductionConfig() Config {
@@ -142,6 +149,7 @@ func ProductionConfig() Config {
 		BootIDPath:      "/proc/sys/kernel/random/boot_id",
 		ReleaseRoot:     appliance.DefaultRoot,
 		Mounter:         platformMounter(),
+		DamagedMarker:   DefaultDamagedMarker,
 		EvaluateGate:    ReadProductionUpdateGate,
 	}
 }
@@ -167,6 +175,9 @@ func Mount(cfg Config) (Result, error) {
 		return Result{}, err
 	}
 	cfg = applyDefaults(cfg)
+	if detached(cfg.DamagedMarker) {
+		return Result{Skipped: SkipDamaged}, nil
+	}
 	device, ok := findDevice(cfg)
 	if !ok {
 		return Result{Skipped: SkipAbsent}, nil
@@ -187,6 +198,10 @@ func Mount(cfg Config) (Result, error) {
 		}
 	} else {
 		if err := cfg.Mounter.MountVolume(device, cfg.MountPoint); err != nil {
+			if errors.Is(err, syscall.EINVAL) {
+				// The label is there, but the kernel does not accept the rest.
+				err = fmt.Errorf("%w: %w", ErrVolumeDamaged, err)
+			}
 			return Result{Device: device}, err
 		}
 		if err := cfg.VerifyMounted(device, cfg.MountPoint); err != nil {

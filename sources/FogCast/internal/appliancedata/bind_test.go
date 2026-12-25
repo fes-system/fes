@@ -71,6 +71,14 @@ func (m *recordingMounter) Unbind(_, target string) error {
 	return nil
 }
 
+func (m *recordingMounter) UnmountVolume(target string) error {
+	if m.mounted[target] == "" {
+		return errors.New("volume is not mounted")
+	}
+	delete(m.mounted, target)
+	return nil
+}
+
 func (m *recordingMounter) BindMatches(source, target string) (bool, error) {
 	bound, ok := m.boundSources[target]
 	if !ok {

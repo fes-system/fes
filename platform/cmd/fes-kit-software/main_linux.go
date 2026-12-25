@@ -246,8 +246,9 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	faults := &storeFaults{}
 	return kitsoftware.SuperviseUntilSignal(ctx, func(ctx context.Context) error {
-		return supervise(ctx, logs)
+		return faults.note(supervise(ctx, logs, faults))
 	}, waitSupervisorBackoff)
 }
 func waitSupervisorBackoff(ctx context.Context, delay time.Duration) error {
@@ -260,7 +261,7 @@ func waitSupervisorBackoff(ctx context.Context, delay time.Duration) error {
 		return nil
 	}
 }
-func supervise(ctx context.Context, output io.Writer) error {
+func supervise(ctx context.Context, output io.Writer, faults *storeFaults) error {
 	log.Print("software supervisor starting")
 	var repo *kitsoftware.FileRepository
 	defer func() {
@@ -360,10 +361,21 @@ func supervise(ctx context.Context, output io.Writer) error {
 		return nil
 	}
 	gate := func(ctx context.Context) error { return helperCommand(ctx, "mount") }
+	storeDamage := faults.damage()
+	if storeDamage != nil {
+		// Nothing may mount or write the damaged partition again before the next
+		// start of the kit, so neither the gate nor openPersistent runs.
+		log.Print(storeDamage)
+		if err := helperCommand(ctx, "detach"); err != nil {
+			return err
+		}
+		gate = func(context.Context) error { return storeDamage }
+		openPersistent = func() error { return storeDamage }
+	}
 	server.Gate = func() error { return gate(ctx) }
 	if err := openPersistent(); err != nil {
 		var exit *exec.ExitError
-		if !errors.As(err, &exit) || (exit.ExitCode() != 3 && exit.ExitCode() != 4) {
+		if storeDamage == nil && (!errors.As(err, &exit) || (exit.ExitCode() != 3 && exit.ExitCode() != 4)) {
 			return fmt.Errorf("persistent software state blocked: %w", err)
 		}
 		server.StorageError = err.Error()
@@ -436,6 +448,12 @@ func supervise(ctx context.Context, output io.Writer) error {
 	server.Mu.Lock()
 	if repo != nil {
 		startupErr = engine.Boot(ctx, bootRequest)
+		if storeDamaged(startupErr) {
+			// Return to the supervisor's retry, which counts these.
+			stopErr := controller.Stop(ctx)
+			server.Mu.Unlock()
+			return errors.Join(fmt.Errorf("software startup blocked: %w", startupErr), stopErr)
+		}
 	} else {
 		controller.PermitUpdateBlocked = true
 		startupErr = engine.StartFactory(ctx, factory.ID)
@@ -492,6 +510,9 @@ func supervise(ctx context.Context, output io.Writer) error {
 					} else {
 						log.Print("software startup recovered")
 						server.StorageError = ""
+						if storeDamage != nil {
+							server.StorageError = storeDamage.Error()
+						}
 						startupDelay = 0
 					}
 				}

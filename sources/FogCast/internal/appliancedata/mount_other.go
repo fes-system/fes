@@ -19,3 +19,7 @@ func (unavailableMounter) Bind(string, string) error {
 func (unavailableMounter) Unbind(string, string) error {
 	return errors.New("appliance data partition bind requires linux")
 }
+
+func (unavailableMounter) UnmountVolume(string) error {
+	return errors.New("appliance data partition bind requires linux")
+}
