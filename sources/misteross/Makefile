@@ -3262,7 +3262,7 @@ pc286-check-step:
 
 pc286-de10-timing: pc286-de10-lockstep
 	cd "$(PC286_PROJECT)" && $(PYTHON) -B "$(abspath scripts/quartus_jobs.py)" run --edition lite \
-		--cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
+		--stay --cap-minutes 45 --label pc286-de10-diagnostic -- "$(PC286_QUARTUS_SH)" --flow compile top
 	$(PYTHON) -B scripts/pc286_diagnostic.py --check-timing "$(PC286_PROJECT)/output_files/top.sta.rpt"
 
 define pc286_system_model

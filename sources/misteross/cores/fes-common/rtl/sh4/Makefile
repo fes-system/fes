@@ -121,7 +121,7 @@ fit fit-holly:
 	cp $(RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
 	printf '%b' '$(FIT_PARAMETERS)' >> "$(FIT_DIR)/$(TOP).qsf"
 	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
-		python3 "$(QUARTUS_JOBS)" run --edition pro --label agilex5-sh4-$@ --cap-minutes 25 -- \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label agilex5-sh4-$@ --cap-minutes 25 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
 
 CROSS_COMPILE ?= sh4-linux-gnu-

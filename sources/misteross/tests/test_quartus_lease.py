@@ -2266,6 +2266,7 @@ class JobsTests(unittest.TestCase):
         self.assertIn("--cache-root=/home/u/fes-toolchain-cache", script)
         self.assertIn("export QUARTUS_ROOTDIR=/data/altera_pro/26.3/quartus", script)
         self.assertIn("scripts/quartus_jobs.py run --edition pro --label x87-fit --cap-minutes 240 --", script)
+        self.assertNotIn("--stay", script)
         self.assertIn(f"worktree add -q --detach {run_dir}/src " + "a" * 40, script)
         self.assertLess(script.index("git clone -q --bare --filter=blob:none https://github.com/DeanoC/fes "),
                         script.index("fetch -q origin"))
@@ -2430,6 +2431,7 @@ class JobsTests(unittest.TestCase):
         self.assertIn("1000000 - $(date +%s)", script)
         self.assertIn("bounded git -C", script)
         self.assertIn("--deadline-epoch 1000000 --", script)
+        self.assertNotIn("--stay", script)
         self.assertEqual(self.jobs.run("lite", "", ["true"], deadline_epoch=time.time() - 1), 124)
 
     def test_the_caller_hears_a_successful_remote(self):
@@ -3118,6 +3120,155 @@ class JobsTests(unittest.TestCase):
         self.assertIsNone(host)
         self.assertFalse(ready)
         self.assertIn("waiting for an eligible burst host", logged.getvalue())
+
+    def test_a_direct_run_yields_when_another_host_is_ready(self):
+        marker = Path(self.directory.name) / "yield-started"
+        run_dir = Path(self.directory.name) / "yield-run"
+        run_dir.mkdir()
+        with mock.patch.object(self.jobs, "_mem_available_kib", return_value=1), \
+                mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other, \
+                mock.patch.dict(os.environ, {"FES_QUARTUS_RUN_DIR": str(run_dir)}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            started = time.monotonic()
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, yield_after_seconds=0.1)
+        self.assertEqual(code, self.jobs.OTHER_HOST_EXIT)
+        self.assertFalse(marker.exists(), "the command started after yielding")
+        self.assertEqual(qt.flock_holders(self.pools["lite"][0]), set())
+        self.assertTrue(other.called)
+        result = json.loads((run_dir / "result.json").read_text())
+        self.assertEqual(result["status"], "other-host-ready")
+        self.assertEqual(result["exit"], 76)
+        self.assertEqual(result["other_host"], "fes-hetzner")
+        self.assertIn("fes-hetzner is ready", err.getvalue())
+        self.assertIn("quartus_jobs.py remote", err.getvalue())
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_a_direct_run_keeps_waiting_when_no_other_host_is_ready(self):
+        marker = Path(self.directory.name) / "wait-then-start"
+        memory = {"kib": 1}
+
+        def other(*_args, **_kwargs):
+            memory["kib"] = 500 * 1024 ** 2
+            return None
+
+        with mock.patch.object(self.jobs, "_mem_available_kib", side_effect=lambda: memory["kib"]), \
+                mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                mock.patch.object(self.jobs, "other_ready_local_host", side_effect=other) as checked:
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, yield_after_seconds=0.1)
+        self.assertEqual(code, 0)
+        self.assertTrue(marker.exists())
+        self.assertTrue(checked.called, "the wait never asked whether another host was ready")
+
+    def test_a_remote_started_run_does_not_bounce(self):
+        marker = Path(self.directory.name) / "remote-started"
+        with mock.patch.object(self.jobs, "_mem_available_kib", return_value=1), \
+                mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other:
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=0.4, yield_after_seconds=0.05,
+                                 deadline_epoch=time.time() + 10)
+        self.assertEqual(code, 124)
+        self.assertFalse(marker.exists())
+        other.assert_not_called()
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/h", edition="lite", label="",
+            command=["true"], stamp="s", origin="https://example.invalid/x",
+            deadline_epoch=1_000_000)
+        self.assertIn("quartus_jobs.py run --edition lite --label job --cap-minutes", script)
+        self.assertIn("--deadline-epoch 1000000", script)
+        self.assertNotIn("--stay", script)
+
+    def test_yield_never_picks_or_wakes_burst(self):
+        probed = []
+        gib = 1024 ** 2
+
+        def probe(host, edition, timeout=60):
+            probed.append(host)
+            ready = host == "fes-gcp-burst"
+            return {"host": host, "free": 1 if ready else 0, "available_kib": (80 if ready else 1) * gib,
+                    "reserved_kib": 0, "home": "/h", "slots": {}, "free_disk_gib": 100}
+
+        with mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs, "probe", side_effect=probe), \
+                mock.patch.object(self.jobs, "active_burst_hosts", return_value=("fes-gcp-burst",)), \
+                mock.patch.object(self.jobs, "_wake_burst_host") as wake:
+            host = self.jobs.other_ready_local_host("pro", ["true"], timeout=3)
+        self.assertIsNone(host)
+        self.assertNotIn("fes-gcp-burst", probed)
+        wake.assert_not_called()
+        self.assertNotIn("powerboat", probed)
+
+    def test_an_unreachable_host_does_not_fail_or_stall_the_local_wait(self):
+        marker = Path(self.directory.name) / "after-unreachable"
+        memory = {"kib": 1}
+        probed = []
+
+        def probe(host, edition, timeout=60):
+            probed.append((host, timeout))
+            time.sleep(min(timeout, 0.05))
+            return {"host": host, "error": "probe failed: timed out"}
+
+        def mem():
+            if probed:
+                memory["kib"] = 500 * 1024 ** 2
+            return memory["kib"]
+
+        with mock.patch.object(self.jobs, "local_host", return_value="powerboat"), \
+                mock.patch.object(self.jobs, "probe", side_effect=probe), \
+                mock.patch.object(self.jobs, "_mem_available_kib", side_effect=mem), \
+                mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                mock.patch.object(self.jobs, "YIELD_PROBE_SECONDS", 0.2):
+            started = time.monotonic()
+            code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                 cap_seconds=5, yield_after_seconds=0.05)
+        self.assertEqual(code, 0)
+        self.assertTrue(marker.exists())
+        self.assertTrue(probed, "the wait never probed another host")
+        self.assertTrue(all(timeout <= 0.2 for _host, timeout in probed), probed)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_cli_yield_wait_uses_the_environment_when_the_flag_is_omitted(self):
+        seen = {}
+
+        def fake_run(edition, label, command, **kwargs):
+            seen.update(kwargs)
+            return 0
+
+        with mock.patch.object(self.jobs, "run", side_effect=fake_run), \
+                mock.patch.dict(os.environ, {self.jobs.YIELD_AFTER_ENV: "12"}, clear=False):
+            self.assertEqual(self.jobs.main(["run", "--edition", "lite", "--", "true"]), 0)
+        self.assertIsNone(seen["yield_after_seconds"])
+        with mock.patch.dict(os.environ, {self.jobs.YIELD_AFTER_ENV: "12"}, clear=False):
+            self.assertEqual(self.jobs.resolved_yield_after_seconds(None), 12)
+        with mock.patch.object(self.jobs, "run", side_effect=fake_run), \
+                mock.patch.dict(os.environ, {self.jobs.YIELD_AFTER_ENV: "12"}, clear=False):
+            self.assertEqual(self.jobs.main(
+                ["run", "--edition", "lite", "--yield-after-minutes", "1", "--", "true"]), 0)
+        self.assertEqual(seen["yield_after_seconds"], 60)
+
+    def test_stay_keeps_waiting_even_when_another_host_is_ready(self):
+        marker = Path(self.directory.name) / "stay-started"
+        memory = {"kib": 1}
+
+        def mem():
+            return memory["kib"]
+
+        timer = threading.Timer(0.25, lambda: memory.update(kib=500 * 1024 ** 2))
+        timer.start()
+        try:
+            with mock.patch.object(self.jobs, "_mem_available_kib", side_effect=mem), \
+                    mock.patch.object(self.jobs, "ADMISSION_RETRY_SECONDS", 0.05), \
+                    mock.patch.object(self.jobs, "other_ready_local_host", return_value="fes-hetzner") as other:
+                code = self.jobs.run("lite", "", ["touch", str(marker)], sample_seconds=0.1,
+                                     cap_seconds=5, stay=True, yield_after_seconds=0.05)
+        finally:
+            timer.cancel()
+        self.assertEqual(code, 0)
+        self.assertTrue(marker.exists())
+        other.assert_not_called()
 
 
 class PoolTests(unittest.TestCase):

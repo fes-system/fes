@@ -99,9 +99,11 @@ acquire_and_fit(){ local h=$1 rc output QH WH BH
   else QH="$Q"; WH="$Q/builds/$PR-${H:0:8}/wt-seal"; BH="$B"; fi
   local OUTER=$(( SEAL_CAP + WAIT_CAP + 180 ))
   local CAP_MIN=$(( (SEAL_CAP + WAIT_CAP) / 60 + 1 ))
+  local STAY=""
   # The exact head's quartus_jobs.py run takes the host's Quartus Pro lease
   # slot with admission, memory booking, stage tracking, subreaper and time cap;
-  # producers inherit that lease (ancestor slot).
+  # producers inherit that lease (ancestor slot). --stay keeps the seal on the
+  # host that already holds this worktree; older heads lack the flag.
   if [[ "$h" == "$HOST" ]]; then
     "${SSH[@]}" "$h" "test -f '$WH/sources/misteross/scripts/quartus_jobs.py'" 2>/dev/null || {
       rc=$?
@@ -109,14 +111,17 @@ acquire_and_fit(){ local h=$1 rc output QH WH BH
       fail "unsupported exact head $H on $h: missing sources/misteross/scripts/quartus_jobs.py"
     }
     "${SSH[@]}" "$h" "mkdir -p '$BH/quartus-lease'" 2>/dev/null || true
-    output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
+    "${SSH[@]}" "$h" "cd '$WH/sources/misteross' && python3 scripts/quartus_jobs.py run --help" 2>/dev/null | grep -q -- '--stay' && STAY="--stay"
+    output=$("${SSH[@]}" "$h" "cd '$WH/sources/misteross' && timeout --signal=TERM --kill-after=60 '$OUTER' env QUARTUS_ROOTDIR='$QUARTUS_PRO' FES_DE25_VENDOR_ARCHIVE='$VENDOR' SEAL_Q='$QH' SEAL_R='$REMOTE_REPO' SEAL_TOOLROOT='$RW/toolchains' DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR='$BH/quartus-lease' python3 scripts/quartus_jobs.py run --edition pro $STAY --label 'de25-seal-$PR-${H:0:8}' --cap-minutes '$CAP_MIN' -- bash '$QH/de25-seal-auto.sh' '$PR' '$H' '$SELECTION' '$K'" 2>&1); rc=$?
   else
     [ -f "$WH/sources/misteross/scripts/quartus_jobs.py" ] || \
       fail "unsupported exact head $H on $h: missing sources/misteross/scripts/quartus_jobs.py"
     mkdir -p "$BH/quartus-lease"
-    output=$( (cd "$WH/sources/misteross" && timeout --signal=TERM --kill-after=60 "$OUTER" env QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$QH" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR="$BH/quartus-lease" python3 scripts/quartus_jobs.py run --edition pro --label "de25-seal-$PR-${H:0:8}" --cap-minutes "$CAP_MIN" -- bash "$QH/de25-seal-auto.sh" "$PR" "$H" "$SELECTION" "$K") 2>&1); rc=$?
+    (cd "$WH/sources/misteross" && python3 scripts/quartus_jobs.py run --help) 2>/dev/null | grep -q -- '--stay' && STAY="--stay"
+    output=$( (cd "$WH/sources/misteross" && timeout --signal=TERM --kill-after=60 "$OUTER" env QUARTUS_ROOTDIR="$QUARTUS_PRO" FES_DE25_VENDOR_ARCHIVE="$VENDOR" SEAL_Q="$QH" SEAL_R="$LOCAL_REPO" SEAL_TOOLROOT="$Q/toolchains" DE25_SEAL_PHASE=fit FES_QUARTUS_RUN_DIR="$BH/quartus-lease" python3 scripts/quartus_jobs.py run --edition pro $STAY --label "de25-seal-$PR-${H:0:8}" --cap-minutes "$CAP_MIN" -- bash "$QH/de25-seal-auto.sh" "$PR" "$H" "$SELECTION" "$K") 2>&1); rc=$?
   fi
   [ "$rc" -eq 75 ] && return 75
+  [ "$rc" -eq 76 ] && return 75
   if [ "$rc" -eq 124 ] && grep -q 'nothing was started' <<<"$output"; then
     return 75
   fi
