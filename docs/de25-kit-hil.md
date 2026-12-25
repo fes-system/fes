@@ -287,6 +287,11 @@ ends, and does not start when a file is missing. The steps start the game, with
 coins where it needs them, and fail on a black or still picture, on silence,
 and when no sound could be recorded.
 
+The Mega Drive first runs two cartridges that the steps make themselves, one for
+each region (`megadrive_data_rom` in `scripts/de25_conformance.py`). They compare
+every word that the 68000 and the VDP's DMA read. A core that takes a few SDRAM
+words too early fails there, although a game on it can look and sound right.
+
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,
