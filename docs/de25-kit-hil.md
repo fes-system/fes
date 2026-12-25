@@ -97,8 +97,9 @@ kit argument, use the runner that matches the kit you claimed.
 Every DE25 run (interactive, agent, or script) MUST claim through
 [scripts/powerboat/de25_pool.py](../scripts/powerboat/de25_pool.py)
 (Powerboat copy `~/lander-hilq/de25_pool.py`) with `--wait --run` — for
-example `~/lander-hilq/de25_pool.py --owner <name> --needs-video yes|no --wait --run -- <command>`
-(with optional `--wait-timeout` or `--kit <SHORT|SERIAL>`) — to join the
+example `~/lander-hilq/de25_pool.py --owner <name> --needs-video network --joined-kits --wait --run -- <command>`
+(with optional `--wait-timeout`; `--kit` only
+[when the test needs that kit](ops/shared-kits-and-powerboat.md#let-the-queue-pick-the-kit)) — to join the
 file-backed FIFO lease queue (`DE25_QUEUE_DIR`, default
 `/home/deano/fes-hil/locks/de25-queue`). Waiters are served in FIFO ticket
 order. Hand-rolling `flock` on `~/kit-status/de25-<SERIAL>-STATUS.lock` /
@@ -143,7 +144,7 @@ capture). A preflight exit (rc=3) that never claimed or mutated the kit (no
 `state.json`, or `claimed` and `mutated` not true) is unmutated and is also
 FREE. A kit the job changed without a verified restore stays `RESTORE_INCOMPLETE`.
 
-[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Pass `--run-dir <dir>` (alias of `--evidence`, or set `DE25_RUN_DIR=<dir>`) so the pool binds restore evidence explicitly to the job: `de25_pool.py --needs-video no --wait --run -- python3 scripts/powerboat/de25-pcp5-quake-run.py --run-dir <dir> ...`.
+[scripts/powerboat/de25-pcp5-quake-run.py](../scripts/powerboat/de25-pcp5-quake-run.py) runs under the pool the same way: with `DE25_POOL_HELD=1` it takes the kit from `DE25_SERIAL`, leaves the ledger locks to the pool, accepts the pool's own claim line where it otherwise requires FREE, and writes its own claim and its verified FREE line as before, which the pool then leaves alone. Pass `--run-dir <dir>` (alias of `--evidence`, or set `DE25_RUN_DIR=<dir>`) so the pool binds restore evidence explicitly to the job: `de25_pool.py --needs-video no --joined-kits --wait --run -- python3 scripts/powerboat/de25-pcp5-quake-run.py --run-dir <dir> ...`. `--joined-kits` also allows the kits that [joined the pool by themselves](ops/kit-provisioning.md); the runner reads such a kit's identity from the record in `DE25_RESTORE_BASELINE`.
 
 ## Run and capture
 

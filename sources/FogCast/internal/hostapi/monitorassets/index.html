@@ -37,7 +37,8 @@
     </label>
     <label>Aspect
       <select id="aspectSelect">
-        <option value="4-3" selected>4:3</option>
+        <option value="auto" selected>auto</option>
+        <option value="4-3">4:3</option>
         <option value="native">native</option>
         <option value="16-9">16:9</option>
         <option value="fill">fill</option>
@@ -63,8 +64,26 @@
     <button id="pauseAllBtn" type="button">Pause All</button>
     <button id="showAllBtn" type="button" hidden>Show All</button>
     <button id="refreshBtn" type="button">Refresh Targets</button>
+    <button id="addDirectBtn" type="button">+ Direct Kit</button>
   </div>
 </header>
+<section id="directKitPanel" class="direct-panel" aria-label="Add direct kit" hidden>
+  <form id="directKitForm" class="direct-form">
+    <label>Name
+      <input id="directKitName" type="text" placeholder="Optional label" maxlength="64">
+    </label>
+    <label>Base URL
+      <input id="directKitUrl" type="url" required placeholder="http://192.168.1.50:8182">
+    </label>
+    <label>Bearer Token
+      <input id="directKitToken" type="password" autocomplete="off" placeholder="Optional token">
+    </label>
+    <button type="submit">Add Kit</button>
+    <button id="directKitCancelBtn" type="button">Cancel</button>
+    <span id="directKitError" class="direct-error" hidden></span>
+  </form>
+  <p class="direct-hint">Stored in this browser's localStorage only. Browser connects directly to the kit's read-only status, display, and audio endpoints (CORS enabled; up to 4 concurrent streams per kit).</p>
+</section>
 <div id="focusBackdrop" class="focus-backdrop" hidden></div>
 <section id="dock" class="dock" aria-label="Reduced and hidden kits" hidden></section>
 <main id="grid" class="grid layout-grid"></main>

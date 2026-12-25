@@ -106,11 +106,11 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("nosniff = %q", got)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") {
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") || !strings.Contains(got, "img-src 'self' data: blob: http: https:") || !strings.Contains(got, "connect-src 'self' http: https:") {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", "addDirectBtn", "directKitPanel", "directKitForm", "directKitUrl", "directKitToken", `id="dock"`, `option value="auto" selected`} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}
@@ -119,6 +119,7 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	assets := map[string]string{
 		"monitor.css":       "text/css; charset=utf-8",
 		"monitor.js":        "text/javascript; charset=utf-8",
+		"aspect.js":         "text/javascript; charset=utf-8",
 		"webgl_renderer.js": "text/javascript; charset=utf-8",
 		"fesf_stream.js":    "text/javascript; charset=utf-8",
 		"fesa_audio.js":     "text/javascript; charset=utf-8",
@@ -138,14 +139,41 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 		if strings.Contains(aRec.Body.String(), "innerHTML") {
 			t.Fatalf("asset %s must not use innerHTML", name)
 		}
-		if name == "monitor.css" && (!strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") || !strings.Contains(aRec.Body.String(), "[hidden] { display: none")) {
-			t.Fatalf("monitor.css must explicitly hide [hidden] elements")
+		if name == "monitor.css" && (!strings.Contains(aRec.Body.String(), ".screen canvas[hidden]") || !strings.Contains(aRec.Body.String(), "[hidden] { display: none") || !strings.Contains(aRec.Body.String(), ".tile:fullscreen") || !strings.Contains(aRec.Body.String(), ".badge.lease-busy") || !strings.Contains(aRec.Body.String(), ".screen.aspect-auto") || !strings.Contains(aRec.Body.String(), "object-fit: fill")) {
+			t.Fatalf("monitor.css missing required visibility, fullscreen, lease, or aspect rules")
+		}
+		if name == "aspect.js" {
+			for _, token := range []string{"resolveDisplayAspect", "fitDisplayBox", `"320x400"`, `"720x400"`} {
+				if !strings.Contains(aRec.Body.String(), token) {
+					t.Fatalf("aspect.js missing %q", token)
+				}
+			}
+		}
+		if name == "webgl_renderer.js" && (!strings.Contains(aRec.Body.String(), "uRot") || !strings.Contains(aRec.Body.String(), "setRotation")) {
+			t.Fatalf("webgl_renderer.js must support rotation via uRot/setRotation")
 		}
 		if (name == "fesf_stream.js" || name == "fesa_audio.js") && !strings.Contains(aRec.Body.String(), "UNSUPPORTED_OPERATION") {
 			t.Fatalf("%s must stop retrying on UNSUPPORTED_OPERATION", name)
 		}
-		if name == "monitor.js" && (!strings.Contains(aRec.Body.String(), "videoUnsupported") || !strings.Contains(aRec.Body.String(), "probeMjpegUnsupported") || !strings.Contains(aRec.Body.String(), "setTileViewState") || !strings.Contains(aRec.Body.String(), "fogcast.monitor.tilePrefs.v1")) {
-			t.Fatalf("monitor.js must handle unsupported capture and tile visibility controls")
+		if name == "monitor.js" {
+			for _, token := range []string{
+				"videoUnsupported",
+				"probeMjpegUnsupported",
+				"setTileViewState",
+				"fogcast.monitor.tilePrefs.v1",
+				"fogcast.monitor.settings.v1",
+				"fogcast.monitor.tileDisplay.v1",
+				"updateTileLeaseBadge",
+				"toggleFullscreen",
+				"formatSnapshotFilename",
+				"setRotation",
+				"resolveDisplayAspect",
+				"syncDisplayGeometry",
+			} {
+				if !strings.Contains(aRec.Body.String(), token) {
+					t.Fatalf("monitor.js missing %q", token)
+				}
+			}
 		}
 	}
 

@@ -144,14 +144,15 @@ of the shell rebuilds every port; a minor bump rebuilds none
 `altera_pll` becomes an Agilex IOPLL (`fes_mister_core_pll`) referenced
 from that pin. An IOPLL in `CLOCK1_50`'s HVIO bank cannot feed another
 IOPLL through the core clock network, which is why the shell uses the
-pin. In `auto` mode the build keeps one integer-N IOPLL when every
-output fits within 50 ppm; otherwise it selects two cascaded integer
-IOPLLs or HVIO divider modulation. A port that exposes
-`reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`. When one
-HVIO IOPLL on `CLK_50M` misses a setting by more than 50 ppm, a first
-IOPLL (`fes_mister_core_pll_s1`) makes the reference; a setting still
-more than 200 ppm off is refused. NES lands at 24.5 ppm (NTSC) and
-14.1 ppm (PAL). Details:
+pin. One integer-N IOPLL makes every output of the PLL, so the core's
+clocks can be a little off: NES is at 0 ppm (NTSC) and -76 ppm (PAL).
+More than 200 ppm is refused, or, for a PLL with one output, made exact on
+average with HVIO divider modulation. A port that exposes
+`reconfig_to_pll` / `reconfig_from_pll` uses `hvio-reconfig`, one IOPLL
+that the core retunes, and the limit holds for each of its settings.
+Read the
+[PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores)
+before you touch a core's clocks. Details:
 [mister_shell README](../sources/misteross/boards/de25nano/mister_shell/README.md).
 
 A port keeps its reviewed tables in its fork's `fes/` folder, reviewed in
@@ -246,7 +247,8 @@ any port whose first file entry is `FS…` and whose menu has a "Save Backup RAM
 entry, with nothing to declare: the runtime reads both from the core's
 configuration string. A new NES or GBA game starts from a blank save, because
 those cores keep the last game's battery RAM otherwise. Saving during play (upstream's Autosave) and savestates
-are not supported.
+are not supported. A core that hangs while it reads its save can still be stopped: the game never ran, and its last
+save stays.
 
 On Linux a port's own menu settings (region, palette, sound, controller types) are in the
 kit's Settings › Core settings while it runs, with nothing to declare: the

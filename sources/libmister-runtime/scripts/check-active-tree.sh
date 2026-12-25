@@ -29,16 +29,27 @@ historic_pattern="stage[-_ ]?c0|$poc_pattern|fogcast-runtime|native[-_ ]personal
 # the one literal that seeds its canonical hash in core_composition.cpp.
 # The current opaque expansion-asset domain is allowed only in its two exact
 # admission/recheck expressions; it introduces no alternate runtime lifecycle.
+# The "de25-core-v2" DE25 programming profile literal is likewise masked only as
+# an exact quoted string so other v2 tokens or extended literals still fail.
 if grep -ERni --include='*.[ch]' --include='*.cpp' --include='*.hpp' \
 	--include='Makefile' "$historic_pattern" \
 	"$root/include" "$root/src" "$root/Makefile" |
 	grep -Ev '/src/native/generated/[^/:]+\.hpp:[0-9]+:(#(ifndef|define) MISTER_PACKAGES_GENERATED_SYSTEM_TYPES_V2|#endif // MISTER_PACKAGES_GENERATED_SYSTEM_TYPES_V2)$' |
 	grep -Ev '/src/native/core_composition\.cpp:[0-9]+:[[:space:]]*std::string canonical\("fes-composition-v2\\0",19\);$' |
 	grep -Ev "/src/native/core_composition\.cpp:[0-9]+:[[:space:]]*(info->expansion_id=Hash\(std::string\(\"fes-expansion-v2\"\)\+std::string\(1,'\\\\0'\)\+asset\.manifest_bytes\);|Hash\(std::string\(\"fes-expansion-v2\"\)\+std::string\(1,'\\\\0'\)\+bytes\)!=info\.expansion_id\))$" \
-	>"$temporary/source-names.log"; then
-	echo "historic compatibility term remains in the active tree" >&2
-	cat "$temporary/source-names.log" >&2
-	exit 1
+	>"$temporary/source-names.raw"; then
+	: >"$temporary/source-names.log"
+	while IFS= read -r line; do
+		content=${line#*:*:}
+		if printf '%s\n' "${content//\"de25-core-v2\"/\"de25-core-profile\"}" | grep -Eqi "$historic_pattern"; then
+			printf '%s\n' "$line" >>"$temporary/source-names.log"
+		fi
+	done <"$temporary/source-names.raw"
+	if [[ -s "$temporary/source-names.log" ]]; then
+		echo "historic compatibility term remains in the active tree" >&2
+		cat "$temporary/source-names.log" >&2
+		exit 1
+	fi
 fi
 
 archive_list=$(find "$build" -maxdepth 1 -type f -name '*.a' | sed 's|^.*/||' | LC_ALL=C sort)
@@ -132,7 +143,8 @@ built_name_pattern="fogcast[-_ ]runtime|personality|stage[-_ ]?c0|$poc_pattern|b
 # the record; a longer domain or an obsolete name beside it remains invalid.
 for output in "$archive" "$daemon"; do
 	extract_non_exec_strings "$output" >"$temporary/$(basename "$output").strings"
-	sed -E 's/fes-expansion-v2([^[:alnum:]_-]|$)/fes-expansion-schema\1/g' \
+	sed -E -e 's/fes-expansion-v2([^[:alnum:]_-]|$)/fes-expansion-schema\1/g' \
+		-e 's/de25-core-v2([^[:alnum:]_-]|$)/de25-core-profile\1/g' \
 		"$temporary/$(basename "$output").strings" |
 	grep -Fxv -e 'fes-composition-v2' |
 	grep -Fv -e '__gxx_personality_v0' \

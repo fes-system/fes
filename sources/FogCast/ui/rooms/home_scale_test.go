@@ -192,7 +192,8 @@ func scaleOptions(t testing.TB, width, height int) (Options, *scaleServices) {
 	svc := newScaleServices(cores)
 	var local []localcores.Core
 	for _, c := range cores {
-		local = append(local, localcores.Core{PackageID: coreZXID, CoreID: c.CoreID, Name: c.Label, Needs: "none", Launchable: true})
+		cartridge := c.CoreClass == corecatalog.ClassConsole || c.CoreClass == corecatalog.ClassHandheld
+		local = append(local, localcores.Core{PackageID: coreZXID, CoreID: c.CoreID, Name: c.Label, Needs: "none", Launchable: true, Cartridge: cartridge})
 	}
 	return Options{
 		Services: svc, Local: &fakeLocalCores{cores: local},
@@ -295,8 +296,8 @@ func TestHomeAtScale(t *testing.T) {
 	ceilings := map[string]uint64{
 		"main":      17700, // 14166: systems and families over 150 cores
 		"load":      23800, // 19033: the wall's first build
-		"async":     3800,  // 3021
-		"update":    4850,  // 3874
+		"async":     5100,  // 4086: a kit shelf of 150 cores, 85 with cartridges
+		"update":    6050,  // 4847
 		"draw":      12400, // 9921: a wall page drawn afresh
 		"on_input":  910,   // 728
 		"on_resume": 3400,  // 2704

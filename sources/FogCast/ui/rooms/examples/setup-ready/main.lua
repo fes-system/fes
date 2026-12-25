@@ -142,11 +142,9 @@ function draw()
   y = y + 4
 
   local sum = summary()
-  -- The family counts cover machine titles only; the library total also
-  -- counts games found in folders, such as starter games.
-  if all_games and all_games > sum.games then
-    sum.games, sum.known, sum.more = all_games, true, false
-  end
+  -- The library total also counts games no machine here plays, and a game
+  -- that two machines play once.
+  if all_games then sum.games, sum.known, sum.more = all_games, true, false end
   local bw = math.floor((w - 16) / 3)
   local bh = 54
   -- No count from any machine is an unreachable library only when the

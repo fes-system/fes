@@ -199,7 +199,7 @@ The old contents are saved on the card first.</p>
 <p class="warn"><strong>Do not switch the board off.</strong> The change failed and the old contents are not back yet. Press the button to try again.</p>
 {{end}}
 {{if .CanInstall}}
-<p>While it runs, the light on the board blinks fast. Do not switch the board off until this page says it is done: it might not start again.</p>
+<p>While it runs, the light marked HPS_LED on the board blinks fast. Do not switch the board off or press its buttons until this page says it is done: it might not start again.</p>
 <form method="post" action="/start"><input type="hidden" name="token" value="{{.Token}}">
 <button type="submit">{{if eq .State "factory"}}Set up this board{{else}}Try again{{end}}</button></form>
 {{end}}

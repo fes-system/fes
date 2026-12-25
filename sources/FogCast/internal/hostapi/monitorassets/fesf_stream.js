@@ -85,8 +85,9 @@ export function parseFESFHeader(view) {
 }
 
 export class FESFStreamClient {
-  constructor(url, { onFrame, onStats, onState }) {
+  constructor(url, { headers, onFrame, onStats, onState }) {
     this.url = url;
+    this.headers = headers && Object.keys(headers).length ? headers : null;
     this.onFrame = onFrame;
     this.onStats = onStats;
     this.onState = onState;
@@ -135,9 +136,12 @@ export class FESFStreamClient {
     }
   }
 
-  restart(url) {
+  restart(url, headers) {
     this.stop();
     if (url !== undefined) this.url = url;
+    if (headers !== undefined) {
+      this.headers = headers && Object.keys(headers).length ? headers : null;
+    }
     this.start();
   }
 
@@ -162,10 +166,12 @@ export class FESFStreamClient {
     if (this.onState) this.onState("connecting", "");
 
     try {
-      const resp = await fetch(this.url, {
+      const fetchOpts = {
         cache: "no-store",
         signal: abort.signal,
-      });
+      };
+      if (this.headers) fetchOpts.headers = this.headers;
+      const resp = await fetch(this.url, fetchOpts);
       if (!resp.ok || !resp.body) {
         let errCode = "";
         try {

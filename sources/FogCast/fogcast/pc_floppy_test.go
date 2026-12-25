@@ -34,7 +34,7 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 	// The boot disk goes in A: and the kit is sent it once.
 	entry := entryFor("Setup", 1474560, 1)
 	slot, _ := entry.Slot(protocol.PcFloppyUnitA)
-	source, err := s.readLaunchFloppy(ctx, slot)
+	source, err := s.readLaunchFloppy(ctx, slot, false)
 	if err != nil || source.floppy.Unit != protocol.PcFloppyUnitA || source.floppy.Size != 1474560 || source.floppy.SHA256 != slot.MediaID || source.floppy.WriteProtected {
 		t.Fatalf("read %+v %v", source, err)
 	}
@@ -51,8 +51,24 @@ func TestLaunchFloppyDriveAndStaging(t *testing.T) {
 	}
 	ed := entryFor("ED", 2949120, 3)
 	edSlot, _ := ed.Slot(protocol.PcFloppyUnitA)
-	if _, err := s.readLaunchFloppy(ctx, edSlot); err == nil || !strings.Contains(err.Error(), "2.88M") {
+	if _, err := s.readLaunchFloppy(ctx, edSlot, false); err == nil || !strings.Contains(err.Error(), "2.88M") {
 		t.Fatalf("2.88M %v", err)
+	}
+	// An ADF goes in an Amiga's drive and no PC's; a PC disk the other way.
+	adf := entryFor("Workbench", int(protocol.AdfBytes), 4)
+	adfSlot, _ := adf.Slot(protocol.PcFloppyUnitA)
+	disk, err := s.readLaunchFloppy(ctx, adfSlot, true)
+	if err != nil || disk.floppy.Size != protocol.AdfBytes {
+		t.Fatalf("ADF %+v %v", disk, err)
+	}
+	if err := disk.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.readLaunchFloppy(ctx, adfSlot, false); err == nil {
+		t.Fatal("ADF admitted by a PC drive")
+	}
+	if _, err := s.readLaunchFloppy(ctx, slot, true); err == nil || !strings.Contains(err.Error(), "901120") {
+		t.Fatalf("PC disk in an Amiga drive %v", err)
 	}
 }
 

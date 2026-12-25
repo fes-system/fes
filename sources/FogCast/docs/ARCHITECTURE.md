@@ -317,7 +317,10 @@ input envelope admits it for any `de25-linux-computer-v1` package at a
 `fes.computer` 1.x this host supports (a minor bump is compatible) whose image
 is exactly the ROM `source_size` the sealed package declares, the size its
 producer built the endpoint for; no table names machines or sizes. It carries
-no expansion, slot card or part; an ST launch may carry its library disk. The
+no expansion, slot card or part; an ST launch may carry its library disk. A
+machine that declares `fes.media.ata-disk` (an Amiga) instead has its hard disk
+and floppies staged by digest and bound to the game, as an AT does, and the
+agent sends them as `ata_disk` and `floppies` in the same request. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
 `load_rom_core` or `load_rom_library_core` with `firmware_path`. The runtime
@@ -391,7 +394,13 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
   - **File Manager:** async directory browser with navigation, name/size sort,
     `Find` (opens results in the Logs/Find viewer), `Shell`, `New` file,
     `Dir`, `Ren` (uses `DesktopServices.Rename` or quoted `mv` fallback),
-    `Copy`, confirmation-gated `Del`, and `Unzip`.
+    `Copy` (for recognized media extensions under `/usb0/`, defaults into the
+    corresponding scanned `/fesdata3/games/<system>/` directory and runs
+    `packages refresh` after copying into `/fesdata3/games/` or
+    `/fesdata3/disk-images/`), confirmation-gated `Del`, `Unzip`, and
+    confirmation-gated `Install` (plus double-clicking `.fcore` files when
+    writable) running `packages install --select "<path>"` and refreshing any
+    open Packages window.
   - **Text / Config Viewer & Editor:** loads up to 64 KiB, auto-detects binary
     files as read-only hex, gates editing/saving on successful load, and
     serializes saves with `EditRev` tracking.
@@ -404,15 +413,22 @@ shell overlay for mouse + keyboard on-kit use (UART `Ctrl-]` remains plain text)
     poweroff), and Clock/NTP (`date`, `ntp`), quoting user arguments safely and
     gating destructive actions behind confirmation-only requesters.
   - **Packages & Cores:** parses `packages list` alongside `core status`, with
-    `Select`, confirmation-gated `Remove`, and confirmation-gated `Stop Core`.
+    `Select`, confirmation-gated `Remove`, confirmation-gated `Stop Core`,
+    `Install...` (prompts for a `.fcore` path pre-filled with `/usb0/` and
+    chains to confirmation-gated `packages install --select "<path>"`), and
+    `Rescan` (`packages refresh`). Async Workbench requests and quick tools use
+    a 90-second timeout to accommodate USB BOT archive reads.
   - **Logs (`dmesg`) & Find Viewer:** scrollable ring-buffer viewer with
     substring filtering (`/`), `Tail`, and `Save` to `/FES/DMESG.LOG` (or
     `/FES/FIND.TXT`); in `Find` mode, Enter/double-click opens matching paths.
-  - **Hardware (BT / HDMI / USB & Input Tester):** tabbed management for
-    Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`), HDMI
-    (`hdmi status`, 8-bar/grayscale display Test Pattern, confirmation-gated
-    `hdmi reinit`), and USB/Input (live cursor, mouse button, last gamepad
-    command, attached pad list, and gamepad control legend alongside `usb`).
+  - **Hardware (BT / HDMI / Audio / USB & Input Tester):** tabbed management
+    for Bluetooth (`bt status`, `bt pair 30`, `bt stop`, quoted `bt forget`),
+    HDMI (`hdmi status`, 8-bar/grayscale display Test Pattern,
+    confirmation-gated `hdmi reinit`), Audio (`audio status` reporting HDMI
+    48 kHz and PR-shell `0x4d41` FIFO state, plus `Test Left`, `Test Right`,
+    `Test Both`, and `L/R Sweep` running `audio test <mode>`), and USB/Input
+    (live cursor, mouse button, last gamepad command, attached pad list, and
+    gamepad control legend alongside `usb`).
   - **System & Diagnostics** and **Disk Check (`fsck`):** read-only tabs
     (`System`, `Storage`, `Network`, `Hardware`, `Boot/SSH`) with `Refresh`,
     `Sync`, and `Screenshot`, plus FAT32/ext4 checks, confirmation-gated
@@ -1579,7 +1595,7 @@ display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
 firmware (id, role and size); no core id is named.
 Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
-On a kit, Home or Select/View opens **Change media** directly over the running
+On a kit, Home, or Select/View held for a second, opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
 is not drawn behind it. The picker offers insert and eject for the observed
 unit-0 format: ZX81 `.p`, Spectrum `.tap`, Apple II `.dsk`/`.do`, C64 `.d64`
@@ -1757,7 +1773,11 @@ package and then insert their selected medium into unit 0. A failed insertion
 is a failed launch and follows existing library-slot Stop/recovery. A `fes.computer` package projects media slots keyed by `(unit, role)`
 (`protocol.MediaSlot` and `protocol.DeclaredMediaSlots`, derived from
 `protocol.DeclaredCoreMediaCapabilities`). PC floppy support (`fes.media.pc-floppy`
-1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:).
+1.0) declares two explicit `floppy` slots, unit 1 (A:) and unit 2 (B:). With
+`fes.media.pc-floppy-adf` 1.0 beside it (DE25 only) the same two slots are an
+Amiga's DF0: and DF1:, and both take an ADF of exactly 901,120 bytes and no PC
+disk: selection, launch, live insertion and their messages all follow the
+declaration. Since either drive reads any ADF, one disk cannot be writable in both.
 `POST /api/v1/session/live-media` requires `{"unit": <n>, "media_id": "<sha256>", "name": "..."}`
 and `POST /api/v1/session/live-media/clear` requires `{"unit": <n>}`. Unit
 dispatch is driven solely by the runtime's observed interface for that unit (or
@@ -2880,6 +2900,14 @@ group once. Health sampling for an old bundle must begin after the selected
 bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
+
+The release store replaces its files on FAT (state, boot records, manifests and
+images) in one order: sync the new file, rename it into place, sync the file
+again, then sync the directory. The second file sync is needed because a FAT
+rename over an existing file records the new start cluster only in the file's
+inode, and a directory sync does not write that. Without it a power cut leaves
+an entry that points to a freed cluster, and the next start mounts the card
+read-only.
 
 Confirmed appliance releases retain the current image plus one verified
 fallback on FAT, and always protect the factory image as a final recovery
@@ -4387,7 +4415,12 @@ actual next cursor to show `+` only when additional titles remain. The filtered
 page resolves only its returned entry IDs in one bounded batch; a missing
 identity fails the read instead of guessing. If machine entries alone exceed
 the budget, Home blocks that family instead of choosing an incomplete machine
-list while reporting its machine-admission state. Initial `families.load` dispatches
+list while reporting its machine-admission state. A family with an installed kit
+core that boots a cartridge image also counts the scanned games of the systems
+that core plays, as its system view lists them: the total of one
+`library.window` read, sent once `kit.cores` has answered. Its count stays
+unknown until then and after a failed read, and no family says "No games yet"
+before the kit's cores are known. Initial `families.load` dispatches
 the first eight families' `library.query` reads during `load` and queues the
 rest. On `on_resume`,
 `families.reload` synchronously cancels any in-flight prior family queries,
@@ -5017,6 +5050,8 @@ download, when the core's own configuration string offers "Save Backup RAM", and
 a PSX disc gets its memory card. Stop collects the save before the core is
 unloaded, so the agent allows every MiSTer port at least 15 seconds to stop. A save
 that cannot be collected or stored is a reported failure, never a silent loss.
+A core that never finishes reading the save it was given has not run the game,
+so there is none to collect: Stop ends it and that save stays as it was.
 Nothing is written during play: a power loss loses progress since the last
 Stop. The record layout is `mister.save.image` in
 `sources/mister-packages/docs/media-data.md`. Unknown
@@ -5833,6 +5868,33 @@ capture requires `fes.fabric.de25-hps-window` 1.0 and `fes.memory.hps-ddr` 1.0 o
 the DE25 runtime so `fes.capture.de25-native` 1.0 is offered into
 `active_interfaces`.
 
+## Unified native core ABI (`fes.core` 2.0, `de25-core-v2`, ADR 0016 Phase 2)
+
+Format-6 packages targeting `fes.core` 2.0 (`de25-core-v2` on DE25 or `fes-gp-v1`
+on DE10) declare generic operational interfaces (`fes.video.scanout`,
+`fes.video.overlay`, `fes.video.blitter`, `fes.audio.pcm-s16-stereo-48k`,
+`fes.audio.host-pcm`, `fes.input.gamepad`/`keypad`/`keyboard`/`pointer`,
+`fes.storage.rom-load`/`removable`/`block`, `fes.persist.state`,
+`fes.rtc.wall-clock`, `fes.memory.hps-ddr`) and `[[media.slots]]` /
+`[[firmware.slots]]` tables with non-colliding `target_index` values.
+
+- **Validation & projection:** `corepackage.SupportedCoreV2ABI` accepts `fes.core`
+  2.0; `corepackage.ValidateDescriptor` rejects colliding `target_index` values
+  across `media.slots` and `rom-load` `firmware.slots`. `protocol.DeclaredCoreMediaCapabilities`
+  maps `rom-load` -> `fes.storage.rom-load` (`cartridge`), `removable` ->
+  `fes.storage.removable` (`disk`), and `block` -> `fes.storage.block` (`hard_disk`)
+  so simultaneous cartridge and removable units coexist (#743).
+- **Host execution path:** `fogcast.RecognizedPlayABI` admits `fes.core` 2.0 on
+  the normal play path; `protocol.SessionDisplayCapable` checks `fes.video.overlay`
+  plus HPS DDR or `de25-scanout` 1.3 + `display-plane`; `protocol.CartridgeSwapCapable`
+  recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
+  `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
+  and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
+  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
+  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
+  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`
 (target agent under kit-lease and maintenance guards) and `POST
@@ -5959,13 +6021,46 @@ transition lock:
   without an explicit saved preference auto-reduce when `UNSUPPORTED_OPERATION`
   is observed. Visibility preferences persist in `localStorage` under
   `fogcast.monitor.tilePrefs.v1`, and the topbar `Show All` button restores all
-  reduced or hidden kits to the grid.
+  reduced or hidden kits to the grid. Topbar settings (`Mode`, `Source`, `FPS`,
+  `Aspect`, `Filter`, `Layout`, `Volume`, `Meters All`) persist under
+  `fogcast.monitor.settings.v1`, and per-tile aspect overrides and
+  `0°`/`90°`/`270°` rotation toggles (WebGL2 `uRot` shader, Canvas 2D fallback,
+  and transformed MJPEG `<img>`) persist under `fogcast.monitor.tileDisplay.v1`.
+  `Aspect` defaults to `auto` (`monitorassets/aspect.js`), resolving composited
+  `menu`/`display` frames to square pixels, DOS/PC non-square VGA/EGA/CGA raw
+  modes such as `320x400` and `720x400` to `4:3`, handheld LCDs such as Game Boy
+  (`160x144` → `10:9`) and GBA (`240x160` → `3:2`), vertical arcade portrait
+  raw frames to `3:4`, and other retro raw frames to `4:3`. Media elements use
+  `object-fit: fill` sized to the resolved display aspect ratio inside `.screen`
+  (`syncDisplayGeometry` + `ResizeObserver`) so non-square pixel buffers stretch
+  cleanly across grid, focused, fullscreen, and rotated views.
+  Each tile header and `#dock` pill displays kit lease/busy state from
+  `GET /api/v1/status` `connection` (`busy`, `held`, `leased`, `recovery`).
+  Tiles support fullscreen mode (double-click screen, `FS` button, or `F` when
+  a tile is focused or the sole visible tile) and timestamped PNG snapshot
+  downloads (`<target>[-<core>]-<YYYYMMDD-HHMMSS>.png`).
   Passing `--monitor-listen ADDR` (for example `0.0.0.0:8788`) starts
   `hostapi.NewMonitorServerHandler`, a read-only LAN listener sharing the same
   `StreamHub` and exposing only `/monitor`, `/monitor/assets/*`,
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
   frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
   and leaving control, launch, stop, and library routes on loopback only).
+  Operators may also add optional **direct browser-to-kit** tiles (**+ Direct Kit**)
+  that bypass the host proxy and `StreamHub` fan-out. Entries
+  (`{ id, name, baseUrl, token }`) are stored only in browser `localStorage`
+  (`fogcast.monitor.directKits.v1`) and talk directly to a kit's four read-only
+  endpoints (`GET /v1/status`, `GET /v1/display/frame`,
+  `GET /v1/display/stream`, and `GET /v1/audio/stream`), where Linux
+  `mister-agent` (`internal/httpapi`), `targethttp`, and FesOS `agentapi` enable
+  CORS preflight and explicit `X-FES-*` `Access-Control-Expose-Headers` via
+  `protocol.WrapReadOnlyMonitorCORS` / `protocol.WrapMonitorCORSPaths` without
+  wrapping `http.ResponseWriter` or exposing mutating routes. The monitor CSP
+  adds `http: https:` only to `connect-src` and `img-src`. Tokenized direct
+  tiles stay on `raw` (FESF) video and Blob-based PNG snapshots so `fetch()`
+  can attach `Authorization: Bearer <token>`; host-only MKV recording links are
+  hidden on direct tiles. Unlike `StreamHub` fan-out (the default Option 1
+  workflow), each browser tab opens its own streams directly to each kit (capped
+  at four concurrent streams per kit).
   `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.

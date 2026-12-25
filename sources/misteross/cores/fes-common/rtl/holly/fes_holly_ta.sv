@@ -267,7 +267,7 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                           (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
                                                  7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b}) ||
                           (words[0][6:3] inside {4'b0011, 4'b0111}) || words[0][6:2] == 5'b01011;
-    // Palette selectors overlap scan order and stride. Linear YUV422
+    // Palette selectors overlap scan order and stride. Linear direct-color and YUV422
     // may use StrideSel. Indexed mipmaps are twiddled and uncompressed.
     wire indexed_texture = words[3][29:27] inside {3'd5,3'd6} && !words[3][30];
     wire yuv_texture = words[3][29:27] == 3'd3 && words[3][31:30] == 0;
@@ -308,13 +308,15 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                            (list == 4 && punch_texture) || punch_decal) &&
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
+                           // Autosort overrides NEVER per tile, after binning.
+                           (list == 2 && !sprite_header && words[1][31:29] == 0) ||
                            (words[1][31:29] == 7 && (punch_decal || (list inside {3'd0, 3'd2})))) &&
                           (!sprite_header || !words[1][28]) && (list == 2 || punch_decal || !words[1][26]) &&
                           // The two trilinear passes need a second level only on mipmapped textures.
                           (!words[2][14] || !words[3][31]) && (!decal || punch_decal || list == 0 ||
                                (list == 2 && words[2][31:24] inside {8'h94, 8'h84})) &&
                           (indexed_texture || ((yuv_texture || direct_texture) && words[3][24:21] == 0 &&
-                              (!words[3][25] || (yuv_texture && words[3][26]))));
+                              (!words[3][25] || words[3][26])));
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
@@ -668,7 +670,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
             list_open <= 0;
             header <= 0;
             strip_size <= 0;
-            strip_limit <= 3;
+            // Group_En clear reuses the previous strip length, even when
+            // TA_LIST_INIT starts a fresh parameter buffer (Zombie Revenge).
+            if (reset) strip_limit <= 3;
             fault <= 0;
             sprite_second <= 0;
             color_second <= 0;

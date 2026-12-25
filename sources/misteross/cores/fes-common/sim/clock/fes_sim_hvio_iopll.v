@@ -6,7 +6,9 @@
 // cleared before the counters are written (error 11), a reset pulse after the
 // counters and before recalibration is permitted (error 12), recalibration
 // requested only while permitted and out of reset (error 13), and the permit
-// withdrawn before the next counter write (error 11).
+// withdrawn before the next counter write (error 11). When recalibration is
+// requested the charge pump current has to be Altera's for the M in the PLL
+// (Table 23, error 14).
 module fes_sim_hvio_iopll #(
     parameter integer COUNTER_INDEX        = 3,
     parameter [7:0]   INIT_HIGH_CNT        = 8'd42,
@@ -14,7 +16,6 @@ module fes_sim_hvio_iopll #(
     parameter         INIT_ODD             = 1'b1,
     parameter         PRODUCTION_WORD_ADDR = 1'b1,
     parameter         ALLOW_FULL_RECONFIG  = 1'b0,
-    parameter         ALLOW_UNLOCKED_INIT  = 1'b0,
     parameter integer RELOCK_CYCLES        = 12,
     // Like the DE25's HVIO, the core_avl interface ignores writes and reads
     // all ones until this many cycles after the first lock.
@@ -39,6 +40,7 @@ module fes_sim_hvio_iopll #(
     // Full reconfiguration observability (optional when ALLOW_FULL_RECONFIG=1)
     output reg         sim_locked,
     output reg  [31:0] cur_mn_reg,
+    output reg  [31:0] cur_charge_reg,
     output wire [31:0] cur_c0_reg,
     output wire [31:0] cur_c1_reg,
     output wire [31:0] cur_c2_reg,
@@ -60,6 +62,7 @@ module fes_sim_hvio_iopll #(
     // N and M share one word (813671 Table 21). Any other address, 0x3C
     // included, is not a divide register: a write there is error 8.
     localparam [8:0] ADDR_MN        = hvio_addr(9'h040);
+    localparam [8:0] ADDR_CHARGE    = hvio_addr(9'h044);
     localparam [8:0] ADDR_RECAL_EN  = hvio_addr(9'h048);
     localparam [8:0] ADDR_CAL_STAT  = hvio_addr(9'h058);
     localparam [8:0] ADDR_C0        = hvio_addr(9'h05C);
@@ -82,6 +85,36 @@ module fes_sim_hvio_iopll #(
     // M bypass=0 [31], reserved [30:29]=01, M total=21 [28:20], reserved [19:18]=10,
     // N odd=0 [17], low=1 [16:9], bypass=0 [8], high=1 [7:0] (N=2)
     localparam [31:0] INITIAL_MN_REG = 32'h2158_0201;
+    // The charge pump current for M=21 at [15:1], and a reserved test pattern at [31:16] and [0].
+    localparam [31:0] INITIAL_CHARGE_REG = {16'hA5C3, 15'b00001_01001_01110, 1'b1};
+
+    // Table 23's rows as {M min, M max, [15:11], [10:6], [5:1]}. The page repeats the last five.
+    localparam integer CHARGE_ROWS = 13;
+    localparam [33*CHARGE_ROWS-1:0] CHARGE_TABLE = {
+        {9'd2,   9'd2,   15'b00011_10101_11111},
+        {9'd3,   9'd5,   15'b00011_10001_11010},
+        {9'd6,   9'd7,   15'b00011_10001_11010},
+        {9'd8,   9'd10,  15'b00010_10000_11000},
+        {9'd11,  9'd15,  15'b00010_01100_10010},
+        {9'd16,  9'd20,  15'b00001_01001_01110},
+        {9'd21,  9'd23,  15'b00001_01001_01110},
+        {9'd24,  9'd43,  15'b00000_01000_01100},
+        {9'd44,  9'd64,  15'b00000_00110_01001},
+        {9'd65,  9'd85,  15'b00000_00110_00110},
+        {9'd86,  9'd124, 15'b00000_00101_00101},
+        {9'd125, 9'd160, 15'b00000_00011_00011},
+        {9'd161, 9'd320, 15'b00000_00010_00010}
+    };
+    wire [8:0] m_total = cur_mn_reg[31] ? 9'd1 : cur_mn_reg[28:20];
+    reg        charge_fits;
+    integer    row;
+    always @* begin
+        charge_fits = 1'b0;
+        for (row = 0; row < CHARGE_ROWS; row = row + 1) begin
+            if ((m_total >= CHARGE_TABLE[33*row + 24 +: 9]) && (m_total <= CHARGE_TABLE[33*row + 15 +: 9]) &&
+                (cur_charge_reg[15:1] == CHARGE_TABLE[33*row +: 15])) charge_fits = 1'b1;
+        end
+    end
 
     reg [31:0] c_regs [0:6];
     integer c_init_i;
@@ -90,6 +123,7 @@ module fes_sim_hvio_iopll #(
             c_regs[c_init_i] = INITIAL_CK_REG;
         end
         cur_mn_reg      = INITIAL_MN_REG;
+        cur_charge_reg  = INITIAL_CHARGE_REG;
         cal_stat_reg    = 32'h0020_0080;
     end
     assign cur_shadow         = c_regs[COUNTER_INDEX];
@@ -156,6 +190,7 @@ module fes_sim_hvio_iopll #(
                 c_regs[c_init_i] <= INITIAL_CK_REG;
             end
             cur_mn_reg      <= INITIAL_MN_REG;
+            cur_charge_reg  <= INITIAL_CHARGE_REG;
             recal_en_reg    <= 32'h0000_0000;
             cal_stat_reg    <= 32'h0020_0080; // sticky cal bits set before clear
             pll_rst_reg     <= 32'h0000_0000;
@@ -184,7 +219,7 @@ module fes_sim_hvio_iopll #(
             seen_xfer       <= 1'b0;
         end else begin
             sim_locked <= locked_eff;
-            if ((locked_eff || ALLOW_UNLOCKED_INIT) && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
+            if (locked_eff && !avl_ready) ready_cnt <= ready_cnt + 16'd1;
 
             if (relock_pending) begin
                 if (relock_cnt >= RELOCK_CYCLES[7:0] - 8'd1) begin
@@ -204,8 +239,7 @@ module fes_sim_hvio_iopll #(
                     if (seen_xfer && idle_cyc < 8'd5)
                         flag_error(4'd2);
                     if (!locked_eff && !(ALLOW_FULL_RECONFIG &&
-                            (ALLOW_UNLOCKED_INIT ||
-                             (core_avl_address == ADDR_PLL_RST) ||
+                            ((core_avl_address == ADDR_PLL_RST) ||
                              (core_avl_address == ADDR_RECAL_EN) ||
                              (core_avl_address == ADDR_CAL_REQ))))
                         flag_error(4'd3);
@@ -225,6 +259,8 @@ module fes_sim_hvio_iopll #(
                             rd_latch <= {31'd0, rw_enabled};
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_MN))
                             rd_latch <= cur_mn_reg;
+                        else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_CHARGE))
+                            rd_latch <= cur_charge_reg;
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_RECAL_EN))
                             rd_latch <= recal_en_reg;
                         else if (ALLOW_FULL_RECONFIG && (core_avl_address == ADDR_CAL_STAT))
@@ -269,6 +305,9 @@ module fes_sim_hvio_iopll #(
                                 mn_reset_done <= 1'b0;
                                 cur_mn_reg  <= wr_accum;
                                 write_count <= write_count + 32'd1;
+                            end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_CHARGE)) begin
+                                if (!rw_enabled) flag_error(4'd7);
+                                cur_charge_reg <= wr_accum;
                             end else if (ALLOW_FULL_RECONFIG && (latched_addr == ADDR_RECAL_EN)) begin
                                 if (!rw_enabled) flag_error(4'd7);
                                 if (wr_accum[14] && !recal_en_reg[14] && mn_written && !mn_reset_done) flag_error(4'd12);
@@ -291,6 +330,7 @@ module fes_sim_hvio_iopll #(
                                 if (!rw_enabled) flag_error(4'd7);
                                 if (wr_accum[11]) begin
                                     if (!recal_en_reg[14] || pll_rst_reg[2] || (mn_written && !mn_reset_done)) flag_error(4'd13);
+                                    if (!charge_fits) flag_error(4'd14);
                                     mn_written     <= 1'b0;
                                     mn_reset_done  <= 1'b0;
                                     recal_count    <= recal_count + 16'd1;

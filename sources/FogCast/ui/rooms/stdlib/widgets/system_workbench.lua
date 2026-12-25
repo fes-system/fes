@@ -395,7 +395,7 @@ local function disk_line(game)
     if slot.media_id and slot.media_id ~= "" then
       local label = "Media"
       if slot.role == "disk" or slot.role == "hard-disk" then label = spec().disk or media_label()
-      elseif slot.role == "floppy" then label = slot.unit == 2 and "Floppy B:" or "Floppy A:"
+      elseif slot.role == "floppy" then label = systems.floppy_name(spec(), slot.unit)
       elseif slot.role == "cd" then label = "CD-ROM"
       elseif slot.role == "cassette" then label = spec().cassette or media_label()
       elseif slot.role == "blob" then label = media_label() end

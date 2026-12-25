@@ -41,16 +41,15 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A closed stream's handler can still be capturing when the next stream
+	// starts, so each stream counts on its own from f.seq.
+	seq := afterSeq + 1
 	if afterSeq == 0 {
-		if f.seq == 0 {
-			f.seq = 1
-		}
-	} else {
-		f.seq = afterSeq + 1
+		seq = max(f.seq, 1)
 	}
 	first := f.firstSeq
 	if first == 0 {
-		first = f.seq
+		first = seq
 	}
 	pcm := bytes.Repeat([]byte{0x01, 0x00, 0xff, 0x7f}, 4)
 	ts := f.monoNS
@@ -66,7 +65,7 @@ func (f *fakeAudioStreamCtrl) CaptureAudio(ctx context.Context, afterSeq uint32)
 			Frames:        4,
 			ByteCount:     uint32(len(pcm)),
 			FirstSequence: first,
-			Sequence:      f.seq,
+			Sequence:      seq,
 			MonotonicNS:   ts,
 		},
 		Data: pcm,
@@ -239,5 +238,22 @@ func TestAudioStreamHTTPFormatsAuthNoKitLeaseAndConcurrency(t *testing.T) {
 	for i, rp := range resps {
 		cancels[i]()
 		rp.Body.Close()
+	}
+}
+
+func TestAudioStreamCORS(t *testing.T) {
+	ctrl := &fakeAudioStreamCtrl{}
+	handler := newAudioStreamMux(http.NotFoundHandler(), ctrl, "secret-token", false)
+	wOpt := httptest.NewRecorder()
+	handler.ServeHTTP(wOpt, httptest.NewRequest(http.MethodOptions, "/v1/audio/stream", nil))
+	if wOpt.Code != http.StatusNoContent ||
+		wOpt.Header().Get("Access-Control-Allow-Origin") != "*" ||
+		wOpt.Header().Get("Access-Control-Allow-Headers") != "Authorization" {
+		t.Fatalf("OPTIONS /v1/audio/stream = %d headers=%v", wOpt.Code, wOpt.Header())
+	}
+	wUnauth := httptest.NewRecorder()
+	handler.ServeHTTP(wUnauth, httptest.NewRequest(http.MethodGet, "/v1/audio/stream", nil))
+	if wUnauth.Code != http.StatusUnauthorized || wUnauth.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("unauth GET /v1/audio/stream = %d headers=%v", wUnauth.Code, wUnauth.Header())
 	}
 }

@@ -173,13 +173,31 @@ type USBStorageStatus struct {
 	Error      string
 }
 
-// HardwareOps holds optional USB, HDMI, and Bluetooth inspection/control callbacks.
+// AudioSummary summarizes HDMI audio enablement and PR-shell 48 kHz stereo FIFO state.
+type AudioSummary struct {
+	HDMIAvailable bool
+	HDMIAudio48k  bool
+	HDMIHPD       bool
+	HDMIPLLLocked bool
+	PRSession     bool
+	PRScanout     bool
+	FIFOSupported bool
+	FIFODepth     int
+	FIFOLevel     int
+	FIFOFull      bool
+	FIFOEmpty     bool
+	SampleRateHz  int
+}
+
+// HardwareOps holds optional USB, HDMI, Audio, and Bluetooth inspection/control callbacks.
 type HardwareOps struct {
 	USBInfo          func() (USBSummary, bool)
 	USBStorageStatus func() (USBStorageStatus, bool)
 	USBStorageEject  func(ctx context.Context) error
 	HDMIStatus       func() (HDMISummary, bool)
 	HDMIReinit       func(ctx context.Context) (HDMISummary, error)
+	AudioStatus      func() (AudioSummary, bool)
+	AudioTest        func(ctx context.Context, pcm48kStereo []int16) error
 	BTStatus         func() (BTSummary, bool)
 	BTStartPairing   func(duration time.Duration) error
 	BTStopPairing    func() error
@@ -218,10 +236,22 @@ type CoreOps struct {
 	Stop   func(ctx context.Context) error
 }
 
-// PackageOps holds optional package selection/removal callbacks.
+// PackageInstallResult describes the outcome of installing a .fcore archive.
+type PackageInstallResult struct {
+	CoreID         string
+	Version        string
+	PackageID      string
+	Created        bool
+	Selected       bool
+	RefreshWarning string
+}
+
+// PackageOps holds optional package install/selection/removal/refresh callbacks.
 type PackageOps struct {
-	Select func(ctx context.Context, coreID, packageID string) error
-	Remove func(ctx context.Context, packageID string) error
+	Install func(ctx context.Context, data []byte, selectAfter bool) (PackageInstallResult, error)
+	Select  func(ctx context.Context, coreID, packageID string) error
+	Remove  func(ctx context.Context, packageID string) error
+	Refresh func(ctx context.Context) error
 }
 
 // SSHConfigSummary describes saved FES/SSH.JSON without exposing secret values.

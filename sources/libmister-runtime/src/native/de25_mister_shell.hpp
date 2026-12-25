@@ -306,8 +306,13 @@ private:
 	Error ReadCartridgeSave(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadDisk(std::vector<std::uint8_t>*, std::uint64_t deadline);
 	Error ReadNvram(std::vector<std::uint8_t>*, std::uint64_t deadline);
-	// Serves the save until the core has asked for nothing for quiet_ms.
-	Error SettleSave(std::uint64_t quiet_ms, std::uint64_t deadline);
+	// Serves the core's next request, if any, and follows its load of the save.
+	Error ServeSave(bool* served, std::uint64_t deadline);
+	// The core reads its save without an end and has not run the game.
+	bool StuckInSaveLoad() const;
+	// Serves the save until the core has asked for nothing for a while, or is
+	// stuck in its load.
+	Error SettleSave(std::uint64_t deadline);
 	Error PollSd(std::uint64_t deadline);
 	// The NEOGEO core's FESNEO1 launch: its downloads, then its status.
 	Error LoadNeoGeo(const std::vector<std::uint8_t>& container, std::uint64_t deadline);
@@ -350,6 +355,10 @@ private:
 	// What the core's SD slots reach, at most one of them, and its worker.
 	std::unique_ptr<MisterPsxDisc> psx_;
 	std::unique_ptr<MisterSaveImage> save_;
+	// A core reads its save before it runs the game. That load is over at the
+	// first pause after a read, or at a write.
+	bool save_loaded_ = false;
+	std::uint64_t save_read_ms_ = 0;
 	std::unique_ptr<MisterDiskImage> disk_;
 	// The save disk_ was launched with; empty for none.
 	std::vector<std::uint8_t> disk_save_;

@@ -30,6 +30,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/fesos/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/fesos/network"
+	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
+	"github.com/fes-system/fes/platform/embedded/fesos/prshell"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/sdhci"
 	"github.com/fes-system/fes/platform/embedded/fesos/serial"
@@ -172,13 +174,21 @@ func (r *programShellRuntime) sshStatus() (bool, string) {
 	return running, addr
 }
 
-func (r *programShellRuntime) stopSession(ctx context.Context) error {
+func (r *programShellRuntime) getBackend() *nativefabric.ProgramBackend {
 	if r == nil {
-		return errors.New("backend unavailable")
+		return nil
 	}
 	r.mu.RLock()
 	b := r.backend
 	r.mu.RUnlock()
+	return b
+}
+
+func (r *programShellRuntime) stopSession(ctx context.Context) error {
+	if r == nil {
+		return errors.New("backend unavailable")
+	}
+	b := r.getBackend()
 	if b == nil {
 		return errors.New("backend unavailable")
 	}
@@ -201,9 +211,11 @@ type programShellDeps struct {
 	lease          *sdcontrol.Session
 	storageMetrics *block.Metrics
 	pkgStore       *agentapi.FATPackageStore
+	store          *packagestore.Store
 	g              *gic.Controller
 	wdtSup         *wdt.Supervisor
 	hdmiCtrl       *adv7513.HDMIController
+	prSession      *prshell.Session
 	sntpSyncer     *network.SNTPSyncer
 	serialPlatform *nativefabric.ProgramSerialPlatform
 	runtime        *programShellRuntime
@@ -490,6 +502,20 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 		}
 	}
 
+	refreshLibrary := func(rCtx context.Context) error {
+		if deps.store == nil || deps.runtime == nil {
+			return errors.New("library refresh unavailable")
+		}
+		backend := deps.runtime.getBackend()
+		if backend == nil {
+			return errors.New("library refresh unavailable")
+		}
+		return backend.RefreshCorePackages(rCtx, deps.store)
+	}
+	canRefreshLibrary := func() bool {
+		return deps.store != nil && deps.runtime != nil && deps.runtime.getBackend() != nil
+	}
+
 	var listPackages func(context.Context) ([]shell.PackageSummary, error)
 	var pkgOps *shell.PackageOps
 	if deps.pkgStore != nil {
@@ -522,10 +548,39 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 			return out, err
 		}
 		pkgOps = &shell.PackageOps{
+			Install: func(pCtx context.Context, data []byte, selectAfter bool) (shell.PackageInstallResult, error) {
+				var res shell.PackageInstallResult
+				err := runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+					insp, created, err := deps.pkgStore.Install(rCtx, int64(len(data)), bytes.NewReader(data))
+					if err != nil {
+						return err
+					}
+					res.CoreID = insp.Descriptor.Core.ID
+					res.Version = insp.Descriptor.Core.Version
+					res.PackageID = insp.PackageID
+					res.Created = created
+					if selectAfter {
+						if apiErr := deps.pkgStore.Select(rCtx, res.CoreID, protocol.KitCoreSelectionRequest{PackageID: res.PackageID}); apiErr != nil {
+							return errors.New(apiErr.Message)
+						}
+						res.Selected = true
+					}
+					if canRefreshLibrary() {
+						if refErr := refreshLibrary(rCtx); refErr != nil {
+							res.RefreshWarning = refErr.Error()
+						}
+					}
+					return nil
+				})
+				return res, err
+			},
 			Select: func(pCtx context.Context, coreID, packageID string) error {
 				return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
 					if apiErr := deps.pkgStore.Select(rCtx, coreID, protocol.KitCoreSelectionRequest{PackageID: packageID}); apiErr != nil {
 						return errors.New(apiErr.Message)
+					}
+					if canRefreshLibrary() {
+						_ = refreshLibrary(rCtx)
 					}
 					return nil
 				})
@@ -544,9 +599,22 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 					if apiErr := deps.pkgStore.Remove(rCtx, packageID, protected); apiErr != nil {
 						return errors.New(apiErr.Message)
 					}
+					if canRefreshLibrary() {
+						_ = refreshLibrary(rCtx)
+					}
 					return nil
 				})
 			},
+		}
+	}
+	if deps.store != nil && deps.runtime != nil {
+		if pkgOps == nil {
+			pkgOps = &shell.PackageOps{}
+		}
+		pkgOps.Refresh = func(pCtx context.Context) error {
+			return runWithShellStorage(pCtx, deps.service, deps.lease, func(rCtx context.Context) error {
+				return refreshLibrary(rCtx)
+			})
 		}
 	}
 
@@ -906,6 +974,35 @@ func buildProgramShellConfig(deps programShellDeps, username, banner string) (sh
 				return shell.HDMISummary{}, err
 			}
 			return mapHDMISummary(hs), nil
+		}
+	}
+	if deps.hdmiCtrl != nil || deps.prSession != nil {
+		hwOps.AudioStatus = func() (shell.AudioSummary, bool) {
+			out := shell.AudioSummary{SampleRateHz: shell.AudioTestSampleRate}
+			if deps.hdmiCtrl != nil {
+				hs := deps.hdmiCtrl.Summary()
+				out.HDMIAvailable = true
+				out.HDMIAudio48k = hs.AudioEnabled
+				out.HDMIHPD = hs.Status.HPD
+				out.HDMIPLLLocked = hs.Status.PLLLocked
+			}
+			if deps.prSession != nil {
+				if ps, err := deps.prSession.MenuAudioStatus(); err == nil {
+					out.PRSession = ps.SessionActive
+					out.PRScanout = ps.ScanoutActive
+					out.FIFOSupported = ps.Supported
+					out.FIFODepth = ps.Depth
+					out.FIFOLevel = ps.Level
+					out.FIFOFull = ps.Full
+					out.FIFOEmpty = ps.Empty
+				}
+			}
+			return out, true
+		}
+	}
+	if deps.prSession != nil {
+		hwOps.AudioTest = func(aCtx context.Context, pcm48kStereo []int16) error {
+			return deps.prSession.StreamMenuAudioPCM(aCtx, pcm48kStereo)
 		}
 	}
 
@@ -1514,6 +1611,11 @@ func buildDesktopServices(cfg shell.Config, vfs shell.FS) tenfoot.DesktopService
 		data, err := vfs.ReadFile(sRel)
 		if err != nil {
 			return err
+		}
+		if dir := path.Dir(dRel); dir != "." && dir != "" {
+			if err := vfs.MkdirAll(ctx, dir); err != nil {
+				return err
+			}
 		}
 		if err := vfs.ReplaceFile(ctx, dRel, data); err != nil {
 			return err

@@ -56,7 +56,11 @@ func (a *ABIFile) Validate() error {
 		if iface.Major == 0 {
 			return fmt.Errorf("interfaces[%d]: major must be at least 1", i)
 		}
-		if iface.CapabilityBit > 31 {
+		maxBit := uint8(31)
+		if a.Major >= 2 {
+			maxBit = 63
+		}
+		if iface.CapabilityBit > maxBit {
 			return fmt.Errorf("interfaces[%d]: capability bit %d out of range", i, iface.CapabilityBit)
 		}
 		if interfaceIDs[iface.ID] {

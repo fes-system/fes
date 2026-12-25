@@ -186,9 +186,10 @@ scan about every two seconds, stayed green (every scan matching) for
 ### On a PLL the core retunes
 
 An output of a retuned PLL cannot be such a clock. The HVIO IOPLL recalibrates
-when a retune changes N or M, and behind a first stage once after start-up, and
-then all its outputs rise together, whatever phases its IP set. The timing
-analysis does not know that: it signs off a phase that is not there.
+when a retune changes N or M, and then all its outputs rise together, whatever
+phases its IP set. The timing analysis does not know that: it signs off a phase
+that is not there. This is rule 3 of the
+[PLL rules](../sources/misteross/cores/fes-common/rtl/clock/README.md#pll-rules-for-de25-cores).
 
 The Mega Drive showed it on kit J8G (24 December 2026). Its controller runs at
 107.386 MHz (NTSC) or 106.407 MHz (PAL), and its capture clock was a fourth
@@ -201,18 +202,59 @@ preset and VCO tap included, before that reset.
 What survives is an output's high time, a count of VCO periods. The shell
 therefore gives the capture clock no phase: it rises with the controller's
 clock, stays high for the phase asked for, to the nearest whole VCO period, and
-is inverted on its way to the capture registers. With 9 of 14 periods, 5.99 ns
-at the NTSC rate, the kit read every word right in all 11 launches of seven test
-cartridges, NTSC and PAL, whose program compares the whole cartridge over and
-over.
+is inverted on its way to the capture registers. The Mega Drive asks for 7.2 ns:
+17 of 22 periods (7.20 ns) in NTSC and 10 of 13 (7.23 ns) in PAL.
 
-Worst slack over the four corners in that build, Quartus Pro 26.3, a 9.311 ns
-clock:
+### One kit is not enough
+
+The Mega Drive's first package read 5.99 ns after the controller's clock in NTSC
+and 6.04 ns in PAL. On kit J8G every word was right in all 11 launches of seven
+test cartridges, whose program compares the whole cartridge over and over. Kits
+CBL and 461 failed with the same package. Builds that differ in nothing but
+the read time, started more than 40 times on those two kits (24 December 2026),
+show where the word arrives there. The probe compares every word the 68000 reads
+with what the cartridge file holds:
+
+| Read, after the `DRAM_CLK` edge that launches the word | On CBL and 461 |
+| --- | --- |
+| 10.48 ns | black picture, 6 words in 10 wrong |
+| 10.58 ns | nothing readable, about 1 word in 120 wrong |
+| 10.64 ns | a few errors, about 1 word in 20,000 wrong |
+| 10.74 ns, 10.86 ns | right |
+| 11.85 ns, 11.93 ns | right in 12 of 12 starts, soon after a package with the earlier read was wrong there |
+
+A wrong word always had zeros where ones belong, never the other way round: the
+rising edges come late. The same builds pass the timing analysis with 0.9 ns of
+setup to spare. Its slowest corner has the word at the capture registers 9.69 ns
+after that edge, about 1 ns before it is there on those two kits. The analysis
+knows no delay for the board's traces and no load on the FPGA's pins (0 pF in the
+fit report), and tAC is the data sheet's for a chip without load (note 2 to the
+AC table; the test load of 30 pF is given beside it).
+
+The chips' drive strength is not the reason. A MiSTer controller never loads the
+extended mode register, and the data sheet gives no value for it after power-on.
+A core that asks for full strength ran first on both kits (the RAM tester for
+64 s on 461, the Amiga on CBL), and the package with the early read stayed just
+as wrong right after it. Ports load the register all the same, as the data
+sheet's power-up sequence does.
+
+At 7.2 ns the word is taken 11.85 ns after that edge in NTSC and 11.93 ns in PAL.
+That is 1.2 ns later than the latest read that still got a wrong word, and 1.1 ns
+before the earliest time the next word can replace it.
+
+So for a port that reads the SDRAM through the capture registers:
+
+- Test it on every DE25 kit, not on one.
+- Leave at least 1.5 ns of setup slack at `DRAM_DQ`. A read through registers in
+  the fabric has more delay inside the FPGA, which the slow corners overstate at
+  room temperature, so there the same slack hides more.
+
+Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock:
 
 | Path | Setup | Hold |
 | --- | --- | --- |
-| `DRAM_DQ` to the capture registers | +0.940 ns | +2.292 ns |
-| Capture registers to the controller's falling edge, 7.98 ns later | +1.482 ns | +3.321 ns |
+| `DRAM_DQ` to the capture registers | +2.214 ns | +1.148 ns |
+| Capture registers to the controller's falling edge, 6.77 ns later | +0.209 ns | +4.572 ns |
 
 ## Where the figures live
 

@@ -392,6 +392,11 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 `~/.local/share/fes-qualification/bin/nightly-kit-worker.py`. For each request
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
+A request from the distribution's nightly also names its distribution commit.
+The launcher checks fes-system/fes-distribution out at that commit and sets
+`FES_DISTRIBUTION` to it before anything reads a recipe, so the kit sees the
+same pins the farm built. The worker refuses a request whose simulation
+receipt names another distribution commit.
 HILQ owns the kit claims and restore.
 A `DE10` requirement expands to B then A; the worker checks their ledgers
 every 60 seconds (`FES_NIGHTLY_KIT_POLL_SECONDS`) until one is free. Every
