@@ -6,6 +6,10 @@ set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact HEAD required"; exit 2; }
+# HEAD is the commit the package names. A nightly tests an older package with
+# newer host and kit software, and names that commit here.
+SW_HEAD=${FES_NIGHTLY_SOFTWARE_HEAD:-$HEAD}
+[[ "$SW_HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact FES_NIGHTLY_SOFTWARE_HEAD required"; exit 2; }
 Q=/home/deano/lander-hilq; KS=/home/deano/kit-status
 # Each DE25 kit has its own ledger, serial-bound baseline, identity and private API port.
 case "$KIT" in
@@ -110,7 +114,7 @@ if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
     exit 3
   fi
   COMPANION_CHECKER=$CHECKER_ROOT/$CHECKER_PATH
-  printf 'checker_revision=%s\npackage_and_runtime_revision=%s\n' "$CHECKER_HEAD" "$HEAD" \
+  printf 'checker_revision=%s\npackage_revision=%s\nruntime_revision=%s\n' "$CHECKER_HEAD" "$HEAD" "$SW_HEAD" \
     > "$D/out/companion-checker.txt"
   sha256sum "$COMPANION_CHECKER" >> "$D/out/companion-checker.txt"
 fi
@@ -143,16 +147,16 @@ TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
 FES_SOURCE=$ROOT/wt
-if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; then
+if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
   FES_SOURCE=$D/fes-source
-  git -C "$SOURCE_BASE" fetch origin "$HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
-  if ! git -C "$SOURCE_BASE" cat-file -e "$HEAD^{commit}" 2>/dev/null || \
-     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$HEAD" >"$D/logs/source-worktree.log" 2>&1; then
-    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $HEAD"; exit 3
+  git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
+  if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
+     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
+    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
   fi
   SOURCE_WORKTREE=$FES_SOURCE
 fi
-[ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
+[ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$SW_HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
 # Directory that contains de25_menu_ready.py. The deployed runner is copied to
 # ~/lander-hilq/hil-de25-core.sh, so POLICY_DIR/.. is /home/deano and is not
 # the checkout. HIL_DE25_MENU_SCRIPTS is the override and does not fall
@@ -205,12 +209,12 @@ fi
 SW_OUT=$D/kit-software
 if ! python3 "$FES_SOURCE/scripts/kit_software.py" \
   --base "$D25_SW_BASE" --base-sha256 f6630dea5e0a4c9274a7787091dd306f06fddfb48beb3e2f047e4bf08fdd3a0b \
-  --version "de25-hilq-${HEAD:0:12}" --output "$SW_OUT" --board de25-nano \
+  --version "de25-hilq-${SW_HEAD:0:12}" --output "$SW_OUT" --board de25-nano \
   --de25-static-expansion 0 --de25-image "$D25_SW_IMAGE" >"$D/logs/kit-software-build.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "exact-head managed DE25 kit-software build failed"; exit 3
 fi
 SW_BUNDLE=$SW_OUT/bundle.tar
-SW_RUNTIME_SHA=$(python3 "$FES_SOURCE/scripts/de25_kit_software.py" runtime-digest --bundle "$SW_BUNDLE" --head "$HEAD") || {
+SW_RUNTIME_SHA=$(python3 "$FES_SOURCE/scripts/de25_kit_software.py" runtime-digest --bundle "$SW_BUNDLE" --head "$SW_HEAD") || {
   echo NOTSTARTED > "$D/verdict"; echo "exact-head software bundle validation failed"; exit 3;
 }
 SW_BUNDLE_ID=$(python3 - "$SW_OUT/receipt.json" <<'PY'
@@ -251,9 +255,7 @@ PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386
 # package whose head is older than this script, so it uses this checkout's tools.
 SMOKE_TOOLS="$FES_SOURCE/scripts"; [ -z "${FES_NIGHTLY_CORE:-}" ] || SMOKE_TOOLS="$POLICY_DIR/.."
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
-NEOGEO_BIOS=${FES_DE25_NEOGEO_BIOS:-/mnt/emuhd/BIOS/Neo Geo}
-NEOGEO_GAME=${FES_DE25_NEOGEO_GAME:-/mnt/emuhd/Games/Neo Geo/neo-geo-mvs-romset/mslug.zip}
-NEEDS_CORE_SMOKE=0 NEEDS_NEOGEO=0
+NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
@@ -265,17 +267,16 @@ for i in "${!PKGS[@]}"; do
         exit 3
       fi
       ;;
-    mister.neogeo)
-      # The Neo Geo shows and plays nothing without a BIOS and a game. Neither
-      # can be shipped, so both come from this host's own files.
-      for FILE in "$NEOGEO_GAME" "$NEOGEO_BIOS/sp-s2.sp1" "$NEOGEO_BIOS/000-lo.lo" "$NEOGEO_BIOS/sfix.sfix"; do
-        [ -s "$FILE" ] || { echo NOTSTARTED > "$D/verdict"; echo "Neo Geo test file missing: $FILE"; exit 3; }
-      done
-      NEEDS_CORE_SMOKE=1; NEEDS_NEOGEO=1
-      ;;
     *) NEEDS_CORE_SMOKE=1 ;;
   esac
 done
+# Several ports show and play nothing without a game, which cannot be shipped.
+# Their games come from this host's own files, and go when the run ends.
+HIL_GAMES=$TMPDIR_PATH/games
+if [[ " ${CORE_IDS[*]}" = *" mister."* ]] &&
+   ! python3 "$SMOKE_TOOLS/powerboat/de25_hil_games.py" --out "$HIL_GAMES" "${CORE_IDS[@]}" >"$D/logs/games.log" 2>&1; then
+  echo NOTSTARTED > "$D/verdict"; echo "could not stage the test games: $(tail -n 1 "$D/logs/games.log")"; exit 3
+fi
 if [ "$NEEDS_CORE_SMOKE" = 1 ]; then
   SMOKE_DRIVER=$TMPDIR_PATH/hil-de25-core.py
   cp "$Q/hilcore.py" "$SMOKE_DRIVER"
@@ -438,6 +439,8 @@ new_video = """
         cf_cmd = [sys.executable, tool, "--core", os.environ.get("C_CORE_ID", ""), "--package", str(PKG),
             "--api", ORIGIN, "--fogcast", FOGCAST, "--video", VID, "--out", str(OUT / "conformance"),
             "--kit", os.environ["C_KIT"], "--package-id", str(pid)]
+        if os.path.isdir(os.environ.get("C_GAMES", "")):
+            cf_cmd += ["--games", os.environ["C_GAMES"]]
         if os.environ.get("C_SKIP_HDMI_AUDIO") == "1":
             cf_cmd.append("--skip-hdmi-audio")
             cf_cmd.extend(["--audio-url", ORIGIN + "/api/v1/session/audio/stream?format=wav"])
@@ -598,7 +601,7 @@ mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
 # shared host's library would tie an older head's host to whatever schema the
 # shared host has migrated to since, and that host then refuses to start.
 CHECKED_OUT_HEAD=$(git -C "$FES_SOURCE" rev-parse HEAD)
-[ "$CHECKED_OUT_HEAD" = "$HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+[ "$CHECKED_OUT_HEAD" = "$SW_HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast-api" ./cmd/fogcast-api && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast" ./cmd/fogcast) >"$D/logs/private-host-build.log" 2>&1; then
   fail "exact-head private FogCast API/CLI build failed"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
@@ -611,26 +614,21 @@ BUNDLED=$SWAP_HOME/firmware
 if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
   fail "could not stage the FES XT firmware and FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
-NEOGEO_LIBRARY=
-if [ "$NEEDS_NEOGEO" = 1 ]; then
-  # A library of the one game the conformance steps play, so its scan is short.
-  NEOGEO_LIBRARY=$SWAP_HOME/games/neogeo
-  mkdir -p "$NEOGEO_LIBRARY"
-  if ! cp "$NEOGEO_GAME" "$NEOGEO_LIBRARY/"; then
-    fail "could not stage the Neo Geo game"; echo NOTSTARTED > "$D/verdict"; exit 3
-  fi
-fi
-NEOGEO_BIOS="$NEOGEO_BIOS" NEOGEO_LIBRARY="$NEOGEO_LIBRARY" FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
+HIL_GAMES="$HIL_GAMES" FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
 from pathlib import Path
-import os,re,sys
+import json,os,re,sys
 token=os.environ['FOGCAST_AGENT_TOKEN']
 if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', token): raise SystemExit('invalid kit credential')
 def quote(value): return '"' + value.replace('\\','\\\\').replace('"','\\"') + '"'
 src='selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n[[targets]]\nname = "de25"\nenabled = true\naddress = "http://' + os.environ['ADDR'] + ':8182"\ntarget_id = "' + os.environ['TARGET_ID'] + '"\nagent = ' + quote(token) + '\n\n[remote_input]\nenabled = true\n'
 src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR']) + '\n'
-if os.environ['NEOGEO_LIBRARY']:
-    src += 'neogeo_bios = ' + quote(os.environ['NEOGEO_BIOS']) + '\n'
-    src += '\n[[libraries]]\nid = "smoke-neogeo"\nsystem = "neogeo"\nroot = ' + quote(os.environ['NEOGEO_LIBRARY']) + '\n'
+games=Path(os.environ['HIL_GAMES'])/'config.json'
+games=json.loads(games.read_text()) if games.exists() else {'firmware':{},'mister':{},'libraries':[]}
+src += ''.join(f'{key} = {quote(value)}\n' for key,value in games['firmware'].items())
+if games['mister']:
+    src += '\n[firmware.mister]\n' + ''.join(f'{key} = {quote(value)}\n' for key,value in games['mister'].items())
+for library in games['libraries']:
+    src += '\n[[libraries]]\n' + ''.join(f'{key} = {quote(value)}\n' for key,value in library.items())
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
 unset AGENT_TOKEN
@@ -1066,7 +1064,7 @@ for i in "${!PKGS[@]}"; do
         SMOKE_RC=$?
       fi
     else
-      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
+      C_PCXT_BIOS_SHA256="$(sha256sum "$BUNDLED/fes-xt-bios/fes-xt-bios.rom" | cut -d' ' -f1)" C_CORE_ID="$CORE_ID" C_BOOT_SCREEN_TOOL="$SMOKE_TOOLS/de25_boot_screen.py" C_CONFORMANCE_TOOL="$SMOKE_TOOLS/de25_conformance.py" C_GAMES="$HIL_GAMES/$CORE_ID" C_KIT="$KIT" C_PR="$PR" C_TARGET=de25 C_TARGET_ID="$TARGET_ID" C_HEAD="$HEAD" C_PKG="$PKG" C_OUT="$OUT" C_VID="$SMOKE_VIDEO" C_SKIP_HDMI_AUDIO="$SKIP_HDMI_AUDIO" C_FOGCAST="$PRIVATE_FOGCAST" C_API="http://$API" \
         timeout 1800 python3 "$SMOKE_DRIVER" >"$SMOKE_LOG" 2>&1
       SMOKE_RC=$?
     fi

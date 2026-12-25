@@ -714,7 +714,8 @@ class Spec(unittest.TestCase):
             "mister.nes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.snes": [audio, "fes.media.blob", "fes.media.blob-stream"],
             "mister.gba": [audio, "fes.media.blob", "fes.media.blob-stream"],
-            "mister.neogeo": [audio, "fes.media.blob", "fes.media.blob-stream"],
+            **{f"mister.{name}": [audio, "fes.media.blob", "fes.media.blob-stream"] for name in (
+                "neogeo", "psx", "megadrive", "svi328", "pacman", "pengo", "timepilot", "arkanoid")},
         }
         # Checks not written yet must show as pending, never as covered.
         pending = {}
@@ -1716,6 +1717,23 @@ class Main(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
                 t.join(timeout=2)
+
+    def test_pad_buttons_are_pressed_and_released(self) -> None:
+        host = conf.Host("http://127.0.0.1", "fogcast", Path("/nonexistent"))
+        for replies, sent, verdict in (([{}, {}], [1, 0], "PASS"), ([{"error": 409}], [1], "FAIL")):
+            with self.subTest(verdict=verdict), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(host, "req", side_effect=replies) as req, \
+                    mock.patch.object(host, "cli", return_value=(0, {}, "ok")) as cli, \
+                    mock.patch.object(host, "input_session", return_value="s1"), \
+                    mock.patch("scripts.de25_conformance.grab", return_value=True), \
+                    mock.patch("scripts.de25_conformance.time.sleep"):
+                report = conf.run("mister.pengo", [
+                    {"name": "launched", "cli": ["launch", "game:a.bin"]}, {"name": "coin", "pad": ["coin"]}],
+                    [], host, "http://127.0.0.1/frame", Path(tmp), games=Path("/games"))
+                cli.assert_called_once_with("launch", "/games/a.bin")
+                events = [call.args[1]["event"] for call in req.call_args_list]
+                self.assertEqual([(e["Action"], e["Code"], e["Kind"]) for e in events], [(a, 112, 1) for a in sent])
+                self.assertEqual(report["verdict"], verdict)
 
     def test_game_missing_from_the_library_fails(self) -> None:
         self.assertEqual(conf.reply_field({"games": [{"id": "g1"}]}, "games.0.id"), "g1")

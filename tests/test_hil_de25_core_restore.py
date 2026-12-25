@@ -119,40 +119,46 @@ class De25CoreRestoreTests(unittest.TestCase):
                                     check=True, capture_output=True, text=True)
             self.assertEqual(result.stdout.strip(), tools)
 
-    def test_neogeo_smoke_gets_a_bios_and_a_game_from_this_host(self) -> None:
+    def test_host_config_names_the_staged_games(self) -> None:
         source = DRIVER.read_text()
         generator = source[source.index('"$SWAP_HOME/.config/fogcast/config.toml" <<'):]
         generator = generator.split("\n", 1)[1].split("\nPY\n", 1)[0]
-        base = dict(FOGCAST_AGENT_TOKEN="a" * 32, FOGCAST_BUNDLED_DIR="/fw", ADDR="192.0.2.1", TARGET_ID="t")
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             config = root / "config.toml"
 
-            def generated(**env: str) -> dict:
-                subprocess.run([sys.executable, "-c", generator, str(config)], env=dict(os.environ, **base, **env), check=True)
+            def generated() -> dict:
+                subprocess.run([sys.executable, "-c", generator, str(config)], check=True, env=dict(
+                    os.environ, FOGCAST_AGENT_TOKEN="a" * 32, FOGCAST_BUNDLED_DIR="/fw", ADDR="192.0.2.1",
+                    TARGET_ID="t", HIL_GAMES=str(root)))
                 return tomllib.loads(config.read_text())
 
-            other = generated(NEOGEO_LIBRARY="", NEOGEO_BIOS="/bios/Neo Geo")
+            other = generated()
             self.assertEqual(other["firmware"], {"bundled_dir": "/fw"})
             self.assertNotIn("libraries", other)
-            neogeo = generated(NEOGEO_LIBRARY="/run/games", NEOGEO_BIOS="/bios/Neo Geo")
-            self.assertEqual(neogeo["firmware"], {"bundled_dir": "/fw", "neogeo_bios": "/bios/Neo Geo"})
-            self.assertEqual(neogeo["libraries"], [{"id": "smoke-neogeo", "system": "neogeo", "root": "/run/games"}])
+            library = {"id": "smoke-neogeo", "system": "neogeo", "root": "/run/games"}
+            (root / "config.json").write_text(json.dumps(dict(
+                firmware={"neogeo_bios": "/bios/Neo Geo"}, mister={"svi328_basic": "/bios/svi.rom"}, libraries=[library])))
+            games = generated()
+            self.assertEqual(games["firmware"], {"bundled_dir": "/fw", "neogeo_bios": "/bios/Neo Geo",
+                                                 "mister": {"svi328_basic": "/bios/svi.rom"}})
+            self.assertEqual(games["libraries"], [library])
 
-            # A missing file stops the job before it claims a kit.
-            files = source[source.index("    mister.neogeo)\n") + len("    mister.neogeo)\n"):]
-            files = files[:files.index("      ;;\n")]
-            bios, game = root / "Neo Geo", root / "mslug.zip"
-            bios.mkdir()
-            for path in (game, *(bios / name for name in ("sp-s2.sp1", "000-lo.lo", "sfix.sfix"))):
-                run = subprocess.run(["bash", "-c", files], capture_output=True, text=True,
-                                     env=dict(os.environ, D=str(root), NEOGEO_GAME=str(game), NEOGEO_BIOS=str(bios)))
-                self.assertEqual(run.returncode, 3)
-                self.assertIn(path.name, run.stdout)
-                self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
-                path.write_bytes(b"x")
-            subprocess.run(["bash", "-c", files], check=True,
-                           env=dict(os.environ, D=str(root), NEOGEO_GAME=str(game), NEOGEO_BIOS=str(bios)))
+    def test_missing_game_stops_the_job_before_the_claim(self) -> None:
+        source = DRIVER.read_text()
+        staging = source[source.index('if [[ " ${CORE_IDS[*]}"'):]
+        staging = staging[:staging.index("\nfi\n") + 4]
+        self.assertLess(source.index(staging), source.index("CLAIMED=1"))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "logs").mkdir()
+            for core, code in (("fes.c64", 0), ("mister.nes", 0), ("mister.neogeo", 3)):
+                run = subprocess.run(
+                    ["bash", "-c", f"CORE_IDS=({core}); HIL_GAMES=$D/{core}; {staging}"], capture_output=True, text=True,
+                    env=dict(os.environ, D=str(root), SMOKE_TOOLS=str(ROOT / "scripts"), FES_DE25_BIOS=str(root)))
+                self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+            self.assertIn("sp-s2.sp1", run.stdout)
+            self.assertEqual((root / "verdict").read_text(), "NOTSTARTED\n")
 
     def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
         source = DRIVER.read_text()
@@ -1067,7 +1073,8 @@ class De25CoreRestoreTests(unittest.TestCase):
         status_before = kit_status.exists()
 
         def run(case: str, files: dict[str, str], *, override: Path | None = None,
-                broken_checkout: bool = False) -> subprocess.CompletedProcess[str]:
+                broken_checkout: bool = False,
+                package_head: str | None = None) -> subprocess.CompletedProcess[str]:
             root = Path(tempfile.mkdtemp(prefix=f"fes-de25-deployed-{case}-"))
             self.addCleanup(shutil.rmtree, root, True)
             checkout = root / "wt"
@@ -1099,9 +1106,11 @@ class De25CoreRestoreTests(unittest.TestCase):
             env["HIL_DE25_FRAMEBUFFER_READER"] = str(reader)
             if override is not None:
                 env["HIL_DE25_MENU_SCRIPTS"] = str(override)
+            if package_head is not None:
+                env["FES_NIGHTLY_SOFTWARE_HEAD"] = head
             result = subprocess.run(
                 ["/bin/bash", str(deployed_dir / "hil-de25-core.sh"),
-                 "D25", "398", head, str(root / "build"), str(evidence)],
+                 "D25", "398", package_head or head, str(root / "build"), str(evidence)],
                 check=False, capture_output=True, text=True, timeout=30, env=env,
             )
             result.evidence = evidence  # type: ignore[attr-defined]
@@ -1117,6 +1126,12 @@ class De25CoreRestoreTests(unittest.TestCase):
         recorded = (found.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
         self.assertEqual(Path(recorded.split("=", 1)[1]), (found.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
         self.assertTrue((found.evidence / "logs/kit-software-build.log").is_file())  # type: ignore[attr-defined]
+
+        # A nightly's older package: the software comes from the named newer commit.
+        older = run("older-package", modules, package_head="b" * 40)
+        self.assertIn("exact-head managed DE25 kit-software build failed", older.stdout)
+        recorded = (older.evidence / "out/menu-scripts.txt").read_text().strip()  # type: ignore[attr-defined]
+        self.assertEqual(Path(recorded.split("=", 1)[1]), (older.root / "wt/scripts").resolve())  # type: ignore[attr-defined]
 
         missing = run("missing", {})
         self.assertEqual(missing.returncode, 3, missing.stdout + missing.stderr)

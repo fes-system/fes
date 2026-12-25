@@ -41,7 +41,7 @@ version = 3
 core_id = "mister.template"
 origin = "mister-port"
 repo = "https://github.com/fes-system/Template_MiSTer"
-commit = "cdb49664df932c68a83a332b05bbee47ba7cf2d0"
+commit = "330be1fcca0a69ba6b7ff6d5a09dccc04893d29b"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
@@ -163,4 +163,4 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/MegaDrive_MiSTer"
 commit = "9eaeb1eba473b539bcbfdd627838704286d31568"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
