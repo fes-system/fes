@@ -10,6 +10,7 @@
 version = 1
 
 [interfaces]
+"fes.arcade.rotation" = 1
 "fes.capture.de25-native" = 1
 "fes.capture.pc386-native" = 1
 "fes.expansion.apple2-bus" = 1
