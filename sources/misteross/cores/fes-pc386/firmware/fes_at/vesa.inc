@@ -3,6 +3,7 @@
 ; pair is essential. The board decodes the linear aperture at 62 MiB.
 %define LFB 0x03e00000
 %define BLOCKS 32
+%define rDI [bp-36]                 ; low 16 bits of saved EDI in vga.asm pushad frame
 
 dispi_read:
     push dx
@@ -38,7 +39,7 @@ dispi_write:
 
 vesa:
     movzx si,al
-    cmp si,9
+    cmp si,10
     ja vbe_fail
     read_reg 0
     sub ax,0xb0c0
@@ -47,7 +48,7 @@ vesa:
     shl si,1
     jmp [cs:services+si]
 services:
-    dw controller,mode_info,vbe_set,vbe_get,vbe_state,bank,pitch,display_start,dac_width,vbe_palette
+    dw controller,mode_info,vbe_set,vbe_get,vbe_state,bank,pitch,display_start,dac_width,vbe_palette,pm_interface
 vbe_fail:
     mov word rAX,0x014f
     ret
@@ -490,3 +491,177 @@ dispi_state:
     mov ax,[es:di+18]
     mov [VBE_MODE],ax
     ret
+
+; VBE 2.0 4F0Ah protected mode interface. The returned block is self-contained
+; and position-independent so callers (such as SciTech UVBELib) may copy it
+; into RAM and invoke the 32-bit routines directly.
+pm_interface:
+    test bl,bl
+    jnz vbe_fail
+    mov rES,cs
+    mov word rDI,pm_table
+    mov word rCX,pm_end-pm_table
+    jmp vbe_ok
+
+pm_table:
+    dw pm_set_window-pm_table
+    dw pm_set_display_start-pm_table
+    dw pm_set_palette_data-pm_table
+    dw pm_ports-pm_table
+
+bits 32
+; Straight-line 32-bit stub with no 0xC3 byte before the final ret: callers
+; such as UVBELib scan from this entry point for the first 0xC3 to determine
+; its byte length for inline copying. Window A only, 64 KiB bank granularity.
+pm_set_window:
+    test bx,bx
+    jnz .done
+    cmp dx,BLOCKS
+    jae .done
+    push edx
+    push eax
+    mov eax,edx
+    mov dx,0x1ce
+    push eax
+    mov ax,5
+    out dx,ax
+    inc edx
+    pop eax
+    out dx,ax
+    pop eax
+    pop edx
+.done:
+    ret
+
+pm_set_display_start:
+    test bl,0x7f
+    jnz .fail
+    push ebx
+    push ecx
+    push edx
+    push esi
+    push edi
+    movzx eax,dx
+    shl eax,16
+    mov ax,cx
+    shl eax,2                       ; 32-bit units -> byte offset
+    mov esi,eax
+    mov dx,0x1ce
+    mov ax,3                        ; DISPI BPP
+    out dx,ax
+    inc edx
+    in ax,dx
+    cmp ax,8
+    jbe .bpp_ok
+    shr esi,1                       ; 15/16 bpp -> pixel offset
+.bpp_ok:
+    mov dx,0x1ce
+    mov ax,6                        ; DISPI virtual width (pixels)
+    out dx,ax
+    inc edx
+    in ax,dx
+    movzx ecx,ax
+    test ecx,ecx
+    jnz .div_ok
+    xor eax,eax
+    xor edx,edx
+    jmp .have_xy
+.div_ok:
+    mov eax,esi
+    xor edx,edx
+    div ecx                         ; eax = Y, edx = X
+.have_xy:
+    mov esi,edx
+    mov edi,eax
+    test bl,0x80
+    jz .no_wait
+    mov dx,0x3da
+    mov ecx,0x10000
+.wait:
+    in al,dx
+    test al,8
+    loopz .wait
+.no_wait:
+    mov dx,0x1ce
+    mov ax,8                        ; DISPI X_OFFSET
+    out dx,ax
+    inc edx
+    mov ax,si
+    out dx,ax
+    mov dx,0x1ce
+    mov ax,9                        ; DISPI Y_OFFSET
+    out dx,ax
+    inc edx
+    mov ax,di
+    out dx,ax
+    pop edi
+    pop esi
+    pop edx
+    pop ecx
+    pop ebx
+    mov ax,0x004f
+    ret
+.fail:
+    mov ax,0x014f
+    ret
+
+pm_set_palette_data:
+    test bl,0x7f
+    jnz .fail
+    push ebx
+    push ecx
+    push edx
+    push edi
+    movzx ecx,cx
+    movzx eax,dx
+    add eax,ecx
+    cmp eax,256
+    ja .bad_range
+    test ecx,ecx
+    jz .ok
+    test bl,0x80
+    jz .no_wait
+    push edx
+    push ecx
+    mov dx,0x3da
+    mov ecx,0x10000
+.wait:
+    in al,dx
+    test al,8
+    loopz .wait
+    pop ecx
+    pop edx
+.no_wait:
+    mov al,dl
+    mov dx,0x3c8
+    out dx,al
+    inc edx
+.loop:
+    mov al,[es:edi+2]
+    out dx,al
+    mov al,[es:edi+1]
+    out dx,al
+    mov al,[es:edi]
+    out dx,al
+    add edi,4
+    loop .loop
+.ok:
+    pop edi
+    pop edx
+    pop ecx
+    pop ebx
+    mov ax,0x004f
+    ret
+.bad_range:
+    pop edi
+    pop edx
+    pop ecx
+    pop ebx
+.fail:
+    mov ax,0x014f
+    ret
+
+pm_ports:
+    dw 0x01ce,0x01cf,0x03c8,0x03c9,0x03da,0xffff,0xffff
+pm_end:
+bits 16
