@@ -542,13 +542,55 @@
           "expect": {
             "ocr": "FES SNAPSHOT OK"
           }
-        }
-      ]
-    },
-    "fes.spectrum128": {
-      "steps": [
+        },
         {
-          "name": "tape_mounts",
+          "name": "session_game",
+          "cli": [
+            "status"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop_48k",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_128k_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_128k",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "128k_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "128k_tape_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -558,7 +600,7 @@
           ]
         },
         {
-          "name": "tape_loader_runs",
+          "name": "128k_tape_loader_runs",
           "covers": [
             "fes.audio.pcm-s16-stereo-48k",
             "fes.keyboard.hid",
@@ -584,7 +626,146 @@
           "settle": 2
         },
         {
-          "name": "tape_pulses_mounts",
+          "name": "128k_snapshot_128_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-128.z80"
+          ],
+          "expect": {
+            "ocr": "FES PAGED SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "stop_128k",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_plus3_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_plus3",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "plus3_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "plus3_disk_mounts",
+          "covers": [
+            "fes.media.spectrum-disk",
+            "fes.media.spectrum-disk-plus3"
+          ],
+          "media": [
+            "change-disk",
+            "plus3-fes-blank.dsk"
+          ]
+        },
+        {
+          "name": "plus3_menu_reaches_basic",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "down",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "plus3_disk_catalog",
+          "covers": [
+            "fes.media.spectrum-disk"
+          ],
+          "settle": 8,
+          "keys": [
+            "text:cat",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FREE"
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "plus3_beep_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:beep 2,9",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "keys": [
+            "text:load",
+            "ctrl+p",
+            "t",
+            "ctrl+z",
+            "ctrl+p",
+            "enter"
+          ],
+          "settle": 3
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "name": "plus3_tape_pulses_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -594,7 +775,7 @@
           ]
         },
         {
-          "name": "tape_pulses_loads",
+          "name": "plus3_tape_pulses_loads",
           "covers": [
             "fes.media.spectrum-tape"
           ],
@@ -616,19 +797,88 @@
           "settle": 2
         },
         {
-          "name": "tape_blocks_mounts",
+          "name": "snapshot_plus3_restores",
+          "covers": [
+            "fes.media.spectrum-tape",
+            "fes.media.spectrum-snapshot",
+            "fes.media.spectrum-snapshot-128",
+            "fes.media.spectrum-snapshot-plus3"
+          ],
+          "settle": 5,
+          "media": [
+            "change-cassette",
+            "spectrum-fes-snapshot-plus3.z80"
+          ],
+          "expect": {
+            "ocr": "FES PLUS SNAPSHOT OK"
+          }
+        },
+        {
+          "name": "stop_plus3",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pentagon_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pentagon",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "pentagon_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20
+        },
+        {
+          "name": "pentagon_menu_reaches_basic",
+          "covers": [
+            "fes.keyboard.hid"
+          ],
+          "settle": 3,
+          "keys": [
+            "down",
+            "enter"
+          ],
+          "expect": {
+            "change": 0.0003
+          }
+        },
+        {
+          "name": "pentagon_tape_mounts",
           "covers": [
             "fes.media.spectrum-tape"
           ],
           "media": [
             "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
+            "spectrum-fes-tape-ok.tap"
           ]
         },
         {
-          "name": "tape_blocks_loads",
+          "name": "pentagon_tape_loads",
           "covers": [
-            "fes.media.spectrum-tape"
+            "fes.media.spectrum-tape",
+            "fes.audio.pcm-s16-stereo-48k"
           ],
           "settle": 30,
           "keys": [
@@ -638,38 +888,87 @@
             "enter"
           ],
           "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
+            "ocr": "FES TAPE OK",
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.03,
+              "min_rms": 500
+            }
           }
         },
         {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
+          "keys": [
+            "enter"
           ],
-          "settle": 5,
+          "settle": 2
+        },
+        {
           "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
+            "eject-cassette"
+          ]
+        },
+        {
+          "name": "pentagon_disk_mounts",
+          "covers": [
+            "fes.media.spectrum-disk",
+            "fes.media.spectrum-disk-trdos"
+          ],
+          "media": [
+            "change-disk",
+            "trdos-fes-blank.trd"
+          ]
+        },
+        {
+          "keys": [
+            "enter"
+          ],
+          "settle": 2
+        },
+        {
+          "keys": [
+            "text:randomize usr 15616",
+            "enter"
+          ],
+          "settle": 4
+        },
+        {
+          "name": "pentagon_disk_lists",
+          "covers": [
+            "fes.media.spectrum-disk-trdos"
+          ],
+          "settle": 8,
+          "keys": [
+            "k",
+            "enter"
           ],
           "expect": {
-            "ocr": "FES SNAPSHOT OK"
+            "ocr": "FES TEST"
           }
         },
         {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
+          "name": "stop_pentagon",
+          "cli": [
+            "stop"
           ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
+          "settle": 5
+        },
+        {
+          "name": "model_48k_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_48k",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
           }
         }
       ]
@@ -1083,405 +1382,6 @@
           ],
           "expect": {
             "shelf_kept": "{game}"
-          }
-        }
-      ]
-    },
-    "fes.spectrum-plus3": {
-      "steps": [
-        {
-          "name": "tape_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-ok.tap"
-          ]
-        },
-        {
-          "media": [
-            "eject-cassette"
-          ]
-        },
-        {
-          "name": "disk_mounts",
-          "covers": [
-            "fes.media.spectrum-disk",
-            "fes.media.spectrum-disk-plus3"
-          ],
-          "media": [
-            "change-disk",
-            "plus3-fes-blank.dsk"
-          ]
-        },
-        {
-          "name": "menu_reaches_basic",
-          "covers": [
-            "fes.keyboard.hid"
-          ],
-          "settle": 3,
-          "keys": [
-            "down",
-            "enter"
-          ],
-          "expect": {
-            "change": 0.0003
-          }
-        },
-        {
-          "name": "disk_catalog",
-          "covers": [
-            "fes.media.spectrum-disk"
-          ],
-          "settle": 8,
-          "keys": [
-            "text:cat",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FREE"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "beep_tone",
-          "covers": [
-            "fes.audio.pcm-s16-stereo-48k"
-          ],
-          "settle": 3,
-          "keys": [
-            "text:beep 2,9",
-            "enter"
-          ],
-          "expect": {
-            "audio": {
-              "tone_hz": 440.0,
-              "tolerance": 0.03,
-              "min_rms": 500
-            }
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "t",
-            "ctrl+z",
-            "ctrl+p",
-            "enter"
-          ],
-          "settle": 3
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_pulses_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-pulses.pzx"
-          ]
-        },
-        {
-          "name": "tape_pulses_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE PULSES OK"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_blocks_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
-          ]
-        },
-        {
-          "name": "tape_blocks_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
-          }
-        },
-        {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
-          ],
-          "expect": {
-            "ocr": "FES SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_plus3_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128",
-            "fes.media.spectrum-snapshot-plus3"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-plus3.z80"
-          ],
-          "expect": {
-            "ocr": "FES PLUS SNAPSHOT OK"
-          }
-        }
-      ]
-    },
-    "fes.pentagon": {
-      "steps": [
-        {
-          "name": "menu_reaches_basic",
-          "covers": [
-            "fes.keyboard.hid"
-          ],
-          "settle": 3,
-          "keys": [
-            "down",
-            "enter"
-          ],
-          "expect": {
-            "change": 0.0003
-          }
-        },
-        {
-          "name": "tape_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-ok.tap"
-          ]
-        },
-        {
-          "name": "tape_loads",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.audio.pcm-s16-stereo-48k"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE OK",
-            "audio": {
-              "tone_hz": 440.0,
-              "tolerance": 0.03,
-              "min_rms": 500
-            }
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_pulses_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-pulses.pzx"
-          ]
-        },
-        {
-          "name": "tape_pulses_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE PULSES OK"
-          }
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "name": "tape_blocks_mounts",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "media": [
-            "change-cassette",
-            "spectrum-fes-tape-blocks.tzx"
-          ]
-        },
-        {
-          "name": "tape_blocks_loads",
-          "covers": [
-            "fes.media.spectrum-tape"
-          ],
-          "settle": 30,
-          "keys": [
-            "text:load",
-            "ctrl+p",
-            "ctrl+p",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TAPE BLOCKS OK"
-          }
-        },
-        {
-          "media": [
-            "eject-cassette"
-          ]
-        },
-        {
-          "name": "disk_mounts",
-          "covers": [
-            "fes.media.spectrum-disk",
-            "fes.media.spectrum-disk-trdos"
-          ],
-          "media": [
-            "change-disk",
-            "trdos-fes-blank.trd"
-          ]
-        },
-        {
-          "keys": [
-            "enter"
-          ],
-          "settle": 2
-        },
-        {
-          "keys": [
-            "text:randomize usr 15616",
-            "enter"
-          ],
-          "settle": 4
-        },
-        {
-          "name": "disk_lists",
-          "covers": [
-            "fes.media.spectrum-disk-trdos"
-          ],
-          "settle": 8,
-          "keys": [
-            "k",
-            "enter"
-          ],
-          "expect": {
-            "ocr": "FES TEST"
-          }
-        },
-        {
-          "name": "snapshot_48_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-48.sna"
-          ],
-          "expect": {
-            "ocr": "FES SNAPSHOT OK"
-          }
-        },
-        {
-          "name": "snapshot_128_restores",
-          "covers": [
-            "fes.media.spectrum-tape",
-            "fes.media.spectrum-snapshot",
-            "fes.media.spectrum-snapshot-128"
-          ],
-          "settle": 5,
-          "media": [
-            "change-cassette",
-            "spectrum-fes-snapshot-128.z80"
-          ],
-          "expect": {
-            "ocr": "FES PAGED SNAPSHOT OK"
           }
         }
       ]

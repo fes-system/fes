@@ -179,9 +179,7 @@ from scripts import de25_seal_plan as sp
 
 print(json.dumps([
     sp.package_core_id(zx81, 'fes.zx81', None),
-    sp.package_core_id(spectrum, 'fes.spectrum', '48'),
-    sp.package_core_id(spectrum, 'fes.spectrum', '128'),
-    sp.package_core_id(spectrum, 'fes.spectrum', 'plus3'),
+    sp.package_core_id(spectrum, 'fes.spectrum', 'spectrum'),
     sp.package_core_id(menu, 'fes.menu', None),
 ]))
 '''
@@ -189,8 +187,7 @@ print(json.dumps([
             [sys.executable, '-c', producer_check, str(ROOT / 'sources/misteross')],
             cwd=ROOT, capture_output=True, text=True, check=True, timeout=30)
         self.assertEqual(json.loads(result.stdout), [
-            'fes.zx81', 'fes.spectrum', 'fes.spectrum128',
-            'fes.spectrum-plus3', 'fes.menu'])
+            'fes.zx81', 'fes.spectrum', 'fes.menu'])
 
     def test_auto_requires_a_base(self):
         head = probed(**{'fes.menu': {None: ids()}})

@@ -1048,8 +1048,8 @@
       "board": "de10",
       "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
       "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `spectrum-firmware`, tape 2.0 from HPS DDR, and 48K snapshots (`fes.media.spectrum-snapshot`). No disk interface on this model. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: 50 Hz frames 3x3 through the session display plane, fixed 720p60. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Library standing `experimental`. Not in the bootstrap image. No Sinclair ROM is shipped. Joysticks on hardware are recorded as open in core status. Deano 2026-10-29: stays Current. Kit HIL pass on the latest RTL is pending and expected soon.",
+      "features": "Settings: model (48K, 128K/+2, +2A/+3 or Pentagon), `fes.machine.model`. Media: format-3 `spectrum-firmware` (the 48K, 128K, +2A/+3 and Pentagon ROMs in one 160 KiB image), tape 2.0 from HPS DDR, 48K, 128K and +3 snapshots, and a write-protected disk (`fes.media.spectrum-disk`): `.dsk` on the +2A/+3, `.trd`/`.scl` on the Pentagon. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: 50 Hz frames 3x3 through the session display plane, fixed 720p60. AY-3-8912 past the 48K. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
+      "notes": "One core for the 48K, 128K/+2, +2A/+3 and Pentagon. The +2 is a ROM variant of the 128K model (Deano 2026-10-29). Library standing `experimental`. Not in the bootstrap image. No TR-DOS ROM is shipped. Joysticks on hardware are recorded as open in core status. Deano 2026-10-29: stays Current. Kit HIL pass on the latest RTL is pending and expected soon.",
       "evidence": [
         "config/core-recipes.toml",
         "config/core-library.toml",
@@ -1079,7 +1079,7 @@
         "last_host_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
         "last_hil_pass": "2026-10-26",
         "hil_note": "docs/validation/2026-10-26-spectrum-turbo-loading.md",
-        "hil_scope": "kit PASS of the four models; not image acceptance",
+        "hil_scope": "kit PASS of the four one-model packages this core replaces; not image acceptance",
         "open_issues": [
           "#1128",
           "#999",
@@ -1094,76 +1094,12 @@
         "reason": "Deano 2026-10-29",
         "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
       },
-      "quality_tier": "1"
-    },
-    {
-      "id": "fes.spectrum128",
-      "label": "`fes.spectrum128`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_spectrum_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `spectrum128-firmware`, tape 2.0, and 48K/128K snapshots. No disk interface on this model. Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: session display plane, fixed 720p60. AY-3-8912. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as `fes.spectrum`. Library standing `experimental`. Not in the bootstrap image. The producer labels this model 128K/+2. The +2 is a ROM variant of this core: the same 128K model with a different ROM (Deano 2026-10-29).",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "sources/misteross/scripts/build_fes_spectrum_oss.py"
-      ],
-      "tier_role": "play",
-      "family": "spectrum",
-      "variant": "128K",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-27",
-        "last_rtl_sha": "b6037daf8",
-        "last_rtl_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_host_change": "2026-10-27",
-        "last_host_sha": "b6037daf8",
-        "last_host_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_hil_pass": "2026-10-26",
-        "hil_note": "docs/validation/2026-10-26-spectrum-turbo-loading.md",
-        "hil_scope": "kit PASS of the four models; not image acceptance",
-        "open_issues": [
-          "#1128"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "tier_override": {
-        "tier": "current",
-        "reason": "Deano 2026-10-29",
-        "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
-      },
+      "quality_tier": "1",
       "variants": [
+        {
+          "name": "48K",
+          "kind": "model"
+        },
         {
           "name": "128K",
           "kind": "model"
@@ -1171,148 +1107,17 @@
         {
           "name": "+2",
           "kind": "rom",
-          "note": "Same core and the same model as the 128K, with a different ROM. Deano 2026-10-29."
+          "note": "The 128K model with a different ROM. Deano 2026-10-29."
+        },
+        {
+          "name": "+2A/+3",
+          "kind": "model"
+        },
+        {
+          "name": "Pentagon",
+          "kind": "model"
         }
-      ],
-      "quality_tier": "1"
-    },
-    {
-      "id": "fes.spectrum-plus3",
-      "label": "`fes.spectrum-plus3`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_spectrum_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `spectrum-plus3-firmware`, tape 2.0, snapshots, and a write-protected `.dsk` (`fes.media.spectrum-disk`, `fes.media.spectrum-disk-plus3`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: session display plane, fixed 720p60. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as `fes.spectrum`. Library standing `experimental`. Not in the bootstrap image.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "sources/misteross/scripts/build_fes_spectrum_oss.py"
-      ],
-      "tier_role": "play",
-      "family": "spectrum",
-      "variant": "+2A/+3",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-27",
-        "last_rtl_sha": "b6037daf8",
-        "last_rtl_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_host_change": "2026-10-27",
-        "last_host_sha": "b6037daf8",
-        "last_host_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_hil_pass": "2026-10-26",
-        "hil_note": "docs/validation/2026-10-26-spectrum-turbo-loading.md",
-        "hil_scope": "kit PASS, including Bubble Bobble on +2A/+3; not image acceptance",
-        "open_issues": [
-          "#1128"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "tier_override": {
-        "tier": "current",
-        "reason": "Deano 2026-10-29",
-        "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
-      },
-      "quality_tier": "1"
-    },
-    {
-      "id": "fes.pentagon",
-      "label": "`fes.pentagon`",
-      "tier": "current",
-      "release": "v1",
-      "covers": [],
-      "paths": [],
-      "recipe": true,
-      "optional": false,
-      "quartus_role": "no oracle required",
-      "recipe_gpu_router": "HIP",
-      "producer_script": "scripts/build_fes_spectrum_oss.py",
-      "library_standing": "experimental",
-      "in_bootstrap_image": false,
-      "oss_lock": {
-        "path": "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "yosys": "a4f4f071",
-        "mistral": "8fcc4cb4",
-        "nextpnr": "bd7a1c0d"
-      },
-      "board": "de10",
-      "router": "Recipe `gpu_router` is HIP. This producer accepts `--gpu-router HIP` or `CUDA` (misteross AGENTS.md).",
-      "quartus": "Recipe `quartus_role` is `no oracle required`. No Quartus product variant is selected. A failed OSS route does not fall back to Quartus.",
-      "features": "Media: format-3 linked `pentagon-firmware`, tape 2.0, snapshots, and a write-protected `.trd`/`.scl` (`fes.media.spectrum-disk`, `fes.media.spectrum-disk-trdos`). Input: `fes.keyboard.hid` and `fes.gamepad.ports`. HDMI: session display plane, fixed 720p60. CPU: `fes_z80_nmos`. Mesh/Bluetooth: per-core unverified (host evdev and FogCast only).",
-      "notes": "Same tree and lock as `fes.spectrum`. Library standing `experimental`. Not in the bootstrap image. No TR-DOS ROM is shipped.",
-      "evidence": [
-        "config/core-recipes.toml",
-        "config/core-library.toml",
-        "profiles/native-integration-dev.toml",
-        "docs/core-status.md",
-        "docs/design/quartus-cores.md",
-        "docs/display-pipeline.md",
-        "sources/misteross/docs/cores.md",
-        "sources/misteross/boards/de10nano/README.md",
-        "sources/misteross/AGENTS.md",
-        "sources/misteross/cores/fes-spectrum/toolchain.lock",
-        "sources/misteross/scripts/build_fes_spectrum_oss.py"
-      ],
-      "tier_role": "play",
-      "family": "spectrum",
-      "variant": "Pentagon",
-      "signals": {
-        "as_of": "2026-10-29",
-        "window_start": "2026-08-30",
-        "recent_cutoff": "2026-10-16",
-        "catalog_weight": "weak",
-        "last_rtl_change": "2026-10-27",
-        "last_rtl_sha": "b6037daf8",
-        "last_rtl_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_host_change": "2026-10-27",
-        "last_host_sha": "b6037daf8",
-        "last_host_subject": "Spectrum: load .z80 and .sna snapshots through the cassette unit (#1093)",
-        "last_hil_pass": "2026-10-26",
-        "hil_note": "docs/validation/2026-10-26-spectrum-turbo-loading.md",
-        "hil_scope": "kit PASS, tetris.trd booted; not image acceptance",
-        "open_issues": [
-          "#1128"
-        ],
-        "media_gen": "live",
-        "image_role": "none",
-        "catalog_standing": "experimental"
-      },
-      "tier_override": {
-        "tier": "current",
-        "reason": "Deano 2026-10-29",
-        "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
-      },
-      "quality_tier": "1"
+      ]
     },
     {
       "id": "fes.atari-st",
@@ -1975,7 +1780,7 @@
       "board": "none",
       "router": "No place-and-route producer. Consumers authenticate their own locks.",
       "quartus": "No Quartus flow for the shared CPU. ZX81, Coleco, SMS and RAM Tester have their own oracle targets.",
-      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), SG-1000 and the Spectrum models. No product core selects `fes_z80_fast`. Coleco and SMS still instantiate TV80.",
+      "features": "Not a system package. `fes_z80_nmos` is the product CPU for ZX81 (and the ZX80/TS models), SG-1000 and the Spectrum. No product core selects `fes_z80_fast`. Coleco and SMS still instantiate TV80.",
       "notes": "Shared RTL under `cores/fes-common/rtl/z80`. No toolchain lock of its own. Each consumer needs its own timing and hardware qualification.",
       "evidence": [
         "sources/misteross/cores/fes-common/rtl/z80/README.md",
@@ -2316,7 +2121,7 @@
     "Coleco derives to unresolved and is Aging by that override. Work toward Current is in progress and still needs work (media handling and the wider Coleco work).",
     "Spectrum and Atari ST derive to current. The same override confirms that tier. Their kit HIL pass on the latest RTL is pending and expected soon.",
     "C64 NTSC and Atari STE retain the bring-up-queued override.",
-    "Spectrum +2 is a ROM variant of fes.spectrum128 (kind rom). It is the same core and the same model, with a different ROM. Deano 2026-10-29.",
+    "Spectrum +2 is a ROM variant of the 128K model of fes.spectrum (kind rom). Deano 2026-10-29.",
     "quality_tier is not an input to the tier rule. It cites the forward plan's ladder."
   ],
   "needs_deano": [
@@ -2334,10 +2139,7 @@
     {
       "label": "Spectrum (48K, 128K, +2, +2A/+3, Pentagon)",
       "ids": [
-        "fes.spectrum",
-        "fes.spectrum128",
-        "fes.spectrum-plus3",
-        "fes.pentagon"
+        "fes.spectrum"
       ]
     },
     {
@@ -2417,35 +2219,14 @@
       {
         "label": "Spectrum family",
         "cells": {
-          "fes.spectrum": "sealed",
-          "fes.spectrum128": "sealed",
-          "fes.spectrum-plus3": "sealed",
-          "fes.pentagon": "sealed"
+          "fes.spectrum": "builds"
         },
         "issues": [
           2042,
           2262
         ],
-        "proven": "48K and 128K exact-head HILQ smoke 9/9 with the screens checked (#2042); +2A/+3 `.dsk` and Pentagon `.trd` boots with restore verified (#2046). The `34bb4837` Quartus Pro 26.3 packages for 48K, 128K, +2A/+3 and Pentagon each passed the lifecycle smoke on Kit D25 CBL on 7 December 2026, with its own firmware loaded, HDMI video checked and restore verified (`docs/validation/2026-12-07-de25-catalog-cbl/`).",
-        "missing": "keyboard input on the +3 and Pentagon; tape and snapshot media on the board; the audio-clock review; conformance; the Fuse corpus.",
-        "packages": {
-          "fes.spectrum": {
-            "sha256": "718e22e1ae8b3ac2052f4fb6b30b77723a65abac0673834398f56fd6a2fad6cf",
-            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum.json"
-          },
-          "fes.spectrum128": {
-            "sha256": "3ddf5dc188b748c06c19b4dad1814fd16797af2da2ef58b7b7c33821bb7b2e43",
-            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum128.json"
-          },
-          "fes.spectrum-plus3": {
-            "sha256": "12d765f45716ab5c6839e16f4d05aaadbfab3b421d4229e32ab4a9462f7aa6eb",
-            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-spectrum-plus3.json"
-          },
-          "fes.pentagon": {
-            "sha256": "0f6355ee50728c16951b244121cd6bae3496528c729bcdf83c89a6e87a6eec04",
-            "evidence": "docs/validation/2026-12-07-de25-catalog-cbl/smoke-receipt-pentagon.json"
-          }
-        }
+        "proven": "nothing for the one core yet. The four packages it replaces, one per model, each passed the lifecycle smoke on Kit D25 CBL on 7 December 2026 (`docs/validation/2026-12-07-de25-catalog-cbl/`), after the 48K and 128K screens (#2042) and the +2A/+3 `.dsk` and Pentagon `.trd` boots (#2046) were checked.",
+        "missing": "a smoke and conformance run of the one core; keyboard input on the +3 and Pentagon; tape and snapshot media on the board; the audio-clock review; the Fuse corpus."
       },
       {
         "label": "Atari ST",

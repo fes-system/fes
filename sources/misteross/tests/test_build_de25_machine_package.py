@@ -30,16 +30,10 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}
 CASES = (
-    (spectrum, '48', 16384, 'fes.spectrum', 'spectrum-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot'}),
-    (spectrum, '128', 32768, 'fes.spectrum128', 'spectrum128-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
-    (spectrum, 'plus3', 65536, 'fes.spectrum-plus3', 'spectrum-plus3-firmware',
+    (spectrum, 'spectrum', 163840, 'fes.spectrum', 'spectrum-firmware',
      {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-plus3',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128', 'fes.media.spectrum-snapshot-plus3'}),
-    (spectrum, 'pentagon', 49152, 'fes.pentagon', 'pentagon-firmware',
-     {'fes.media.spectrum-tape', 'fes.media.spectrum-disk', 'fes.media.spectrum-disk-trdos',
-      'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128'}),
+      'fes.media.spectrum-disk-trdos', 'fes.media.spectrum-snapshot', 'fes.media.spectrum-snapshot-128',
+      'fes.media.spectrum-snapshot-plus3', 'fes.persistence.words', 'fes.machine.model'}),
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
     (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
@@ -50,7 +44,7 @@ PRODUCERS = (spectrum, atari_st, c64, pcxt, pc386)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
 MACHINE_CLOCK = {spectrum: 52222222, atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {spectrum: 0, atari_st: 0, c64: 0, pcxt: 1}
+ABI_MINOR = {spectrum: 1, atari_st: 0, c64: 0, pcxt: 1}
 
 
 class MachineProducerTests(unittest.TestCase):
@@ -501,7 +495,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertNotIn(path, c64_inputs)
         for path in c64.SOURCE_NOTICE.verified_paths():
             self.assertNotIn(path, st_inputs)
-        for unaffected, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for unaffected, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             manifest = tomllib.loads(unaffected.manifest(self.record(unaffected, model), payload).decode())
             self.assertNotIn('source', manifest)
 
@@ -617,7 +611,7 @@ class MachineProducerTests(unittest.TestCase):
             self.assertIn('.left_sample(standard_audio_left), .right_sample(standard_audio_right),', top)
             self.assertIn('.fes_scanout_audio_left(standard_audio_left), .fes_scanout_audio_right(standard_audio_right),', top)
             self.assertNotIn('standard_audio_sample', top)
-        for mono_producer, model in ((spectrum, '48'), (pcxt, 'xt')):
+        for mono_producer, model in ((spectrum, 'spectrum'), (pcxt, 'xt')):
             mono_spec = mono_producer.MACHINE.spec(ROOT)
             top = mono_spec.board.top_after(mono_spec, model)
             self.assertIn('wire [15:0] standard_audio_sample;', top)

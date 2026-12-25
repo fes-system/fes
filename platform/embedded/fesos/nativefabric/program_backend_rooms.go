@@ -593,7 +593,7 @@ func (b *ProgramBackend) handleLibrarySettings(r *http.Request) (*http.Response,
 	return programResponse(r, http.StatusOK, next)
 }
 
-// DefaultDE25CoreRecords returns built-in catalog metadata for the 10 DE25
+// DefaultDE25CoreRecords returns built-in catalog metadata for the 7 DE25
 // standard cores so Tenfoot Rooms UI shows families, labels, makers and hints
 // even when FES/COREREC.JSN is not staged on the card.
 func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
@@ -616,68 +616,21 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 			},
 		},
 		{
-			CoreID: "fes.spectrum", Label: "ZX Spectrum 48K", System: "spectrum", FamilyID: "spectrum",
+			CoreID: "fes.spectrum", Label: "ZX Spectrum", System: "spectrum", FamilyID: "spectrum",
 			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
 			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 16 KiB 48K ROM"},
+			Description:  "48K, 128K/+2, +2A/+3 and Pentagon",
+			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 16 KiB 48K, 32 KiB 128K or +2, 64 KiB +2A or +3, or 48 KiB Pentagon ROM"},
 			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "ZX Spectrum", Order: 50, Mark: "48K", Model: "48K",
-				Media: "Tape or snapshot", Hint: "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
+				FamilyLabel: "ZX Spectrum", Order: 50, Mark: "ZX", Model: "ZX Spectrum",
+				Media: "Tape, snapshot or disk", Disk: "Disk .dsk, .trd or .scl", Cassette: "Tape or snapshot",
+				Hint: "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna; disk .dsk / .trd / .scl", Drive: "Drive A",
 				Maker: "Sinclair", Year: "1982", Room: "example.core",
 				Facts: []corecatalog.FactV2{
-					{Label: "Memory", Value: "48K"},
-					{Label: "Sound", Value: "Beeper"},
+					{Label: "Models", Value: "48K, 128K/+2, +2A/+3 and Pentagon 128"},
+					{Label: "Sound", Value: "Beeper, and AY past the 48K"},
 					{Label: "Joysticks", Value: "Pad 1 is Kempston, pad 2 is Sinclair"},
-					{Label: "Saves", Value: "Tape saving is not available yet"},
-				},
-			},
-		},
-		{
-			CoreID: "fes.spectrum128", Label: "ZX Spectrum 128K", System: "spectrum", FamilyID: "spectrum",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "ZX Spectrum", Order: 60, Mark: "128K", Model: "128K/+2",
-				Media: "Tape or snapshot", Hint: "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
-				Maker: "Sinclair", Year: "1985", Room: "example.core",
-				Facts: []corecatalog.FactV2{
-					{Label: "Memory", Value: "128K"},
-					{Label: "Saves", Value: "Tape saving is not available yet"},
-				},
-			},
-		},
-		{
-			CoreID: "fes.spectrum-plus3", Label: "ZX Spectrum +3", System: "spectrum", FamilyID: "spectrum",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "ZX Spectrum", Order: 70, Mark: "+3", Model: "+2A/+3",
-				Media: "Tape, snapshot or disk", Disk: "Disk .dsk", Cassette: "Tape or snapshot",
-				Hint: "Disk .dsk; snapshot .z80 / .sna", Drive: "Drive A",
-				Maker: "Sinclair", Year: "1987", Room: "example.core",
-				Facts: []corecatalog.FactV2{
-					{Label: "Memory", Value: "128K"},
-					{Label: "Sound", Value: "Beeper and AY"},
-					{Label: "Joysticks", Value: "Pad 1 is Kempston, pad 2 is Sinclair"},
-					{Label: "Drives", Value: "Cassette and one 3-inch drive. No drive B"},
-					{Label: "Saves", Value: "Tape saving is not available yet"},
-				},
-			},
-		},
-		{
-			CoreID: "fes.pentagon", Label: "Pentagon 128", System: "spectrum", FamilyID: "spectrum",
-			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
-			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
-			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 48 KiB image: the 128K ROMs, then TR-DOS"},
-			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "ZX Spectrum", Order: 80, Mark: "128", Model: "Pentagon",
-				Media: "Tape, snapshot or disk", Disk: "Disk .trd", Cassette: "Tape or snapshot",
-				Hint: "Disk .trd; tape .tzx / .tap / .pzx / .csw", Drive: "Drive A",
-				Maker: "Sinclair", Year: "1991", Room: "example.core",
-				Facts: []corecatalog.FactV2{
-					{Label: "Memory", Value: "128K"},
+					{Label: "Drives", Value: "One 3-inch drive on the +3, one TR-DOS drive on the Pentagon"},
 					{Label: "Saves", Value: "Tape saving is not available yet"},
 				},
 			},

@@ -304,8 +304,8 @@ func (p *programService) setupStandardCore(
 					return loadErr
 				}
 				words = p.settings.machineWords(canonicalLayoutID, words)
-				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID && program.identity.CoreID == "fes.zx81" {
-					words = p.settings.zx81TapeModel(p.activeMediaPaths[0], words)
+				if canonicalLayoutID == cg.FesComputerInterfaceMachineModelID {
+					words = p.settings.mediaModel(program, p.activeMediaPaths[0], words)
 				}
 				if err := c.RestoreData(ctx, layout, words); err != nil {
 					return fmt.Errorf("restore-data: %w", err)

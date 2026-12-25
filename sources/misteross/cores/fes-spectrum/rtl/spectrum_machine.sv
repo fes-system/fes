@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ZX Spectrum machine: NMOS Z80, ULA, memory map, I/O and edge sockets.
 //
-// The build model (spectrum_model.vh) selects a 48K, 128K/+2, +2A/+3 or
-// Pentagon 128. The ULA owns the T-state clock and stretches the CPU clock for
-// contended accesses. Memory is ROM pages plus 16 KiB RAM banks:
+// model selects a 48K (0), 128K/+2 (1), +2A/+3 (2) or Pentagon 128 (3). It
+// changes only while the machine is held in reset. The ULA owns the T-state
+// clock and stretches the CPU clock for contended accesses. Memory is ROM pages plus 16 KiB RAM banks:
 //   48K       ROM 0, banks 5, 2, 0.
 //   128K/+2   $7FFD (A15=0, A1=0): bits 2:0 bank at $C000, bit 3 screen in
 //             bank 7, bit 4 ROM page, bit 5 locks paging until reset.
@@ -37,13 +37,13 @@
 // third frame after it, so the menu's Loader boots the disk as Fuse's
 // phantom typist does.
 `include "spectrum_bus.vh"
-`include "spectrum_model.vh"
 
 module spectrum_machine #(
     parameter ROM_FILE = "build/diagnostics/fes-spectrum/firmware.hex"
 ) (
     input  wire        clk_sys,
     input  wire        reset,
+    input  wire [1:0]  model,
     input  wire [39:0] matrix,
     input  wire [4:0]  kempston,
     input  wire        tape_ready,
@@ -79,13 +79,10 @@ module spectrum_machine #(
     output wire        cpu_retired, cpu_illegal, cpu_halted, frame_int_n,
     output wire [15:0] cpu_pc
 );
-    localparam integer MODEL = `SPECTRUM_MODEL;
-    localparam bit PAGED = MODEL != 0;
-    localparam bit AMSTRAD = MODEL == 2;
-    localparam bit HAS_AY = MODEL != 0;
-    localparam [1:0] STYLE = MODEL == 3 ? 2'd0 : MODEL == 2 ? 2'd2 : 2'd1;
-    localparam bit BETA = MODEL == 3;
-    localparam bit UPD765 = MODEL == 2;
+    wire paged = model != 2'd0;
+    wire amstrad = model == 2'd2;
+    wire pentagon = model == 2'd3;
+    wire [1:0] style = pentagon ? 2'd0 : amstrad ? 2'd2 : 2'd1;
 
     // ------------------------------------------------------------ CPU and ULA
     wire cpu_m1_n, cpu_mreq_n, cpu_iorq_n, cpu_rd_n, cpu_wr_n, cpu_rfsh_n, cpu_halt_n;
@@ -126,14 +123,14 @@ module spectrum_machine #(
     // already reads TR-DOS.
     reg dos_active = 1'b0;
     wire opcode_fetch = ~cpu_m1_n & ~cpu_mreq_n;
-    wire dos_entry = BETA && opcode_fetch && cpu_a[15:8] == 8'h3d && port_7ffd[4];
-    wire dos_rom = BETA && (dos_active || dos_entry);
+    wire dos_entry = pentagon && opcode_fetch && cpu_a[15:8] == 8'h3d && port_7ffd[4];
+    wire dos_rom = pentagon && (dos_active || dos_entry);
 
     // Memory slot a[15:14] -> {ROM, ROM page or RAM bank}.
     function [3:0] slot_map(input [1:0] slot);
         reg [2:0] special;
         begin
-            if (AMSTRAD && port_1ffd[0]) begin
+            if (amstrad && port_1ffd[0]) begin
                 case (port_1ffd[2:1])
                     2'd0: special = {1'b0, slot};
                     2'd1: special = {1'b1, slot};
@@ -144,23 +141,24 @@ module spectrum_machine #(
             end else begin
                 case (slot)
                     2'd0: slot_map = dos_rom ? 4'b1010 :
-                                     {1'b1, 1'b0, AMSTRAD ? port_1ffd[2] : 1'b0, PAGED ? port_7ffd[4] : 1'b0};
+                                     {1'b1, 1'b0, amstrad ? port_1ffd[2] : 1'b0, paged ? port_7ffd[4] : 1'b0};
                     2'd1: slot_map = {1'b0, 3'd5};
                     2'd2: slot_map = {1'b0, 3'd2};
-                    default: slot_map = {1'b0, PAGED ? port_7ffd[2:0] : 3'd0};
+                    default: slot_map = {1'b0, paged ? port_7ffd[2:0] : 3'd0};
                 endcase
             end
         end
     endfunction
     function bank_contended(input [3:0] mapped);
-        bank_contended = !mapped[3] && (MODEL == 0 ? mapped[2:0] == 3'd5 :
-                                        MODEL == 1 ? mapped[0] :
-                                        MODEL == 2 ? mapped[2] : 1'b0);
+        bank_contended = !mapped[3] && (model == 2'd0 ? mapped[2:0] == 3'd5 :
+                                        model == 2'd1 ? mapped[0] :
+                                        model == 2'd2 ? mapped[2] : 1'b0);
     endfunction
     wire [3:0] cpu_map = slot_map(cpu_a[15:14]);
     wire cpu_rom = cpu_map[3];
 
-    spectrum_contention #(.STYLE(STYLE)) contention (
+    spectrum_contention contention (
+        .style(style),
         .cycle_present(cycle_present), .cycle_kind(cycle_kind), .cycle_t(cycle_t),
         .a(cpu_a), .a_contended(bank_contended(cpu_map)),
         .mem_point(), .ula_io_point(), .request(contend_request)
@@ -170,8 +168,8 @@ module spectrum_machine #(
     wire [7:0] screen5_data, screen7_data, floating;
     reg [2:0] border_q = 3'd7;
     assign turbo = turbo_always | tape_playing;
-    spectrum_ula #(.MODEL(MODEL)) ula (
-        .clk(clk_sys), .reset(machine_reset), .turbo(turbo), .tick_p(tick_p), .tick_n(tick_n),
+    spectrum_ula ula (
+        .model(model), .clk(clk_sys), .reset(machine_reset), .turbo(turbo), .tick_p(tick_p), .tick_n(tick_n),
         .contend_request(contend_request), .cpu_ce_p(cpu_ce_p), .cpu_ce_n(cpu_ce_n),
         .int_n(int_n), .screen7(port_7ffd[3]), .screen_addr(screen_addr),
         .screen5_data(screen5_data), .screen7_data(screen7_data),
@@ -207,15 +205,18 @@ module spectrum_machine #(
 
     // --------------------------------------------------------------- memory
     wire [7:0] rom_data;
+    // Each model's first page in the ROM image.
+    wire [3:0] rom_base = pentagon ? 4'd7 : amstrad ? 4'd3 : paged ? 4'd1 : 4'd0;
+    wire [3:0] rom_page = rom_base + {2'b00, cpu_map[1:0]};
     spectrum_rom #(.ROM_FILE(ROM_FILE)) rom (
-        .clk(clk_sys), .address({cpu_map[1:0], cpu_a[13:0]}), .data(rom_data)
+        .clk(clk_sys), .address({rom_page, cpu_a[13:0]}), .data(rom_data)
     );
 
     wire mem_write = ~cpu_mreq_n & ~cpu_wr_n & ~cpu_rom;
     reg mem_write_q = 1'b0;
     always @(posedge clk_sys) mem_write_q <= mem_write;
     wire [7:0] ram_data;
-    spectrum_ram #(.BANKS(PAGED ? 8 : 3)) ram (
+    spectrum_ram ram (
         .clk(clk_sys), .cpu_we(mem_write & ~mem_write_q),
         .cpu_bank(cpu_map[2:0]), .cpu_offset(cpu_a[13:0]), .cpu_wdata(cpu_do),
         .cpu_rdata(ram_data), .ula_offset(screen_addr),
@@ -229,14 +230,14 @@ module spectrum_machine #(
     always @(posedge clk_sys) io_write_q <= io_write;
     wire io_write_strobe = io_write & ~io_write_q;
     wire ula_port = ~cpu_a[0];
-    wire port_7ffd_hit = AMSTRAD ? (cpu_a[15:14] == 2'b01 && !cpu_a[1])
-                                 : (PAGED && !cpu_a[15] && !cpu_a[1]);
-    wire port_1ffd_hit = AMSTRAD && cpu_a[15:12] == 4'b0001 && !cpu_a[1];
-    wire ay_select_hit = HAS_AY && cpu_a[15:14] == 2'b11 && !cpu_a[1];
-    wire ay_data_hit = HAS_AY && cpu_a[15:14] == 2'b10 && !cpu_a[1];
+    wire port_7ffd_hit = amstrad ? (cpu_a[15:14] == 2'b01 && !cpu_a[1])
+                                 : (paged && !cpu_a[15] && !cpu_a[1]);
+    wire port_1ffd_hit = amstrad && cpu_a[15:12] == 4'b0001 && !cpu_a[1];
+    wire ay_select_hit = paged && cpu_a[15:14] == 2'b11 && !cpu_a[1];
+    wire ay_data_hit = paged && cpu_a[15:14] == 2'b10 && !cpu_a[1];
     wire kempston_hit = cpu_a[7:5] == 3'b000;
-    wire fdc_status_hit = UPD765 && (cpu_a & 16'hf002) == 16'h2000;
-    wire fdc_data_hit = UPD765 && (cpu_a & 16'hf002) == 16'h3000;
+    wire fdc_status_hit = amstrad && (cpu_a & 16'hf002) == 16'h2000;
+    wire fdc_data_hit = amstrad && (cpu_a & 16'hf002) == 16'h3000;
     wire beta_hit = dos_active && (cpu_a[7:0] == 8'h1f || cpu_a[7:0] == 8'h3f ||
                                    cpu_a[7:0] == 8'h5f || cpu_a[7:0] == 8'h7f ||
                                    cpu_a[7:0] == 8'hff);
@@ -251,9 +252,9 @@ module spectrum_machine #(
             mic_q <= 1'b0;
             ear_default <= 1'b0;
             // A reset with a disk inserted boots it through TR-DOS from 48 BASIC.
-            port_7ffd <= BETA && disk_ready && !restore_reset ? 8'h10 : 8'h00;
+            port_7ffd <= pentagon && disk_ready && !restore_reset ? 8'h10 : 8'h00;
             port_1ffd <= 4'b0000;
-            dos_active <= BETA && disk_ready && !restore_reset;
+            dos_active <= pentagon && disk_ready && !restore_reset;
         end else begin
             if (dos_entry) dos_active <= 1'b1;
             else if (opcode_fetch && cpu_a[15:14] != 2'b00 && port_7ffd[4]) dos_active <= 1'b0;
@@ -269,7 +270,7 @@ module spectrum_machine #(
                 port_1ffd <= cpu_do[3:0];
             // The 128K/+2 latches the data bus of any read that decodes as
             // $7FFD into the paging register.
-            if (MODEL == 1 && cpu_ce_n && cycle_present && cycle_kind == 3'd3 &&
+            if (model == 2'd1 && cpu_ce_n && cycle_present && cycle_kind == 3'd3 &&
                 cycle_t == 6'd4 && !cpu_a[15] && !cpu_a[1] && !paging_locked)
                 port_7ffd <= cpu_di;
         end
@@ -284,8 +285,8 @@ module spectrum_machine #(
 
     wire mem_read = ~cpu_mreq_n & ~cpu_rd_n;
     wire deck_ready, deck_stream_enable, deck_stream_take;
-    spectrum_snapshot #(.MODEL(8'(MODEL))) snapshot (
-        .clk(clk_sys), .reset(reset), .ready(tape_ready), .size(tape_size),
+    spectrum_snapshot snapshot (
+        .model(model), .clk(clk_sys), .reset(reset), .ready(tape_ready), .size(tape_size),
         .stream_enable(tape_stream_enable), .stream_valid(tape_stream_valid),
         .stream_data(tape_stream_data), .stream_take(tape_stream_take),
         .deck_ready(deck_ready), .deck_stream_enable(deck_stream_enable),
@@ -294,8 +295,8 @@ module spectrum_machine #(
     );
 
     wire tape_ear;
-    spectrum_tape #(.IS_48K(MODEL == 0)) tape (
-        .clk(clk_sys), .reset(reset), .tick(tick_p), .ready(deck_ready), .size(tape_size),
+    spectrum_tape tape (
+        .is_48k(!paged), .clk(clk_sys), .reset(reset), .tick(tick_p), .ready(deck_ready), .size(tape_size),
         .stream_enable(deck_stream_enable), .stream_valid(tape_stream_valid & deck_ready),
         .stream_data(tape_stream_data), .stream_take(deck_stream_take),
         .ula_read(ula_reading & ~ula_reading_q), .cpu_b(cpu_bc[15:8]),
@@ -304,20 +305,18 @@ module spectrum_machine #(
     assign ear = tape_ear;
 
     wire [7:0] ay_read_data;
-    generate if (HAS_AY) begin : psg
-        // AY clock is half the CPU clock, from the uncontended T-state edge.
-        reg ay_div = 1'b0;
-        always @(posedge clk_sys) if (tick_p) ay_div <= ~ay_div;
-        zonx_ay ay (
-            .clk(clk_sys), .reset_n(~machine_reset), .chip_ce(tick_p && ay_div),
-            .address_write(io_write_strobe && ay_select_hit),
-            .data_write(io_write_strobe && ay_data_hit),
-            .data(cpu_do), .read_data(ay_read_data), .pcm(ay_pcm), .ym_levels()
-        );
-    end else begin : no_psg
-        assign ay_read_data = 8'hff;
-        assign ay_pcm = 8'd0;
-    end endgenerate
+    wire [7:0] ay_level;
+    // AY clock is half the CPU clock, from the uncontended T-state edge. The
+    // 48K has no AY: its chip stays in reset and silent.
+    reg ay_div = 1'b0;
+    always @(posedge clk_sys) if (tick_p) ay_div <= ~ay_div;
+    zonx_ay ay (
+        .clk(clk_sys), .reset_n(~machine_reset & paged), .chip_ce(tick_p && ay_div),
+        .address_write(io_write_strobe && ay_select_hit),
+        .data_write(io_write_strobe && ay_data_hit),
+        .data(cpu_do), .read_data(ay_read_data), .pcm(ay_level), .ym_levels()
+    );
+    assign ay_pcm = paged ? ay_level : 8'd0;
 
     // Port $FE reads keys in the half-rows selected by A15:A8. Bit 6 is EAR;
     // with no tape signal it reads back OUT bit 4 (Issue 3), or 0 on the +2A.
@@ -336,7 +335,7 @@ module spectrum_machine #(
                    row_select == 8'h10 || row_select == 8'h20 || row_select == 8'h40 || row_select == 8'h80;
     always @(posedge clk_sys) begin
         int_q <= int_n;
-        if (reset || !UPD765) begin
+        if (reset || !amstrad) begin
             typist <= T_IDLE;
             typist_go <= 1'b0;
             rows_read <= 8'd0;
@@ -372,46 +371,43 @@ module spectrum_machine #(
         (row_select[5] ? keys_in[29:25] : 5'h1f) &
         (row_select[6] ? keys_in[34:30] : 5'h1f) &
         (row_select[7] ? keys_in[39:35] : 5'h1f);
-    wire ear_bit = (AMSTRAD ? 1'b0 : ear_default) ^ tape_ear;
+    wire ear_bit = (amstrad ? 1'b0 : ear_default) ^ tape_ear;
     wire [7:0] ula_read = {1'b1, ear_bit, 1'b1, keys};
     // +2A/+3: only ports 1+4n up to $1000 see the floating bus. The
     // Pentagon returns the video data only on port $FF.
     wire amstrad_float_port = cpu_a <= 16'h1000 && cpu_a > 16'h0001 && cpu_a[1:0] == 2'b01;
-    wire [7:0] unattached = MODEL == 3 ? (cpu_a[7:0] == 8'hff ? floating : 8'hff) :
-                            AMSTRAD && !amstrad_float_port ? 8'hff : floating;
+    wire [7:0] unattached = pentagon ? (cpu_a[7:0] == 8'hff ? floating : 8'hff) :
+                            amstrad && !amstrad_float_port ? 8'hff : floating;
     wire io_read = io & ~cpu_rd_n;
     reg io_read_q = 1'b0;
     always @(posedge clk_sys) io_read_q <= io_read;
 
+    // The Beta 128 and the uPD765A share the disk's fetch port. The model
+    // without a controller keeps it in reset, where it asks for nothing.
     wire [7:0] beta_data, fdc_data;
-    generate if (BETA) begin : beta
-        spectrum_beta disk (
-            .clk(clk_sys), .power_reset(reset), .reset(machine_reset), .tick(tick_p), .port(cpu_a[7:0]),
-            .write_strobe(io_write_strobe && beta_hit),
-            .read_strobe(io_read && !io_read_q && beta_hit),
-            .wdata(cpu_do), .rdata(beta_data), .disk_ready(disk_ready), .disk_bytes(disk_size),
-            .fetch(disk_fetch), .fetch_addr(disk_fetch_addr),
-            .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data), .boot(disk_boot)
-        );
-        assign fdc_data = 8'hff;
-    end else if (UPD765) begin : upd765
-        spectrum_upd765 disk (
-            .clk(clk_sys), .power_reset(reset), .reset(machine_reset), .tick(tick_p),
-            .motor(port_1ffd[3]), .data_port(fdc_data_hit),
-            .write_strobe(io_write_strobe && fdc_data_hit),
-            .read_strobe(io_read && !io_read_q && (fdc_status_hit || fdc_data_hit)),
-            .wdata(cpu_do), .rdata(fdc_data), .disk_ready(disk_ready), .disk_bytes(disk_size),
-            .fetch(disk_fetch), .fetch_addr(disk_fetch_addr),
-            .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data), .boot(disk_boot)
-        );
-        assign beta_data = 8'hff;
-    end else begin : no_disk
-        assign beta_data = 8'hff;
-        assign fdc_data = 8'hff;
-        assign disk_fetch = 1'b0;
-        assign disk_fetch_addr = 22'd0;
-        assign disk_boot = 1'b0;
-    end endgenerate
+    wire beta_fetch, beta_boot, fdc_fetch, fdc_boot;
+    wire [21:0] beta_fetch_addr, fdc_fetch_addr;
+    spectrum_beta beta (
+        .clk(clk_sys), .power_reset(reset | ~pentagon), .reset(machine_reset | ~pentagon),
+        .tick(tick_p), .port(cpu_a[7:0]),
+        .write_strobe(io_write_strobe && beta_hit),
+        .read_strobe(io_read && !io_read_q && beta_hit),
+        .wdata(cpu_do), .rdata(beta_data), .disk_ready(disk_ready), .disk_bytes(disk_size),
+        .fetch(beta_fetch), .fetch_addr(beta_fetch_addr),
+        .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data), .boot(beta_boot)
+    );
+    spectrum_upd765 upd765 (
+        .clk(clk_sys), .power_reset(reset | ~amstrad), .reset(machine_reset | ~amstrad),
+        .tick(tick_p), .motor(port_1ffd[3]), .data_port(fdc_data_hit),
+        .write_strobe(io_write_strobe && fdc_data_hit),
+        .read_strobe(io_read && !io_read_q && (fdc_status_hit || fdc_data_hit)),
+        .wdata(cpu_do), .rdata(fdc_data), .disk_ready(disk_ready), .disk_bytes(disk_size),
+        .fetch(fdc_fetch), .fetch_addr(fdc_fetch_addr),
+        .fetch_ready(disk_fetch_ready), .fetch_data(disk_fetch_data), .boot(fdc_boot)
+    );
+    assign disk_fetch = beta_fetch | fdc_fetch;
+    assign disk_fetch_addr = pentagon ? beta_fetch_addr : fdc_fetch_addr;
+    assign disk_boot = beta_boot | fdc_boot;
     wire [7:0] rom_mux = (romcs && chosen[`SP_BUS_DRIVE]) ? chosen[`SP_BUS_RDATA] :
                          romcs ? 8'hff : rom_data;
     wire [7:0] io_mux = chosen[`SP_BUS_DRIVE] ? chosen[`SP_BUS_RDATA] :

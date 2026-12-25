@@ -19,12 +19,10 @@ Deano chose the set on 1 November 2026, from the
 
 | Object | Core and ROM | Image | SHA-256 | Licence |
 | --- | --- | --- | --- | --- |
-| `amstrad-spectrum-48k` | `fes.spectrum` `spectrum-firmware` | 48K ROM, 16 KiB | `d55daa43…cb42` | Amstrad's 1999 permission |
-| `amstrad-spectrum-128k` | `fes.spectrum128` `spectrum128-firmware` | 128K ROM 0 then ROM 1, 32 KiB | `c1ff621d…8d72` | Amstrad's 1999 permission |
-| `amstrad-spectrum-plus3` | `fes.spectrum-plus3` `spectrum-plus3-firmware` | +2A/+3 ROMs 0–3, 64 KiB | `ee8218fa…bd1f2` | Amstrad's 1999 permission |
+| `amstrad-spectrum` | `fes.spectrum` `spectrum-firmware` | 48K ROM, 128K ROMs 0–1, +2A/+3 ROMs 0–3, then 48 KiB blank for the Pentagon; 160 KiB | `bb74294a…f6b1` | Amstrad's 1999 permission |
 | `emutos-192us` | `fes.atari-st` `atari-st-firmware` | EmuTOS 1.4 `etos192us.img`, 192 KiB | `8fbbf8b4…4cfc` | GPL-2.0-only |
 
-The three Spectrum images are the ones the
+The Spectrum image holds the ROMs the
 [2026-10-22 kit check](validation/2026-10-22-spectrum-models-seal.md#kit-a-check)
 booted on each model (`48.rom`, `128.rom` and `plus3.rom`). They come from
 Debian's `spectrum-roms_20081224.orig.tar.gz`: `48.rom`, `128-0.rom` +
@@ -65,7 +63,7 @@ tarball does. The object
 carries the GPL v2 text from `kernel.zip` (`DOC/KERNEL/COPYING`).
 
 Not bundled, and user-supplied in v1: the ZX81, ZX80, TS1000 and TS1500 ROMs,
-the whole 48 KiB Pentagon image (its TR-DOS half has no permission), and the
+the whole 48 KiB Pentagon ROM (its TR-DOS half has no permission), and the
 C64's 36 KiB image. Nothing is preinstalled on sold hardware.
 
 The Amstrad permission asks that the copyright messages stay unaltered, that
@@ -74,7 +72,7 @@ no one charges for the ROMs, and that this sentence is shown:
 > Amstrad have kindly given their permission for the redistribution of their
 > copyrighted material but retain that copyright.
 
-Each Spectrum object's notice carries it, and the first-use card shows it.
+The Spectrum object's notice carries it, and the first-use card shows it.
 
 ## Objects
 
@@ -84,7 +82,7 @@ per object:
 
 ```text
 firmware/
-  amstrad-spectrum-48k/   manifest.json  spectrum-48k.rom
+  amstrad-spectrum/       manifest.json  spectrum-family.rom
   emutos-192us/           manifest.json  etos192us.img  LICENSE.txt
   freedos-xt-360/         manifest.json  freedos-xt-360.img  LICENSE.txt
   …
@@ -265,7 +263,7 @@ Owed before release, on a kit-software bundle built from this change and
 installed on the kit's running image:
 
 1. A Spectrum 48K title with no user ROM boots to the Sinclair copyright
-   screen on `amstrad-spectrum-48k`.
+   screen on `amstrad-spectrum`.
 2. An Atari ST title with no user ROM boots EmuTOS 1.4 on `emutos-192us`.
 3. The first-use card shows once per family, the Firmware button reopens it,
    and B leaves it unrecorded.

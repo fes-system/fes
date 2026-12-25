@@ -15,10 +15,10 @@ DIRECTORY = "spectrum"
 CORE_ID = "fes.spectrum"
 COMPONENT = "fes_de25_spectrum_standard"
 SDC = BOARD + "spectrum/spectrum-clocks.sdc"
-MODELS = {"48": None, "128": "SPECTRUM_MODEL_128K", "plus3": "SPECTRUM_MODEL_PLUS3",
-          "pentagon": "SPECTRUM_MODEL_PENTAGON"}
-# The exact image each model's upload endpoint takes.
-FIRMWARE_BYTES = {"48": 16384, "128": 32768, "plus3": 65536, "pentagon": 49152}
+# One core runs every model; the fes.machine.model setting chooses.
+MODELS = {"spectrum": None}
+# The exact image the upload endpoint takes: every model's ROMs.
+FIRMWARE_BYTES = {"spectrum": 163840}
 WINDOW = True
 ASSIGNMENTS = ()
 # Qsys writes this peripheral subsystem for the component: the standard ZX81
@@ -31,7 +31,7 @@ PARENT_SHA256 = "a08edf0b098e0ddb583a98963efa6bcce1735fc41a0a28c4a9019e2eb27f1ca
 # Spectrum machine sources compiled as they are on the DE10.
 MACHINE_FILES = ("spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v", "spectrum_beta.sv",
                  "spectrum_fdd.sv", "spectrum_upd765.sv", "spectrum_keyboard.v", "spectrum_audio.v",
-                 "spectrum_bus.vh", "spectrum_model.vh")
+                 "spectrum_bus.vh")
 SHARED_FILES = ("fes_media_sdram.v",)
 WINDOW_SHARED_FILES = ("fes_de25_hps_window_capture.v", "fes_de25_raw_capture.v", "fes_de25_pcm_capture.v")
 COMMON_FILES = ("derive.py", "build.py")
@@ -43,7 +43,7 @@ SOURCES = (
     {BOARD + "shared-rtl/" + name for name in SHARED_FILES} |
     {CORE + name for name in MACHINE_FILES + ("spectrum_machine.sv", "spectrum_ram.v", "spectrum_tape.v")} |
     {COMMON + "rtl/z80/" + name for name in Z80_FILES} |
-    {BOARD + "ramtest/sdram.v", "sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"} |
+    {BOARD + "ramtest/sdram.v", COMMON + "rtl/ay/zonx_ay.v", COMMON + "rtl/fes_machine_model.sv"} |
     {BOARD + "spectrum/" + name
      for name in ("fes_de25_spectrum_standard.v", "fes_de25_spectrum_standard_hw.tcl",
                   "spectrum-clocks.sdc", "signoff_bases.py")} |
@@ -84,6 +84,7 @@ def component_files(sources):
         files[name] = sources[CORE + name]
     for name in Z80_FILES:
         files[name] = sources[COMMON + "rtl/z80/" + name]
+    files["fes_machine_model.sv"] = sources[COMMON + "rtl/fes_machine_model.sv"]
     files["zonx_ay.v"] = sources["sources/misteross/cores/fes-common/rtl/ay/zonx_ay.v"]
     files["fes_de25_sdram.v"] = sources[BOARD + "ramtest/sdram.v"]
     files["spectrum_machine_de25.sv"], derived["spectrum_machine_de25.sv"] = derive.retarget_machine(

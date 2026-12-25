@@ -21,7 +21,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// familyCorePackage is a format-3 ZX81-family package. A retired core has its
+// familyCorePackage is a format-3 ZX81- or Spectrum-family package. A retired core has its
 // own ROM requirement; the family core takes the whole image and the model.
 func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family bool) []byte {
 	t.Helper()
@@ -35,6 +35,14 @@ func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family b
 		`id = "fes.gamepad"`, `id = "fes.keyboard"`, "size = 12", fmt.Sprintf("size = %d", len(payload)),
 		"e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", fmt.Sprintf("%x", sha256.Sum256(payload))).Replace(string(manifest))
 	interfaces := []protocol.RuntimeContract{protocol.Zx81TapeInterface()}
+	if romID == protocol.SpectrumFirmwareROMID {
+		interfaces = []protocol.RuntimeContract{protocol.SpectrumTapeInterface(), {ID: protocol.SpectrumSnapshotInterfaceID, Major: 1},
+			{ID: protocol.SpectrumSnapshot128InterfaceID, Major: 1}}
+		if family {
+			interfaces = append(interfaces, protocol.SpectrumDiskInterface(),
+				protocol.RuntimeContract{ID: protocol.SpectrumDiskTrdosInterfaceID, Major: 1}, protocol.RuntimeContract{ID: protocol.SpectrumDiskPlus3InterfaceID, Major: 1})
+		}
+	}
 	if family {
 		text = strings.Replace(text, "id = \"fes.computer\"\nmajor = 1\nminor = 0", "id = \"fes.computer\"\nmajor = 1\nminor = 1", 1)
 		interfaces = append(interfaces, protocol.PersistenceWordsInterface(), protocol.MachineModelInterface())
@@ -120,6 +128,10 @@ type familyCoreFixture struct {
 
 func newFamilyCoreFixture(t *testing.T, coreID, romID string, romSize int) familyCoreFixture {
 	t.Helper()
+	familyID, familyROM, familySize := "fes.zx81", protocol.MachineROMID, protocol.Zx81FamilyROMBytes
+	if romID == protocol.SpectrumFirmwareROMID && romSize >= 16<<10 {
+		familyID, familyROM, familySize = "fes.spectrum", protocol.SpectrumFirmwareROMID, protocol.SpectrumFamilyROMBytes
+	}
 	ctx, root := context.Background(), t.TempDir()
 	store, err := catalog.OpenContext(ctx, root+"/catalog.db")
 	if err != nil {
@@ -140,7 +152,7 @@ func newFamilyCoreFixture(t *testing.T, coreID, romID string, romSize int) famil
 		into *corepackage.Inspection
 	}{
 		{familyCorePackage(t, coreID, romID, romSize, false), &f.old},
-		{familyCorePackage(t, "fes.zx81", protocol.MachineROMID, int(protocol.Zx81FamilyROMBytes), true), &f.family},
+		{familyCorePackage(t, familyID, familyROM, int(familySize), true), &f.family},
 	} {
 		if *p.into, _, err = s.ImportCorePackage(ctx, int64(len(p.raw)), bytes.NewReader(p.raw)); err != nil {
 			t.Fatal(err)
@@ -346,6 +358,137 @@ func TestOldZX81TitleMovesToTheFamilyPackage(t *testing.T) {
 				t.Fatalf("moved ROM image starts %x, second part %x", got[0], got[8192])
 			}
 		})
+	}
+}
+
+// spectrumImage is the 160 KiB image with one fill byte for each model's ROM.
+func spectrumImage(fills [4]byte) []byte {
+	var image []byte
+	for i, kib := range []int{16, 32, 64, 48} {
+		image = append(image, bytes.Repeat([]byte{fills[i]}, kib<<10)...)
+	}
+	return image
+}
+
+func (f familyCoreFixture) chooseMedia(t *testing.T, unit uint8, role, expected, name string, data []byte) string {
+	t.Helper()
+	ctx := context.Background()
+	media, _, err := f.ImportCoreMedia(ctx, int64(len(data)), bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SelectCoreEntryMedia(ctx, f.entry.GameID, f.family.PackageID, unit, expected, role, media.MediaID); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	if _, err := f.SetCoreEntryMediaName(ctx, f.entry.GameID, f.family.PackageID, unit, media.MediaID, name); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return media.MediaID
+}
+
+func TestSpectrumTitleMovesToFamilyCore(t *testing.T) {
+	for _, test := range []struct {
+		coreID string
+		romKiB int
+		model  uint16
+		want   [4]byte
+	}{
+		{"fes.spectrum", 16, 0, [4]byte{0x5a, 2, 3, 0xff}},
+		{"fes.spectrum128", 32, 1, [4]byte{1, 0x5a, 3, 0xff}},
+		{"fes.spectrum-plus3", 64, 2, [4]byte{1, 2, 0x5a, 0xff}},
+		{"fes.pentagon", 48, 3, [4]byte{1, 2, 3, 0x5a}},
+	} {
+		t.Run(test.coreID, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFamilyCoreFixture(t, test.coreID, protocol.SpectrumFirmwareROMID, test.romKiB<<10)
+			f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", protocol.SpectrumFirmwareROMID, spectrumImage([4]byte{1, 2, 3, 0xff})), "")
+			f.chooseROM(t, f.old.PackageID, protocol.SpectrumFirmwareROMID, "", 0x5a, test.romKiB<<10)
+			f.moveToFamilyCore(ctx, f.entry)
+			moved, err := f.CoreEntry(ctx, f.entry.GameID)
+			if err != nil || moved.CoreID != "fes.spectrum" || moved.PackageID != f.family.PackageID {
+				t.Fatalf("title did not move: %+v %v", moved, err)
+			}
+			if got := f.client.settings[f.entry.GameID]; got != (protocol.MachineModelSettings{Model: test.model}) {
+				t.Fatalf("model = %+v, want %d", got, test.model)
+			}
+			if !bytes.Equal(f.launchROM(t), spectrumImage(test.want)) {
+				t.Fatal("moved title has another ROM image")
+			}
+		})
+	}
+}
+
+func TestSpectrumFilePicksAModelThatLoadsIt(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.spectrum128", protocol.SpectrumFirmwareROMID, 32<<10)
+	f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", protocol.SpectrumFirmwareROMID, spectrumImage([4]byte{1, 2, 3, 0xff})), "")
+	f.moveToFamilyCore(ctx, f.entry)
+	model := func() uint16 { return f.client.settings[f.entry.GameID].Model }
+
+	f.client.settings[f.entry.GameID] = protocol.MachineModelSettings{}
+	first := f.chooseMedia(t, 0, protocol.CassetteRole, "", "game.sna", sna48())
+	if model() != 0 {
+		t.Fatalf("a 48K snapshot picked model %d", model())
+	}
+	second := f.chooseMedia(t, 0, protocol.CassetteRole, first, "game128.sna", sna128())
+	if model() != 1 {
+		t.Fatalf("a 128K snapshot picked model %d", model())
+	}
+	f.chooseMedia(t, 0, protocol.CassetteRole, second, "game.tap", tap())
+	if model() != 1 {
+		t.Fatalf("a tape changed the model to %d", model())
+	}
+
+	disk := make([]byte, 160*4096)
+	disk[8*256+227], disk[8*256+231] = 0x16, 0x10
+	entry := func() catalog.CoreEntry {
+		e, err := f.CoreEntry(ctx, f.entry.GameID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	role := protocol.DiskRole
+	chosen := f.chooseMedia(t, protocol.SpectrumDiskUnit, role, "", "demo.trd", disk)
+	if model() != 1 {
+		t.Fatalf("a TR-DOS disk picked model %d with no Pentagon ROM", model())
+	}
+	if err := mediaModelROM(entry(), f.family.Descriptor, f.launchROM(t)); err == nil || !strings.Contains(err.Error(), "49152-byte ROM") {
+		t.Fatalf("a launch without the Pentagon ROM: %v", err)
+	}
+	if err := f.chosenModelROM(ctx, entry(), pentagonModel); err == nil {
+		t.Fatal("the Pentagon was chosen without its ROM")
+	}
+	f.chooseROM(t, f.family.PackageID, protocol.SpectrumFirmwareROMID, "", 0x5a, 48<<10)
+	if err := mediaModelROM(entry(), f.family.Descriptor, f.launchROM(t)); err != nil {
+		t.Fatal(err)
+	}
+	disk[0] = 1
+	f.chooseMedia(t, protocol.SpectrumDiskUnit, role, chosen, "demo.trd", disk)
+	if model() != pentagonModel {
+		t.Fatalf("a TR-DOS disk picked model %d", model())
+	}
+}
+
+func TestLaunchRefusesASavedModelWhoseROMIsGone(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.spectrum128", protocol.SpectrumFirmwareROMID, 32<<10)
+	f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", protocol.SpectrumFirmwareROMID, spectrumImage([4]byte{1, 2, 3, 0xff})), "")
+	entry := f.moveToFamilyCore(ctx, f.entry)
+	check := func() error { return f.launchModelROM(ctx, entry, f.family.Descriptor, f.launchROM(t)) }
+	if err := check(); err != nil {
+		t.Fatalf("the 128K has its ROM: %v", err)
+	}
+	custom := f.chooseROM(t, f.family.PackageID, protocol.SpectrumFirmwareROMID, "", 0x5a, 48<<10)
+	f.client.settings[entry.GameID] = protocol.MachineModelSettings{Model: pentagonModel}
+	if err := check(); err != nil {
+		t.Fatalf("the Pentagon has its ROM: %v", err)
+	}
+	if _, err := f.SelectCoreEntryROM(ctx, entry.GameID, f.family.PackageID, protocol.SpectrumFirmwareROMID, custom, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "49152-byte ROM") {
+		t.Fatalf("launch of a Pentagon with no ROM: %v", err)
 	}
 }
 

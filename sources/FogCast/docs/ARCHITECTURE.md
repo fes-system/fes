@@ -1756,8 +1756,9 @@ declares one unit-0 medium. A Spectrum shell that also declares
 `fes.media.spectrum-disk` 1.0 and the optional `fes.media.spectrum-disk-trdos`
 1.0 (the Pentagon's Beta 128) has role `disk`, format `spectrum-disk-trdos`,
 names `.trd` and `.scl` up to 1 MiB, on unit 1 beside the cassette; with
-`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A) instead, format
-`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `internal/spectrumdisks`
+`fes.media.spectrum-disk-plus3` 1.0 (the +3's uPD765A), format
+`spectrum-disk-plus3` names `.dsk` up to 1 MiB. `fes.spectrum` declares both,
+and its model decides which drive the machine has. `internal/spectrumdisks`
 converts the disk at insertion to the unit's raw track image, built as Fuse
 1.6.0's `disk.c` builds the disk, and refuses one for the other drive. A
 launch sets the image's boot flag, so the core resets and boots it (into
@@ -5649,8 +5650,13 @@ ZX80 `.o` programs. The name of the selected tape picks the machine:
 it back to ZX81 for a `.p` file (`fogcast/family_core.go`). The same file moves a
 title of a retired one-model core to the installed `fes.zx81` family package when
 it is launched, with its model, ROM, media and saves; if the move fails, the
-title starts on its old package. The
-live-media selector continues to admit `.p` only. Machine-bound
+title starts on its old package. The Spectrum works the same way: a title of
+`fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon` or an older
+`fes.spectrum` package moves to the installed family package, a `.dsk` picks the
++2A/+3, a `.trd` or `.scl` the Pentagon, and a snapshot a model that can run it.
+`LaunchOn` does this once the kit is known, because each kit keeps its own
+models. A launch is refused when the title's model has no ROM in its firmware
+image (`launchModelROM`). The live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
 After a successful ZX81 or ZX80 cassette import and media selection, tenfoot
 records the picked basename with the strict `PUT /api/v1/library/core-entries/{game_id}/media-name`

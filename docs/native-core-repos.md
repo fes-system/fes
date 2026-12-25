@@ -57,7 +57,7 @@ Assembly fails on any other path, and on any path that the fes tree at
 version = 1
 family = "spectrum"
 fes_ref = "<40-hex fes-system/fes commit>"   # what it builds against
-cores = ["fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"]
+cores = ["fes.spectrum"]
 # optional: DE25 HDMI+PR shell persona modules (paths from sources/misteross)
 hdmi_pr_personas = ["boards/de25nano/spectrum/hdmi_pr_persona/persona_spectrum.py"]
 
