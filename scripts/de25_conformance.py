@@ -63,7 +63,8 @@ USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
           "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "semicolon": 0x33, "comma": 0x36, "period": 0x37, "slash": 0x38,
           "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52, "leftctrl": 0xE0}
 TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equal", "/": "slash"}
-# Pad button codes of the host's input events.
+# Pad button codes of the host's input events. "coin" is the R button: the
+# MiSTer arcade cores name R as their default for Coin ("jn,...,R").
 PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
                "coin": 112}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
