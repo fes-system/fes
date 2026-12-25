@@ -133,6 +133,42 @@ void TestCueParsingAndMixedMode()
 	rmdir(dir);
 }
 
+// A CD-i disc's CDI/2352 track holds raw Mode 2 sectors, read as MODE2/2352 is.
+void TestCueCdiTrack()
+{
+	char dir_tmpl[] = "/tmp/fes-atapi-cdi-XXXXXX";
+	char* dir = mkdtemp(dir_tmpl);
+	assert(dir != nullptr);
+	const std::string bin_path = std::string(dir) + "/disc.bin";
+	const std::string cue_path = std::string(dir) + "/disc.cue";
+	std::vector<std::uint8_t> bin(2u * 2352u, 0);
+	bin[2352 + 15] = 0x02;
+	bin[2352 + 24] = 0x5a;
+	FILE* bf = std::fopen(bin_path.c_str(), "wb");
+	assert(bf != nullptr);
+	assert(std::fwrite(bin.data(), 1, bin.size(), bf) == bin.size());
+	std::fclose(bf);
+	FILE* cf = std::fopen(cue_path.c_str(), "w");
+	assert(cf != nullptr);
+	std::fprintf(cf, "FILE \"disc.bin\" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n");
+	std::fclose(cf);
+
+	std::unique_ptr<AtapiCdDisc> disc;
+	std::string err;
+	assert(AtapiCdDisc::OpenFile(cue_path, &disc, &err));
+	assert(disc->total_sectors() == 2 && disc->tracks().size() == 1 && !disc->tracks()[0].is_audio);
+	std::uint8_t raw[2352];
+	assert(disc->ReadRaw2352(1, raw));
+	assert(raw[15] == 0x02 && raw[24] == 0x5a);
+	std::uint8_t user[2048];
+	assert(disc->ReadUser2048(1, user));
+	assert(user[0] == 0x5a);
+
+	std::remove(cue_path.c_str());
+	std::remove(bin_path.c_str());
+	rmdir(dir);
+}
+
 void TestCommandsAndState()
 {
 	AtapiCdDevice dev;
@@ -749,6 +785,7 @@ int main()
 {
 	TestMsfHelpers();
 	TestCueParsingAndMixedMode();
+	TestCueCdiTrack();
 	TestCommandsAndState();
 	TestWindowServiceRingWrapAndDataOut();
 	TestFesCdContainerAndCddaWindowService();
