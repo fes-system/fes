@@ -42,7 +42,8 @@ Since that day all three DE25 kits start the kernel of
 [PR 1070](https://github.com/fes-system/fes/pull/1070) from their own cards: J8G
 in the morning, CBL at 13:03 and 461 at 13:35 Sofia time. Until 14:10 their
 kernel logs count 281 loads, the Menu's included: 193 on J8G, 60 on CBL and 28 on
-461. None has the line `buffer claim failed`.
+461. None has the line `buffer claim failed`. They are in the archive's folder
+`kernel`, with the loads of each run in `loads.csv`.
 
 By itself that says little. The old kernel logged the line three times in about
 2,960 loads, and at that rate three such days in four would pass without it. What
