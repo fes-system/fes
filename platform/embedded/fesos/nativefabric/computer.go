@@ -115,6 +115,7 @@ type computerIO struct {
 	romBatch            spectrumROMBatchPlatform
 	mediaBatch          heldMediaBatchPlatform
 	liveMediaBatch      liveMediaBatchPlatform
+	coreV2MediaBatch    coreV2MediaBatchPlatform
 	inputBatch          inputBatchPlatform
 	sessionDisplayBatch sessionDisplayBatchPlatform
 	misterShellBatch    misterShellBatchPlatform
@@ -131,6 +132,10 @@ type heldMediaBatchPlatform interface {
 
 type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
+}
+
+type coreV2MediaBatchPlatform interface {
+	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 }
 
 type inputBatchPlatform interface {
@@ -167,6 +172,12 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withBatch(false, send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.mediaBatch == nil {
 		return send(c)
 	}
@@ -174,6 +185,12 @@ func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
 }
 
 func (c *computerIO) WithLiveMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withDataBatch(send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.liveMediaBatch == nil {
 		return errors.New("native fabric: live C64 media batch unavailable")
 	}
@@ -513,6 +530,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if isMisterShell {
 		s.mister, err = mistershell.Open(ctx, s.port, limits, m.Minor)
 	} else if isCoreV2 {
+		s.port.coreV2MediaBatch, _ = cpu.(coreV2MediaBatchPlatform)
 		var buildV2 [16]byte
 		copy(buildV2[:], build)
 		s.coreV2, err = computer.OpenCoreV2(ctx, s.port, limits, computer.CoreV2Identity{

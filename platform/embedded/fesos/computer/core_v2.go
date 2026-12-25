@@ -155,12 +155,20 @@ func (v *CoreV2) VideoInfo() CoreVideoInfo { return v.videoInfo }
 
 // Hold places execution in reset and neutralizes all core inputs.
 func (v *CoreV2) Hold(ctx context.Context) error {
-	return v.c.execution(ctx, uint16(g.FesCoreExecutionHoldReset))
+	if err := v.c.execution(ctx, uint16(g.FesCoreExecutionHoldReset)); err != nil {
+		return err
+	}
+	v.c.resetHeld = true
+	return nil
 }
 
 // Run releases execution reset.
 func (v *CoreV2) Run(ctx context.Context) error {
-	return v.c.execution(ctx, uint16(g.FesCoreExecutionRelease))
+	if err := v.c.execution(ctx, uint16(g.FesCoreExecutionRelease)); err != nil {
+		return err
+	}
+	v.c.resetHeld = false
+	return nil
 }
 
 // GamepadButtons updates one gamepad port (0..3) with a 16-bit button mask.
@@ -258,21 +266,40 @@ func (v *CoreV2) InsertMedia(ctx context.Context, unit uint8, data []byte, deadl
 		}
 	}
 	defer func() { o.finish(err) }()
+	var batch func(func(IO) error) error
+	if held, ok := v.c.io.(MediaChunkBatcher); ok && v.c.resetHeld {
+		batch = held.WithMediaChunkBatch
+	} else if live, ok := v.c.io.(interface{ WithLiveMediaChunkBatch(func(IO) error) error }); ok && !v.c.resetHeld {
+		batch = live.WithLiveMediaChunkBatch
+	}
 	for offset := 0; offset < len(data); {
 		length := min(int(g.FesCoreMediaChunkMaxBytes), len(data)-offset)
-		for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(length)} {
-			if err := o.mutate(g.FesCoreOpcodeMediaChunk, headerBase+uint32(i), word); err != nil {
-				return err
+		send := func(port IO) error {
+			o.io = port
+			defer func() { o.io = o.c.io }()
+			for i, word := range [...]uint16{uint16(offset), uint16(offset >> 16), uint16(length)} {
+				if err := o.mutate(g.FesCoreOpcodeMediaChunk, headerBase+uint32(i), word); err != nil {
+					return err
+				}
 			}
+			for i := 0; i < length; i += 2 {
+				word := uint16(data[offset+i])
+				if i+1 < length {
+					word |= uint16(data[offset+i+1]) << 8
+				}
+				if err := o.mutate(g.FesCoreOpcodeMediaData, uint32(i/2), word); err != nil {
+					return err
+				}
+			}
+			return nil
 		}
-		for i := 0; i < length; i += 2 {
-			word := uint16(data[offset+i])
-			if i+1 < length {
-				word |= uint16(data[offset+i+1]) << 8
-			}
-			if err := o.mutate(g.FesCoreOpcodeMediaData, uint32(i/2), word); err != nil {
-				return err
-			}
+		if batch == nil {
+			err = send(o.io)
+		} else {
+			err = batch(send)
+		}
+		if err != nil {
+			return err
 		}
 		offset += length
 	}
