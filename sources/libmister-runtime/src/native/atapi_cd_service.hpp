@@ -7,6 +7,7 @@
 #include "native/atapi_cd.hpp"
 #include "native/linux/menu_window.hpp"
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,38 @@ struct AtapiCdServiceStats {
 	std::uint64_t command_count = 0;
 	std::uint64_t max_latency_us = 0;
 	std::uint64_t total_latency_us = 0;
+};
+
+// Collects delays that can starve a core of disc data, for a diagnostic event.
+// The diagnostic sink rewrites its file on the calling thread, so the worker
+// only notes a delay when it happens and reports it later, when it is idle.
+class AtapiCdDelayLog {
+public:
+	using Clock = std::chrono::steady_clock;
+
+	struct Delay {
+		std::uint64_t us = 0; // The longest one.
+		std::uint32_t count = 0; // How many since the last report.
+		std::uint8_t opcode = 0; // The command being served; 0 for read-ahead.
+		std::uint32_t lba = 0;
+	};
+
+	// A core streaming at single speed can hold as little as 213 ms of disc data.
+	static constexpr std::uint64_t kSlowPollUs = 100000;
+	static constexpr std::uint64_t kSlowReadAheadUs = 100000;
+	static constexpr std::uint64_t kLateWorkerUs = 50000;
+	static constexpr std::uint64_t kReportIntervalUs = 5000000;
+
+	explicit AtapiCdDelayLog(std::uint64_t threshold_us) : threshold_us_(threshold_us) {}
+	void Note(std::uint64_t us, std::uint8_t opcode, std::uint32_t lba);
+	// Moves the pending delay to out if one is due, or if final and any is pending.
+	bool Take(Clock::time_point now, bool final, Delay* out);
+
+private:
+	const std::uint64_t threshold_us_;
+	Delay pending_;
+	bool reported_ = false;
+	Clock::time_point last_report_{};
 };
 
 // Runs AtapiCdWindowService over the persistent non-cacheable RW window grant

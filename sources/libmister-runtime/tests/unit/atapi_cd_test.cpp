@@ -6,10 +6,15 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -443,6 +448,13 @@ void TestFesCdContainerAndCddaWindowService()
 	post_req(1, tur);
 	svc.Poll(region.data(), region.size()); // clears Unit Attention
 
+	// A FESCD01 disc is read from its file, so sequential READ CD reads ahead.
+	std::uint8_t read_cd[12] = {0xbe, 0, 0, 0, 0, 0, 0, 0, 1, 0xf8, 0, 0};
+	(void)svc.device().ExecutePacket(read_cd);
+	read_cd[5] = 1;
+	assert(svc.device().ExecutePacket(read_cd).status == FesPc386AtapiCdStatusGood);
+	assert(svc.device().disc()->reading_ahead());
+
 	// PLAY AUDIO(10) on track 2 for 460 sectors (> 445-slot ring -> forces refill & wrap).
 	const std::uint32_t play_start = kDataSectors + kPregapSectors;
 	const std::uint16_t play_len = 460;
@@ -609,6 +621,128 @@ void TestCddaStartupAckBeforeStopRace()
 	assert((ctl & FesPc386AtapiCdCddaCtlPlayBit) != 0 && ((ctl >> 32) & 0xffffu) == 3u);
 }
 
+// A disc whose reads stop at one sector until released, like a busy SD card.
+class GatedReads {
+public:
+	void Read(std::uint32_t lba)
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		started_.push_back(lba);
+		cv_.notify_all();
+		cv_.wait(lock, [&]() { return lba != gate_; });
+	}
+	void SetGate(std::uint32_t lba)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		gate_ = lba;
+		cv_.notify_all();
+	}
+	std::vector<std::uint32_t> WaitStarted(std::uint32_t lba)
+	{
+		std::unique_lock<std::mutex> lock(mutex_);
+		cv_.wait(lock, [&]() { return !started_.empty() && started_.back() == lba; });
+		return started_;
+	}
+
+	static constexpr std::uint32_t kOpen = 0xffffffffu;
+
+private:
+	std::mutex mutex_;
+	std::condition_variable cv_;
+	std::uint32_t gate_ = kOpen;
+	std::vector<std::uint32_t> started_;
+};
+constexpr std::uint32_t GatedReads::kOpen;
+
+void TestReadAheadOnSlowStorage()
+{
+	GatedReads reads;
+	std::vector<std::uint32_t> expected;
+	const auto expect = [&](std::uint32_t begin, std::uint32_t end) {
+		for (std::uint32_t lba = begin; lba < end; ++lba) expected.push_back(lba);
+	};
+	AtapiCdReadAhead ahead([&](std::uint32_t lba) { reads.Read(lba); });
+
+	// Asking again while a read is stuck neither blocks nor repeats a sector.
+	reads.SetGate(15);
+	ahead.Want(10, 20);
+	expect(10, 16);
+	assert(reads.WaitStarted(15) == expected);
+	ahead.Want(12, 30);
+	std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	reads.SetGate(GatedReads::kOpen);
+	expect(16, 30);
+	assert(reads.WaitStarted(29) == expected);
+	std::uint32_t slowest_lba = 0;
+	assert(ahead.TakeSlowest(&slowest_lba) >= 2000);
+	assert(slowest_lba >= 10 && slowest_lba < 30);
+
+	// A jump back and a jump forward each start where the reader now is.
+	ahead.Want(5, 8);
+	expect(5, 8);
+	assert(reads.WaitStarted(7) == expected);
+	reads.SetGate(101);
+	ahead.Want(100, 200);
+	expect(100, 102);
+	assert(reads.WaitStarted(101) == expected);
+	ahead.Want(400, 402); // Drops the rest of the old range.
+	reads.SetGate(GatedReads::kOpen);
+	expect(400, 402);
+	assert(reads.WaitStarted(401) == expected);
+}
+
+void TestReadCdReadsAheadOnlyWhenSequential()
+{
+	constexpr std::uint32_t kSectors = 1000;
+	const std::vector<std::uint8_t> iso = MakeTestIso(kSectors);
+	char path[] = "/tmp/fes-cd-ahead-XXXXXX";
+	const int fd = mkstemp(path);
+	assert(fd >= 0);
+	const bool written = write(fd, iso.data(), iso.size()) == static_cast<ssize_t>(iso.size());
+	close(fd);
+	assert(written);
+	std::unique_ptr<AtapiCdDisc> file_disc;
+	const bool opened = AtapiCdDisc::OpenFile(path, &file_disc);
+	std::remove(path);
+	assert(opened);
+
+	AtapiCdDevice file;
+	AtapiCdDevice memory;
+	file.InsertDisc(std::move(file_disc));
+	memory.InsertDisc(AtapiCdDisc::FromIsoBytes(iso));
+	const std::uint8_t tur[12] = {};
+	(void)file.ExecutePacket(tur); // Clears UNIT ATTENTION.
+	(void)memory.ExecutePacket(tur);
+
+	const auto read_cd = [&](std::uint32_t lba, std::uint8_t count) {
+		const std::uint8_t cdb[12] = {0xbe, 0, 0, 0, static_cast<std::uint8_t>(lba >> 8),
+			static_cast<std::uint8_t>(lba), 0, 0, count, 0xf8, 0, 0};
+		const AtapiCdCommandResult a = file.ExecutePacket(cdb);
+		const AtapiCdCommandResult b = memory.ExecutePacket(cdb);
+		assert(a.status == FesPc386AtapiCdStatusGood && b.status == FesPc386AtapiCdStatusGood);
+		assert(a.data_in.size() == std::size_t(count) * 2352u);
+		assert(a.data_in == b.data_in);
+	};
+
+	// Separate reads, and READ(10), start no read-ahead.
+	read_cd(500, 10);
+	read_cd(100, 10);
+	const std::uint8_t read10[12] = {0x28, 0, 0, 0, 0, 110, 0, 0, 10, 0, 0, 0};
+	assert(file.ExecutePacket(read10).status == FesPc386AtapiCdStatusGood);
+	assert(!file.disc()->reading_ahead());
+
+	// A read that continues the last one does; the data stays the same up to the
+	// end of the disc and across a jump back.
+	read_cd(110, 10);
+	assert(file.disc()->reading_ahead());
+	for (std::uint32_t lba = 120; lba + 75 <= kSectors; lba += 75) read_cd(lba, 75);
+	read_cd(kSectors - 5, 5);
+	for (std::uint32_t lba = 0; lba < 300; lba += 75) read_cd(lba, 75);
+	assert(!memory.disc()->reading_ahead());
+	file.EjectDisc(); // Stops a read-ahead that may still be running.
+	assert(!file.has_disc());
+}
+
 } // namespace
 
 int main()
@@ -619,5 +753,7 @@ int main()
 	TestWindowServiceRingWrapAndDataOut();
 	TestFesCdContainerAndCddaWindowService();
 	TestCddaStartupAckBeforeStopRace();
+	TestReadAheadOnSlowStorage();
+	TestReadCdReadsAheadOnlyWhenSequential();
 	return 0;
 }

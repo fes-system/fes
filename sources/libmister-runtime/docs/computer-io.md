@@ -245,6 +245,28 @@ loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
 
+## ATAPI CD read-ahead and delay events
+
+The `fes.media.atapi-cd` service reads the disc image from the SD card. When a
+READ CD or READ CD MSF continues the previous one, a helper thread also reads
+the sectors after it: four more commands of the same size, 300 sectors at most.
+It only brings them into the page cache; each command still reads its own data.
+READ(10), a READ CD that does not continue the last one, CD-DA playback and a
+disc held in memory start no read-ahead.
+
+Three `runtime` diagnostic events report delays that can leave a core without
+disc data. Each has the longest delay (`max_us`), the number of delays since the
+last such event (`count`), and the `opcode` and `lba` of the longest one.
+
+| Event | Reported when |
+| --- | --- |
+| `atapi_cd.slow_poll` | one pass of the service took 100 ms or more |
+| `atapi_cd.late_worker` | the service ran 50 ms or more after its last pass |
+| `atapi_cd.slow_read_ahead` | one read-ahead sector took 100 ms or more (`opcode` 0) |
+
+An event of each kind is written at most every 5 s, only while the service is
+idle, and once more for any delay still pending when the service stops.
+
 ## Protocol 2 operations
 
 Every field is required and no other field is accepted. Generations are
