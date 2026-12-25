@@ -133,14 +133,16 @@ current compatibility targets.
   unchained VGA register programming by applications. The 04h regression
   covers CGA memory layout and scrolling. Alternate timings, monochrome
   palettes and font changes have less coverage.
-* With DISPI present, VBE 2.0 real-mode functions 4F00h–4F09h provide
+* With DISPI present, VBE 2.0 real-mode functions 4F00h–4F0Ah provide
   controller and mode information, mode set/get, state, window A, logical
-  pitch, display start, DAC width and BGR palette transfers. The display
+  pitch, display start, DAC width, BGR palette transfers and the 32-bit
+  protected-mode interface (`SetWindow`, `SetDisplayStart`, `SetPaletteData`,
+  I/O port list). The display
   supports 2 MiB of indexed video RAM, a 64 KiB bank at A000h and a
   linear window at physical 03E00000h on the DE25 machine. The QEMU ISA
   preview has a different memory map and uses banked access.
-* The ROM advertises only 8-bit packed modes. There is no protected-mode
-  VBE entry point, high-colour driver or VBE graphics text console.
+* The ROM advertises only 8-bit packed modes. There is no high-colour
+  driver or VBE graphics text console.
   WfW uses its standard 16-colour VGA driver. The VESA tests use separate
   disks and check the linear window on the FES model.
 
