@@ -86,6 +86,30 @@ func TestCDHeadersAndBounds(t *testing.T) {
 	}
 }
 
+// A CD-i disc's CDI/2352 track holds raw Mode 2 sectors, packed as a
+// MODE2/2352 track is.
+func TestPlanCueDiscCdiTrack(t *testing.T) {
+	dir := t.TempDir()
+	bin := bytes.Repeat([]byte{0x33}, 5*2352)
+	if err := os.WriteFile(filepath.Join(dir, "cdi.bin"), bin, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cuePath := filepath.Join(dir, "cdi.cue")
+	cue := "FILE \"cdi.bin\" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n"
+	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := PlanCueDisc(cuePath)
+	if err != nil {
+		t.Fatalf("PlanCueDisc: %v", err)
+	}
+	e := plan.Header[32:]
+	if len(plan.Tracks) != 1 || e[1] != 0x14 || binary.LittleEndian.Uint16(e[4:6]) != 2352 ||
+		binary.LittleEndian.Uint16(e[6:8]) != 24 || binary.LittleEndian.Uint32(e[16:20]) != 5 {
+		t.Fatalf("CD-i track entry = % x, tracks %+v", e[:24], plan.Tracks)
+	}
+}
+
 func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 	dir := t.TempDir()
 	bin1 := bytes.Repeat([]byte{0x11}, 4*2352)
@@ -147,29 +171,5 @@ func TestPlanAndStreamCueDiscFesCd01(t *testing.T) {
 	}
 	if _, err := PlanCueDisc(badCue); err == nil {
 		t.Fatal("PlanCueDisc accepted path traversal")
-	}
-}
-
-// A CD-i disc's CDI/2352 track holds raw Mode 2 sectors, packed as a
-// MODE2/2352 track is.
-func TestPlanCueDiscCdiTrack(t *testing.T) {
-	dir := t.TempDir()
-	bin := bytes.Repeat([]byte{0x33}, 5*2352)
-	if err := os.WriteFile(filepath.Join(dir, "cdi.bin"), bin, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cuePath := filepath.Join(dir, "cdi.cue")
-	cue := "FILE \"cdi.bin\" BINARY\n  TRACK 01 CDI/2352\n    INDEX 01 00:00:00\n"
-	if err := os.WriteFile(cuePath, []byte(cue), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := PlanCueDisc(cuePath)
-	if err != nil {
-		t.Fatalf("PlanCueDisc: %v", err)
-	}
-	e := plan.Header[32:]
-	if len(plan.Tracks) != 1 || e[1] != 0x14 || binary.LittleEndian.Uint16(e[4:6]) != 2352 ||
-		binary.LittleEndian.Uint16(e[6:8]) != 24 || binary.LittleEndian.Uint32(e[16:20]) != 5 {
-		t.Fatalf("CD-i track entry = % x, tracks %+v", e[:24], plan.Tracks)
 	}
 }
