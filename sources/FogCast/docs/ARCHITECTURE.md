@@ -2368,8 +2368,8 @@ responses. Focus and nav stamps, plus a copy of launch/stop actions, go to
 by `flight_id` when it is present. Token-like detail keys are dropped.
 `ui.home_room_fallback` carries `room` and `reason` for a `home_room` that
 could not be opened. `ui.home_room_reopen` carries `room`, `attempt` and
-`error` for an automatic reopen of a root Home room that failed on its time
-budget. `ui.launcher_action` records an id the allowlist rejected. None is a
+`error` for an automatic reopen of a root Home room or setup step that failed
+on its time budget. `ui.launcher_action` records an id the allowlist rejected. None is a
 kit mutation.
 
 TV overscan insets, the local attract on/off gate, reduced motion, the look
@@ -2402,8 +2402,13 @@ panel. Script errors take the normal error path immediately
 
 Outside startup, a root Home that fails on its time budget shows the error
 panel and retries after 2 s, 10 s and 30 s (`ui/tenfoot/home_recover.go`).
-Home shares one limit of three automatic reopens per launcher process across
-both schedules. The count resets after ten minutes of healthy Home operation.
+The open first-run setup step takes Home's place until setup ends, so it
+follows the same policy; its retry waits until no session is running,
+launching or stopping, and reopens the same step and pack revision. Opening
+Home while setup is pending (Back, or the end of a session) also replaces a
+failed setup step with a fresh one. Home and setup share one limit of three
+automatic reopens per launcher process across both schedules. The count resets
+after ten minutes of healthy operation.
 An installed Home or initial setup step that misses its trial deadline keeps its
 selected revision. Retries open that pack directly without triggering an
 update or rollback. Back or Confirm on a failed Home panel reopens Home
@@ -2876,7 +2881,10 @@ absent) before atomically writing `fogcast/agent.toml`, keeping `agent.toml`
 last so a power loss before the final commit retries cleanly on the next boot.
 If `FES/AGENT.JSN` is missing, unreadable, oversized, or invalid, it falls back
 to generating a random token and writing `agent.toml`. An existing `agent.toml`
-ends it without a write. On-demand partition
+ends it without a write, with one exception: a regular file of exactly 0 bytes,
+which a power loss during an earlier first start can leave on FAT, counts as
+missing. That kit gets a credential again, so a host paired with it before must
+pair again. On-demand partition
 expansion or creation (`fes-kit-data expand`, and Tenfoot Settings → Storage via
 `POST /api/v1/library/storage/expand` in kit mode) runs `ext4part` and
 `appliancedata.ExpandDataPartition` under the same update-gate check (`GET
@@ -3352,7 +3360,10 @@ updates and target renames preserve it. Preparing an ID requires a writable
 private canonical config via `PATCH /api/v1/library/settings` (`prepare_target`).
 
 The agent uses the configured identity, or persists one in
-`/media/fat/fogcast/target-id` when no identity is configured. Authenticated
+`/media/fat/fogcast/target-id` when no identity is configured. A regular file
+of exactly 0 bytes, which a power loss soon after the first start can leave on
+FAT, counts as missing and gets a new ID. Any other invalid content stays as it
+is and turns discovery off. Authenticated
 health reports it; anonymous health omits it. Advertisement runs independently
 of HTTP startup, waits for an addressed multicast interface, and recreates its
 listeners when interfaces or addresses change. Failed setup retries with capped

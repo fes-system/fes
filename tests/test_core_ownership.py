@@ -112,7 +112,7 @@ class ContractTest(unittest.TestCase):
     def test_every_interface_a_producer_declares_is_offered(self):
         # An unlisted interface reads as withdrawn and rebuilds its cores every night.
         misteross = ROOT / 'sources/misteross'
-        declared = re.compile(r"""['"](fes\.(?:capture|expansion|joystick|media|fabric|video)\.[a-z0-9.-]*[a-z0-9])['"]""")
+        declared = re.compile(r"""['"](fes\.(?:arcade|audio|capture|expansion|joystick|keyboard|media|memory|fabric|video)\.[a-z0-9.-]*[a-z0-9])['"]""")
         missing = {}
         for folder in ('scripts', 'boards', 'cores'):
             for path in (misteross / folder).rglob('*.py'):

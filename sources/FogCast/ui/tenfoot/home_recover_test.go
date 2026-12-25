@@ -341,6 +341,7 @@ func TestRoomErrorHint(t *testing.T) {
 		want string
 	}{
 		{RoomSnapshot{ErrHome: true, HomeRetry: 2}, "Home reopens by itself shortly (try 2 of 3). B reopens it now."},
+		{RoomSnapshot{Setup: true, HomeRetry: 1}, "This step reopens by itself shortly (try 1 of 3). B reopens it now."},
 		{RoomSnapshot{ErrHome: true}, "B reopens Home."},
 		{RoomSnapshot{Parents: []string{"main-menu"}}, "B returns to the previous room."},
 		{RoomSnapshot{}, "B opens the menu."},
