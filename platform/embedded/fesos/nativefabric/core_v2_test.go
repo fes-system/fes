@@ -16,6 +16,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/fesos/agentapi"
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
 	cg "github.com/fes-system/fes/platform/embedded/fesos/computer/generated"
+	eg "github.com/fes-system/fes/platform/embedded/fesos/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/fesos/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/platform/embedded/fesos/runtimeadmission"
 	"github.com/fes-system/fes/sources/software/corepackage"
@@ -473,5 +476,179 @@ func TestDE25CoreV2ProgramServiceLaunch(t *testing.T) {
 	}
 	if _, err := r.f.s.Return(ctx, sess2); err != nil {
 		t.Fatalf("Return(core-v2 + cart): %v", err)
+	}
+}
+
+func TestCoreV2LiveMailboxWord(t *testing.T) {
+	allowed := []uint32{
+		cg.FesCoreOpcodeVideoInfo,
+		cg.FesCoreOpcodeGamepadButtons,
+		cg.FesCoreOpcodeOverlayControl,
+		cg.FesCoreOpcodeMediaInfo,
+		cg.FesCoreOpcodeMediaBegin,
+		cg.FesCoreOpcodeMediaCommit,
+		cg.FesCoreOpcodeMediaEject,
+		cg.FesCoreOpcodeWallClock,
+	}
+	for _, op := range allowed {
+		word := cg.FesCoreRequestMask | (op << 24)
+		if !coreV2LiveMailboxWord(word) {
+			t.Errorf("coreV2LiveMailboxWord(opcode 0x%x) = false, want true", op)
+		}
+	}
+	disallowed := []uint32{
+		cg.FesCoreOpcodeIdentity,
+		cg.FesCoreOpcodeExecution,
+		cg.FesCoreOpcodeOverlaySubmit,
+		cg.FesCoreOpcodeMediaChunk,
+		cg.FesCoreOpcodeMediaData,
+	}
+	for _, op := range disallowed {
+		word := cg.FesCoreRequestMask | (op << 24)
+		if coreV2LiveMailboxWord(word) {
+			t.Errorf("coreV2LiveMailboxWord(opcode 0x%x) = true, want false", op)
+		}
+	}
+}
+
+func TestProgramServiceSetWatchdogKick(t *testing.T) {
+	var nilSvc *ProgramService
+	nilSvc.SetWatchdogKick(func() error { return nil })
+	var kicks int
+	s := &ProgramService{state: &programService{}}
+	s.state.kickWatchdog()
+	s.SetWatchdogKick(func() error {
+		kicks++
+		return nil
+	})
+	s.state.kickWatchdog()
+	if kicks != 1 {
+		t.Fatalf("kicks = %d, want 1", kicks)
+	}
+	s.SetWatchdogKick(nil)
+	s.state.kickWatchdog()
+	if kicks != 1 {
+		t.Fatalf("kicks after nil clear = %d, want 1", kicks)
+	}
+}
+
+type coreV2ScopedBatchCPU struct {
+	*coreV2CPU
+	batches    int
+	bridgeGen  uint64
+	macGen     uint64
+	owner      uint64
+}
+
+func (c *coreV2ScopedBatchCPU) Invoke(req [7]uint64) ([4]uint64, error) {
+	if req[0] == uint64(eg.FesEmbeddedC64ScopeCall) {
+		tag := uint64(eg.FesEmbeddedC64ScopeTag) << 32
+		return [4]uint64{uint64(eg.FesEmbeddedC64ScopeOK), tag, c.bridgeGen, c.macGen}, nil
+	}
+	return c.coreV2CPU.Invoke(req)
+}
+
+func (c *coreV2ScopedBatchCPU) WithCoreV2MediaBatch(base uint64, send func(computer.IO) error) error {
+	c.batches++
+	return send(&coreV2BatchPort{ep: c.ep})
+}
+
+type coreV2BatchPort struct{ ep *fakeCoreV2Endpoint }
+
+func (p *coreV2BatchPort) Read32(off uint32) (uint32, error) { return p.ep.Read32(off) }
+func (p *coreV2BatchPort) Write32(off, val uint32) error     { return p.ep.Write32(off, val) }
+
+func TestCoreV2MediaKeepsScopedMACLiveWithBatch(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	ep := &fakeCoreV2Endpoint{
+		caps: cg.FesCoreCapabilityVideoScanout | cg.FesCoreCapabilityStorageRomLoad | cg.FesCoreCapabilityStorageRemovable,
+		gpi:  cg.FesCoreSignature,
+	}
+	ep.build[0] = 1
+	want := BridgeSnapshot{
+		Owner:            r.f.s.Status().Owner,
+		Generation:       12,
+		ResetMask:        eg.FesEmbeddedBridgeMask &^ (eg.FesEmbeddedBridgeControlMask | scanoutDataBridgeResetBit),
+		MastersContained: false,
+	}
+	baseCPU := &coreV2CPU{reloadCPU: r.f.cpu, ep: ep}
+	scopedCPU := &coreV2ScopedBatchCPU{coreV2CPU: baseCPU, bridgeGen: 12, macGen: 6, owner: want.Owner}
+	port := &computerIO{
+		cpu:              scopedCPU,
+		bridges:          &FirmwareBridges{cpu: scopedCPU},
+		want:             want,
+		coreV2:           true,
+		standardCore:     true,
+		standardScanout:  true,
+		c64MACGeneration: 0,
+		coreV2MediaBatch: scopedCPU,
+	}
+	// Bypass ObserveBridges during OpenCoreV2/Run by setting scoped MAC active after Run.
+	limits := computer.Limits{Timeout: time.Second, MaxPolls: 16, Now: time.Now, Yield: func() {}}
+	v2, err := computer.OpenCoreV2(context.Background(), &coreV2BatchPort{ep: ep}, limits, computer.CoreV2Identity{
+		Minor:        0,
+		Capabilities: ep.caps,
+		Build:        ep.build,
+	})
+	if err != nil {
+		t.Fatalf("OpenCoreV2: %v", err)
+	}
+	if err := v2.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// Verify SwapMedia / EjectMedia with active scoped MAC and coreV2MediaBatch do NOT pause/resume MAC.
+	port.c64MACGeneration = 6
+	lan, controller := newProgramNetwork(t)
+	var macFlaps int
+	lan.stop = func() { macFlaps++ }
+	lan.start = func() { macFlaps++ }
+	if err := controller.Claim(); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ComputerSession{port: port, coreV2: v2}
+	svc := &ProgramService{state: &programService{
+		computer: sess,
+		network:  controller,
+		menu: &programServiceMenu{
+			networkInMenuOnly: true,
+			standardMACReceipt: func() (maccontrol.Receipt, bool) {
+				return maccontrol.Receipt{Owner: want.Owner, Generation: 6, Active: true, Confirmed: true}, true
+			},
+		},
+		limits: limits,
+	}}
+	svc.state.view = ProgramServiceStatus{
+		State:      ProgramRunning,
+		Owner:      want.Owner,
+		Generation: 3,
+		Identity:   fabricmodel.PackageIdentity{ProgrammingProfile: runtimeadmission.DE25CoreV2Profile},
+	}
+	psess := ProgramSession{svc.state, 3}
+	payload := bytes.Repeat([]byte{0xab}, 1024)
+	if err := svc.SwapMedia(context.Background(), psess, 1, "", payload); err != nil {
+		t.Fatalf("live CoreV2 SwapMedia(unit 1) failed: %v", err)
+	}
+	if !ep.mediaCommitted[1] || !bytes.Equal(ep.mediaData[1], payload) {
+		t.Fatalf("unit 1 data mismatch after live SwapMedia")
+	}
+	if err := svc.EjectMedia(context.Background(), psess, 1); err != nil {
+		t.Fatalf("live CoreV2 EjectMedia(unit 1) failed: %v", err)
+	}
+	if !ep.mediaEjected[1] {
+		t.Fatal("expected unit 1 ejected")
+	}
+	if macFlaps != 0 {
+		t.Fatalf("expected 0 MAC pause/resume flaps during live batched CoreV2 media ops, got %d", macFlaps)
+	}
+	if port.c64MACGeneration != 6 {
+		t.Fatalf("expected scoped MAC generation unchanged (6), got %d", port.c64MACGeneration)
+	}
+	if err := port.WithLiveMediaChunkBatch(func(io computer.IO) error {
+		return io.Write32(cg.FesDe25ComputerGpoOffset, cg.FesCoreRequestMask|(cg.FesCoreOpcodeMediaChunk<<24))
+	}); err != nil {
+		t.Fatalf("WithLiveMediaChunkBatch under active scoped MAC failed: %v", err)
+	}
+	if scopedCPU.batches != 1 {
+		t.Fatalf("expected 1 batch call, got %d", scopedCPU.batches)
 	}
 }

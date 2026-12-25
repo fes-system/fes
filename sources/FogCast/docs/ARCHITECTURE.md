@@ -5950,10 +5950,17 @@ on DE10) declare generic operational interfaces (`fes.video.scanout`,
   recognizes active `fes.storage.rom-load` units; `protocol.ControllerPorts`,
   `protocol.KeyboardHIDCapable`, `protocol.MouseRelativeCapable`, `targetclient`,
   and `cmd/mister-agent` accept the generic `fes.input.*` 1.0 interfaces.
-- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`), and
-  FesOS/runtime unit coverage are complete. Exact-head DE25 capabilities/inspect
-  smoke is run on PR #1080; piloting `fes.menu` and a multi-media core bitstream
-  (Quartus Pro 26.3) follows in a subsequent PR per ADR 0008 §5.
+- **Hardware qualification status:** Host, Verilator (`sim-fes-core-mailbox`,
+  `sim-fes-de25-core-pilot`), and FesOS/runtime unit coverage are complete.
+  PR #1080 merged the foundation (`de25-core-v2` capabilities/inspect smoke).
+  The pure-BRAM DE25 Format-6 pilot core `fes.core-pilot`
+  (`boards/de25nano/core_pilot/`, unit-0 `rom-load` cartridge + unit-1
+  `removable` hot-swap disk, `fes.video.overlay`, `fes.input.gamepad`, 48 kHz
+  PCM) is sealed with Quartus Pro 26.3 (package
+  `260c49a54b38c7c8ea69e943214117a92d7d5a88fe5ed941b0952d48436689cd`, build
+  `2e8d8557a0d249b50ff12cf325b55e77`, `all_reported_timing_pass: true`,
+  `unreviewed_failed_rules: 0`, `package_timing_admission: true`). Exact-head
+  DE25 Linux and bare-metal FesOS HIL provenance is recorded on the pilot PR.
 
 An active `de25-mister-shell-v1` package (`protocol.MisterShellActive`) exposes
 the settings of the core's own menu across `POST /v1/session/core-options`

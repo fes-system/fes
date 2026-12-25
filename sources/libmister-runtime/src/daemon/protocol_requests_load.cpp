@@ -8,6 +8,7 @@
 #include "native/ata_disk.hpp"
 #include "native/atari_st_geometry.hpp"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_core.hpp"
 #include "native/generated/fes_de25_ata_paged.hpp"
 #include "native/media_data.hpp"
 
@@ -557,28 +558,48 @@ Error ParseInspectOrLoadCoreRequest(const json::Value& root, const std::string& 
 	if (const auto* initial = Find(root, "initial_media")) {
 		if (operation != "load_core" || initial->type != json::Type::object)
 			return Invalid("initial_media requires a core load and object");
-		const char* keys[] = {"path", "size", "unit", "data_root", "game_id", "base_media_id"};
-		if (!HasOnly(*initial, keys, 6, &error)) return error;
-		const std::string *path = nullptr, *data_root = nullptr, *game = nullptr, *base = nullptr;
-		if (!StringMember(*initial, "path", &path, &error) ||
-			!StringMember(*initial, "data_root", &data_root, &error) ||
-			!StringMember(*initial, "game_id", &game, &error) ||
-			!StringMember(*initial, "base_media_id", &base, &error))
-			return error;
-		if (!Path(*path) || !Path(*data_root) || !PackageID(*base) ||
-			game->empty() || game->size() > 256 ||
-			!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
-			!BoundedInteger(Find(*initial, "size"),
-				native::generated::FesComputerPcxtFloppyBytes,
-				native::generated::FesComputerPcxtFloppyBytes))
-			return Invalid("invalid initial PC/XT disk");
-		if (!IsValidGameSlug(*game))
-			return Invalid("invalid initial disk game identity");
-		parsed->has_initial_media = true;
-		parsed->initial_media.path = *path;
-		parsed->initial_media.data_root = *data_root;
-		parsed->initial_media.size = native::generated::FesComputerPcxtFloppyBytes;
-		parsed->initial_media.binding = {*game, *base, 0};
+		if (Find(*initial, "data_root") == nullptr) {
+			const char* keys[] = {"path", "size", "unit", "base_media_id"};
+			if (!HasOnly(*initial, keys, 4, &error)) return error;
+			const std::string *path = nullptr, *base = nullptr;
+			if (!StringMember(*initial, "path", &path, &error) ||
+				!StringMember(*initial, "base_media_id", &base, &error))
+				return error;
+			const auto* size = Find(*initial, "size");
+			if (!Path(*path) || !PackageID(*base) ||
+				!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
+				!BoundedInteger(size,
+					native::generated::FesCoreMediaMinBytes,
+					native::generated::FesCoreMediaMaxBytes))
+				return Invalid("invalid initial read-only media");
+			parsed->has_initial_media = true;
+			parsed->initial_media.path = *path;
+			parsed->initial_media.size = static_cast<std::uint32_t>(size->integer_value);
+			parsed->initial_media.binding = {"", *base, 0};
+		} else {
+			const char* keys[] = {"path", "size", "unit", "data_root", "game_id", "base_media_id"};
+			if (!HasOnly(*initial, keys, 6, &error)) return error;
+			const std::string *path = nullptr, *data_root = nullptr, *game = nullptr, *base = nullptr;
+			if (!StringMember(*initial, "path", &path, &error) ||
+				!StringMember(*initial, "data_root", &data_root, &error) ||
+				!StringMember(*initial, "game_id", &game, &error) ||
+				!StringMember(*initial, "base_media_id", &base, &error))
+				return error;
+			if (!Path(*path) || !Path(*data_root) || !PackageID(*base) ||
+				game->empty() || game->size() > 256 ||
+				!BoundedInteger(Find(*initial, "unit"), 0, 0) ||
+				!BoundedInteger(Find(*initial, "size"),
+					native::generated::FesComputerPcxtFloppyBytes,
+					native::generated::FesComputerPcxtFloppyBytes))
+				return Invalid("invalid initial PC/XT disk");
+			if (!IsValidGameSlug(*game))
+				return Invalid("invalid initial disk game identity");
+			parsed->has_initial_media = true;
+			parsed->initial_media.path = *path;
+			parsed->initial_media.data_root = *data_root;
+			parsed->initial_media.size = native::generated::FesComputerPcxtFloppyBytes;
+			parsed->initial_media.binding = {*game, *base, 0};
+		}
 	}
 	const std::string* package_path = nullptr;
 	const std::string* package_id = nullptr;

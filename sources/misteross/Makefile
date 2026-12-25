@@ -1230,6 +1230,31 @@ sim-fes-core-mailbox:
 		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
 	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
 
+sim-fes-de25-core-pilot:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-de25-core-pilot/generated
+	@python3 -c 'import pathlib, sys; sys.path.insert(0, "."); from boards.de25nano.spectrum import derive; src = pathlib.Path("boards/de25nano/zx81-hps/fes_de25_computer.v").read_bytes(); out, _ = derive.transport(src); pathlib.Path("build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v").write_bytes(out)'
+	@cp boards/de25nano/zx81-hps/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
+	@cp boards/de25nano/scanout/generated/fes_de25_scanout.vh build/sim/fes-de25-core-pilot/generated/
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_de25_core_pilot_standard -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY -Wno-SYNCASYNCNET \
+		-GBUILD_ID=128\'h0123456789abcdef0011223344556677 \
+		-Ibuild/sim/fes-de25-core-pilot \
+		-Icores/fes-common/generated \
+		-Iboards/de25nano/scanout \
+		--Mdir "$(CURDIR)/build/sim/fes-de25-core-pilot" \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_standard.v \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_video.v \
+		cores/fes-ramtest/rtl/ram_font.v \
+		cores/fes-common/rtl/fes_core_mailbox.v \
+		cores/fes-common/rtl/fes_display_cdc.v \
+		boards/de25nano/shared-rtl/fes_gp_crossing.v \
+		boards/de25nano/shared-rtl/fes_menu_control.v \
+		boards/de25nano/scanout/fes_de25_min_session_display.v \
+		boards/de25nano/scanout/fes_de25_min_scanout.v \
+		build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v \
+		"$(CURDIR)/boards/de25nano/core_pilot/sim/core_pilot_tb.cpp"
+	@build/sim/fes-de25-core-pilot/Vfes_de25_core_pilot_standard
+
 sim-fes-apple2-machine: apple2-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-apple2-machine

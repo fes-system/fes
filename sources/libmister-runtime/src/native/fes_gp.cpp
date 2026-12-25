@@ -1413,9 +1413,9 @@ CoreDriverResult FesGpCoreDriver::SetButtons(const CoreDriverContext&,
 {
 	if (application_ && !gamepad_)
 		return {{ErrorCode::unsupported_interface, "application gamepad is inactive", "input"}, false, ""};
-	// Opcode 3 is KeyboardHid on fes.computer; its controllers use opcode 4.
-	if (home_computer_)
-		return {{ErrorCode::unsupported_interface, "computer gamepad buttons are unavailable", "input"},
+	// Opcode 3 is KeyboardHid on fes.computer and VideoInfo on fes.core; controllers use opcode 4.
+	if (home_computer_ || fes_core_)
+		return {{ErrorCode::unsupported_interface, "legacy gamepad buttons are unavailable", "input"},
 			false, ""};
 	if ((map & ~static_cast<std::uint16_t>(FesGpButtonMask)) != 0)
 		return {{ErrorCode::invalid_request, "FES GP button mask is invalid"}, false, ""};
@@ -2541,7 +2541,7 @@ CoreDriverResult FesGpCoreDriver::Start(const CoreDriverContext&,
 	std::uint64_t deadline)
 {
 	if (stream_pending_) return {Io("incomplete media stream cannot start"), false, ""};
-	if (home_computer_) {
+	if (home_computer_ || fes_core_) {
 		// Native activation may insert an initial library disk before Start.
 		// Release preserves that disk; the first HID snapshot writes every row.
 		hid_rows_known_ = false;
@@ -2551,7 +2551,8 @@ CoreDriverResult FesGpCoreDriver::Start(const CoreDriverContext&,
 			return {{ErrorCode::invalid_request,
 				"machine firmware must be uploaded before execution is released", "firmware"}, false, ""};
 		CoreDriverResult result = Gameplay(
-			static_cast<std::uint16_t>(FesComputerExecutionRelease), deadline);
+			static_cast<std::uint16_t>(fes_core_ ? FesCoreExecutionRelease : FesComputerExecutionRelease),
+			deadline);
 		if (result.error.ok()) reset_held_ = false;
 		result.error = WithPhase(std::move(result.error), "transport");
 		return result;

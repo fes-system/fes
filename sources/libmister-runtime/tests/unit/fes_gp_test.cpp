@@ -3937,10 +3937,13 @@ struct FakeCoreV2Mmio final : mister::native::Mmio {
 	std::array<std::uint16_t, 8> video = {320, 240, 4, 3, 0, 60000, 0, 1};
 	std::uint32_t wall_clock_writes = 0;
 	std::uint32_t last_wall_clock_op = 0;
+	bool exec_held = true;
 	struct Unit {
 		bool present = false, rom_load = false, hot_swap = false, writable = false;
 		std::uint16_t state = 1, epoch = 0;
 		std::uint32_t min = 4, max = 64;
+		std::uint32_t total = 0, received = 0;
+		bool active = false;
 	} units[8]{};
 	mister::Error Read32(std::uint32_t, std::uint32_t* value) override { *value = gpi; return {}; }
 	mister::Error Write32(std::uint32_t, std::uint32_t word) override {
@@ -3970,6 +3973,10 @@ struct FakeCoreV2Mmio final : mister::native::Mmio {
 			} else if (idx >= 16 && idx < 20) {
 				resp = static_cast<std::uint16_t>((caps >> ((idx - 16) * 16)) & 0xffffu);
 			} else { err = true; resp = FesCoreErrorInvalidIndex; }
+		} else if (op == FesCoreOpcodeExecution && idx == 0) {
+			const std::uint16_t arg = static_cast<std::uint16_t>(word & 0xffffu);
+			if (arg > 1) { err = true; resp = FesCoreErrorInvalidArgument; }
+			else exec_held = (arg == 0);
 		} else if (op == FesCoreOpcodeVideoInfo && idx < 8) {
 			resp = video[idx];
 		} else if (op == FesCoreOpcodeMediaInfo && idx < 64) {
@@ -3987,6 +3994,36 @@ struct FakeCoreV2Mmio final : mister::native::Mmio {
 			else if (f == 5) resp = u.state;
 			else if (f == 6) resp = flags;
 			else if (f == 7) resp = u.epoch;
+		} else if (op == FesCoreOpcodeMediaBegin && idx < 32) {
+			auto& u = units[idx / 4];
+			const std::uint32_t w = idx % 4;
+			const std::uint16_t arg = static_cast<std::uint16_t>(word & 0xffffu);
+			if (!u.present) { err = true; resp = FesCoreErrorInvalidIndex; }
+			else if (u.rom_load && !exec_held) { err = true; resp = FesCoreErrorInvalidState; }
+			else if (w == 0) { u.total = arg; }
+			else if (w == 1) { u.total |= std::uint32_t(arg) << 16; }
+			else if (w == 3) { u.active = true; u.received = 0; u.state = FesCoreMediaStateLoading; }
+		} else if (op == FesCoreOpcodeMediaChunk && idx < 32) {
+			auto& u = units[idx / 4];
+			if (!u.present) { err = true; resp = FesCoreErrorInvalidIndex; }
+			else if (u.rom_load && !exec_held) { err = true; resp = FesCoreErrorInvalidState; }
+		} else if (op == FesCoreOpcodeMediaData) {
+			int k = -1;
+			for (int i = 0; i < 8; ++i) if (units[i].active) { k = i; break; }
+			if (k < 0) { err = true; resp = FesCoreErrorInvalidState; }
+			else if (units[k].rom_load && !exec_held) { err = true; resp = FesCoreErrorInvalidState; }
+			else units[k].received = std::min(units[k].total, units[k].received + 2u);
+		} else if (op == FesCoreOpcodeMediaCommit && idx < 8) {
+			auto& u = units[idx];
+			if (!u.present) { err = true; resp = FesCoreErrorInvalidIndex; }
+			else if (u.rom_load && !exec_held) { err = true; resp = FesCoreErrorInvalidState; }
+			else if (!u.active || u.received != u.total) { err = true; resp = FesCoreErrorInvalidState; }
+			else { u.active = false; u.state = FesCoreMediaStateReady; ++u.epoch; }
+		} else if (op == FesCoreOpcodeMediaEject && idx < 8) {
+			auto& u = units[idx];
+			if (!u.present) { err = true; resp = FesCoreErrorInvalidIndex; }
+			else if (u.rom_load && !exec_held) { err = true; resp = FesCoreErrorInvalidState; }
+			else { u.active = false; u.state = FesCoreMediaStateEmpty; ++u.epoch; }
 		} else if (op == FesCoreOpcodeWallClock && idx < FesCoreWallClockWordCount) {
 			last_wall_clock_op = op;
 			++wall_clock_writes;
@@ -4046,6 +4083,25 @@ void TestFesCoreV2IdentifyAndCartridgePlusDisk()
 	when.tm_hour = 12; when.tm_min = 30; when.tm_sec = 0; when.tm_wday = 4;
 	assert(driver.SetWallClock(when, 1000).ok());
 	assert(mmio.wall_clock_writes == FesCoreWallClockWordCount && mmio.last_wall_clock_op == FesCoreOpcodeWallClock);
+	// Legacy SetButtons (opcode 3) must be rejected because opcode 3 is VideoInfo.
+	assert(driver.SetButtons(ctx, 1, 1000).error.code == mister::ErrorCode::unsupported_interface);
+	// Upload unit-0 cartridge while held, release execution, reject live unit-0 swap/eject, hot-swap unit-1.
+	mister::native::ComputerMediaSnapshot cart;
+	assert(cart.PrepareBytes(std::vector<unsigned char>(16, 0x41), clock, 2000).ok());
+	assert(driver.InsertMedia(0, cart, clock, 2000, 1000).ok());
+	assert(mmio.units[0].state == FesCoreMediaStateReady && mmio.units[0].epoch == 1);
+	assert(driver.Start(ctx, 2000).error.ok());
+	assert(!mmio.exec_held);
+	const mister::Error live_insert = driver.InsertMedia(0, cart, clock, 2000, 1000);
+	assert(!live_insert.ok() && mmio.units[0].state == FesCoreMediaStateReady);
+	const mister::Error live_eject = driver.EjectMedia(0, 2000);
+	assert(live_eject.code == mister::ErrorCode::busy && mmio.units[0].state == FesCoreMediaStateReady);
+	mister::native::ComputerMediaSnapshot disk;
+	assert(disk.PrepareBytes(std::vector<unsigned char>(24, 0x42), clock, 2000).ok());
+	assert(driver.InsertMedia(1, disk, clock, 2000, 1000).ok());
+	assert(mmio.units[1].state == FesCoreMediaStateReady && mmio.units[1].epoch == 1);
+	assert(driver.EjectMedia(1, 2000).ok());
+	assert(mmio.units[1].state == FesCoreMediaStateEmpty && mmio.units[1].epoch == 2);
 	// Capability mismatch rejected.
 	mmio.caps |= FesCoreCapabilityInputPointer;
 	driver.BeginSession();

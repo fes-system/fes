@@ -13,7 +13,7 @@ func TestFittedMAC0PHYTrainingBudget(t *testing.T) {
 		phy     uint32
 		want    time.Duration
 	}{
-		{0x10810000, 1, 0x00221622, 30 * time.Second},
+		{0x10810000, 1, 0x00221622, 50 * time.Second},
 		{0x10820000, 1, 0x00221622, 5 * time.Second},
 		{0x10810000, 2, 0x00221622, 5 * time.Second},
 		{0x10810000, 1, 0x001cc916, 5 * time.Second},

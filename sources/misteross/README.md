@@ -204,6 +204,24 @@ fresh fitted input/output-reference review and an independently identical RBF.
 Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
+The `fes.core` 2.0 Format 6 multi-media pilot producer is
+`boards/de25nano/producers/build_core_pilot_package.py`. Invoke it from
+`sources/misteross/` as
+`python3 boards/de25nano/producers/build_core_pilot_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`
+(sharing `build_machine_package.py` and the ZX81 timing/signoff gates; accepts
+`--compile-only`, `--license-file`, and `--package-output`). Host simulation
+runs via `make sim-fes-de25-core-pilot`. Compile outputs are written under
+`build/de25-core_pilot/<build-id>/attempt-*/` (`core.rbf`, `manifest.toml`,
+`build-inputs.json`, `signoff-timing.json`, `build-summary.json`) and the
+sealed Format 6 package is exported to `build/packages/<package-id>/` and
+`build/packages/<package-id>.fcore` (or `--package-output`). This pilot is a
+pure-BRAM (`BOARD_SDRAM = False`, `WINDOW = False`) `de25-core-v2` core with
+unit-0 `rom-load` cartridge (reset-held only), unit-1 `removable` hot-swap
+disk, `fes.video.scanout` 1.0 + `fes.video.overlay` 1.0, `fes.input.gamepad`
+1.0, and `fes.audio.pcm-s16-stereo-48k` 1.0. It is not registered in
+`config/core-library.toml`; misteross stops at the sealed `.fcore`/RBF
+artifact, and DE25 Linux/FesOS hardware qualification remains a separate gate.
+
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. When that option is omitted they
 discover `FES_DE25_QUARTUS_LICENSE_FILE`, a local file named by
