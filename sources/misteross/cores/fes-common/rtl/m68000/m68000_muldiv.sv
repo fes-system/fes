@@ -52,14 +52,19 @@ module m68000_muldiv (
     // that turned out too big after a full run
     wire        late_ovf = div && sgn && (neg_q ? (lo > 16'h8000) : lo[15]);
 
-    assign overflow = div && (state == S_CHECK || late_ovf);
-    assign result   = div ? {rem, quot} : {hi[15:0], lo};
-    assign nzvc     = overflow ? 4'b1010 :
-                      div      ? {quot[15], quot == 16'd0, 2'b00} :
-                                 {result[31], result == 32'd0, 2'b00};
-    assign busy     = !(state == S_END && pause == 3'd0) &&
-                      !(state == S_CHECK && pause == 3'd0 && {1'b0, hi[15:0]} >= {1'b0, oper}) &&
-                      !(state == S_MUL && count == 5'd0);
+    wire        ovf = div && (state == S_CHECK || late_ovf);
+    wire [31:0] res = div ? {rem, quot} : {hi[15:0], lo};
+    // Two steps are at least four clocks apart, so the outputs can be registered.
+    always_ff @(posedge clk) begin
+        overflow <= ovf;
+        result   <= res;
+        nzvc     <= ovf ? 4'b1010 :
+                    div ? {quot[15], quot == 16'd0, 2'b00} :
+                          {res[31], res == 32'd0, 2'b00};
+        busy     <= !(state == S_END && pause == 3'd0) &&
+                    !(state == S_CHECK && pause == 3'd0 && {1'b0, hi[15:0]} >= {1'b0, oper}) &&
+                    !(state == S_MUL && count == 5'd0);
+    end
 
     always_ff @(posedge clk) begin
         if (rst) begin

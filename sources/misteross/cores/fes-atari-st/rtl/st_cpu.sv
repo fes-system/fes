@@ -69,7 +69,9 @@ module st_cpu #(
     // arbitration, the E clock and the bus enables stay unconnected.
     wire unused_e, unused_vma_n, unused_bg_n, unused_data_oe, unused_bus_oe;
     wire reset_instruction, double_fault;
-    m68000 cpu (
+    // The enables are three clocks apart or more (see the check below), which
+    // leaves the two idle clocks that ADDR_REG needs.
+    m68000 #(.ADDR_REG(1)) cpu (
         .clk(clk),
         .rst(reset),
         .clk_en_p(phi1_enable),
@@ -102,7 +104,7 @@ module st_cpu #(
     assign halted_n = !double_fault;
 
     initial begin
-        if (CPU_CLOCK_HZ <= 0 || SYSTEM_CLOCK_HZ < 2 * CPU_CLOCK_HZ)
-            $fatal(1, "st_cpu needs a positive CPU clock and system clock >= twice CPU clock");
+        if (CPU_CLOCK_HZ <= 0 || SYSTEM_CLOCK_HZ < 6 * CPU_CLOCK_HZ)
+            $fatal(1, "st_cpu needs a positive CPU clock and system clock >= six times CPU clock");
     end
 endmodule

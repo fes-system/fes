@@ -4,8 +4,9 @@ The shared Motorola 68000: cycle-accurate, with the original external bus. It wa
 written for the FES Amiga and moved here so that other cores can use it. It
 contains no RTL or microcode from another core.
 
-It has only run in simulation. It has not been through Quartus and has not been
-on a board.
+An Atari ST built with it for the DE25 passed Quartus timing and booted to the
+desktop on a board on 2026-12-25, before the pipeline registers were added. The
+present version has only run in simulation.
 
 ## Using it
 
@@ -15,6 +16,12 @@ other CPU with a 68000 bus can take its place.
 - **Clock.** One `clk` and two enables. `clk_en_p` marks the rising edges of the
   CPU clock and `clk_en_n` the falling ones. They have to alternate; the number
   of `clk` cycles between them is free and may vary.
+- **Fast clocks.** By default the bus address is looked up, added and registered
+  in one `clk`. `ADDR_REG = 1` gives that path three. It needs at least two `clk`
+  cycles without an enable between two enables, and changes nothing at the pins.
+  The other long paths (ALU, flags, conditions, decoder, multiplier results)
+  always have registers in them, because a step leaves them the clocks at any
+  spacing. The Atari ST runs it with `ADDR_REG = 1` at 52.224 MHz.
 - **Bus states.** S0, S2, S4 and S6 start at `clk_en_p`; S1, S3, S5 and S7 at
   `clk_en_n`. Outputs are registered, so they change on the `clk` edge that ends
   the enable. FC is the exception: it changes one `clk` after S0 starts.
@@ -89,10 +96,10 @@ minute. It needs Verilator, a C++ compiler and Python, and passes with Verilator
 
 | Target | What it checks |
 | --- | --- |
-| `lint` | Verilator with all warnings |
+| `lint` | Verilator with all warnings, with `ADDR_REG` 0 and 1 |
 | `sst` | 3,968 vectors out of SingleStepTests: registers, flags, memory, and each bus cycle with its clock |
 | `corner` | 64,762 vectors for operands that random data never has, against a model written from the manuals |
-| `pins` | 47 tests at the pins: waveforms, waits, 6800 cycles, arbitration, bus errors, HALT, reset, interrupts, trace, `STOP`; then all 65,536 opcodes for legality and privilege |
+| `pins` | 47 tests at the pins: waveforms, waits, 6800 cycles, arbitration, bus errors, HALT, reset, interrupts, trace, `STOP`; then all 65,536 opcodes for legality and privilege. All of it with `ADDR_REG` 0 and 1 |
 | `prog` | A compiled C program under random waits, 6800 cycles, interrupts, DMA, retries and HALT. Its results have to match the same program on the host |
 
 The full SingleStepTests set has 317,500 vectors in 132 MB, and all of them
@@ -108,7 +115,7 @@ a time. Six of them could not have any effect. The other 132 all make `test` fai
 
 ## Size
 
-Yosys maps it to about 3,700 LUTs and 650 flip-flops, with the registers in LUT
+Yosys maps it to about 3,700 LUTs and 1,000 flip-flops, with the registers in LUT
 RAM. It uses no block RAM and no DSP, and has no latches or combinational loops.
 That is roughly 2,000 to 2,700 ALMs, or 5% of the DE25's 46,800. The mapping is
 for Cyclone V, because Yosys has none for Agilex 5; only a Quartus fit will give
