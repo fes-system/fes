@@ -129,7 +129,7 @@ release_scope = "v2"
 core_id = "mister.psx"
 origin = "mister-port"
 repo = "https://github.com/fes-system/PSX_MiSTer"
-commit = "ab7c0ba7bf503635ad1da7edcbc9a570c14f5e7a"
+commit = "8bba689377e03dd69433d194fb208e186c50e2c8"
 boards = ["de25-nano"]
 release_scope = "held-back"
 
