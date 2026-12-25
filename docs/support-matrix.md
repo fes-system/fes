@@ -63,6 +63,7 @@ Atari ST is still the only optional recipe (`FES_SKIP_OPTIONAL_CORES`). That fla
 | SH-4 / SH7091 | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/sh4/README.md) |
 | Dreamcast Holly | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/holly/README.md) |
 | `fes_z80_nmos` / `fes_z80_fast` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/z80/README.md) |
+| `fes_68070` (SCC68070) | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/m68070/README.md) |
 | `cpu6502` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/cpu6502/README.md) |
 | `m68000` | Shared | — | — | — | [README](../sources/misteross/cores/fes-common/rtl/m68000/README.md) |
 | TV80 | Shared | — | — | — | [alignment](core-alignment.md) |

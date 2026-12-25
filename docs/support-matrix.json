@@ -1564,6 +1564,51 @@
       "quality_tier": null
     },
     {
+      "id": "m68070",
+      "label": "`fes_68070` (SCC68070)",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/m68070"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer.",
+      "quartus": "No Quartus flow of its own. Quartus Pro compiles it in the unmerged CD-i build.",
+      "features": "Not a system package. The SCC68070: a 68000-compatible CPU written for this part, with its interrupt logic, timer, UART, I²C master and DMA controller. No MMU.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68070`, checked by `make -C sources/misteross sim-fes-m68070`. The CPU ran in lockstep against a reference interpreter. It is written for the CD-i core, which is not in this repository yet.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/m68070/README.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "cpu6502",
       "label": "`cpu6502`",
       "tier": "shared",
