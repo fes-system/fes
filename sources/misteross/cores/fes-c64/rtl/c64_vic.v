@@ -5,8 +5,10 @@
 
 `include "c64_timing.vh"
 
-module c64_vic #(parameter integer NTSC = 0) (
+module c64_vic (
     input  wire        clk_sys,
+    // C64_REGION_*; changes only while reset holds the machine.
+    input  wire [1:0]  region,
     input  wire        phi,
     input  wire [5:0] cycle_clock,
     input  wire [7:0] cpu_bus_data,
@@ -37,21 +39,33 @@ module c64_vic #(parameter integer NTSC = 0) (
     output wire        irq
 );
     // PAL-N shares the 65-cycle bus schedule with NTSC but has PAL video geometry.
-    localparam bit PAL_VIDEO = NTSC == 0 || NTSC == 3;
+    // Every region constant is registered, so no path starts at the setting.
+    reg pal = 1'b1, pal_video = 1'b1, early = 1'b0, cycles65 = 1'b0;
+    reg [6:0] last_phi = 7'd62;
+    reg [8:0] last_line = 9'd311;
+    reg [4:0] first_slot = 5'd9;
+    always @(posedge clk_sys) begin
+        pal <= region == `C64_REGION_PAL;
+        pal_video <= region == `C64_REGION_PAL || region == `C64_REGION_PALN;
+        early <= region == `C64_REGION_EARLY_NTSC;
+        cycles65 <= region == `C64_REGION_NTSC || region == `C64_REGION_PALN;
+        last_phi <= `C64_CYCLES_PER_LINE(region) - 7'd1;
+        last_line <= `C64_LINES_PER_FRAME(region) - 9'd1;
+        first_slot <= `C64_SPRITE_SLOT_AT_CYCLE1(region);
+    end
     reg [7:0] regs [0:46];
-    localparam CYCLE_BITS = `C64_CYCLE_BITS(NTSC);
-    localparam [8:0] LAST_LINE = `C64_LINES_PER_FRAME(NTSC) - 1;
-    reg [CYCLE_BITS-1:0] phi_div;
+    reg [6:0] phi_div;
+    reg [4:0] sprite_slot;
     reg raster_fired;
     wire [8:0] raster_compare = {regs[6'h11][7], regs[6'h12]};
-    wire line_end = phi && phi_div == `C64_CYCLES_PER_LINE(NTSC) - 1;
-    wire [8:0] next_raster = raster == LAST_LINE ? 9'd0 : raster + 9'd1;
+    wire line_end = phi && phi_div == last_phi;
+    wire [8:0] next_raster = raster == last_line ? 9'd0 : raster + 9'd1;
     // The R8 guest raster counter still reads 262 on the first cycle after
     // the beam wraps. VICE x64sc's vicii_cycle_start_of_frame clears it on
     // cycle 2. The dot/capture coordinates continue from cycle 1 as usual.
     reg hold_last_line;
-    wire [8:0] guest_raster = hold_last_line ? LAST_LINE : raster;
-    wire guest_line_end = (line_end && (!NTSC || next_raster != 0)) ||
+    wire [8:0] guest_raster = hold_last_line ? last_line : raster;
+    wire guest_line_end = (line_end && (pal || next_raster != 0)) ||
         (phi && hold_last_line);
     wire compare_write = cs && we && (addr == 6'h11 || addr == 6'h12);
     wire [8:0] written_compare = addr == 6'h11 ? {din[7], regs[6'h12]} :
@@ -91,6 +105,7 @@ module c64_vic #(parameter integer NTSC = 0) (
             raster <= 9'd0;
             hold_last_line <= 1'b0;
             phi_div <= 0;
+            sprite_slot <= first_slot;
             raster_fired <= 1'b0;
             for (i = 0; i < 47; i = i + 1) regs[i] <= 8'h00;
             regs[6'h11] <= 8'h1B;
@@ -101,7 +116,7 @@ module c64_vic #(parameter integer NTSC = 0) (
         end else begin
             if (we && cs && addr <= 6'h2E && addr != 6'h19 && addr != 6'h13 && addr != 6'h14 && addr != 6'h1e && addr != 6'h1f)
                 regs[addr] <= din;
-            if (phi) hold_last_line <= NTSC && line_end && next_raster == 0;
+            if (phi) hold_last_line <= !pal && line_end && next_raster == 0;
             if (guest_line_end) raster_fired <= 1'b0;
             if (raster_event) begin
                 raster_fired <= 1'b1;
@@ -111,6 +126,9 @@ module c64_vic #(parameter integer NTSC = 0) (
                 raster <= next_raster;
             end else if (phi)
                 phi_div <= phi_div + 1'b1;
+            // The slot of the cycle after this Phi; 31 is idle.
+            if (phi) sprite_slot <= phi_div == (pal ? 7'd53 : 7'd54) ? 5'd0 :
+                sprite_slot == 5'd31 ? 5'd31 : sprite_slot + 5'd1;
         end
     end
 
@@ -120,30 +138,31 @@ module c64_vic #(parameter integer NTSC = 0) (
     // NTSC uses VICE data/C64/pepto-ntsc-sony.vpl (Sony CXA2025AS US decoder).
     // Fixed RGB reference only; composite chroma/scanline effects are not applied.
     function automatic [23:0] palette;
+        input ntsc;
         input [3:0] index;
         begin
             case (index)
                 4'h0: palette = 24'h000000;
                 4'h1: palette = 24'hFFFFFF;
-                4'h2: palette = !PAL_VIDEO ? 24'h7C352B : 24'h813338;
-                4'h3: palette = !PAL_VIDEO ? 24'h5AA6B1 : 24'h75CEC8;
-                4'h4: palette = !PAL_VIDEO ? 24'h694185 : 24'h8E3C97;
-                4'h5: palette = !PAL_VIDEO ? 24'h5D8643 : 24'h56AC4D;
-                4'h6: palette = !PAL_VIDEO ? 24'h212E78 : 24'h2E2C9B;
-                4'h7: palette = !PAL_VIDEO ? 24'hCFBE6F : 24'hEDF171;
-                4'h8: palette = !PAL_VIDEO ? 24'h894A26 : 24'h8E5029;
-                4'h9: palette = !PAL_VIDEO ? 24'h5B3300 : 24'h553800;
-                4'hA: palette = !PAL_VIDEO ? 24'hAF6459 : 24'hC46C71;
-                4'hB: palette = !PAL_VIDEO ? 24'h434343 : 24'h4A4A4A;
-                4'hC: palette = !PAL_VIDEO ? 24'h6B6B6B : 24'h7B7B7B;
-                4'hD: palette = !PAL_VIDEO ? 24'hA0CB84 : 24'hA9FF9F;
-                4'hE: palette = !PAL_VIDEO ? 24'h5665B3 : 24'h706DEB;
-                default: palette = !PAL_VIDEO ? 24'h959595 : 24'hB2B2B2;
+                4'h2: palette = ntsc ? 24'h7C352B : 24'h813338;
+                4'h3: palette = ntsc ? 24'h5AA6B1 : 24'h75CEC8;
+                4'h4: palette = ntsc ? 24'h694185 : 24'h8E3C97;
+                4'h5: palette = ntsc ? 24'h5D8643 : 24'h56AC4D;
+                4'h6: palette = ntsc ? 24'h212E78 : 24'h2E2C9B;
+                4'h7: palette = ntsc ? 24'hCFBE6F : 24'hEDF171;
+                4'h8: palette = ntsc ? 24'h894A26 : 24'h8E5029;
+                4'h9: palette = ntsc ? 24'h5B3300 : 24'h553800;
+                4'hA: palette = ntsc ? 24'hAF6459 : 24'hC46C71;
+                4'hB: palette = ntsc ? 24'h434343 : 24'h4A4A4A;
+                4'hC: palette = ntsc ? 24'h6B6B6B : 24'h7B7B7B;
+                4'hD: palette = ntsc ? 24'hA0CB84 : 24'hA9FF9F;
+                4'hE: palette = ntsc ? 24'h5665B3 : 24'h706DEB;
+                default: palette = ntsc ? 24'h959595 : 24'hB2B2B2;
             endcase
         end
     endfunction
 
-    wire [CYCLE_BITS-1:0] native_cycle = phi_div + 1'b1;
+    wire [6:0] native_cycle = phi_div + 1'b1;
     wire first_phase = cycle_clock == 0;
     wire second_phase = cycle_clock == 26;
     wire fetch_sample = cycle_clock == 4 || cycle_clock == 30;
@@ -162,7 +181,7 @@ module c64_vic #(parameter integer NTSC = 0) (
     wire [9:0] native_color_address;
     wire [7:0] native_glyph, native_matrix;
     wire [3:0] native_color;
-    c64_vic_fetch #(.NTSC(NTSC)) fetch (
+    c64_vic_fetch fetch (
         .clk(clk_sys),.reset(reset),.first_phase(first_phase),.second_phase(second_phase),
         .sample(fetch_sample),.raster(raster),.cycle(native_cycle),.d011(d011),.d018(d018),
         .bank(bank),.cpu_data(cpu_bus_data),.ram_data(ram_data),.color_data(color_video_q),
@@ -171,9 +190,9 @@ module c64_vic #(parameter integer NTSC = 0) (
         .graphics_data(native_glyph),.graphics_matrix(native_matrix),.graphics_color(native_color),
         .vc(),.vcbase(),.rc(),.display()
     );
-    c64_vic_sprite_fetch #(.NTSC(NTSC)) sprites (
+    c64_vic_sprite_fetch sprites (
         .clk(clk_sys),.reset(reset),.phi1(first_phase),.phi2(second_phase),
-        .cycle(native_cycle),.raster(raster),.enabled(regs[6'h15]),.expanded(regs[6'h17]),
+        .cycle(native_cycle),.schedule(sprite_slot),.raster(raster),.enabled(regs[6'h15]),.expanded(regs[6'h17]),
         .ypos(sprite_y),.expansion_write(cs&&we&&addr==6'h17),.expansion_value(din),
         .other_ba_n(matrix_ba_n),.sample(fetch_sample),.ram_data(ram_data),
         .cpu_data(cpu_bus_data),.d018(d018),.bank(bank),.request(sprite_request),
@@ -191,34 +210,44 @@ module c64_vic #(parameter integer NTSC = 0) (
     reg [7:0] next_glyph, next_matrix, glyph, matrix;
     reg [3:0] next_color, cell_color;
     reg frame_started, vertical_border, set_vertical_border, main_border;
-    reg [2:0] subpixel;
+    reg [2:0] subpixel = 3'd0;
     // Each dot is prepared one SYS edge before its strobe. Keep dot 4
     // aligned with the shared second bus phase at SYS26 in both models.
-    localparam DOT1_PREP = NTSC ? 6 : 7;
-    localparam DOT3_PREP = NTSC ? 19 : 20;
-    localparam DOT5_PREP = NTSC ? 32 : 33;
-    localparam DOT6_PREP = NTSC ? 38 : 39;
-    localparam DOT7_PREP = NTSC ? 45 : 46;
-    reg pixel_strobe;
-    always @* begin
-        pixel_strobe=1; subpixel=0;
-        case(cycle_clock)
-            1:subpixel=0; DOT1_PREP+1:subpixel=1; 14:subpixel=2; DOT3_PREP+1:subpixel=3;
-            27:subpixel=4; DOT5_PREP+1:subpixel=5; DOT6_PREP+1:subpixel=6; DOT7_PREP+1:subpixel=7;
-            default:pixel_strobe=0;
+    // The odd dots and dot 6 come one SYS edge later in PAL's longer cycle.
+    // {dot, prepared} of a clock within the cycle; the strobe is the
+    // preparation one edge later.
+    function automatic [3:0] dot_prepare(input pal_cycle, input [5:0] clock);
+        case({clock,pal_cycle})
+            {6'd0,1'b0},{6'd0,1'b1}: dot_prepare={3'd0,1'b1};
+            {6'd6,1'b0},{6'd7,1'b1}: dot_prepare={3'd1,1'b1};
+            {6'd13,1'b0},{6'd13,1'b1}: dot_prepare={3'd2,1'b1};
+            {6'd19,1'b0},{6'd20,1'b1}: dot_prepare={3'd3,1'b1};
+            {6'd26,1'b0},{6'd26,1'b1}: dot_prepare={3'd4,1'b1};
+            {6'd32,1'b0},{6'd33,1'b1}: dot_prepare={3'd5,1'b1};
+            {6'd38,1'b0},{6'd39,1'b1}: dot_prepare={3'd6,1'b1};
+            {6'd45,1'b0},{6'd46,1'b1}: dot_prepare={3'd7,1'b1};
+            default: dot_prepare=4'd0;
         endcase
-    end
+    endfunction
+    wire dot7_prepare = cycle_clock == (pal ? 6'd46 : 6'd45);
+    // The strobe is a register, so the sprite pixel chain starts at a flip-flop
+    // and not at the cycle decode.
+    reg pixel_prepare;
+    reg [2:0] prepare_dot;
+    always @* {prepare_dot,pixel_prepare} = dot_prepare(pal, cycle_clock);
+    reg pixel_strobe = 1'b0;
+    always @(posedge clk_sys) {subpixel,pixel_strobe} <= {prepare_dot,pixel_prepare};
     // The NTSC lower border spans raster wrap. R56A includes line 12; R8 ends at 11.
-    localparam integer CAPTURE_WRAP_LINES = NTSC == 2 ? 13 : (!PAL_VIDEO ? 12 : 0);
-    wire native_frame_start = first_phase && raster == CAPTURE_WRAP_LINES && native_cycle == 1;
+    wire [3:0] capture_wrap_lines = early ? 4'd13 : pal_video ? 4'd0 : 4'd12;
+    wire native_frame_start = first_phase && raster == capture_wrap_lines && native_cycle == 1;
     wire lower_edge = raster == (d011[3] ? `C64_BORDER_BOTTOM_25 : `C64_BORDER_BOTTOM_24);
     wire upper_edge = raster == (d011[3] ? `C64_BORDER_TOP_25 : `C64_BORDER_TOP_24) && d011[4];
     // Sample each border transition one SYS edge before its dot strobe.
     // CSEL1 edges are X24/344; CSEL0 edges are X31/335.
     wire left_edge = native_cycle == `C64_BORDER_LEFT_CYCLE &&
-        (regs[6'h16][3] ? first_phase : cycle_clock == DOT7_PREP);
+        (regs[6'h16][3] ? first_phase : dot7_prepare);
     wire right_edge = regs[6'h16][3] ? (first_phase && native_cycle == `C64_BORDER_RIGHT_40) :
-        (cycle_clock == DOT7_PREP && native_cycle == `C64_BORDER_RIGHT_38);
+        (dot7_prepare && native_cycle == `C64_BORDER_RIGHT_38);
     always @(posedge clk_sys) begin
         if(reset)begin
             frame_started<=0; vertical_border<=1;set_vertical_border<=1;main_border<=1;
@@ -287,32 +316,20 @@ module c64_vic #(parameter integer NTSC = 0) (
     // Explicit bit decodes keep the prepared events in logic rather than a ROM.
     wire [7:0] pointer_event,row_event;
     for(genvar n=0;n<8;n=n+1)begin : sprite_cycle_events
-        localparam [CYCLE_BITS-1:0] POINTER_CYCLE = `C64_SPRITE_POINTER(NTSC,n);
-        localparam [CYCLE_BITS-1:0] ROW_CYCLE = `C64_SPRITE_ROW(NTSC,n);
-        assign pointer_event[n]=native_cycle==POINTER_CYCLE;
-        assign row_event[n]=native_cycle==ROW_CYCLE;
+        assign pointer_event[n]=sprite_slot==5'(3+2*n);
+        assign row_event[n]=sprite_slot==5'(4+2*n);
     end
     // Prepare the predictable beam coordinate and sprite cycle events one SYS
     // edge before each dot. Guest-controlled inputs retain their dot sampling.
-    reg pixel_prepare;
-    reg [2:0] prepare_dot;
-    always @* begin
-        pixel_prepare=1; prepare_dot=0;
-        case(cycle_clock)
-            0:prepare_dot=0; DOT1_PREP:prepare_dot=1; 13:prepare_dot=2; DOT3_PREP:prepare_dot=3;
-            26:prepare_dot=4; DOT5_PREP:prepare_dot=5; DOT6_PREP:prepare_dot=6; DOT7_PREP:prepare_dot=7;
-            default:pixel_prepare=0;
-        endcase
-    end
     // x64sc uses bits 8:3 of the Phi1 X coordinate as the sprite trigger
     // group. The 6567R8 has 65 cycles and 64 distinct groups: both cycles
     // 62 and 63 select X=384..391 before the counter advances again.
-    localparam [8:0] LINE_START_X = NTSC == 2 ? 9'd412 : (NTSC ? 9'd408 : 9'd400);
-    wire [CYCLE_BITS-1:0] beam_cycle = (NTSC == 1 || NTSC == 3) && native_cycle >= 63 ?
+    wire [8:0] line_start_x = early ? 9'd412 : pal ? 9'd400 : 9'd408;
+    wire [6:0] beam_cycle = cycles65 && native_cycle >= 63 ?
         native_cycle - 1'b1 : native_cycle;
     wire [8:0] prepare_x = native_cycle >= `C64_X_ZERO_CYCLE ?
         9'((beam_cycle - `C64_X_ZERO_CYCLE)*8) + {6'd0,prepare_dot} :
-        LINE_START_X + 9'((native_cycle-1)*8) + {6'd0,prepare_dot};
+        line_start_x + 9'((native_cycle-1)*8) + {6'd0,prepare_dot};
     reg [8:0] sprite_dot_x_q;
     reg [7:0] sprite_pointer_q, sprite_row_q;
     reg sprite_pending_update_q;
@@ -320,13 +337,13 @@ module c64_vic #(parameter integer NTSC = 0) (
         if(reset)begin
             sprite_dot_x_q<=0;
             // Cycle 1 fetches sprite 3's pointer on PAL and row on NTSC.
-            sprite_pointer_q <= (NTSC == 1 || NTSC == 3) ? 0 : 8'h08;
-            sprite_row_q <= (NTSC == 1 || NTSC == 3) ? 8'h08 : 0;
+            sprite_pointer_q <= cycles65 ? 8'h00 : 8'h08;
+            sprite_row_q <= cycles65 ? 8'h08 : 8'h00;
             sprite_pending_update_q<=0;
         end else if(pixel_prepare)begin
             sprite_dot_x_q<=prepare_x;
             sprite_pointer_q<=pointer_event; sprite_row_q<=row_event;
-            sprite_pending_update_q<=native_cycle==`C64_SPRITE_POINTER(NTSC,0);
+            sprite_pending_update_q<=sprite_slot==3;
         end
     end
     // Final DMA byte is sampled at SYS30, after dot4 (SYS27).
@@ -344,14 +361,14 @@ module c64_vic #(parameter integer NTSC = 0) (
     // VICE's normal border window for the 6567R8 is 384 x 247. Raster
     // lines 28..262 followed by 0..11 form one contiguous picture.
     // See vice/src/viciisc/vicii-timing.h, VICII_NTSC_NORMAL_*.
-    localparam integer CAPTURE_FIRST_LINE = !PAL_VIDEO ? 28 : `C64_PAL_CAPTURE_FIRST_LINE;
-    wire wrapped_line = !PAL_VIDEO && raster < CAPTURE_WRAP_LINES;
-    wire visible_line = wrapped_line || (raster >= CAPTURE_FIRST_LINE &&
-        (!PAL_VIDEO || raster <= `C64_PAL_CAPTURE_LAST_LINE));
+    wire [8:0] capture_first_line = pal_video ? `C64_PAL_CAPTURE_FIRST_LINE : 28;
+    wire wrapped_line = raster < capture_wrap_lines;
+    wire visible_line = wrapped_line || (raster >= capture_first_line &&
+        (!pal_video || raster <= `C64_PAL_CAPTURE_LAST_LINE));
     wire visible_native = visible_line && native_cycle >= `C64_CAPTURE_FIRST_CYCLE &&
         native_cycle <= `C64_CAPTURE_LAST_CYCLE;
-    wire [8:0] native_y = wrapped_line ? 9'(raster + `C64_LINES_PER_FRAME(NTSC) - CAPTURE_FIRST_LINE) :
-                                         9'(raster - CAPTURE_FIRST_LINE);
+    wire [8:0] native_y = raster + (!wrapped_line ? 9'd0 - capture_first_line :
+        early ? 9'd234 : 9'd235);
     wire [8:0] write_x=9'((native_cycle-`C64_CAPTURE_FIRST_CYCLE)*8)+{6'd0,subpixel};
     wire [16:0] write_address=17'(native_y*384)+{8'd0,write_x};
 
@@ -399,12 +416,14 @@ module c64_vic #(parameter integer NTSC = 0) (
     reg [10:0] hpos=0,hpos_d=0,hpos_q=0;
     reg [9:0] vpos=0,vpos_d=0,vpos_q=0;
     reg [2:0] xphase=0;
-    // Source rows per 720p active line, reduced to the smallest integers.
-    // Both NTSC revisions capture 247 source rows; PAL remains at 17.
-    localparam integer Y_NUM = !PAL_VIDEO ? 247 : 17;
-    localparam integer Y_DEN = !PAL_VIDEO ? 720 : 45;
-    localparam integer Y_BITS = $clog2(Y_DEN);
-    reg [Y_BITS-1:0] yphase=0;
+    // Source rows per 720 active lines.
+    // Both NTSC revisions capture 247 source rows, PAL and PAL-N 272.
+    // The region is static while the picture runs.
+    (* async_reg = "true" *) reg [1:0] ntsc_sync=0;
+    always @(posedge pixel_clk) ntsc_sync<={ntsc_sync[0],!pal_video};
+    wire ntsc_pixel=ntsc_sync[1];
+    wire [9:0] y_rows=ntsc_pixel ? 10'd247 : 10'd272;
+    reg [9:0] yphase=0;
     reg [8:0] display_x=0,display_y=0;
     wire [16:0] read_address=17'(display_y*384)+{8'd0,display_x};
     wire [3:0] frame_color;
@@ -427,11 +446,11 @@ module c64_vic #(parameter integer NTSC = 0) (
         if(hpos==0)begin
             if(vpos==0)begin yphase<=0;display_y<=0;end
             else if(vpos>0&&vpos<720)begin
-                if (yphase >= Y_BITS'(Y_DEN-Y_NUM)) begin
-                    yphase <= yphase - Y_BITS'(Y_DEN-Y_NUM);
+                if (yphase >= 10'd720 - y_rows) begin
+                    yphase <= yphase - (10'd720 - y_rows);
                     display_y <= display_y + 1'b1;
                 end else
-                    yphase <= yphase + Y_BITS'(Y_NUM);
+                    yphase <= yphase + y_rows;
             end
         end
     end
@@ -439,6 +458,6 @@ module c64_vic #(parameter integer NTSC = 0) (
     assign hsync=hpos_q>=1390&&hpos_q<1430;
     assign vsync=vpos_q>=725&&vpos_q<730;
     wire text_window=hpos_q>=160&&hpos_q<1120;
-    wire [23:0] rgb=!de?24'd0:(text_window?palette(frame_color):24'd0);
+    wire [23:0] rgb=!de?24'd0:(text_window?palette(ntsc_pixel,frame_color):24'd0);
     assign red=rgb[23:16];assign green=rgb[15:8];assign blue=rgb[7:0];
 endmodule

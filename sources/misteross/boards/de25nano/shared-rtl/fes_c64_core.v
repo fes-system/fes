@@ -2,9 +2,10 @@
 `include "fes_computer.vh"
 `include "c64_bus.vh"
 // Commodore 64 machine, control and media for a board without linked ROM
-// lanes (fes.computer 1.0 with
+// lanes (fes.computer 1.1 with
 // fes.fabric.firmware-upload). The machine sources are the DE10 core's; this
-// replaces its shell. clk_sys is the machine's 52.224 MHz. The 36 KiB of
+// replaces its shell. The fes.machine.model setting chooses the machine: bits
+// [1:0] are the video region (C64_REGION_*) and bit [2] fits the MOS8580. clk_sys is the machine's 52.224 MHz. The 36 KiB of
 // firmware arrives through the mailbox front end before execution can be
 // released. The D64 uses the board SDRAM through the media port. Both
 // cartridge sockets are vacant. The machine hands its pixel-clock picture
@@ -29,6 +30,8 @@ module fes_c64_core #(
     output wire [8:0] raw_pixel_y,
     output wire [3:0] raw_pixel_color,
     output wire raw_frame_done,
+    // 1 for the 247-line, NTSC-colored picture; 0 for the 272-line PAL one.
+    output reg raw_ntsc = 1'b0,
 `endif
     output wire signed [15:0] audio_sample,
     output wire display_request,
@@ -69,9 +72,14 @@ module fes_c64_core #(
     wire [15:0] media_write_data;
     wire [1:0] media_write_enable, unit0_state;
     wire media_write_ready;
+    wire storage_request, storage_response_valid, storage_response_error, execution_accepted;
+    wire [6:0] storage_opcode;
+    wire [7:0] storage_index;
+    wire [15:0] storage_argument, storage_response_data;
+    wire [3:0] model;
     fes_computer_mailbox_core #(
         .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_C64_DISK(1),
-        .ENABLE_SESSION_DISPLAY(1),
+        .ENABLE_SESSION_DISPLAY(1), .ENABLE_PERSISTENCE(1), .ENABLE_MACHINE_MODEL(1),
 `ifdef FES_DE25_NATIVE_C64
         .ENABLE_HPS_DDR_WINDOW(0),
 `else
@@ -100,10 +108,24 @@ module fes_c64_core #(
         .display_response_error(display_response_error),
         .display_response_data(display_response_data),
         .display_quiesced(display_quiesced),
-        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
-        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
-        .execution_accepted()
+        .storage_request(storage_request), .storage_opcode(storage_opcode),
+        .storage_index(storage_index), .storage_argument(storage_argument),
+        .storage_response_valid(storage_response_valid),
+        .storage_response_error(storage_response_error),
+        .storage_response_data(storage_response_data),
+        .execution_accepted(execution_accepted)
     );
+    // Values are named in cores/fes-c64/fes/options.json.
+    fes_machine_model #(.MODEL_MAX(4'd5), .MEMORY_MAX(4'd0)) settings (
+        .clk(clk_sys), .exec_reset(exec_reset), .execution_accepted(execution_accepted),
+        .request(storage_request), .opcode(storage_opcode), .index(storage_index),
+        .argument(storage_argument), .response_valid(storage_response_valid),
+        .response_error(storage_response_error), .response_data(storage_response_data),
+        .model(model), .memory()
+    );
+`ifndef FES_DE25_NATIVE_C64
+    always @(posedge clk_sys) raw_ntsc <= model[1:0] == 2'd1 || model[1:0] == 2'd2;
+`endif
 
     wire disk_fetch, disk_fetch_ready;
     wire [17:0] disk_addr;
@@ -137,6 +159,7 @@ module fes_c64_core #(
     /* verilator lint_off PINCONNECTEMPTY */
     c64_machine machine (
         .clk_sys(clk_sys), .reset(machine_reset),
+        .region(model[1:0]), .sid_8580(model[2]),
         .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
         .disk_addr(disk_addr), .disk_byte(disk_byte),
         .disk_fetch(disk_fetch), .disk_fetch_ready(disk_fetch_ready),

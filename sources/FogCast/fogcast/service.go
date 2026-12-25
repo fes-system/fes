@@ -272,6 +272,8 @@ type Service struct {
 	selectedTargetRepairAllowed bool
 	lifecycleOnce               sync.Once
 	lifecycleAdmission          chan struct{}
+	healthFlightMu              sync.Mutex
+	healthFlights               map[string]*healthFlight
 	executionMu                 sync.Mutex
 	closeOnce                   sync.Once
 	catalogCloseOnce            sync.Once

@@ -106,6 +106,7 @@ type computerIO struct {
 	standardCore     bool
 	standardScanout  bool
 	misterShell      bool
+	coreV2           bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
@@ -114,6 +115,7 @@ type computerIO struct {
 	romBatch            spectrumROMBatchPlatform
 	mediaBatch          heldMediaBatchPlatform
 	liveMediaBatch      liveMediaBatchPlatform
+	coreV2MediaBatch    coreV2MediaBatchPlatform
 	inputBatch          inputBatchPlatform
 	sessionDisplayBatch sessionDisplayBatchPlatform
 	misterShellBatch    misterShellBatchPlatform
@@ -130,6 +132,10 @@ type heldMediaBatchPlatform interface {
 
 type liveMediaBatchPlatform interface {
 	WithLiveMediaBatch(uint64, func(computer.IO) error) error
+}
+
+type coreV2MediaBatchPlatform interface {
+	WithCoreV2MediaBatch(uint64, func(computer.IO) error) error
 }
 
 type inputBatchPlatform interface {
@@ -166,6 +172,12 @@ func (c *computerIO) WithSessionDisplayBatch(send func(computer.IO) error) error
 }
 
 func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withBatch(false, send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.mediaBatch == nil {
 		return send(c)
 	}
@@ -173,6 +185,12 @@ func (c *computerIO) WithMediaChunkBatch(send func(computer.IO) error) error {
 }
 
 func (c *computerIO) WithLiveMediaChunkBatch(send func(computer.IO) error) error {
+	if c.coreV2 {
+		if c.coreV2MediaBatch == nil {
+			return send(c)
+		}
+		return c.withDataBatch(send, c.coreV2MediaBatch.WithCoreV2MediaBatch)
+	}
 	if c.liveMediaBatch == nil {
 		return errors.New("native fabric: live C64 media batch unavailable")
 	}
@@ -288,7 +306,11 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 	}
 	c.lastTiming = computer.AccessTiming{Offset: offset, Write: write}
 	start := now()
-	if c.c64MACGeneration != 0 && (c.closing || write && !c64LiveMailboxWord(value)) {
+	liveWord := c64LiveMailboxWord(value)
+	if c.coreV2 {
+		liveWord = coreV2LiveMailboxWord(value)
+	}
+	if c.c64MACGeneration != 0 && (c.closing || write && !liveWord) {
 		return 0, errors.New("native C64: operation requires the contained computer aperture")
 	}
 	err := c.observeAperture()
@@ -461,7 +483,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell}}
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: standardCore, standardScanout: standardScanout, misterShell: isMisterShell, coreV2: isCoreV2}}
 	if binding.program != nil && binding.program.dreamcast {
 		if s.dreamcast, err = identifyDreamcast(s.port, m.BuildID); err != nil {
 			_, cleanup := s.Close(ctx)
@@ -508,6 +530,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if isMisterShell {
 		s.mister, err = mistershell.Open(ctx, s.port, limits, m.Minor)
 	} else if isCoreV2 {
+		s.port.coreV2MediaBatch, _ = cpu.(coreV2MediaBatchPlatform)
 		var buildV2 [16]byte
 		copy(buildV2[:], build)
 		s.coreV2, err = computer.OpenCoreV2(ctx, s.port, limits, computer.CoreV2Identity{

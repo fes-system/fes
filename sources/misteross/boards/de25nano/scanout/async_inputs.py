@@ -250,6 +250,7 @@ def bindings(directory, *, retained_source_inputs=None):
                  'fes.c64': ('computer', 'boards/de25nano/producers/build_c64_package.py'),
                  'fes.pcxt-dos': ('computer', 'boards/de25nano/producers/build_pcxt_package.py'),
                  'fes.ramtest': ('computer', 'boards/de25nano/producers/build_ramtest_package.py'),
+                 'fes.core-pilot': ('computer', 'boards/de25nano/producers/build_core_pilot_package.py'),
                  }.get(params['core_id']) or _family_selection(params['core_id'])
     if mister_port(params):
         selection = ('computer', MISTER_PORT_RECIPE)
@@ -259,7 +260,7 @@ def bindings(directory, *, retained_source_inputs=None):
     profile = 'standard_zx81' if params.get('standard_core') is True else selection[0]
     inputs = json.loads((hps / 'inputs.json').read_text())
     if profile == 'standard_zx81':
-        require((fields['parameters'].get('programming_profile') == 'de25-linux-computer-v1' or
+        require((fields['parameters'].get('programming_profile') in ('de25-linux-computer-v1', 'de25-core-v2') or
                  native_upload_shell(fields['parameters']) or mister_port(fields['parameters'])) and
                 inputs['scanout']['build_identity_scheme'] == 'canonical-standard-computer-v2' and
                 inputs['scanout']['build_id'] == build_identity(record), 'standard profile/scanout identity mismatch')

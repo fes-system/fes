@@ -204,6 +204,24 @@ fresh fitted input/output-reference review and an independently identical RBF.
 Compile-only retains an unadmitted candidate; native catalog acceptance remains
 separate. The standalone BRAM maintenance recipe remains diagnostic.
 
+The `fes.core` 2.0 Format 6 multi-media pilot producer is
+`boards/de25nano/producers/build_core_pilot_package.py`. Invoke it from
+`sources/misteross/` as
+`python3 boards/de25nano/producers/build_core_pilot_package.py --quartus-root <quartus-pro-26.3> --vendor-archive <de25-vendor-archive>`
+(sharing `build_machine_package.py` and the ZX81 timing/signoff gates; accepts
+`--compile-only`, `--license-file`, and `--package-output`). Host simulation
+runs via `make sim-fes-de25-core-pilot`. Compile outputs are written under
+`build/de25-core_pilot/<build-id>/attempt-*/` (`core.rbf`, `manifest.toml`,
+`build-inputs.json`, `signoff-timing.json`, `build-summary.json`) and the
+sealed Format 6 package is exported to `build/packages/<package-id>/` and
+`build/packages/<package-id>.fcore` (or `--package-output`). This pilot is a
+pure-BRAM (`BOARD_SDRAM = False`, `WINDOW = False`) `de25-core-v2` core with
+unit-0 `rom-load` cartridge (reset-held only), unit-1 `removable` hot-swap
+disk, `fes.video.scanout` 1.0 + `fes.video.overlay` 1.0, `fes.input.gamepad`
+1.0, and `fes.audio.pcm-s16-stereo-48k` 1.0. It is not registered in
+`config/core-library.toml`; misteross stops at the sealed `.fcore`/RBF
+artifact, and DE25 Linux/FesOS hardware qualification remains a separate gate.
+
 Both canonical DE25 producers accept `--license-file /absolute/license.dat`
 for an existing local Quartus license. When that option is omitted they
 discover `FES_DE25_QUARTUS_LICENSE_FILE`, a local file named by
@@ -336,11 +354,11 @@ The ZX81 family's registered lock is `cores/fes-zx81/quartus.lock`
 target provisions `cores/fes-zx81/toolchain.lock`, which supplies the pinned
 Mistral ROM database that producer reads and the advisory nextpnr shell and
 carts. Menu and the advisory ZX81 lane pin nextpnr `1eecf877`, Pong's lock pins `552ba246`, and
-RISC-V's `8f453ebc`, so each has its own slot. Apple II, Atari ST and C64 use
+RISC-V's `8f453ebc`, so each has its own slot. Apple II and Atari ST use
 nextpnr `5fe55f3d` from nextpnr #276; their shell validators require that
-producer pin's exact F0/F1 `$ROUTETHRU` map. Apple II and C64 share one slot,
-while the Atari ST lock has its own. Spectrum uses nextpnr main `bd7a1c0d`,
-which contains #276 as merged, and has its own slot. Coleco has its own slot
+producer pin's exact F0/F1 `$ROUTETHRU` map. Each lock has its own slot.
+Spectrum and C64 use nextpnr main `bd7a1c0d`,
+which contains #276 as merged. Coleco has its own slot
 at nextpnr `bec82e36`, which includes #296 and #299 and retains #276's exact
 F0/F1 `$ROUTETHRU` map. Its Yosys pin matches the repository lock
 (`a4f4f071`). The Coleco
@@ -384,8 +402,8 @@ This path does not seal `fes.zx81`.
 | `scripts/experiment_policy.py` | Closed experiment list and checks |
 | `scripts/build_fes_*.py` | Core producers |
 | `toolchain.lock` | Shared OSS compiler pin (Yosys `a4f4f071`, Mistral `8fcc4cb4`, nextpnr `9128800f`) and the HIP cache slot for every described recipe whose lock matches it |
-| `cores/fes-apple2/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Per-core locks using nextpnr `5fe55f3d` for the #276 F0/F1 boundary route-through map |
-| `cores/fes-spectrum/toolchain.lock` | Per-core lock using nextpnr main `bd7a1c0d` (#276 merged, same F0/F1 map) |
+| `cores/fes-apple2/toolchain.lock` | Per-core lock using nextpnr `5fe55f3d` for the #276 F0/F1 boundary route-through map |
+| `cores/fes-spectrum/toolchain.lock`, `cores/fes-c64/toolchain.lock` | Per-core locks using nextpnr main `bd7a1c0d` (#276 merged, same F0/F1 map) |
 | `cores/fes-coleco/toolchain.lock` | Coleco's nextpnr `bec82e36` pin; Yosys matches the repository lock (`a4f4f071`). The nextpnr pin has its own HIP cache slot |
 | `boards/de10nano/` | Shared device and pin constraints |
 | `sealed/` | Tracked splash/idle RBF |

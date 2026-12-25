@@ -21,7 +21,7 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
-// familyCorePackage is a format-3 ZX81- or Spectrum-family package. A retired core has its
+// familyCorePackage is a format-3 ZX81-, Spectrum- or C64-family package. A retired core has its
 // own ROM requirement; the family core takes the whole image and the model.
 func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family bool) []byte {
 	t.Helper()
@@ -42,6 +42,9 @@ func familyCorePackage(t *testing.T, coreID, romID string, romSize int, family b
 			interfaces = append(interfaces, protocol.SpectrumDiskInterface(),
 				protocol.RuntimeContract{ID: protocol.SpectrumDiskTrdosInterfaceID, Major: 1}, protocol.RuntimeContract{ID: protocol.SpectrumDiskPlus3InterfaceID, Major: 1})
 		}
+	}
+	if romID == "c64-firmware" {
+		interfaces = []protocol.RuntimeContract{protocol.C64DiskInterface()}
 	}
 	if family {
 		text = strings.Replace(text, "id = \"fes.computer\"\nmajor = 1\nminor = 0", "id = \"fes.computer\"\nmajor = 1\nminor = 1", 1)
@@ -131,6 +134,9 @@ func newFamilyCoreFixture(t *testing.T, coreID, romID string, romSize int) famil
 	familyID, familyROM, familySize := "fes.zx81", protocol.MachineROMID, protocol.Zx81FamilyROMBytes
 	if romID == protocol.SpectrumFirmwareROMID && romSize >= 16<<10 {
 		familyID, familyROM, familySize = "fes.spectrum", protocol.SpectrumFirmwareROMID, protocol.SpectrumFamilyROMBytes
+	}
+	if romID == "c64-firmware" {
+		familyID, familyROM, familySize = "fes.c64", romID, int64(romSize)
 	}
 	ctx, root := context.Background(), t.TempDir()
 	store, err := catalog.OpenContext(ctx, root+"/catalog.db")
@@ -232,6 +238,27 @@ func TestTitleOfRetiredCoreMovesToFamilyCore(t *testing.T) {
 			}
 			if got := f.launchROM(t); !bytes.Equal(got, test.want) {
 				t.Fatalf("moved ROM image starts %x, second part %x", got[0], got[8192])
+			}
+		})
+	}
+}
+
+func TestC64TitleMovesToFamilyCoreWithItsROM(t *testing.T) {
+	for coreID, model := range map[string]uint16{"fes.c64": 0, "fes.c64-ntsc": 1, "fes.c64-early-ntsc": 2, "fes.c64-pal-n": 3, "fes.c64c": 4, "fes.c64c-ntsc": 5} {
+		t.Run(coreID, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFamilyCoreFixture(t, coreID, "c64-firmware", 36<<10)
+			f.chooseROM(t, f.old.PackageID, "c64-firmware", "", 0x5a, 36<<10)
+			f.moveToFamilyCore(ctx, f.entry)
+			moved, err := f.CoreEntry(ctx, f.entry.GameID)
+			if err != nil || moved.CoreID != "fes.c64" || moved.PackageID != f.family.PackageID {
+				t.Fatalf("title did not move: %+v %v", moved, err)
+			}
+			if got := f.client.settings[f.entry.GameID]; got != (protocol.MachineModelSettings{Model: model}) {
+				t.Fatalf("model = %+v, want %d", got, model)
+			}
+			if got := f.launchROM(t); !bytes.Equal(got, bytes.Repeat([]byte{0x5a}, 36<<10)) {
+				t.Fatalf("title lost its ROM: starts %x", got[0])
 			}
 		})
 	}

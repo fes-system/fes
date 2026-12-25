@@ -112,12 +112,8 @@ func (c *ProcessController) prepare(ctx context.Context, id string) (*preparedRe
 	return &preparedRelease{id: id, root: root, entries: after}, nil
 }
 
-// preparedPath is called with c.mu held. No digest work or resolver call occurs
-// here. A changed release fails closed rather than silently re-preparing inside
-// the bounded startup window.
-func (c *ProcessController) preparedPath(ctx context.Context, id string) (string, error) {
-	p := c.prepared
-	if p == nil || p.id != id {
+func (p *preparedRelease) verify(ctx context.Context) (string, error) {
+	if p == nil {
 		return "", errors.New("software release is not prepared")
 	}
 	current, err := releaseIdentities(ctx, p.root)
@@ -128,6 +124,17 @@ func (c *ProcessController) preparedPath(ctx context.Context, id string) (string
 		return "", errors.New("prepared software release changed")
 	}
 	return p.root, nil
+}
+
+// preparedPath is called with c.mu held. No digest work or resolver call occurs
+// here. A changed release fails closed rather than silently re-preparing inside
+// the bounded startup window.
+func (c *ProcessController) preparedPath(ctx context.Context, id string) (string, error) {
+	p := c.prepared
+	if p == nil || p.id != id {
+		return "", errors.New("software release is not prepared")
+	}
+	return p.verify(ctx)
 }
 
 // preparationTick deliberately accepts no filesystem timestamps or wall clock.

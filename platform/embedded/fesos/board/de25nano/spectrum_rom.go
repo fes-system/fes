@@ -30,6 +30,12 @@ func (FabricCPUTransport) WithLiveMediaBatch(base uint64, send func(computer.IO)
 	return withMailboxDataBatch(base, g.FesComputerOpcodeMediaData, send)
 }
 
+// WithCoreV2MediaBatch exposes only the fixed fes.core 2.0 chunk and data
+// opcodes to the already-owned session under the caller's bridge observations.
+func (FabricCPUTransport) WithCoreV2MediaBatch(base uint64, send func(computer.IO) error) error {
+	return withMailboxDataBatch(base, g.FesCoreOpcodeMediaData, send)
+}
+
 // WithInputBatch brackets one keyboard/controller/mouse input flush in a single
 // device-mapping check and permits writes only to FES input opcodes.
 func (FabricCPUTransport) WithInputBatch(base uint64, send func(computer.IO) error) error {
@@ -160,7 +166,7 @@ func withMailboxDataBatch(base uint64, opcode uint32, send func(computer.IO) err
 			if err := send(&port); err != nil {
 				return err
 			}
-			if opcode == g.FesComputerOpcodeMediaData && (port.mediaWords == 0 || port.writes != 3+port.mediaWords) {
+			if (opcode == g.FesComputerOpcodeMediaData || opcode == g.FesCoreOpcodeMediaData) && (port.mediaWords == 0 || port.writes != 3+port.mediaWords) {
 				return errors.New("DE25: held media scope did not complete its chunk")
 			}
 			return nil
@@ -172,6 +178,7 @@ type spectrumROMPort struct {
 	writes     uint32
 	opcode     uint32
 	mediaWords uint32
+	chunkBase  uint32
 }
 
 func (p *spectrumROMPort) Read32(offset uint32) (uint32, error) {
@@ -196,16 +203,35 @@ func (p *spectrumROMPort) Write32(offset, value uint32) error {
 
 func (p *spectrumROMPort) admitWrite(value uint32) bool {
 	opcode, index := (value>>24)&0x7f, (value>>16)&0xff
-	if p.opcode != g.FesComputerOpcodeMediaData {
+	var chunkOp uint32
+	switch p.opcode {
+	case g.FesComputerOpcodeMediaData:
+		chunkOp = g.FesComputerOpcodeMediaChunk
+	case g.FesCoreOpcodeMediaData:
+		chunkOp = g.FesCoreOpcodeMediaChunk
+	default:
 		return opcode == p.opcode && p.writes < computer.C64DataBatchWords
 	}
 	if p.writes > g.FesComputerMediaChunkLengthWord {
 		return opcode == p.opcode && index == p.writes-3 && index < p.mediaWords
 	}
-	if opcode != g.FesComputerOpcodeMediaChunk || index != p.writes {
+	if opcode != chunkOp {
 		return false
 	}
-	if index == g.FesComputerMediaChunkLengthWord {
+	if p.writes == 0 {
+		if p.opcode == g.FesCoreOpcodeMediaData {
+			if index%g.FesCoreMediaHeaderStride != 0 || index/g.FesCoreMediaHeaderStride >= g.FesCoreMediaUnitCount {
+				return false
+			}
+			p.chunkBase = index
+		} else if index != 0 {
+			return false
+		}
+	}
+	if index != p.chunkBase+p.writes {
+		return false
+	}
+	if p.writes == g.FesComputerMediaChunkLengthWord {
 		length := value & 0xffff
 		if length == 0 || length > g.FesComputerMediaChunkMaxBytes {
 			return false

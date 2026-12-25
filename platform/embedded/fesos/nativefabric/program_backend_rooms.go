@@ -656,14 +656,16 @@ func DefaultDE25CoreRecords() []corecatalog.CoreRecord {
 			CoreID: "fes.c64", Label: "Commodore 64", System: "c64", FamilyID: "fes.c64",
 			CoreClass: corecatalog.ClassComputer, Origin: corecatalog.OriginFESNative,
 			Standing: corecatalog.StandingExperimental, ReleaseScope: corecatalog.ReleaseV1,
+			Description:  "C64 and C64C, PAL and NTSC",
 			MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"},
 			Presentation: &corecatalog.PresentationV2{
-				FamilyLabel: "Commodore 64", Order: 100, Mark: "C64", Model: "C64 PAL",
+				FamilyLabel: "Commodore 64", Order: 100, Mark: "C64", Model: "Commodore 64",
 				Media: "Disk .d64", Hint: "Drive  ·  1541  ·  unit 0", Drive: "Drive 8",
 				Maker: "Commodore", Year: "1982", Room: "example.core",
 				Facts: []corecatalog.FactV2{
+					{Label: "Models", Value: "C64 for PAL, NTSC, early NTSC and PAL-N; C64C for PAL and NTSC"},
 					{Label: "Memory", Value: "64K"},
-					{Label: "Sound", Value: "SID 6581"},
+					{Label: "Sound", Value: "SID 6581, or 8580 in the C64C"},
 					{Label: "Joysticks", Value: "Pad 1 is port 2, pad 2 is port 1"},
 					{Label: "Drives", Value: "One 1541 disk drive. No tape or cartridge yet"},
 				},

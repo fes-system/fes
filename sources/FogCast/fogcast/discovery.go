@@ -130,10 +130,16 @@ func (s *Service) cancelTargetLookup() {
 // refreshTargetConnection runs under the existing lifecycle admission. It never
 // claims ownership or retries a hardware mutation.
 func (s *Service) refreshTargetConnection(ctx context.Context) (protocol.Health, error) {
-	return s.refreshTargetConnectionWithBackoff(ctx, true)
+	health, _, _, _, err := s.refreshTargetConnectionWithStatus(ctx, true)
+	return health, err
 }
 
-func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respectBackoff bool) (result protocol.Health, resultErr error) {
+func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respectBackoff bool) (protocol.Health, error) {
+	health, _, _, _, err := s.refreshTargetConnectionWithStatus(ctx, respectBackoff)
+	return health, err
+}
+
+func (s *Service) refreshTargetConnectionWithStatus(ctx context.Context, respectBackoff bool) (result protocol.Health, observedTarget string, observedStatus protocol.Status, haveStatus bool, resultErr error) {
 	s.targetMu.Lock()
 	defer s.targetMu.Unlock()
 	currentName := s.sessionTargetNameLocked()
@@ -159,11 +165,12 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		} else {
 			s.publishTargetConnection(name, connection, name == currentName)
 		}
-		return protocol.Health{}, errors.New("target unavailable")
+		return protocol.Health{}, "", protocol.Status{}, false, errors.New("target unavailable")
 	}
 	// Test adapters and legacy application integrations keep their original surface.
 	if !realClient {
-		return client.Health(ctx)
+		health, err := client.Health(ctx)
+		return health, "", protocol.Status{}, false, err
 	}
 	current := name == currentName
 	s.connectionMu.Lock()
@@ -180,7 +187,7 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 	}
 	if respectBackoff && time.Now().Before(state.nextLookup) && previous.State == "disconnected" {
 		s.connectionMu.Unlock()
-		return protocol.Health{}, &targetObservationError{"admission_backoff", errors.New("target lookup backoff")}
+		return protocol.Health{}, "", protocol.Status{}, false, &targetObservationError{"admission_backoff", errors.New("target lookup backoff")}
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	s.lookupCancel = cancel
@@ -212,12 +219,16 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		}
 		return nil
 	}
+	failConnection := func(err error) (protocol.Health, string, protocol.Status, bool, error) {
+		h, e := s.connectionFailedForTarget(name, previous, err, current)
+		return h, "", protocol.Status{}, false, e
+	}
 	health, address, err := s.probeTarget(lookupCtx, concrete, selected)
 	if err != nil {
 		if err := canceled(); err != nil {
-			return protocol.Health{}, err
+			return protocol.Health{}, "", protocol.Status{}, false, err
 		}
-		return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_health", err}, current)
+		return failConnection(&targetObservationError{"admission_health", err})
 	}
 	// A successful authenticated reply has already established a reboot even
 	// if the observer's deadline expired as the reply was read. Invalidate the
@@ -233,9 +244,9 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 	}
 	if err := lookupCtx.Err(); err != nil {
 		if err := canceled(); err != nil {
-			return protocol.Health{}, err
+			return protocol.Health{}, "", protocol.Status{}, false, err
 		}
-		return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_health", err}, current)
+		return failConnection(&targetObservationError{"admission_health", err})
 	}
 	// Authenticated explicit address may bind an existing agent identity once.
 	if selected.TargetID == "" && discovery.ValidID(health.TargetID) && s.configPath != "" {
@@ -249,7 +260,7 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		err := writeCanonicalConfig(s.configPath, s.roots, targets, s.selectedTarget)
 		s.libraryMu.RUnlock()
 		if err != nil {
-			return s.connectionFailedForTarget(name, previous, errors.New("Cannot save the target identity in private settings."), current)
+			return failConnection(errors.New("Cannot save the target identity in private settings."))
 		}
 		s.targets = targets
 		selected.TargetID = health.TargetID
@@ -259,17 +270,17 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		status, err := concrete.Status(lookupCtx)
 		if err != nil {
 			if err := canceled(); err != nil {
-				return protocol.Health{}, err
+				return protocol.Health{}, "", protocol.Status{}, false, err
 			}
-			return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")}, current)
+			return failConnection(&targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")})
 		}
 		base, _ := url.Parse(address)
 		hadGrant, err := concrete.HasKitGrantContext(lookupCtx)
 		if err != nil {
 			if err := canceled(); err != nil {
-				return protocol.Health{}, err
+				return protocol.Health{}, "", protocol.Status{}, false, err
 			}
-			return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", err}, current)
+			return failConnection(&targetObservationError{"admission_ownership", err})
 		}
 		// Old peers may omit the lease extension. Its absence does not disable
 		// explicit-address health/status inspection.
@@ -285,30 +296,30 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 				ownership, ownershipErr = concrete.AdoptEndpoint(lookupCtx, base, false)
 				if ownershipErr != nil {
 					if err := canceled(); err != nil {
-						return protocol.Health{}, err
+						return protocol.Health{}, "", protocol.Status{}, false, err
 					}
-					return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", ownershipErr}, current)
+					return failConnection(&targetObservationError{"admission_ownership", ownershipErr})
 				}
 				// The earlier status belonged to the session whose grant was
 				// just invalidated. Observe again before publishing connection.
 				status, err = concrete.Status(lookupCtx)
 				if err != nil {
 					if err := canceled(); err != nil {
-						return protocol.Health{}, err
+						return protocol.Health{}, "", protocol.Status{}, false, err
 					}
-					return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")}, current)
+					return failConnection(&targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")})
 				}
 			}
 		}
 		if err := canceled(); err != nil {
-			return protocol.Health{}, err
+			return protocol.Health{}, "", protocol.Status{}, false, err
 		}
 		if err := lookupCtx.Err(); err != nil {
-			return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", err}, current)
+			return failConnection(&targetObservationError{"admission_ownership", err})
 		}
 		connection := connectionFromStatus(health, status, ownership, address, "")
 		s.publishTargetConnected(name, connection, current)
-		return health, nil
+		return health, name, status, true, nil
 	}
 	base, _ := url.Parse(address)
 	var hadGrant bool
@@ -316,17 +327,17 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		hadGrant, err = concrete.HasKitGrantContext(lookupCtx)
 		if err != nil {
 			if err := canceled(); err != nil {
-				return protocol.Health{}, err
+				return protocol.Health{}, "", protocol.Status{}, false, err
 			}
-			return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", err}, current)
+			return failConnection(&targetObservationError{"admission_ownership", err})
 		}
 	}
 	ownership, err := concrete.AdoptEndpoint(lookupCtx, base, reboot)
 	if err != nil {
 		if err := canceled(); err != nil {
-			return protocol.Health{}, err
+			return protocol.Health{}, "", protocol.Status{}, false, err
 		}
-		return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", errors.New("Target ownership could not be reconciled.")}, current)
+		return failConnection(&targetObservationError{"admission_ownership", errors.New("Target ownership could not be reconciled.")})
 	}
 	// Agent restarts preserve the kernel boot_id. A grant seen in the last
 	// snapshot or acquired since then disappearing
@@ -347,9 +358,9 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		ownership, err = concrete.AdoptEndpoint(lookupCtx, base, false)
 		if err != nil {
 			if err := canceled(); err != nil {
-				return protocol.Health{}, err
+				return protocol.Health{}, "", protocol.Status{}, false, err
 			}
-			return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_ownership", errors.New("Target ownership could not be reconciled.")}, current)
+			return failConnection(&targetObservationError{"admission_ownership", errors.New("Target ownership could not be reconciled.")})
 		}
 	} else if !reboot && previous.Address != address {
 		s.resetTargetInputsOutsideTargetMu(name)
@@ -357,9 +368,9 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 	status, err := concrete.Status(lookupCtx)
 	if err != nil {
 		if err := canceled(); err != nil {
-			return protocol.Health{}, err
+			return protocol.Health{}, "", protocol.Status{}, false, err
 		}
-		return s.connectionFailedForTarget(name, previous, &targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")}, current)
+		return failConnection(&targetObservationError{"admission_status", errors.New("Target status could not be reconciled.")})
 	}
 	connection := connectionFromStatus(health, status, ownership, address, selected.TargetID)
 	if current {
@@ -369,5 +380,5 @@ func (s *Service) refreshTargetConnectionWithBackoff(ctx context.Context, respec
 		s.executionMu.Unlock()
 	}
 	s.publishTargetConnected(name, connection, current)
-	return health, nil
+	return health, name, status, true, nil
 }
