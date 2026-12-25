@@ -166,6 +166,11 @@ The standard Spectrum and Atari ST producers are `boards/de25nano/producers/buil
 and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81's gates;
 their packages are format 3 with firmware uploaded at launch.
 
+`boards/de25nano/producers/build_hdmi_pr_persona_package.py` lets a core's own repository build one
+persona of that shell: `release-shell` publishes the sealed static shell, `build` compiles one persona
+against it into a persona package, and `compose` puts packages into an ordinary shell bundle. See
+[the DE25 board notes](docs/architecture/de25-board.md#separately-built-personas).
+
 The persistent HDMI+PR shell producer `boards/de25nano/producers/build_hdmi_pr_shell_package.py`
 seals the `de25-hdmi-pr-shell-v1` bundle (`shell.core.rbf` plus the default 14-persona set
 `idle`, `zx81`, `486sx`, `pong`, `riscv`, `spectrum` / `persona_spectrum_b2.slot0.rbf` ->

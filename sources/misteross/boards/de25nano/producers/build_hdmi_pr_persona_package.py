@@ -43,7 +43,6 @@ from scripts.input_identity import with_identities
 from scripts.quartus_tools import quartus_lease
 
 ROOT = shell.ROOT
-QUARTUS_NEEDS_VENDOR = 'de25'  # release-shell unpacks it; build and compose do not
 RECIPE = 'boards/de25nano/producers/build_hdmi_pr_persona_package.py'
 ABI = shell.ABI
 RELEASE_FORMAT = 1

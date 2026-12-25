@@ -96,6 +96,8 @@ python3 $P compose --bundle out/shell-release/bundle --output out/composed \
   out/spectrum-persona [out/another-persona ...]
 ```
 
+- Through `quartus_jobs.py remote`, pass `--needs-vendor de25` for
+  `release-shell` only. The other steps need no vendor archive.
 - A shell release holds the sealed idle-only bundle, the final static snapshot
   (`root_b2.qdb`), the base revision's assembler baselines and the generated
   project. It contains vendor IP, so keep it on our own build hosts.
