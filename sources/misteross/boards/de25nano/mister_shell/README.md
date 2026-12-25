@@ -227,7 +227,10 @@ records why ports are forks behind one versioned shell. The contract is
   output that is not the controller's rate at half duty, a capture edge
   within 2% of a clock of an edge it is timed against, a core and a table that do not agree (no instance or more than
   one, an instance without the key, `FALLING` against `read_clock`), and, in
-  the fit, any other reader of `DRAM_DQ` or of the capture registers.
+  the fit, any other reader of `DRAM_DQ` or of the capture registers. The
+  router may copy a bit of the hand-off register beside what reads it (three
+  of SNES's 16): the build knows a copy by the bit's name and the fitter's
+  suffix, and checks it like the bit.
   For such a port `SDRAM_CLK` leaves through the pin's own DDIO cell
   ([`sys/altddio_out_cell.v`](sys/altddio_out_cell.v), staged as
   `sys/altddio_out.v`), as in the RAM tester's 126 MHz build; every other

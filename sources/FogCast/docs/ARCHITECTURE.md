@@ -2901,6 +2901,14 @@ bundle is active and the p3 mount is verified, not during this trial handoff.
 Whenever the mountpoint is already mounted, the helper verifies writable ext4,
 device identity and the exact mountinfo entry before treating it as FESDATA3.
 
+The release store replaces its files on FAT (state, boot records, manifests and
+images) in one order: sync the new file, rename it into place, sync the file
+again, then sync the directory. The second file sync is needed because a FAT
+rename over an existing file records the new start cluster only in the file's
+inode, and a directory sync does not write that. Without it a power cut leaves
+an entry that points to a freed cluster, and the next start mounts the card
+read-only.
+
 Confirmed appliance releases retain the current image plus one verified
 fallback on FAT, and always protect the factory image as a final recovery
 anchor. Superseded non-factory releases are pruned. A staged candidate may be
@@ -6037,6 +6045,22 @@ transition lock:
   `GET /api/v1/targets`, `GET /api/v1/status`, and the read-only
   frame/stream/audio/av endpoints (rejecting non-`GET`/`HEAD` requests with 405
   and leaving control, launch, stop, and library routes on loopback only).
+  Operators may also add optional **direct browser-to-kit** tiles (**+ Direct Kit**)
+  that bypass the host proxy and `StreamHub` fan-out. Entries
+  (`{ id, name, baseUrl, token }`) are stored only in browser `localStorage`
+  (`fogcast.monitor.directKits.v1`) and talk directly to a kit's four read-only
+  endpoints (`GET /v1/status`, `GET /v1/display/frame`,
+  `GET /v1/display/stream`, and `GET /v1/audio/stream`), where Linux
+  `mister-agent` (`internal/httpapi`), `targethttp`, and FesOS `agentapi` enable
+  CORS preflight and explicit `X-FES-*` `Access-Control-Expose-Headers` via
+  `protocol.WrapReadOnlyMonitorCORS` / `protocol.WrapMonitorCORSPaths` without
+  wrapping `http.ResponseWriter` or exposing mutating routes. The monitor CSP
+  adds `http: https:` only to `connect-src` and `img-src`. Tokenized direct
+  tiles stay on `raw` (FESF) video and Blob-based PNG snapshots so `fetch()`
+  can attach `Authorization: Bearer <token>`; host-only MKV recording links are
+  hidden on direct tiles. Unlike `StreamHub` fan-out (the default Option 1
+  workflow), each browser tab opens its own streams directly to each kit (capped
+  at four concurrent streams per kit).
   `fogcast --api <origin> stream-record [--target NAME] [--source auto|raw|display] [--format mkv] [--fps N] [--quality N] [--duration D] [OUTPUT]`
   streams `GET /api/v1/session/av/stream` to a file or stdout (`-`) with
   clean duration/interrupt termination.

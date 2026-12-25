@@ -107,8 +107,9 @@ function levelToNorm(amp) {
 }
 
 export class FESAAudioClient {
-  constructor(url, { onTelemetry, onState }) {
+  constructor(url, { headers, onTelemetry, onState }) {
     this.url = url;
+    this.headers = headers && Object.keys(headers).length ? headers : null;
     this.onTelemetry = onTelemetry;
     this.onState = onState;
     this.mode = "off"; // "off" | "meters" | "listen"
@@ -281,10 +282,12 @@ export class FESAAudioClient {
     if (this.onState) this.onState("connecting", "");
 
     try {
-      const resp = await fetch(this.url, {
+      const fetchOpts = {
         cache: "no-store",
         signal: abort.signal,
-      });
+      };
+      if (this.headers) fetchOpts.headers = this.headers;
+      const resp = await fetch(this.url, fetchOpts);
       if (!resp.ok || !resp.body) {
         let errCode = "";
         try {
