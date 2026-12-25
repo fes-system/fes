@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -1530,5 +1531,229 @@ func TestKitHostStatusDoesNotReportIdleWhenAgentIsUnavailable(t *testing.T) {
 	s.kitHost = true
 	if status, err := s.Status(context.Background()); err == nil {
 		t.Fatalf("unreachable agent reported status %+v", status)
+	}
+}
+
+func TestConcurrentHealthCallsCoalesceSingleTargetProbe(t *testing.T) {
+	const id = "f2bb8d43-3cf5-4407-9a11-dfb7cb0086aa"
+	var healthCalls, leaseCalls, statusCalls atomic.Int32
+	healthEntered := make(chan struct{}, 4)
+	var releaseHealth chan struct{}
+	var releaseMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/health":
+			healthCalls.Add(1)
+			select {
+			case healthEntered <- struct{}{}:
+			default:
+			}
+			releaseMu.Lock()
+			gate := releaseHealth
+			releaseMu.Unlock()
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+			_ = json.NewEncoder(w).Encode(protocol.Health{APIVersion: "v1", TargetID: id, BootID: "boot-1", Ready: true})
+		case "GET /v1/kit/lease":
+			leaseCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(targetclient.KitOwnership{State: "free"})
+		case "GET /v1/status":
+			statusCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateIdle})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	base, _ := url.Parse(srv.URL)
+	client := targetclient.NewClient(base, "secret", srv.Client()).WithKitLease(targetclient.NewKitLease(base, "secret", srv.Client(), "host", "test"))
+	s := newService(Config{Targets: []TargetConfig{{Name: "kit", Enabled: true, TargetID: id, Address: srv.URL, Agent: "secret"}}, SelectedTarget: "kit", RequestTimeout: 2 * time.Second}, Paths{}, &fakeServiceCatalog{}, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+
+	const callers = 4
+	releaseHealth = make(chan struct{})
+	errs := make(chan error, callers)
+	for i := 0; i < callers; i++ {
+		go func() {
+			_, err := s.Health(context.Background())
+			errs <- err
+		}()
+	}
+	<-healthEntered
+	// Give sibling goroutines time to join the in-flight probe.
+	time.Sleep(50 * time.Millisecond)
+	releaseMu.Lock()
+	close(releaseHealth)
+	releaseMu.Unlock()
+	for i := 0; i < callers; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("caller %d health error: %v", i, err)
+		}
+	}
+	if healthCalls.Load() != 1 || leaseCalls.Load() != 1 || statusCalls.Load() != 1 {
+		t.Fatalf("calls health=%d lease=%d status=%d, want 1 each", healthCalls.Load(), leaseCalls.Load(), statusCalls.Load())
+	}
+
+	// Case 2a: Canceling a follower must not cancel the leader's probe.
+	healthCalls.Store(0)
+	leaseCalls.Store(0)
+	statusCalls.Store(0)
+	releaseMu.Lock()
+	releaseHealth = make(chan struct{})
+	releaseMu.Unlock()
+	ctxFollower, cancelFollower := context.WithCancel(context.Background())
+	errLeader := make(chan error, 1)
+	errFollower := make(chan error, 1)
+	go func() { _, err := s.Health(context.Background()); errLeader <- err }()
+	<-healthEntered
+	go func() { _, err := s.Health(ctxFollower); errFollower <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancelFollower()
+	if got := <-errFollower; !errors.Is(got, context.Canceled) {
+		t.Fatalf("canceled follower error = %v, want context.Canceled", got)
+	}
+	releaseMu.Lock()
+	close(releaseHealth)
+	releaseMu.Unlock()
+	if got := <-errLeader; got != nil {
+		t.Fatalf("leader error after follower cancel = %v, want nil", got)
+	}
+	if healthCalls.Load() != 1 || leaseCalls.Load() != 1 || statusCalls.Load() != 1 {
+		t.Fatalf("follower cancel calls health=%d lease=%d status=%d, want 1 each", healthCalls.Load(), leaseCalls.Load(), statusCalls.Load())
+	}
+
+	// Case 2b: If the leader cancels while a follower is joined, the follower
+	// transparently retries and succeeds instead of inheriting cancellation.
+	healthCalls.Store(0)
+	leaseCalls.Store(0)
+	statusCalls.Store(0)
+	releaseMu.Lock()
+	releaseHealth = make(chan struct{})
+	releaseMu.Unlock()
+	ctxLeader, cancelLeader := context.WithCancel(context.Background())
+	go func() { _, err := s.Health(ctxLeader); errLeader <- err }()
+	<-healthEntered
+	go func() { _, err := s.Health(context.Background()); errFollower <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancelLeader()
+	if got := <-errLeader; !errors.Is(got, context.Canceled) {
+		t.Fatalf("canceled leader error = %v, want context.Canceled", got)
+	}
+	// Release the follower's retry probe.
+	<-healthEntered
+	releaseMu.Lock()
+	close(releaseHealth)
+	releaseMu.Unlock()
+	if got := <-errFollower; got != nil {
+		t.Fatalf("follower error after leader cancel = %v, want nil", got)
+	}
+	if healthCalls.Load() != 2 || leaseCalls.Load() != 1 || statusCalls.Load() != 1 {
+		t.Fatalf("leader cancel calls health=%d lease=%d status=%d, want 2/1/1", healthCalls.Load(), leaseCalls.Load(), statusCalls.Load())
+	}
+}
+
+func TestStatusTargetCoalescesConcurrentHealthAndAvoidsDuplicateStatus(t *testing.T) {
+	const id = "f2bb8d43-3cf5-4407-9a11-dfb7cb0086aa"
+	var healthCalls, statusCalls atomic.Int32
+	healthEntered := make(chan struct{}, 2)
+	var releaseHealth chan struct{}
+	var releaseMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/health":
+			healthCalls.Add(1)
+			select {
+			case healthEntered <- struct{}{}:
+			default:
+			}
+			releaseMu.Lock()
+			gate := releaseHealth
+			releaseMu.Unlock()
+			select {
+			case <-gate:
+			case <-r.Context().Done():
+				return
+			}
+			_ = json.NewEncoder(w).Encode(protocol.Health{APIVersion: "v1", TargetID: id, BootID: "boot-1", Ready: true})
+		case "GET /v1/kit/lease":
+			_ = json.NewEncoder(w).Encode(targetclient.KitOwnership{State: "free"})
+		case "POST /v1/kit/local/resume":
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "KIT_LEASE_REQUIRED", "message": "none"}})
+		case "GET /v1/status":
+			statusCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(protocol.Status{State: protocol.StateIdle})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	base, _ := url.Parse(srv.URL)
+	lease := targetclient.NewLocalKitLease(base, "secret", srv.Client())
+	defer lease.Close(context.Background())
+	client := targetclient.NewClient(base, "secret", srv.Client()).WithKitLease(lease)
+	s := newService(Config{Targets: []TargetConfig{{Name: "kit", Enabled: true, TargetID: id, Address: srv.URL, Agent: "secret"}}, SelectedTarget: "kit", RequestTimeout: 2 * time.Second}, Paths{}, &fakeServiceCatalog{}, &fakeServiceScanner{}, &fakeServicePreparer{}, client)
+	s.kitHost = true
+
+	// Case 1: Status publishes its refresh so a concurrent Health joins it, and
+	// Status reuses the observed /v1/status without a duplicate request.
+	releaseHealth = make(chan struct{})
+	statusErr := make(chan error, 1)
+	healthErr := make(chan error, 1)
+	go func() {
+		st, err := s.Status(context.Background())
+		if err == nil && st.State != protocol.StateIdle {
+			err = fmt.Errorf("status state = %q, want idle", st.State)
+		}
+		statusErr <- err
+	}()
+	<-healthEntered
+	go func() {
+		_, err := s.Health(context.Background())
+		healthErr <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	close(releaseHealth)
+	if err := <-statusErr; err != nil {
+		t.Fatalf("status error: %v", err)
+	}
+	if err := <-healthErr; err != nil {
+		t.Fatalf("health error: %v", err)
+	}
+	if healthCalls.Load() != 1 || statusCalls.Load() != 1 {
+		t.Fatalf("calls health=%d status=%d, want 1 each", healthCalls.Load(), statusCalls.Load())
+	}
+
+	// Case 2: If Status caller cancels while a Health waiter has joined, Health
+	// retries cleanly instead of inheriting Status's cancellation.
+	healthCalls.Store(0)
+	statusCalls.Store(0)
+	releaseMu.Lock()
+	releaseHealth = make(chan struct{})
+	releaseMu.Unlock()
+	statusCtx, cancelStatus := context.WithCancel(context.Background())
+	go func() {
+		_, err := s.Status(statusCtx)
+		statusErr <- err
+	}()
+	<-healthEntered
+	go func() {
+		_, err := s.Health(context.Background())
+		healthErr <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancelStatus()
+	if err := <-statusErr; err == nil {
+		t.Fatal("canceled status unexpectedly succeeded")
+	}
+	// Release the retry probe.
+	<-healthEntered
+	releaseMu.Lock()
+	close(releaseHealth)
+	releaseMu.Unlock()
+	if err := <-healthErr; err != nil {
+		t.Fatalf("joined health after status cancel failed: %v", err)
 	}
 }

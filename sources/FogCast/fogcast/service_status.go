@@ -8,6 +8,13 @@ import (
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
+type healthFlight struct {
+	done           chan struct{}
+	health         protocol.Health
+	err            error
+	callerCanceled bool
+}
+
 func (s *Service) Health(parent context.Context) (protocol.Health, error) {
 	if targetID, _ := parent.Value(pairedTargetContextKey{}).(string); targetID != "" {
 		ctx, cancel := serviceTimeout(parent, s.requestTimeout)
@@ -18,8 +25,47 @@ func (s *Service) Health(parent context.Context) (protocol.Health, error) {
 		}
 		return client.Health(ctx)
 	}
-	ctx, cancel := serviceTimeout(parent, s.requestTimeout)
-	defer cancel()
+	if err := parent.Err(); err != nil {
+		return protocol.Health{}, err
+	}
+	key := SessionTargetFromContext(parent)
+	for {
+		s.healthFlightMu.Lock()
+		if s.healthFlights == nil {
+			s.healthFlights = make(map[string]*healthFlight)
+		}
+		if flight := s.healthFlights[key]; flight != nil {
+			s.healthFlightMu.Unlock()
+			select {
+			case <-flight.done:
+				if flight.callerCanceled && parent.Err() == nil {
+					continue
+				}
+				return flight.health, flight.err
+			case <-parent.Done():
+				return protocol.Health{}, canonicalRemoteError(parent.Err(), protocol.CodeMiSTerUnavailable)
+			}
+		}
+		flight := &healthFlight{done: make(chan struct{})}
+		s.healthFlights[key] = flight
+		s.healthFlightMu.Unlock()
+
+		ctx, cancel := serviceTimeout(parent, s.requestTimeout)
+		defer cancel()
+		health, err := s.runHealth(ctx)
+		s.healthFlightMu.Lock()
+		if s.healthFlights[key] == flight {
+			delete(s.healthFlights, key)
+		}
+		flight.health, flight.err = health, err
+		flight.callerCanceled = err != nil && parent.Err() != nil
+		close(flight.done)
+		s.healthFlightMu.Unlock()
+		return health, err
+	}
+}
+
+func (s *Service) runHealth(ctx context.Context) (protocol.Health, error) {
 	release, err := s.acquireLifecycle(ctx)
 	if err != nil {
 		return protocol.Health{}, err
@@ -123,29 +169,67 @@ func (s *Service) statusTarget(parent context.Context, target string) (protocol.
 			return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
 		}
 	}
+	var (
+		status     protocol.Status
+		haveStatus bool
+	)
 	if s.discoveryEnabledForContext(ctx) {
-		if _, err := s.refreshTargetConnection(ctx); err != nil {
+		key := SessionTargetFromContext(ctx)
+		var statusFlight *healthFlight
+		s.healthFlightMu.Lock()
+		if s.healthFlights == nil {
+			s.healthFlights = make(map[string]*healthFlight)
+		}
+		if s.healthFlights[key] == nil {
+			statusFlight = &healthFlight{done: make(chan struct{})}
+			s.healthFlights[key] = statusFlight
+		}
+		s.healthFlightMu.Unlock()
+		health, refreshedStatus, gotStatus, err := s.refreshTargetConnectionWithStatus(ctx, true)
+		if statusFlight != nil {
+			s.healthFlightMu.Lock()
+			if s.healthFlights[key] == statusFlight {
+				delete(s.healthFlights, key)
+			}
+			if err != nil {
+				statusFlight.err = canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+				statusFlight.callerCanceled = parent.Err() != nil
+			} else {
+				statusFlight.health = health
+			}
+			close(statusFlight.done)
+			s.healthFlightMu.Unlock()
+		}
+		if err != nil {
 			return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
 		}
+		if gotStatus {
+			status = refreshedStatus
+			haveStatus = true
+		}
 	}
-	s.targetMu.RLock()
-	defer s.targetMu.RUnlock()
-	var client serviceClient
-	var ok bool
-	if target != "" {
-		client, ok = s.targetClients[target]
-		ok = client != nil
-	} else {
-		client, ok = s.selectedClientLocked()
-	}
-	if !ok {
-		s.allowSelectedTargetRepair(parent)
-		return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
-	}
-	status, err := client.Status(ctx)
-	if err != nil {
-		s.allowSelectedTargetRepair(parent)
-		return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+	if !haveStatus {
+		s.targetMu.RLock()
+		var client serviceClient
+		var ok bool
+		if target != "" {
+			client, ok = s.targetClients[target]
+			ok = client != nil
+		} else {
+			client, ok = s.selectedClientLocked()
+		}
+		if !ok {
+			s.targetMu.RUnlock()
+			s.allowSelectedTargetRepair(parent)
+			return protocol.Status{}, canonicalError(protocol.CodeMiSTerUnavailable, nil)
+		}
+		var err error
+		status, err = client.Status(ctx)
+		s.targetMu.RUnlock()
+		if err != nil {
+			s.allowSelectedTargetRepair(parent)
+			return protocol.Status{}, canonicalRemoteError(err, protocol.CodeMiSTerUnavailable)
+		}
 	}
 	{
 		// Project catalog identity from the target-owned record.

@@ -17,22 +17,34 @@ import (
 // transition. An ordinary host exit still restarts that host alone.
 func (c *ProcessController) ActivationReady(ctx context.Context, id string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.active != id || c.prepared == nil || c.prepared.id != id {
+		c.mu.Unlock()
 		return errors.New("activation host does not belong to the prepared release")
 	}
-	root, err := c.preparedPath(ctx, id)
+	prepared := c.prepared
+	host := c.host
+	hostPlan := c.hostPlan
+	probeURL := c.activationHostURL
+	probeClient := c.activationHostClient
+	if host == nil || hostPlan == nil || host.role != roleHost {
+		c.mu.Unlock()
+		return errors.New("activation host is not the selected supervised executable")
+	}
+	before, err := processIdentity(host)
+	c.mu.Unlock()
+	if err != nil {
+		// A host exit must not make the engine restart the whole group.
+		return fmt.Errorf("activation host is unavailable: %v", err)
+	}
+	// Release c.mu before disk and HTTP I/O: the host health route queries the
+	// agent, which reads /v1/kit/software on this supervisor.
+	root, err := prepared.verify(ctx)
 	if err != nil {
 		return err
 	}
 	executable := filepath.Join(root, hostExecutable)
-	if c.host == nil || c.hostPlan == nil || c.host.role != roleHost || c.host.path != executable || c.hostPlan.path != executable {
+	if host.path != executable || hostPlan.path != executable {
 		return errors.New("activation host is not the selected supervised executable")
-	}
-	before, err := processIdentity(c.host)
-	if err != nil {
-		// A host exit must not make the engine restart the whole group.
-		return fmt.Errorf("activation host is unavailable: %v", err)
 	}
 	file, err := os.Open(filepath.Join(root, "manifest.json"))
 	if err != nil {
@@ -47,11 +59,23 @@ func (c *ProcessController) ActivationReady(ctx context.Context, id string) erro
 	if revision == "" {
 		return errors.New("activation host revision is not recorded in the release")
 	}
-	if err := probeActivationHost(ctx, http.DefaultClient, "http://127.0.0.1:8787/api/v1/health", revision); err != nil {
+	if probeURL == "" {
+		probeURL = "http://127.0.0.1:8787/api/v1/health"
+	}
+	if probeClient == nil {
+		probeClient = http.DefaultClient
+	}
+	if err := probeActivationHost(ctx, probeClient, probeURL, revision); err != nil {
 		return err
 	}
-	after, err := processIdentity(c.host)
-	if err != nil || !sameProcessIdentity(before, after) {
+	c.mu.Lock()
+	unchanged := c.active == id && c.prepared == prepared && c.host == host
+	var after ServiceProcessIdentity
+	if unchanged {
+		after, err = processIdentity(host)
+	}
+	c.mu.Unlock()
+	if !unchanged || err != nil || !sameProcessIdentity(before, after) {
 		return errors.New("activation host identity changed during readiness")
 	}
 	return nil
