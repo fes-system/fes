@@ -16,19 +16,20 @@ module holly_footprints (
     output logic complete, input logic pop,
     output logic [3:0][7:0] partners, output logic [3:0][15:0] pixels, output logic [81:0] head
 );
-    logic [1:0] rd, wr;
-    logic [3:0] count;
-    logic [3:0][21:0] addr[4];
-    (* ramstyle = "M20K" *) logic [81:0] meta[4];
+    logic rd, wr;
+    logic [1:0] count;
+    logic [3:0][21:0] addr[2];
+    (* ramstyle = "M20K" *) logic [81:0] meta[2];
     logic [3:0][15:0] taps;
     // Twiddled YUV pairs share a line. Keep the companion chroma
     // byte under exactly the same validity and snoop as its tap.
     logic [3:0][7:0] chroma;
-    logic [3:0] reuse_last;
+    logic [1:0] reuse_last;
     logic [3:0][7:0] last_chroma;
     logic retired_valid;
     assign partners=reuse_last[rd] ? last_chroma : chroma;
-    logic [3:0] have[4], tried[4], killed[4], matched[4];
+    logic [3:0] have[2], tried[2], killed[2], matched[2];
+    logic [3:0] probe_take[2];
     logic [17:0] primary, probe;
     logic outstanding;
     wire [17:0] origin = write_word[24] ? write_word[21:4] : write_word[22:5];
@@ -43,7 +44,7 @@ module holly_footprints (
     wire [17:0] returned = probe_hit ? probe : primary;
     wire response = reply || probe_hit;
 `endif
-    assign space = count<4;
+    assign space = count<2 || pop;
     assign complete = count!=0 && (reuse_last[rd] || &have[rd]) && !(|killed[rd]);
     assign pixels = reuse_last[rd] ? ordinary_last : taps;
     assign head = meta[rd];
@@ -67,19 +68,20 @@ module holly_footprints (
     // Compare each resident tag once on issue. Save both match vectors
     // through refill stalls. A slot allocated on or after the grant
     // needs the incoming tag compared with the correct pending line.
-    logic [3:0] pending[4], probing[4];
+    logic [3:0] pending[2], probing[2];
     wire [3:0] incoming_pending, incoming_probe;
     for(genvar j=0;j<4;j++) begin
         assign incoming_pending[j]=address[j][21:4]==(grant ? request[21:4] : primary);
         assign incoming_probe[j]=address[j][21:4]==(probe_grant ? request[21:4] : probe);
     end
-    // One selector per tap across the four residents. Broadcast to
+    // One selector per tap across both residents. Broadcast to
     // equal offsets on the returned line. A conflict stays missing.
     logic [3:0][23:0] selected;
+    wire [3:0] probe_mask[2];
 
     // The grant names the oldest eligible descriptor. Its offsets
     // are captured separately for a pending miss and a one-cycle probe.
-    logic [1:0] source_slot;
+    logic source_slot;
     logic [3:0][3:0] miss_offsets, probe_offsets;
     assign chosen=probe_hit ? probe_offsets : miss_offsets;
     for(genvar j=0;j<4;j++) begin: return_lane
@@ -89,15 +91,15 @@ module holly_footprints (
         end
         assign selected[j]={companion[j],picked[j]};
     end
-    for(genvar i=0;i<4;i++) begin: slot
+    for(genvar i=0;i<2;i++) begin: slot
         always_ff @(posedge clk) begin
             if(reset) reuse_last[i]<=0;
-            else if(push && wr==2'(i))
+            else if(push && wr==1'(i))
                 reuse_last[i]<=identical && (count!=0 || retired_valid) && !flush && !snoop;
             else if(|killed[i]) reuse_last[i]<=0;
         end
 `ifdef VERILATOR
-        localparam int prev = (i+3)%4;
+        localparam int prev = 1-i;
 `endif
         for(genvar j=0;j<4;j++) begin: lane
             wire [17:0] tag=addr[i][j][21:4];
@@ -110,7 +112,7 @@ module holly_footprints (
 `endif
             wire issued_here=tag==request[21:4];
             always_ff @(posedge clk) begin
-                if(push && wr==2'(i)) begin
+                if(push && wr==1'(i)) begin
                     pending[i][j]<=incoming_pending[j];
                     probing[i][j]<=incoming_probe[j];
                 end else begin
@@ -123,14 +125,17 @@ module holly_footprints (
             always_ff @(posedge clk) if(!reset) begin
                 if(outstanding) assert(pending[i][j]==(tag==primary));
                 if(response) assert(returned_here==(tag==returned));
-                if(push && wr==2'(i)) assert(!identical || (address==last_address && address==addr[prev]));
+                if(push && wr==1'(i)) assert(!identical || (address==last_address && address==addr[prev]));
             end
 `endif
             (* keep *) wire probe_match = probing[i][j] && addr[i][j][3:0]==probe_offsets[j];
             (* keep *) wire miss_match = pending[i][j] && addr[i][j][3:0]==miss_offsets[j];
-            assign matched[i][j] = !killed[i][j] && (probe_hit ? probe_match : (reply && miss_match));
+            assign probe_mask[i][j] = probe_match && !killed[i][j];
+            assign probe_take[i][j] = probe_hit && probe_mask[i][j];
+            assign matched[i][j] = probe_take[i][j] ||
+                (!probe_hit && reply && miss_match && !killed[i][j]);
             always_ff @(posedge clk) begin
-                if(push && wr==2'(i)) begin
+                if(push && wr==1'(i)) begin
                     addr[i][j]<=address[j];
                     have[i][j]<=0;
                     tried[i][j]<=0;
@@ -145,81 +150,46 @@ module holly_footprints (
             end
         end
     end
-    // Each return supplies one value per lane, possibly for several
-    // descriptors. Store it once and broadcast its index to all matches.
-    // Only the FIFO head reads data. Tags remain visible to every snoop.
+    // Two resident quads. Each lane needs at most one other live result
+    // when a response arrives. Capture both matching slots from that return.
     for(genvar j=0;j<4;j++) begin: data_lane
-        (* ramstyle = "MLAB" *) logic [23:0] data[4];
-        logic [1:0] ref_index[4];
-        wire [3:0] update;
-        wire [3:0] used;
-        for(genvar i=0;i<4;i++) begin: owner
-            assign update[i]=matched[i][j] && !(push && wr==2'(i));
+        logic [23:0] data[2];
+        for(genvar i=0;i<2;i++) begin: owner
+            always_ff @(posedge clk)
+                if(matched[i][j]) data[i]<=selected[j];
         end
-        // At least one reference is replaced on a write. At most three
-        // distinct indices can still be needed by the other descriptors.
-        for(genvar k=0;k<4;k++) begin: occupancy
-            wire [3:0] owners;
-            for(genvar i=0;i<4;i++)
-                assign owners[i]=have[i][j] && !update[i] && ref_index[i]==2'(k);
-            assign used[k]=|owners;
-        end
-        wire [1:0] dst=!used[0] ? 2'd0 : !used[1] ? 2'd1 : !used[2] ? 2'd2 : 2'd3;
-        always_ff @(posedge clk) begin
-            if(|update) data[dst]<=selected[j];
-            for(int i=0;i<4;i++)
-                if(update[i]) ref_index[i]<=dst;
-        end
-        // Present the index for the next FIFO head on the pop edge.
-        // A simultaneous return may also replace that head's index.
-        wire [1:0] next_head=rd+{1'b0,pop};
-        logic [1:0] read_index;
-        always_ff @(posedge clk)
-            read_index<=update[next_head] ? dst : ref_index[next_head];
-        assign {chroma[j],taps[j]}=data[read_index];
-`ifdef VERILATOR
-        logic [23:0] check_value[4];
-        always @(posedge clk) if(!reset) begin
-            if(|update) assert(!used[dst]);
-            for(int i=0;i<4;i++) begin
-                if(update[i]) check_value[i]<=selected[j];
-                if(have[i][j] && count!=0 && rd==2'(i)) begin
-                    assert(read_index==ref_index[i]);
-                    assert({chroma[j],taps[j]}==check_value[i]);
-                end
-            end
-        end
-`endif
+        assign {chroma[j],taps[j]}=data[rd];
     end
     // Oldest missing line gets the ordinary port. During a miss inspect
     // other lines once. Unsuccessful probes remain eligible after refill.
     // Rank taps within each physical slot before applying FIFO age.
-    // Only the four eligible bits cross the rotating priority network.
-    wire [3:0] eligible;
-    logic [21:0] first_addr[4];
-    for(genvar i=0;i<4;i++) begin: slot_pick
-        wire [3:0] need;
-        for(genvar j=0;j<4;j++) begin: want
-            assign need[j]=!have[i][j] && !tried[i][j] &&
-                !(outstanding && pending[i][j]) && !matched[i][j];
+    // Only the two eligible bits cross the rotating priority network.
+    // While the cache decides whether the probe hit, select a pending
+    // request for each outcome. Only the chosen request advances.
+    wire [1:0] pick_offer, pick_slot;
+    wire [1:0] pick_index[2];
+    for (genvar h=0;h<2;h++) begin : outcome
+        wire [1:0] eligible;
+        wire [1:0] first_index[2];
+        for (genvar i=0;i<2;i++) begin : slot_pick
+            wire [3:0] need = ~have[i] & ~tried[i] &
+                ~({4{outstanding}} & pending[i]) & ~(h==1 ? probe_mask[i] : 4'd0);
+            assign eligible[i] = !reuse_last[i] && |need;
+            assign first_index[i] = need[0] ? 2'd0 : need[1] ? 2'd1 : need[2] ? 2'd2 : 2'd3;
+`ifdef VERILATOR
+            always_ff @(posedge clk) if (!reset && probe_hit==1'(h))
+                assert(need == (~have[i] & ~tried[i] & ~({4{outstanding}} & pending[i]) & ~matched[i]));
+`endif
         end
-        assign eligible[i]=!reuse_last[i] && |need;
-        assign first_addr[i]=need[0] ? addr[i][0] : need[1] ? addr[i][1] :
-                             need[2] ? addr[i][2] : addr[i][3];
+        wire first = count!=0 && eligible[rd];
+        wire second = count>1 && eligible[!rd];
+        assign pick_offer[h] = first || second;
+        assign pick_slot[h] = first ? rd : second && !rd;
+        assign pick_index[h] = first_index[pick_slot[h]];
     end
-    always_comb begin
-        offer=0;
-        source_slot=0;
-        for(int k=3;k>=0;k--) begin
-            logic [1:0] idx;
-            idx=rd+2'(k);
-            if(k<int'(count) && eligible[idx]) begin
-                offer=1;
-                source_slot=idx;
-            end
-        end
-    end
-    assign request=offer ? first_addr[source_slot] : '0;
+    assign offer = pick_offer[probe_hit];
+    assign source_slot = pick_slot[probe_hit];
+    assign request = offer ? addr[source_slot][pick_index[probe_hit]] : '0;
     always_ff @(posedge clk) begin
         if(reset) begin
             rd<=0; wr<=0; count<=0; outstanding<=0;
@@ -243,7 +213,7 @@ module holly_footprints (
     int issued,probes,hits,accepted,retired,blocked,coalesced,peak;
     always @(posedge clk) if(!reset) begin
         if (|ordinary_store) assert(count==0 && !push && !response && !outstanding);
-        assert(count<=4 && (!push || space) && (!pop || complete));
+        assert(count<=2 && (!push || space) && (!pop || complete));
         assert(!reply || outstanding);
         assert(!(reply && probe_hit));
         assert(!(grant && outstanding && !reply));
@@ -254,8 +224,8 @@ module holly_footprints (
         if(pop) retired++;
         if(count>0 && !complete) blocked++;
         if(int'(count)>peak) peak=int'(count);
-        if(response) for(int i=0;i<4;i++)
-            if(i<int'(count) && |(matched[rd+2'(i)] & ~have[rd+2'(i)])) coalesced++;
+        if(response) for(int i=0;i<2;i++)
+            if(i<int'(count) && |(matched[rd+1'(i)] & ~have[rd+1'(i)])) coalesced++;
     end
     final $display("FOOTPRINT accepted=%0d retired=%0d issued=%0d probes=%0d hits=%0d served=%0d blocked=%0d peak=%0d",accepted,retired,issued,probes,hits,coalesced,blocked,peak);
 `endif

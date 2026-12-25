@@ -85,15 +85,21 @@ these runs, one per pixel in the worst case. Holly groups them into 32 buckets b
 primitive tag. Because visibility has already selected one winner per pixel,
 opaque spans can shade in this order before the punch-through and translucent
 passes. Consecutive spans with the same resident primitive can start while
-earlier textured pixels finish. On DE25, a 4 KiB direct-mapped cache supplies
-region headers, list pointers and primitive words. A 32-byte LPDDR4 read fills
-four consecutive words in each linear VRAM bank. Binner, SH-4, loader and
-framebuffer writes invalidate the corresponding physical line. Cached reads
-can complete while the binner owns the scene port. The region walker also
-caches repeated raw vertex batches when the complete batch lies in one
-physical page. A write reservation advances that page's epoch, and a write
-conflict or ineligible range uses the normal VRAM request path. The cache
-never publishes a partial refill or a refill invalidated by a concurrent write.
+earlier textured pixels finish. On DE25, a direct-mapped region cache holds
+4,096 entries of 16 bytes each. A refill takes the selected bank from
+a 32-byte VRAM line. Binner, SH-4, loader and framebuffer writes
+invalidate the affected line. The walker reads vertex words through the
+same cache as the headers and pointers, so it observes writes even within
+a repeated batch.
+
+For an interlaced draw with unrestricted colour range the walker can omit
+rows that the output field discards. Before clearing a tile it reads the
+next descriptor and retains its flags and coordinates. If that descriptor
+can reuse the tile, both parities must survive. The last region, retained
+tiles and no-writeout passes also keep all rows. In type-one mode the
+initial presorted no-writeout header can select a six-word stride without
+changing the global sort mode.
+
 The walker sets up edge weights at the first pixel center of each span and
 stops at its last pixel. The City Escape profile searches for the first
 row's edge crossings in steps of eight, then backs up one pixel at a time
@@ -334,7 +340,7 @@ The divider skips a leading UV digit when the vertex bounds guarantee it
 is zero. It can skip a second digit when the UV bounds allow it and each
 varying color or offset lane has the same top bit at all three vertices.
 Zero denominators and samples outside these bounds keep the normal steps.
-A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
+A 16 KiB direct-mapped M20K cache holds 512 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
 aligned twiddled sample fits within a 4×4 block. The next sample can start a
@@ -396,7 +402,11 @@ alpha, and weight each color by the inverse of the other. MODULATE with
 IgnoreTexA gives a source alpha of one. Single-level MODULATE passes with
 fog disabled can load or add to a second ARGB accumulator per pixel, then
 blend that accumulator over the primary color by its own alpha. Only the
-primary color drains to the framebuffer.
+primary color drains to the framebuffer. The secondary store uses a four-bit
+valid mask per group of four adjacent pixels. A tile clear resets each mask.
+A blend can write one pixel and read another in the same group on the same
+clock. The read then sees the updated mask. A repeat at the same address
+waits until the write completes. Shadow operations use the primary color.
 In type-one mode the walker normally uses five words per region. A first
 header with PreSort and NoWriteout set and LastRegion and KeepZ clear
 selects a six-word stride for the whole array, as seen in Bust-A-Move 4.

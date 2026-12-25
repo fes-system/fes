@@ -25,7 +25,10 @@ module fes_dreamcast_sort_dma (
     state_t state;
     logic [28:5] table_base, link_base, packet_address;
     logic [28:1] table_address;
-    logic [31:0] link, header [0:7];
+    logic [31:0] link, header_word;
+    (* ramstyle = "MLAB" *) logic [31:0] header [0:7];
+    logic [2:0] header_type;
+    logic [7:0] header_length;
     logic [23:0] offset;
     logic [27:0] table_count;
     logic [8:0] total_blocks, body_blocks, prefix_blocks;
@@ -46,16 +49,27 @@ module fes_dreamcast_sort_dma (
     assign read_address = state == TABLE_REQ ? {table_address, 1'b0} : {packet_address, 5'b0};
     assign ddt_command = {dtr_size, 1'b0, 2'b00, 2'b11, 8'd1, 16'b0, 3'b0, read_address};
 
+    // Checking a header and sending it to the PVR never overlap. Share
+    // the read port between the link word and the outgoing stream.
+    assign header_word = header[emit_header ? beat : 3'd7];
+    always_ff @(posedge clk) begin
+        if (!reset && state == HEADER_DATA && device_valid) begin
+            header[beat] <= device_data;
+            if (beat == 0) header_type <= device_data[31:29];
+            if (beat == 6) header_length <= device_data[7:0];
+        end
+    end
+
     // Check the first global parameter before forwarding it. Control units
     // may precede that parameter and are included in its total block count.
-    assign global_parameter = header[0][31:29] inside {3'd4, 3'd5};
-    assign control_parameter = header[0][31:29] inside {3'd1, 3'd2};
-    assign total_blocks = header[6][7:0] == 0 ? 9'd256 : {1'b0, header[6][7:0]};
+    assign global_parameter = header_type inside {3'd4, 3'd5};
+    assign control_parameter = header_type inside {3'd1, 3'd2};
+    assign total_blocks = header_length == 0 ? 9'd256 : {1'b0, header_length};
     assign header_error = global_parameter ? total_blocks < 4 || total_blocks <= prefix_blocks :
                           !control_parameter || prefix_blocks >= 255;
     assign emit_header = state == HEADER_OUT;
     assign pvr_valid = emit_header || (state == BODY_DATA && device_valid);
-    assign pvr_data = emit_header ? header[beat] : device_data;
+    assign pvr_data = emit_header ? header_word : device_data;
     assign pvr_last = emit_header ? beat == 7 : device_last;
     assign device_ready = state inside {TABLE_DATA, HEADER_DATA} || (state == BODY_DATA && pvr_ready);
     assign body_accept = state == BODY_DATA && device_valid && pvr_ready && device_last;
@@ -136,7 +150,6 @@ module fes_dreamcast_sort_dma (
                 end else if (stop_pending || stop_request)
                     state <= IDLE;
                 HEADER_DATA: if (device_valid) begin
-                    header[beat] <= device_data;
                     beat <= beat + 3'd1;
                     if (device_last)
                         state <= HEADER_CHECK;
@@ -148,7 +161,7 @@ module fes_dreamcast_sort_dma (
                     state <= IDLE;
                 end else begin
                     if (global_parameter) begin
-                        link <= header[7];
+                        link <= header_word;
                         body_blocks <= total_blocks - prefix_blocks - 9'd1;
                     end
                     beat <= 0;

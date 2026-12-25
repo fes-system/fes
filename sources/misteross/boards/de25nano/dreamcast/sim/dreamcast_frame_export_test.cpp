@@ -28,6 +28,7 @@ struct Bus {
     unsigned reads = 0;
     unsigned video_beats = 0;
     unsigned guest_replies = 0;
+    unsigned guest_accepts = 0;
     unsigned writes = 0;
     std::vector<std::uint32_t> before_frame;
     unsigned starts = 0;
@@ -135,15 +136,22 @@ struct Bus {
         if (dut.scanout_latch) ++starts;
         if (dut.capture_drop) ++drops;
         if (dut.capture_fault) ++faults;
+        const bool accepted = dut.guest_valid && dut.guest_ready;
         dut.clk = 1;
         dut.eval();
+        if (accepted) {
+            ++guest_accepts;
+            dut.guest_valid = 0;
+        }
+        assert(guest_replies <= guest_accepts);
         ++cycle;
     }
 
     void Idle()
     {
         for (unsigned i = 0; i < 1650000; ++i) {
-            if (!dut.capture_busy && !dut.capture_fault && !read_count && !response_delay && !write_count)
+            if (!dut.capture_busy && !dut.capture_fault && !read_count && !response_delay &&
+                !write_count && !dut.guest_valid && guest_accepts == guest_replies)
                 return;
             Tick();
         }
@@ -225,14 +233,91 @@ struct Bus {
         }
     }
 };
-}
 
-int main()
+// Exercise both bank orders with a real HPS slot consumer. An untouched
+// partner may be held. A new picture, geometry or write must be visible.
+void TestFields(bool odd)
 {
     Bus bus;
+    auto& d = bus.dut;
     bus.Reset();
-    // Interleave a guest beat after each capture burst. The request only
-    // starts once the capture has an active read so Reset/Idle can drain.
+    const unsigned target = odd ? 0x600000 : 0x200000;
+    const unsigned partner = target ^ 0x400000;
+    d.scaler = 0x20800 | (unsigned(odd) << 18);
+    const auto request = [&](unsigned base) {
+        d.field_number = base == target ? odd : !odd;
+        bus.before_frame = bus.slots;
+        bus.Start(2, 238, false, base);
+    };
+    const auto check = [&](unsigned base, unsigned number) {
+        bus.Idle();
+        assert(bus.starts == number && bus.faults == 0);
+        bus.Check((number - 1) % 3, number, 2, 238, false, base);
+    };
+    const auto draw = [&] {
+        d.start_render = 1;
+        bus.Tick();
+        d.start_render = 0;
+        d.address = target >> 2;
+        d.writing = d.writer = d.linear = 1;
+        bus.Tick();
+        d.writing = d.writer = 0;
+    };
+    const auto finish = [&] {
+        d.frame_done = 1;
+        bus.Tick();
+        d.frame_done = 0;
+        bus.Tick();
+    };
+
+    request(partner);
+    check(partner, 1);
+    draw();
+    request(target);
+    const unsigned reads = bus.reads;
+    for (unsigned i = 0; i != 16; ++i) bus.Tick();
+    assert(bus.starts == 1 && bus.reads == reads);
+    finish();
+    check(target, 2);
+    request(partner);
+    bus.Tick();
+    assert(bus.starts == 2 && !d.capture_busy && bus.before_frame == bus.slots);
+
+    // Repeated same parity. Dirty the other bank through the interleaved
+    // aperture. The next sample of that page must not be suppressed.
+    draw();
+    finish();
+    request(target);
+    check(target, 3);
+    d.linear = 0;
+    d.address = ((partner & 0x3fffff) >> 1) | (partner >> 22);
+    d.writing = 1;
+    bus.Tick();
+    d.writing = 0;
+    request(partner);
+    check(partner, 4);
+
+    // A held request expires at vblank. Finishing later must not retry it.
+    draw();
+    request(target);
+    d.vblank = 1;
+    bus.Tick();
+    d.vblank = 0;
+    finish();
+    assert(bus.starts == 4 && !d.capture_busy);
+    request(target);
+    check(target, 5);
+}
+}
+int main()
+{
+    TestFields(false);
+    TestFields(true);
+    std::puts("PASS complete Type B fields, alternating banks, interleaved writes and expiry");
+    Bus bus;
+    bus.Reset();
+    // A guest address may be queued before the last video reply. Hold
+    // valid until acceptance and let Idle drain outstanding responses.
     struct Scene { unsigned depth, height, base; bool woven, allow239; unsigned width = 640; };
     const Scene scenes[] = {
         // Ready 2 Rumble Boxing uses FB_R_SIZE 0x0f13b8ef.
@@ -268,10 +353,9 @@ int main()
         bus.dut.fb_depth = scene.depth == 0 ? 1 : 0; // The active capture owns the latched format.
         while (bus.dut.capture_busy && bus.cycle - start < 1650000) {
             bus.dut.guest_address = kGuestAddress;
-            bus.dut.guest_valid = bus.read_count || bus.cycle % 3 == 0;
+            bus.dut.guest_valid = bus.dut.guest_valid || bus.read_count || bus.cycle % 3 == 0;
             bus.Tick();
         }
-        bus.dut.guest_valid = 0;
         bus.Idle();
         assert(bus.cycle - start < 1650000);
         // A 32-byte AXI beat supplies 16 bytes from the selected VRAM bank.
@@ -355,12 +439,60 @@ int main()
         bus.dut.guest_valid = 1;
         bus.Tick();
     }
-    bus.dut.guest_valid = 0;
     bus.Idle();
     assert(bus.cycle - start < 1650000);
     bus.Check(1, 2, 3, 480, false, 0x004001b0);
     std::printf("PASS XRGB8888 under continuous guest reads with 24/32-cycle response delays, cycles=%u\n",
         bus.cycle - start);
+
+    // Delay the first pixel write response until the next source read is
+    // either in flight or complete. No second write can use an unconfirmed
+    // slot, and hold must keep the original grant until the response.
+    enum Event { Success, WriteError, Expiry, Hold };
+    for (unsigned latency : {0u, 90u}) {
+        for (auto event : {Success, WriteError, Expiry, Hold}) {
+            Bus overlap;
+            overlap.Reset();
+            overlap.before_frame = overlap.slots;
+            const auto writes = overlap.writes;
+            overlap.Start(2, 240, false, 0x00200000);
+            // One invalidation followed by the eight beats of the first group.
+            for (int i = 0; i < 128 && overlap.writes < writes + 9; ++i) overlap.Tick();
+            assert(overlap.writes == writes + 9 && overlap.response_delay && !overlap.write_count);
+            const auto reads = overlap.reads;
+            overlap.response_delay = 48;
+            overlap.response_fault = event == WriteError;
+            overlap.read_latency = latency;
+            for (unsigned i = 0; i < 48; ++i) {
+                if (i == 32) {
+                    assert(overlap.reads == reads + 1);
+                    assert(overlap.read_count == (latency ? 8u : 0u));
+                    overlap.dut.hold = event == Hold;
+                    overlap.dut.frame_start = event == Expiry;
+                }
+                assert(overlap.dut.capture_busy && !overlap.dut.window_idle && !overlap.dut.avm_write);
+                overlap.Tick();
+                overlap.dut.frame_start = 0;
+                assert(overlap.writes == writes + 9 && !overlap.slots[kCommitWord]);
+            }
+            assert(overlap.dut.window_idle == (event == Hold));
+            overlap.dut.hold = 0;
+            overlap.read_latency = 0;
+            overlap.Idle();
+            assert(overlap.faults == (event == WriteError));
+            assert(overlap.drops == (event == Expiry));
+            if (event == Success) {
+                overlap.Check(0, 1, 2, 240, false, 0x00200000);
+            } else {
+                assert(!overlap.slots[kCommitWord]);
+                overlap.before_frame = overlap.slots;
+                overlap.Start(2, 240, false, 0x00600000);
+                overlap.Idle();
+                overlap.Check(0, 1, 2, 240, false, 0x00600000);
+            }
+        }
+    }
+    std::puts("PASS overlapped pixel reads, response faults, expiry and grant drain");
 
     for (bool accepted : {false, true}) {
         Bus rapid;

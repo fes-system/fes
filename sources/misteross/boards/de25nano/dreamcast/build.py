@@ -59,7 +59,7 @@ ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
 ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
 ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
 ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
-ICACHE_VALIDITY_RTL_SHA256 = "fc1f54b916a3f12ee086ef049ba74e5390e6e04cbcf10621cef011390ea3a483"
+ICACHE_VALIDITY_RTL_SHA256 = "5a4962db3220780d0236aa2c249e196f31ebd187a5ac3211e5904e2e9a61be2b"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-grouped-read-18-bank-m20k-v2"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -111,7 +111,8 @@ GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
-            "ext_mem_read_line", "ext_mem_r_last",
+            "ext_mem_read_line", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first",
+            "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow",
             "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
             "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
 
@@ -198,10 +199,12 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     adapter = ports(HERE / (AXI + ".sv"))
     isp_pack_ports = ("pvr_mem_pack_data", "pvr_mem_pack_mask")
     scene_ports = ("pvr_bin_select", "pvr_texture_select", "pvr_bin_pending", "pvr_bin_done",
-                   "pvr_bin_unretired", "pvr_hint_valid", "pvr_hint_taken", "pvr_hint_address")
+                   "pvr_bin_unretired", "pvr_row_inflight", "pvr_row_retire",
+                   "pvr_region_offer", "pvr_texture_offer", "pvr_region_line_tag",
+                   "pvr_hint_valid", "pvr_hint_taken", "pvr_hint_address")
     for port in scene_ports:
         direction, width = core.pop(port)
-        expected = "[28:0]" if port == "pvr_hint_address" else ""
+        expected = {"pvr_hint_address": "[28:0]", "pvr_region_line_tag": "[22:4]"}.get(port, "")
         peer = "input" if direction == "output" else "output"
         if width != expected or adapter[port.removeprefix("pvr_")] != (peer, width):
             raise ValueError("inconsistent scene port: " + port)
@@ -229,7 +232,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     exposed_core = {name: spec for name, spec in core.items() if name not in (
         "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write",
         "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat", "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
-        "ext_mem_read_line", "ext_mem_r_last", *isp_pack_ports)}
+        "ext_mem_read_line", "ext_mem_r_last", "ext_mem_pair", "ext_mem_first",
+            "ext_mem_bundle", "ext_mem_victim", "ext_mem_preview", "ext_mem_narrow", *isp_pack_ports)}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
@@ -249,6 +253,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
     text += """    wire pvr_bin_select, pvr_texture_select, pvr_bin_pending, pvr_bin_done, pvr_bin_unretired;
+    wire pvr_row_inflight, pvr_row_retire, pvr_region_offer, pvr_texture_offer;
+    wire [22:4] pvr_region_line_tag;
     wire pvr_hint_valid, pvr_hint_taken;
     wire [28:0] pvr_hint_address;
 """
@@ -681,10 +687,15 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += instance(CORE, "machine", machine_ports, f" #({parameters})", before={
         "pvr_mem_pack_data": (
             ".pvr_bin_select, .pvr_texture_select, .pvr_bin_pending, .pvr_bin_done, .pvr_bin_unretired,\n"
+            "        .pvr_row_inflight, .pvr_row_retire,\n"
+            "        .pvr_region_offer, .pvr_texture_offer, .pvr_region_line_tag,\n"
             "        .pvr_hint_valid, .pvr_hint_taken, .pvr_hint_address,\n        ")})
     scene = (
         ".bin_select(pvr_bin_select), .bin_pending(pvr_bin_pending),\n"
         "        .bin_done(pvr_bin_done), .bin_unretired(pvr_bin_unretired),\n"
+        "        .row_inflight(pvr_row_inflight), .row_retire(pvr_row_retire),\n"
+        "        .region_offer(pvr_region_offer), .texture_offer(pvr_texture_offer),\n"
+        "        .region_line_tag(pvr_region_line_tag),\n"
         "        .texture_select(pvr_texture_select), .hint_valid(pvr_hint_valid),\n"
         "        .hint_address(pvr_hint_address), .hint_taken(pvr_hint_taken), .hint_ar(),\n        ")
     if marvel_trace and not gapc_diagnostic:
@@ -703,6 +714,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         **{name: name for name in isp_pack_ports},
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
+        "sys_pair": "core_ext_mem_pair", "sys_first": "core_ext_mem_first",
+        "sys_bundle": "core_ext_mem_bundle", "sys_victim": "core_ext_mem_victim",
+        "sys_preview": "core_ext_mem_preview", "sys_narrow": "core_ext_mem_narrow",
         **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
             "trace_wram_events": "trace_wram_events", "trace_wram_write": "unused_trace_wram_write"}
            if gapc_diagnostic else {}),

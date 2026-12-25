@@ -1,6 +1,6 @@
 // SH7091 DMA. Each transfer unit is read into a buffer before
 // writes begin, so a wide unit can travel over the 32-bit external port.
-module fes_sh7091_dmac (
+module fes_sh7091_dmac #(parameter bit LINE_READS=0) (
     input  logic        clk, reset, nmi, pause, stopped,
     output logic        idle,
     input  logic        reg_request,
@@ -31,6 +31,8 @@ module fes_sh7091_dmac (
     input  logic        mem_ready,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0]  mem_rmask, mem_wstrb,
+    output logic        mem_unit_read,
+    input  logic        mem_r_last,
     input  logic        mem_rvalid,
     input  logic [31:0] mem_rdata,
     output logic [31:0] trace_channel2
@@ -202,7 +204,37 @@ module fes_sh7091_dmac (
     assign next_source = source + {26'b0, unit_bytes};
     assign next_destination = destination + {26'b0, unit_bytes};
 
+    // Channel 2 burst DDT reads of a full aligned WRAM unit have
+    // exclusive ownership from request through the final data beat.
+    logic wide, receiving;
+    always_ff @(posedge clk) begin
+        if (state == CHECK)
+            wide <= channel == 2 && size_code == 4 && single_read && transfer_burst &&
+                    source_mode == 1 && source[28:26] == 3'b011;
+        if (state == READ_REQUEST && mem_ready)
+            receiving <= mem_unit_read;
+    end
+    assign mem_unit_read = LINE_READS && state == READ_REQUEST && wide && beat == 0;
     assign mem_valid = state inside {READ_REQUEST, WRITE_REQUEST};
+`ifdef VERILATOR
+    int long_reads, long_words;
+    initial begin
+        long_reads = 0;
+        long_words = 0;
+    end
+    always @(posedge clk) if (!reset && LINE_READS) begin
+        if (mem_unit_read) begin
+            assert(beat==0 && mem_valid && channel==2 && last_beat==7 &&
+                   source[4:0]==0 && !serial_rx && source[28:26] == 3'b011);
+            if(mem_ready)long_reads <= long_reads + 1;
+        end
+        if (receiving && state==READ_REPLY && mem_rvalid) begin
+            if (beat==7) assert(mem_r_last);
+            long_words <= long_words + 1;
+        end
+    end
+    final $display("C2LINES requests=%0d words=%0d",long_reads,long_words);
+`endif
     assign mem_serial = (state == READ_REQUEST && serial_rx) || (state == WRITE_REQUEST && serial_tx) ?
                         (resource_mode[1] ? 2'b10 : 2'b01) : 2'b00;
     assign mem_burst = transfer_burst && !serial_tx && !serial_rx && state inside {READ_REQUEST, READ_REPLY, WRITE_REQUEST};
@@ -220,10 +252,10 @@ module fes_sh7091_dmac (
     wire buffer_device = !reset && state == DEVICE_READ && device_ready;
     wire buffer_memory = !reset && state == READ_REPLY && mem_rvalid;
     wire [2:0] buffer_write_index = buffer_capture ? 3'd0 : beat;
-    // Select the local sources before merging the later VRAM return.
-    (* keep *) wire [31:0] local_payload = state == DEVICE_READ ? device_rdata : capture_value;
-    wire [33:0] buffer_write_value = state == READ_REPLY ? {source_lane, mem_rdata} :
-        {2'b00, local_payload};
+    // The device input includes a late PVR read. Keep it on the final
+    // select and allow all three sources to share a single lookup table.
+    wire [33:0] buffer_write_value = state == DEVICE_READ ? {2'b00, device_rdata} :
+        state == READ_REPLY ? {source_lane, mem_rdata} : {2'b00, capture_value};
     always_ff @(posedge clk)
         if (buffer_capture || buffer_device || buffer_memory)
             buffer[buffer_write_index] <= buffer_write_value;
@@ -378,7 +410,10 @@ module fes_sh7091_dmac (
                         state <= single_read ? DEVICE_WRITE : WRITE_REQUEST;
                     end else begin
                         beat <= beat + 3'd1;
-                        state <= READ_REQUEST;
+                        // A scalar terminal reply (including an error)
+                        // leaves the remaining words on the scalar path.
+                        if (!LINE_READS || !receiving || mem_r_last)
+                            state <= READ_REQUEST;
                     end
                 end
                 WRITE_REQUEST: if (mem_ready) begin
