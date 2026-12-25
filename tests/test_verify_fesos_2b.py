@@ -13,6 +13,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
+import urllib.error
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -380,6 +382,53 @@ class VerifyFesOS2BTests(unittest.TestCase):
             srv2.shutdown()
             srv2.server_close()
             thread2.join(timeout=2)
+
+    def test_http_req_retries_transient_connection_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = v2b.Runner.__new__(v2b.Runner)
+            runner.D = Path(tmp)
+            runner.logf = open(Path(tmp) / "runner.log", "w", encoding="utf-8")
+            try:
+                attempts = {"n": 0}
+
+                class _FakeResp:
+                    status = 200
+                    headers = {"Content-Type": "application/json"}
+
+                    def read(self) -> bytes:
+                        return b'{"ok":true}'
+
+                    def __enter__(self) -> "_FakeResp":
+                        return self
+
+                    def __exit__(self, *args: object) -> bool:
+                        return False
+
+                def _flaky_open(req: object, timeout: float = 30.0) -> _FakeResp:
+                    attempts["n"] += 1
+                    if attempts["n"] <= 2:
+                        raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+                    return _FakeResp()
+
+                runner.opener = type("Opener", (), {"open": staticmethod(_flaky_open)})()
+                with mock.patch.object(v2b.time, "sleep"):
+                    st, hdrs, raw = runner.http_req("http://127.0.0.1:8182", "tok", "POST", "/v1/stop")
+                self.assertEqual((st, raw, attempts["n"]), (200, b'{"ok":true}', 3))
+                self.assertEqual(hdrs.get("content-type"), "application/json")
+
+                timeout_attempts = {"n": 0}
+
+                def _timeout_open(req: object, timeout: float = 30.0) -> _FakeResp:
+                    timeout_attempts["n"] += 1
+                    raise urllib.error.URLError(TimeoutError("timed out"))
+
+                runner.opener = type("Opener", (), {"open": staticmethod(_timeout_open)})()
+                with mock.patch.object(v2b.time, "sleep"):
+                    with self.assertRaises(urllib.error.URLError):
+                        runner.http_req("http://127.0.0.1:8182", "tok", "POST", "/v1/stop")
+                self.assertEqual(timeout_attempts["n"], 1)
+            finally:
+                runner.logf.close()
 
 
 def _write_stereo_wav(path: Path, samples: list[int], rate: int = 48000) -> None:

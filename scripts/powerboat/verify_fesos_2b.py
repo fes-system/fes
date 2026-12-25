@@ -776,12 +776,18 @@ class Runner:
         hdrs = {"Authorization": f"Bearer {tok}"}
         if headers:
             hdrs.update(headers)
-        req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
-        try:
-            with self.opener.open(req, timeout=timeout) as resp:
-                return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
-        except urllib.error.HTTPError as exc:
-            return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+        for attempt in range(6):
+            req = urllib.request.Request(base_url + path, data=body, headers=hdrs, method=method)
+            try:
+                with self.opener.open(req, timeout=timeout) as resp:
+                    return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read()
+            except urllib.error.URLError as exc:
+                if isinstance(exc.reason, ConnectionRefusedError) and attempt < 5:
+                    time.sleep(0.25)
+                    continue
+                raise
 
     def renew_lease(self, base_url: str, tok: str, lease_tok: str) -> int | None:
         try:
