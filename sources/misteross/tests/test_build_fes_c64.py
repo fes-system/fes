@@ -45,45 +45,23 @@ class BuildFesC64Tests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), f'python3 scripts/build_fes_c64_oss.py --root "{ROOT}"')
 
-    def test_ntsc_make_entrypoint(self) -> None:
-        result = subprocess.run(["make", "-n", "build-fes-c64-ntsc"], cwd=ROOT,
-                                text=True, capture_output=True, check=True)
-        self.assertEqual(result.stdout.strip(), f'python3 scripts/build_fes_c64_oss.py --root "{ROOT}" --model ntsc')
-
-    def test_early_ntsc_selects_6567r56a_and_6581(self) -> None:
-        model = producer.model_for("early-ntsc")
-        self.assertEqual(model.ntsc, 2)
-        self.assertEqual(model.core_id, "fes.c64-early-ntsc")
-        with self.assertRaises(BuildError):
-            producer.model_for("early-ntsc", "8580")
-
-    def test_pal_n_selects_6572_and_6581(self) -> None:
-        model = producer.model_for("pal-n")
-        self.assertEqual(model.ntsc, 3)
-        self.assertEqual(model.core_id, "fes.c64-pal-n")
-        with self.assertRaises(BuildError):
-            producer.model_for("pal-n", "8580")
+    def test_the_model_setting_covers_the_six_machines(self) -> None:
+        options = json.loads((ROOT / "cores/fes-c64/fes/options.json").read_text())
+        self.assertEqual(options["layout"], "fes.machine.model")
+        model = options["options"][0]
+        self.assertEqual({c["id"]: c["value"] for c in model["choices"]},
+                         {"pal": 0, "ntsc": 1, "early-ntsc": 2, "pal-n": 3, "c64c-pal": 4, "c64c-ntsc": 5})
+        self.assertEqual(model["default"], "pal")
+        top = (ROOT / "cores/fes-c64/rtl/top.v").read_text()
+        # Bits [1:0] are the region and bit [2] fits the MOS8580.
+        self.assertIn(".MODEL_MAX(4'd5)", top)
+        self.assertIn(".region(model[1:0]), .sid_8580(model[2])", top)
 
     def test_recipe_lock_pins_the_classified_nextpnr(self) -> None:
         from scripts import pnr_recipe
         self.assertEqual(pnr_recipe.lock_path(ROOT, "fes.c64"), ROOT / producer.C64_TOOLCHAIN_LOCK)
         lock = load_lock(ROOT / producer.C64_TOOLCHAIN_LOCK)
         self.assertEqual(lock["nextpnr"].commit, pnr_recipe.nextpnr_pin("fes.c64"))
-
-    def test_shared_lock_authenticates_ntsc_recipe_before_recording_it(self) -> None:
-        pnr = producer.pnr_recipe
-        # The locked binary exposes additional default CLI flags beyond those
-        # explicitly set by the C64 rows. Routing uses that complete schema.
-        options = next(names for names in pnr._SOURCE_OPTION_SET_SCHEMAS if len(names) == 105)
-        router = Path(sys.executable)
-        tools = {"nextpnr-mistral": SimpleNamespace(path=router)}
-        with patch.dict(pnr._RUNTIME_SCHEMAS, clear=True), patch.dict(
-                pnr._ACTIVE_RUNTIME_SCHEMA_IDENTITIES, clear=True), patch.object(
-                pnr, "_help_option_names", return_value=options), patch.object(
-                producer, "_authenticate_tools", return_value=tools):
-            producer._authenticate_c64_tools(ROOT)
-            initial = pnr.recipe_digest("fes.c64-ntsc")
-            self.assertEqual(initial, pnr.recipe_digest("fes.c64-ntsc", router))
 
     def test_cuda_lane_uses_pci_bus_order(self) -> None:
         self.assertIsNone(producer.execution_extra("HIP"))
@@ -107,7 +85,9 @@ class BuildFesC64Tests(unittest.TestCase):
         from scripts.closure_tools.manifest import static
         from scripts.functional_execution import AuditedRoots, source_roots_for_inputs, source_roots_for_producer
         roots = source_roots_for_producer("build_fes_c64_oss", producer.PINNED_INPUTS, ROOT)
-        derived = static("build_fes_c64_oss")
+        # Setting names (fes/options.json) are catalog data, so changing one
+        # does not rebuild the core.
+        derived = [path for path in static("build_fes_c64_oss") if path != "cores/fes-c64/fes"]
         self.assertIsInstance(roots, AuditedRoots)
         self.assertEqual(list(roots), derived)
         broad = source_roots_for_inputs(producer.PINNED_INPUTS)
@@ -141,7 +121,7 @@ class BuildFesC64Tests(unittest.TestCase):
         program = yosys[2]
         for source in producer.RTL_SOURCES:
             self.assertIn(source, program)
-        self.assertIn("chparam -set NTSC 0 -set SID_8580 0 -set BUILD_ID 128'h" + "0" * 32 + " top", program)
+        self.assertIn("chparam -set BUILD_ID 128'h" + "0" * 32 + " top", program)
         self.assertIn("synth_intel_alm -nolutram -nodsp -top top -run coarse:", program)
         self.assertIn("t:$mul a:src=cores/fes-common/rtl/fes_display_plane.v:* %i", program)
         self.assertEqual(route[route.index("--qsf") + 1], "build/fes-c64-oss/socket.qsf")
@@ -150,64 +130,6 @@ class BuildFesC64Tests(unittest.TestCase):
         with self.assertRaises(BuildError):
             producer.build_commands(ROOT, ROOT / "elsewhere", "0" * 32,
                                     {"yosys": Path("/y"), "nextpnr-mistral": Path("/n")})
-
-    def test_ntsc_producer_selects_the_model_in_the_netlist_and_package_identity(self) -> None:
-        output = ROOT / "build/fes-c64-ntsc-oss"
-        tools = {"yosys": Path("/y"), "nextpnr-mistral": Path("/n")}
-        yosys, route = producer.build_commands(ROOT, output, "0" * 32, tools, model="ntsc")
-        self.assertIn("chparam -set NTSC 1 -set SID_8580 0 -set BUILD_ID", yosys[2])
-        self.assertIn("write_json build/fes-c64-ntsc-oss/synth.json", yosys[2])
-        self.assertEqual(route[route.index("--json") + 1], "build/fes-c64-ntsc-oss/synth.json")
-        with self.assertRaises(BuildError):
-            producer.build_commands(ROOT, ROOT / producer.OUTPUT_RELATIVE, "0" * 32, tools, model="ntsc")
-        with self.assertRaises(BuildError):
-            producer.build_commands(ROOT, output, "0" * 32, tools, model="ntsc-old")
-
-        args = (ROOT, "https://example.invalid/fes.git", "a" * 40, {"yosys": "fixture"})
-        env = {"execution": {"gpu_device": 0, "version": 1}}
-        pal = producer.create_build_record(*args, **env)
-        self.assertEqual(pal, producer.create_build_record(*args, model="pal", **env))
-        ntsc = producer.create_build_record(*args, model="ntsc", **env)
-        self.assertNotEqual(producer.build_identity(pal), producer.build_identity(ntsc))
-        self.assertEqual(json.loads(ntsc)["parameters"]["core_id"], "fes.c64-ntsc")
-        evidence = {"rbf": {"size": 2_000_000, "sha256": "b" * 64}, "build_id": producer.build_identity(ntsc),
-                    "rom": {"id": "c64-firmware", "role": "firmware", "source_size": 36864,
-                            "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
-        manifest = tomllib.loads(producer._manifest(ntsc, evidence, *args[1:]).decode())
-        self.assertEqual(manifest["core"]["id"], "fes.c64-ntsc")
-        self.assertEqual(manifest["core"]["name"], "FES Commodore 64 (NTSC)")
-        self.assertEqual(manifest["rom"], evidence["rom"])
-
-    def test_c64c_sid_selection_has_its_own_netlist_and_identity(self) -> None:
-        tools = {"yosys": Path("/y"), "nextpnr-mistral": Path("/n")}
-        identities = set()
-        outputs = set()
-        for region, ntsc in (("pal", 0), ("ntsc", 1)):
-            for sid in ("6581", "8580"):
-                machine = producer.model_for(region, sid)
-                record = producer.create_build_record(
-                    ROOT, "https://example.invalid/fes.git", "a" * 40, {"yosys": "fixture"},
-                    model=region, sid_model=sid, execution={"gpu_device": 0, "version": 1})
-                identity = producer.build_identity(record)
-                parameters = json.loads(record)["parameters"]
-                self.assertEqual(parameters["sid_model"], sid)
-                expected_id = {("pal", "6581"): "fes.c64", ("ntsc", "6581"): "fes.c64-ntsc",
-                               ("pal", "8580"): "fes.c64c", ("ntsc", "8580"): "fes.c64c-ntsc"}[(region, sid)]
-                self.assertEqual(parameters["core_id"], expected_id)
-                evidence = {"rbf": {"size": 2_000_000, "sha256": "b" * 64}, "build_id": identity,
-                            "rom": {"id": "c64-firmware", "role": "firmware", "source_size": 36864,
-                                    "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
-                manifest = tomllib.loads(producer._manifest(
-                    record, evidence, "https://example.invalid/fes.git", "a" * 40, {"yosys": "fixture"}).decode())
-                self.assertEqual(manifest["core"]["id"], expected_id)
-                yosys, route = producer.build_commands(
-                    ROOT, ROOT / machine.output, identity, tools, model=region, sid_model=sid)
-                self.assertIn(f"-set NTSC {ntsc} -set SID_8580 {int(sid == '8580')}", yosys[2])
-                self.assertEqual(route[route.index("--json") + 1], f"{machine.output}/synth.json")
-                identities.add(identity)
-                outputs.add(machine.output)
-        self.assertEqual(len(identities), 4)
-        self.assertEqual(len(outputs), 4)
 
     def test_socket_qsf_names_every_region_once(self) -> None:
         base = (ROOT / producer.QSF).read_text()
@@ -329,7 +251,7 @@ class BuildFesC64Tests(unittest.TestCase):
         producer.check_firmware_outside_sockets(outside)
 
     def test_manifest_declares_the_home_computer_contract(self) -> None:
-        record = json.dumps({"recipe_sha256": "a" * 64, "parameters": {"model": "pal"}}).encode()
+        record = json.dumps({"recipe_sha256": "a" * 64, "parameters": {}}).encode()
         evidence = {"rbf": {"size": 2_000_000, "sha256": "b" * 64}, "build_id": "c" * 32,
                     "rom": {"id": "c64-firmware", "role": "firmware", "source_size": 36864,
                             "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
@@ -338,7 +260,7 @@ class BuildFesC64Tests(unittest.TestCase):
             {"yosys": "y", "nextpnr": "n", "mistral": "m"}).decode())
         self.assertEqual(manifest["format"], 3)
         self.assertEqual(manifest["core"]["id"], "fes.c64")
-        self.assertEqual(manifest["abi"], {"id": "fes.computer", "major": 1, "minor": 0})
+        self.assertEqual(manifest["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
         interfaces = {i["id"]: i["required"] for i in manifest["interfaces"]}
         self.assertEqual(interfaces, {
             "fes.video.fixed-720p60": True, "fes.keyboard.hid": True, "fes.gamepad.ports": True,
@@ -346,6 +268,7 @@ class BuildFesC64Tests(unittest.TestCase):
             "fes.expansion.c64-bus": False,
             "fes.memory.hps-ddr": True, "fes.video.session-display": True,
             "fes.fabric.video.display-plane": True,
+            "fes.persistence.words": True, "fes.machine.model": True,
         })
         self.assertEqual(manifest["rom"]["role"], "firmware")
         self.assertEqual(manifest["rom"]["source_size"], 36864)

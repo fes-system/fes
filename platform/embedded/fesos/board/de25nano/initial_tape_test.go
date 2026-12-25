@@ -163,6 +163,11 @@ func (c *tapeC64Fixture) WithLiveMediaBatch(uint64, func(computer.IO) error) err
 	return nil
 }
 
+func (c *tapeC64Fixture) WithCoreV2MediaBatch(uint64, func(computer.IO) error) error {
+	c.calls = append(c.calls, "core_v2_media")
+	return nil
+}
+
 func (c *tapeC64Fixture) WithC64PickerBatch(uint64, func(computer.IO) error) error {
 	c.calls = append(c.calls, "picker")
 	return nil
@@ -218,13 +223,16 @@ func TestInitialTapeKeepsBothC64LiveApertures(t *testing.T) {
 	if err := live.WithLiveMediaBatch(0x20010300, nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := live.WithCoreV2MediaBatch(0x20010300, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := live.WithSessionDisplayBatch(0x20010300, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := menu.WithMenuCSRBatch(0x20000000, nil); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(base.calls) != "[picker media session_display menu]" {
+	if fmt.Sprint(base.calls) != "[picker media core_v2_media session_display menu]" {
 		t.Fatal(base.calls)
 	}
 

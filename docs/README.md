@@ -64,7 +64,7 @@ ADRs before treating older prose as current.
 | Catalog and firmware | Default images carry OS, kit software and MENU. Playable cores install from the catalog. Free firmware and disks move onto catalog entries; kit software still stages the current bundled set until every channel can read those entries. | [Catalog and first-run](catalog-and-first-run.md), [ADR 0007](adr/0007-core-release-is-a-signed-catalog-entry.md), [ADR 0014](adr/0014-firmware-from-the-catalog.md), [bundled firmware](bundled-firmware.md) |
 | x86 cores | `fes.pcxt-dos`, `fes.pc286`, `fes.pc386` and DE25 `fes.pcp5` are registered. HDMI+PR personas include 486SX and PC/286. | [Core status](core-status.md), [support matrix](support-matrix.md) |
 | FogCast | Browser and Tenfoot UI, game library, host services and the network-facing target agent. Tenfoot on the kit is the sole interactive UI. | [FogCast README](../sources/FogCast/README.md), [ADR 0003](adr/0003-tenfoot-sole-interactive-ui.md) |
-| Lander / ops | Unlabelled ready PRs count as `lane:lander`. Kit claims, restore, provisioning, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md), [kit provisioning](ops/kit-provisioning.md) |
+| Lander / ops | Lander merges only PRs labelled `lane:lander`. Kit claims, restore, provisioning, Quartus leases and GPU evidence follow the ops runbooks. | [AGENTS.md](../AGENTS.md), [ops](ops/README.md), [kit provisioning](ops/kit-provisioning.md) |
 
 ## Procedures
 

@@ -1218,6 +1218,642 @@
           "expect": {
             "ocr": "FES AGAIN"
           }
+        },
+        {
+          "name": "stop_pal",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 1,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_early_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_early_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 2,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "early_ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "early_ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "early_ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "early_ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "early_ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_early_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pal_n_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pal_n",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 3,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "pal_n_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "pal_n_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "pal_n_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "pal_n_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,45",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "pal_n_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_pal_n",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_c64c_pal_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_c64c_pal",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 4,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "c64c_pal_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "c64c_pal_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "c64c_pal_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "c64c_pal_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,29",
+            "enter",
+            "text:poke54272,69",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "c64c_pal_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_c64c_pal",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_c64c_ntsc_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_c64c_ntsc",
+          "covers": [
+            "fes.machine.model"
+          ],
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 5,
+              "memory": 0
+            }
+          }
+        },
+        {
+          "name": "c64c_ntsc_starts",
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 20,
+          "expect": {
+            "ocr": "38911 BASIC BYTES FREE",
+            "boot_screen": true
+          }
+        },
+        {
+          "name": "c64c_ntsc_disk_mounts",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "media": [
+            "change-disk",
+            "c64-fes-program.d64"
+          ]
+        },
+        {
+          "name": "c64c_ntsc_program_loads",
+          "covers": [
+            "fes.media.c64-disk"
+          ],
+          "settle": 12,
+          "keys": [
+            "text:load",
+            "shift+2",
+            "text:fes",
+            "shift+2",
+            "comma",
+            "8",
+            "enter"
+          ]
+        },
+        {
+          "name": "c64c_ntsc_program_runs",
+          "covers": [
+            "fes.keyboard.hid",
+            "fes.media.c64-disk"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:run",
+            "enter"
+          ],
+          "expect": {
+            "ocr": "FES DISK OK"
+          }
+        },
+        {
+          "keys": [
+            "text:poke54296,15",
+            "enter",
+            "text:poke54277,0",
+            "enter",
+            "text:poke54278,240",
+            "enter",
+            "text:poke54273,28",
+            "enter",
+            "text:poke54272,50",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "c64c_ntsc_sid_tone",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "settle": 3,
+          "keys": [
+            "text:poke54276,17",
+            "enter"
+          ],
+          "expect": {
+            "audio": {
+              "tone_hz": 440.0,
+              "tolerance": 0.02,
+              "min_rms": 500
+            }
+          }
+        },
+        {
+          "keys": [
+            "text:poke54276,16",
+            "enter"
+          ],
+          "settle": 1
+        },
+        {
+          "name": "stop_c64c_ntsc",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "model_pal_read",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "bind": {
+            "revision": "revision"
+          }
+        },
+        {
+          "name": "model_pal",
+          "api": "/api/v1/library/core-entries/{game}/settings",
+          "put": {
+            "expected_package_id": "{package_id}",
+            "expected_revision": "{revision}",
+            "machine_model": {
+              "model": 0,
+              "memory": 0
+            }
+          }
         }
       ]
     },

@@ -775,7 +775,7 @@ class AffectedTests(unittest.TestCase):
             'cores/fes-pong/rtl/pixel_pll.v': {'pong', 'ramtest', 'riscv'},
             'cores/fes-common/rtl/riscv/fes_rv32_cpu.sv': {'riscv'},
             'cores/fes-pcxt/rtl/pcxt_isa_bridge.sv': {'pcxt'},
-            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'spectrum', 'pc386'},
+            'cores/fes-common/rtl/fes_machine_model.sv': {'zx81', 'spectrum', 'c64', 'pc386'},
             'cores/fes-common/sim/machine_model_tb.sv': {'zx81'},
             'cores/fes-pcxt/rtl/pcxt_machine_settings.sv': {'pcxt', 'pc386'},
             'cores/fes-common/generated/fes_pcxt_isa.vh': {'pcxt'},

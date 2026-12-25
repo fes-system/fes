@@ -38,8 +38,9 @@ This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok
 - `lane:lander`: Lander's team drives the PR to merge (fixes, review, CI, HIL).
 - `lane:deano`: Deano and his side agents own it. Lander's team does not touch it.
 - `needs:design`: too big for a merge-fix. Add it together with `lane:deano` to hand a PR back.
-- An unlabelled ready PR counts as `lane:lander`.
-- Draft means only "not ready for review". It is not an ownership signal.
+- Lander takes only PRs that carry `lane:lander`. An unlabelled PR is not merged, in any repository. The pin and upstream sync workflows open their PRs without a label, so whoever finishes one adds it.
+- A PR that is reviewed and green but waits for something else (a nightly, another PR, Deano's OK) stays a draft, and its description says what it waits for. Mark it ready and add the label together.
+- Draft means "not ready to merge yet". It is not an ownership signal.
 - To hand off a PR for merge, run a `@codex review` cycle until Codex reports okay (no major issues) or only nitpicky (P3) findings, then mark the PR ready (not draft), add `lane:lander`, and comment why and what is left.
 - To hand off between lanes otherwise, swap the lane label and comment why and what is left.
 - Take `lane:deano` work only when Deano assigned it to you.

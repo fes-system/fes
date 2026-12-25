@@ -93,8 +93,14 @@ class Machine:
     def __init__(self, *, recipe, directory, core_id, rom_id, name, version, descriptions, interfaces,
                  model_core_ids=None, model_rom_ids=None, model_interfaces=None,
                  guest_memory='board-sdram', shell=SHELL, abi_minor=0, gpu_router='HIP',
-                 programming_profile='de25-linux-computer-v1', source_notice=None):
+                 programming_profile='de25-linux-computer-v1', source_notice=None,
+                 abi_definition=ABI, manifest_format=2, abi_id='fes.computer', abi_major=1, media=None):
         self.recipe, self.directory, self.core_id, self.rom_id = recipe, directory, core_id, rom_id
+        self.abi_definition = abi_definition
+        self.manifest_format = manifest_format
+        self.abi_id = abi_id
+        self.abi_major = abi_major
+        self.media = media
         # The kit's programming profile for every model: MiSTer ports use the shell's.
         self.programming_profile = programming_profile
         # Where the guest's RAM and media live: the board SDRAM, or the
@@ -147,7 +153,7 @@ class Machine:
         return self.model_rom_ids.get(model, self.rom_id)
 
     def require_clean_source(self, root):
-        return require_clean_source(Path(root), identity_version=2, pinned_inputs=(self.recipe, ABI))
+        return require_clean_source(Path(root), identity_version=2, pinned_inputs=(self.recipe, self.abi_definition))
 
     def authenticate(self, root, *, cache_root=None, gpu_router=None):
         gpu_router = gpu_router or self.gpu_router
@@ -198,11 +204,12 @@ class Machine:
         # The bound the board's QSF writer takes (board.seeded_qsf), so no record names a seed it refuses.
         if type(seed) is not int or not 1 <= seed <= 2 ** 31 - 1:
             raise BuildError(self.label + ' records a positive fitter seed')
-        roots, closure = common.captured_source_closure(root, SOURCE_ROOTS, captured, self.recipe, REVIEW_INPUTS)
+        source_roots = SOURCE_ROOTS if self.abi_definition == ABI else sorted([*SOURCE_ROOTS, self.abi_definition])
+        roots, closure = common.captured_source_closure(root, source_roots, captured, self.recipe, REVIEW_INPUTS)
         fields = {'format': 2, 'toolchain': 'quartus', 'repository': repository, 'revision': revision,
             'source_path': root.relative_to(top).as_posix(), 'source_roots': roots, 'source_inputs': closure,
-            'recipe': self.recipe, 'recipe_sha256': sha(root / self.recipe), 'abi_definition': ABI,
-            'abi_definition_sha256': sha(root / ABI), 'dependencies': {}, 'tools': dict(identities),
+            'recipe': self.recipe, 'recipe_sha256': sha(root / self.recipe), 'abi_definition': self.abi_definition,
+            'abi_definition_sha256': sha(root / self.abi_definition), 'dependencies': {}, 'tools': dict(identities),
             'parameters': {'core_id': self.core_id_for(model),
                 **({'rom_id': self.rom_id_for(model)} if self.rom_id_for(model) else {}),
                 'model': model, 'device': DEVICE,
@@ -298,7 +305,7 @@ class Machine:
         board = ((FIRMWARE_UPLOAD, 1, 0),) if 'firmware_delivery' in parameters else ()
         if parameters['guest_memory'] == 'hps-window':
             board += (WINDOW_INTERFACE,)
-        manifest_fields = {'format': 2,
+        manifest_fields = {'format': self.manifest_format,
             'core': {'id': fields['parameters']['core_id'], 'name': self.name, 'version': self.version,
                      'description': (self.descriptions[parameters['model']].replace(
                          'the Bochs BIOS and LGPL VGABios', 'the FES AT BIOS and Super VGA BIOS')
@@ -306,7 +313,7 @@ class Machine:
             'target': {'platform': 'de25_nano', 'device': DEVICE,
                        'programming_profile': fields['parameters']['programming_profile']},
             'payload': {'file': 'core.rbf', 'size': payload.stat().st_size, 'sha256': sha(payload)},
-            'abi': {'id': 'fes.computer', 'major': 1, 'minor': self.abi_minor},
+            'abi': {'id': self.abi_id, 'major': self.abi_major, 'minor': self.abi_minor},
             # An entry is (id, major, minor) or, for an optional one, (id, major, minor, False).
             'interfaces': [{'id': name, 'major': major, 'minor': minor, 'required': bool(required[0]) if required else True}
                            for name, major, minor, *required in (
@@ -316,6 +323,8 @@ class Machine:
             'build': {'id': build_identity(record), 'repository': fields['repository'],
                 'revision': fields['revision'], 'recipe_sha256': fields['recipe_sha256'],
                 'toolchain': '; '.join(f'{name} {value}' for name, value in sorted(fields['tools'].items()))}}
+        if self.manifest_format == 6 and self.media is not None:
+            manifest_fields['media'] = self.media
         if self.source_notice is not None:
             manifest_fields['source'] = self._source_table(fields, root)
         return encode_manifest(manifest_fields)

@@ -118,6 +118,29 @@ func c64LiveMailboxWord(value uint32) bool {
 	return false
 }
 
+func coreV2LiveMailboxWord(value uint32) bool {
+	// Live chunk/data writes and execution/identity/overlay-submit stay contained.
+	switch (value & cg.FesCoreOpcodeMask) >> 24 {
+	case cg.FesCoreOpcodeVideoInfo, cg.FesCoreOpcodeGamepadButtons,
+		cg.FesCoreOpcodeGamepadAnalog, cg.FesCoreOpcodeKeypadState,
+		cg.FesCoreOpcodeKeyboardHid, cg.FesCoreOpcodeKeyboardEvent,
+		cg.FesCoreOpcodeKeyboardStatus, cg.FesCoreOpcodePointerRelative,
+		cg.FesCoreOpcodePointerAbsolute, cg.FesCoreOpcodeOverlayInfo,
+		cg.FesCoreOpcodeOverlayConfigure, cg.FesCoreOpcodeOverlayControl,
+		cg.FesCoreOpcodeMediaInfo, cg.FesCoreOpcodeMediaBegin,
+		cg.FesCoreOpcodeMediaCommit, cg.FesCoreOpcodeMediaEject,
+		cg.FesCoreOpcodeMediaSnapshotInfo, cg.FesCoreOpcodeMediaSnapshotControl,
+		cg.FesCoreOpcodeMediaSnapshotChunk, cg.FesCoreOpcodeMediaSnapshotData,
+		cg.FesCoreOpcodeBlockInfo, cg.FesCoreOpcodeBlockControl,
+		cg.FesCoreOpcodeBlockCommit, cg.FesCoreOpcodeBlockDirty,
+		cg.FesCoreOpcodePersistInfo, cg.FesCoreOpcodePersistControl,
+		cg.FesCoreOpcodePersistRead, cg.FesCoreOpcodePersistWrite,
+		cg.FesCoreOpcodeWallClock:
+		return true
+	}
+	return false
+}
+
 // Called only after the actor has accepted this exact C64 and seen its fetches,
 // and the ordinary controller has confirmed one fresh MAC grant.
 func (c *computerIO) enterC64Scope(r maccontrol.Receipt) error {
