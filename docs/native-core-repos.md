@@ -163,6 +163,20 @@ cores from its assembled tree:
   runs the kit's host and kit software at the nightly main, like a MiSTer
   port's.
 
+### Smoke ROM
+
+A package holds no ROM that belongs to the user, so the kit smoke needs one to
+start such a core. A family can keep a free image of its own, such as a
+diagnostic, at `cores/fes-<family>/fes/smoke.rom`. Never put a licensed ROM
+there.
+
+`hil-de25-core.sh` reads the file from the family commit in the package's
+`[source]` table, before it claims a kit (`scripts/native_core.py smoke-rom`).
+The image serves every core of the family. It is repeated to fill a larger
+ROM, so its size must divide the ROM size in each core's package. The smoke
+uploads it like a ROM from the kit host's own table (`hil_rom.py`), and an
+entry for the core in that table wins.
+
 ## Family repository CI
 
 A family repository calls fes's reusable workflow from
