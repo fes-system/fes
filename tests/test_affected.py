@@ -196,6 +196,12 @@ class AffectedTests(unittest.TestCase):
             self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
             self.assertEqual(result['cores'], [], path)
 
+    def test_kit_test_steps_and_games_run_only_parent_checks(self):
+        for path in ('config/de25-conformance.json', 'config/de25-hil-games.toml'):
+            result = plan([path])
+            self.assertEqual([lane for lane, on in result['lanes'].items() if on], ['parent'], path)
+            self.assertEqual(result['cores'], [], path)
+
     def test_hil_inventory_selects_only_parent(self):
         result = plan(['config/hil-go-consumers.json'])
         self.assertEqual({name for name, enabled in result['lanes'].items() if enabled}, {'parent'})
