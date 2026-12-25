@@ -133,6 +133,5 @@ module st_boot_sim_top #(parameter integer MFP_WAIT_STATES = 4, parameter intege
     assign debug_native_line = system.io.native_line;
     assign debug_horizontal_phase = {23'd0, system.io.horizontal_cycle};
     // Simulation-only observability; no upstream CPU bytes are changed.
-    assign debug_pc = {system.machine.cpu.cpu.excUnit.PcH,
-                       system.machine.cpu.cpu.excUnit.PcL};
+    assign debug_pc = system.machine.cpu.cpu.pc2;
 endmodule

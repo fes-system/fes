@@ -6,7 +6,7 @@
 //
 // One clock, two enables: clk_en_p marks the rising edges of the CPU clock and
 // clk_en_n the falling edges. They must alternate and never coincide; any
-// spacing from one clk upwards works. Bus states S0, S2, S4, S6 start at
+// spacing from one clk upwards works (see ADDR_REG). Bus states S0, S2, S4, S6 start at
 // clk_en_p and S1, S3, S5, S7 at clk_en_n. Outputs are registered; FC follows
 // the start of S0 by one clk. Inputs have to be synchronous to clk.
 //
@@ -14,9 +14,16 @@
 // the bus (address, FC, strobes, R/W and data); it stays high when HALT stops
 // the CPU. reset_out and halt_out are active high and mean "pull the open
 // drain line low".
+//
+// ADDR_REG = 1 gives the address unit three clks instead of one, for a clk too
+// fast to look up the step and add the address in one period. The pins do not
+// change, but there have to be at least two clks without an enable between two
+// enables.
 module m68000
     import m68000_pkg::*;
-(
+#(
+    parameter integer ADDR_REG = 0
+) (
     input  logic        clk,
     input  logic        rst,            // synchronous power-on reset
     input  logic        clk_en_p,
@@ -48,7 +55,7 @@ module m68000
 );
     // ================================================================ state
     uaddr_t      upc;
-    ustep_t      u;
+    ustep_t      u, u_q;                // u_q: one clk later
     dec_t        dec, dec_next;
 
     // Index 0-7 D0-D7, 8-14 A0-A6, 15 USP, 16 SSP. Split by byte lane so that
@@ -100,8 +107,21 @@ module m68000
     end
 
     // =============================================================== decode
+    // A step takes four enables or more. What it works on changes at the end of
+    // the step before, irn and fpc at its first enable, and results are used from
+    // the third enable on, the flags and the next step from the fourth. That
+    // leaves clocks for the registers below (u_q, dec_next, au_q, base_q, alu_a to
+    // alu_f, cond, target and those of the multiplier) at any enable spacing; they
+    // do not delay anything. Only what the first enable takes needs u itself.
+    dec_t dec_irn;
     m68000_ucode  ucode  (.upc(upc), .u(u));
-    m68000_decode decode (.ir(irn), .d(dec_next));
+    m68000_decode decode (.ir(irn), .d(dec_irn));
+    always_ff @(posedge clk) begin
+        u_q      <= u;
+        dec_next <= dec_irn;
+    end
+    ustep_t ua;                         // the step as the address unit sees it
+    assign ua = (ADDR_REG != 0) ? u_q : u;
 
     wire [2:0] rx = ir[11:9];
     wire [2:0] ry = ir[2:0];
@@ -122,7 +142,7 @@ module m68000
     end
     wire [3:0]  mm_reg   = dec.predec ? ~mm_bit : mm_bit;
     wire [15:0] mm_after = i[15:0] & (i[15:0] - 16'd1);
-    wire        mm_empty = (u.i == TL_IRC ? irc : i[15:0]) == 16'd0;
+    wire        mm_empty = (u_q.i == TL_IRC ? irc : i[15:0]) == 16'd0;
 
     // ======================================================== register read
     logic [4:0] ra_a, ra_b, ra_c;
@@ -133,11 +153,11 @@ module m68000
         AS_USP:   ra_a = 5'd15;
         default:  ra_a = preg(dec.rya, ry, sr_s);
         endcase
-        if (u.off == AO_XN) ra_a = preg(irc[15], irc[14:12], sr_s);
+        if (ua.off == AO_XN) ra_a = preg(irc[15], irc[14:12], sr_s);
 
         ra_b = (dec.bs == BS_RX) ? preg(dec.rxa, rx, sr_s) : preg(dec.rya, ry, sr_s);
 
-        case (u.base)
+        case (ua.base)
         AB_AX:   ra_c = preg(1'b1, rx, sr_s);
         AB_SP:   ra_c = preg(1'b1, 3'd7, sr_s);
         AB_SSP:  ra_c = 5'd16;
@@ -149,16 +169,17 @@ module m68000
     wire [31:0] rd_c = {rf_h[ra_c], rf_m[ra_c], rf_l[ra_c]};
 
     // ========================================================= address unit
-    logic [31:0] au_base, au_off, au, baddr;
+    logic [31:0] au_base, au_off, au, baddr, baddr_q, s_addr;
+    logic [31:0] au_q, base_q;                          // for the end of the step
     logic [31:0] inc;
     always_comb begin
         case (dec.size)
-        SZ_B:    inc = ((u.base == AB_AX ? rx : ry) == 3'd7) ? 32'd2 : 32'd1;
+        SZ_B:    inc = ((ua.base == AB_AX ? rx : ry) == 3'd7) ? 32'd2 : 32'd1;
         SZ_W:    inc = 32'd2;
         default: inc = 32'd4;
         endcase
 
-        case (u.base)
+        case (ua.base)
         AB_EA:    au_base = ea;
         AB_PCREL: au_base = dec.pcrel ? pc2 : rd_c;
         AB_PC2:   au_base = pc2;
@@ -169,7 +190,7 @@ module m68000
         default:  au_base = rd_c;
         endcase
 
-        case (u.off)
+        case (ua.off)
         AO_P2:   au_off = 32'd2;
         AO_M2:   au_off = -32'd2;
         AO_P4:   au_off = 32'd4;
@@ -185,18 +206,25 @@ module m68000
         endcase
         au = au_base + au_off;
 
-        case (u.bus)
+        case (ua.bus)
         B_FETCH: baddr = pc;
         B_IACK:  baddr = {28'hFFFFFFF, ilvl, 1'b0};
-        default: baddr = u.auaddr ? au : au_base;
+        default: baddr = ua.auaddr ? au : au_base;
         endcase
     end
+    always_ff @(posedge clk) begin
+        au_q    <= au;
+        base_q  <= au_base;
+        baddr_q <= baddr;
+    end
+    assign s_addr = (ADDR_REG != 0) ? baddr_q : baddr;
 
     // ================================================================== ALU
-    logic [31:0] alu_a, alu_a0, alu_b, alu_r;
+    logic [31:0] alu_a0, alu_a_d, alu_b_d;
+    logic [31:0] alu_a, alu_b, alu_r;                   // registered, as is alu_f
     logic [4:0]  alu_f;
     logic        cc;
-    wire         reg_shift = u.sp == SP_SHSTEP;
+    wire         reg_shift = u_q.sp == SP_SHSTEP;
     always_comb begin
         case (dec.as)
         AS_M:     alu_a0 = m;
@@ -207,12 +235,12 @@ module m68000
         AS_SR:    alu_a0 = {16'd0, sr};
         default:  alu_a0 = rd_a;
         endcase
-        alu_a = dec.asext ? {{16{alu_a0[15]}}, alu_a0[15:0]} : alu_a0;
+        alu_a_d = dec.asext ? {{16{alu_a0[15]}}, alu_a0[15:0]} : alu_a0;
         case (dec.bs)
-        BS_M:    alu_b = m;
-        BS_I:    alu_b = i;
-        BS_SR:   alu_b = {16'd0, sr};
-        default: alu_b = rd_b;
+        BS_M:    alu_b_d = m;
+        BS_I:    alu_b_d = i;
+        BS_SR:   alu_b_d = {16'd0, sr};
+        default: alu_b_d = rd_b;
         endcase
 
         case (ir[11:9])
@@ -229,11 +257,16 @@ module m68000
     end
 
     m68000_alu alu (
+        .clk(clk),
         .op(dec.op), .size(dec.alusize), .a(alu_a), .b(alu_b), .ccr(ccr), .cc(cc),
         .sh_en(!reg_shift || cnt != 6'd0),
         .sh_x(reg_shift ? sh_x : ccr[4]), .sh_v(reg_shift && sh_v), .sh_c(sh_c),
         .r(alu_r), .f(alu_f)
     );
+    always_ff @(posedge clk) begin
+        alu_a <= alu_a_d;
+        alu_b <= alu_b_d;
+    end
 
     // CHK compares by subtraction; an overflow takes the early trap as well
     wire [16:0] chk_diff = {alu_b[15], alu_b[15:0]} - {alu_a[15], alu_a[15:0]};
@@ -246,14 +279,14 @@ module m68000
     logic [31:0] cycle_addr;
     logic [2:0]  s_fc;
     wire s_bus   = u.bus != B_NONE;
-    wire s_write = u.bus == B_WR;
+    wire s_write = u_q.bus == B_WR;
     wire s_byte  = (u.bus == B_RD || u.bus == B_WR) && !u.word && dec.size == SZ_B;
-    wire s_lock  = u.bus == B_RD && !u.word && dec.op == A_TAS;
+    wire s_lock  = u_q.bus == B_RD && !u_q.word && dec.op == A_TAS;
     wire s_prog  = u.bus == B_FETCH || u.bus == B_JUMP || (u.prog && dec.pcrel) || in_reset;
     assign s_fc  = (u.bus == B_IACK) ? 3'b111 : {sr_s, s_prog, !s_prog};
 
     always_comb begin
-        case (u.wd)
+        case (u_q.wd)
         WD_RESHI: wdata = alu_r[31:16];
         WD_MHI:   wdata = m[31:16];
         WD_MLO:   wdata = m[15:0];
@@ -277,7 +310,7 @@ module m68000
     m68000_bus bus (
         .clk(clk), .rst(rst), .cpu_rst(cpu_rst), .en_p(clk_en_p), .en_n(clk_en_n),
         .s_bus(s_bus), .s_write(s_write), .s_byte(s_byte), .s_lock(s_lock),
-        .s_fc(s_fc), .s_addr(baddr), .s_wdata(wdata),
+        .s_fc(s_fc), .s_addr(s_addr), .s_wdata(wdata),
         .step_begin(step_begin), .step_smp(step_smp), .step_end(step_end),
         .fault_addr(fault_addr), .fault_bus(fault_bus), .autovec(autovec),
         .rdata(rdata), .cycle_addr(cycle_addr),
@@ -289,7 +322,7 @@ module m68000
     );
 
     // BERR in an interrupt acknowledge cycle means a spurious interrupt
-    wire fault = fault_addr || (fault_bus && u.bus != B_IACK);
+    wire fault = fault_addr || (fault_bus && u_q.bus != B_IACK);
     wire done  = step_end && !fault;
 
     wire [7:0]  rbyte = cycle_addr[0] ? rdata[7:0] : rdata[15:8];
@@ -301,8 +334,8 @@ module m68000
     logic [3:0]  md_nzvc;
     m68000_muldiv muldiv (
         .clk(clk), .rst(cpu_rst),
-        .load_mul(done && u.sp == SP_MULLOAD), .load_div(done && u.sp == SP_DIVLOAD),
-        .step(done && u.sp == SP_MULDIV), .is_signed(dec.mdsigned),
+        .load_mul(done && u_q.sp == SP_MULLOAD), .load_div(done && u_q.sp == SP_DIVLOAD),
+        .step(done && u_q.sp == SP_MULDIV), .is_signed(dec.mdsigned),
         .src(alu_a[15:0]), .dst(alu_b),
         .busy(md_busy), .result(md_result), .overflow(md_ovf), .nzvc(md_nzvc)
     );
@@ -317,32 +350,33 @@ module m68000
     logic       int_s, int_held, stop_s;
     logic [2:0] int_l;
     wire        int_take;
-    wire        early  = u.smp == SM_EARLY || (u.smp == SM_DEC && dec.early);
-    wire        sample = step_smp && !int_held && (u.last || early || u.smp == SM_HERE);
+    wire        early  = u_q.smp == SM_EARLY || (u_q.smp == SM_DEC && dec.early);
+    wire        sample = step_smp && !int_held && (u_q.last || early || u_q.smp == SM_HERE);
 
     // ============================================================= sequencer
     logic cond;
-    always_comb begin
-        case (u.cond)
-        C_CC:     cond = cc;
-        C_SHORT:  cond = ir[7:0] != 8'd0;
-        C_BITHI:  cond = alu_a[4];
-        C_CNT, C_RSTCNT: cond = cnt != 6'd0;
-        C_LONG:   cond = dec.alusize == SZ_L;
-        C_MASK0:  cond = i[15:0] == 16'd0;
-        C_MASKN:  cond = mm_after == 16'd0;
-        C_MDBUSY: cond = md_busy;
-        C_DIV0:   cond = alu_a[15:0] == 16'd0;
-        C_CHKHI:  cond = chk_hi;
-        C_CHKNEG: cond = alu_b[15];
-        C_V:      cond = ccr[1];
-        C_DBEND:  cond = alu_b[15:0] == 16'd0;
-        C_G0:     cond = group0;
-        C_JSR:    cond = !ir[6];
-        default:  cond = 1'b0;
+    always_ff @(posedge clk) begin
+        case (u_q.cond)
+        C_CC:     cond <= cc;
+        C_SHORT:  cond <= ir[7:0] != 8'd0;
+        C_BITHI:  cond <= alu_a[4];
+        C_CNT, C_RSTCNT: cond <= cnt != 6'd0;
+        C_LONG:   cond <= dec.alusize == SZ_L;
+        C_MASK0:  cond <= i[15:0] == 16'd0;
+        C_MASKN:  cond <= mm_after == 16'd0;
+        C_MDBUSY: cond <= md_busy;
+        C_DIV0:   cond <= alu_a[15:0] == 16'd0;
+        C_CHKHI:  cond <= chk_hi;
+        C_CHKNEG: cond <= alu_b[15];
+        C_V:      cond <= ccr[1];
+        C_DBEND:  cond <= alu_b[15:0] == 16'd0;
+        C_G0:     cond <= group0;
+        C_JSR:    cond <= !ir[6];
+        default:  cond <= 1'b0;
         endcase
     end
-    wire uaddr_t target = cond ? u.alt : u.nxt;
+    uaddr_t target;
+    always_ff @(posedge clk) target <= cond ? u_q.alt : u_q.nxt;
 
     // follow the selectors to a real step; a MOVEM store of nothing has none
     function automatic uaddr_t resolve(input uaddr_t t, input dec_t d, input logic empty);
@@ -363,9 +397,9 @@ module m68000
     always_comb begin
         rf_we = 1'b1;
         rf_wa = preg(1'b1, ry, sr_s);
-        rf_wd = au;
+        rf_wd = au_q;
         rf_ws = SZ_L;
-        case (u.rw)
+        case (u_q.rw)
         RW_RES: begin
             rf_wd = alu_r;
             rf_ws = dec.alusize;
@@ -382,7 +416,7 @@ module m68000
         RW_AU_PID:  begin rf_wa = preg(1'b1, rx, sr_s); rf_we = ir[8:6] == 3'd3; end
         RW_AU_SP:   rf_wa = preg(1'b1, 3'd7, sr_s);
         RW_AU_SSP:  rf_wa = 5'd16;
-        RW_BASE_AY: rf_wd = au_base;
+        RW_BASE_AY: rf_wd = base_q;
         RW_M_RY: begin
             rf_wa = preg(dec.rya, ry, sr_s);
             rf_wd = m;
@@ -402,7 +436,7 @@ module m68000
         RW_BUSSSP: begin rf_wa = 5'd16; rf_wd = {m[31:16], rdata}; end
         default:    rf_we = 1'b0;
         endcase
-        if (!step_end || (fault && !u.rwfault)) rf_we = 1'b0;
+        if (!step_end || (fault && !u_q.rwfault)) rf_we = 1'b0;
     end
 
     always_ff @(posedge clk) begin
@@ -433,7 +467,7 @@ module m68000
     wire [4:0] ccr_low = {ccr[4], m[15], m[15:0] == 16'd0, 2'b00};
 
     // the opcode a fault reports is already the next one in a final write
-    wire [15:0] fault_op = (s_write && u.nxt == U_END) ? irn : ir;
+    wire [15:0] fault_op = (s_write && u_q.nxt == U_END) ? irn : ir;
 
     // trace comes before interrupts, interrupts before what the next opcode does
     assign int_take = (insn_end || idle_end) && !trace && int_s;
@@ -490,7 +524,7 @@ module m68000
                 in_exc   <= 1'b1;
                 upc      <= group0 ? U_HALT : U_G0;
                 halt_out <= group0;
-                if (u.flfault) begin
+                if (u_q.flfault) begin
                     if (dec.alusize != SZ_L)   ccr <= alu_f;
                     else if (dec.as == AS_M)   ccr <= ccr_low;
                 end
@@ -499,16 +533,16 @@ module m68000
             if (done) begin
                 upc <= resolve(target, dec, mm_empty);
 
-                case (u.ea)
-                EA_AU:    ea <= au;
-                EA_BASE:  ea <= au_base;
+                case (u_q.ea)
+                EA_AU:    ea <= au_q;
+                EA_BASE:  ea <= base_q;
                 EA_IRCHI: ea[31:16] <= irc;
                 EA_BUSHI: ea[31:16] <= rdata;
                 EA_BUSLO: ea[15:0]  <= rdata;
                 default:  ;
                 endcase
 
-                case (u.m)
+                case (u_q.m)
                 TL_BUSW:  m <= {16'd0, roper};
                 TL_BUSHI: m[31:16] <= rdata;
                 TL_BUSLO: m[15:0]  <= rdata;
@@ -518,7 +552,7 @@ module m68000
                 default:  ;
                 endcase
 
-                case (u.i)
+                case (u_q.i)
                 TL_BUSW:    i <= {16'd0, roper};
                 TL_BUSHI:   i[31:16] <= rdata;
                 TL_BUSLO:   i[15:0]  <= rdata;
@@ -529,14 +563,14 @@ module m68000
                 default:    ;
                 endcase
 
-                if (u.bus == B_FETCH || u.bus == B_JUMP) begin
+                if (u_q.bus == B_FETCH || u_q.bus == B_JUMP) begin
                     irc <= rdata;
                     pc4 <= pc2;
                     pc2 <= cycle_addr;
                     pc  <= cycle_addr + 32'd2;
                 end
 
-                case (u.sp)
+                case (u_q.sp)
                 SP_FLAGS:   ccr <= alu_f;
                 SP_FLAGSNZ: ccr <= (dec.alusize != SZ_L || dec.as == AS_M) ? alu_f :
                                    {alu_f[4:2], ccr[1:0]};
@@ -577,7 +611,7 @@ module m68000
                 end
                 default: ;
                 endcase
-                if (u.fp == FP_INT) stopped <= 1'b0;
+                if (u_q.fp == FP_INT) stopped <= 1'b0;
 
                 if (idle_end && (trace || !stop_s)) begin
                     // a STOP that cleared S is a privilege violation in its
@@ -592,7 +626,7 @@ module m68000
                     // --------------------------------------- next instruction
                     ir       <= irn;
                     dec      <= dec_next;
-                    fpc      <= (u.bus == B_FETCH) ? cycle_addr : pc2;
+                    fpc      <= (u_q.bus == B_FETCH) ? cycle_addr : pc2;
                     int_held <= 1'b0;
                     group0   <= 1'b0;
                     in_reset <= 1'b0;

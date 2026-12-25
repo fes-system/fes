@@ -117,6 +117,6 @@ module st_boot_disk_sim_top (
         end
     end
     // Observability does not modify the pinned CPU or supply execution data.
-    assign debug_pc = {system.machine.cpu.cpu.excUnit.PcH, system.machine.cpu.cpu.excUnit.PcL};
+    assign debug_pc = system.machine.cpu.cpu.pc2;
     assign cpu_fc = system.machine.cpu.fc;
 endmodule

@@ -439,7 +439,6 @@ class MachineProducerTests(unittest.TestCase):
 
         cases = (
             (atari_st, '520st', (
-                'FX68K 68000 (Jorge Cwik, GPL-3.0-or-later',
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
@@ -550,7 +549,7 @@ class MachineProducerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='de25-notice-tamper-') as temp:
             tampered = Path(temp) / 'sources/misteross'
             shutil.copytree(self.root, tampered, dirs_exist_ok=True)
-            licence_path = tampered / 'cores/fes-common/rtl/fx68k/LICENSE'
+            licence_path = tampered / 'cores/fes-atari-st/data/GPL-2.0.txt'
             licence_path.write_text(licence_path.read_text() + '\n# tampered\n')
             with self.assertRaisesRegex(shared.BuildError, 'differs from the build record'):
                 atari_st.manifest(record, payload, root=tampered)

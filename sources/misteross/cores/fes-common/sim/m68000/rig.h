@@ -18,6 +18,10 @@
 #include <string>
 #include <vector>
 
+#ifndef MIN_GAP
+#define MIN_GAP 0       // 2 for the model with ADDR_REG = 1
+#endif
+
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -62,7 +66,8 @@ public:
     std::function<void()> tick;                 // called after every half clock, may change inputs
     u16 iack_vector = 0;                        // data for an acknowledge cycle ended by DTACK
     long t = -1;
-    int gap = 0;                                // clk cycles between enables: fixed, or random up to -gap
+    int gap = 0;                                // clk cycles between enables: fixed, or random up to -gap,
+                                                // on top of MIN_GAP
     std::string errors;
     u32 seed = 1;
 
@@ -96,7 +101,7 @@ public:
 
     // one half clock
     void half() {
-        for (int n = gap < 0 ? int(rnd() % u32(1 - gap)) : gap; n; n--) {
+        for (int n = MIN_GAP + (gap < 0 ? int(rnd() % u32(1 - gap)) : gap); n; n--) {
             clk(false, false);
             if (wave.empty() || (!top->reset_in_n && !top->halt_in_n)) continue;
             // FC follows one clk after the start of S0, nothing else may move

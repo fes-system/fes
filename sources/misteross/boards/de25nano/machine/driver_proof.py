@@ -51,7 +51,6 @@ def run(name, keep):
         parameters = ["-GSDRAM_POWERUP_CYCLES=16"]
         cflags = f"-DSPECTRUM_BANKS={3 if model == '48' else 8}"
     else:
-        subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/sim/check_sources.py")], cwd=ROOT, check=True)
         diagnostic = ROOT / "build/diagnostics/fes-atari-st"
         subprocess.run([sys.executable, str(ROOT / "cores/fes-atari-st/diagnostic/firmware.py"),
                         "--out", str(diagnostic)], cwd=ROOT, check=True)
@@ -61,9 +60,6 @@ def run(name, keep):
     parent.mkdir(parents=True, exist_ok=True)
     output = Path(tempfile.mkdtemp(prefix=name + "-", dir=parent))
     print(f"DE25 {name} driver proof directory: {output}", flush=True)
-    if not spectrum:
-        for rom in ("microrom.mem", "nanorom.mem"):
-            shutil.copy(sim.CPU / rom, output / rom)
     # The machine's own bench supplies Board. Its main is renamed so that the
     # proof's main is the program; the bench source itself is not edited.
     main = output / "driver_proof_main.cpp"

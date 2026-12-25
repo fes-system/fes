@@ -245,7 +245,7 @@ editing `firmware.S`, because the producer rejects stale images.
 `cores/fes-common/rtl/m68000`: recorded single-step vectors, corner cases, bus
 pins and a program under wait states, interrupts and DMA. It takes about a
 minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
-how to connect it and what each test covers. No core here uses it yet.
+how to connect it and what each test covers. Atari ST uses it.
 
 ## Original Z80
 

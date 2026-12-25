@@ -94,13 +94,13 @@ RAM_CONFIG_POLICY = "m10k-bmux-configuration-bounds-v1"
 ABI_DEFINITION = "cores/fes-common/generated/fes_computer.vh"
 QSF = "cores/fes-atari-st/constraints/constraints-oss.qsf"
 SDC = "cores/fes-atari-st/constraints/clocks-oss.sdc"
-CPU_VENDOR = "cores/fes-common/rtl/fx68k"
-CPU_COMMIT = "0602ee4627b10f301298f2673d826cdd6baa9327"
-CPU_ADAPTER_POLICY = "legacy-simulation-translate-directives-v1"
+CPU = "cores/fes-common/rtl/m68000"
 RTL_INCLUDES = ("cores/fes-common/generated/fes_video_part.vh",
                 "cores/fes-common/generated/fes_atari_st_bus.vh")
 RTL_SOURCES = (
-    f"{CPU_VENDOR}/fx68k.sv", f"{CPU_VENDOR}/fx68kAlu.sv", f"{CPU_VENDOR}/uaddrPla.sv",
+    *(f"{CPU}/{name}" for name in (
+        "m68000_pkg.sv", "m68000_ucode.sv", "m68000_decode.sv", "m68000_alu.sv",
+        "m68000_muldiv.sv", "m68000_bus.sv", "m68000.sv")),
     "cores/fes-atari-st/rtl/fes_atari_st_top.v",
     "cores/fes-c64/rtl/c64_system_pll.v",
     "cores/fes-common/rtl/fes_computer_mailbox_direct.v",
@@ -122,12 +122,11 @@ PINNED_INPUTS = (
     "cores/fes-atari-st/data/ym2149_fixed_vol.h", "cores/fes-atari-st/data/source.json",
     "cores/fes-atari-st/data/GPL-2.0.txt",
     ABI_DEFINITION, ST_TOOLCHAIN_LOCK, "scripts/pnr_recipe.py", QSF, SDC, *RTL_INCLUDES, *RTL_SOURCES,
-    *(f"{CPU_VENDOR}/{name}" for name in ("source.json", "microrom.mem", "nanorom.mem", "fx68k.txt", "LICENSE")),
 )
 BUILD_OUTPUTS = (
     "synth.json", "routed.json", "core.rbf", "timing.json", "yosys.log", "nextpnr.log",
     "build-inputs.json", "build-summary.json", "manifest.toml", "rom-map.json",
-    "socket.qsf", "qor-ranking.json", "fx68k-slang.sv", "microrom.mem", "nanorom.mem",
+    "socket.qsf", "qor-ranking.json",
 )
 # DSP modes whose signedness configuration matches Quartus (DeanoC/yosys#25,
 # DeanoC/nextpnr#219). The 18x19 modes stay forbidden: their sign-bit mapping
@@ -182,44 +181,11 @@ def _authenticate_atari_st_tools(root: Path, cache_root: Path | None = None,
     )
 
 
-def adapted_cpu_source(root: Path) -> bytes:
-    """Authenticate every vendor byte and adapt only two simulation pragmas."""
-    metadata = _read_json(_regular_input(root, f"{CPU_VENDOR}/source.json"), "FX68K provenance")
-    if metadata.get("commit") != CPU_COMMIT or metadata.get("local_changes") != []:
-        raise BuildError("FX68K provenance changed")
-    entries = metadata.get("files")
-    if not isinstance(entries, list) or any(not isinstance(entry, dict) or
-            set(entry) != {"path", "sha256"} for entry in entries):
-        raise BuildError("FX68K vendor file set changed")
-    files = {entry["path"]: entry["sha256"] for entry in entries}
-    if len(files) != len(entries) or set(files) != {
-            "fx68k.sv", "fx68kAlu.sv", "uaddrPla.sv", "microrom.mem", "nanorom.mem", "fx68k.txt", "LICENSE"}:
-        raise BuildError("FX68K vendor file set changed")
-    for name, digest in files.items():
-        if _sha256(_regular_input(root, f"{CPU_VENDOR}/{name}")) != digest:
-            raise BuildError(f"FX68K vendor digest changed: {name}")
-    source = _regular_input(root, f"{CPU_VENDOR}/fx68k.sv").read_bytes()
-    for old, new in ((b"// synthesis translate off", b"// synthesis translate_off"),
-                     (b"// synthesis translate on", b"// synthesis translate_on")):
-        if source.count(old) != 1:
-            raise BuildError("FX68K simulation pragma count changed")
-        source = source.replace(old, new)
-    return source
-
-
-def prepare_cpu_inputs(root: Path, output: Path) -> None:
-    _write_atomic(output / "fx68k-slang.sv", adapted_cpu_source(root))
-    for name in ("microrom.mem", "nanorom.mem"):
-        _write_atomic(output / name, _regular_input(root, f"{CPU_VENDOR}/{name}").read_bytes())
-
-
 def clock_read_only_memories(path: Path) -> list[str]:
     """Supply the unused write clock only for selected read-only ROMs."""
     design = _read_json(path, "ST synthesized design")
     reject_async_m10k_reads(design)
     repaired = []
-    prefixes = ("machine.system.machine.cpu.cpu.nanoRom.nRam.",
-                "machine.system.machine.cpu.cpu.uRom.uRam.")
     ym_roms = {f"machine.system.io.psg.mixer.rom.{kind}_bank_{bank:02d}.0.0.0"
                for kind, count in (("base", 12), ("correction", 3))
                for bank in range(count)}
@@ -231,7 +197,7 @@ def clock_read_only_memories(path: Path) -> list[str]:
             value = parameters.get(key, default)
             return int(value, 2) if isinstance(value, str) and re.fullmatch("[01]+", value) else value
         inactive_write = "0" if number("CFG_BYTE_ENABLE") or number("CFG_DBITS") == 40 else "1"
-        if ((not name.startswith(prefixes) and name not in ym_roms) or
+        if (name not in ym_roms or
                 number("CFG_DUAL_CLOCK") != 1 or
                 pins.get("A1EN") != [inactive_write] or len(pins.get("CLK2", [])) != 1 or
                 type(pins["CLK2"][0]) is not int):
@@ -304,9 +270,7 @@ def create_build_record(
             "video_map": atari_st_video_parts.MAP,
             "video_socket": atari_st_video_parts.PLACEMENT,
             "rom_async_read": 0,
-            "cpu_adapter_policy": CPU_ADAPTER_POLICY,
-            "cpu_adapter_sha256": hashlib.sha256(adapted_cpu_source(root)).hexdigest(),
-            "cpu_rom_clock_policy": "disabled-write-port-clock-v1",
+            "rom_clock_policy": "disabled-write-port-clock-v1",
             "video_cache_bels": json.dumps(CACHE_BELS, sort_keys=True, separators=(",", ":")),
             "ram_guard_reservation": RAM_GUARD_RESERVATION,
             "video_ram_guard_reservations": ",".join(VIDEO_RAM_GUARD_RESERVATIONS),
@@ -346,8 +310,7 @@ def build_commands(root: Path, output: Path, build_id: str,
         raise BuildError("ST shell uses built-in Direct; select Scanlines through a sealed video part")
     if set(tools) != {"yosys", "nextpnr-mistral"}:
         raise BuildError("build commands require authenticated Yosys and nextpnr-mistral paths")
-    # Slang reads the unchanged vendor declarations in one unit. The private
-    # working directory contains the vendor microcode and the bounded adapter.
+    # Slang reads the SystemVerilog sources in one unit.
     verilog_sources = {
         "cores/fes-atari-st/rtl/fes_atari_st_top.v",
         "cores/fes-c64/rtl/c64_system_pll.v",
@@ -359,8 +322,7 @@ def build_commands(root: Path, output: Path, build_id: str,
         "cores/fes-atari-st/rtl/st_video_socket.sv", "cores/fes-atari-st/rtl/st_media_port.sv",
     }
     legacy = " ".join(f"../../{name}" for name in RTL_SOURCES if name in verilog_sources)
-    sources = " ".join("fx68k-slang.sv" if name == f"{CPU_VENDOR}/fx68k.sv"
-                       else f"../../{name}" for name in RTL_SOURCES if name not in verilog_sources)
+    sources = " ".join(f"../../{name}" for name in RTL_SOURCES if name not in verilog_sources)
     megafunctions = tools["yosys"].parents[1] / "share/yosys/intel_alm/common/megafunction_bb.v"
     cache_constraints = " ".join(f'setattr -set BEL "{bel}" {TOP}/{name};'
                                   for name, bel in CACHE_BELS.items())
@@ -822,7 +784,6 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
                                      video_output=video_output, gpu_backend=backend,
                                      gpu_architectures=architectures)
         output = _prepare_output(root, relative=OUTPUT_RELATIVE, build_outputs=BUILD_OUTPUTS)
-        prepare_cpu_inputs(root, output)
         _write_atomic(output / "build-inputs.json", record)
         _write_atomic(output / "socket.qsf", socket_qsf((root / QSF).read_text()).encode())
         build_id = build_identity(record)
@@ -857,7 +818,7 @@ def build(root: Path = ROOT, package_store: Path | None = None, *, cache_root: P
                 })
             raise BuildError(str(exc)) from exc
         evidence = validate_build_evidence(output, ram_database=database, gpu_backend=backend)
-        evidence["cpu_rom_clock_repairs"] = repaired
+        evidence["rom_clock_repairs"] = repaired
         evidence["route"].update(placer_seed=winner.seed, placer_heap_timingweight=winner.weight,
                                  placer_qor_mode="first-pass")
         mapping, map_evidence = rom_map.build_rom_map(
@@ -920,7 +881,6 @@ def synth(root: Path = ROOT, *, cache_root: Path | None = None,
     invocation = FunctionalInvocation(authenticated, 0, extra_env=execution_extra(gpu_router))
     try:
         output = _prepare_output(root, relative=DIAGNOSTIC_OUTPUT, build_outputs=BUILD_OUTPUTS)
-        prepare_cpu_inputs(root, output)
         yosys, _route = build_commands(root, output, "0" * 32, {
             name: authenticated[name].path for name in ("yosys", "nextpnr-mistral")},
             video_output=video_output)
@@ -928,7 +888,7 @@ def synth(root: Path = ROOT, *, cache_root: Path | None = None,
                   audit_source_root=root, output_relative=Path("."))
         repaired = clock_read_only_memories(output / "synth.json")
         evidence = validate_synth_evidence(output)
-        evidence["cpu_rom_clock_repairs"] = repaired
+        evidence["rom_clock_repairs"] = repaired
         evidence.update({"build_id": "0" * 32, "sealed": False, "video_output": video_output,
             "video_layout": atari_st_video_parts.LAYOUT,
             "video_map": atari_st_video_parts.MAP,
