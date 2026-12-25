@@ -6,6 +6,10 @@ set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 [[ "$HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact HEAD required"; exit 2; }
+# HEAD is the commit the package names. A nightly tests an older package with
+# newer host and kit software, and names that commit here.
+SW_HEAD=${FES_NIGHTLY_SOFTWARE_HEAD:-$HEAD}
+[[ "$SW_HEAD" =~ ^[0-9a-f]{40}$ ]] || { echo "full exact FES_NIGHTLY_SOFTWARE_HEAD required"; exit 2; }
 Q=/home/deano/lander-hilq; KS=/home/deano/kit-status
 # Each DE25 kit has its own ledger, serial-bound baseline, identity and private API port.
 case "$KIT" in
@@ -110,7 +114,7 @@ if [ "${FES_DE25_COMPANION_BIOS:-0}" = 1 ]; then
     exit 3
   fi
   COMPANION_CHECKER=$CHECKER_ROOT/$CHECKER_PATH
-  printf 'checker_revision=%s\npackage_and_runtime_revision=%s\n' "$CHECKER_HEAD" "$HEAD" \
+  printf 'checker_revision=%s\npackage_revision=%s\nruntime_revision=%s\n' "$CHECKER_HEAD" "$HEAD" "$SW_HEAD" \
     > "$D/out/companion-checker.txt"
   sha256sum "$COMPANION_CHECKER" >> "$D/out/companion-checker.txt"
 fi
@@ -143,16 +147,16 @@ TMPDIR_PATH=$(mktemp -d /tmp/lXXXXXX)
 export TMPDIR="$TMPDIR_PATH"
 # Prepare the managed software from this exact revision before taking the kit.
 FES_SOURCE=$ROOT/wt
-if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$HEAD" ]; then
+if [ "$(git -C "$FES_SOURCE" rev-parse HEAD 2>/dev/null || true)" != "$SW_HEAD" ]; then
   FES_SOURCE=$D/fes-source
-  git -C "$SOURCE_BASE" fetch origin "$HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
-  if ! git -C "$SOURCE_BASE" cat-file -e "$HEAD^{commit}" 2>/dev/null || \
-     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$HEAD" >"$D/logs/source-worktree.log" 2>&1; then
-    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $HEAD"; exit 3
+  git -C "$SOURCE_BASE" fetch origin "$SW_HEAD" >"$D/logs/source-fetch.log" 2>&1 || true
+  if ! git -C "$SOURCE_BASE" cat-file -e "$SW_HEAD^{commit}" 2>/dev/null || \
+     ! git -C "$SOURCE_BASE" worktree add --detach "$FES_SOURCE" "$SW_HEAD" >"$D/logs/source-worktree.log" 2>&1; then
+    echo "NOTSTARTED" > "$D/verdict"; echo "could not prepare exact-head source $SW_HEAD"; exit 3
   fi
   SOURCE_WORKTREE=$FES_SOURCE
 fi
-[ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
+[ "$(git -C "$FES_SOURCE" rev-parse HEAD)" = "$SW_HEAD" ] || { echo NOTSTARTED > "$D/verdict"; exit 3; }
 # Directory that contains de25_menu_ready.py. The deployed runner is copied to
 # ~/lander-hilq/hil-de25-core.sh, so POLICY_DIR/.. is /home/deano and is not
 # the checkout. HIL_DE25_MENU_SCRIPTS is the override and does not fall
@@ -205,12 +209,12 @@ fi
 SW_OUT=$D/kit-software
 if ! python3 "$FES_SOURCE/scripts/kit_software.py" \
   --base "$D25_SW_BASE" --base-sha256 f6630dea5e0a4c9274a7787091dd306f06fddfb48beb3e2f047e4bf08fdd3a0b \
-  --version "de25-hilq-${HEAD:0:12}" --output "$SW_OUT" --board de25-nano \
+  --version "de25-hilq-${SW_HEAD:0:12}" --output "$SW_OUT" --board de25-nano \
   --de25-static-expansion 0 --de25-image "$D25_SW_IMAGE" >"$D/logs/kit-software-build.log" 2>&1; then
   echo NOTSTARTED > "$D/verdict"; echo "exact-head managed DE25 kit-software build failed"; exit 3
 fi
 SW_BUNDLE=$SW_OUT/bundle.tar
-SW_RUNTIME_SHA=$(python3 "$FES_SOURCE/scripts/de25_kit_software.py" runtime-digest --bundle "$SW_BUNDLE" --head "$HEAD") || {
+SW_RUNTIME_SHA=$(python3 "$FES_SOURCE/scripts/de25_kit_software.py" runtime-digest --bundle "$SW_BUNDLE" --head "$SW_HEAD") || {
   echo NOTSTARTED > "$D/verdict"; echo "exact-head software bundle validation failed"; exit 3;
 }
 SW_BUNDLE_ID=$(python3 - "$SW_OUT/receipt.json" <<'PY'
@@ -598,7 +602,7 @@ mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
 # shared host's library would tie an older head's host to whatever schema the
 # shared host has migrated to since, and that host then refuses to start.
 CHECKED_OUT_HEAD=$(git -C "$FES_SOURCE" rev-parse HEAD)
-[ "$CHECKED_OUT_HEAD" = "$HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+[ "$CHECKED_OUT_HEAD" = "$SW_HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast-api" ./cmd/fogcast-api && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast" ./cmd/fogcast) >"$D/logs/private-host-build.log" 2>&1; then
   fail "exact-head private FogCast API/CLI build failed"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
