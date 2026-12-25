@@ -164,7 +164,7 @@ def stage_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
         'set_global_assignment -name VERILOG_MACRO FES_HPS_DDR_GUARD_RESET=1',
         'set_instance_assignment -name MAX_FANOUT 256 -to "slot_inst|machine_reset"',
-        'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|machine|cpu|cpu|muldiv"',
+        'set_instance_assignment -name AUTO_CLOCK_ENABLE_RECOGNITION OFF -to "slot_inst|system|machine|cpu|cpu"',
     ]
     for sv in (
         "m68000_pkg.sv",

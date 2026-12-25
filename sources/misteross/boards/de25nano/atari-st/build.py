@@ -27,13 +27,14 @@ FIRMWARE_BYTES = {"520st": 196608}
 # whole ST motherboard, tripping Design Assistant TMC-20602 unless duplicated
 # with MAX_FANOUT 256; sdram_addon_port's sdram_a_r[10] is left out of its
 # synchronous reset branch (LNT-30010), so force normal LUT gating on it.
-# The 68000's multiplier keeps its data registers out of the reset branch, and
-# Quartus then uses the CPU reset as a clock enable there and as a synchronous
-# clear elsewhere (LNT-30010 again).
+# The 68000 keeps its data registers (multiplier, fpc, irn and others) out of the
+# reset branch, and Quartus then uses the CPU reset as a clock enable there and
+# as a synchronous clear elsewhere (LNT-30010 again). Cover the whole CPU: with
+# only the multiplier covered the finding moved to fpc.
 ASSIGNMENTS = (
     ("MAX_FANOUT", "256", "core|machine_reset"),
     ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|memory|controller|sdram_a_r[10]"),
-    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu|muldiv"),
+    ("AUTO_CLOCK_ENABLE_RECOGNITION", "OFF", "core|system|machine|cpu|cpu"),
 )
 # ST machine sources compiled as they are on the DE10.
 MACHINE_FILES = ("st_cpu.sv", "st_mfp.sv", "st_acia.sv",
