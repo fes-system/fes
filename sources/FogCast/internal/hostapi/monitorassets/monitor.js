@@ -19,10 +19,19 @@ const metersAllBtn = document.getElementById("metersAllBtn");
 const pauseAllBtn = document.getElementById("pauseAllBtn");
 const showAllBtn = document.getElementById("showAllBtn");
 const refreshBtn = document.getElementById("refreshBtn");
+const addDirectBtn = document.getElementById("addDirectBtn");
+const directKitPanel = document.getElementById("directKitPanel");
+const directKitForm = document.getElementById("directKitForm");
+const directKitName = document.getElementById("directKitName");
+const directKitUrl = document.getElementById("directKitUrl");
+const directKitToken = document.getElementById("directKitToken");
+const directKitCancelBtn = document.getElementById("directKitCancelBtn");
+const directKitError = document.getElementById("directKitError");
 
 const TILE_PREFS_KEY = "fogcast.monitor.tilePrefs.v1";
 const SETTINGS_KEY = "fogcast.monitor.settings.v1";
 const TILE_DISPLAY_PREFS_KEY = "fogcast.monitor.tileDisplay.v1";
+const DIRECT_KITS_KEY = "fogcast.monitor.directKits.v1";
 
 const VALID_MODES = new Set(["raw", "mjpeg"]);
 const VALID_SOURCES = new Set(["auto", "raw", "display"]);
@@ -200,6 +209,114 @@ function clearTilePrefs() {
   } catch (_) {}
 }
 
+function normalizeDirectBaseUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_) {
+    return "";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "";
+  if (!parsed.host) return "";
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return parsed.origin + path;
+}
+
+function loadDirectKits() {
+  try {
+    const raw = window.localStorage.getItem(DIRECT_KITS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out = [];
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") continue;
+      const id = String(entry.id || "").trim();
+      const baseUrl = normalizeDirectBaseUrl(entry.baseUrl);
+      if (!id || !baseUrl) continue;
+      const name = String(entry.name || "").trim() || new URL(baseUrl).host;
+      const token = String(entry.token || "").trim();
+      out.push({ id, name, baseUrl, token });
+    }
+    return out;
+  } catch (_) {
+    return [];
+  }
+}
+
+function saveDirectKits(list) {
+  try {
+    window.localStorage.setItem(DIRECT_KITS_KEY, JSON.stringify(list));
+  } catch (_) {}
+}
+
+function tilePrefKey(tile) {
+  return tile.prefKey;
+}
+
+function tileHeaders(tile) {
+  if (tile.direct && tile.direct.token) {
+    return { Authorization: "Bearer " + tile.direct.token };
+  }
+  return null;
+}
+
+function tileStatusUrl(tile) {
+  if (tile.direct) return tile.direct.baseUrl + "/v1/status";
+  return "/api/v1/status" + query({ target: tile.name });
+}
+
+function tileDisplayFrameUrl(tile, src, fmt) {
+  if (tile.direct) {
+    return tile.direct.baseUrl + "/v1/display/frame" + query({ source: src, format: fmt });
+  }
+  return "/api/v1/session/frame" + query({ target: tile.name, source: src, format: fmt });
+}
+
+function tileDisplayStreamUrl(tile, fmt, src, fps, forceRetry) {
+  if (tile.direct) {
+    const params = { format: fmt, source: src, fps: fps };
+    if (forceRetry) params.r = String(tile.streamGen);
+    return tile.direct.baseUrl + "/v1/display/stream" + query(params);
+  }
+  const params = { target: tile.name, format: fmt, source: src, fps: fps };
+  if (forceRetry) params.r = String(tile.streamGen);
+  return "/api/v1/session/stream" + query(params);
+}
+
+function tileAudioStreamUrl(tile) {
+  if (tile.direct) {
+    return tile.direct.baseUrl + "/v1/audio/stream" + query({ format: "fesa" });
+  }
+  return "/api/v1/session/audio/stream" + query({ target: tile.name, format: "fesa" });
+}
+
+function effectiveVideoMode(tile) {
+  if (tile.direct && tile.direct.token) return "raw";
+  return modeSelect.value;
+}
+
+function removeDirectKitTile(tile) {
+  if (!tile.direct) return;
+  const remaining = loadDirectKits().filter((k) => k.id !== tile.direct.id);
+  saveDirectKits(remaining);
+  if (focusedTile === tile) setFocus(null);
+  if (listeningTile === tile) listeningTile = null;
+  tile.disposed = true;
+  clearMjpegRetry(tile);
+  tile.fesf.stop();
+  tile.audio.stop();
+  tile.img.removeAttribute("src");
+  tile.renderer.dispose();
+  if (screenResizeObserver && tile.screen) {
+    screenResizeObserver.unobserve(tile.screen);
+  }
+  tiles = tiles.filter((t) => t !== tile);
+  syncLayout();
+}
+
 function reconcileChildren(container, desired) {
   for (let i = container.children.length - 1; i >= 0; i--) {
     const child = container.children[i];
@@ -256,7 +373,7 @@ function setTileViewState(tile, nextState, savePref) {
   const prev = tile.viewState;
   if (savePref) {
     tile.hasExplicitPref = true;
-    saveTilePref(tile.name, nextState);
+    saveTilePref(tilePrefKey(tile), nextState);
   }
   if (prev === nextState) {
     syncLayout();
@@ -562,14 +679,14 @@ function scheduleMjpegRetry(tile) {
   tile.overlay.hidden = false;
   tile.mjpegRetryTimer = setTimeout(() => {
     tile.mjpegRetryTimer = null;
-    if (!tile.disposed && !isPaused(tile) && !tile.videoUnsupported && modeSelect.value === "mjpeg") {
+    if (!tile.disposed && !isPaused(tile) && !tile.videoUnsupported && effectiveVideoMode(tile) === "mjpeg") {
       updateTileVideo(tile, true);
     }
   }, delay);
 }
 
 async function probeMjpegUnsupported(tile) {
-  if (tile.disposed || isPaused(tile) || modeSelect.value !== "mjpeg") return;
+  if (tile.disposed || isPaused(tile) || effectiveVideoMode(tile) !== "mjpeg") return;
   const gen = tile.streamGen;
   const src = srcSelect.value;
   if (tile.mjpegProbeAbort) {
@@ -581,14 +698,17 @@ async function probeMjpegUnsupported(tile) {
     tile.disposed ||
     gen !== tile.streamGen ||
     isPaused(tile) ||
-    modeSelect.value !== "mjpeg" ||
+    effectiveVideoMode(tile) !== "mjpeg" ||
     abort.signal.aborted
   );
   try {
-    const resp = await fetch("/api/v1/session/frame" + query({ target: tile.name, source: src, format: "raw" }), {
+    const fetchOpts = {
       cache: "no-store",
       signal: abort.signal,
-    });
+    };
+    const headers = tileHeaders(tile);
+    if (headers) fetchOpts.headers = headers;
+    const resp = await fetch(tileDisplayFrameUrl(tile, src, "raw"), fetchOpts);
     if (isStale()) return;
     if (resp.ok) {
       abort.abort();
@@ -631,14 +751,20 @@ async function probeMjpegUnsupported(tile) {
 function updateTileLinks(tile) {
   const src = srcSelect.value;
   const fps = fpsSelect.value;
-  tile.snapLink.href = "/api/v1/session/frame" + query({ target: tile.name, source: src, format: "png" });
+  tile.snapLink.href = tileDisplayFrameUrl(tile, src, "png");
   tile.snapLink.download = formatSnapshotFilename(tile.name, tile.lastCoreName);
-  tile.mkvLink.href = "/api/v1/session/av/stream" + query({ target: tile.name, source: src, format: "mkv", fps: fps });
+  if (tile.direct) {
+    tile.mkvLink.hidden = true;
+    tile.mkvLink.removeAttribute("href");
+  } else {
+    tile.mkvLink.hidden = false;
+    tile.mkvLink.href = "/api/v1/session/av/stream" + query({ target: tile.name, source: src, format: "mkv", fps: fps });
+  }
 }
 
 function updateTileVideo(tile, forceRetry) {
   if (tile.disposed) return;
-  const mode = modeSelect.value;
+  const mode = effectiveVideoMode(tile);
   const src = srcSelect.value;
   const fps = fpsSelect.value;
   const active = !isPaused(tile);
@@ -681,7 +807,7 @@ function updateTileVideo(tile, forceRetry) {
     tile.img.removeAttribute("src");
     tile.img.hidden = true;
     tile.canvas.hidden = false;
-    const url = "/api/v1/session/stream" + query({ target: tile.name, format: "raw", source: src, fps: fps });
+    const url = tileDisplayStreamUrl(tile, "raw", src, fps, false);
     if (forceRetry || !tile.fesf.running || tile.fesf.url !== url) {
       tile.fesf.resetStats();
       tile.videoStats = {};
@@ -689,7 +815,7 @@ function updateTileVideo(tile, forceRetry) {
       tile.lastFrameH = 0;
       tile.lastFrameSource = "";
       applyAspectAndFilter(tile);
-      tile.fesf.restart(url);
+      tile.fesf.restart(url, tileHeaders(tile));
     }
   } else {
     tile.fesf.stop();
@@ -701,11 +827,7 @@ function updateTileVideo(tile, forceRetry) {
     applyAspectAndFilter(tile);
     tile.overlay.textContent = "Connecting...";
     tile.overlay.hidden = false;
-    const params = { target: tile.name, format: "mjpeg", source: src, fps: fps };
-    if (forceRetry) {
-      params.r = String(tile.streamGen);
-    }
-    tile.img.src = "/api/v1/session/stream" + query(params);
+    tile.img.src = tileDisplayStreamUrl(tile, "mjpeg", src, fps, forceRetry);
   }
 }
 
@@ -801,7 +923,9 @@ function renderTileTelemetry(tile) {
   tile.telemetry.textContent = parts.length ? parts.join(" · ") : (tile.videoState || "idle");
 }
 
-function buildTile(name, initialState, hasExplicitPref, displayPref) {
+function buildTile(name, initialState, hasExplicitPref, displayPref, directConfig) {
+  const direct = directConfig || null;
+  const prefKey = direct ? ("direct:" + direct.id) : name;
   const card = document.createElement("section");
   card.className = "tile";
 
@@ -810,6 +934,9 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   const title = document.createElement("span");
   title.className = "tile-name";
   title.textContent = name || "default";
+  if (direct) {
+    title.title = direct.baseUrl;
+  }
   const core = document.createElement("span");
   core.className = "tile-core";
   const badge = document.createElement("span");
@@ -818,6 +945,12 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   const leaseBadge = document.createElement("span");
   leaseBadge.className = "badge lease";
   leaseBadge.hidden = true;
+  const directBadge = direct ? document.createElement("span") : null;
+  if (directBadge) {
+    directBadge.className = "badge direct-badge";
+    directBadge.textContent = "direct";
+    directBadge.title = direct.baseUrl;
+  }
   const reduceBtn = document.createElement("button");
   reduceBtn.type = "button";
   reduceBtn.className = "head-btn";
@@ -830,12 +963,22 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   hideBtn.textContent = "×";
   hideBtn.title = "Hide kit";
   hideBtn.setAttribute("aria-label", "Hide " + (name || "default"));
+  const removeBtn = direct ? document.createElement("button") : null;
+  if (removeBtn) {
+    removeBtn.type = "button";
+    removeBtn.className = "head-btn btn-danger";
+    removeBtn.textContent = "Del";
+    removeBtn.title = "Remove direct kit";
+    removeBtn.setAttribute("aria-label", "Remove direct kit " + name);
+  }
   head.appendChild(title);
+  if (directBadge) head.appendChild(directBadge);
   head.appendChild(core);
   head.appendChild(badge);
   head.appendChild(leaseBadge);
   head.appendChild(reduceBtn);
   head.appendChild(hideBtn);
+  if (removeBtn) head.appendChild(removeBtn);
 
   const dockPill = document.createElement("div");
   dockPill.className = "dock-pill";
@@ -856,12 +999,19 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   const dockHideBtn = document.createElement("button");
   dockHideBtn.type = "button";
   dockHideBtn.textContent = "Hide";
+  const dockRemoveBtn = direct ? document.createElement("button") : null;
+  if (dockRemoveBtn) {
+    dockRemoveBtn.type = "button";
+    dockRemoveBtn.className = "btn-danger";
+    dockRemoveBtn.textContent = "Remove";
+  }
   dockPill.appendChild(dockName);
   dockPill.appendChild(dockCore);
   dockPill.appendChild(dockBadge);
   dockPill.appendChild(dockLeaseBadge);
   dockPill.appendChild(dockExpandBtn);
   dockPill.appendChild(dockHideBtn);
+  if (dockRemoveBtn) dockPill.appendChild(dockRemoveBtn);
 
   const screen = document.createElement("div");
   screen.className = "screen aspect-" + aspectSelect.value + " filter-" + filterSelect.value;
@@ -983,6 +1133,8 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   const savedRot = (displayPref && (displayPref.rot === 90 || displayPref.rot === 270)) ? displayPref.rot : 0;
   const tile = {
     name,
+    prefKey,
+    direct,
     disposed: false,
     viewState: initialState || "full",
     hasExplicitPref: Boolean(hasExplicitPref),
@@ -1089,7 +1241,8 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
     },
   });
 
-  tile.audio = new FESAAudioClient("/api/v1/session/audio/stream" + query({ target: name, format: "fesa" }), {
+  tile.audio = new FESAAudioClient(tileAudioStreamUrl(tile), {
+    headers: tileHeaders(tile),
     onTelemetry: (stats) => {
       if (tile.disposed) return;
       tile.audioStats = stats;
@@ -1147,24 +1300,49 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
   aspectBtn.addEventListener("click", () => {
     const idx = ASPECT_CYCLE.indexOf(tile.aspectOverride);
     tile.aspectOverride = ASPECT_CYCLE[(idx + 1) % ASPECT_CYCLE.length];
-    saveTileDisplayPref(tile.name, tile.aspectOverride, tile.rotation);
+    saveTileDisplayPref(tilePrefKey(tile), tile.aspectOverride, tile.rotation);
     applyAspectAndFilter(tile);
   });
   rotBtn.addEventListener("click", () => {
     const idx = ROTATION_CYCLE.indexOf(tile.rotation);
     tile.rotation = ROTATION_CYCLE[(idx + 1) % ROTATION_CYCLE.length];
-    saveTileDisplayPref(tile.name, tile.aspectOverride, tile.rotation);
+    saveTileDisplayPref(tilePrefKey(tile), tile.aspectOverride, tile.rotation);
     applyAspectAndFilter(tile);
   });
   const refreshSnapFilename = () => {
     tile.snapLink.download = formatSnapshotFilename(tile.name, tile.lastCoreName);
   };
   snapLink.addEventListener("mousedown", refreshSnapFilename);
-  snapLink.addEventListener("click", refreshSnapFilename);
+  snapLink.addEventListener("click", (ev) => {
+    refreshSnapFilename();
+    if (!tile.direct) return;
+    ev.preventDefault();
+    const fetchOpts = { cache: "no-store" };
+    const headers = tileHeaders(tile);
+    if (headers) fetchOpts.headers = headers;
+    fetch(tileDisplayFrameUrl(tile, srcSelect.value, "png"), fetchOpts)
+      .then((resp) => {
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        return resp.blob();
+      })
+      .then((blob) => {
+        const objUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objUrl;
+        a.download = formatSnapshotFilename(tile.name, tile.lastCoreName);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+      })
+      .catch(() => {});
+  });
   reduceBtn.addEventListener("click", () => setTileViewState(tile, "minimized", true));
   hideBtn.addEventListener("click", () => setTileViewState(tile, "hidden", true));
   dockExpandBtn.addEventListener("click", () => setTileViewState(tile, "full", true));
   dockHideBtn.addEventListener("click", () => setTileViewState(tile, "hidden", true));
+  if (removeBtn) removeBtn.addEventListener("click", () => removeDirectKitTile(tile));
+  if (dockRemoveBtn) dockRemoveBtn.addEventListener("click", () => removeDirectKitTile(tile));
   pauseBtn.addEventListener("click", () => {
     tile.paused = !tile.paused;
     updateTileVideo(tile, false);
@@ -1199,7 +1377,10 @@ function buildTile(name, initialState, hasExplicitPref, displayPref) {
 
 function pollTileStatus(tile) {
   if (tile.disposed || tile.viewState === "hidden") return;
-  fetch("/api/v1/status" + query({ target: tile.name }), { cache: "no-store" })
+  const fetchOpts = { cache: "no-store" };
+  const headers = tileHeaders(tile);
+  if (headers) fetchOpts.headers = headers;
+  fetch(tileStatusUrl(tile), fetchOpts)
     .then(async (resp) => {
       const body = await resp.json().catch(() => null);
       if (!resp.ok) {
@@ -1215,15 +1396,15 @@ function pollTileStatus(tile) {
       const st = data && data.state ? String(data.state) : "unknown";
       tile.badge.textContent = st;
       tile.badge.className = "badge " + (st === "active" ? "active" : (st === "idle" ? "idle" : ""));
+      const rawCore = data && (data.core || data.observed_core || data.expected_core || (data.core_package && data.core_package.core_id));
+      const coreId = rawCore ? (typeof rawCore === "object" ? (rawCore.id || "") : String(rawCore)) : "";
       const metaParts = [];
-      if (data && data.core) metaParts.push(typeof data.core === "object" ? (data.core.id || "") : String(data.core));
+      if (coreId) metaParts.push(coreId);
       if (data && data.game_id) metaParts.push(String(data.game_id));
       const coreName = metaParts.filter(Boolean).join(" · ");
       tile.core.textContent = coreName;
       const prevCoreName = tile.lastCoreName;
-      tile.lastCoreName = (data && data.core)
-        ? (typeof data.core === "object" ? (data.core.id || "") : String(data.core))
-        : "";
+      tile.lastCoreName = coreId;
       if (tile.lastCoreName !== prevCoreName) {
         applyAspectAndFilter(tile);
       }
@@ -1296,6 +1477,16 @@ function loadTargets() {
   }
   const prefs = loadTilePrefs();
   const displayPrefs = loadTileDisplayPrefs();
+  const directKits = loadDirectKits();
+  const appendDirectTiles = () => {
+    directKits.forEach((kit) => {
+      const key = "direct:" + kit.id;
+      const hasPref = Object.prototype.hasOwnProperty.call(prefs, key);
+      const displayPref = Object.prototype.hasOwnProperty.call(displayPrefs, key) ? displayPrefs[key] : null;
+      const tile = buildTile(kit.name, hasPref ? prefs[key] : "full", hasPref, displayPref, kit);
+      tiles.push(tile);
+    });
+  };
   fetch("/api/v1/targets", { cache: "no-store" })
     .then((resp) => {
       if (!resp.ok) throw new Error("HTTP " + resp.status);
@@ -1303,18 +1494,26 @@ function loadTargets() {
     })
     .then((data) => {
       const list = (data && Array.isArray(data.targets)) ? data.targets.filter((t) => t && t.enabled) : [];
-      const names = list.length ? list.map((t) => String(t.name || "")).filter(Boolean) : [""];
+      const names = list.length ? list.map((t) => String(t.name || "")).filter(Boolean) : (directKits.length ? [] : [""]);
       names.forEach((name) => {
         const hasPref = Object.prototype.hasOwnProperty.call(prefs, name);
         const displayPref = Object.prototype.hasOwnProperty.call(displayPrefs, name) ? displayPrefs[name] : null;
-        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref, displayPref);
+        const tile = buildTile(name, hasPref ? prefs[name] : "full", hasPref, displayPref, null);
         tiles.push(tile);
       });
+      appendDirectTiles();
       syncLayout();
       pollStatuses();
       pollTimer = setInterval(pollStatuses, 3000);
     })
     .catch((err) => {
+      if (directKits.length) {
+        appendDirectTiles();
+        syncLayout();
+        pollStatuses();
+        pollTimer = setInterval(pollStatuses, 3000);
+        return;
+      }
       targetCount.textContent = "0 kits";
       const note = document.createElement("div");
       note.className = "note";
@@ -1382,11 +1581,50 @@ showAllBtn.addEventListener("click", () => {
       setTileViewState(t, "full", true);
     } else {
       t.hasExplicitPref = true;
-      saveTilePref(t.name, "full");
+      saveTilePref(tilePrefKey(t), "full");
     }
   });
 });
 refreshBtn.addEventListener("click", loadTargets);
+function showDirectKitError(msg) {
+  directKitError.textContent = msg;
+  directKitError.hidden = !msg;
+}
+function closeDirectKitPanel() {
+  directKitPanel.hidden = true;
+  directKitForm.reset();
+  showDirectKitError("");
+}
+addDirectBtn.addEventListener("click", () => {
+  const opening = directKitPanel.hidden;
+  directKitPanel.hidden = !opening;
+  showDirectKitError("");
+  if (opening) directKitUrl.focus();
+});
+directKitCancelBtn.addEventListener("click", closeDirectKitPanel);
+directKitForm.addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const baseUrl = normalizeDirectBaseUrl(directKitUrl.value);
+  if (!baseUrl) {
+    showDirectKitError("Enter a valid http:// or https:// base URL.");
+    return;
+  }
+  const name = directKitName.value.trim() || new URL(baseUrl).host;
+  const token = directKitToken.value.trim();
+  const id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
+  const kit = { id, name, baseUrl, token };
+  const list = loadDirectKits();
+  list.push(kit);
+  saveDirectKits(list);
+  const tile = buildTile(kit.name, "full", false, null, kit);
+  tiles.push(tile);
+  syncLayout();
+  pollTileStatus(tile);
+  if (!pollTimer) {
+    pollTimer = setInterval(pollStatuses, 3000);
+  }
+  closeDirectKitPanel();
+});
 focusBackdrop.addEventListener("click", () => setFocus(null));
 window.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && focusedTile) {

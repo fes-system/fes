@@ -447,6 +447,57 @@ button.is-listen {
   font-size: 13px;
 }
 
+.direct-panel {
+  padding: 10px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.direct-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.direct-form input[type="text"],
+.direct-form input[type="url"],
+.direct-form input[type="password"] {
+  background: var(--panel-alt);
+  color: var(--text);
+  border: 1px solid #394457;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 12px;
+  min-width: 170px;
+}
+
+.direct-error {
+  font-size: 12px;
+  color: var(--err);
+}
+
+.direct-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.badge.direct-badge {
+  background: #1d3b66;
+  color: #dbeafe;
+  border-color: var(--accent);
+}
+
+.btn-danger {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.btn-danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
 @media (max-width: 520px) {
   .grid.layout-grid,
   .grid.layout-compact {

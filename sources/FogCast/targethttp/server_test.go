@@ -447,3 +447,27 @@ func TestConfiguredBearerUsesWireSyntax(t *testing.T) {
 		t.Fatal("bearer grammar boundary")
 	}
 }
+
+func TestStatusCORSHeadersAndNonReadOnlyExcluded(t *testing.T) {
+	h, err := New(Config{Controller: &fakeController{state: protocol.StateActive}, Token: "fixture"})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	wOpt := httptest.NewRecorder()
+	h.ServeHTTP(wOpt, httptest.NewRequest(http.MethodOptions, "/v1/status", nil))
+	if wOpt.Code != http.StatusNoContent || wOpt.Header().Get("Access-Control-Allow-Origin") != "*" || wOpt.Header().Get("Access-Control-Allow-Headers") != "Authorization" {
+		t.Fatalf("OPTIONS /v1/status = %d headers=%v", wOpt.Code, wOpt.Header())
+	}
+	reqGet := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+	reqGet.Header.Set("Authorization", "Bearer fixture")
+	wGet := httptest.NewRecorder()
+	h.ServeHTTP(wGet, reqGet)
+	if wGet.Code != http.StatusOK || wGet.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("GET /v1/status = %d headers=%v", wGet.Code, wGet.Header())
+	}
+	wStop := httptest.NewRecorder()
+	h.ServeHTTP(wStop, httptest.NewRequest(http.MethodOptions, "/v1/stop", nil))
+	if wStop.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("OPTIONS /v1/stop unexpectedly set CORS headers: %v", wStop.Header())
+	}
+}

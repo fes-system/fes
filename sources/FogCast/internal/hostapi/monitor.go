@@ -14,7 +14,7 @@ import (
 var monitorAssetsFS embed.FS
 
 const (
-	monitorCSP = "default-src 'self'; img-src 'self' data: blob:; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'"
+	monitorCSP = "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self' http: https:; worker-src 'self'"
 
 	monitorAssetsPrefix = "/monitor/assets/"
 )

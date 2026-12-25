@@ -280,13 +280,25 @@ func atomicWriteWithSync(path string, b []byte, syncFile func(*os.File) error, s
 	if e = syncFile(f); e != nil {
 		return e
 	}
+	if e = renameSynced(f, path, syncFile); e != nil {
+		return e
+	}
 	if e = f.Close(); e != nil {
 		return e
 	}
-	if e = os.Rename(tmp, path); e != nil {
+	return syncDirectory(dir)
+}
+
+// renameSynced moves the open, already synced file f to path and syncs it once
+// more. On FAT a rename over an existing file leaves the new start cluster only
+// in f's inode, and syncing the directory does not write that. Until the inode
+// is written, the entry on the card points to a freed cluster, and a power cut
+// then makes the next start mount the card read-only.
+func renameSynced(f *os.File, path string, syncFile func(*os.File) error) error {
+	if e := os.Rename(f.Name(), path); e != nil {
 		return e
 	}
-	return syncDirectory(dir)
+	return syncFile(f)
 }
 
 func (s *Store) fallbackState() diskState { return diskState{Format: 1, Good: s.factory.ImageSHA256} }
