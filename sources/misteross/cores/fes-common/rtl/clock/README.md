@@ -28,8 +28,7 @@ before you choose or change a core's clocks.
    PSX's CPU clocks are the furthest off, and they need the memory's reference:
    from the 50 MHz they would be 432 ppm off. The MiSTer shell picks the closer
    pin and refuses more than 200 ppm in any setting. Don't add a PLL to come
-   closer, and don't change the core's own numbers. A core that has to be further
-   off says so in its fork (`single_pll_ppm`).
+   closer, and don't change the core's own numbers.
 3. **Ask for no phase on a PLL that the core retunes, and retune it through
    [`fes_pll_reconfig_hvio.v`](fes_pll_reconfig_hvio.v).** A retune that changes N
    or M recalibrates the IOPLL, and then all its outputs rise together, while the
