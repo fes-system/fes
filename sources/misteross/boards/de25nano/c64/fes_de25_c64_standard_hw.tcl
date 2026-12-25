@@ -15,17 +15,19 @@ set_fileset_property QUARTUS_SYNTH TOP_LEVEL fes_de25_c64_standard
 add_fileset_file fes_de25_c64_standard.v VERILOG PATH fes_de25_c64_standard.v TOP_LEVEL_FILE
 foreach file {fes_de25_computer_transport.v fes_de25_sdram.v fes_gp_crossing.v fes_media_sdram.v
     fes_de25_hps_window_capture.v fes_de25_hps_window_control.v fes_hps_ddr_guard.v
-    fes_de25_raw_capture.v fes_de25_pcm_capture.v fes_de25_min_scanout.v fes_display_cdc.v} {
+    fes_de25_raw_capture_dyn.v fes_de25_pcm_capture.v fes_de25_min_scanout.v fes_display_cdc.v} {
     add_fileset_file $file VERILOG PATH $file
 }
 # The portable machine, mailbox and display sources use SystemVerilog sized
 # casts and typed parameters under a .v name too.
-foreach file {fes_c64_core.v fes_firmware_upload.v fes_c64_firmware_rom.v
+foreach file {fes_c64_core.v fes_machine_model.sv fes_firmware_upload.v fes_c64_firmware_rom.v
     fes_computer_mailbox.v fes_de25_min_session_display.v fes_menu_control.v
     c64_machine_de25.sv c64_ram_de25.v c64_color_ram_de25.v
     c64_vic_de25.v c64_vic_graphics_pixels.sv c64_vic_sprite_pixels.sv c64_vic_collisions.sv
     c64_vic_fetch.sv c64_vic_sprite_fetch.sv c64_sid.v c64_sid_envelope.sv c64_sid_oscillator.sv
-    c64_sid_wave_tables.sv c64_sid_svf.sv c64_cia.v c64_drive1541.sv c64_via.v c64_gcr_read.v
+    c64_sid_wave_tables.sv c64_sid_svf.sv c64_sid_8580_audio.sv c64_sid_output_filter.sv
+    c64_sid_8580_lookup_de25.sv
+    c64_cia.v c64_drive1541.sv c64_via.v c64_gcr_read.v
     c64_d64_medium_de25.sv c64_keyboard.v cpu6502.v cpu6502_alu.v} {
     add_fileset_file $file SYSTEM_VERILOG PATH $file
 }
@@ -37,7 +39,8 @@ foreach file {fes_de25_computer.vh fes_de25_scanout.vh fes_de25_hps_window.vh} {
 foreach file {fes_computer.vh fes_application.vh fes_display_plane.vh fes_firmware_upload.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH generated/$file
 }
-foreach file {c64_bus.vh c64_timing.vh c64_sid_combined_waves.vh c64_sid_8580_waves.vh c64_sid_svf_tables.vh} {
+foreach file {c64_bus.vh c64_timing.vh c64_sid_combined_waves.vh c64_sid_8580_waves.vh
+    c64_sid_8580_tables.vh c64_sid_svf_tables.vh} {
     add_fileset_file $file VERILOG_INCLUDE PATH $file
 }
 foreach {clock port reset reset_port} {clk_sys clk_sys system_reset reset_n pixel_clk pixel_clk pixel_reset pixel_reset_n

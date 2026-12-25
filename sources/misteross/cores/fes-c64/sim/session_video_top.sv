@@ -17,7 +17,7 @@ module c64_session_video_top (
     wire [23:0] rgb;
     wire de, hs, vs;
     c64_vic vic (
-        .clk_sys(clk_sys), .pixel_clk(pixel_clk), .reset(reset_hold),
+        .clk_sys(clk_sys), .region(2'd0), .pixel_clk(pixel_clk), .reset(reset_hold),
         .phi(cycle_clock == 52), .cycle_clock(cycle_clock), .cpu_bus_data(8'd0), .ba_n(),
         .cs(1'b0), .we(1'b0), .reading(1'b0), .read_sample(1'b0), .addr(6'd0), .din(8'd0), .dout(),
         .color_cs(1'b0), .color_addr(10'd0), .color_din(8'd0), .color_we(1'b0), .color_dout(),

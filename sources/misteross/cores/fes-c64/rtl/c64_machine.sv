@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // FES Commodore 64 motherboard in the 52.224 MHz system domain.
 // The 6510 is the shared NMOS 6502 plus the processor port. Phi2 is a
-// fractional PAL or NTSC enable. Video is scanned in the HDMI domain.
+// fractional enable at the region's rate. Video is scanned in the HDMI domain.
 `include "c64_bus.vh"
 
 `include "c64_timing.vh"
 
 module c64_machine #(
     parameter integer SYSTEM_CLOCK_HZ = 52_224_000,
-    parameter integer CPU_CLOCK_HZ = NTSC == 3 ? `C64_PALN_CPU_HZ : (NTSC ? `C64_NTSC_CPU_HZ : `C64_PAL_CPU_HZ),
-    parameter integer NTSC = 0,
-    parameter bit SID_8580 = 0
+    // Simulations may fix the CPU clock; 0 follows the region.
+    parameter integer CPU_CLOCK_HZ = 0
 ) (
 `ifdef FES_C64_EXTERNAL_MEDIUM_SIM
     // Explicit simulation oracle; normal builds use the internal RTL medium.
@@ -18,6 +17,10 @@ module c64_machine #(
 `endif
     input  wire        clk_sys,
     input  wire        reset,
+    // C64_REGION_* (c64_timing.vh); changes only while reset is held.
+    input  wire [1:0]  region,
+    // 0 fits the MOS6581 and 1 the MOS8580; changes only while reset is held.
+    input  wire        sid_8580,
     input  wire [143:0] keyboard_rows,
     input  wire [15:0] controller_buttons,
     input  wire [17:0] media_write_addr,
@@ -41,16 +44,32 @@ module c64_machine #(
     output wire [7:0]  debug_iec,
     output wire [15:0] debug_pc
 );
+    // The fastest Phi2 the clock ratios below must allow for.
+    localparam integer MAX_CPU_HZ = CPU_CLOCK_HZ != 0 ? CPU_CLOCK_HZ : `C64_PALN_CPU_HZ;
     localparam integer PHASE_BITS = 27;
+    // The region's rates, registered so that no path starts at the setting.
+    function automatic integer region_cpu_hz(input [1:0] value);
+        region_cpu_hz = CPU_CLOCK_HZ != 0 ? CPU_CLOCK_HZ :
+            value == `C64_REGION_PAL ? `C64_PAL_CPU_HZ :
+            value == `C64_REGION_PALN ? `C64_PALN_CPU_HZ : `C64_NTSC_CPU_HZ;
+    endfunction
+    reg [PHASE_BITS-1:0] cpu_step = PHASE_BITS'(region_cpu_hz(`C64_REGION_PAL));
+    reg [PHASE_BITS-1:0] cpu_enable_at = PHASE_BITS'(SYSTEM_CLOCK_HZ - 2 * region_cpu_hz(`C64_REGION_PAL));
+    reg sid_8580_q = 1'b0;
+    always @(posedge clk_sys) begin
+        sid_8580_q <= sid_8580;
+        cpu_step <= PHASE_BITS'(region_cpu_hz(region));
+        cpu_enable_at <= PHASE_BITS'(SYSTEM_CLOCK_HZ - 2 * region_cpu_hz(region));
+    end
     reg [PHASE_BITS-1:0] cpu_phase = 0;
-    wire [PHASE_BITS:0] cpu_phase_next = {1'b0, cpu_phase} + CPU_CLOCK_HZ;
+    wire [PHASE_BITS:0] cpu_phase_next = {1'b0, cpu_phase} + cpu_step;
     wire cpu_ce;
-    generate if (SYSTEM_CLOCK_HZ > 2 * CPU_CLOCK_HZ) begin : registered_enable
+    generate if (SYSTEM_CLOCK_HZ > 2 * MAX_CPU_HZ) begin : registered_enable
         // Predict the next tick before updating phase. This keeps the original
         // pulse sequence and removes the phase adder from CPU RDY.
         reg enable = 0;
         always @(posedge clk_sys)
-            enable <= !enable && cpu_phase >= SYSTEM_CLOCK_HZ - 2 * CPU_CLOCK_HZ;
+            enable <= !enable && cpu_phase >= cpu_enable_at;
         assign cpu_ce = enable;
     end else begin : direct_enable
         // Retain the original parameter behavior when enables may be adjacent.
@@ -118,7 +137,7 @@ module c64_machine #(
     // BA can be captured on edge28 and consumed on edge29. Shorter periods
     // retain the direct path, including adjacent-enable parameter modes.
     wire cpu_ba_n;
-    generate if (SYSTEM_CLOCK_HZ / CPU_CLOCK_HZ >= 29) begin : prepared_cpu_ba
+    generate if (SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 29) begin : prepared_cpu_ba
         reg value = 1'b1;
         always @(posedge clk_sys) value <= vic_ba_n;
         assign cpu_ba_n = value;
@@ -302,17 +321,26 @@ module c64_machine #(
     // The power-supply TOD input is 50 Hz (PAL) or 60 Hz (NTSC), independent of raster timing
     // and CPU RDY stalls. Accumulating on the free-running Phi enable retains
     // fractional periods at non-integral CPU clock rates.
-    localparam integer TOD_HZ = NTSC == 3 ? `C64_PALN_TOD_HZ : (NTSC ? `C64_NTSC_TOD_HZ : `C64_PAL_TOD_HZ);
-    localparam integer TOD_PHASE_BITS = $clog2(CPU_CLOCK_HZ + TOD_HZ);
+    function automatic integer region_tod_hz(input [1:0] value);
+        region_tod_hz = value == `C64_REGION_PAL ? `C64_PAL_TOD_HZ :
+            value == `C64_REGION_PALN ? `C64_PALN_TOD_HZ : `C64_NTSC_TOD_HZ;
+    endfunction
+    localparam integer TOD_PHASE_BITS = $clog2(MAX_CPU_HZ + `C64_NTSC_TOD_HZ);
+    reg signed [31:0] tod_due_at = region_cpu_hz(`C64_REGION_PAL) - `C64_PAL_TOD_HZ;
+    reg [5:0] tod_step = `C64_PAL_TOD_HZ;
+    always @(posedge clk_sys) begin
+        tod_due_at <= region_cpu_hz(region) - region_tod_hz(region);
+        tod_step <= 6'(region_tod_hz(region));
+    end
     reg [TOD_PHASE_BITS-1:0] tod_phase;
     // The accumulator only moves on Phi. When an idle SYS edge always follows
     // Phi, the compare is registered between enables and the tick stays the
     // same pulse without the compare in the CIA alarm/interrupt paths.
     // Adjacent enables have no such edge: a wrap would leave the registered
     // compare high and the next Phi would emit a second tick.
-    wire tod_compare = tod_phase >= CPU_CLOCK_HZ - TOD_HZ;
+    wire tod_compare = tod_phase >= tod_due_at;
     wire tod_tick;
-    generate if (SYSTEM_CLOCK_HZ > 2 * CPU_CLOCK_HZ) begin : registered_tod
+    generate if (SYSTEM_CLOCK_HZ > 2 * MAX_CPU_HZ) begin : registered_tod
         reg tod_due = 1'b0;
         always @(posedge clk_sys)
             tod_due <= tod_compare;
@@ -323,8 +351,8 @@ module c64_machine #(
     always @(posedge clk_sys) begin
         if (system_reset) tod_phase <= 0;
         else if (cpu_ce)
-            tod_phase <= tod_tick ? TOD_PHASE_BITS'(tod_phase + TOD_HZ - CPU_CLOCK_HZ)
-                                 : TOD_PHASE_BITS'(tod_phase + TOD_HZ);
+            tod_phase <= tod_tick ? TOD_PHASE_BITS'(tod_phase - tod_due_at)
+                                 : TOD_PHASE_BITS'(tod_phase + tod_step);
     end
 
     c64_cia cia1 (
@@ -399,8 +427,8 @@ module c64_machine #(
     wire vic_irq;
     wire signed [15:0] sid_sample;
     wire [7:0] sid_dout;
-    c64_vic #(.NTSC(NTSC)) vic (
-        .clk_sys(clk_sys), .phi(cpu_ce), .pixel_clk(video_clk), .reset(system_reset),
+    c64_vic vic (
+        .clk_sys(clk_sys), .region(region), .phi(cpu_ce), .pixel_clk(video_clk), .reset(system_reset),
         .cs(sel_vic), .we(bus_strobe && bus_we && sel_vic),
         .reading(!bus_we), .read_sample(bus_sample), .addr(bus_addr[5:0]),
         .din(bus_wdata), .dout(vic_dout),
@@ -420,20 +448,19 @@ module c64_machine #(
     // sequencing requires a minimum interval of 31. A 30-edge gap consumes
     // the pre-feedback sum and can false-sync another voice. Audio captures
     // at Phi+10 and starts at Phi+11: the reSID chain completes 39 edges
-    // later and the default filter sooner, so require at least 52 edges
+    // later and the default filter sooner, so require at least 51 edges
     // between Phi edges so that result and idle state precede the next
     // transaction. Native PAL cadence is 53/54 SYS edges. The NTSC 51/52-edge
     // cadence also accommodates the default SVF, which finishes 28 edges
     // after start (Phi+39). Keep the fallback for faster diagnostic clocks.
     c64_sid #(
-        .PREPARE_PHASE(SYSTEM_CLOCK_HZ / CPU_CLOCK_HZ >= 2),
-        .PREPARE_ENVELOPE(SYSTEM_CLOCK_HZ / CPU_CLOCK_HZ >= 2),
-        .SEQUENCE_VOICES(SYSTEM_CLOCK_HZ / CPU_CLOCK_HZ >= 31),
-        .FILTER_AUDIO(SYSTEM_CLOCK_HZ / CPU_CLOCK_HZ >= (NTSC ? 51 : 52)),
-        .RESID_FILTER(1'b0),
-        .SID_8580(SID_8580)
+        .PREPARE_PHASE(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 2),
+        .PREPARE_ENVELOPE(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 2),
+        .SEQUENCE_VOICES(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 31),
+        .FILTER_AUDIO(SYSTEM_CLOCK_HZ / MAX_CPU_HZ >= 51),
+        .RESID_FILTER(1'b0)
     ) sid (
-        .clk(clk_sys), .phi(cpu_ce), .reset(system_reset), .cs(sel_sid),
+        .clk(clk_sys), .sid_8580(sid_8580_q), .phi(cpu_ce), .reset(system_reset), .cs(sel_sid),
         .we(bus_strobe && bus_we && sel_sid), .addr(bus_addr[4:0]), .din(bus_wdata),
         .dout(sid_dout), .sample(sid_sample)
     );

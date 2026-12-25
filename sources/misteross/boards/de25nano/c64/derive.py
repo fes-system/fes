@@ -181,6 +181,13 @@ CROSSING = (
      b"            acknowledge <= request_sync; have_frame <= 1;\n", 1),
 )
 
+# The MOS8580's op-amp transfer tables: one placed Cyclone V block per bank
+# becomes an inferred one with the same registered read.
+LOOKUP_BEGIN = b"`ifdef FES_SIMULATION\n"
+LOOKUP_ELSE = b"`else\n"
+LOOKUP_END = b"`endif\n"
+LOOKUP_WORDS = b"            reg [15:0] words [0:511];\n"
+
 TRANSPORT_MARKER = b"// Atomic register transport shared by the bring-up and standard-core wrappers.\n"
 
 
@@ -276,6 +283,22 @@ def retarget_vic(source):
 def retarget_ram(name, source):
     """Block RAM hints for this family."""
     return _derive(source, RAM_FILES[name], "C64 " + name)
+
+
+def retarget_sid_lookup(source):
+    """Inferred block ROMs in place of the placed M10K primitives."""
+    if any(source.count(text) != 1 for text in (LOOKUP_BEGIN, LOOKUP_ELSE, LOOKUP_END, LOOKUP_WORDS)):
+        raise ValueError("C64 SID lookup adaptation contract changed")
+    begin, middle, end = (source.index(text) for text in (LOOKUP_BEGIN, LOOKUP_ELSE, LOOKUP_END))
+    kept = source[begin + len(LOOKUP_BEGIN):middle]
+    removed = source[middle:end + len(LOOKUP_END)]
+    if not begin < middle < end or LOOKUP_WORDS not in kept or removed.count(b"MISTRAL_M10K") != 1:
+        raise ValueError("C64 SID lookup adaptation contract changed")
+    result, record = _derive(source[:begin] + kept + source[end + len(LOOKUP_END):], (
+        (LOOKUP_WORDS, b'            (* ramstyle = "M20K" *) reg [15:0] words [0:511];\n', 1),), "C64 SID lookup")
+    record["source_sha256"] = sha(source)
+    record["removed_sha256"] = sha(removed)
+    return result, record
 
 
 def retarget_medium(source):

@@ -1109,6 +1109,15 @@ void TestPcxtInitialLoadProtocol()
 		bad.replace(bad.find(replacement.first), replacement.first.size(), replacement.second);
 		assert(!Parse(bad, &request).ok());
 	}
+	const std::string ro_input = "{\"protocol\":2,\"operation\":\"load_core\",\"package_path\":\"/package\",\"package_id\":\"" + digest +
+		"\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":256,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}";
+	Request ro_request;
+	assert(Parse(ro_input, &ro_request).ok() && ro_request.has_initial_media &&
+		ro_request.initial_media.size == 256 && ro_request.initial_media.binding.unit == 0 &&
+		ro_request.initial_media.data_root.empty() && ro_request.initial_media.binding.base_media_id == digest);
+	assert(!Parse(ro_input.substr(0, ro_input.size() - 2) + ",\"game_id\":\"g\"}}", &ro_request).ok());
+	assert(!Parse("{\"protocol\":2,\"operation\":\"load_core\",\"package_path\":\"/package\",\"package_id\":\"" + digest +
+		"\",\"initial_media\":{\"path\":\"/cart0.bin\",\"size\":0,\"unit\":0,\"base_media_id\":\"" + digest + "\"}}", &ro_request).ok());
 }
 
 void TestTwoSourceROMLoadProtocol()

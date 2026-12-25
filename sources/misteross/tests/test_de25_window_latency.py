@@ -42,7 +42,7 @@ class WindowLatencyTests(unittest.TestCase):
         for name in ('atari-st', 'c64', 'pc386', 'pcxt'):
             self.assertIn('\nWINDOW = True\n', (ROOT / f'boards/de25nano/{name}/build.py').read_text())
         c64_mod = B.load(ROOT / 'boards/de25nano/c64/build.py', 'de25_window_latency_c64')
-        self.assertTrue(B.has_window(c64_mod, 'pal'))
+        self.assertTrue(B.has_window(c64_mod, 'c64'))
 
     def test_generated_latency_is_checked(self):
         self.assertEqual(B.verify_window_latency(self.project(['0'] * 4, 0))['pipeline_stages'], 0)

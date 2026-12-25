@@ -183,7 +183,7 @@ the sealer on that same directory, and that retry still runs.
 - One model per targeted core. The producer's first model is the default.
   A changed path whose name contains the model (`128`, `nativepal`) builds
   that model instead. An explicit selection can still be written
-  `fes.spectrum@128`.
+  `fes.pc386@486sx`.
 - Shared and fail-safe paths do not cascade. `core:ALL`, `core:de25-ALL`,
   `UNRECOGNISED`, shared RTL, scanout, board files (`machine/board.py`), and
   build helpers map to nothing while a direct core is present. With no direct
@@ -213,12 +213,12 @@ When no package input moved (a runtime, software or image change), it builds
 MENU so the kit still runs an exact-head package. There is no PR cap.
 
 A producer with models (Spectrum `spectrum`/`native48`,
-Atari ST `520st`, C64 `pal`/`nativepal`) offers them as its `--model` choices.
+Atari ST `520st`, C64 `c64`) offers them as its `--model` choices.
 Each model is its own package with its own BUILD_ID. On the nightly plan, all
 models of one recipe share one source closure, so a source change cannot be
 attributed to a single model: the identities decide, and every model whose
 identity moved is built. A PR seal does not do that. An explicit selection can
-still name one model as `fes.spectrum@128`.
+still name one model as `fes.pc386@486sx`.
 
 Each producer is judged by its `build-summary.json` (exact head revision,
 package candidate, timing admitted, planned model) and one exported `.fcore`,

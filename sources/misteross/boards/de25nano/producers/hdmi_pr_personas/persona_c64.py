@@ -80,6 +80,8 @@ def stage_sources(project: Path, output: Path) -> str:
     (dst / "c64_d64_medium.sv").write_bytes(derived_medium)
     derived_vic, _ = c64_derive.retarget_vic((c64_rtl / "c64_vic.v").read_bytes())
     (dst / "c64_vic.v").write_bytes(derived_vic)
+    derived_lookup, _ = c64_derive.retarget_sid_lookup((c64_rtl / "c64_sid_8580_lookup.sv").read_bytes())
+    (dst / "c64_sid_8580_lookup.sv").write_bytes(derived_lookup)
     pc386_derive = load(BOARD / "pc386/derive.py", "explore_pc386_derive")
     guard_derived, _ = pc386_derive.retarget_window_guard(
         (ROOT / "sources/misteross/cores/fes-common/rtl/fes_hps_ddr_guard.v").read_bytes()
@@ -100,6 +102,7 @@ def stage_sources(project: Path, output: Path) -> str:
         c64_rtl / "c64_timing.vh",
         c64_rtl / "c64_sid_combined_waves.vh",
         c64_rtl / "c64_sid_8580_waves.vh",
+        c64_rtl / "c64_sid_8580_tables.vh",
         c64_rtl / "c64_sid_svf_tables.vh",
         c64_rtl / "c64_vic_graphics_pixels.sv",
         c64_rtl / "c64_vic_sprite_pixels.sv",
@@ -111,6 +114,8 @@ def stage_sources(project: Path, output: Path) -> str:
         c64_rtl / "c64_sid_oscillator.sv",
         c64_rtl / "c64_sid_wave_tables.sv",
         c64_rtl / "c64_sid_svf.sv",
+        c64_rtl / "c64_sid_8580_audio.sv",
+        c64_rtl / "c64_sid_output_filter.sv",
         c64_rtl / "c64_cia.v",
         c64_rtl / "c64_drive1541.sv",
         c64_rtl / "c64_via.v",
@@ -142,6 +147,9 @@ def stage_sources(project: Path, output: Path) -> str:
         "c64_sid_oscillator.sv",
         "c64_sid_wave_tables.sv",
         "c64_sid_svf.sv",
+        "c64_sid_8580_lookup.sv",
+        "c64_sid_output_filter.sv",
+        "c64_sid_8580_audio.sv",
         "c64_sid.v",
         "c64_cia.v",
         "c64_via.v",
