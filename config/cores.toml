@@ -65,7 +65,7 @@ release_scope = "v2"
 core_id = "mister.gba"
 origin = "mister-port"
 repo = "https://github.com/fes-system/GBA_MiSTer"
-commit = "78211490f261d68992c25aad6931d76f29fa5085"
+commit = "976e24db57e4c886f7f941e8bfb0af4fbe43385e"
 boards = ["de25-nano"]
 release_scope = "v2"
 
