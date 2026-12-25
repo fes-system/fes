@@ -7,8 +7,10 @@ Reusable RTL and Python tools for synthesizing arbitrary rational (NTSC/PAL/arca
 These hold for every DE25 core, a MiSTer port or one of our own. Read them
 before you choose or change a core's clocks.
 
-1. **Feed every PLL from the board's 50 MHz pin, never from another PLL.** A
-   register or the core clock network in between does not help. Altera does not
+1. **Feed every PLL from a clock pin of the board, never from another PLL.** That
+   is the 50 MHz pin. A core with the FPGA's own LPDDR4 has a second one, that
+   memory's 166.67 MHz reference, for a PLL it does not retune. Between two PLLs a
+   register or the core clock network does not help. Altera does not
    support an HVIO IOPLL behind another PLL ([813671, PLL
    Cascading](https://www.intel.com/content/www/us/en/docs/programmable/813671/24-3/pll-cascading.html)),
    and Quartus refuses it (errors 22851 and 175005). Halving the first PLL's
@@ -22,11 +24,12 @@ before you choose or change a core's clocks.
    output by the same share. `pll_calc.py` finds the closest setting over all
    that the DE25's part allows, a VCO of 600 to 3,200 MHz ([data
    sheet](https://www.intel.com/content/www/us/en/docs/programmable/813918/current/i-o-pll-specifications.html),
-   speed grade -4S). The pinned ports are then within 76 ppm, 0.3 s in an hour,
-   except for PSX's CPU clocks (432 ppm). The MiSTer shell refuses more than
-   200 ppm in any setting. Don't add a PLL to come closer, and don't change the
-   core's own numbers. A core that has to be further off says so in its fork
-   (PSX's `single_pll_ppm`).
+   speed grade -4S). The pinned ports are then within 91 ppm, 0.3 s in an hour.
+   PSX's CPU clocks are the furthest off, and they need the memory's reference:
+   from the 50 MHz they would be 432 ppm off. The MiSTer shell picks the closer
+   pin and refuses more than 200 ppm in any setting. Don't add a PLL to come
+   closer, and don't change the core's own numbers. A core that has to be further
+   off says so in its fork (`single_pll_ppm`).
 3. **Ask for no phase on a PLL that the core retunes, and retune it through
    [`fes_pll_reconfig_hvio.v`](fes_pll_reconfig_hvio.v).** A retune that changes N
    or M recalibrates the IOPLL, and then all its outputs rise together, while the

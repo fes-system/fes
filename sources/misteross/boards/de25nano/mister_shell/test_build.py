@@ -966,9 +966,9 @@ proc set_false_path {args} {lappend ::cuts $args}
 
 
 def psx_shaped_port(directory):
-    """A port shaped like PSX_MiSTer: three fixed clocks from `pll`, which its DDRAM
-    table lets be 433 ppm off, and a video clock from `pll2` that pll_cfg retunes
-    between NTSC and PAL."""
+    """A port shaped like PSX_MiSTer: its DDRAM in the FPGA's own memory, three fixed
+    clocks from `pll`, which its table lets be 433 ppm off, and a video clock from
+    `pll2` that pll_cfg retunes between NTSC and PAL."""
     import json
     root = tree(directory)
     (root / "Core.sv").write_text(
@@ -1118,6 +1118,7 @@ class FpgaDdrTest(unittest.TestCase):
             self.assertEqual(build.check_reviewed(root, "mister.core"), [])
         self.assertEqual(spec.SOURCES, build.SOURCES | build.fpga_ddr.SOURCES)
         self.assertEqual(spec.FPGA_DDR_HZ, 42954545)
+        self.assertFalse(spec.FPGA_DDR_REFERENCE)
         self.assertEqual(build.record_parameters(spec)["port_ddram_sha256"], build.sha(self.TABLE.encode()))
         sources = self.sources(spec)
         files, derived = build.component_files(spec, sources)
@@ -1238,14 +1239,14 @@ class FpgaDdrTest(unittest.TestCase):
                 self.assertRegex("; ".join(build.check_reviewed(root, "mister.core")), message)
 
     def test_one_iopll_only_within_the_reviewed_limit(self):
-        # Two of PSX's clocks, 2 to 3: 432.06 ppm off from one IOPLL, more than the shell takes by itself.
+        # Two clocks, 3 to 5: 308.53 ppm off from either reference, more than the shell takes by itself.
         def port(directory, extra):
             root = self.port(directory, self.TABLE + extra)
             path = root / "rtl/pll/pll_0002.v"
-            path.write_text(path.read_text().replace("21.477272", "67.737600").replace("42.954545", "101.606400"))
+            path.write_text(path.read_text().replace("21.477272", "40.012345").replace("42.954545", "66.687242"))
             return root
-        for extra, message in (("", "one IOPLL is 432.1 ppm off the core's clocks; the shell refuses more than 200 ppm"),
-                               ("single_pll_ppm = 432\n", "single_pll_ppm is 432, but one IOPLL is 432.1 ppm off")):
+        for extra, message in (("", "one IOPLL is 308.5 ppm off the core's clocks; the shell refuses more than 200 ppm"),
+                               ("single_pll_ppm = 308\n", "single_pll_ppm is 308, but one IOPLL is 308.5 ppm off")):
             with self.subTest(extra=extra), tempfile.TemporaryDirectory() as directory:
                 root = port(directory, extra)
                 self.assertEqual(build.check_port(root), [])
@@ -1253,12 +1254,56 @@ class FpgaDdrTest(unittest.TestCase):
                 with self.assertRaisesRegex(build.PortSpecError, message):
                     build.port_spec(root, "mister.core")
         with tempfile.TemporaryDirectory() as directory:
-            root = port(directory, "single_pll_ppm = 433\n")
+            root = port(directory, "single_pll_ppm = 309\n")
             self.assertEqual(build.check_reviewed(root, "mister.core"), [])
             clock, = build.port_spec(root, "mister.core").clocks
             self.assertEqual(clock.mode, "single")
-            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 432.06, 2)
+            self.assertAlmostEqual(clock.plan["single"]["max_err_ppm"], 308.53, 2)
             self.assertIn("pll mode: single", build.pll_report(root))
+
+    def test_the_pll_takes_the_memorys_reference_when_that_comes_closer(self):
+        # PSX's clocks: 432 ppm off from the 50 MHz, 91 from the memory's 166.67 MHz.
+        ddr = build.fpga_ddr
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            table = root / ddr.TABLE
+            table.write_text(self.TABLE)
+            self.assertEqual(build.check_reviewed(root, "mister.psx-shaped"), [])
+            spec = build.port_spec(root, "mister.psx-shaped")
+            report = build.pll_report(root)
+            # The pin comes with the memory: without that, one IOPLL is too far off.
+            table.unlink()
+            with self.assertRaisesRegex(build.PortSpecError, "one IOPLL is 432.0 ppm off"):
+                build.pll_report(root)
+        pll, pll2 = spec.clocks
+        self.assertEqual((pll.on_memory_reference, pll2.on_memory_reference), (True, False))
+        self.assertAlmostEqual(pll.plan["single"]["max_err_ppm"], 91.0, 1)
+        self.assertEqual(pll.request["gui_reference_clock_frequency"], "166.666667")
+        self.assertIn("  one IOPLL from the FPGA memory's 166.67 MHz reference: N=14 M=239 VCO 2845.238 MHz", report)
+        core = spec.port_files["Core.sv"][1].decode()
+        self.assertRegex(core, r"fes_mister_core_pll pll\n\([^;]*\.refclk\(FES_FPGA_DDR_REFCLK\)")
+        self.assertRegex(core, r"fes_mister_core_pll2 pll2\n\([^;]*\.refclk\(CLK_50M\)")
+        files, _ = build.component_files(spec, self.sources(spec))
+        self.assertIn(b"input         CLK_50M,\r\ninput         FES_FPGA_DDR_REFCLK,\r\n", files[ddr.EMU_PORTS])
+        shell = files["fes_de25_mister_shell.v"].decode()
+        self.assertIn("    input wire fpga_ddr_refclk\n);", shell)
+        self.assertIn(".CLK_50M(machine_clk), .FES_FPGA_DDR_REFCLK(fpga_ddr_refclk),", shell)
+        self.assertIn(b"add_interface_port fpga_ddr fpga_ddr_refclk refclk Input 1\n",
+                      files["fes_de25_mister_shell_hw.tcl"])
+        top = "//`define ENABLE_LPDDR4B\nmodule golden_top;\nqsys_top soc_inst (\n.a(b));\nendmodule\n"
+        pin = ".fes_scanout_fpga_ddr_refclk(LPDDR4B_REFCLK_p),"
+        self.assertIn(pin, ddr.board_top(top, spec.FPGA_DDR_REFERENCE))
+        self.assertNotIn(pin, ddr.board_top(top))
+
+    def test_a_pll_on_the_memorys_reference_must_be_in_emu(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = psx_shaped_port(directory)
+            core = root / "Core.sv"
+            core.write_text(core.read_text().replace(".refclk(CLK_50M)", ".refclk(clk_in)", 1))
+            message = r"its instance must be in emu, with \.refclk\(CLK_50M\)"
+            self.assertRegex("; ".join(build.check_reviewed(root, "mister.psx-shaped")), message)
+            with self.assertRaisesRegex(build.PortSpecError, message):
+                build.port_spec(root, "mister.psx-shaped")
 
     def test_refuses_a_retuned_ddram_clock(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1942,6 +1987,20 @@ foreach c $::CALLS {puts $c}
             "TMC-20019": {"audio-sample-hold-multicycle": 1},
             "TMC-20021": {"audio-sample-max-delay-no-min": 1},
         })
+        # A core on the FPGA memory's reference has the first two findings and no third.
+        capture = (
+            "Status: Failed\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ; Medium ; 1 ; 0 ; timing ;\n"
+            "; TMC-20021 - Max Delay Exceptions Found Without Min Delay ;\n"
+            "; Exception ; Message ; Waived ;\n"
+            f"; -from [get_registers {{{prefix}capture|desc_eof {prefix}capture|desc_bank {prefix}capture|desc_y[*]}}] -to [get_registers {{{prefix}capture|rd_eof}}] ; "
+            "Max delay for this path exists but no min delay was set. ; ;\n"
+        )
+        with_capture = audio_bases + [b for b in signoff_bases.BASES if b["name"] == "capture-desc-max-delay-no-min"]
+        entries = mf.review(cdc + tmc19 + capture, sdc_text, with_capture, mf.PORT_POLICY)
+        by_rule = {e["id"]: {g["name"]: g["rows"] for g in e["groups"] if g["rows"]} for e in entries}
+        self.assertEqual(by_rule["TMC-20021"], {"capture-desc-max-delay-no-min": 1})
+        self.assertEqual(by_rule["TMC-20019"], {"audio-sample-hold-multicycle": 1})
 
     def test_an_audio_cap_finding_is_refused(self):
         from boards.de25nano.scanout import machine_findings as mf
