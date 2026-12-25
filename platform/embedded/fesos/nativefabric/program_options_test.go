@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/fes-system/fes/platform/embedded/fesos/computer"
+	"github.com/fes-system/fes/platform/embedded/fesos/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/fesos/packagestore"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/coreoptions"
@@ -145,12 +146,46 @@ func TestMachineModelOptions(t *testing.T) {
 		s := launchSettings{target: target, profiles: profiles}
 		s.target.GameID = "maze"
 		saved := []uint16{2, 0, 0, 0}
-		words := s.zx81TapeModel(tape, s.machineWords(schema.Layout, saved))
+		words := s.mediaModel(&selectedProgram{identity: fabricmodel.PackageIdentity{CoreID: "fes.zx81"}}, tape, s.machineWords(schema.Layout, saved))
 		if !slices.Equal(words, []uint16{want, 1, 0, 0}) {
 			t.Errorf("tape %q: words %v, want model %d", tape, words, want)
 		}
 		if s.removeOverrides(words); !slices.Equal(words, saved) {
 			t.Errorf("tape %q: Stop kept %v", tape, words)
+		}
+	}
+	snapshot := func(size int) []byte {
+		data := make([]byte, size)
+		data[24] = 0x80 // SP in RAM
+		_, stream, err := computer.ConvertSpectrumSNA(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	for _, tc := range []struct {
+		path, format string
+		data         []byte
+		saved, want  uint16
+	}{
+		{"", "", nil, 1, 1},
+		{"fesdata3/games/spectrum/a.tap", packagestore.SpectrumTapeFormat, nil, 1, 1},
+		{"fesdata3/games/spectrum128/a.tap", packagestore.SpectrumTapeFormat, nil, 0, 1},
+		{"fesdata3/games/pentagon/a.dsk", packagestore.SpectrumDiskFormat, nil, 0, 3},
+		{"fesdata3/games/spectrum/a.dsk", packagestore.SpectrumDiskFormat, nil, 0, 2},
+		{"fesdata3/games/spectrum/a.sna", packagestore.SpectrumSnapshotFormat, snapshot(49179), 0, 0},
+		{"fesdata3/games/spectrum/b.sna", packagestore.SpectrumSnapshotFormat, snapshot(131103), 0, 1},
+		{"fesdata3/games/spectrum/b.sna", packagestore.SpectrumSnapshotFormat, snapshot(131103), 3, 3},
+	} {
+		program := &selectedProgram{identity: fabricmodel.PackageIdentity{CoreID: "fes.spectrum"}, media0Format: tc.format, tape: tc.data}
+		var s launchSettings
+		saved := []uint16{tc.saved, 0, 0, 0}
+		words := s.mediaModel(program, tc.path, saved)
+		if words[0] != tc.want {
+			t.Errorf("%q over model %d: model %d, want %d", tc.path, tc.saved, words[0], tc.want)
+		}
+		if s.removeOverrides(words); words[0] != tc.saved {
+			t.Errorf("%q: Stop kept model %d", tc.path, words[0])
 		}
 	}
 	for name, mutate := range map[string]func(*coreoptions.Schema){

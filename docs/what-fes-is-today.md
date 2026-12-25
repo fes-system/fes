@@ -115,16 +115,15 @@ firmware. Playable cores install from the catalog.
 
 Registered DE25 Quartus Pro recipes currently include `fes.menu`,
 `fes.zx81` (the ZX81, ZX80, TS1000 and TS1500 in one core),
-`fes.spectrum` (the DE25 Spectrum producer also builds `fes.spectrum128`,
-`fes.spectrum-plus3` and `fes.pentagon`), `fes.atari-st`, `fes.c64`,
+`fes.spectrum` (the 48K, 128K, +3 and Pentagon in one core), `fes.atari-st`, `fes.c64`,
 `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`. Use the
 [recipe registry](../config/core-recipes.toml) and the Spectrum family
 file for the exact set.
 
 DE25 tier 1 progress on the [support matrix](support-matrix.md) is
 uneven. Kit-accepted cells today are `fes.atari-st`, `fes.pcxt-dos`
-and `fes.pc386`. Sealed cells include the Spectrum family plus
-`fes.c64`. The one-core `fes.zx81` has no kit evidence yet.
+and `fes.pc386`. Sealed cells include `fes.c64`. The one-core `fes.zx81`
+and `fes.spectrum` have no kit evidence yet.
 Update and recovery on DE25 hardware is still open.
 
 ### PCP5 and the pc386 x86 cores

@@ -25,9 +25,9 @@
 // state, so an OUT whose T2 began by then is shown. This is Fuse's display
 // model. The visible picture is 320x240: 32 border pixels left and right,
 // 24 lines above and below the 256x192 paper.
-module spectrum_ula #(
-    parameter integer MODEL = 0  // 0 48K, 1 128K/+2, 2 +2A/+3, 3 Pentagon 128
-) (
+module spectrum_ula (
+    // 0 48K, 1 128K/+2, 2 +2A/+3, 3 Pentagon 128; changes only in reset.
+    input  wire [1:0]  model,
     input  wire        clk,
     input  wire        reset,
     input  wire        turbo,
@@ -56,37 +56,60 @@ module spectrum_ula #(
     output reg  [15:0] pixel_data = 16'd0,
     output reg         frame_done = 1'b0
 );
-    localparam integer T_LINE   = (MODEL == 1 || MODEL == 2) ? 228 : 224;
-    localparam integer LINES    = MODEL == 3 ? 320 : (MODEL == 0 ? 312 : 311);
-    localparam integer FRAME    = T_LINE * LINES;
-    localparam integer INT_LEN  = (MODEL == 1 || MODEL == 3) ? 36 : 32;
-    localparam integer TOP_LEFT = MODEL == 0 ? 14336 : MODEL == 1 ? 14362 :
-                                  MODEL == 2 ? 14365 : 17988;
-    // 0 none, 1 Sinclair 6,5,4,3,2,1,0,0 from TOP_LEFT-1, 2 Amstrad
-    // 1,0,7,6,5,4,3,2 from TOP_LEFT-4.
-    localparam integer CONTENTION = MODEL == 3 ? 0 : MODEL == 2 ? 2 : 1;
-    // Floating bus: 1 Sinclair ULA, 2 Amstrad (one T state later, bit 0
-    // set), 3 Pentagon port $FF (the Sinclair pattern four T states later,
-    // from its 36 T left border in Fuse's model).
-    localparam integer FLOATING = MODEL == 2 ? 2 : MODEL == 3 ? 3 : 1;
-    localparam bit SHADOW = MODEL != 0;
-    // 48K and Pentagon run 3.5 MHz; 128K/+2A 3.5469 MHz, from 52.224 MHz.
-    localparam integer PHASE_ADD = (MODEL == 1 || MODEL == 2) ? 11823 : 875;
-    localparam integer PHASE_MOD = (MODEL == 1 || MODEL == 2) ? 174080 : 13056;
-    // Counters at frame T state 0: hx = (32 - TOP_LEFT) mod T_LINE.
-    localparam integer LINE_BACK = (TOP_LEFT - 32 + T_LINE - 1) / T_LINE;
-    localparam integer HX0 = LINE_BACK * T_LINE + 32 - TOP_LEFT;
-    localparam integer VY0 = LINES - LINE_BACK;
+    // Contention: 0 none, 1 Sinclair 6,5,4,3,2,1,0,0 from the T state before
+    // the first paper pixel, 2 Amstrad 1,0,7,6,5,4,3,2 from four before it.
+    wire [1:0] contention = model == 2'd3 ? 2'd0 : model == 2'd2 ? 2'd2 : 2'd1;
+    // Floating bus: the Amstrad's is one T state later with bit 0 set; the
+    // Pentagon's port $FF is the Sinclair pattern four T states later, from
+    // its 36 T left border in Fuse's model.
+    wire float_amstrad = model == 2'd2;
+    wire float_pentagon = model == 2'd3;
+    wire shadow = model != 2'd0;
+    // Each model's frame, registered: a T state's rate as phase_add/phase_mod
+    // of clk (48K and Pentagon 3.5 MHz, 128K/+2A 3.5469 MHz, from 52.224
+    // MHz), the last T state of a line and of a frame, the last line, the
+    // first line of the top border, the end of INT, and the counters at
+    // frame T state 0, which put the first paper pixel at Fuse's T state
+    // 14336, 14362, 14365 or 17988.
+    reg [17:0] phase_add = 18'd875, phase_mod = 18'd13056;
+    reg [8:0] line_t_last = 9'd223, line_last_y = 9'd311, top_y = 9'd288;
+    reg [16:0] frame_t_last = 17'd69887, int_end = 17'd30;
+    reg [8:0] hx0 = 9'd32, vy0 = 9'd248;
+    always @(posedge clk) begin
+        phase_add <= model == 2'd1 || model == 2'd2 ? 18'd11823 : 18'd875;
+        phase_mod <= model == 2'd1 || model == 2'd2 ? 18'd174080 : 18'd13056;
+        line_t_last <= model == 2'd1 || model == 2'd2 ? 9'd227 : 9'd223;
+        int_end <= model == 2'd1 || model == 2'd3 ? 17'd34 : 17'd30;
+        case (model)
+            2'd0: begin   // 312 lines of 224
+                line_last_y <= 9'd311; top_y <= 9'd288; frame_t_last <= 17'd69887;
+                hx0 <= 9'd32; vy0 <= 9'd248;
+            end
+            2'd1: begin   // 311 lines of 228
+                line_last_y <= 9'd310; top_y <= 9'd287; frame_t_last <= 17'd70907;
+                hx0 <= 9'd34; vy0 <= 9'd248;
+            end
+            2'd2: begin   // 311 lines of 228
+                line_last_y <= 9'd310; top_y <= 9'd287; frame_t_last <= 17'd70907;
+                hx0 <= 9'd31; vy0 <= 9'd248;
+            end
+            default: begin   // 320 lines of 224
+                line_last_y <= 9'd319; top_y <= 9'd296; frame_t_last <= 17'd71679;
+                hx0 <= 9'd188; vy0 <= 9'd239;
+            end
+        endcase
+    end
 
     // ---------------------------------------------------------------- clock
-    // At the model's speed the rational rate is PHASE_ADD/PHASE_MOD of clk and
+    // At the model's speed the rational rate is phase_add/phase_mod of clk and
     // tick_n comes 7 clocks after tick_p; in turbo it comes 3 after. The phase
     // holds through turbo T states, so the first T state after them is a full
     // one.
     reg [17:0] phase = 18'd0;
     reg [3:0] since_p = 4'd0;
     reg fast = 1'b0;
-    wire wrap = {1'b0, phase} + PHASE_ADD >= PHASE_MOD;
+    wire [18:0] phase_sum = {1'b0, phase} + {1'b0, phase_add};
+    wire wrap = phase_sum >= {1'b0, phase_mod};
     // The last clock of a T state; tick_p follows it.
     wire slot_end = fast ? since_p == 4'd4 : wrap;
     always @(posedge clk) begin
@@ -97,8 +120,7 @@ module spectrum_ula #(
             since_p <= 4'd0;
             fast <= 1'b0;
         end else begin
-            if (!fast) phase <= wrap ? phase + 18'(PHASE_ADD) - 18'(PHASE_MOD)
-                                     : phase + 18'(PHASE_ADD);
+            if (!fast) phase <= wrap ? 18'(phase_sum - {1'b0, phase_mod}) : phase_sum[17:0];
             if (slot_end) begin
                 since_p <= 4'd0;
                 tick_p <= 1'b1;
@@ -112,28 +134,28 @@ module spectrum_ula #(
 
     // --------------------------------------------------------- frame timing
     reg [16:0] t = 17'd0;
-    reg [8:0] hx = 9'(HX0);
-    reg [8:0] vy = 9'(VY0);
+    reg [8:0] hx = 9'd32;
+    reg [8:0] vy = 9'd248;
     // FLASH swaps ink and paper every 16 frames.
     reg [4:0] flash_count = 5'd0;
     wire flash = flash_count[4];
     always @(posedge clk) begin
         if (reset) begin
             t <= 17'd0;
-            hx <= 9'(HX0);
-            vy <= 9'(VY0);
+            hx <= hx0;
+            vy <= vy0;
             flash_count <= 5'd0;
         end else if (tick_p) begin
-            if (t == 17'(FRAME - 1)) begin
+            if (t == frame_t_last) begin
                 t <= 17'd0;
-                hx <= 9'(HX0);
-                vy <= 9'(VY0);
+                hx <= hx0;
+                vy <= vy0;
                 flash_count <= flash_count + 5'd1;
             end else begin
                 t <= t + 17'd1;
-                if (hx == 9'(T_LINE - 1)) begin
+                if (hx == line_t_last) begin
                     hx <= 9'd0;
-                    vy <= vy == 9'(LINES - 1) ? 9'd0 : vy + 9'd1;
+                    vy <= vy == line_last_y ? 9'd0 : vy + 9'd1;
                 end else begin
                     hx <= hx + 9'd1;
                 end
@@ -141,16 +163,16 @@ module spectrum_ula #(
         end
     end
     // The counters of the next T state, before its tick_p updates them.
-    wire frame_last = t == 17'(FRAME - 1);
-    wire line_last = hx == 9'(T_LINE - 1);
-    wire [8:0] hx_next = frame_last ? 9'(HX0) : line_last ? 9'd0 : hx + 9'd1;
-    wire [8:0] vy_next = frame_last ? 9'(VY0) :
-                         !line_last ? vy : vy == 9'(LINES - 1) ? 9'd0 : vy + 9'd1;
+    wire frame_last = t == frame_t_last;
+    wire line_last = hx == line_t_last;
+    wire [8:0] hx_next = frame_last ? hx0 : line_last ? 9'd0 : hx + 9'd1;
+    wire [8:0] vy_next = frame_last ? vy0 :
+                         !line_last ? vy : vy == line_last_y ? 9'd0 : vy + 9'd1;
     // The CPU samples INT at the ce_p that starts an instruction's last T
     // state, when t still names the slot before it. Asserting INT two slots
-    // early accepts it exactly at instruction boundaries 0..INT_LEN-1, as
+    // early accepts it exactly at instruction boundaries 0..INT's length less 1, as
     // the hardware does and Fuse models.
-    assign int_n = !(t >= 17'(FRAME - 2) || t < 17'(INT_LEN - 2));
+    assign int_n = !(t >= frame_t_last - 17'd1 || t < int_end);
 
     // ----------------------------------------------------------- contention
     // A stretch is decided when the CPU first asks in a slot, from the slot's
@@ -162,9 +184,9 @@ module spectrum_ula #(
     reg [2:0] delay_now;
     always @* begin
         delay_now = 3'd0;
-        if (CONTENTION == 1 && paper_line && hx >= 9'd31 && hx < 9'd159)
+        if (contention == 2'd1 && paper_line && hx >= 9'd31 && hx < 9'd159)
             delay_now = sinclair_x[2:0] < 3'd6 ? 3'd6 - sinclair_x[2:0] : 3'd0;
-        else if (CONTENTION == 2 && paper_line && hx >= 9'd28 && hx < 9'd156)
+        else if (contention == 2'd2 && paper_line && hx >= 9'd28 && hx < 9'd156)
             delay_now = 3'd1 - amstrad_x[2:0];  // 1, 0, 7, 6, 5, 4, 3, 2 modulo 8
     end
     // The CPU's presented cycle and the slot position are stable from ce_p to
@@ -203,16 +225,16 @@ module spectrum_ula #(
 
     // Floating bus position of the T state after next: d is its T state
     // relative to the paper start.
-    wire line_last_next = hx_next == 9'(T_LINE - 1);
-    wire frame_last_next = t == 17'(FRAME - 2);
-    wire [8:0] hx_after = frame_last_next ? 9'(HX0) : line_last_next ? 9'd0 : hx_next + 9'd1;
-    wire [8:0] vy_after = frame_last_next ? 9'(VY0) : !line_last_next ? vy_next :
-                          vy_next == 9'(LINES - 1) ? 9'd0 : vy_next + 9'd1;
+    wire line_last_next = hx_next == line_t_last;
+    wire frame_last_next = t == frame_t_last - 17'd1;
+    wire [8:0] hx_after = frame_last_next ? hx0 : line_last_next ? 9'd0 : hx_next + 9'd1;
+    wire [8:0] vy_after = frame_last_next ? vy0 : !line_last_next ? vy_next :
+                          vy_next == line_last_y ? 9'd0 : vy_next + 9'd1;
     wire [8:0] d = hx_after - 9'd32;
     wire [8:0] d_late = hx_after - 9'd33;   // Amstrad: one T state later
     wire in_paper_t = vy_after < 9'd192 && hx_after >= 9'd32 && hx_after < 9'd160;
-    wire [2:0] float_phase = FLOATING == 2 ? d_late[2:0] :
-                             FLOATING == 3 ? d[2:0] + 3'd4 : d[2:0];
+    wire [2:0] float_phase = float_amstrad ? d_late[2:0] :
+                             float_pentagon ? d[2:0] + 3'd4 : d[2:0];
     wire float_live = in_paper_t && float_phase >= 3'd2 && float_phase <= 3'd5;
     wire [4:0] float_column = {d[6:3], 1'b0} + {4'd0, float_phase >= 3'd4};
     wire float_attr = float_phase[0];
@@ -260,7 +282,7 @@ module spectrum_ula #(
                     screen_addr <= float_attr ? attr_offset(vy_after[7:0], float_column)
                                               : bitmap_offset(vy_after[7:0], float_column);
                     issued_d1 <= R_FLOAT;
-                    float7_d1 <= SHADOW && screen7;
+                    float7_d1 <= shadow && screen7;
                 end else float_next <= 8'hff;
             end else if (tick_p_d) begin
                 attr_due <= fetch_now;
@@ -278,7 +300,7 @@ module spectrum_ula #(
             case (issued_d3)
                 R_BITMAP: begin bitmap5 <= screen5_data; bitmap7 <= screen7_data; end
                 R_ATTR: begin attr5 <= screen5_data; attr7 <= screen7_data; end
-                R_FLOAT: float_next <= FLOATING == 2 ? ((float7_d3 ? screen7_data : screen5_data) | 8'h01)
+                R_FLOAT: float_next <= float_amstrad ? ((float7_d3 ? screen7_data : screen5_data) | 8'h01)
                                                      : (float7_d3 ? screen7_data : screen5_data);
                 default: ;
             endcase
@@ -288,12 +310,12 @@ module spectrum_ula #(
     // --------------------------------------------------------------- picture
     // Chunk k (0..39) of a visible line ends at hx = 20 + 4k; paper chunks are
     // k = 4..35. The border colour is the value before this tick_p.
-    wire visible_line = vy < 9'd216 || vy >= 9'(LINES - 24);
+    wire visible_line = vy < 9'd216 || vy >= top_y;
     wire [8:0] chunk_x = hx - 9'd20;
     wire chunk_end = visible_line && hx >= 9'd20 && hx <= 9'd176 && chunk_x[1:0] == 2'd0;
     wire [5:0] chunk = chunk_x[7:2];
     wire paper_chunk = paper_line && chunk >= 6'd4 && chunk < 6'd36;
-    wire [7:0] row = vy >= 9'(LINES - 24) ? 8'(vy - 9'(LINES - 24)) : 8'(vy + 9'd24);
+    wire [7:0] row = vy >= top_y ? 8'(vy - top_y) : 8'(vy + 9'd24);
     reg [2:0] border_q = 3'd7;
     reg screen7_q = 1'b0;
 
@@ -312,7 +334,7 @@ module spectrum_ula #(
         // The border register is sampled with the T-state edge.
         if (tick_p) begin
             border_q <= border;
-            screen7_q <= SHADOW && screen7;
+            screen7_q <= shadow && screen7;
         end
         if (tick_p_d && chunk_end) begin
             pixel_we <= 1'b1;

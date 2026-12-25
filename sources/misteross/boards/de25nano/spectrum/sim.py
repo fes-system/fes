@@ -19,14 +19,8 @@ SHARED = BOARD / "shared-rtl"
 COMMON = ROOT / "cores/fes-common"
 Z80 = COMMON / "rtl/z80"
 BUILD_ID = "00112233445566778899aabbccddeeff"
-MODELS = {"48": [], "128": ["-DSPECTRUM_MODEL_128K=1"], "plus3": ["-DSPECTRUM_MODEL_PLUS3=1"],
-          "pentagon": ["-DSPECTRUM_MODEL_PENTAGON=1"]}
-# Each model's diagnostic image, RAM banks and disk controller for the bench.
-FIRMWARE = {"48": "firmware.rom", "128": "firmware-32k.rom", "plus3": "firmware-64k.rom",
-            "pentagon": "firmware-48k.rom"}
-BENCH = {"48": "-DSPECTRUM_BANKS=3", "128": "-DSPECTRUM_BANKS=8",
-         "plus3": "-DSPECTRUM_BANKS=8 -DSPECTRUM_DISK_UPD765=1",
-         "pentagon": "-DSPECTRUM_BANKS=8 -DSPECTRUM_DISK_BETA=1"}
+# Each model's setting, disk controller and first page in the ROM image.
+MODELS = {"48": 0, "128": 1, "plus3": 2, "pentagon": 3}
 WAIVERS = ("UNUSEDSIGNAL", "UNUSEDPARAM", "UNOPTFLAT", "CASEINCOMPLETE", "CASEOVERLAP", "WIDTHTRUNC",
            "WIDTHEXPAND", "SYNCASYNCNET", "PINCONNECTEMPTY", "DECLFILENAME", "IMPLICITSTATIC",
            "VARHIDDEN", "CASEX", "BLKSEQ", "MULTITOP")
@@ -61,7 +55,7 @@ def sources(output):
     return [*extra, transport, BOARD / "ramtest/sdram.v",
             HERE / "fes_spectrum_core.v", SHARED / "fes_gp_crossing.v", SHARED / "fes_firmware_upload.v",
             SHARED / "fes_media_sdram.v", HERE / "fes_spectrum_firmware_rom.v",
-            SHARED / "fes_computer_mailbox.v", SHARED / "fes_menu_control.v",
+            SHARED / "fes_computer_mailbox.v", COMMON / "rtl/fes_machine_model.sv", SHARED / "fes_menu_control.v",
             COMMON / "rtl/fes_display_cdc.v", *derived,
             *(SPECTRUM / name for name in (
                 "spectrum_ula.sv", "spectrum_contention.sv", "spectrum_snapshot.v",
@@ -78,38 +72,41 @@ def includes():
             BOARD / "pc386", Z80]
 
 
-def run(model, build_id=BUILD_ID):
-    diagnostic = ROOT / "build/diagnostics/fes-spectrum"
-    subprocess.run([sys.executable, str(ROOT / "cores/fes-spectrum/diagnostic/firmware.py"),
-                    "--output-dir", str(diagnostic)], cwd=ROOT, check=True)
+def build(build_id=BUILD_ID):
     parent = ROOT / "build/sim/de25-spectrum"
     parent.mkdir(parents=True, exist_ok=True)
-    output = Path(tempfile.mkdtemp(prefix=f"standard-{model}-", dir=parent))
+    output = Path(tempfile.mkdtemp(prefix="standard-", dir=parent))
     print(f"DE25 Spectrum simulation directory: {output}", flush=True)
-    firmware = diagnostic / FIRMWARE[model]
-    flags = f"-O2 {BENCH[model]}"
+    flags = "-O2"
     for i in range(4):
         offset = 32 - (i + 1) * 8
         flags += f" -DSPECTRUM_BUILD_{i}=0x{build_id[offset:offset+8]}u"
     subprocess.run(["verilator", *lint_config(), "--cc", "--exe", "--build", "-j", "4", "--public-flat-rw", "-O3",
-                    "-Wall", *["-Wno-" + name for name in WAIVERS], *MODELS[model],
+                    "-Wall", *["-Wno-" + name for name in WAIVERS],
                     "--top-module", "fes_de25_spectrum_standard", "--Mdir", str(output),
                     "-GSDRAM_POWERUP_CYCLES=16",
                     f"-GBUILD_ID=128'h{build_id}",
                     *["-I" + str(path) for path in [output, *includes()]],
                     "-CFLAGS", flags,
                     *map(str, sources(output)), str(HERE / "standard_tb.cpp")], cwd=ROOT, check=True)
-    executable = output / "Vfes_de25_spectrum_standard"
-    subprocess.run([str(executable), str(firmware),
-                    str(diagnostic / "tape.pzx")], cwd=output, check=True)
+    return output / "Vfes_de25_spectrum_standard"
+
+
+def run(models):
+    diagnostic = ROOT / "build/diagnostics/fes-spectrum"
+    subprocess.run([sys.executable, str(ROOT / "cores/fes-spectrum/diagnostic/firmware.py"),
+                    "--output-dir", str(diagnostic)], cwd=ROOT, check=True)
+    executable = build()
+    for model in models:
+        subprocess.run([str(executable), str(diagnostic / "firmware.rom"), str(diagnostic / "tape.pzx"),
+                        str(MODELS[model])], cwd=executable.parent, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("all", *MODELS), default="all")
     args = parser.parse_args()
-    for model in (MODELS if args.model == "all" else (args.model,)):
-        run(model)
+    run(MODELS if args.model == "all" else (args.model,))
 
 
 if __name__ == "__main__":

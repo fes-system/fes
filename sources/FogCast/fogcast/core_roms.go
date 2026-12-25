@@ -239,11 +239,11 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 	if descriptor.Core.ID == entry.CoreID && descriptor.Format == 3 && descriptor.ROM != nil && descriptor.ROM.Role == protocol.FirmwareRole {
 		bundled, hasBundled := s.bundledFirmwareFor(entry.CoreID, descriptor.ROM)
 		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && selected.SourceSize == reqSize
-		// A chosen machine-rom is the machine's own BASIC ROM, not tied to one
+		// A chosen machine ROM is the computer's own, not tied to one
 		// package build, so it follows the entry to any package that declares
 		// the same ROM. Other firmware carries over only when it is the
 		// bundled image.
-		portable := reqID == protocol.MachineROMID && (reqSize == protocol.Zx81ROMBytes || reqSize == protocol.Zx81FamilyROMBytes)
+		portable := protocol.FamilyROM(reqID, reqSize) || reqID == protocol.MachineROMID && reqSize == protocol.Zx81ROMBytes
 		switch {
 		case selected.MediaID == "" && hasBundled:
 			selected = bundledFirmwareSelection(entry, descriptor.ROM, bundled)
@@ -301,6 +301,9 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 	}
 	selected, rom, err := s.readCoreEntryROM(ctx, entry, descriptor)
 	if err != nil {
+		return coreLoadSource{}, err
+	}
+	if err := mediaModelROM(entry, descriptor, rom); err != nil {
 		return coreLoadSource{}, err
 	}
 	var videoParts []expansion.Asset

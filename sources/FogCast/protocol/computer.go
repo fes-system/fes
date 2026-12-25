@@ -167,11 +167,12 @@ const (
 	SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3"
 )
 
-// SpectrumDiskSystem reports the disk system of the descriptor's unit-1
-// Spectrum disk: the one controller it declares beside the cassette.
-func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System, bool) {
+// SpectrumDiskSystems reports the disk systems of the descriptor's unit-1
+// Spectrum disk: the controllers it declares beside the cassette. Two need the
+// model setting that chooses between them.
+func SpectrumDiskSystems(descriptor corepackage.Descriptor) []spectrumdisks.System {
 	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
-		return 0, false
+		return nil
 	}
 	tape, disk, trdos, plus3 := false, false, false, false
 	wantTape, wantDisk := SpectrumTapeInterface(), SpectrumDiskInterface()
@@ -187,13 +188,17 @@ func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System
 			plus3 = plus3 || i.ID == SpectrumDiskPlus3InterfaceID
 		}
 	}
-	if !tape || !disk || trdos == plus3 {
-		return 0, false
+	if !tape || !disk || trdos && plus3 && !DeclaresMachineModel(descriptor) {
+		return nil
+	}
+	var systems []spectrumdisks.System
+	if trdos {
+		systems = append(systems, spectrumdisks.TRDOS)
 	}
 	if plus3 {
-		return spectrumdisks.Plus3, true
+		systems = append(systems, spectrumdisks.Plus3)
 	}
-	return spectrumdisks.TRDOS, true
+	return systems
 }
 
 // Zx81TapeInterface is the unit-0 ZX81 .p contract.
@@ -553,20 +558,26 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		spectrumDisk := SpectrumDiskInterface()
-		system, declared := SpectrumDiskSystem(descriptor)
+		systems := SpectrumDiskSystems(descriptor)
 		if contract.ID == spectrumDisk.ID && contract.Major == int64(spectrumDisk.Major) &&
-			contract.Minor == int64(spectrumDisk.Minor) && declared {
-			// The library holds the system's .trd and .scl, or .dsk, images;
+			contract.Minor == int64(spectrumDisk.Minor) && len(systems) != 0 {
+			// The library holds each system's .trd and .scl, or .dsk, images;
 			// the host converts one to the unit's raw track image when it is
 			// inserted.
 			unit := SpectrumDiskUnit
 			format := "spectrum-disk-trdos"
-			if system == spectrumdisks.Plus3 {
+			if len(systems) == 2 {
+				format = "spectrum-disk"
+			} else if systems[0] == spectrumdisks.Plus3 {
 				format = "spectrum-disk-plus3"
+			}
+			var extensions []string
+			for _, system := range systems {
+				extensions = append(extensions, system.Extensions()...)
 			}
 			result = append(result, CoreMediaCapability{Role: DiskRole, Format: format,
 				MinBytes: 1, MaxBytes: SpectrumDiskImageMaxBytes, Interface: spectrumDisk,
-				Transport: ComputerMediaTransport, Unit: &unit, Extensions: system.Extensions()})
+				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		zx81 := Zx81TapeInterface()
 		if contract.ID == zx81.ID && contract.Major == int64(zx81.Major) && contract.Minor == int64(zx81.Minor) {

@@ -208,7 +208,7 @@ selection, or firmware generator moved, or that the merge base does not have.
 When no package input moved (a runtime, software or image change), it builds
 MENU so the kit still runs an exact-head package. There is no PR cap.
 
-A producer with models (Spectrum `48`/`128`/`plus3`/`pentagon`/`native48`,
+A producer with models (Spectrum `spectrum`/`native48`,
 Atari ST `520st`, C64 `pal`/`nativepal`) offers them as its `--model` choices.
 Each model is its own package with its own BUILD_ID. On the nightly plan, all
 models of one recipe share one source closure, so a source change cannot be

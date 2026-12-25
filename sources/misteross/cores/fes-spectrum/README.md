@@ -1,15 +1,21 @@
 # FES ZX Spectrum
 
-This directory builds four described cores from one shell, each on the
-`fes.computer` 1.0 mailbox
-([home-computer I/O](../../../mister-packages/docs/computer-io.md)):
+This directory builds one described core, `fes.spectrum`, on the `fes.computer`
+1.1 mailbox ([home-computer I/O](../../../mister-packages/docs/computer-io.md)).
+Its Model setting (`fes.machine.model`, choices in
+[`fes/options.json`](fes/options.json)) picks the machine. The host writes it
+before it releases the machine from reset, and it holds until the next reset:
 
-| Core | Model | Firmware | RAM | Frame | Contention | Sound |
+| Value | Model | Part of `spectrum-firmware` | RAM | Frame | Contention | Sound |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fes.spectrum` | 48K | `spectrum-firmware`, 16 KiB | 48 KiB | 224 x 312 = 69,888 T, 3.5 MHz | ULA, from T 14,335 | beeper |
-| `fes.spectrum128` | 128K / +2 | `spectrum128-firmware`, 32 KiB (editor, then 48 BASIC) | 128 KiB | 228 x 311 = 70,908 T, 3.5469 MHz | ULA, from T 14,361, odd banks | beeper, AY |
-| `fes.spectrum-plus3` | +2A / +3 with its disk drive | `spectrum-plus3-firmware`, 64 KiB (ROMs 0-3) | 128 KiB | 228 x 311 = 70,908 T, 3.5469 MHz | gate array, from T 14,361, banks 4-7 | beeper, AY |
-| `fes.pentagon` | Pentagon 128 with Beta 128 | `pentagon-firmware`, 48 KiB (128, 48 BASIC, then TR-DOS) | 128 KiB | 224 x 320 = 71,680 T, 3.5 MHz | none | beeper, AY |
+| 0 (default) | 48K | 0, 16 KiB | 48 KiB | 224 x 312 = 69,888 T, 3.5 MHz | ULA, from T 14,335 | beeper |
+| 1 | 128K / +2 | 16 KiB, 32 KiB (editor, then 48 BASIC) | 128 KiB | 228 x 311 = 70,908 T, 3.5469 MHz | ULA, from T 14,361, odd banks | beeper, AY |
+| 2 | +2A / +3 with its disk drive | 48 KiB, 64 KiB (ROMs 0-3) | 128 KiB | 228 x 311 = 70,908 T, 3.5469 MHz | gate array, from T 14,361, banks 4-7 | beeper, AY |
+| 3 | Pentagon 128 with Beta 128 | 112 KiB, 48 KiB (128, 48 BASIC, then TR-DOS) | 128 KiB | 224 x 320 = 71,680 T, 3.5 MHz | none | beeper, AY |
+
+The third column is each model's offset in the one 160 KiB image and its size.
+A machine reads only its own part. FogCast fills the image from one model's ROM
+file or from all of them, and does not start a model whose part is empty.
 
 It follows the Apple II pathfinder: late-bound firmware, removable media while
 the machine runs, and independently linked expansion cards. No Sinclair or
@@ -164,11 +170,11 @@ unchanged. The code:
 Restore ends when the image's last byte has been read; a 128 KiB snapshot
 takes about 0.64 s. It runs again whenever the machine leaves reset with the
 snapshot inserted, and ejecting it gives the normal ROM boot. Packages
-declare the optional interfaces `fes.media.spectrum-snapshot` 1.0 (every
-model), `fes.media.spectrum-snapshot-128` 1.0 (128K-class models) and
-`fes.media.spectrum-snapshot-plus3` 1.0 (+2A/+3); the host refuses a snapshot
-the package does not run, and the core leaves a stream of another class to
-the deck. IFF2 is restored only as a copy of IFF1, and the T state within the
+declare the optional interfaces `fes.media.spectrum-snapshot`,
+`fes.media.spectrum-snapshot-128` and `fes.media.spectrum-snapshot-plus3` 1.0.
+Every model runs a 48K snapshot, the 128K-class models a 128K one and the
++2A/+3 its own; the host sets a model that can run the chosen file, and the
+core leaves a stream its model cannot run to the deck. IFF2 is restored only as a copy of IFF1, and the T state within the
 frame is not restored. 16K, SamRam, MGT, Scorpion, Didaktik, Timex and
 Spectrum SE snapshots are refused, as are snapshots with the Interface 1 or
 TR-DOS ROM paged in. The `.szx` reader also refuses +3e, 128Ke, Pentagon 512
@@ -180,8 +186,8 @@ ZXCF chunk.
 ## TR-DOS disks
 
 The Pentagon has a Beta 128 disk interface (`rtl/spectrum_beta.sv`) on
-`fes.media.spectrum-disk` 1.0, media unit 1, beside the cassette, and declares
-`fes.media.spectrum-disk-trdos` 1.0. FogCast converts `.trd` and `.scl`
+`fes.media.spectrum-disk` 1.0, media unit 1, beside the cassette, for which the
+package declares `fes.media.spectrum-disk-trdos` 1.0. FogCast converts `.trd` and `.scl`
 images into the unit's raw track image (`internal/spectrumdisks`, also
 `cmd/fes-spectrum-disk`): every track's MFM bytes from the index hole, with
 TR-DOS gaps and 2:1 interleave, as Fuse 1.6.0's `disk.c` builds them. The
@@ -326,29 +332,21 @@ machine runs). These are host simulations, not an RBF, timing or kit result.
 ## Build variants
 
 ```sh
-make build-fes-spectrum            # 48K
-make build-fes-spectrum128
-make build-fes-spectrum-plus3
-make build-fes-pentagon
-python3 scripts/build_fes_spectrum_oss.py --model 128 --synth-only
+make build-fes-spectrum
+python3 scripts/build_fes_spectrum_oss.py --synth-only
 ```
 
-`scripts/build_fes_spectrum_oss.py --model {48,128,plus3,pentagon}` selects
-the model by the `SPECTRUM_MODEL_*` define. The model, its firmware id, size
-and lanes, RAM banks, CPU clock and frame length are bound into its build
-identity, and each core has its own FES recipe row. Every model seals only
-after the 52.224, 74.25 and 12.288 MHz domains pass. Synthesis must keep the
-exact block counts per model (firmware lanes, three frame banks, the plane
-FIFO, the CPU-only RAM banks, the tape's prefetch ring and the deck's pulse
-tables as M10K; the screen banks as TDP blocks: 113/16 for the 48K, 193/32
-for the 128K, 209/32 for the Pentagon, 225/32 for the +2A/+3), exactly three
+The core seals only after the 52.224, 74.25 and 12.288 MHz domains pass.
+Synthesis must keep the exact block counts (firmware lanes, three frame banks,
+the plane FIFO, the CPU-only RAM banks, the tape's prefetch ring and the deck's
+pulse tables as M10K, 321; the screen banks as 32 TDP blocks), exactly three
 unsigned display-plane DSP products, a read-only plane DDR port 0, the tape
-on port 1, and port 2 the Pentagon's disk or tied off. The
+on port 1 and the disk on port 2. The
 producer checks every pinned socket boundary and admits compiler-inserted
 route-through buffers only at the paired combinational half, with the exact
 physical pin map and a dedicated connection to the boundary flip-flop.
 
-The host seals of all four packages with TR-DOS disks on the Pentagon, with
+The host seals of the four earlier one-model packages with TR-DOS disks on the Pentagon, with
 their package identities, clock results and resources, and their kit checks
 are in [the TR-DOS record](../../../../docs/validation/2026-10-25-spectrum-trdos.md);
 snapshot loading is in
@@ -358,17 +356,17 @@ the tape path's design is in
 the models' Fuse timing comparisons are in
 [the models record](../../../../docs/validation/2026-10-22-spectrum-models-seal.md).
 
-Firmware lanes 0-15 are column 5 rows 32-47, 16-23 rows 48-55, 24-31 rows
-73-80 and 32-63 column 14 rows 32-63; the Pentagon uses lanes 0-47. Each is a blank 1024x10 M10K with a
-registered read address; the lane selector is registered alongside it and the
-output register is stage two. A define, not a generate block, selects the
-lanes so routed cells keep their flat `machine.rom.laneN` names.
+`FIRMWARE_LANES` in the producer and `rtl/spectrum_rom.v` place the 160 firmware
+lanes in columns 5, 14 and 26. Each is a blank 1024x10 M10K with a registered
+read address; the lane selector is registered alongside it and the output
+register is stage two. The lanes are written out, not generated, so routed cells
+keep their flat `machine.rom.laneN` names.
 
 ## Not implemented
 
 Disk writes, the +3's drive B and Scan commands, Beta drives B-D, the Pentagon's
 magic NMI button, tape write-back, a switch to load at the machine's own speed, saving snapshots, ULAplus, Timex video modes and
-the IR-register snow effect. The previous TV80 shell is recorded in
+the IR-register snow effect. The first TV80 shell is recorded in
 `docs/validation/2026-09-28-spectrum-pathfinder-seal.md`, and a kit ROM link of
 the 48K BASIC ROM in `docs/validation/2026-09-28-spectrum-basic-kit.md`. Those
-records and the 2026-10-03 native-CPU diagnostics do not accept these models.
+records and the 2026-10-03 native-CPU diagnostics do not accept this core.

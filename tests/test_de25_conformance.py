@@ -816,7 +816,7 @@ class Spec(unittest.TestCase):
 
     def test_checked_in_spec_loads(self):
         spec = conf.load_spec()
-        for core in ("fes.zx81", "fes.spectrum", "fes.spectrum128", "fes.c64", "fes.atari-st"):
+        for core in ("fes.zx81", "fes.spectrum", "fes.c64", "fes.atari-st"):
             self.assertIn(core, spec["cores"])
 
     def test_key_tokens(self):
@@ -854,15 +854,10 @@ class Spec(unittest.TestCase):
         # What each sealed DE25 package declares (fes.media/mouse/audio only).
         declared = {
             "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write", "fes.machine.model"],
-            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
-            "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
-                                "fes.media.spectrum-snapshot-128"],
-            "fes.spectrum-plus3": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                                   "fes.media.spectrum-disk-plus3", "fes.media.spectrum-snapshot",
-                                   "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3"],
-            "fes.pentagon": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
-                             "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot",
-                             "fes.media.spectrum-snapshot-128"],
+            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
+                             "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos",
+                             "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
+                             "fes.media.spectrum-snapshot-plus3", "fes.machine.model"],
             "fes.c64": [audio, "fes.media.c64-disk"],
             "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
                              "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
@@ -901,6 +896,15 @@ class Spec(unittest.TestCase):
         self.assertEqual([s["cli"][0] for s in zx80 if "cli" in s],
                          ["core-media-install", "core-media-select", "launch", "stop"])
         self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(s.get("expect", {})) for s in zx80))
+
+    def test_spectrum_runs_as_every_model_and_is_put_back(self):
+        steps = conf.load_spec()["cores"]["fes.spectrum"]["steps"]
+        models = [s["put"]["machine_model"]["model"] for s in steps if "put" in s]
+        self.assertEqual(models, [1, 2, 3, 0])
+        self.assertIn("put", steps[-1], "the last step leaves the setup as a 48K")
+        # The kit takes a setting only while nothing runs.
+        running = [s["cli"][0] if "cli" in s else "put" for s in steps if "put" in s or s.get("cli", [""])[0] in ("stop", "launch")]
+        self.assertEqual(running, ["stop", "put", "launch"] * 3 + ["stop", "put"])
 
     def test_put_is_the_body_of_an_api_step(self):
         for bad in ({"name": "a", "keys": ["p"], "put": {}}, {"name": "a", "api": "/api/v1/x", "put": "body"}):
