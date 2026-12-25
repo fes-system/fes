@@ -7,14 +7,18 @@ the Spectrum is checked here, in fes's tree or in an assembled family tree.
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import tomllib
 import unittest
+import unittest.mock
 
 from scripts import core_family, pnr_recipe
-from tests import (test_de25_async_inputs, test_de25_machine_constraints, test_de25_machine_findings,
-                   test_de25nano_machines, test_pnr_recipes)
+from boards.de25nano.producers import build_spectrum_package
+from tests import (test_build_de25_machine_package, test_de25_async_inputs, test_de25_machine_constraints, test_de25_machine_findings,
+                   test_de25nano_machines, test_pnr_recipes, test_source_closure)
 
 ROOT = Path(__file__).resolve().parents[1]
 FES = ROOT.parents[1]
@@ -127,6 +131,78 @@ class SpectrumMachineTest(unittest.TestCase):
     @unittest.skipUnless(test_de25nano_machines.TOOLS, "requires Verilator and C++")
     def test_models_on_the_standard_shell(self):
         test_de25nano_machines.MachineSimulationTests.simulate(self, "spectrum", 1800)
+
+
+class SpectrumSourceClosureTest(unittest.TestCase):
+    def test_closure_lives_beside_the_family(self):
+        self.assertNotIn("build_fes_spectrum_oss", json.loads((ROOT / "scripts/source_closures.json").read_text()))
+        self.assertIn("build_fes_spectrum_oss", json.loads((ROOT / "cores/fes-spectrum/source_closures.json").read_text()))
+
+    def test_session_display_closure_excludes_the_menu_producer(self):
+        test_source_closure.check_session_display_closure(
+            self, test_source_closure.load_manifest(), "build_fes_spectrum_oss")
+
+
+class SpectrumToolchainTest(unittest.TestCase):
+    def test_make_target_selects_the_family_lock(self):
+        result = subprocess.run(["make", "-n", "toolchain-fes-spectrum"], cwd=ROOT, text=True,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(str(ROOT / "cores/fes-spectrum/toolchain.lock"), result.stdout)
+
+    def test_cuda_lane_uses_the_shared_configuration(self):
+        from scripts import build_fes_spectrum_oss, fes_build_common
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FES_TOOLCHAIN_CUDA_ARCHITECTURES", None)
+            self.assertEqual(build_fes_spectrum_oss.gpu_choice("CUDA"),
+                             ("cuda", "unused", fes_build_common.FES_CUDA_TOOLCHAIN_CONFIGURATION))
+
+
+SPECTRUM_MEDIA = {
+    "fes.media.spectrum-tape", "fes.media.spectrum-disk", "fes.media.spectrum-disk-plus3",
+    "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
+    "fes.media.spectrum-snapshot-plus3", "fes.persistence.words", "fes.machine.model",
+}
+# A disk controller, declared beside its disk unit, the snapshot classes the
+# cassette unit runs, and the native capture are optional.
+SPECTRUM_OPTIONAL = {
+    "fes.media.spectrum-disk-plus3", "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot",
+    "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3", "fes.capture.de25-native",
+}
+
+
+class SpectrumPackageTest(test_build_de25_machine_package.MachineProducerFixture):
+    PRODUCERS = (build_spectrum_package,)
+
+    def test_record_binds_model_memory_clock_and_firmware(self):
+        test_build_de25_machine_package.check_record(
+            self, build_spectrum_package, "spectrum", 163840, "fes.spectrum", "spectrum-firmware",
+            guest_memory="hps-window", machine_clock_hz=52222222)
+        changed = dict(self.captured[build_spectrum_package])
+        changed["sources/misteross/cores/fes-spectrum/rtl/spectrum_ula.sv"] = b"changed"
+        with self.assertRaisesRegex(test_build_de25_machine_package.shared.BuildError, "differs from canonical closure"):
+            build_spectrum_package.create_build_record(self.root, test_build_de25_machine_package.REPOSITORY,
+                                                       self.revision, self.tools, self.execution, changed)
+
+    def test_manifest_is_the_runtime_contract(self):
+        manifest = test_build_de25_machine_package.check_manifest(
+            self, build_spectrum_package, "spectrum", 163840, "fes.spectrum", "spectrum-firmware",
+            SPECTRUM_MEDIA | test_build_de25_machine_package.WINDOW_INTERFACES, SPECTRUM_OPTIONAL, 1)
+        versions = {i["id"]: (i["major"], i["minor"]) for i in manifest["interfaces"]}
+        self.assertEqual(versions["fes.media.spectrum-tape"], (2, 0))
+        self.assertNotIn("source", manifest)
+
+    def test_audio_is_mono(self):
+        test_build_de25_machine_package.check_mono_audio(self, build_spectrum_package, "spectrum")
+
+
+class SpectrumQuartusVendorTest(unittest.TestCase):
+    def test_de25_build_and_producer_declare_the_vendor_archive(self):
+        from scripts import quartus_jobs
+        for relative in ("boards/de25nano/spectrum/build.py", "boards/de25nano/producers/build_spectrum_package.py"):
+            with self.subTest(path=relative):
+                self.assertIsNotNone(quartus_jobs._VENDOR_DECL.search((ROOT / relative).read_text(encoding="utf-8")))
+                self.assertEqual(quartus_jobs.resolve_vendor_need(None, ["python3", relative]), "de25")
 
 
 if __name__ == "__main__":

@@ -17,6 +17,25 @@ from scripts import export_core_package as exporter
 from tests import test_export_core_package as fixtures
 
 
+MENU_DISPLAY_SOURCES = {
+    'cores/fes-menu/rtl/fes_menu_control.v',
+    'cores/fes-menu/rtl/fes_menu_reader.v',
+    'cores/fes-menu/rtl/fes_menu_video.v',
+}
+
+
+def check_session_display_closure(test, manifest, producer):
+    """A session-display producer captures the MENU display RTL but not the MENU producer."""
+    from scripts.closure_tools.manifest import required
+
+    roots = manifest[producer]
+    test.assertNotIn('scripts/build_fes_menu.py', roots, producer)
+    test.assertTrue(MENU_DISPLAY_SOURCES <= required(producer), producer)
+    for source in MENU_DISPLAY_SOURCES:
+        test.assertTrue(any(source == root or source.startswith(root + '/') for root in roots),
+                        (producer, source))
+
+
 class ManifestTests(unittest.TestCase):
     def test_parse_and_static(self):
         manifest = load_manifest()
@@ -31,21 +50,8 @@ class ManifestTests(unittest.TestCase):
         self.assertFalse(any(root.startswith('cores/fes-common/sim') for root in roots))
 
     def test_session_display_closures_exclude_menu_producer(self):
-        from scripts.closure_tools.manifest import required
-
         manifest = load_manifest()
-        display_sources = {
-            'cores/fes-menu/rtl/fes_menu_control.v',
-            'cores/fes-menu/rtl/fes_menu_reader.v',
-            'cores/fes-menu/rtl/fes_menu_video.v',
-        }
-        for producer in ('build_fes_spectrum_oss', 'build_fes_zx81_oss'):
-            roots = manifest[producer]
-            self.assertNotIn('scripts/build_fes_menu.py', roots, producer)
-            self.assertTrue(display_sources <= required(producer), producer)
-            for source in display_sources:
-                self.assertTrue(any(source == root or source.startswith(root + '/') for root in roots),
-                                (producer, source))
+        check_session_display_closure(self, manifest, 'build_fes_zx81_oss')
 
     def test_pcxt_quartus_captures_the_complete_core_and_board_inputs(self):
         from scripts import build_fes_pcxt_quartus as producer
@@ -63,9 +69,6 @@ class ManifestTests(unittest.TestCase):
                 with self.assertRaises(ValueError): load_manifest(path)
 
     def test_family_closures_live_beside_their_family(self):
-        self.assertNotIn('build_fes_spectrum_oss', json.loads((ROOT / 'scripts/source_closures.json').read_text()))
-        self.assertIn('build_fes_spectrum_oss', json.loads((ROOT / 'cores/fes-spectrum/source_closures.json').read_text()))
-        self.assertIn('build_fes_spectrum_oss', load_manifest())
         with tempfile.TemporaryDirectory() as temp:
             tree = Path(temp) / 'sources/misteross'
             (tree / 'scripts').mkdir(parents=True)
