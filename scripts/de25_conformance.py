@@ -5,15 +5,17 @@ hil-de25-core.sh calls this after the core's boot frames, while the session
 is still active.  The steps are data (config/de25-conformance.json): HID key
 taps through the host's confirmed tap, a relative mouse move, media
 changes through the FogCast CLI with fixtures this tool generates, other
-FogCast CLI commands (a fixture:<name> argument is that fixture's path),
-and host API steps, which read a path or put a JSON
-body to it.  A step
+FogCast CLI commands (a fixture:<name> argument is that fixture's path, a
+game:<name> argument a file of the core's staged test game), pad buttons,
+and host API steps, which read a path or put a JSON body to it.  A step
 passes on its command result and, when it says so, on the HDMI capture: a
 pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
 layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
-tone, which checks the machine's audio rate).
+tone, which checks the machine's audio rate).  Sound marked "required" fails
+the step when none could be recorded; otherwise a run on network capture skips
+the sound check when the package streams none.
 
 Every fes.media.*, fes.mouse.*, fes.audio.* and fes.machine.* interface the package
 declares must be
@@ -62,6 +64,10 @@ USAGES = {**{chr(ord("a") + i): 0x04 + i for i in range(26)},
           "minus": 0x2D, "equal": 0x2E, "backslash": 0x31, "semicolon": 0x33, "comma": 0x36, "period": 0x37, "slash": 0x38,
           "delete": 0x4C, "right": 0x4F, "left": 0x50, "down": 0x51, "up": 0x52, "leftctrl": 0xE0}
 TEXT_KEYS = {" ": "space", ",": "comma", ".": "period", "-": "minus", "=": "equal", "/": "slash"}
+# Pad button codes of the host's input events. "coin" is the R button: the
+# MiSTer arcade cores name R as their default for Coin ("jn,...,R").
+PAD_BUTTONS = {"up": 100, "down": 101, "left": 102, "right": 103, "a": 104, "b": 105, "start": 106, "select": 107,
+               "coin": 112}
 MODIFIERS = {"ctrl": 0x01, "shift": 0x02, "alt": 0x04}
 
 
@@ -818,9 +824,9 @@ def load_spec(path: Path = SPEC) -> dict:
                 names.add(name)
             elif "expect" in step:
                 raise ValueError(f"{core}: a step with an expectation needs a name")
-            actions = [k for k in ("keys", "mouse", "media", "cli", "api") if k in step]
+            actions = [k for k in ("keys", "pad", "mouse", "media", "cli", "api") if k in step]
             if len(actions) != 1:
-                raise ValueError(f"{core}: each step does exactly one of keys, mouse, media, cli or api")
+                raise ValueError(f"{core}: each step does exactly one of keys, pad, mouse, media, cli or api")
             if "api" in step and not (isinstance(step["api"], str) and step["api"].startswith("/api/v1/")):
                 raise ValueError(f"{core}: an api step names one /api/v1/ path")
             if "put" in step and ("api" not in step or not isinstance(step["put"], dict)):
@@ -829,6 +835,8 @@ def load_spec(path: Path = SPEC) -> dict:
             # with a digit in each variable's place.
             for token in expand_keys([re.sub(r"\{[a-z_]+\}", "0", t) for t in step.get("keys", [])]):
                 key_tap(token)
+            if set(step.get("pad", [])) - set(PAD_BUTTONS):
+                raise ValueError(f"{core}: unknown pad button in {name}")
             if "bind" in step and "cli" not in step and "api" not in step:
                 raise ValueError(f"{core}: only a cli or api step binds values")
             media = step.get("media")
@@ -845,8 +853,10 @@ def load_spec(path: Path = SPEC) -> dict:
                                             or core not in de25_boot_screen.CHECKS):
                 raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
             audio = expect.get("audio")
-            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
-                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
+            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms", "required"}
+                                      or "min_rms" not in audio or audio.get("required", True) is not True):
+                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, "
+                                 "and only tone_hz/tolerance/required besides")
             if {"saved_tape", "saved_tapes_now"} & set(expect) and "api" not in step:
                 raise ValueError(f"{core}: saved_tape and saved_tapes_now read a tape list from an api step")
             if expect.get("saved_tapes_now"):
@@ -857,6 +867,18 @@ def load_spec(path: Path = SPEC) -> dict:
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
+
+
+def reply_field(value: object, field: str) -> str:
+    """A field of an API reply as text; "games.0.id" reaches into lists and objects.  Missing is ""."""
+    for part in field.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        elif isinstance(value, dict):
+            value = value.get(part, "")
+        else:
+            return ""
+    return str(value)
 
 
 def package_interfaces(package: Path) -> list[str]:
@@ -1146,6 +1168,15 @@ class Host:
             body["modifiers"] = mods
         return self.req("/api/v1/session/input/tap", body)
 
+    def press(self, button: str) -> dict:
+        for action in (1, 0):
+            reply = self.req("/api/v1/session/input/event", {"event": {
+                "Player": 0, "Device": 1, "Kind": 1, "Action": action, "Code": PAD_BUTTONS[button], "Value": 0}})
+            if "error" in reply:
+                break
+            time.sleep(0.2)
+        return reply
+
     def cli(self, *args: str) -> tuple[int, dict, str]:
         # A media change can outlive its reply (the host finishes it under its
         # own deadline, up to 150 s), and the session answers BUSY meanwhile.
@@ -1357,7 +1388,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         kit: str | None = None, recorder=AudioRecorder, package_id: str = "",
         not_applicable: dict | None = None, key_gap: float = KEY_GAP,
         skip_hdmi_audio: bool = False, audio_url: str | None = None,
-        network_recorder=NetworkAudioRecorder) -> dict:
+        network_recorder=NetworkAudioRecorder, games: Path | None = None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     fixtures = out / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -1394,6 +1425,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         recorder_started = False
         cleanup_incomplete = False
         if "audio" in expect:
+            may_skip = skip_hdmi_audio and not expect["audio"].get("required")
             if audio_url:
                 try:
                     evidence = out / f"audio-{index:02d}-{name}"
@@ -1401,7 +1433,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     rec = network_recorder(evidence, audio_url)
                     rec.start()
                     source = (getattr(rec, "source", "") or "").strip().lower()
-                    if source == "silence" and skip_hdmi_audio:
+                    if source == "silence" and may_skip:
                         try:
                             rec.stop(allow_empty=True)
                         except (AudioError, OSError, ValueError, wave.Error) as stop_exc:
@@ -1424,13 +1456,13 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     if cleanup_incomplete:
                         ok = False
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
-                    elif skip_hdmi_audio:
+                    elif may_skip:
                         report["skipped_hdmi_audio"] = True
                         detail.append(f"skipped_hdmi_audio (network audio unavailable: {exc})")
                     else:
                         ok = False
                         detail.append(f"network audio capture did not start: {exc}")
-            elif skip_hdmi_audio:
+            elif may_skip:
                 report["skipped_hdmi_audio"] = True
                 detail.append("skipped_hdmi_audio")
             else:
@@ -1449,6 +1481,8 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
                     else:
                         detail.append(f"audio capture did not start: {exc}")
+        # The step's own action sets ok next; sound that was not recorded still fails it.
+        recording = ok
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
@@ -1464,6 +1498,16 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                             break
                         time.sleep(key_gap)
                     detail.append("keys " + " ".join(step["keys"]))
+                elif "pad" in step:
+                    ok = bool(session_id)
+                    for button in step["pad"] if ok else []:
+                        reply = host.press(button)
+                        if "error" in reply:
+                            ok = False
+                            detail.append(f"{button}: {reply}")
+                            break
+                        time.sleep(0.5)
+                    detail.append("pad " + " ".join(step["pad"]) + ("" if session_id else ": no input session"))
                 elif "mouse" in step:
                     dx, dy, buttons = step["mouse"]
                     rc, _, text = host.cli("mouse", str(dx), str(dy), str(buttons))
@@ -1492,7 +1536,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
-                        bound = str(value.get(field, "")) if ok else ""
+                        bound = reply_field(value, field) if ok else ""
                         if var == "expected_media_id":
                             # core-media-select uses "none" for an empty current
                             # selection; keep this exception scoped to its expected-ID bind.
@@ -1528,6 +1572,8 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                                 text = stderr.decode(errors="replace") if isinstance(stderr, bytes) else str(stderr)
                                 raise FixtureError(f"fixture {fixture.name} not built: {exc} {text[-300:]}") from exc
                             args.append(str(fixture))
+                        elif arg.startswith("game:"):
+                            args.append(str((games or Path()) / arg[len("game:"):]))
                         else:
                             args.append(arg.format(**variables))
                     rc, value, text = host.cli(*args)
@@ -1601,6 +1647,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         except (AudioError, OSError, ValueError, wave.Error) as exc:
                             ok = False
                             detail.append(f"audio capture failed: {exc}")
+        ok = ok and recording
         if not cleanup_incomplete:
             previous = after if grabbed else previous
         if step.get("name"):
@@ -1628,6 +1675,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="skip HDMI audio capture checks when running with network frame capture")
     parser.add_argument("--audio-url", default="",
                         help="streaming WAV URL (e.g. /api/v1/session/audio/stream?format=wav) for network audio checks")
+    parser.add_argument("--games", type=Path, help="the core's staged test game (de25_hil_games.py), for game: arguments")
     args = parser.parse_args(argv)
     entry = load_spec(args.spec)["cores"].get(args.core)
     if not entry:
@@ -1638,7 +1686,7 @@ def main(argv: list[str] | None = None) -> int:
                  package_id=args.package_id, not_applicable=entry.get("not_applicable"),
                  key_gap=entry.get("key_gap", KEY_GAP),
                  skip_hdmi_audio=args.skip_hdmi_audio,
-                 audio_url=args.audio_url or None)
+                 audio_url=args.audio_url or None, games=args.games)
     if entry.get("no_media_video"):
         # The smoke's core_video check (a picture with no media) is not
         # applicable, for the stated reason.

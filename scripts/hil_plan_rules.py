@@ -64,6 +64,8 @@ RULES = [
     # frames/audio or drive the FogCast CLI/API from the host and deploy zero
     # bytes to kit images, bundles, or core packages.
     *[(path, 'none', None) for path in (
+        'config/de25-conformance.json',
+        'config/de25-hil-games.toml',
         'scripts/de25_boot_screen.py',
         'scripts/de25_conformance.py',
         'scripts/de25_pc386_smoke.py',

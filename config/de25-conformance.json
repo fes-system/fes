@@ -1904,6 +1904,586 @@
           }
         }
       ]
+    },
+    "mister.neogeo": {
+      "no_media_video": "a Neo Geo with no BIOS and no cartridge shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Metal%20Slug",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 15,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.psx": {
+      "no_media_video": "a PlayStation port with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Point%20Blank",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 40,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.megadrive": {
+      "no_media_video": "a Mega Drive with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_imported",
+          "cli": [
+            "core-media-install",
+            "game:sonic.md"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive game {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=sonic.md"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 15,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.svi328": {
+      "no_media_video": "the SVI-328 port with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_imported",
+          "cli": [
+            "core-media-install",
+            "game:super-cross-force.bin"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
+        },
+        {
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES SVI game {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=super-cross-force.bin"
+          ],
+          "bind": {
+            "game": "game_id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 12
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "keys": [
+            "1"
+          ],
+          "settle": 8,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.pacman": {
+      "no_media_video": "the Pac-Man board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Puck%20Man",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.pengo": {
+      "no_media_video": "the Pengo board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Pengo",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.timepilot": {
+      "no_media_video": "the Time Pilot board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Time%20Pilot",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
+    },
+    "mister.arkanoid": {
+      "no_media_video": "the Arkanoid board with no game shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Arkanoid",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 25
+        },
+        {
+          "name": "game_started",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "pad": [
+            "coin",
+            "coin",
+            "start"
+          ],
+          "settle": 6,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 12,
+          "expect": {
+            "change": 0.002,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
     }
   }
 }

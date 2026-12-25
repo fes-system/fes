@@ -638,7 +638,7 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         self.assertEqual([build.name for build in self.driver_builds], ["main-bbbbbbbb"])
         self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
 
-    def test_reused_package_runs_the_kit_at_its_recorded_revision(self):
+    def test_reused_package_is_checked_at_its_recorded_revision(self):
         folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
         self.reuse_at_revision(folder, build, "b" * 40)
         git_calls = []
@@ -656,6 +656,18 @@ echo "## KIT D25 FREE (baseline verified) — restored" >> "$TEST_LEDGER"
         env = self.driver_envs[0]
         self.assertEqual((env["C_HEAD"], env["LW_HEAD"]), ("b" * 40, "b" * 40))
         self.assertEqual(json.loads(raw)["smoke"]["head"], "b" * 40)
+
+    def test_de25_kit_runs_the_policy_revisions_software(self):
+        folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
+        self.request["policy_main"] = "c" * 40
+        self.reuse_at_revision(folder, build, "b" * 40)
+        self.set_status("CBL", "## KIT D25 FREE")
+        raw, error, _, _ = self.invoke()
+        self.assertIsNone(error)
+        env = self.driver_envs[0]
+        self.assertEqual((env["C_HEAD"], env["FES_NIGHTLY_SOFTWARE_HEAD"]), ("b" * 40, "c" * 40))
+        smoke = json.loads(raw)["smoke"]
+        self.assertEqual((smoke["head"], smoke["software_revision"]), ("b" * 40, "c" * 40))
 
     def test_reused_package_result_must_name_its_recorded_revision(self):
         folder, build = self.configure(board="de25-nano", kits=("TRWU8CBL",), core="fes.pc386")
