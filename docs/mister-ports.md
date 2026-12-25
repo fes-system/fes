@@ -199,6 +199,10 @@ Forks call the reusable workflows at tag `port-workflows-v4`:
 `FES_PORT_BOT_TOKEN` so port CI runs on its PRs. Pin needs
 `FES_PIN_TOKEN`. Merge a sync PR with a merge commit.
 
+When a newer pin PR opens here, `.github/workflows/replaced-pins.yml` closes the
+bot's older ones for the same fork. A pin PR stays open if anyone but the bot
+committed to it, or if it has a lane label.
+
 In this repository:
 
 ```sh

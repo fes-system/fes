@@ -15,8 +15,11 @@
 // leaves no stray data and a working port behind it, and (in the window
 // model) that a command the window stalls is never withdrawn or replaced,
 // across a capture request or a hold arriving during the stall. One-word reads
-// and writes stay near each other often enough to use the read-ahead line, and
-// the last part checks what the line is for (words read in a row take a quarter
+// and writes stay near each other often enough to use the read-ahead line.
+// Part of the traffic is a core that does one thing at a time and looks at
+// DOUT_READY only while BUSY is low, as MiSTer's usual ddram.sv does (the Neo
+// Geo's): no word may come while BUSY is high, or it waits for that word for
+// ever. The last part checks what the line is for (words read in a row take a quarter
 // of the window reads) and what it must not do (give a word the HPS has since
 // changed for longer than the line lasts, or give the same word twice).
 #include "Vddram_bench.h"
@@ -51,6 +54,8 @@ struct Core {
     std::deque<uint64_t> expected;
     uint64_t reads = 0, writes = 0, words_checked = 0, stray = 0;
     bool stopped = false;
+    bool patient = false; // one thing at a time, and blind while BUSY is high
+    uint64_t missed = 0;  // words a patient core did not see
     bool force = false;   // one read the shell must refuse
     uint32_t force_addr = 0;
 } core;
@@ -82,7 +87,7 @@ void core_present(Vddram_bench *top) {
         return;
     }
     if (!core.reading && !core.writing) {
-        if (core.stopped || rnd(4) == 0) return;
+        if (core.stopped || (core.patient && !core.expected.empty()) || rnd(4) == 0) return;
         int burst = rnd(4) == 0 ? 1 + rnd(255) : 1 + rnd(16);
         // Half the time one word, near the last one.
         if (rnd(2)) {
@@ -132,6 +137,7 @@ void core_edge(Vddram_bench *top) {
 
 void core_after(Vddram_bench *top) {
     if (!top->ddram_dout_ready) return;
+    core.missed += core.patient && top->ddram_busy;
     if (core.expected.empty()) {
         ++core.stray;
         return;
@@ -252,6 +258,12 @@ int main(int argc, char **argv) {
                 (unsigned long long)win.stalls_checked);
     CHECK(core.stray == 0, "%llu stray read words", (unsigned long long)core.stray);
     CHECK(top->fault_port == 0, "fault %d during legal traffic", top->fault_port);
+
+    core.patient = true;
+    run_until(core.reads + core.writes + 20000);
+    settle();
+    core.patient = false;
+    CHECK(core.missed == 0, "%llu words came while BUSY was high", (unsigned long long)core.missed);
 
     // 2. Holds in the middle of traffic.
     for (int round = 0; round < 40; ++round) {
