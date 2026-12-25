@@ -230,3 +230,26 @@ func TestWriteFileFailureRemovesOnlyItsTemp(t *testing.T) {
 		t.Fatalf("target disturbed: %v", err)
 	}
 }
+
+func TestWriteFileSyncsTheFileAgainUnderItsFinalName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.toml")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	defer func(f func(*os.File) error) { syncFile = f }(syncFile)
+	var seen []string
+	syncFile = func(f *os.File) error {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(body))
+		return f.Sync()
+	}
+	if err := WriteFile(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(seen, ","); got != "old,new" {
+		t.Fatalf("contents of the file at each sync = %s, want old,new", got)
+	}
+}
