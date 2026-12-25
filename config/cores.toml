@@ -163,4 +163,4 @@ origin = "mister-port"
 repo = "https://github.com/fes-system/MegaDrive_MiSTer"
 commit = "9eaeb1eba473b539bcbfdd627838704286d31568"
 boards = ["de25-nano"]
-release_scope = "held-back"
+release_scope = "v2"
