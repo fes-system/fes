@@ -265,6 +265,9 @@ func TestTargetControllerReplacementBarrierWaitsForInflightProducerAndRejectsOld
 }
 
 func TestRuntimeCoreReplacementFencesActualTargetProducerUntilFreshLease(t *testing.T) {
+	// The bridge closes a connection that is silent for HeartbeatTimeout, and
+	// this producer sends no pings. So do the slow work before it connects.
+	archive := barrierCoreArchive(t)
 	sink := &persistentTestSink{}
 	controller := newTargetControllerWithSink("127.0.0.1:0", sink)
 	t.Cleanup(func() { _ = controller.Close() })
@@ -291,7 +294,6 @@ func TestRuntimeCoreReplacementFencesActualTargetProducerUntilFreshLease(t *test
 	}
 	waitForSink(t, sink, func(s *persistentTestSink) bool { return s.events == 1 })
 
-	archive := barrierCoreArchive(t)
 	control := &barrierPackageControl{}
 	runtime := misterruntime.NewRuntime(control, "", time.Millisecond, 50*time.Millisecond,
 		misterruntime.WithCorePackageRoot(t.TempDir()),
