@@ -35,7 +35,7 @@ func (a *App) roomFailedLocked(now time.Time) {
 	a.roomErr = err.Error()
 	s := &a.roomStartup
 	if s.room == a.room && errors.Is(err, rooms.ErrBudget) && s.reopens < len(roomStartupBackoff) &&
-		(!a.rootHomeLocked() || a.homeRecovery.reopens < homeAutoReopenMax) {
+		(!a.recoverableRootLocked() || a.homeRecovery.reopens < homeAutoReopenMax) {
 		// The tick timestamp predates a possibly long wait for CPU or I/O.
 		if end := time.Now(); end.After(now) {
 			now = end
@@ -82,11 +82,8 @@ func (a *App) tickRoomStartupLocked(now time.Time) bool {
 		return true
 	}
 	s.reopens++
-	if a.rootHomeLocked() {
-		a.noteHomeReopenLocked(a.room)
-	} else {
-		fmt.Fprintf(os.Stderr, "tenfoot: reopening startup room %s after budget failure (attempt %d of %d)\n", pack.ID, s.reopens, len(roomStartupBackoff))
-	}
+	// Home and the setup step share one automatic reopen limit.
+	a.noteHomeReopenLocked(a.room)
 	a.room.Discard()
 	a.roomWaitAck = false
 	s.room, s.due = fresh, time.Time{}
