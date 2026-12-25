@@ -509,7 +509,7 @@ class MachineProducerTests(unittest.TestCase):
         assembled = {'repository': repository, 'commit': commit, 'family': 'example',
                      'fes_ref': fes_ref, 'files': [c64.RECIPE]}
         outer.write_text(json.dumps(assembled))
-        fields = json.loads(self.record(c64, 'pal'))
+        fields = json.loads(self.record(c64, 'c64'))
         with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
             c64.MACHINE._source_table(fields, self.root)
         source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
