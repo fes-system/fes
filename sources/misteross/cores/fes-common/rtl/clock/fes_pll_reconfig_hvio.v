@@ -9,6 +9,8 @@
 //     charge pump words (0x08/0x09) are Cyclone V's and have no effect.
 //   - Fractional K (0x07) matched against parameterized Cyclone V K-profile LUTs
 //     to select pre-solved Agilex 5 (N, M, C0..C6) and optional C-divider modulation.
+//     A profile brings all its dividers: N, M and C that the core writes for the same
+//     start are a Cyclone V's, for another VCO, and are dropped (the PSX writes C0 = 8).
 //   - Glitch-free C-only updates skip reset (0x80) and recalibration (0x48/0x58/0x88);
 //   - N and M are fields of one word (0x40), written together in one
 //     read-modify-write. The charge pump current that Altera gives for the new M
@@ -298,8 +300,8 @@ module fes_pll_reconfig_hvio #(
     // can encode the same value differently from ours (a bypassed N=1, or a
     // different high/low split), and rewriting them costs a reset and a
     // recalibration, so the raw words are not compared.
-    wire [8:0]  n_want        = cv_div(dirty_k && !dirty_n ? lut_n : pend_n);
-    wire [8:0]  m_want        = cv_div(dirty_k && !dirty_m ? lut_m : pend_m);
+    wire [8:0]  n_want        = cv_div(dirty_k ? lut_n : pend_n);
+    wire [8:0]  m_want        = cv_div(dirty_k ? lut_m : pend_m);
     wire        n_will_change = (dirty_k || dirty_n) && (n_want != hvio_n_div(shadow_mn));
     wire        m_will_change = (dirty_k || dirty_m) && (m_want != hvio_m_div(shadow_mn));
     wire [31:0] next_m_part   = dirty_m ? pack_hvio_m(shadow_mn, pend_m) : shadow_mn;
@@ -534,19 +536,14 @@ module fes_pll_reconfig_hvio #(
                             cdiv_enable    <= lut_cdiv_en;
                             cdiv_pulse_num <= lut_cdiv_num;
                             cdiv_pulse_den <= lut_cdiv_den;
-                            if (!dirty_n) begin
-                                pend_n <= lut_n;
-                            end
-                            if (!dirty_m) begin
-                                pend_m <= lut_m;
-                            end
+                            // The profile's dividers win over any the core wrote beside K.
+                            pend_n  <= lut_n;
+                            pend_m  <= lut_m;
                             dirty_n <= n_will_change;
                             dirty_m <= m_will_change;
                             for (i = 0; i < 7; i = i + 1) begin
-                                if (!dirty_c[i] && lut_cmask[i]) begin
-                                    pend_c[i]  <= lut_c[i];
-                                    dirty_c[i] <= (pack_hvio_c(shadow_c[i], lut_c[i]) != shadow_c[i]);
-                                end
+                                pend_c[i]  <= lut_c[i];
+                                dirty_c[i] <= lut_cmask[i] && (pack_hvio_c(shadow_c[i], lut_c[i]) != shadow_c[i]);
                             end
                             need_recal <= n_will_change || m_will_change;
                         end else begin
