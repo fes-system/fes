@@ -163,17 +163,13 @@ the fork PR that changes them and again in the pin PR that moves to it:
 constraints, if any), for a core that drives `SDRAM_*`, `fes/sdram.toml`, and,
 for a core whose `DDRAM_*` belongs on the board's FPGA-only LPDDR4,
 `fes/ddram.toml` (the shell's README says which cores may ask for it).
-Current SDRAM tables:
 
-| Core | CAS latency | Read clock | Controller clock |
-| --- | --- | --- | --- |
-| `mister.nes` | 3 | 4 | 0 (`outclk_0`) |
-| `mister.snes` | 2 | 3 | 0 |
-| `mister.gameboy` | 2 | 3 | 0 |
-| `mister.gba` | 3 | 4 | 0 |
-| `mister.megadrive` | 3 | 4.5 | 1, read through the shell's capture on `outclk_3` |
-| `mister.sdram-probe` | 2 | 2.5 | 0 |
-| `mister.sdram-capture` | 3 | 5 | 0, read through the shell's capture on `outclk_1` |
+A controller can take the SDRAM's words in registers of its own up to about
+75 MHz at CAS 2 and 90 MHz at CAS 3, as NES, Game Boy, N64 and SVI-328 do. A
+faster one reads through the shell's capture, as SNES, GBA, PSX, Neo Geo and
+Mega Drive do. The shell's timing check counts 1.5 ns for the board, so a read
+that would only work on some kits fails its build
+([DE25 board SDRAM](de25-sdram.md#one-kit-is-not-enough)).
 
 `mister.template` has a signoff table and no SDRAM table (it ties
 `SDRAM_*` off). The shell refuses a port that drives `SDRAM_*` without

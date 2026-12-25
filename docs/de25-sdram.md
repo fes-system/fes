@@ -89,9 +89,12 @@ CAS 2 and 6 ns at CAS 3, tOH 2.1 ns). Rescaled to the -6 figures, which add
 | 150 MHz CAS 3 | 3.7 ns | about −1.6 ns by the same spread | not fitted; cannot close with a fixed phase |
 | 166.667 MHz CAS 3 | 3.0 ns | about −2.3 ns by the same spread | not fitted; cannot close with a fixed phase |
 
-The rescaled windows are arithmetic on measured fits, not new fits. CAS 3 at
-150 MHz has CAS 2 at 100 MHz's 20 ns read latency, but a narrower window, so
-it is no stand-in. A fixed
+The rescaled windows are arithmetic on measured fits, not new fits. They leave
+out what the boards add
+([One kit is not enough](#one-kit-is-not-enough)): with the 1.5 ns that the
+MiSTer shell's check counts for it, 85.909 MHz CAS 2 does not close either.
+CAS 3 at 150 MHz has CAS 2 at 100 MHz's 20 ns read latency, but a narrower
+window, so it is no stand-in. A fixed
 capture phase cannot cover a spread wider than the valid time, so the chip's
 100 MHz CAS 2 and 166 MHz CAS 3 need a capture that follows the board: a
 clock looped back from `DRAM_CLK`, or a capture phase trained per kit at run
@@ -102,10 +105,12 @@ by whole VCO periods and show the eye. No core trains its capture yet.
 
 ## 126 MHz CAS 3
 
-The fastest MiSTer SDRAM cores run 126 MHz at CAS 3 (Archie). On the DE25 it
+The fastest MiSTer SDRAM cores run 126 MHz at CAS 3 (Archie). On kit J8G it
 works on a fixed capture phase. The RAM tester's `fixed126c3` model passed six
-kit runs of four full 128 MiB scans in a row on kit J8G (22 December 2026)
-with this recipe:
+runs of four full 128 MiB scans in a row there (22 December 2026) with the
+recipe below. The other two kits get the word later
+([One kit is not enough](#one-kit-is-not-enough)) and have not been tried at
+this rate.
 
 - Capture the read on a second output of the machine clock's own PLL, set in
   the IP about 14.4 ns after the `DRAM_CLK` edge that launches the word
@@ -141,19 +146,27 @@ into the capture registers, so a port must still time its own read path.
 
 ### With the read timed
 
-A capture register in the fabric cannot pass the real read check at 126 MHz.
-The word is valid at the chip for tCK + tOH − tAC = 4.9 ns, and the pins'
-spread between corners is wider than that. Registers in the DQ pins' own
-input cells can: their path from the pad moves far less between corners.
-The MiSTer shell offers that capture to ports as
+A capture register in the fabric cannot pass the real read check much above
+90 MHz. The word is valid at the chip for tCK + tOH − tAC, which is 5.9 ns at
+112.5 MHz and CAS 3, and the pins' spread between corners and the boards' own
+delays take more than that. Registers in the DQ pins' own input cells can: their
+path from the pad moves only about 3 ns between corners. The MiSTer shell offers
+that capture to ports as
 [`sys/fes_sdram_capture.v`](../sources/misteross/boards/de25nano/mister_shell/README.md)
-(a `capture_clock` in the port's `fes/sdram.toml`), and its fixture
-`mister.sdram-capture` is the measured case:
+(a `capture_clock` in the port's `fes/sdram.toml`).
+
+With the board's 1.5 ns ([One kit is not enough](#one-kit-is-not-enough)) the
+setup and hold checks at the capture registers share about tCK − 7.5 ns: 1.4 ns at
+112.5 MHz, 1.1 ns at 116.7 MHz and 0.4 ns at 126 MHz. Fits of one design differ by
+up to 0.5 ns there, so at 126 MHz a build passes or fails by luck, and 117 MHz is
+about the most a port should plan with. The shell's fixture `mister.sdram-capture`
+ran at 126 MHz until its build missed that check by 0.139 ns (25 December 2026).
+It is the measured case at 112.5 MHz, faster than any port:
 
 - The 16 capture registers run on a second output of the controller's PLL,
-  the same 126 MHz set 6349 ps after the controller's clock in the IP. They
-  sample 10.32 ns after the `DRAM_CLK` edge that launches the word.
-- A register on the controller's clock takes the captured word 9.52 ns
+  the same 112.5 MHz set 7937 ps after the controller's clock in the IP. They
+  sample 12.38 ns after the `DRAM_CLK` edge that launches the word.
+- A register on the controller's clock takes the captured word 9.84 ns
   later (a setup multicycle of 2, hold multicycle 0). The word reaches the
   controller five clocks after the edge that puts READ on the pins, one
   clock later than a MiSTer controller's own register at CAS 3, so the
@@ -161,13 +174,13 @@ The MiSTer shell offers that capture to ports as
 - `DRAM_CLK` leaves through the pin's DDIO cell, as above.
 - Quartus solved the IOPLL as N = 1, M = 63, VCO 3150 MHz, which gives the
   read paths 0.060 ns of clock uncertainty.
-- The outputs have half a clock, 3.97 ns, to reach the chips. Against the
-  2.0 ns setup of the worst grade they missed by up to 0.14 ns; against the
-  fitted -6's 1.5 ns they pass, and the shell times a capture port's outputs
+- The outputs have half a clock to reach the chips. At 126 MHz, 3.97 ns, they
+  missed the 2.0 ns setup of the worst grade by up to 0.14 ns; against the
+  fitted -6's 1.5 ns they passed, and the shell times a capture port's outputs
   with that figure. Every other port keeps 2.0 ns.
 
-Worst slack over the four corners, Quartus Pro 26.3, in the build that was
-admitted with no unreviewed finding (23 December 2026):
+Worst slack over the four corners at 126 MHz, Quartus Pro 26.3, before the check
+had the board's 1.5 ns (23 December 2026):
 
 | Path | Setup | Hold |
 | --- | --- | --- |
@@ -177,11 +190,10 @@ admitted with no unreviewed finding (23 December 2026):
 | Commands and masks | +0.427 ns | +2.571 ns |
 | Write data | +0.430 ns | +0.656 ns |
 
-The read's worst setup was +0.696 ns in two earlier fits of the same design,
-so it moves by about 0.5 ns with placement. On kit J8G the fixture, which
-writes and reads back the whole first chip for ever in bursts of four, a
-scan about every two seconds, stayed green (every scan matching) for
-139 s or more, the whole of each run, in each of four runs.
+The read's worst setup was +0.696 ns in two earlier fits of the same design. On
+kit J8G the fixture at 126 MHz, which writes and reads back the whole first chip
+for ever in bursts of four, a scan about every two seconds, stayed green (every
+scan matching) for 139 s or more, the whole of each run, in each of four runs.
 
 ### On a PLL the core retunes
 
@@ -242,14 +254,16 @@ At 7.2 ns the word is taken 11.85 ns after that edge in NTSC and 11.93 ns in PAL
 That is 1.2 ns later than the latest read that still got a wrong word, and 1.1 ns
 before the earliest time the next word can replace it.
 
-So for a port that reads the SDRAM through the capture registers:
+So for a port that reads the board SDRAM:
 
 - Test it on every DE25 kit, not on one.
-- Leave at least 1.5 ns of setup slack at `DRAM_DQ`. A read through registers in
-  the fabric has more delay inside the FPGA, which the slow corners overstate at
-  room temperature, so there the same slack hides more.
+- The MiSTer shell's setup check adds 1.5 ns to tAC (`SDRAM_BOARD_NS`): the 1 ns
+  above and a reserve. A read as early as the Mega Drive's first one now fails
+  its build. Hold is checked without it, because J8G's word is not late. The RAM
+  tester and the native cores have constraints of their own and don't have it.
 
-Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock:
+Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock,
+before the check had the board's 1.5 ns:
 
 | Path | Setup | Hold |
 | --- | --- | --- |
@@ -267,11 +281,12 @@ Worst slack over the four corners at 7.2 ns, Quartus Pro 26.3, a 9.311 ns clock:
 - The managed DE25 RAM tester (`ramtest_managed/build.py`, `READ_WINDOW_PS`)
   and the MiSTer shell (`mister_shell/build.py`, `SDRAM_CAS` and
   `SDRAM_TOH_NS`) constrain `DRAM_DQ` with the -6 tAC and tOH. Their tests
-  keep them equal to `parts.toml`. The shell refuses a port controller clock
-  above 100 MHz at CAS 2 or 166.667 MHz at CAS 3. The outputs' setup is 1.5 ns
-  in the RAM tester's SDC and, for a port read through the shell's capture,
-  in `mister_shell/build.py` (`SDRAM_CAPTURE_SETUP_NS`); the shell's SDC
-  keeps the worst grade's 2.0 ns for its other ports.
+  keep them equal to `parts.toml`. The shell adds the board's share
+  (`SDRAM_BOARD_NS`) and refuses a port controller clock above 100 MHz at
+  CAS 2 or 166.667 MHz at CAS 3. The outputs' setup is 1.5 ns in the RAM
+  tester's SDC and, for a port read through the shell's capture, in
+  `mister_shell/build.py` (`SDRAM_CAPTURE_SETUP_NS`); the shell's SDC keeps
+  the worst grade's 2.0 ns for its other ports.
 - MiSTer ports describe their controller's read in
   their fork's `fes/sdram.toml` ([MiSTer ports](mister-ports.md), the
   [shell README](../sources/misteross/boards/de25nano/mister_shell/README.md));

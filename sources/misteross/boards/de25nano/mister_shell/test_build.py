@@ -1492,7 +1492,7 @@ class SdramReadTest(unittest.TestCase):
         shell = sources[build.SDC].decode()
         self.assertTrue(combined.startswith(shell))
         read = combined[len(shell):combined.index("# mister.core's reviewed constraints")]
-        self.assertIn("set_input_delay -clock DRAM_CLK -max 8.000 $sdram_data", read)
+        self.assertIn("set_input_delay -clock DRAM_CLK -max 9.500 $sdram_data", read)
         self.assertIn("set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data", read)
         self.assertIn("set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_controller", read)
         self.assertIn("set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_controller", read)
@@ -1531,7 +1531,7 @@ proc set_multicycle_path {args} {lappend ::calls [concat set_multicycle_path $ar
         ran = run("")
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.splitlines(), [
-            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -max 7.000 dq",
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to ctl",
             "set_multicycle_path -hold -end 0 -from dq -rise_to ctl"])
@@ -2335,14 +2335,14 @@ class SdramCaptureTest(unittest.TestCase):
         read = spec.sdc_bytes(sources)[len(sources[build.SDC]):].decode()
         read = read[:read.index("# mister.sdram-capture's reviewed constraints")]
         for line in ("set_output_delay -clock DRAM_CLK -max 1.500 $sdram_outputs",
-                     "set_input_delay -clock DRAM_CLK -max 5.500 $sdram_data",
+                     "set_input_delay -clock DRAM_CLK -max 7.000 $sdram_data",
                      "set_input_delay -clock DRAM_CLK -min 2.500 $sdram_data",
                      'set sdram_capture_clock [get_clocks -nowarn "${base}|emu|pll|*_outclk1"]',
                      "set_multicycle_path -setup -end 2 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -hold -end 0 -from $sdram_data -rise_to $sdram_capture_clock",
                      "set_multicycle_path -setup -end 2 -from $sdram_capture -rise_to $sdram_controller",
                      "set_multicycle_path -hold -end 0 -from $sdram_capture -rise_to $sdram_controller",
-                     "sample 10.317 ns after that DRAM_CLK edge", "9.524 ns after the capture edge"):
+                     "sample 12.381 ns after that DRAM_CLK edge", "9.841 ns after the capture edge"):
             self.assertIn(line, read)
         # Nothing on the read is cut or bounded by hand.
         for banned in ("set_false_path", "set_max_delay", "set_min_delay", "set_clock_groups", "$sdram_data -rise_to "
@@ -2466,7 +2466,7 @@ proc set_clock_uncertainty {args} {lappend ::calls [concat set_clock_uncertainty
         self.assertEqual(build.FITTER_COPY, signoff_bases.COPY)
         self.assertEqual(ran.stdout.splitlines(), [
             "set_output_delay -clock DRAM_CLK -max 1.500 outs",
-            "set_input_delay -clock DRAM_CLK -max 5.500 dq",
+            "set_input_delay -clock DRAM_CLK -max 7.000 dq",
             "set_input_delay -clock DRAM_CLK -min 2.500 dq",
             "set_multicycle_path -setup -end 2 -from dq -rise_to cap_clock",
             "set_multicycle_path -hold -end 0 -from dq -rise_to cap_clock",
