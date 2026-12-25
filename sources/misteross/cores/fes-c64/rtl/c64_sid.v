@@ -157,7 +157,9 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
         wire mos6581_done, mos6581_busy, mos8580_done, mos8580_busy;
         wire signed [31:0] mos6581_sample, mos8580_sample;
         // Each die keeps its own filter; the selected one drives the output.
-        wire signed [31:0] wide_sample = sid_8580 ? mos8580_sample : mos6581_sample;
+        // The 8580 model keeps VICE's PCM scale. Four times that puts the same
+        // tone 2.3 dB below c64_sid_svf, as measured on real chips (README).
+        wire signed [31:0] wide_sample = sid_8580 ? mos8580_sample <<< 2 : mos6581_sample;
         /* verilator lint_off UNUSEDSIGNAL */ // observed by the benches
         wire done = sid_8580 ? mos8580_done : mos6581_done;
         wire busy = sid_8580 ? mos8580_busy : mos6581_busy;
