@@ -303,7 +303,7 @@ func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, 
 	if err != nil {
 		return coreLoadSource{}, err
 	}
-	if err := mediaModelROM(entry, descriptor, rom); err != nil {
+	if err := s.launchModelROM(ctx, entry, descriptor, rom); err != nil {
 		return coreLoadSource{}, err
 	}
 	var videoParts []expansion.Asset

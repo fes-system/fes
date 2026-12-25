@@ -308,6 +308,35 @@ func (s *Service) chosenModelROM(ctx context.Context, entry catalog.CoreEntry, m
 	return modelROMPresent(inspection.Descriptor.ROM, image, model)
 }
 
+// launchModelROM refuses a launch of a model with no ROM in image: the one its
+// disk needs, or the one saved on the kit. Caller holds lifecycle admission.
+func (s *Service) launchModelROM(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, image []byte) error {
+	if err := mediaModelROM(entry, descriptor, image); err != nil {
+		return err
+	}
+	if !protocol.DeclaresMachineModel(descriptor) || descriptor.ROM == nil || !blankModelROM(descriptor.ROM, image) {
+		return nil
+	}
+	saved, err := s.inspectInstalledCoreData(ctx, entry.PackageID, entry.GameID, nil)
+	if err != nil || saved.MachineModel == nil {
+		return err
+	}
+	return modelROMPresent(descriptor.ROM, image, saved.MachineModel.Model)
+}
+
+// blankModelROM reports whether any model's part of a family image has no ROM,
+// so a launch with every ROM need not ask the kit for its model.
+func blankModelROM(requirement *corepackage.ROM, image []byte) bool {
+	for model := uint16(0); ; model++ {
+		if _, ok := protocol.ModelROMPart(requirement.ID, requirement.SourceSize, model); !ok {
+			return false
+		}
+		if modelROMPresent(requirement, image, model) != nil {
+			return true
+		}
+	}
+}
+
 // mediaModelROM refuses a launch whose disk needs a Spectrum with no ROM.
 func mediaModelROM(entry catalog.CoreEntry, descriptor corepackage.Descriptor, image []byte) error {
 	slot, ok := entry.Slot(protocol.SpectrumDiskUnit)

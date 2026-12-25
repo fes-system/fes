@@ -470,6 +470,28 @@ func TestSpectrumFilePicksAModelThatLoadsIt(t *testing.T) {
 	}
 }
 
+func TestLaunchRefusesASavedModelWhoseROMIsGone(t *testing.T) {
+	ctx := context.Background()
+	f := newFamilyCoreFixture(t, "fes.spectrum128", protocol.SpectrumFirmwareROMID, 32<<10)
+	f.LoadFirmware(ctx, bundledFirmwareFixture(t, "fes.spectrum", protocol.SpectrumFirmwareROMID, spectrumImage([4]byte{1, 2, 3, 0xff})), "")
+	entry := f.moveToFamilyCore(ctx, f.entry)
+	check := func() error { return f.launchModelROM(ctx, entry, f.family.Descriptor, f.launchROM(t)) }
+	if err := check(); err != nil {
+		t.Fatalf("the 128K has its ROM: %v", err)
+	}
+	custom := f.chooseROM(t, f.family.PackageID, protocol.SpectrumFirmwareROMID, "", 0x5a, 48<<10)
+	f.client.settings[entry.GameID] = protocol.MachineModelSettings{Model: pentagonModel}
+	if err := check(); err != nil {
+		t.Fatalf("the Pentagon has its ROM: %v", err)
+	}
+	if _, err := f.SelectCoreEntryROM(ctx, entry.GameID, f.family.PackageID, protocol.SpectrumFirmwareROMID, custom, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(); err == nil || !strings.Contains(err.Error(), "49152-byte ROM") {
+		t.Fatalf("launch of a Pentagon with no ROM: %v", err)
+	}
+}
+
 func TestLaunchOnNamedKitPreparesTheTitleThere(t *testing.T) {
 	ctx := context.Background()
 	f := newFamilyCoreFixture(t, "fes.zx81", protocol.MachineROMID, 8192)
