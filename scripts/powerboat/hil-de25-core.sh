@@ -251,7 +251,9 @@ PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386
 # package whose head is older than this script, so it uses this checkout's tools.
 SMOKE_TOOLS="$FES_SOURCE/scripts"; [ -z "${FES_NIGHTLY_CORE:-}" ] || SMOKE_TOOLS="$POLICY_DIR/.."
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
-NEEDS_CORE_SMOKE=0
+NEOGEO_BIOS=${FES_DE25_NEOGEO_BIOS:-/mnt/emuhd/BIOS/Neo Geo}
+NEOGEO_GAME=${FES_DE25_NEOGEO_GAME:-/mnt/emuhd/Games/Neo Geo/neo-geo-mvs-romset/mslug.zip}
+NEEDS_CORE_SMOKE=0 NEEDS_NEOGEO=0
 for i in "${!PKGS[@]}"; do
   case "${CORE_IDS[$i]}" in
     fes.menu) ;;
@@ -262,6 +264,14 @@ for i in "${!PKGS[@]}"; do
         echo "DE25 pc386 fixtures or package failed preflight"
         exit 3
       fi
+      ;;
+    mister.neogeo)
+      # The Neo Geo shows and plays nothing without a BIOS and a game. Neither
+      # can be shipped, so both come from this host's own files.
+      for FILE in "$NEOGEO_GAME" "$NEOGEO_BIOS/sp-s2.sp1" "$NEOGEO_BIOS/000-lo.lo" "$NEOGEO_BIOS/sfix.sfix"; do
+        [ -s "$FILE" ] || { echo NOTSTARTED > "$D/verdict"; echo "Neo Geo test file missing: $FILE"; exit 3; }
+      done
+      NEEDS_CORE_SMOKE=1; NEEDS_NEOGEO=1
       ;;
     *) NEEDS_CORE_SMOKE=1 ;;
   esac
@@ -601,7 +611,16 @@ BUNDLED=$SWAP_HOME/firmware
 if ! (cd "$FES_SOURCE/scripts" && python3 -c 'import sys,bundled_firmware as b,recipes; b.stage(sys.argv[1], recipes.shared_cache_root() / "firmware", firmware=[e for e in b.FIRMWARE if e["id"] in ("freedos-xt-360", "fes-xt-bios")])' "$BUNDLED") >"$D/logs/bundled-firmware.log" 2>&1; then
   fail "could not stage the FES XT firmware and FreeDOS disk"; echo NOTSTARTED > "$D/verdict"; exit 3
 fi
-FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
+NEOGEO_LIBRARY=
+if [ "$NEEDS_NEOGEO" = 1 ]; then
+  # A library of the one game the conformance steps play, so its scan is short.
+  NEOGEO_LIBRARY=$SWAP_HOME/games/neogeo
+  mkdir -p "$NEOGEO_LIBRARY"
+  if ! cp "$NEOGEO_GAME" "$NEOGEO_LIBRARY/"; then
+    fail "could not stage the Neo Geo game"; echo NOTSTARTED > "$D/verdict"; exit 3
+  fi
+fi
+NEOGEO_BIOS="$NEOGEO_BIOS" NEOGEO_LIBRARY="$NEOGEO_LIBRARY" FOGCAST_BUNDLED_DIR="$BUNDLED" FOGCAST_AGENT_TOKEN="$AGENT_TOKEN" python3 - "$SWAP_HOME/.config/fogcast/config.toml" <<'PY'
 from pathlib import Path
 import os,re,sys
 token=os.environ['FOGCAST_AGENT_TOKEN']
@@ -609,6 +628,9 @@ if not re.fullmatch(r'[A-Za-z0-9._~-]{32,256}', token): raise SystemExit('invali
 def quote(value): return '"' + value.replace('\\','\\\\').replace('"','\\"') + '"'
 src='selected_target = "de25"\nrequest_timeout_seconds = 5\nupload_timeout_seconds = 60\n\n[[targets]]\nname = "de25"\nenabled = true\naddress = "http://' + os.environ['ADDR'] + ':8182"\ntarget_id = "' + os.environ['TARGET_ID'] + '"\nagent = ' + quote(token) + '\n\n[remote_input]\nenabled = true\n'
 src += '\n[firmware]\nbundled_dir = ' + quote(os.environ['FOGCAST_BUNDLED_DIR']) + '\n'
+if os.environ['NEOGEO_LIBRARY']:
+    src += 'neogeo_bios = ' + quote(os.environ['NEOGEO_BIOS']) + '\n'
+    src += '\n[[libraries]]\nid = "smoke-neogeo"\nsystem = "neogeo"\nroot = ' + quote(os.environ['NEOGEO_LIBRARY']) + '\n'
 p=Path(sys.argv[1]); p.write_text(src); p.chmod(0o600)
 PY
 unset AGENT_TOKEN

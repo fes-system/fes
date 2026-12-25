@@ -277,6 +277,13 @@ descriptor, then checks that recording Stop and core Stop remove the reader.
 It rejects the retired capture after relaunch and makes another verified
 recording on the new generation. Nothing in that test changes the boot image.
 
+The Neo Geo has no free BIOS or test cartridge, so its conformance steps play
+Metal Slug from this host's own files: `/mnt/emuhd/Games/Neo Geo/neo-geo-mvs-romset/mslug.zip`
+and the BIOS in `/mnt/emuhd/BIOS/Neo Geo` (`FES_DE25_NEOGEO_GAME` and
+`FES_DE25_NEOGEO_BIOS` name others). The job does not start when a file is
+missing. The game runs for 35 seconds, and the step fails on a black or still
+picture, on silence, and when no sound could be recorded.
+
 For packages other than MENU and pc386 the DE25 smoke passes both saved core frames (`10-core`
 and `11-core`) to the exact head's `scripts/de25_boot_screen.py` and writes its
 output to `boot-screen.json`; a recognised boot screen is a `boot_screen` check,

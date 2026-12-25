@@ -1935,6 +1935,73 @@
           }
         }
       ]
+    },
+    "mister.neogeo": {
+      "no_media_video": "a Neo Geo with no BIOS and no cartridge shows a black screen; the launcher offers it only with a game",
+      "steps": [
+        {
+          "name": "game_scanned",
+          "cli": [
+            "scan"
+          ]
+        },
+        {
+          "name": "game_listed",
+          "api": "/api/v1/games?q=Metal%20Slug",
+          "bind": {
+            "game": "games.0.id"
+          }
+        },
+        {
+          "name": "stop",
+          "cli": [
+            "stop"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_launched",
+          "covers": [
+            "fes.media.blob",
+            "fes.media.blob-stream"
+          ],
+          "cli": [
+            "launch",
+            "{game}"
+          ],
+          "settle": 5
+        },
+        {
+          "name": "game_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 20,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        },
+        {
+          "name": "game_still_plays",
+          "covers": [
+            "fes.audio.pcm-s16-stereo-48k"
+          ],
+          "api": "/api/v1/session",
+          "settle": 15,
+          "expect": {
+            "change": 0.02,
+            "audio": {
+              "min_rms": 100,
+              "required": true
+            }
+          }
+        }
+      ]
     }
   }
 }

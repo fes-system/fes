@@ -12,7 +12,9 @@ pixel change against the frame taken just before the step, text that
 tesseract reads off the screen, the core's boot screen recognised by its
 layout (de25_boot_screen.py, the check a fresh machine passes), or sound on the kit's HDMI audio capture
 (non-silent, and at a stated tone frequency when the step plays a known
-tone, which checks the machine's audio rate).
+tone, which checks the machine's audio rate).  Sound marked "required" fails
+the step when none could be recorded; otherwise a run on network capture skips
+the sound check when the package streams none.
 
 Every fes.media.*, fes.mouse.* and fes.audio.* interface the package declares must be
 covered by a step, or named not_applicable with the reason.  Interfaces
@@ -877,8 +879,10 @@ def load_spec(path: Path = SPEC) -> dict:
                                             or core not in de25_boot_screen.CHECKS):
                 raise ValueError(f"{core}: boot_screen is true, for a core de25_boot_screen.py knows")
             audio = expect.get("audio")
-            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms"} or "min_rms" not in audio):
-                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, and only tone_hz/tolerance besides")
+            if audio is not None and (set(audio) - {"tone_hz", "tolerance", "min_rms", "required"}
+                                      or "min_rms" not in audio or audio.get("required", True) is not True):
+                raise ValueError(f"{core}: audio expectation in {name} needs min_rms, "
+                                 "and only tone_hz/tolerance/required besides")
             if {"saved_tape", "saved_tapes_now"} & set(expect) and "api" not in step:
                 raise ValueError(f"{core}: saved_tape and saved_tapes_now read a tape list from an api step")
             if expect.get("saved_tapes_now"):
@@ -889,6 +893,18 @@ def load_spec(path: Path = SPEC) -> dict:
                               "boot_screen"} and not name:
                 raise ValueError(f"{core}: unnamed step with an expectation")
     return spec
+
+
+def reply_field(value: object, field: str) -> str:
+    """A field of an API reply as text; "games.0.id" reaches into lists and objects.  Missing is ""."""
+    for part in field.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+        elif isinstance(value, dict):
+            value = value.get(part, "")
+        else:
+            return ""
+    return str(value)
 
 
 def package_interfaces(package: Path) -> list[str]:
@@ -1426,6 +1442,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
         recorder_started = False
         cleanup_incomplete = False
         if "audio" in expect:
+            may_skip = skip_hdmi_audio and not expect["audio"].get("required")
             if audio_url:
                 try:
                     evidence = out / f"audio-{index:02d}-{name}"
@@ -1433,7 +1450,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     rec = network_recorder(evidence, audio_url)
                     rec.start()
                     source = (getattr(rec, "source", "") or "").strip().lower()
-                    if source == "silence" and skip_hdmi_audio:
+                    if source == "silence" and may_skip:
                         try:
                             rec.stop(allow_empty=True)
                         except (AudioError, OSError, ValueError, wave.Error) as stop_exc:
@@ -1456,13 +1473,13 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     if cleanup_incomplete:
                         ok = False
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
-                    elif skip_hdmi_audio:
+                    elif may_skip:
                         report["skipped_hdmi_audio"] = True
                         detail.append(f"skipped_hdmi_audio (network audio unavailable: {exc})")
                     else:
                         ok = False
                         detail.append(f"network audio capture did not start: {exc}")
-            elif skip_hdmi_audio:
+            elif may_skip:
                 report["skipped_hdmi_audio"] = True
                 detail.append("skipped_hdmi_audio")
             else:
@@ -1481,6 +1498,8 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         detail.append(f"audio cleanup incomplete: {exc}; aborting remaining steps")
                     else:
                         detail.append(f"audio capture did not start: {exc}")
+        # The step's own action sets ok next; sound that was not recorded still fails it.
+        recording = ok
         if not cleanup_incomplete:
             try:
                 if "keys" in step:
@@ -1520,7 +1539,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                     value = host.req(path)
                     ok = isinstance(value, dict) and "error" not in value
                     for var, field in step.get("bind", {}).items():
-                        bound = str(value.get(field, "")) if ok else ""
+                        bound = reply_field(value, field) if ok else ""
                         if var == "expected_media_id":
                             # core-media-select uses "none" for an empty current
                             # selection; keep this exception scoped to its expected-ID bind.
@@ -1629,6 +1648,7 @@ def run(core: str, steps: list[dict], interfaces: list[str], host: Host, video: 
                         except (AudioError, OSError, ValueError, wave.Error) as exc:
                             ok = False
                             detail.append(f"audio capture failed: {exc}")
+        ok = ok and recording
         if not cleanup_incomplete:
             previous = after if grabbed else previous
         if step.get("name"):
