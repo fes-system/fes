@@ -6,11 +6,12 @@
 // DE25 that closes timing only while the chips' data window (a clock period
 // plus tOH less tAC) is wider than the spread of the FPGA's own clock-out and
 // data-in delays over process, voltage and temperature, about 5.3 ns through
-// fabric registers: to roughly 100 MHz at CAS latency 3, not at Archie's
-// 126 MHz (docs/de25-sdram.md).
+// fabric registers, and the 1.5 ns the check counts for the board: to roughly
+// 90 MHz at CAS latency 3 (docs/de25-sdram.md).
 //
 // This module takes the word in the DQ pins' own input registers instead,
-// where that spread is smallest, on a clock whose phase the port chooses: an
+// where that spread is smallest (to roughly 117 MHz), on a clock whose phase
+// the port chooses: an
 // output of the core's PLL at the controller's rate (capture_clock in the
 // port's fes/sdram.toml). It then hands the word to a register on the
 // controller's clock, rising edge or falling (FALLING), which is the only
