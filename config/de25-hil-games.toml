@@ -28,8 +28,7 @@ files = [{ from = "PSX/Point Blank (USA).chd", to = "Point Blank (USA).chd" }]
 firmware = { psx_bios = "PSX/PSX - SCPH7001.BIN" }
 
 [cores."mister.megadrive"]
-system = "megadrive"
-files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "Sonic The Hedgehog.md", unzip = true }]
+files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md", unzip = true }]
 
 [cores."mister.svi328"]
 files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo).zip", to = "super-cross-force.bin", unzip = true }]

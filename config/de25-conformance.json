@@ -2074,16 +2074,29 @@
       "no_media_video": "a Mega Drive with no game shows a black screen; the launcher offers it only with a game",
       "steps": [
         {
-          "name": "game_scanned",
+          "name": "game_imported",
           "cli": [
-            "scan"
-          ]
+            "core-media-install",
+            "game:sonic.md"
+          ],
+          "bind": {
+            "rom": "media_id"
+          }
         },
         {
-          "name": "game_listed",
-          "api": "/api/v1/games?q=Sonic",
+          "name": "game_entry",
+          "covers": [
+            "fes.media.blob"
+          ],
+          "cli": [
+            "core-entry",
+            "FES Mega Drive game {stamp}",
+            "{package_id}",
+            "blob",
+            "{rom}=sonic.md"
+          ],
           "bind": {
-            "game": "games.0.id"
+            "game": "game_id"
           }
         },
         {
