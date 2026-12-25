@@ -242,6 +242,14 @@ lists the memory map, firmware and seal. Firmware is assembled by
 `cores/fes-riscv/firmware/assemble.py`; regenerate the lane images after
 editing `firmware.S`, because the producer rejects stale images.
 
+## Shared 68000
+
+`make sim-fes-m68000` tests the cycle-accurate 68000 in
+`cores/fes-common/rtl/m68000`: recorded single-step vectors, corner cases, bus
+pins and a program under wait states, interrupts and DMA. It takes about a
+minute. The [CPU README](../cores/fes-common/rtl/m68000/README.md) explains
+how to connect it and what each test covers. No core here uses it yet.
+
 ## Original Z80
 
 `make sim-fes-z80` validates original NMOS and documented fast CPU variants in

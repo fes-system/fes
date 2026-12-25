@@ -2245,6 +2245,52 @@
       "quality_tier": null
     },
     {
+      "id": "m68000",
+      "label": "`m68000`",
+      "tier": "shared",
+      "covers": [],
+      "paths": [
+        "sources/misteross/cores/fes-common/rtl/m68000"
+      ],
+      "recipe": false,
+      "library_standing": null,
+      "in_bootstrap_image": false,
+      "oss_lock": null,
+      "board": "none",
+      "router": "No place-and-route producer. Consumers authenticate their own locks.",
+      "quartus": "No Quartus flow for the shared CPU. Each consumer qualifies it in its own build.",
+      "features": "Not a system package. First-party cycle-accurate Motorola 68000 with the original pins.",
+      "notes": "Shared RTL under `cores/fes-common/rtl/m68000`, checked by `make -C sources/misteross sim-fes-m68000`. No toolchain lock of its own. Simulation only so far: no core has been built with it here. Each consumer needs its own timing and hardware qualification.",
+      "evidence": [
+        "sources/misteross/cores/fes-common/rtl/m68000/README.md",
+        "docs/core-alignment.md"
+      ],
+      "oss_note": "No bitstream and no toolchain lock of its own.",
+      "tier_role": "shared",
+      "family": null,
+      "variant": null,
+      "signals": {
+        "as_of": "2026-10-29",
+        "window_start": "2026-08-30",
+        "recent_cutoff": "2026-10-16",
+        "catalog_weight": "weak",
+        "last_rtl_change": null,
+        "last_rtl_sha": null,
+        "last_rtl_subject": null,
+        "last_host_change": null,
+        "last_host_sha": null,
+        "last_host_subject": null,
+        "last_hil_pass": null,
+        "hil_note": null,
+        "hil_scope": null,
+        "open_issues": [],
+        "media_gen": "none",
+        "image_role": "none",
+        "catalog_standing": null
+      },
+      "quality_tier": null
+    },
+    {
       "id": "fx68k",
       "label": "`fx68k`",
       "tier": "shared",
