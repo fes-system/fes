@@ -361,7 +361,30 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_c0_reg == 0x84400C09u && rsim.top->reconf_c2_reg == 0x11400C22u,
             "Profile 1 C0=17 / C2=68 mismatch");
 
-    // 9d. Negative control: unmapped K fails cleanly without protocol error or modifying PLL
+    // 9d. A core may write a Cyclone V divider beside K, made for the VCO that its
+    // Cyclone V PLL runs at. The PSX does: C0 = 8 (1028), then K. The profile's
+    // dividers belong to the VCO that runs here, so they win, for N and M too.
+    // With C0 = 8 the PSX got 259.375 MHz in PAL instead of 53.205 MHz.
+    mgmt_write(0x05, 1028u);
+    mgmt_write(0x07, 2537933971u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_active_profile == 0 && rsim.top->reconf_reset_count == 4,
+            "Profile 0 beside a core's own divider must recalibrate N/M");
+    require(rsim.top->reconf_c0_reg == 0x02C00C05u && rsim.top->reconf_c2_reg == 0x0A400C14u,
+            "K's profile must win over a divider the core writes beside it");
+    mgmt_write(0x03, (1u << 17) | (2u << 8) | 1u);   // N = 3
+    mgmt_write(0x04, (4u << 8) | 4u);                // M = 8
+    mgmt_write(0x05, (3u << 18) | 1028u);            // C3 = 8, an output that no profile has
+    mgmt_write(0x07, 2201376898u);
+    mgmt_write(0x02, 0);
+    require(rsim.top->reconf_active_profile == 1 && rsim.top->reconf_reset_count == 5,
+            "Profile 1 beside the core's own N and M must recalibrate once");
+    require(((rsim.top->reconf_mn_reg >> 20) & 0x1FFu) == 32u && (rsim.top->reconf_mn_reg & 0x3FFFFu) == 0x20403u,
+            "K's profile must win over an N and an M the core writes beside it");
+    require(rsim.top->reconf_c0_reg == 0x84400C09u && rsim.top->reconf_c2_reg == 0x11400C22u,
+            "Profile 1 C0=17 / C2=68 mismatch beside the core's own dividers");
+
+    // 9e. Negative control: unmapped K fails cleanly without protocol error or modifying PLL
     const uint32_t saved_mn = rsim.top->reconf_mn_reg;
     mgmt_write(0x07, 0xDEADBEEFu);
     mgmt_write(0x02, 0);
@@ -369,7 +392,7 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_mn_reg == saved_mn && rsim.top->reconf_protocol_error == 0,
             "Unmapped K must not alter PLL or cause protocol error");
 
-    // 9e. N and M are compared by divide value, not by raw word: the same value
+    // 9f. N and M are compared by divide value, not by raw word: the same value
     // in another encoding (high/low split, or a bypassed divide-by-1) must not
     // reset or recalibrate the PLL.
     const uint32_t resets_before = rsim.top->reconf_reset_count;
@@ -394,7 +417,7 @@ int main(int argc, char **argv) {
     require(rsim.top->reconf_reset_count == resets_before + 1,
             "A bypassed N = 1 in another encoding must not recalibrate");
 
-    // 9f. A retune to an M in every row of Altera's charge pump table: the model
+    // 9g. A retune to an M in every row of Altera's charge pump table: the model
     // holds the current against M whenever recalibration is requested (error 14).
     for (uint32_t m : {4u, 7u, 8u, 10u, 11u, 15u, 16u, 23u, 24u, 43u, 44u, 64u, 65u, 85u, 86u, 124u, 125u, 160u, 161u, 320u}) {
         const uint32_t resets = rsim.top->reconf_reset_count;
