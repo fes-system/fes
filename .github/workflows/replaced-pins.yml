@@ -1,0 +1,30 @@
+# A push to a port's fork opens a pin PR here (port-pin.yml). When a newer one
+# opens, this closes the bot's older ones for the same fork (Deano, 25 December
+# 2026). scripts/replaced_pins.py says which ones stay open.
+name: Replaced pins
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+    paths: [config/cores.toml]
+
+permissions: {}
+
+jobs:
+  close:
+    if: startsWith(github.head_ref, 'port-pin/') && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: scripts
+      - name: Close the pin PRs that this one replaces
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/replaced_pins.py --repo "$GITHUB_REPOSITORY" --number "$NUMBER"
