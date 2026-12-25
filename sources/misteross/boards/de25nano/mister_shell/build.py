@@ -193,13 +193,16 @@ BUILD_DATE = "000000"
 CORE_PLL_MODULES = {"pll": "fes_mister_core_pll", "pll2": "fes_mister_core_pll2"}
 CORE_PLL_CFG_MODULE = "fes_mister_core_pll_cfg"
 RECONFIG_PROFILES_FILE = "fes/pll_reconfig_profiles.json"
-# Every core PLL runs from the board's 50 MHz, so its clocks can be a little off
-# the core's own: at most this much in any setting, 0.7 s in an hour. A core
-# that needs more says so in its fork (fpga_ddr.SINGLE_PLL, PSX). No IOPLL runs
+# Every core PLL runs from a clock pin of the board, so its clocks can be a
+# little off the core's own: at most this much in any setting, 0.7 s in an hour.
+# A core that needs more says so in its fork (fpga_ddr.SINGLE_PLL). The pin is
+# the 50 MHz one, or for the `pll` of a port with the FPGA's own memory that
+# memory's reference, if it comes closer from there (PSX). No IOPLL runs
 # from another: Altera does not support an HVIO IOPLL behind one (Agilex 5
 # Clocking and PLL User Guide 813671, PLL Cascading), and cores built that way
 # did not always start on the DE25.
 PLL_LIMIT_PPM = 200.0
+CLK_50M_HZ = 50_000_000.0
 
 
 def _pll_instance(name):
@@ -615,7 +618,8 @@ def pll_request(pll, solution):
     They name the plan's dividers, not only its rates: Quartus picks its own
     for a rate, and rounds one that its VCO does not reach, with a warning.
     """
-    parameters = {"gui_reference_clock_frequency": "50.0", "gui_use_coreclk": "true",
+    parameters = {"gui_reference_clock_frequency": repr(round(solution["ref_hz"] / 1e6, 6)),
+                  "gui_use_coreclk": "true",
                   "gui_pll_mode": "Integer-N PLL", "gui_operation_mode": "direct",
                   "gui_number_of_clocks": str(len(pll.outputs)),
                   "gui_use_locked": "true" if "locked" in pll.ports else "false",
@@ -683,11 +687,13 @@ def retuned_capture_ps(setting):
     return setting["capture_high"] * 1e12 / setting["vco_hz"]
 
 
-def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None):
+def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None, second_ref_hz=None):
     """One integer-N IOPLL on CLK_50M: plain, with HVIO C-div modulation, or an HVIO one the core retunes.
 
     capture is the output a port's SDRAM table names as its capture_clock. A
-    mode the caller names has no limit on its error but a retuned PLL's."""
+    plain IOPLL takes second_ref_hz, another clock pin of the board, instead of
+    CLK_50M when that brings it closer. A mode the caller names has no limit on
+    its error but a retuned PLL's."""
     check_pll_reference(pll)
     targets = tuple(output.frequency_mhz * 1e6 for output in pll.outputs)
     if getattr(pll, "has_reconfig", False):
@@ -720,7 +726,7 @@ def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None):
         settings = []
         capture = capture if capture is not None and capture < len(targets) else None
         for target_set in target_sets:
-            sol = pll_calc.best_single_multi(target_set, ref_hz=50_000_000.0)
+            sol = pll_calc.best_single_multi(target_set, ref_hz=CLK_50M_HZ)
             setting = {"err_ppm": sol["max_err_ppm"], "n": sol["n"], "m": sol["m"], "vco_hz": sol["vco_hz"],
                        "c_divs": list(sol["c_divs"])}
             if capture is not None:
@@ -744,7 +750,11 @@ def pll_plan(pll, *, mode="auto", reconfig_profiles=None, capture=None):
         }
     if mode == "hvio-reconfig":
         raise PortSpecError("pll_mode='hvio-reconfig' requires reconfig_to_pll and reconfig_from_pll on module pll")
-    plan = pll_calc.choose_mister_pll_plan(targets, PLL_LIMIT_PPM, ref_hz=50_000_000.0, mode=mode)
+    plan = pll_calc.choose_mister_pll_plan(targets, PLL_LIMIT_PPM, ref_hz=CLK_50M_HZ, mode=mode)
+    if second_ref_hz is not None and plan["mode"] == "single":
+        second = pll_calc.best_single_multi(targets, ref_hz=second_ref_hz)
+        if round(second["max_err_ppm"], 1) < round(plan["single"]["max_err_ppm"], 1):
+            plan = {"mode": "single", "single": second}
     if mode == "auto" and plan["mode"] == "single" and plan["single"]["max_err_ppm"] > PLL_LIMIT_PPM:
         raise PortSpecError(f"one IOPLL is {plan['single']['max_err_ppm']:.1f} ppm off the core's clocks; "
                             f"the shell refuses more than {PLL_LIMIT_PPM:g} ppm")
@@ -781,7 +791,8 @@ def _clock_report(clock, profiles):
     lines = [f"{clock.name} mode: {mode}"]
     if mode == "single":
         sol = plan["single"]
-        lines.append(f"  one IOPLL from CLK_50M: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
+        source = "CLK_50M" if sol["ref_hz"] == CLK_50M_HZ else f"the FPGA memory's {sol['ref_hz'] / 1e6:.2f} MHz reference"
+        lines.append(f"  one IOPLL from {source}: N={sol['n']} M={sol['m']} VCO {sol['vco_hz'] / 1e6:.3f} MHz")
         lines += _plan_lines("setting 0", targets, sol)
         worst = sol["max_err_ppm"]
     elif mode == "hvio-cdiv":
@@ -1406,7 +1417,9 @@ def check_reviewed(tree, core_id):
     if not problems:
         # Both tables steer the clock plan, so only here is it the one a build gets.
         try:
-            core_clocks(port.core_plls(tree), reconfig_profiles=load_reconfig_profiles(tree), ddram=ddram, sdram=sdram)
+            plls = port.core_plls(tree)
+            clocks = core_clocks(plls, reconfig_profiles=load_reconfig_profiles(tree), ddram=ddram, sdram=sdram)
+            pll_on_its_reference(rename_pll_instances(_port_files(tree), tuple(plls))[0], clocks)
         except (PortSpecError, port.PortError) as error:
             problems.append(str(error))
     return problems
@@ -1591,6 +1604,11 @@ class CoreClock:
         return self.plan["mode"]
 
     @property
+    def on_memory_reference(self):
+        """Whether it runs from the FPGA memory's reference (fpga_ddr.REFERENCE_HZ) instead of CLK_50M."""
+        return self.mode == "single" and self.plan["single"]["ref_hz"] != CLK_50M_HZ
+
+    @property
     def request(self):
         """What the build record names: a plain IOPLL's parameters, or an HVIO one's by its IP's name."""
         return self.requests[self.module] if self.mode == "single" else self.requests
@@ -1613,7 +1631,8 @@ def lost_phases(name, pll, plan):
 def core_clocks(plls, *, pll_mode="auto", reconfig_profiles=None, ddram=None, sdram=None):
     """A CoreClock per PLL module. pll_mode applies to `pll`; the retune profiles to the retuned module.
 
-    A reviewed DDRAM table (port_ddram) may say how far off `pll` may be, as one plain IOPLL.
+    A reviewed DDRAM table (port_ddram) puts the port's memory on the FPGA's own pins, and that memory's
+    reference is a second one `pll` may run from. The table may also say how far off `pll` may be, as one plain IOPLL.
     A reviewed SDRAM table (port_sdram) may name an output of `pll` as its capture clock."""
     limit = ddram[1].get(fpga_ddr.SINGLE_PLL) if ddram is not None and pll_mode == "auto" else None
     capture = sdram[1]["capture_clock"] if sdram_captures(sdram) else None
@@ -1622,7 +1641,8 @@ def core_clocks(plls, *, pll_mode="auto", reconfig_profiles=None, ddram=None, sd
         single = name == "pll" and limit is not None
         plan = pll_plan(pll, mode="single" if single else pll_mode if name == "pll" else "auto",
                         reconfig_profiles=reconfig_profiles if pll.has_reconfig else None,
-                        capture=capture if name == "pll" else None)
+                        capture=capture if name == "pll" else None,
+                        second_ref_hz=fpga_ddr.REFERENCE_HZ if name == "pll" and ddram is not None else None)
         if single and plan["single"]["max_err_ppm"] > limit:
             raise PortSpecError(f"{fpga_ddr.TABLE}: {fpga_ddr.SINGLE_PLL} is {limit}, but one IOPLL is "
                                 f"{plan['single']['max_err_ppm']:.1f} ppm off the core's clocks")
@@ -1631,6 +1651,16 @@ def core_clocks(plls, *, pll_mode="auto", reconfig_profiles=None, ddram=None, sd
         module = CORE_PLL_MODULES[name]
         clocks.append(CoreClock(name, module, pll, plan, pll_ip_requests(pll, plan, module)))
     return tuple(clocks)
+
+
+def pll_on_its_reference(files, clocks):
+    """The port's files, the core's `pll` on the FPGA memory's reference if its plan runs from there."""
+    if not clocks[0].on_memory_reference:
+        return files
+    try:
+        return fpga_ddr.pll_on_reference(files, clocks[0].module)
+    except ValueError as error:
+        raise PortSpecError(str(error)) from error
 
 
 def port_spec(tree, core_id, *, pll_mode="auto", reconfig_profiles=None):
@@ -1656,6 +1686,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", reconfig_profiles=None):
         raise PortSpecError("; ".join(problems))
     sdram = port_sdram(tree)
     clocks = core_clocks(plls, pll_mode=pll_mode, reconfig_profiles=profiles, ddram=ddram, sdram=sdram)
+    files = pll_on_its_reference(files, clocks)
     spec = types.ModuleType("de25_mister_port_" + core_id.replace(".", "_").replace("-", "_"))
     spec.__doc__ = __doc__
     for name in ("NAME", "DIRECTORY", "COMPONENT", "SDC", "MINIMAL_SCANOUT", "WINDOW", "MODELS", "ASSIGNMENTS",
@@ -1718,6 +1749,7 @@ def port_spec(tree, core_id, *, pll_mode="auto", reconfig_profiles=None):
         raise PortSpecError("; ".join(problems))
     if spec.PORT_DDRAM is not None:
         spec.FPGA_DDR_HZ = fpga_ddr.clock_hz(spec.PORT_DDRAM, pll)
+        spec.FPGA_DDR_REFERENCE = clocks[0].on_memory_reference
         spec.SOURCES = SOURCES | fpga_ddr.SOURCES
         spec.board = fpga_ddr.Board(board, load(HERE.parent / "ramtest/build.py", "de25_mister_shell_ramtest"))
     spec.sdc_bytes = lambda sources: shell_sdc(
@@ -1788,7 +1820,7 @@ def component_files(spec, sources):
                                 f"add_parameter SDRAM_CHIPS INTEGER {sdram_chips(spec.PORT_SDRAM)}\n")
     files["fes_de25_mister_shell_hw.tcl"] = template.encode()
     if spec.PORT_DDRAM is not None:
-        files = fpga_ddr.component_files(files, sources)
+        files = fpga_ddr.component_files(files, sources, spec.FPGA_DDR_REFERENCE)
         derived["fes_de25_mister_shell.v"] = {
             "original": "fes_de25_mister_shell.v", "derived": "fes_de25_mister_shell.v",
             "original_sha256": sha(sources[SHELL + "fes_de25_mister_shell.v"]),

@@ -54,7 +54,7 @@ def best_single_multi(targets_hz: list[float] | tuple[float, ...],
         raise ValueError(f"No single IOPLL configuration reaches {targets} Hz from {ref_hz} Hz")
     _, n, m, vco, c_divs, outs, errs, max_err = best
     return {
-        "n": n, "m": m, "pfd_hz": ref_hz / n, "vco_hz": vco,
+        "ref_hz": ref_hz, "n": n, "m": m, "pfd_hz": ref_hz / n, "vco_hz": vco,
         "c_divs": c_divs, "out_hz": outs, "err_ppm": errs, "max_err_ppm": max_err,
     }
 
