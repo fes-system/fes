@@ -853,7 +853,7 @@ func TestDE25MisterShellScopedMACReceipt(t *testing.T) {
 	menu := &programServiceMenu{
 		standardMACReceipt: func() (maccontrol.Receipt, bool) { return want, true },
 	}
-	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile} {
+	for _, profile := range []string{de25MisterShellProfile, de25StandardProfile, runtimeadmission.DE25CoreV2Profile} {
 		fn, ok := menu.scopedMACReceipt(fabricmodel.PackageIdentity{ProgrammingProfile: profile})
 		if !ok || fn == nil {
 			t.Fatalf("scopedMACReceipt(%q) = (%v, %t), want (non-nil, true)", profile, fn != nil, ok)

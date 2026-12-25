@@ -34,7 +34,8 @@ func generationResponseMatches(response Protocol2Response, packageID string, gen
 
 func computerResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {
 	return generationResponseMatches(response, packageID, generation) &&
-		protocol.ComputerABI(response.ActivePackage.Descriptor.ABI.ID, response.ActivePackage.Descriptor.ABI.Major, response.ActivePackage.Descriptor.ABI.Minor)
+		(protocol.ComputerABI(response.ActivePackage.Descriptor.ABI.ID, response.ActivePackage.Descriptor.ABI.Major, response.ActivePackage.Descriptor.ABI.Minor) ||
+			protocol.CoreV2ABI(response.ActivePackage.Descriptor.ABI.ID, response.ActivePackage.Descriptor.ABI.Major, response.ActivePackage.Descriptor.ABI.Minor))
 }
 
 func keyboardResponseMatches(response Protocol2Response, packageID string, generation uint64) bool {

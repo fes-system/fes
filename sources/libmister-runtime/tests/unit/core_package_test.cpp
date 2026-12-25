@@ -1464,6 +1464,11 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    assert(CheckCoreCompatibility(other_controller,NativePlatform::de25_nano).ok());
   }
  }
+ // The one C64 core has the setting beside its disk; the words need a layout.
+ auto c64_models=mister_test::De25C64ModelsDescriptor();
+ assert(CheckCoreCompatibility(c64_models,NativePlatform::de25_nano).ok());
+ c64_models.interfaces.erase(c64_models.interfaces.end()-2);
+ assert(!CheckCoreCompatibility(c64_models,NativePlatform::de25_nano).ok());
  // One Spectrum core has both disk controllers because its setting chooses
  // the model that uses one. Without the setting two controllers are refused.
  auto models=mister_test::De25SpectrumModelsDescriptor();

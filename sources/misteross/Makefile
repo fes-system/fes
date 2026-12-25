@@ -199,7 +199,7 @@ help:
 		"  fetch-fes-atari-st-emutos  Fetch the pinned free 192 KiB EmuTOS test ROM" \
 		"  sim-fes-atari-st-emutos-memory  Boot EMUTOS_ROM through SDRAM and capture HDMI RGB" \
 		"  atari-st-diagnostic  Generate two original 192 KiB 68000 firmware inputs" \
-		"  build-fes-c64 / build-fes-c64-ntsc  Seal PAL / NTSC Commodore 64 packages (CACHE_ROOT=)" \
+		"  build-fes-c64  Seal the Commodore 64 package (CACHE_ROOT=)" \
 		"  oss        Build an experiment with the open-source FPGA lane" \
 		"  export-core-package  Seal a format-2 package directory and .fcore archive" \
 		"  program    Explicit JTAG SRAM maintenance diagnostic" \
@@ -1230,6 +1230,31 @@ sim-fes-core-mailbox:
 		cores/fes-common/rtl/fes_core_mailbox.v "$(CURDIR)/cores/fes-common/sim/core_mailbox_tb.cpp"
 	@build/sim/fes-core-mailbox-menu/Vfes_core_mailbox cores/fes-common/generated/core-v2-exchanges.json 1
 
+sim-fes-de25-core-pilot:
+	$(require_local_sim)
+	@mkdir -p build/sim/fes-de25-core-pilot/generated
+	@python3 -c 'import pathlib, sys; sys.path.insert(0, "."); from boards.de25nano.spectrum import derive; src = pathlib.Path("boards/de25nano/zx81-hps/fes_de25_computer.v").read_bytes(); out, _ = derive.transport(src); pathlib.Path("build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v").write_bytes(out)'
+	@cp boards/de25nano/zx81-hps/generated/fes_de25_computer.vh build/sim/fes-de25-core-pilot/generated/
+	@cp boards/de25nano/scanout/generated/fes_de25_scanout.vh build/sim/fes-de25-core-pilot/generated/
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --top-module fes_de25_core_pilot_standard -Wall -Wno-DECLFILENAME -Wno-UNUSED -Wno-PINCONNECTEMPTY -Wno-SYNCASYNCNET \
+		-GBUILD_ID=128\'h0123456789abcdef0011223344556677 \
+		-Ibuild/sim/fes-de25-core-pilot \
+		-Icores/fes-common/generated \
+		-Iboards/de25nano/scanout \
+		--Mdir "$(CURDIR)/build/sim/fes-de25-core-pilot" \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_standard.v \
+		boards/de25nano/core_pilot/fes_de25_core_pilot_video.v \
+		cores/fes-ramtest/rtl/ram_font.v \
+		cores/fes-common/rtl/fes_core_mailbox.v \
+		cores/fes-common/rtl/fes_display_cdc.v \
+		boards/de25nano/shared-rtl/fes_gp_crossing.v \
+		boards/de25nano/shared-rtl/fes_menu_control.v \
+		boards/de25nano/scanout/fes_de25_min_session_display.v \
+		boards/de25nano/scanout/fes_de25_min_scanout.v \
+		build/sim/fes-de25-core-pilot/fes_de25_computer_transport.v \
+		"$(CURDIR)/boards/de25nano/core_pilot/sim/core_pilot_tb.cpp"
+	@build/sim/fes-de25-core-pilot/Vfes_de25_core_pilot_standard
+
 sim-fes-apple2-machine: apple2-diagnostic
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-apple2-machine
@@ -1338,7 +1363,7 @@ sim-fes-c64-vic-timing:
 sim-fes-c64-ntsc-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-ntsc-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=1 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-ntsc-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/ntsc_display_tb.cpp"
 	@build/sim/fes-c64-ntsc-display/Vc64_vic
@@ -1347,7 +1372,7 @@ sim-fes-c64-ntsc-display:
 sim-fes-c64-paln-display:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-paln-display
-	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic -GNTSC=3 $(C64_VERILATOR_FLAGS) \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_vic $(C64_VERILATOR_FLAGS) \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-paln-display" \
 		$(C64_VIC_TIMING_RTL) "$(CURDIR)/cores/fes-c64/sim/paln_display_tb.cpp"
 	@build/sim/fes-c64-paln-display/Vc64_vic
@@ -1468,7 +1493,7 @@ $(C64_BOOT_TARGETS):
 	$(require_local_sim)
 	@mkdir -p build/sim/$(C64_BOOT_SIM_NAME)
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -O2 --top-module c64_boot_sim_top $(C64_VERILATOR_FLAGS) $(C64_BOOT_VISIBILITY) --savable \
-		$(if $(findstring -ntsc-,$@),-GNTSC=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
+		$(if $(findstring -ntsc-,$@),-GREGION=1) $(if $(findstring -8580-,$@),-GSID_8580=1) \
 		$(if $(findstring -oracle-,$@),-DFES_C64_EXTERNAL_MEDIUM_SIM -CFLAGS -DFES_C64_EXTERNAL_MEDIUM_SIM) \
 		-MAKEFLAGS 'OPT_FAST=-O3 OPT_SLOW=-O3 OPT_GLOBAL=-O3' \
 		--Mdir "$(CURDIR)/build/sim/$(C64_BOOT_SIM_NAME)" \
@@ -1861,12 +1886,9 @@ build-fes-sg1000:
 build-fes-apple2:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_apple2_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
-.PHONY: build-fes-c64 build-fes-c64-ntsc
+.PHONY: build-fes-c64
 build-fes-c64:
 	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)"$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
-
-build-fes-c64-ntsc:
-	$(SHARED_MAKE_ENV)$(PYTHON) scripts/build_fes_c64_oss.py --root "$(CURDIR)" --model ntsc$(if $(strip $(CACHE_ROOT)), --cache-root "$(CACHE_ROOT)",)
 
 .PHONY: sms-diagnostic
 sms-diagnostic:
@@ -2750,7 +2772,7 @@ sim-fes-c64-sid-8580:
 	$(require_local_sim)
 	@mkdir -p build/sim/fes-c64-sid-8580
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -j 2 -O2 $(C64_VERILATOR_FLAGS) \
-		--top-module c64_sid -GSID_8580=1 -GFILTER_AUDIO=1 \
+		--top-module c64_sid -GFILTER_AUDIO=1 \
 		-GSEQUENCE_VOICES=1 -GPREPARE_PHASE=1 -GPREPARE_ENVELOPE=1 \
 		--Mdir "$(CURDIR)/build/sim/fes-c64-sid-8580" \
 		cores/fes-c64/rtl/c64_sid.v cores/fes-c64/rtl/c64_sid_oscillator.sv \

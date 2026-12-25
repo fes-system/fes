@@ -1,9 +1,11 @@
 package kitsoftware
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1282,5 +1284,46 @@ func TestBootInterruptedRecoveryBlocksMaintenanceAcrossRestart(t *testing.T) {
 	}
 	if c.starts != 0 {
 		t.Fatalf("blocked recovery started software %d times", c.starts)
+	}
+}
+
+func TestHealthLogsProbeBreakdownOnDeadline(t *testing.T) {
+	var buf bytes.Buffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	start := time.Unix(100, 0)
+	now := start
+	c := &timedHealthController{health: func() error { return nil }}
+	e := &Engine{
+		Controller: c,
+		ActivationReady: func(context.Context, string) error {
+			return errors.New(`Get "http://127.0.0.1:8787/api/v1/health": context deadline exceeded`)
+		},
+		Now: func() time.Time { return now },
+		Wait: func(ctx context.Context, d time.Duration) error {
+			now = now.Add(d)
+			return ctx.Err()
+		},
+	}
+	e.defaults()
+	if e.Deadline != 180*time.Second || e.Stable != 10*time.Second || e.Poll != 250*time.Millisecond {
+		t.Fatalf("unexpected defaults: deadline=%v stable=%v poll=%v", e.Deadline, e.Stable, e.Poll)
+	}
+	err := e.health(context.Background(), testCandidateID, start.Add(e.Deadline))
+	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("health error = %v, want deadline exceeded", err)
+	}
+	logged := buf.String()
+	for _, want := range []string{
+		"software readiness deadline exceeded",
+		"activation_failures=",
+		"last_phase=activation_ready",
+		"healthy_failures=0",
+	} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("missing %q in log output:\n%s", want, logged)
+		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,6 +140,10 @@ type ProcessController struct {
 	serviceRestartRuntimeProbe  func(context.Context, *child) (nativeStatus, error)
 	serviceRestartHostProbe     func(context.Context, string) error
 	serviceRestartLauncherProbe func(context.Context, *child, string) error
+	// Optional overrides for ActivationReady tests. Production leaves them zero
+	// and probes the loopback kit host with http.DefaultClient.
+	activationHostURL    string
+	activationHostClient *http.Client
 }
 
 type groupReap struct {

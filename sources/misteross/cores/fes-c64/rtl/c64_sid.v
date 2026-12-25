@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// MOS6581 digital oscillators and ADSR with optional staged analog filtering.
+// MOS6581 / MOS8580 digital oscillators and ADSR with optional staged analog filtering.
 // Direct fallback retains linear master volume. OSC3 and ENV3 are readable. Single-wave/TEST timing
 // follows reSID, including hard sync, ring modulation and noise combinations.
 // Analog hardware acceptance stays open.
@@ -19,9 +19,10 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
     parameter bit FILTER_AUDIO = 1'b0,
     // Opt-in exact reSID MOS6581 DAC/filter translation (c64_sid_audio) in
     // place of the default state-variable filter (c64_sid_svf).
-    parameter bit RESID_FILTER = 1'b0,
-    parameter bit SID_8580 = 1'b0) (
+    parameter bit RESID_FILTER = 1'b0) (
     input  wire               clk,
+    // The die: 0 is the MOS6581 and 1 the MOS8580. It changes only in reset.
+    input  wire               sid_8580,
     input  wire               phi,
     input  wire               reset,
     input  wire               cs,
@@ -54,53 +55,54 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
     wire write_strobe;
     wire [4:0] write_addr;
     wire [7:0] write_data;
-    if (SID_8580) begin : delayed_writes
-        reg valid = 0;
-        reg [4:0] latched_addr;
-        reg [7:0] latched_data;
-        always @(posedge clk) begin
-            if (reset) valid <= 0;
-            else begin
-                if (phi) valid <= 0;
-                if (cs && we) begin
-                    valid <= 1;
-                    latched_addr <= addr;
-                    latched_data <= din;
-                end
+    reg latched = 0;
+    reg [4:0] latched_addr;
+    reg [7:0] latched_data;
+    always @(posedge clk) begin
+        if (reset) latched <= 0;
+        else begin
+            if (phi) latched <= 0;
+            if (cs && we) begin
+                latched <= 1;
+                latched_addr <= addr;
+                latched_data <= din;
             end
         end
-        if (SEQUENCE_VOICES) begin : sequenced_write
-            reg dispatch = 0;
-            reg [4:0] dispatch_addr;
-            reg [7:0] dispatch_data;
-            always @(posedge clk) begin
-                if (reset) dispatch <= 0;
-                else if (phi) begin
-                    dispatch <= valid;
-                    dispatch_addr <= latched_addr;
-                    dispatch_data <= latched_data;
-                end
-            end
-            assign write_strobe = audio_phi && dispatch;
-            assign write_addr = dispatch_addr;
-            assign write_data = dispatch_data;
-        end else begin : direct_write
-            assign write_strobe = phi && valid;
-            assign write_addr = latched_addr;
-            assign write_data = latched_data;
-        end
-    end else begin : immediate_writes
-        assign write_strobe = cs && we;
-        assign write_addr = addr;
-        assign write_data = din;
     end
+    wire delayed_strobe;
+    wire [4:0] delayed_addr;
+    wire [7:0] delayed_data;
+    generate if (SEQUENCE_VOICES) begin : sequenced_write
+        reg dispatch = 0;
+        reg [4:0] dispatch_addr;
+        reg [7:0] dispatch_data;
+        always @(posedge clk) begin
+            if (reset) dispatch <= 0;
+            else if (phi) begin
+                dispatch <= latched;
+                dispatch_addr <= latched_addr;
+                dispatch_data <= latched_data;
+            end
+        end
+        assign delayed_strobe = audio_phi && dispatch;
+        assign delayed_addr = dispatch_addr;
+        assign delayed_data = dispatch_data;
+    end else begin : direct_write
+        assign delayed_strobe = phi && latched;
+        assign delayed_addr = latched_addr;
+        assign delayed_data = latched_data;
+    end endgenerate
+    // The MOS6581 applies a write on the edge that delivers it.
+    assign write_strobe = sid_8580 ? delayed_strobe : cs && we;
+    assign write_addr = sid_8580 ? delayed_addr : addr;
+    assign write_data = sid_8580 ? delayed_data : din;
 
     wire [2:0] lookup_request;
     wire [11:0] lookup_index [0:2];
     wire [2:0] lookup_ring_xor;
     wire [47:0] lookup_tables;
     generate if(SEQUENCE_VOICES) begin : shared_tables
-        c64_sid_wave_tables #(.SID_8580(SID_8580)) tables(.clk(clk),
+        c64_sid_wave_tables tables(.clk(clk),.sid_8580(sid_8580),
             .phase_index(lookup_request[0] ? lookup_index[0] : lookup_request[1] ? lookup_index[1] : lookup_index[2]),
             .ring_xor(lookup_request[0] ? lookup_ring_xor[0] : lookup_request[1] ? lookup_ring_xor[1] : lookup_ring_xor[2]),
             .lookup_tables(lookup_tables));
@@ -127,8 +129,8 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
         wire control_write=write_addr==BASE+5'd4;
         wire ad_write=write_addr==BASE+5'd5;
         wire sr_write=write_addr==BASE+5'd6;
-        c64_sid_oscillator #(.PREPARE_PHASE(PREPARE_PHASE),.SEQUENCED(SEQUENCE_VOICES),.SID_8580(SID_8580)) oscillator (
-            .clk(clk),.reset(reset),.phi(phi),.stage(SEQUENCE_VOICES && stage_pipe[3*v]),
+        c64_sid_oscillator #(.PREPARE_PHASE(PREPARE_PHASE),.SEQUENCED(SEQUENCE_VOICES)) oscillator (
+            .clk(clk),.sid_8580(sid_8580),.reset(reset),.phi(phi),.stage(SEQUENCE_VOICES && stage_pipe[3*v]),
             .lookup_request(lookup_request[v]),.lookup_index(lookup_index[v]),
             .lookup_ring_xor(lookup_ring_xor[v]),.lookup_tables(lookup_tables),
             .we(write_strobe && oscillator_addr<=5'd4),
@@ -152,8 +154,14 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
         reg [11:0] captured_wave0,captured_wave1,captured_wave2;
         reg [10:0] cutoff=0, captured_cutoff;
         reg [7:0] routing=0,mode_volume=0,captured_routing,captured_mode;
-        wire done,busy;
-        wire signed [31:0] wide_sample;
+        wire mos6581_done, mos6581_busy, mos8580_done, mos8580_busy;
+        wire signed [31:0] mos6581_sample, mos8580_sample;
+        // Each die keeps its own filter; the selected one drives the output.
+        wire signed [31:0] wide_sample = sid_8580 ? mos8580_sample : mos6581_sample;
+        /* verilator lint_off UNUSEDSIGNAL */ // observed by the benches
+        wire done = sid_8580 ? mos8580_done : mos6581_done;
+        wire busy = sid_8580 ? mos8580_busy : mos6581_busy;
+        /* verilator lint_on UNUSEDSIGNAL */
         // Capture old controls and the post-Phi, pre-write waveform together.
         // Start one SYS edge later, when envelope levels include the Phi clock.
         always @(posedge clk) begin
@@ -176,25 +184,24 @@ module c64_sid #(parameter bit PREPARE_PHASE = 1'b0,
                 endcase
             end
         end
-        if(SID_8580) begin : mos8580
-        c64_sid_8580_audio audio(.clk(clk),.reset(reset),.phi(phi),.voices_ready(pending),
+        c64_sid_8580_audio mos8580(.clk(clk),.reset(reset),.phi(phi),.voices_ready(pending),
             .wave0(captured_wave0),.wave1(captured_wave1),.wave2(captured_wave2),
             .env0(env[0]),.env1(env[1]),.env2(env[2]),
             .fc(cutoff),.res_filt(routing),.mode_vol(mode_volume),
-            .done(done),.busy(busy),.sample(wide_sample));
-        end else if(RESID_FILTER) begin : resid
+            .done(mos8580_done),.busy(mos8580_busy),.sample(mos8580_sample));
+        if(RESID_FILTER) begin : resid
         c64_sid_audio audio(.clk(clk),.reset(reset),.start(pending),
             .wave0(captured_wave0),.wave1(captured_wave1),.wave2(captured_wave2),
             .env0(env[0]),.env1(env[1]),.env2(env[2]),
             .fc(captured_cutoff),.res_filt(captured_routing),.mode_vol(captured_mode),
-            .done(done),.busy(busy),.sample(wide_sample),.internal_sample(),
+            .done(mos6581_done),.busy(mos6581_busy),.sample(mos6581_sample),.internal_sample(),
             .hp(),.bp(),.lp(),.bpx(),.bpc(),.lpx(),.lpc(),.external_low(),.external_high());
         end else begin : svf
         c64_sid_svf audio(.clk(clk),.reset(reset),.start(pending),
             .wave0(captured_wave0),.wave1(captured_wave1),.wave2(captured_wave2),
             .env0(env[0]),.env1(env[1]),.env2(env[2]),
             .fc(captured_cutoff),.res_filt(captured_routing),.mode_vol(captured_mode),
-            .done(done),.busy(busy),.sample(wide_sample));
+            .done(mos6581_done),.busy(mos6581_busy),.sample(mos6581_sample));
         end
         // External-filter transients are wide; saturate at the PCM boundary.
         always @* begin

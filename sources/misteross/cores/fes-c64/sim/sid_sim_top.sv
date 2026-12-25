@@ -10,7 +10,7 @@ module c64_sid_sim_top #(
  output wire [7:0] dout, e0, e1, e2,
  output wire signed [15:0] sample
 );
- c64_sid #(.PREPARE_PHASE(PREPARE_PHASE),.PREPARE_ENVELOPE(PREPARE_ENVELOPE),.SEQUENCE_VOICES(SEQUENCE_VOICES)) sid(.*);
+ c64_sid #(.PREPARE_PHASE(PREPARE_PHASE),.PREPARE_ENVELOPE(PREPARE_ENVELOPE),.SEQUENCE_VOICES(SEQUENCE_VOICES)) sid(.sid_8580(1'b0),.*);
  assign e0=sid.env[0];
  assign e1=sid.env[1];
  assign e2=sid.env[2];

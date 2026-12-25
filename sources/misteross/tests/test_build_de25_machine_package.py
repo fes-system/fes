@@ -31,7 +31,8 @@ SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes
 CASES = (
     (atari_st, '520st', 196608, 'fes.atari-st', 'atari-st-firmware', {'fes.mouse.relative', 'fes.media.atari-st-floppy',
                                  'fes.media.atari-st-floppy-write', 'fes.media.atari-st-floppy-geometry'}),
-    (c64, 'pal', 36864, 'fes.c64', 'c64-firmware', {'fes.media.c64-disk'}),
+    (c64, 'c64', 36864, 'fes.c64', 'c64-firmware',
+     {'fes.media.c64-disk', 'fes.persistence.words', 'fes.machine.model'}),
     (pcxt, 'xt', 73728, 'fes.pcxt-dos', 'pcxt-firmware',
      {'fes.media.pcxt-floppy', 'fes.media.pcxt-floppy-write', 'fes.persistence.words', 'fes.pcxt.machine'}),
 )
@@ -41,7 +42,7 @@ WINDOW = (atari_st, c64, pcxt)
 # The shared machine PLL's clock, or the machine's own; and the fes.computer
 # minor its endpoint answers.
 MACHINE_CLOCK = {atari_st: 52222222, c64: 52222222, pcxt: 100000000}
-ABI_MINOR = {atari_st: 0, c64: 0, pcxt: 1}
+ABI_MINOR = {atari_st: 0, c64: 1, pcxt: 1}
 
 
 class MachineProducerFixture(unittest.TestCase):
@@ -456,7 +457,7 @@ class MachineProducerTests(MachineProducerFixture):
                 'Hatari v2.5.0',
                 'Copyright 2012 Paulo Simoes',
             )),
-            (c64, 'pal', (
+            (c64, 'c64', (
                 'verilog-6502 (Arlet Ottens)',
                 '(C) Arlet Ottens, <arlet@c-scape.nl>',
                 'keep this message, and the copyright notice',
@@ -527,7 +528,7 @@ class MachineProducerTests(MachineProducerFixture):
         assembled = {'repository': repository, 'commit': commit, 'family': 'example',
                      'fes_ref': fes_ref, 'files': [c64.RECIPE]}
         outer.write_text(json.dumps(assembled))
-        fields = json.loads(self.record(c64, 'pal'))
+        fields = json.loads(self.record(c64, 'c64'))
         with self.assertRaisesRegex(shared.BuildError, 'different repositories'):
             c64.MACHINE._source_table(fields, self.root)
         source = c64.MACHINE._source_table({**fields, 'repository': repository}, self.root)
