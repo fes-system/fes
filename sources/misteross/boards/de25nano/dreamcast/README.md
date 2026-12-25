@@ -8,6 +8,10 @@ delivers input to Maple and services GD-ROM reads. The BIOS, settings
 flash and disc are separate inputs. No firmware or game data is part of
 the FPGA project.
 
+Maple port A identifies its pad as `Dreamcast Controller` in the 30-byte,
+space-padded DEVINFO product field. Sega Bass Fishing checks that name
+before it accepts controller input, even at the memory card prompt.
+
 To stage the hardware for inspection from the FES root, run
 
 ```sh
@@ -86,9 +90,9 @@ request. With 2:1 interlacing, a render writes only the selected field
 and advances one stride per pair of raster lines. SCALER_CTL bit 18
 selects the second field and FB_W_SOF2 when set. Vertical filtering
 remains unimplemented. The writer uses the low two mask bits to suppress the
-first and last byte of a clipped halfword. Address, payload, last lane and
-mask stay fixed through the final AXI write response. Holly can fill the
-next row in parallel. Even and odd halfword lanes have separate write paths.
+first and last byte of a clipped halfword. The writer can release a row slot after the adapter
+takes the data. A pending response flag delays frame
+completion until the final response. Even and odd halfword lanes have separate write paths.
 Eight 16-bit banks each hold four beats for each of the two row slots.
 A read returns one 128-bit quarter of the published row on the next clock.
 The build slot can update adjacent halfwords in different banks even when
@@ -118,17 +122,18 @@ peripheral models.
 | Work RAM, 16 MiB | `0x0c000000` (mirrored through `0x0fffffff`) | `0x1000000` |
 
 The SH-4 operand cache can request one aligned whole WRAM line using the
-same Bank B port. The adapter streams eight 32-bit replies on consecutive
-100 MHz edges from its held line or one physical 256-bit LPDDR4 reply.
-The 200 MHz CPU samples only the shared bus edges. A non-OK or malformed
-AXI reply ends the stream as an ordinary scalar reply, so the cache can
-request the remaining words individually. DMA and loader writes cannot
-split an accepted line, and existing RAM tag invalidation still applies.
+same Bank B port. The adapter can return a pair of 32-bit words on each
+100 MHz edge from a held line or one 256-bit LPDDR4 reply. The bridge
+delivers one word per 200 MHz core clock. An early terminal reply lets
+the cache request the remaining words individually. Aligned channel 2
+DMA reads can also use a full line, in the original word order.
+DMA and loader writes cannot split an accepted line. Existing RAM tag
+invalidation still applies.
 
-The external-memory Holly system stages two 32-byte SH-4 store-queue
+The external-memory Holly system stages up to 64 32-byte SH-4 store-queue
 packets. The CPU can fill the next packet while Holly drains the current
 one. The selected owner retains its turn through that packet's last
-accepted word. Ordered guest PVR/TA commands wait for both slots to drain,
+accepted word. Ordered guest PVR/TA commands wait for the queue to drain,
 including any packet the CPU has only partially filled.
 Other boards and the private BRAM diagnostic retain the unbuffered path.
 
@@ -160,10 +165,16 @@ The producer checks the TA reset policy and the fixed burst settings.
 Keep the original 200 MHz SH-4 and 100 MHz Holly constraints and the native
 reset, audio and HPS I/O checks for each new placement.
 
+For tightly packed, page-aligned interlaced RGB888 fields, the CPU
+capture path tracks which display pages have changed. It can skip a clean
+repeat only after observing the alternating pages and a completed draw.
+A capture that targets an active draw waits for completion and expires at
+the next field. Other layouts keep the normal cadence. Run
+`make test-frame-export` to check page changes, retries and write snoops.
+
 The City sampler keeps raw four-tap reuse for direct and VQ textures.
 Indexed and YUV422 requests use the full conversion path because a cached
 halfword alone lacks the palette lane or the neighbouring chroma sample.
-The combined profile needs a fresh fit and hardware qualification.
 
 The City profile selects `FES_DC_WRAM_WRITE_GATHER`. An uninterrupted dirty capacity eviction writes all
 eight words in a single 32-byte beat. A competing system request or loader access waits for the accepted
@@ -1220,10 +1231,13 @@ slot reuse and four input formats. RGB555 expands to RGB565 by repeating
 the high green bit in the low green position. Both use `FV56`.
 BGRX8888 uses `FVC1`, and
 packed BGR888 uses `FV24`. The latter keeps the three native bytes per
-pixel and lets the runtime expand them before scaling. The first prototype
+pixel and lets the runtime expand them before scaling. The exporter
 copies 640-pixel rows of progressive 480-line frames or native 237-, 238-, 239-,
 and 240-line fields. It also accepts the 227- and 231-line interleaved
-RGB565 fields used by Street Fighter III 3rd Strike. Short fields are padded
+RGB565 fields used by Street Fighter III 3rd Strike. Ready 2 Rumble Boxing
+uses interleaved 320-by-239 BGR888 fields with a 1920-byte source stride.
+The exporter reports width 320 and keeps the FV24 slot stride of 2400 bytes.
+Short fields are padded
 with black to 240 rows. The PVR's latched field address and source stride
 determine which lines are copied.
 

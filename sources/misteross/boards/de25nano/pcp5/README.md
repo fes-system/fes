@@ -173,11 +173,9 @@ python3 -m unittest -v boards.de25nano.pcp5.test_boot
 ```
 
 Executable fits default to the bring-up profile. Use `--clock performance`
-for the 111.904762 MHz target, `--clock c51hc` for the package profile
-(the high-clock RTL at the bring-up clock), `--clock c48` for the
-65.277778 MHz margin check, or
-`--clock target100` for the 101.075269 MHz candidate. The package profile and every
-profile faster than bring-up select the high-clock RTL (`PCP5_HIGH_CLOCK`:
+for the 111.904762 MHz target, `--clock c48` for the package profile
+(65.277778 MHz), or `--clock target100` for the 101.075269 MHz candidate.
+Every profile faster than bring-up selects the high-clock RTL (`PCP5_HIGH_CLOCK`:
 registered U/V decode and AT fetch translation) and the video mailboxes,
 which carry the video-to-machine crossings in dual-clock M20Ks. The fabric
 crossings missed hold by about 2.8 ns in every high-clock fit, where clock
@@ -187,7 +185,7 @@ dual-clock M20K. Each
 profile's PLL keeps the VCO (M=188, N=3) and the audio divider (C1=255),
 and its generated reset parent is reviewed and pinned with
 `fit_shell.py --observe-clock-parent`. The fes.pcp5 package uses
-`clocks.PACKAGE_PROFILE` (c51hc, 61.437908 MHz); the same head is also fitted at c48 to show its margin, and target100 is not a timing-closure claim. The bring-up profile
+`clocks.PACKAGE_PROFILE` (c48, 65.277778 MHz); target100 is not a timing-closure claim. The bring-up profile
 selects the 61.437908 MHz machine PLL in both the FPGA and the whole-board
 simulator. VGA needs two machine cycles for each 28.322 MHz dot, so its current
 minimum is 56.644 MHz. Both profiles retain the HDMI pixel clock and I²S master
@@ -221,7 +219,7 @@ same absolute path and use the matching Git revision. The lease runner
 provides the heartbeat, time cap and completion status.
 
 ```sh
-python3 scripts/quartus_jobs.py run --edition pro --label "pcp5-$arm" --cap-minutes 160 -- \
+python3 scripts/quartus_jobs.py run --edition pro --stay --label "pcp5-$arm" --cap-minutes 160 -- \
   python3 "$fit" --run-prepared --output "$runs/$arm"
 ```
 

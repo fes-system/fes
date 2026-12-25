@@ -559,6 +559,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		g:              activeGIC,
 		wdtSup:         wdtSup,
 		hdmiCtrl:       hdmiCtrl,
+		prSession:      firmwarePRSession,
 		sntpSyncer:     sntpSyncer,
 		serialPlatform: serialPlatform,
 		runtime:        shellRuntime,

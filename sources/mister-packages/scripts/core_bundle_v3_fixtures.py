@@ -98,7 +98,7 @@ def generated_files():
     def upload_map(size,**change):
         return encode_map(dict(dict(format=1,device='A5EB013BB23BE4SCS',encoding='gp-firmware-upload-v1',
                                     base_sha256=v2.PAYLOAD_SHA256,source_size=size),**change))
-    for size in (1024,16384,32768,49152,65536,196608,262144):
+    for size in (1024,16384,32768,49152,65536,196608,262144,524288,1048576):
         data=upload_map(size)
         add(f'valid-nano-upload-{size}',nano_manifest(data,size).replace(held,upload),data)
     data=upload_map(16384);man=nano_manifest(data,16384).replace(held,upload)
@@ -114,6 +114,7 @@ def generated_files():
             ('optional-interface',man.replace(upload,upload.replace(b'required = true',b'required = false'))),
             ('minor',man.replace(upload,upload.replace(b'minor = 0',b'minor = 1'))),
             ('both-interfaces',man.replace(upload,upload+b'\n\n[[interfaces]]\n'+held)),
+            ('over-bound',man.replace(b'source_size = 16384',b'source_size = 1049600')),
             ('held-size',man.replace(upload,held))]:
         add('invalid-nano-upload-'+name,bad,data,'invalid Nano firmware-upload declaration '+name)
     add('invalid-missing-rom', base.split(b'\n[rom]')[0], reason='required ROM declaration absent')

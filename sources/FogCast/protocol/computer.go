@@ -167,11 +167,12 @@ const (
 	SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3"
 )
 
-// SpectrumDiskSystem reports the disk system of the descriptor's unit-1
-// Spectrum disk: the one controller it declares beside the cassette.
-func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System, bool) {
+// SpectrumDiskSystems reports the disk systems of the descriptor's unit-1
+// Spectrum disk: the controllers it declares beside the cassette. Two need the
+// model setting that chooses between them.
+func SpectrumDiskSystems(descriptor corepackage.Descriptor) []spectrumdisks.System {
 	if !ComputerMediaABI(descriptor.ABI.ID, descriptor.ABI.Major, descriptor.ABI.Minor) {
-		return 0, false
+		return nil
 	}
 	tape, disk, trdos, plus3 := false, false, false, false
 	wantTape, wantDisk := SpectrumTapeInterface(), SpectrumDiskInterface()
@@ -187,13 +188,17 @@ func SpectrumDiskSystem(descriptor corepackage.Descriptor) (spectrumdisks.System
 			plus3 = plus3 || i.ID == SpectrumDiskPlus3InterfaceID
 		}
 	}
-	if !tape || !disk || trdos == plus3 {
-		return 0, false
+	if !tape || !disk || trdos && plus3 && !DeclaresMachineModel(descriptor) {
+		return nil
+	}
+	var systems []spectrumdisks.System
+	if trdos {
+		systems = append(systems, spectrumdisks.TRDOS)
 	}
 	if plus3 {
-		return spectrumdisks.Plus3, true
+		systems = append(systems, spectrumdisks.Plus3)
 	}
-	return spectrumdisks.TRDOS, true
+	return systems
 }
 
 // Zx81TapeInterface is the unit-0 ZX81 .p contract.
@@ -553,29 +558,37 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		spectrumDisk := SpectrumDiskInterface()
-		system, declared := SpectrumDiskSystem(descriptor)
+		systems := SpectrumDiskSystems(descriptor)
 		if contract.ID == spectrumDisk.ID && contract.Major == int64(spectrumDisk.Major) &&
-			contract.Minor == int64(spectrumDisk.Minor) && declared {
-			// The library holds the system's .trd and .scl, or .dsk, images;
+			contract.Minor == int64(spectrumDisk.Minor) && len(systems) != 0 {
+			// The library holds each system's .trd and .scl, or .dsk, images;
 			// the host converts one to the unit's raw track image when it is
 			// inserted.
 			unit := SpectrumDiskUnit
 			format := "spectrum-disk-trdos"
-			if system == spectrumdisks.Plus3 {
+			if len(systems) == 2 {
+				format = "spectrum-disk"
+			} else if systems[0] == spectrumdisks.Plus3 {
 				format = "spectrum-disk-plus3"
+			}
+			var extensions []string
+			for _, system := range systems {
+				extensions = append(extensions, system.Extensions()...)
 			}
 			result = append(result, CoreMediaCapability{Role: DiskRole, Format: format,
 				MinBytes: 1, MaxBytes: SpectrumDiskImageMaxBytes, Interface: spectrumDisk,
-				Transport: ComputerMediaTransport, Unit: &unit, Extensions: system.Extensions()})
+				Transport: ComputerMediaTransport, Unit: &unit, Extensions: extensions})
 		}
 		zx81 := Zx81TapeInterface()
 		if contract.ID == zx81.ID && contract.Major == int64(zx81.Major) && contract.Minor == int64(zx81.Minor) {
 			unit := Zx81TapeUnit
 			format, extensions := "zx81-p", []string{".p"}
-			// Named exception (docs/core-packages.md): fes.media.zx81-tape
-			// 1.0 carries no image format, so the ZX80 is known by core id
-			// until the ZX81 shell is rebuilt with a declared format.
-			if descriptor.Core.ID == "fes.zx80" {
+			// The family core runs the ZX80 too. Named exception
+			// (docs/core-packages.md): fes.media.zx81-tape 1.0 carries no
+			// image format, so an installed ZX80-only core is known by id.
+			if DeclaresMachineModel(descriptor) {
+				extensions = append(extensions, ".o")
+			} else if descriptor.Core.ID == "fes.zx80" {
 				format, extensions = "zx80-o", []string{".o"}
 			}
 			result = append(result, CoreMediaCapability{Role: CassetteRole, Format: format,
@@ -589,8 +602,8 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 // Zx81TapeMaxBytesFor binds the declared limit to the known DE25 BRAM target;
 // other implementations retain the shared computer ABI's full-size window.
 // Named exception (docs/core-packages.md): the tape interface declares no
-// size, so the DE25 limit is keyed by core id until the ZX81 shell is rebuilt
-// with a declared one.
+// size, so the DE25 limit is keyed by core id. Installed packages of the
+// retired single-machine cores keep theirs.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
 	de25 := descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS"
 	if de25 && descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" && descriptor.Core.ID == "fes.zx81" {

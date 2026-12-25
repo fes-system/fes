@@ -35,7 +35,7 @@ module expansion_machine #(
     assign io_addr = bus_addr;
     assign io_data = bus_wdata;
     zx81_machine #(.EXTERNAL_RAM(1), .FIRMWARE_INIT(FIRMWARE_INIT)) machine (
-        .clk_sys(clk_sys), .reset(reset), .keyboard(keyboard),
+        .clk_sys(clk_sys), .reset(reset), .model(2'd0), .ram_16k(1'b0), .keyboard(keyboard),
         .rom_address(), .external_rom_data(8'd0),
         .tape_ready(tape_ready), .tape_size(tape_size), .tape_data(tape_data),
         .tape_addr_out(tape_addr_out), .tape_busy(tape_busy),

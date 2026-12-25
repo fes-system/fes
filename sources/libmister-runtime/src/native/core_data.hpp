@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "libmister-runtime/runtime.h"
-#include "native/pc386_machine.hpp"
-#include "native/pcxt_machine.hpp"
+#include "native/machine_record.hpp"
 #include <memory>
 namespace mister {
 namespace native {

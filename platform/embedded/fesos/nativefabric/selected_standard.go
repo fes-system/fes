@@ -605,8 +605,8 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 			tape = zxrs
 			media0Fmt = unit0Fmt
 		case packagestore.SpectrumDiskFormat:
-			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) && d.Core.ID != "fes.spectrum-plus3" {
-				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires fes.spectrum-plus3")
+			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires a declared Spectrum disk unit")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt

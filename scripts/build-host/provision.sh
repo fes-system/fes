@@ -20,6 +20,12 @@ base() {
     strace binutils mtools yosys ripgrep jq git curl rsync tmux python3 python3-venv \
     libtcmalloc-minimal4 libncurses6 libxtst6 libxi6 libfreetype6 libsm6 libxrender1 \
     libglib2.0-0 libxext6 libx11-6 locales ca-certificates ufw unattended-upgrades
+  # What `make toolchain-check` asks for on top of those, to build the pinned Yosys here.
+  apt-get install -y \
+    build-essential ninja-build perl pkg-config python3-dev libboost-dev \
+    libboost-filesystem-dev libboost-iostreams-dev libboost-program-options-dev \
+    libboost-thread-dev libeigen3-dev libffi-dev libftdi1-dev liblzma-dev \
+    libreadline-dev libusb-1.0-0-dev tcl-dev
   locale-gen en_US.UTF-8
 
   id "$BUILD_USER" >/dev/null 2>&1 || adduser --disabled-password --gecos "" "$BUILD_USER"

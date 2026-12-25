@@ -168,6 +168,7 @@ func winToolbarButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"hw-bt", "Bluetooth"},
 			{"hw-hdmi", "HDMI"},
+			{"hw-audio", "Audio"},
 			{"hw-usb", "USB/Input"},
 			{"hw-refresh", "Refresh"},
 		}
@@ -278,6 +279,13 @@ func hardwareActionButtons(w *desktopWindow, writable bool) []desktopButton {
 		defs = [][2]string{
 			{"hw-hdmi-pattern", "Test Pattern"},
 			{"hw-hdmi-reinit", "Reinit HDMI"},
+		}
+	case "audio":
+		defs = [][2]string{
+			{"hw-audio-left", "Test Left"},
+			{"hw-audio-right", "Test Right"},
+			{"hw-audio-both", "Test Both"},
+			{"hw-audio-sweep", "L/R Sweep"},
 		}
 	case "usb":
 		defs = [][2]string{
@@ -1214,10 +1222,20 @@ func (a *App) runWindowButtonLocked(w *desktopWindow, btnID string, now time.Tim
 		a.loadHardwareTabLocked(w.ID, "bt")
 	case "hw-hdmi":
 		a.loadHardwareTabLocked(w.ID, "hdmi")
+	case "hw-audio":
+		a.loadHardwareTabLocked(w.ID, "audio")
 	case "hw-usb":
 		a.loadHardwareTabLocked(w.ID, "usb")
 	case "hw-refresh":
 		a.loadHardwareTabLocked(w.ID, w.Tab)
+	case "hw-audio-left":
+		a.runHardwareExecLocked(w.ID, "audio test left", now)
+	case "hw-audio-right":
+		a.runHardwareExecLocked(w.ID, "audio test right", now)
+	case "hw-audio-both":
+		a.runHardwareExecLocked(w.ID, "audio test both", now)
+	case "hw-audio-sweep":
+		a.runHardwareExecLocked(w.ID, "audio test sweep", now)
 	case "hw-usb-eject":
 		a.runHardwareExecLocked(w.ID, "usb eject", now)
 	case "hw-bt-pair":

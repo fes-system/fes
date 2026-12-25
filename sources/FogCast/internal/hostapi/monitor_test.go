@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -106,11 +109,11 @@ func TestMonitorHandlerAssetsHeadersAndLoopbackGuard(t *testing.T) {
 	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("nosniff = %q", got)
 	}
-	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") {
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") || !strings.Contains(got, "worker-src 'self'") || !strings.Contains(got, "img-src 'self' data: blob: http: https:") || !strings.Contains(got, "connect-src 'self' http: https:") {
 		t.Fatalf("csp = %q", got)
 	}
 	body := rec.Body.String()
-	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", `id="dock"`, `option value="auto" selected`} {
+	for _, token := range []string{"/monitor/assets/monitor.css", "/monitor/assets/monitor.js", "modeSelect", "metersAllBtn", "showAllBtn", "addDirectBtn", "directKitPanel", "directKitForm", "directKitUrl", "directKitToken", `id="dock"`, `option value="auto" selected`} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("monitor HTML missing %q", token)
 		}
@@ -325,6 +328,41 @@ func TestMonitorPassesOnAQuietKit(t *testing.T) {
 		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != want.status || !strings.Contains(rec.Body.String(), want.text) {
 			t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// The page is part of fogcast-kit, and the system image build refuses every file
+// with text such as "token =" in it, because that could be a secret. The page's
+// own code must not look like one, and a real one in it must still be found.
+func TestMonitorPageAndTheImageSecretScan(t *testing.T) {
+	scanner, err := filepath.Abs("../../../../image/scripts/scan-target-image-secrets.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan := func(root string) (string, error) {
+		out, err := exec.Command("sh", scanner, root).CombinedOutput()
+		return string(out), err
+	}
+	if out, err := scan("monitorassets"); err != nil {
+		t.Fatalf("the image build would refuse the page: %v\n%s", err, out)
+	}
+	page, err := os.ReadFile("monitorassets/monitor.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const place = "function directKit("
+	for _, secret := range []string{`const token = "made-up-value";`, `  api_key: "made-up-value",`} {
+		planted := strings.Replace(string(page), place, secret+"\n"+place, 1)
+		if planted == string(page) {
+			t.Fatalf("%q is no longer in the page", place)
+		}
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "monitor.js"), []byte(planted), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := scan(root); err == nil || !strings.Contains(out, "secret assignment found") {
+			t.Fatalf("a secret in the page was not found: %v\n%s", err, out)
 		}
 	}
 }

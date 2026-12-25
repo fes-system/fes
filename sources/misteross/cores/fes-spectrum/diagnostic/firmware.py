@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open ZX Spectrum diagnostic firmware (16, 32, 48 or 64 KiB) and a PZX tape.
+"""Open ZX Spectrum diagnostic firmware (160 KiB) and a PZX tape.
 
 Nothing here is derived from a Sinclair or Amstrad ROM. Hand-assembled; the
 program at $0100:
@@ -19,8 +19,8 @@ program at $0100:
   - loops reading the keyboard A row, the Kempston port, probe socket 1's id
     and its scratch register into $8001-$8004. The probe ports use high byte
     $80: on 128K-class models a low port with A15 and A1 clear is $7FFD.
-The last 16 KiB page of a larger image repeats the first, so every ROM page
-selection reaches the same program. The 48 KiB Pentagon image's third page
+The image repeats the program in every 16 KiB page, so every ROM page
+selection of every model reaches it, except in the last, which
 stands in for TR-DOS, which the Pentagon pages in at reset: it selects 48
 BASIC and jumps to $0000 through RAM, which pages TR-DOS out as TR-DOS's own
 exit does.
@@ -226,12 +226,12 @@ def main() -> None:
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     rom = page(visible_tape_program()) if args.visible_tape_result else page()
-    for size in (16, 32, 48, 64):
-        image = rom * 2 + dos_page() if size == 48 else rom * (size // 16)
-        suffix = "" if size == 16 else f"-{size}k"
-        (args.output_dir / f"firmware{suffix}.hex").write_text(
-            "\n".join(f"{byte:02x}" for byte in image) + "\n", encoding="ascii")
-        (args.output_dir / f"firmware{suffix}.rom").write_bytes(image)
+    # The core's image: a page for the 48K, two for the 128K, four for the
+    # +2A/+3 and three for the Pentagon.
+    image = rom * 9 + dos_page()
+    (args.output_dir / "firmware.hex").write_text(
+        "\n".join(f"{byte:02x}" for byte in image) + "\n", encoding="ascii")
+    (args.output_dir / "firmware.rom").write_bytes(image)
     (args.output_dir / "tape.pzx").write_bytes(TAPE)
 
 

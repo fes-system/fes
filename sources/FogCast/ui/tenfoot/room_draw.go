@@ -544,6 +544,8 @@ func drawRoomError(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture, 
 func roomErrorHint(room RoomSnapshot, kind InputKind) string {
 	back := backWord(kind)
 	switch {
+	case room.HomeRetry > 0 && room.Setup:
+		return fmt.Sprintf("This step reopens by itself shortly (try %d of %d). %s reopens it now.", room.HomeRetry, homeAutoReopenMax, back)
 	case room.HomeRetry > 0:
 		return fmt.Sprintf("Home reopens by itself shortly (try %d of %d). %s reopens it now.", room.HomeRetry, homeAutoReopenMax, back)
 	case room.ErrHome:

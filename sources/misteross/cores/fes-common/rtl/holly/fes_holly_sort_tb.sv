@@ -56,24 +56,28 @@ module fes_holly_sort_tb;
     wire [4:0] unused_shadow_lookup_index;
     wire unused_shadow_command_valid;
     wire [1:0] unused_shadow_command;
+    wire unused_depth_narrow, unused_depth_nonzero;
     wire unused_caption_begin_valid, unused_caption_anchor_second, unused_caption_point_vq;
     wire unused_caption_vq_clamp_u, unused_caption_word_valid, unused_caption_constant, unused_caption_hazard;
     wire [31:0] unused_caption_word_data;
     wire [2:0] unused_caption_size_u, unused_caption_size_v;
     wire unused_color_clamp;
+    wire [1:0] unused_omitted_rows;
     fes_holly_region #(.TAG_LANES(4)) dut(
+        .discard_parity(2'b00), .omitted_rows(unused_omitted_rows),
         .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
         .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
         .shadow_command_ready(1'b1), .shadow_lookup_en(unused_shadow_lookup_en), .shadow_lookup_index(unused_shadow_lookup_index),
         .modifier_draw(unused_modifier_draw), .modifier_or(unused_modifier_or), .shadow_receiver(unused_shadow_receiver), .shadow_command_valid(unused_shadow_command_valid), .shadow_command(unused_shadow_command),
+        .depth_narrow(unused_depth_narrow), .depth_nonzero(unused_depth_nonzero),
         .caption_enable(1'b0), .caption_allow_vq(1'b0), .caption_begin_ready(1'b1),
         .caption_begin_valid(unused_caption_begin_valid), .caption_anchor_second(unused_caption_anchor_second), .caption_point_vq(unused_caption_point_vq), .caption_vq_clamp_u(unused_caption_vq_clamp_u),
         .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
         .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
         .stride_32(5'd0),
-        .clamp_supported(1'b1), .color_clamp(unused_color_clamp), .regular_bilinear(unused_regular_bilinear),
+        .full_color_range(1'b1), .clamp_supported(1'b1), .color_clamp(unused_color_clamp), .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
-        .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
+        .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0),
         .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
                          .wide_coordinates(unused_wide),
                          .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve, .primitive_tag, .raster_idle(1'b1), .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .background_tag(27'd0), .background_depth(32'd0), .*);
@@ -85,7 +89,8 @@ module fes_holly_sort_tb;
         end
     end
     task automatic run(input bit type_two, tile_presort, global_presort, sorted);
-        int emitted, expected;
+        int emitted, expected, first;
+        first = !sorted && ram[128][31:29] == 0 ? 1 : 0;
         six_words = type_two;
         feed_presort = global_presort;
         ram[0] = {1'b1,1'b0,tile_presort,29'd0};
@@ -96,7 +101,7 @@ module fes_holly_sort_tb;
         while (!done) begin
             if (draw && accepted) begin
                 // Triangle pairs have equal depth and retain submission order.
-                expected = sorted ? COUNT-2-(emitted & ~1)+(emitted & 1) : emitted;
+                expected = sorted ? COUNT-2-(emitted & ~1)+(emitted & 1) : emitted + first;
                 assert (material[51:20] == 32'(expected))
                     else $fatal(1,"triangle %0d got %0d expected %0d",emitted,material[51:20],expected);
                 assert (sorted_translucent == sorted);
@@ -104,7 +109,7 @@ module fes_holly_sort_tb;
             end
             @(negedge clk);
         end
-        assert (emitted == COUNT);
+        assert (emitted == COUNT-first);
         @(negedge clk);
     endtask
     task automatic check_opaque_spans(input int pattern);
@@ -156,6 +161,8 @@ module fes_holly_sort_tb;
         end
         ram[64+COUNT] = 32'hf0000000;
         @(negedge clk); reset = 0;
+        // The same NEVER strip is sorted in one tile and skipped in another.
+        ram[128] = 32'h08800000;
         run(1,0,1,1);
         run(1,1,0,0);
         // A regular type-one header must never read the following word
@@ -163,6 +170,7 @@ module fes_holly_sort_tb;
         ram[5] = 32'h100;
         run(0,1,0,1);
         run(0,0,1,0);
+        ram[128] = 32'hc8800000;
         ram[5] = 32'h80000000;
         $display("Translucent tile sort, equal-depth order, batch continuation and presort PASS");
         // Exercise empty tiles, row boundaries, 1,024 one-pixel runs, holes,

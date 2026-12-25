@@ -14,6 +14,10 @@ interconnect, and carries the shell's machine reset to the status reader.
 
 The HPS cannot read or write this memory, so a core whose host loads files
 straight into DDRAM may not opt in.
+
+The memory brings a second clock pin with it, its own 166.67 MHz reference.
+Where that takes the core's `pll` closer to its clocks than the board's 50 MHz
+(build.core_clocks), the conduit carries it to emu and the PLL runs from it.
 """
 from __future__ import annotations
 
@@ -30,16 +34,8 @@ SHELL = BOARD + "mister_shell/"
 #   memory = "fpga"   the board's 1 GiB of LPDDR4 on the FPGA's own pins
 #   clock = N         the core PLL output that is DDRAM_CLK; the memory
 #                     controller's port runs on it, so it is never retuned
-#   single_pll_ppm = N  optional: build the core's pll as one IOPLL, with every
-#                     output within N ppm of the core's own setting
-# One IOPLL has half the clock uncertainty of the shell's two-stage plan (0.070
-# ns against 0.140), and the controller's own hold limit in the DDRAM_CLK
-# domain leaves no room for the difference. Only a review can say that a core
-# runs right that far off its clock, so the shell never chooses it by itself.
 TABLE = "fes/ddram.toml"
 KEYS = {"version", "memory", "clock"}
-SINGLE_PLL = "single_pll_ppm"
-SINGLE_PLL_MAX_PPM = 1000
 RTL = "fes_mister_lpddr.v"
 BOARD_RTL = "fes_mister_lpddr_board.v"
 CALIBRATION_RTL = "fes_mister_lpddr_calibration.v"
@@ -62,6 +58,14 @@ CONDUIT = (("clk", "Output", 1), ("calibrated", "Input", 1), ("controller_ready"
            ("arvalid", "Output", 1), ("arready", "Input", 1), ("araddr", "Output", 30), ("arlen", "Output", 8),
            ("rvalid", "Input", 1), ("rready", "Output", 1), ("rdata", "Input", 256))
 PINS = ("CS_n", "CA", "CKE", "DQ", "DQS", "DQS_n", "DM", "CK", "CK_n", "RESET_n", "RZQ", "REFCLK_p")
+# The memory's reference, a clock of the board on a pin of its own. It is on
+# the conduit only when the core's `pll` runs from it: emu then has the input
+# REFERENCE_PORT, and the PLL's instance takes that in place of CLK_50M.
+REFERENCE_HZ = 500_000_000 / 3
+REFERENCE_PIN = "LPDDR4B_REFCLK_p"
+REFERENCE_CONDUIT = ("refclk", "Input", 1)
+REFERENCE_PORT = "FES_FPGA_DDR_REFCLK"
+EMU_PORTS = "port/sys/emu_ports.vh"
 
 
 def table(tree):
@@ -76,8 +80,8 @@ def table(tree):
         values = tomllib.loads(data.decode())
     except (UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         raise ValueError(f"{TABLE}: {error}") from error
-    if set(values) - {SINGLE_PLL} != KEYS:
-        raise ValueError(f"{TABLE} has the keys {', '.join(sorted(KEYS))} and may have {SINGLE_PLL}")
+    if set(values) != KEYS:
+        raise ValueError(f"{TABLE} has the keys {', '.join(sorted(KEYS))}")
     for name in sorted(set(values) - {"memory"}):
         if isinstance(values[name], bool) or not isinstance(values[name], int):
             raise ValueError(f"{TABLE}: {name} is a whole number")
@@ -87,8 +91,6 @@ def table(tree):
         raise ValueError(f'{TABLE}: memory is "fpga"; a port without this file has the HPS DDR window')
     if values["clock"] < 0:
         raise ValueError(f"{TABLE}: clock is a core PLL output index")
-    if not 0 < values.get(SINGLE_PLL, 1) <= SINGLE_PLL_MAX_PPM:
-        raise ValueError(f"{TABLE}: {SINGLE_PLL} is 1 to {SINGLE_PLL_MAX_PPM}")
     return data, values
 
 
@@ -125,11 +127,28 @@ def between(text, first, last):
 
 
 # ------------------------------------------------------------ the component
-def shell_rtl(source):
+def conduit(reference):
+    """The conduit's signals, with the memory's reference when the core's `pll` runs from it."""
+    return CONDUIT + ((REFERENCE_CONDUIT,) if reference else ())
+
+
+def pll_on_reference(files, module):
+    """The port's files with the one instance of its generated PLL on REFERENCE_PORT, an input of emu."""
+    instance = re.compile(rb"(\b" + module.encode() + rb"\s+\w+\s*\([^;]*?\.\s*refclk\s*\(\s*)CLK_50M(\s*\))")
+    changed = {name: (kind, instance.sub(rb"\1" + REFERENCE_PORT.encode() + rb"\2", data))
+               for name, (kind, data) in files.items() if re.search(rb"\bmodule\s+emu\b", data) and instance.search(data)}
+    if len(changed) != 1:
+        raise ValueError("the core's pll runs from the FPGA memory's reference, so its instance must be in emu, "
+                         "with .refclk(CLK_50M)")
+    return {**files, **changed}
+
+
+def shell_rtl(source, reference=False):
     """fes_de25_mister_shell.v with the core's DDRAM on the fpga_ddr conduit."""
     text = source.decode()
     ports = "".join(f",\n    {'input' if direction == 'Input' else 'output'} wire "
-                    f"{f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name}" for name, direction, width in CONDUIT)
+                    f"{f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name}"
+                    for name, direction, width in conduit(reference))
     text = replace_once(text, "    inout wire [15:0] dram_dq\n);", "    inout wire [15:0] dram_dq" + ports + "\n);")
     old = between(text, "    wire ddram_flush, ddram_flushing,", "    fes_mister_window window (\n")
     core = between(old, "        .ddram_clk(ddram_clk)", ".ddram_we(ddram_we),\n")
@@ -153,10 +172,13 @@ def shell_rtl(source):
         "        .wdata_valid(1'b0), .wdata(128'd0), .wdata_be(16'd0), .wdata_pop(),\n"
         "        .rdata_push(), .rdata_mask(), .rdata(),\n"))
     text = replace_once(text, "        .idle(window_idle)\n", "        .idle(window_master_idle)\n")
+    if reference:
+        text = replace_once(text, "        .CLK_50M(machine_clk),",
+                            f"        .CLK_50M(machine_clk), .{REFERENCE_PORT}(fpga_ddr_refclk),")
     return text.encode()
 
 
-def component(template):
+def component(template, reference=False):
     """The component's _hw.tcl with fes_mister_lpddr.v and the fpga_ddr conduit."""
     template = replace_once(template, " fes_mister_ddram.v fes_mister_window.v\n",
                             f" {RTL} fes_mister_window.v\n")
@@ -164,15 +186,19 @@ def component(template):
                        "# manager in the core's DDRAM_CLK, wired to the controller in the board top.\n"
                        "add_interface fpga_ddr conduit end\n" +
                        "".join(f"add_interface_port fpga_ddr fpga_ddr_{name} {name} {direction} {width}\n"
-                               for name, direction, width in CONDUIT))
+                               for name, direction, width in conduit(reference)))
 
 
-def component_files(files, sources):
+def component_files(files, sources, reference=False):
     """The component's files of an opted-in port, from every other port's."""
     del files["fes_mister_ddram.v"]
     files[RTL] = sources[SHELL + RTL]
-    files["fes_de25_mister_shell.v"] = shell_rtl(files["fes_de25_mister_shell.v"])
-    files["fes_de25_mister_shell_hw.tcl"] = component(files["fes_de25_mister_shell_hw.tcl"].decode()).encode()
+    files["fes_de25_mister_shell.v"] = shell_rtl(files["fes_de25_mister_shell.v"], reference)
+    files["fes_de25_mister_shell_hw.tcl"] = component(files["fes_de25_mister_shell_hw.tcl"].decode(), reference).encode()
+    if reference:
+        clock = "input         CLK_50M,\r\n"
+        files[EMU_PORTS] = replace_once(files[EMU_PORTS].decode(), clock,
+                                        clock + f"input         {REFERENCE_PORT},\r\n").encode()
     return files
 
 
@@ -187,12 +213,13 @@ def board_script(script):
     return script
 
 
-def board_top(top):
+def board_top(top, reference=False):
     """The board top with the memory, its pins and its calibration status reader."""
     top = replace_once(top, "//`define ENABLE_LPDDR4B", "`define ENABLE_LPDDR4B")
     wires = "".join(f"wire {f'[{width - 1}:0] ' if width > 1 else ''}fpga_ddr_{name};\n" for name, _, width in CONDUIT)
     top = replace_once(top, "qsys_top soc_inst (\n", wires + "qsys_top soc_inst (\n" + "".join(
-        f".fes_scanout_fpga_ddr_{name}(fpga_ddr_{name}),\n" for name, _, _ in CONDUIT))
+        f".fes_scanout_fpga_ddr_{name}(fpga_ddr_{name}),\n" for name, _, _ in CONDUIT) +
+        (f".fes_scanout_fpga_ddr_{REFERENCE_CONDUIT[0]}({REFERENCE_PIN}),\n" if reference else ""))
     if top.count("endmodule") != 1:
         raise ValueError("FPGA DDR patch anchor changed: endmodule")
     ports = [".clock50(CLOCK1_50)", ".ninit_done(ninit_done)", ".ddram_clk(fpga_ddr_clk)"]
@@ -247,7 +274,7 @@ def integrate(spec, sources, archive, output, *, ramtest, hps, sha, staged_sourc
     script_path, top_path, qsf_path = (project / name for name in
                                        ("integrate-mailbox.tcl", "golden_top.v", "golden_top.qsf"))
     script_path.write_text(board_script(script_path.read_text()))
-    top_path.write_text(board_top(top_path.read_text()))
+    top_path.write_text(board_top(top_path.read_text(), spec.FPGA_DDR_REFERENCE))
     qsf = qsf_path.read_text()
     if not all(re.search(rf"(?m)^\s*set_location_assignment\s+\S+\s+-to\s+LPDDR4B_{pin}(?:\[0\])?\s*$", qsf)
                for pin in PINS):

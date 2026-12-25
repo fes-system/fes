@@ -26,7 +26,7 @@
 #include "native/fes_gp.hpp"
 #include "native/pc386_machine.hpp"
 #include "native/generated/fes_pc386_mpu401.hpp"
-#include "native/pcxt_machine.hpp"
+#include "native/machine_record.hpp"
 #include "native/generated/fes_gp.hpp"
 #include "native/generated/fes_simple_computer.hpp"
 #include "native/generated/fes_application.hpp"
@@ -762,8 +762,7 @@ Error NativeHardware::FlushSave()
 				active_context_, Deadline(clock_, timeouts_.core_io_ms), &core_snapshot_);
 		const std::size_t words = durable_data_.game_id.empty() ?
 			generated::FesGpPongProgressWordCount :
-			durable_data_.layout.id == generated::FesComputerInterfacePcxtMachineID ?
-			generated::FesComputerPcxtMachineWordCount : generated::FesComputerPc386MachineWordCount;
+			FindMachineRecord(durable_data_.layout.id)->word_count;
 		if (error.ok() && core_snapshot_.size() != words)
 			error = {ErrorCode::save_failed, "incomplete core-data snapshot", "core_data"};
 		if (error.ok()) {
@@ -1267,15 +1266,20 @@ Error NativeHardware::UpdateCoreSettings(const std::string& path, const std::str
 	if (!admitted->data_file_)
 		return {
 			ErrorCode::unsupported_interface, "package has no persistent settings", "core_data"};
-	const bool machine = update.pc386 || update.pcxt;
+	const bool machine = update.pc386 || update.pcxt || update.model;
 	if (machine != !data.game_id.empty() ||
 		(update.pc386 && data.layout.id != generated::FesComputerInterfacePc386MachineID) ||
-		(update.pcxt && data.layout.id != generated::FesComputerInterfacePcxtMachineID))
+		(update.pcxt && data.layout.id != generated::FesComputerInterfacePcxtMachineID) ||
+		(update.model && data.layout.id != generated::FesComputerInterfaceMachineModelID))
 		return {ErrorCode::invalid_request, "settings do not match the package's layout", "request"};
 	if (update.pcxt) {
 		data.words = {update.pcxt_machine.video_card, update.pcxt_machine.mono_tint, 0, 0};
 		if (!ValidPcxtMachine(data.words))
 			return {ErrorCode::invalid_request, "invalid pcxt machine settings", "request"};
+	} else if (update.model) {
+		data.words = {update.machine_model.model, update.machine_model.memory, 0, 0};
+		if (!ValidMachineModel(data.words))
+			return {ErrorCode::invalid_request, "invalid machine model settings", "request"};
 	} else if (update.pc386) {
 		// Settings for the next launch; the machine's CMOS words stay.
 		const Pc386MachineSettings& m = update.machine;
@@ -1720,6 +1724,7 @@ Capabilities NativeHardware::capabilities() const
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePersistenceWordsID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePc386MachineID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfacePcxtMachineID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMachineModelID, 1, 0});
 		computer_11.interfaces.push_back({generated::FesComputerInterfaceKeyboardEventsID,
 			generated::FesComputerInterfaceKeyboardEventsMajor,
 			generated::FesComputerInterfaceKeyboardEventsMinor});
@@ -4222,6 +4227,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
  if(result.error.ok()){
   menu_directory_=directory;menu_package_id_=id;
   menu_underflow_streak_=0;menu_reactivations_=0;menu_reactivation_window_start_=0;
+  menu_seen_good_=false;
   // A new configuration is a new display: forget what the old one was
   // failing with. The program itself set the settle deadline.
   menu_health_budget_logged_=false;menu_health_reactivated_for_.clear();
@@ -4232,6 +4238,7 @@ HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory
 }
 HardwareResult NativeHardware::LoadIdle()
 {
+ menu_seen_good_=false;
  if(!menu_directory_.empty()) {
   std::unique_ptr<AdmittedCorePackage> package;Error error=AdmitCorePackage(menu_directory_,menu_package_id_,&package);
   HardwareResult result;
@@ -4508,6 +4515,7 @@ Error NativeHardware::CheckIdleDisplayHealth()
  menu_status_.live=live;menu_health_sequence_mismatch_=mismatch;menu_health_sampled_=true;
  if(changed)LogIdleDisplayLive(live);
  if(lost.empty()) {
+  NoteMenuGood();
   // A healthy read ends every streak and clears the latch, so a loss that
   // really does come back is treated as new.
   menu_health_budget_logged_=false;menu_health_settling_.clear();
@@ -4565,9 +4573,16 @@ bool NativeHardware::IdleDisplayHealthDue() const
   return false;
  return !menu_health_checked_||clock_.NowMs()-menu_health_checked_at_>=kMenuHealthIntervalMs;
 }
+void NativeHardware::NoteMenuGood()
+{
+ menu_good_until_=clock_.NowMs();
+ if(!menu_seen_good_){menu_seen_good_=true;menu_good_since_=menu_good_until_;}
+}
 bool NativeHardware::MenuReactivationAllowed()
 {
  const auto now=clock_.NowMs();
+ if(platform_==NativePlatform::de25_nano&&menu_seen_good_&&menu_good_until_-menu_good_since_>=kMenuSteadyMs)
+  menu_reactivation_window_start_=0;
  if(menu_reactivation_window_start_==0||now-menu_reactivation_window_start_>=kMenuReactivationWindowMs){
   menu_reactivation_window_start_=now;menu_reactivations_=0;
  }
@@ -4889,6 +4904,7 @@ Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& 
    menu_slot_=slot;menu_status_.displayed_sequence=sequence;menu_status_.underflows=delta;info.underflows=delta;
    menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
    if(draw.blit)menu_status_.blitted=true;
+   NoteMenuGood();
    info.clean_us=micros(clean_start,blit_start);info.blit_us=micros(blit_start,submit_start);
    info.submit_us=micros(submit_start,wait_start);
    info.scanout_wait_us=micros(wait_start,Steady::now());

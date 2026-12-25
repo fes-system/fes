@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -201,13 +202,13 @@ func TestBootTicketRewriteFailurePreservesDurableConfirmation(t *testing.T) {
 	if err := os.WriteFile(ticketPath, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// The state temp file syncs once. Later boot.json temp files fail the way
+	// The state file is written. Later boot.json temp files fail the way
 	// a full FAT fails CreateTemp's successor: the rename never happens.
-	tempWrites := 0
+	tempFiles := map[string]bool{}
 	s.syncFile = func(f *os.File) error {
 		if strings.Contains(f.Name(), ".write-") {
-			tempWrites++
-			if tempWrites > 1 {
+			tempFiles[f.Name()] = true
+			if len(tempFiles) > 1 {
 				return unix.ENOSPC
 			}
 		}
@@ -247,6 +248,30 @@ func TestBootTicketRewriteFailurePreservesDurableConfirmation(t *testing.T) {
 	var ticket bootTicket
 	if err = json.Unmarshal(raw, &ticket); err != nil || ticket.Trial || ticket.BootID != "boot-a" || ticket.ImageSHA256 != m.ImageSHA256 {
 		t.Fatalf("repaired ticket = %s %v", raw, err)
+	}
+}
+
+func TestAtomicWriteSyncsTheFileAgainUnderItsFinalName(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var seen []string
+	look := func() {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, string(body))
+	}
+	syncFile := func(f *os.File) error { look(); return f.Sync() }
+	syncDirectory := func(dir string) error { look(); return syncDir(dir) }
+	if err := atomicWriteWithSync(path, []byte("new"), syncFile, syncDirectory); err != nil {
+		t.Fatal(err)
+	}
+	// Before the rename, after it, and the directory last.
+	if want := []string{"old", "new", "new"}; !slices.Equal(seen, want) {
+		t.Fatalf("contents at each sync = %q, want %q", seen, want)
 	}
 }
 

@@ -137,6 +137,36 @@ class BundleTest(unittest.TestCase):
                 self.assertEqual(command[command.index("--gpu-router") + 1], "CUDA")
                 self.assertIn('options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]', command[2])
 
+    def test_de25_cpu_only_host_uses_off_for_identity_and_build(self):
+        module = self.module()
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            env = {"PATH": temporary}
+            for core in ("fes.pc386", "fes.pcp5"):
+                recipe = module.recipe_for(core, board="de25-nano")
+                with self.subTest(core=core), patch.object(module, "authenticate_misteross_origin"), \
+                        patch.object(module.subprocess, "check_output", return_value=b"{}\n") as record, \
+                        patch.object(module.artifact_cache, "functional_key", return_value="k"), \
+                        patch.object(module.subprocess, "run") as build, \
+                        patch.object(module.Path, "is_file", return_value=False):
+                    module.canonical_package_record(source, recipe=recipe, env=env)
+                    module._build_package(source, recipe=recipe, env=env)
+                    for args in (record.call_args.args[0], build.call_args.args[0]):
+                        self.assertEqual(args[args.index("--gpu-router") + 1], "OFF")
+                self.assertEqual(module._yosys_quartus_gpu_router({"FES_GPU_ROUTER": "OFF"}, recipe), "OFF")
+
+    def test_de25_pcp5_prepares_fes_rom_pair_before_sealing(self):
+        module = self.module()
+        recipe = module.recipe_for("fes.pcp5", board="de25-nano")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            with patch.object(module.subprocess, "run") as run_mock:
+                module._build_package(source, recipe=recipe, env={})
+            firmware, producer = run_mock.call_args_list
+            self.assertEqual(firmware.args[0], [sys.executable, "cores/fes-pc386/firmware/fes_at/build.py",
+                                                "--rom", "--download"])
+            self.assertIn(recipe.producer_script, producer.args[0])
+
     def test_de10_pc386_build_prepares_fes_at_firmware(self):
         module = self.module()
         recipe = module.recipe_for("fes.pc386")
@@ -275,7 +305,7 @@ def create_build_record(root, repository, revision, tools, execution, **options)
                 "pfg": Path("/opt/quartus/bin/quartus_pfg"),
             }
             for env, expected_router in (
-                ({"PATH": "/usr/bin"}, "HIP"),
+                ({"FES_GPU_ROUTER": "HIP", "PATH": "/usr/bin"}, "HIP"),
                 ({"FES_GPU_ROUTER": "CUDA", "PATH": "/usr/bin"}, "CUDA"),
             ):
                 with self.subTest(router=expected_router), \

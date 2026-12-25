@@ -38,7 +38,7 @@ module fes_holly_texture_stream_tb;
     wire repeat_quad = dut.queue_pop && dut.footprints.reuse_last[dut.footprints.rd];
     wire queued_pair = dut.footprints.count == 2 && !dut.footprints.push &&
         dut.footprints.reuse_last[dut.footprints.rd] &&
-        dut.footprints.reuse_last[dut.footprints.rd + 2'd1];
+        dut.footprints.reuse_last[!dut.footprints.rd];
     int popped;
     always @(posedge clk) begin
         if (!active) popped <= 0;
@@ -92,6 +92,7 @@ module fes_holly_texture_stream_tb;
     fes_holly_texture dut (
 `ifdef FES_TEST_CITY_SAMPLER
         .bank_id(1'b0), .retiring(1'b0), .join_setup(1'b0),
+        .texture_offer(1'b0), .offer_tag('0),
         .width_base(4'd3+{1'b0,material[57:55]}), .height_base(4'd3+{1'b0,material[54:52]}),
         .vq_index_page(material[19:8]+12'd1),
         .interpolate_shade(packed_gouraud &&
@@ -663,7 +664,7 @@ module fes_holly_texture_stream_tb;
                 #1;
                 assert (!dut.footprint_hit && !dut.queue_pop && !dut.queue_full_quad && popped < SAMPLES-1);
                 assert (&dut.footprints.killed[dut.footprints.rd]);
-                assert (&dut.footprints.killed[dut.footprints.rd + 2'd1]);
+                assert (&dut.footprints.killed[!dut.footprints.rd]);
                 assert (expected[popped] != predict(weight_set[popped]));
                 assert (expected[popped+1] != predict(weight_set[popped+1]));
                 for (int n=popped; n<SAMPLES; n++) expected[n]=predict(weight_set[n]);
@@ -672,7 +673,7 @@ module fes_holly_texture_stream_tb;
                 test_invalidate = 0;
                 assert (!dut.footprint_valid);
                 assert (!dut.footprints.reuse_last[dut.footprints.rd]);
-                assert (!dut.footprints.reuse_last[dut.footprints.rd + 2'd1]);
+                assert (!dut.footprints.reuse_last[!dut.footprints.rd]);
             end
 `endif
             if (batch == 440) begin

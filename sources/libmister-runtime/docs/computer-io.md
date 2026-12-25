@@ -58,7 +58,8 @@ Firmware ROM packages activate through `load_rom_core`,
 `fes.fabric.firmware-upload` 1.0 passes `firmware_path` (the ROM source) in
 place of `programmed_path` on the first two: the runtime uploads it over
 opcodes 29..32 while execution is held, before any initial disk and before the
-release. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
+release. `load_rom_library_core` with `firmware_path` also takes the game's
+`ata_disk` and `floppies` (below), but not together with `initial_media`. ABI 1.0 has no core-scoped persistence interface; ABI 1.1
 adds `fes.persistence.words` for the pc386 machine record. An explicit writable
 Atari ST initial library disk or later library insertion supplies its disk
 persistence and changes the active persistence mode. The PC/XT floppy is
@@ -131,8 +132,9 @@ the seed is sent before Start.
 
 ## ATA hard disk
 
-A `load_library_core` of a package with `fes.media.ata-disk` may carry its
-game's disk; it requires `game_id`:
+A `load_library_core` of a package with `fes.media.ata-disk`, or its
+`load_rom_library_core` with an uploaded ROM, may carry its game's disk; it
+requires `game_id`:
 
 ```json
 {"protocol":2,"operation":"load_library_core","package_path":"/tmp/fogcast-development/core-packages/example","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","data_root":"/media/fat/fogcast/core-data","game_id":"ultima-vi","ata_disk":{"path":"/media/fat/fogcast/disk-images/a.img","size":2098688,"base_media_id":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","data_root":"/media/fat/fogcast/core-data/media","cylinders":4,"heads":16,"sectors_per_track":63}}
@@ -208,7 +210,7 @@ status reports that size as the minimum and the maximum. Since a disk fits eithe
 drive, two writable launch disks with one base digest are refused, as a live
 insert refuses a writable disk that is bound in the other drive.
 
-A `load_library_core` may carry launch disks, at most one per drive:
+The same two operations may carry launch disks, at most one per drive:
 
 ```json
 {"protocol":2,"operation":"load_library_core","package_path":"/tmp/fogcast-development/core-packages/example","package_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","data_root":"/media/fat/fogcast/core-data","game_id":"freedos","floppies":[{"unit":1,"path":"/media/fat/fogcast/disk-images/boot.img","size":1474560,"data_root":"/media/fat/fogcast/core-data/media","base_media_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"},{"unit":2,"path":"/media/fat/fogcast/disk-images/b.img","size":1228800,"data_root":"/media/fat/fogcast/core-data/media","base_media_id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","write_protected":true}]}
@@ -242,6 +244,28 @@ at; then Saved. A failed save returns `save_failed`; recovery resumes every
 loaded writable drive. `eject_media` on unit 1 or 2 saves and ejects that
 drive. Status lists units 1 and 2 with interface `fes.media.pc-floppy`,
 163,840 to 2,949,120 bytes (901,120 for an ADF drive) and 512-byte chunks.
+
+## ATAPI CD read-ahead and delay events
+
+The `fes.media.atapi-cd` service reads the disc image from the SD card. When a
+READ CD or READ CD MSF continues the previous one, a helper thread also reads
+the sectors after it: four more commands of the same size, 300 sectors at most.
+It only brings them into the page cache; each command still reads its own data.
+READ(10), a READ CD that does not continue the last one, CD-DA playback and a
+disc held in memory start no read-ahead.
+
+Three `runtime` diagnostic events report delays that can leave a core without
+disc data. Each has the longest delay (`max_us`), the number of delays since the
+last such event (`count`), and the `opcode` and `lba` of the longest one.
+
+| Event | Reported when |
+| --- | --- |
+| `atapi_cd.slow_poll` | one pass of the service took 100 ms or more |
+| `atapi_cd.late_worker` | the service ran 50 ms or more after its last pass |
+| `atapi_cd.slow_read_ahead` | one read-ahead sector took 100 ms or more (`opcode` 0) |
+
+An event of each kind is written at most every 5 s, only while the service is
+idle, and once more for any delay still pending when the service stops.
 
 ## Protocol 2 operations
 

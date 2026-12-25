@@ -67,6 +67,5 @@ module st_io_guest_sim_top (
     );
     // Simulation-only observability; no upstream CPU bytes are changed.
     assign cpu_fc = system.machine.cpu.fc;
-    assign debug_pc = {system.machine.cpu.cpu.excUnit.PcH,
-                       system.machine.cpu.cpu.excUnit.PcL};
+    assign debug_pc = system.machine.cpu.cpu.pc2;
 endmodule

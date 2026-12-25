@@ -16,7 +16,7 @@ module fes_dreamcast_menu_controller (
 );
     localparam logic [31:0] CONTROLLER_FUNCTION = 32'h01000000;
     localparam logic [767:0] DEVICE_DESCRIPTION = {
-        8'hff, 8'h00, "FES DE25 Controller           ",
+        8'hff, 8'h00, "Dreamcast Controller          ",
         "FES Dreamcast bring-up                                      ",
         16'hae01, 16'hf401
     };

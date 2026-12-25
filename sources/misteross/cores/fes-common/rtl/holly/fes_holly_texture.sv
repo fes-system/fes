@@ -1119,6 +1119,7 @@ module fes_holly_texture #(parameter bit TOKEN_MIP = 0) (
     logic [28:0] unused_second_address;
     logic [3:0][7:0] unused_stream_chroma;
     fes_holly_texture_cache cache (
+        .texture_offer(1'b0), .offer_tag('0),
         .dual_enable(1'b0), .second_ready(1'b0),
         .second_valid(unused_second_valid), .second_address(unused_second_address),
         .probe_enable(1'b0), .probe_grant(unused_probe_grant), .probe_hit(unused_probe_hit),

@@ -34,7 +34,7 @@ These are compiled into RBF bitstreams and sealed `.fcore` packages unless marke
 
 | Path | Component | Licence | Upstream | Used by |
 | --- | --- | --- | --- | --- |
-| `sources/misteross/cores/fes-common/rtl/fx68k` | FX68K 68000 (Jorge Cwik) | GPL-3.0-or-later | [ijor/fx68k](https://github.com/ijor/fx68k) `0602ee46` | Atari ST |
+| `sources/misteross/cores/fes-common/sim/m68000/vendor/singlesteptests` | SingleStepTests 68000 vectors (simulation-only test data) | MIT | [SingleStepTests/m68000](https://github.com/SingleStepTests/m68000) `64b25311` | 68000 tests; not in any package |
 | `sources/misteross/cores/fes-common/rtl/tv80` | TV80 Z80 (Guy Hutchison, after Daniel Wallner's T80) | MIT-style | OpenCores tv80 | Coleco, SMS |
 | `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
 | `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |

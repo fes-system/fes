@@ -1125,6 +1125,72 @@ func TestNonTrialSplashRepairFailureStaysOnStatus(t *testing.T) {
 	}
 }
 
+// The supervisor polls admission during a software switch. On a normal boot
+// the answer must not depend on the splash: a changed FAT copy stays as it is
+// until Status is read.
+func TestAdmissionBlockedLeavesTheSplashAloneOnANormalBoot(t *testing.T) {
+	s, m, n, c := fixture(t)
+	dir := t.TempDir()
+	idle, record, fat := filepath.Join(dir, "idle.rbf"), filepath.Join(dir, "build-inputs"), filepath.Join(dir, "fat.rbf")
+	want := writeImageSplash(t, idle, record, []byte("image splash"))
+	splash := appliancesplash.New(appliancesplash.Paths{Idle: idle, Record: record, FAT: fat, ReleaseRoot: releaseRoot(t, s, m.ImageSHA256)})
+	svc := applianceupdate.NewWithSplash(s, c, applianceupdate.BootIdentity{BootID: "boot-a", ImageSHA256: m.ImageSHA256}, nil, nil, splash)
+	ctx := context.Background()
+	if got := shaOf(t, fat); got != want {
+		t.Fatalf("startup published %s, want %s", got, want)
+	}
+	if err := os.WriteFile(fat, []byte("changed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	changed := shaOf(t, fat)
+	if svc.AdmissionBlocked(ctx) {
+		t.Fatal("a normal boot is blocked")
+	}
+	if got := shaOf(t, fat); got != changed {
+		t.Fatal("the admission answer touched the splash")
+	}
+	if _, err := svc.Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := shaOf(t, fat); got != want {
+		t.Fatal("Status no longer repairs the splash")
+	}
+	if err := s.Activate(n.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if !svc.AdmissionBlocked(ctx) {
+		t.Fatal("a pending image does not block")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if !svc.AdmissionBlocked(cancelled) {
+		t.Fatal("an unanswered question does not block")
+	}
+}
+
+func TestAdmissionBlockedFollowsATrialBoot(t *testing.T) {
+	s, _, n, c := fixture(t)
+	if err := s.Activate(n.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.BeginBoot("boot-a"); err != nil {
+		t.Fatal(err)
+	}
+	root := releaseRoot(t, s, n.ImageSHA256)
+	writeTrialTicket(t, root, "boot-a", n.ImageSHA256, true)
+	svc := applianceupdate.New(s, c, applianceupdate.BootIdentity{BootID: "boot-a", ImageSHA256: n.ImageSHA256, Trial: true}, nil, nil)
+	ctx := context.Background()
+	if !svc.AdmissionBlocked(ctx) {
+		t.Fatal("a trial boot is not blocked")
+	}
+	if err := svc.Confirm(ctx, "boot-a", n.ImageSHA256); err != nil {
+		t.Fatal(err)
+	}
+	if svc.AdmissionBlocked(ctx) {
+		t.Fatal("a confirmed boot stays blocked")
+	}
+}
+
 func TestFactoryFallbackRepublishesSplashFromTheRunningImage(t *testing.T) {
 	s, factory, next, c := fixture(t)
 	dir := t.TempDir()

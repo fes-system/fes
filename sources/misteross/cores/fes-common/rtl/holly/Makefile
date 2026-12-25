@@ -10,7 +10,7 @@ REGION_RTL := fes_holly_coords.sv fes_holly_page_epoch_table.sv fes_holly_batch_
 FRAME_RTL := $(REGION_RTL) fes_holly_bin.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset mate_q mate_qfifo quad_lod
+HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line modifier_roster isp_reset mate_q mate_qfifo quad_lod
 
 # The frame and raster consume the extra ports of the derived City sampler.
 # The stream bench exercises the stock texture interface separately.
@@ -29,6 +29,7 @@ test-mate_q: RTL := narrow_vote_pipe.sv
 
 test-bin: RTL := fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
+test-modifier_roster: RTL := fes_holly_modifier_roster.sv
 test-ta_float: RTL += fes_holly_coords.sv fes_holly_ta.sv
 
 $(addprefix test-,$(filter-out $(CITY_TESTS),$(HOLLY_TESTS))): test-%:
@@ -92,5 +93,5 @@ fit:
 	mkdir -p "$(BUILD)/fit"
 	cp $(RTL) $(addprefix $(TOP).,qpf qsf sdc) "$(BUILD)/fit"
 	cd "$(BUILD)/fit" && FES_QUARTUS_RUN_DIR="$(BUILD)/fit" \
-		python3 "$(QUARTUS_JOBS)" run --edition pro --label "$(TOP)" --cap-minutes 20 -- \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --stay --label "$(TOP)" --cap-minutes 20 -- \
 		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)

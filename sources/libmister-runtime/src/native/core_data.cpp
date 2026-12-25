@@ -16,11 +16,6 @@ namespace native {
 namespace {
 const std::string kLayout = "fes.pong.progress";
 const std::string kMachineLayout = generated::FesComputerInterfacePc386MachineID;
-const std::string kPcxtMachineLayout = generated::FesComputerInterfacePcxtMachineID;
-bool ValidGameMachine(const std::string& layout, const std::vector<std::uint16_t>& words)
-{
-	return layout == kPcxtMachineLayout ? ValidPcxtMachine(words) : ValidPc386Machine(words);
-}
 Error Bad(const char* text)
 {
 	return {ErrorCode::corrupt_data, text, "core_data"};
@@ -98,10 +93,11 @@ Error EncodeGameData(const CoreData& data, std::vector<unsigned char>* output)
 {
 	if (!ID(data.core_id) || !ValidLibraryGameID(data.game_id))
 		return Bad("invalid core-data identity");
-	if ((data.layout.id != kMachineLayout && data.layout.id != kPcxtMachineLayout) ||
+	const MachineRecord* record = FindMachineRecord(data.layout.id);
+	if (!record ||
 		data.layout.major != 1 || data.layout.minor != 0)
 		return Incompatible("unsupported core-data layout");
-	if (!ValidGameMachine(data.layout.id, data.words))
+	if (!record->valid(data.words))
 		return Bad("invalid machine record");
 	std::vector<unsigned char> bytes = {'F', 'E', 'S', 'G', 'A', 'M', 'E', '1'};
 	auto core = Hash(data.core_id.data(), data.core_id.size());
@@ -142,10 +138,9 @@ Error DecodeGameData(const std::vector<unsigned char>& bytes, const std::string&
 	const std::string layout(bytes.begin() + 80, bytes.begin() + 80 + length);
 	if (!ID(layout))
 		return Bad("invalid core-data layout identity");
-	const std::size_t expected = layout == kPcxtMachineLayout ?
-		generated::FesComputerPcxtMachineWordCount : generated::FesComputerPc386MachineWordCount;
-	if ((layout != kMachineLayout && layout != kPcxtMachineLayout) ||
-		Word(bytes, 74) != 1 || Word(bytes, 76) != 0 || count != expected)
+	const MachineRecord* record = FindMachineRecord(layout);
+	if (!record ||
+		Word(bytes, 74) != 1 || Word(bytes, 76) != 0 || count != record->word_count)
 		return Incompatible("core-data layout mismatch");
 	CoreData data;
 	data.core_id = core;
@@ -154,7 +149,7 @@ Error DecodeGameData(const std::vector<unsigned char>& bytes, const std::string&
 	data.mode = "persistent";
 	for (std::size_t index = 0; index < count; ++index)
 		data.words.push_back(Word(bytes, 80 + length + 2 * index));
-	if (!ValidGameMachine(layout, data.words))
+	if (!record->valid(data.words))
 		return Bad("invalid machine record");
 	data.revision = Sha256Hex(Hash(bytes.data(), bytes.size()));
 	*output = std::move(data);
@@ -245,7 +240,7 @@ Error CoreDataFile::OpenGame(const std::string& root, const std::string& id,
 	const std::string& game, std::unique_ptr<CoreDataFile>* output, const std::string& layout_id)
 {
 	if (!output || !ID(id) || !ValidLibraryGameID(game) ||
-		(layout_id != kMachineLayout && layout_id != kPcxtMachineLayout))
+		!FindMachineRecord(layout_id))
 		return Bad("invalid core-data root or identity");
 	int directory = -1;
 	const Error error = OpenNamespace(root, "games", GameDataNamespace(id, game), &directory);
@@ -328,7 +323,7 @@ Error CoreDataFile::ReadLocked(CoreData* output) const
 			const std::string& target = layout_id_.empty() ? kMachineLayout : layout_id_;
 			data.game_id = game_id_;
 			data.layout = {target, 1, 0};
-			data.words = target == kPcxtMachineLayout ? PcxtMachineDefaults() : Pc386MachineDefaults();
+			data.words = FindMachineRecord(target)->defaults();
 		}
 		*output = std::move(data);
 		return {};

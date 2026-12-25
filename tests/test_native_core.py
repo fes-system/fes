@@ -1,12 +1,15 @@
 """scripts/native_core.py assembles a family repository into a fes tree (ADR 0013)."""
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -182,6 +185,40 @@ class NativeCoreTest(unittest.TestCase):
                 ("Makefile", False)):
             with self.subTest(path):
                 self.assertEqual(native_core.owned(path, "atari-st"), expected)
+
+    def package(self, repository, revision, core="fes.demo", size=512, rom=True):
+        manifest = (f'format = 3\n\n[core]\nid = "{core}"\n\n[source]\nrepository = "{repository}"\n'
+                    f'revision = "{revision}"\n' + (f'\n[rom]\nid = "demo"\nsource_size = {size}\n' if rom else "")).encode()
+        path = self.root / f"package-{len(list(self.root.iterdir()))}.fcore"
+        with tarfile.open(path, "w") as archive:
+            entry = tarfile.TarInfo("manifest.toml")
+            entry.size = len(manifest)
+            archive.addfile(entry, io.BytesIO(manifest))
+        return path
+
+    def smoke_rom(self, *args, **fields):
+        package = self.package(*args, **fields)
+        prefix = str(self.root) + "/family-{family}"
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.object(native_core.cores, "NATIVE_REPOSITORY", prefix):
+            return native_core.smoke_rom(package, scratch)
+
+    def test_smoke_rom_fills_the_core_rom(self):
+        repo, commit = self.family({"cores/fes-demo/fes/smoke.rom": "diag" * 64})
+        self.assertEqual(self.smoke_rom(repo, commit, size=256), b"diag" * 64)
+        self.assertEqual(self.smoke_rom(repo, commit, size=512), b"diag" * 128)
+        with self.assertRaisesRegex(native_core.AssemblyError, "do not fill"):
+            self.smoke_rom(repo, commit, size=300)
+        with self.assertRaisesRegex(native_core.AssemblyError, "does not list"):
+            self.smoke_rom(repo, commit, core="fes.other")
+        self.assemble(repo, commit)
+
+    def test_no_smoke_rom_without_a_file_a_rom_or_a_family(self):
+        repo, commit = self.family()
+        self.assertIsNone(self.smoke_rom(repo, commit))
+        repo, commit = self.family({"cores/fes-demo/fes/smoke.rom": "diag"})
+        self.assertIsNone(self.smoke_rom(repo, commit, rom=False))
+        self.assertIsNone(self.smoke_rom("https://github.com/fes-system/fes", commit))
 
 
 class NativeRowTest(unittest.TestCase):

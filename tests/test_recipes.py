@@ -128,18 +128,13 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(zx81.producer_module, 'boards.de25nano.producers.build_zx81_package')
         self.assertEqual(zx81.toolchain, 'quartus')
         self.assertEqual(recipes.recipe_for('fes.zx81').board, 'de10-nano')
-        for core, name in (('fes.spectrum', 'spectrum'), ('fes.atari-st', 'atari_st'), ('fes.c64', 'c64'),
+        for core, name in (('fes.atari-st', 'atari_st'), ('fes.c64', 'c64'),
                            ('fes.pcxt-dos', 'pcxt'), ('fes.pc386', 'pc386')):
             machine = recipes.recipe_for(core, board='de25-nano')
             self.assertEqual(machine.producer_module, f'boards.de25nano.producers.build_{name}_package')
             self.assertEqual((machine.toolchain, machine.board), ('quartus', 'de25-nano'))
             self.assertEqual(recipes.recipe_for(core).board, 'de10-nano')
         self.assertEqual(recipes.recipe_for('fes.pc386', board='de25-nano').front_end, 'yosys')
-        for model in ('zx80', 'ts1000', 'ts1500'):
-            variant = recipes.recipe_for(f'fes.{model}', board='de25-nano')
-            self.assertEqual(variant.producer_module, 'boards.de25nano.producers.build_zx81_package')
-            self.assertEqual(variant.producer_arguments, ('--model', model))
-            self.assertEqual((variant.toolchain, variant.board), ('quartus', 'de25-nano'))
         for core, board in (('fes.pong', 'de25-nano'), ('fes.menu', 'unknown')):
             with self.subTest(core=core, board=board), self.assertRaises(ValueError):
                 recipes.recipe_for(core, board=board)
@@ -350,7 +345,7 @@ class RecipeRegistryTest(unittest.TestCase):
 
     def assert_existing_descriptors(self):
         self.assertTrue(
-            {"fes.pong", "fes.zx81", "fes.coleco", "fes.sms", "fes.sg1000", "fes.apple2", "fes.c64", "fes.spectrum", "fes.pcxt-dos"}
+            {"fes.pong", "fes.zx81", "fes.coleco", "fes.sms", "fes.sg1000", "fes.apple2", "fes.c64", "fes.pcxt-dos"}
             <= recipes.FORMAT2_RECIPES.keys())
         expected = {
             "fes.pong": {
@@ -407,15 +402,6 @@ class RecipeRegistryTest(unittest.TestCase):
                 "package_dir_env": "FES_C64_PACKAGE_DIR",
                 "package_selection_env": "FES_C64_PACKAGE_SELECTION",
             },
-            "fes.spectrum": {
-                "producer_script": "scripts/build_fes_spectrum_oss.py",
-                "producer_module": "scripts.build_fes_spectrum_oss",
-                "lock_path": "cores/fes-spectrum/toolchain.lock",
-                "selection_filename": "fes-spectrum.package-selection.toml",
-                "authenticate": "_authenticate_spectrum_tools",
-                "package_dir_env": "FES_SPECTRUM_PACKAGE_DIR",
-                "package_selection_env": "FES_SPECTRUM_PACKAGE_SELECTION",
-            },
         }
         for core_id, fields in expected.items():
             recipe = recipes.recipe_for(core_id)
@@ -433,28 +419,26 @@ class RecipeRegistryTest(unittest.TestCase):
             self.assertEqual(recipe.quartus_role, {
                 "fes.pong": "check only when a twin exists",
                 "fes.apple2": "no oracle required",
-                "fes.c64": "no oracle required",
-                "fes.spectrum": "no oracle required"}.get(core_id, "bring-up/check oracle"))
+                "fes.c64": "no oracle required"}.get(core_id, "bring-up/check oracle"))
         pong = recipes.recipe_for("fes.pong")
         coleco = recipes.recipe_for("fes.coleco")
         sms = recipes.recipe_for("fes.sms")
         for core_id in ("fes.pong", "fes.coleco", "fes.sms",
-                        "fes.sg1000", "fes.apple2", "fes.c64", "fes.spectrum"):
+                        "fes.sg1000", "fes.apple2", "fes.c64"):
             self.assertEqual(recipes.recipe_for(core_id).lock_path,
                              f"cores/fes-{core_id.removeprefix('fes.')}/toolchain.lock")
         self.assertEqual(len({r.lock_path for r in (pong, coleco, sms)}), 3)
-        # The ZX81 family selects its Quartus Lite producer, one row per model;
-        # its nextpnr table is advisory (config/advisory-pnr-recipes.toml).
-        for model in ("zx81", "zx80", "ts1000", "ts1500"):
-            recipe = recipes.recipe_for(f"fes.{model}")
-            self.assertEqual(recipe.toolchain, "quartus")
-            self.assertEqual(recipe.producer_script, "scripts/build_fes_zx81_quartus.py")
-            self.assertEqual(recipe.producer_module, "scripts.build_fes_zx81_quartus")
-            self.assertEqual(recipe.authenticate, "authenticate_tools")
-            self.assertEqual(recipe.lock_path, "cores/fes-zx81/quartus.lock")
-            self.assertEqual(recipe.producer_arguments, ("--model", model))
-            self.assertEqual(recipe.quartus["seeds"], [1, 2, 3])
-            self.assertEqual(recipe.selection_filename, f"fes-{model}.package-selection.toml")
+        # ZX81 selects its Quartus Lite producer; its nextpnr table is
+        # advisory (config/advisory-pnr-recipes.toml).
+        zx81 = recipes.recipe_for("fes.zx81")
+        self.assertEqual(zx81.toolchain, "quartus")
+        self.assertEqual(zx81.producer_script, "scripts/build_fes_zx81_quartus.py")
+        self.assertEqual(zx81.producer_module, "scripts.build_fes_zx81_quartus")
+        self.assertEqual(zx81.authenticate, "authenticate_tools")
+        self.assertEqual(zx81.lock_path, "cores/fes-zx81/quartus.lock")
+        self.assertEqual(zx81.producer_arguments, ())
+        self.assertEqual(zx81.quartus["seeds"], [1, 2, 3])
+        self.assertEqual(zx81.selection_filename, "fes-zx81.package-selection.toml")
         self.assertEqual(pong.cache_root, coleco.cache_root)
         self.assertEqual(pong.cache_root, sms.cache_root)
         with self.assertRaisesRegex(ValueError, "unknown format-2 recipe"):
@@ -511,9 +495,11 @@ class RecipeDataTest(unittest.TestCase):
     def test_board_namespaces_keep_defaults_and_reject_invalid_foreign_entries(self):
         document = self.document()
         self.assertEqual(self.load_document(document), recipes.FORMAT2_RECIPES)
-        self.assertEqual(set(self.load_document(document, board='de25-nano')),
-                         {'fes.menu', 'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500', 'fes.spectrum',
-                          'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
+        # In-tree native families add their own rows (ADR 0013); this list is fes's.
+        families = {row['core_id'] for row in recipes.cores.core_family.recipes(document, recipes.cores.ROOT)
+                    if row.get('board') == 'de25-nano'}
+        self.assertEqual(set(self.load_document(document, board='de25-nano')) - families,
+                         {'fes.menu', 'fes.zx81', 'fes.atari-st', 'fes.c64', 'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.

@@ -25,7 +25,7 @@ class ComputerMemoryBackendTests(unittest.TestCase):
             'cores/fes-zx81/rtl/zx81_video_720p.v',
             'cores/fes-zx81/rtl/zx81_dpram.v',
             'boards/de25nano/shared-rtl/zx81_machine_clock.v',
-            'boards/de25nano/shared-rtl/zx81_machine.sv',
+            'cores/fes-zx81/rtl/zx81_machine.sv',
             'cores/fes-common/rtl/z80/fes_z80_alu.sv',
             'cores/fes-common/rtl/z80/fes_z80_engine.sv',
             'cores/fes-common/rtl/z80/fes_z80_bus.sv',

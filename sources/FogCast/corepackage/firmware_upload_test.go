@@ -140,7 +140,7 @@ func TestFirmwareUploadStagesTheSourceBesideTheUnchangedPackage(t *testing.T) {
 		size int
 	}{{"fes.spectrum", 16384}, {"fes.spectrum", 32768}, {"fes.spectrum128", 32768}, {"fes.spectrum-plus3", 65536},
 		{"fes.pentagon", 49152}, {"fes.atari-st", 196608},
-		{"fes.c64", 36864}} {
+		{"fes.c64", 36864}, {"fes.amiga-1200", 524288}} {
 		t.Run(fmt.Sprint(machine.core, "-", machine.size), func(t *testing.T) {
 			pkg, rom := de25UploadPackage(t, machine.core, machine.size), firmwareImage(machine.size)
 			in := ROMInput{Package: pkg, ROM: rom}

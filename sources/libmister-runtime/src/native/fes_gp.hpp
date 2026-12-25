@@ -19,6 +19,7 @@ namespace native {
 class Clock;
 class Mmio;
 class ComputerMediaSnapshot;
+struct MachineRecord;
 
 enum class FesGpTransport { de10_gp, de25_computer, de25_pr_bridge };
 
@@ -301,7 +302,7 @@ private:
 	bool tape_write_ = false;
 	bool wall_clock_ = false;
 	bool pc386_machine_ = false;
-	bool pcxt_machine_ = false;
+	const MachineRecord* machine_record_ = nullptr;
 	bool ata_disk_ = false;
 	bool ata_disk_paged_ = false;
 	bool pc_floppy_ = false;

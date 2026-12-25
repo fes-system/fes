@@ -339,7 +339,7 @@ func TestNativeRecordingPassesModelSourceClockToEncoder(t *testing.T) {
 		clockNum, clockDen        uint64
 		nsNum, nsDen              uint64
 	}{
-		{sourceClock: "de25-486dx", clockNum: 4_700_000_000, clockDen: 39, nsNum: 390, nsDen: 47},
+		{sourceClock: "de25-486dx", clockNum: 376_000_000, clockDen: 3, nsNum: 375, nsDen: 47},
 		{sourceClock: "de25-pcp5", clockNum: 9_400_000_000, clockDen: 153, nsNum: 765, nsDen: 47},
 	} {
 		t.Run(tc.sourceClock, func(t *testing.T) {

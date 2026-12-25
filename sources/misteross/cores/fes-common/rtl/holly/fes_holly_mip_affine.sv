@@ -37,9 +37,9 @@ module fes_holly_mip_affine (
     (* multstyle = "dsp" *) logic [31:0] square;
     logic [31:0] area2, firstx, firsty;
     logic [32:0] column, row;
-    logic [39:0] grad, depth;
+    logic [38:0] grad;
     logic [7:0] bias_squared;
-    logic signed [10:0] base_power, scale_power;
+    logic signed [6:0] base_power, scale_power;
     logic [3:0] max_drop;
     logic [2:0] tag_q;
 
@@ -55,29 +55,33 @@ module fes_holly_mip_affine (
         return {group,bit_i};
     endfunction
 
-    function automatic logic [15:0] resize(input logic [46:0] m, input logic [5:0] shift);
+    // Scale even small operands up to bit 14. These extra left
+    // shifts are exact. Larger operands retain their original rounding.
+    // The greater normalized square on each side lies in [2^28,2^30].
+    function automatic logic [15:0] resize(input logic [46:0] m, input logic [5:0] peak);
         logic [16:0] window;
-        window = 17'({m,1'b0} >> shift);
+        window = 17'({m,15'b0} >> peak);
         return window[16:1] + 16'(window[0]);
     endfunction
-
     wire [5:0] area_top = top({1'b0,area_q});
     wire [5:0] uv_top = top({1'b0,merged});
-    wire [5:0] wshift = area_top > 14 ? area_top-6'd14 : 6'd0;
-    wire [5:0] gshift = uv_top > 14 ? uv_top-6'd14 : 6'd0;
-    // Slot zero squares the area. Capture the completed gradient scale in
-    // parallel for the four magnitude slots, before the resize and square.
-    logic [5:0] mag_shift;
-    always_ff @(posedge clk) mag_shift <= gshift;
-    wire [15:0] scaled = resize(issue==0 ? area_q : next_mag,issue == 0 ? wshift : mag_shift);
-    wire [5:0] lhs_top = top(48'(grad)), rhs_top = top(48'(depth));
-    wire lhs_ge = lhs_top >= rhs_top;
-    wire [5:0] align = lhs_ge ? lhs_top-rhs_top : rhs_top-lhs_top;
-    wire [39:0] aligned = (lhs_ge ? depth : grad) << align;
-    wire less = lhs_ge ? grad < aligned : aligned < depth;
-    wire signed [10:0] delta = $signed({5'd0,lhs_top}) - $signed({5'd0,rhs_top})
-                              + base_power + scale_power;
-    wire signed [10:0] level = (delta >>> 1) - $signed({10'b0,(!delta[0] && less)});
+    logic [5:0] mag_top;
+    always_ff @(posedge clk) mag_top <= uv_top;
+    wire [15:0] scaled = resize(issue==0 ? area_q : next_mag, issue==0 ? area_top : mag_top);
+
+    // q fixes the leading digit of twice the weighted gradient in
+    // base four. Normalizing by 4^q puts it in [2^28,2^30), so one
+    // unsigned comparison against the squared area resolves the level.
+    // Truncation below bit zero cannot affect a strict lower bound.
+    logic [2:0] q;
+    always_comb begin
+        q = 0;
+        for (int i=1;i<=5;i++)
+            if (|grad[27+2*i+:2]) q=3'(i);
+    end
+    wire [29:0] candidate = 30'({grad,1'b0} >> {q,1'b0});
+    wire less = {2'b0,candidate} < area2;
+    wire signed [6:0] level = base_power + scale_power + $signed({4'b0,q}) - $signed({6'b0,less});
     wire [32:0] max_grad = column >= row ? column : row;
 
 
@@ -100,8 +104,8 @@ module fes_holly_mip_affine (
                 // Select the nearest mip level. Adding one to the squared
                 // footprint exponent puts each transition at sqrt(2) * 2^n.
                 // Match Flycast's approximate D=1 texture LOD bias.
-                base_power <= $signed({7'b0,base_size,1'b1}) -
-                              (bias == 4'd1 ? 11'sd30 : 11'sd26);
+                base_power <= $signed({4'b0,base_size}) -
+                              (bias == 4'd1 ? 7'sd15 : 7'sd13);
                 // Flycast uses one finer mip for D=3 than for neutral D=4.
                 // Halving the footprint multiplies its square by 1/4.
                 bias_squared <= bias == 4'd3 ? 8'd4 : bias*bias;
@@ -123,7 +127,7 @@ module fes_holly_mip_affine (
                     square <= scaled*scaled;
                     sq_index <= issue;
                     issue <= issue+1'b1;
-                    scale_power <= ($signed({5'd0,gshift})-$signed({5'd0,wshift})) <<< 1;
+                    scale_power <= $signed({1'b0,uv_top}) - $signed({1'b0,area_top});
                 end
                 if (sq_valid) case(sq_index)
                     0: area2 <= square;
@@ -134,10 +138,10 @@ module fes_holly_mip_affine (
                     default: ;
                 endcase
             end
-            WEIGHT: begin grad <= max_grad*bias_squared; depth <= 40'(area2); state <= COMPARE; end
+            WEIGHT: begin grad <= max_grad*bias_squared; state <= COMPARE; end
             COMPARE: begin
-                if (grad == 0 || depth == 0 || level < 0) reduction <= 0;
-                else if (level > $signed({7'b0,max_drop})) reduction <= max_drop;
+                if (grad == 0 || area2 == 0 || level < 0) reduction <= 0;
+                else if (level > $signed({3'b0,max_drop})) reduction <= max_drop;
                 else reduction <= level[3:0];
                 out_tag <= tag_q;
                 state <= IDLE;
@@ -147,7 +151,7 @@ module fes_holly_mip_affine (
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
-        state==SQUARES && issue>=1 && issue<=4 |-> mag_shift==gshift);
+        state==SQUARES && issue>=1 && issue<=4 |-> mag_top==uv_top);
     assert property (@(posedge clk) disable iff (reset) valid |-> ready);
 `endif
 endmodule

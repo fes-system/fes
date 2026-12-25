@@ -7,6 +7,7 @@ module fes_holly_framebuffer (
     input  logic [18:0] scaler_control,
     input  logic frame_begin, frame_end,
     output logic frame_done,
+    output logic [1:0] discard_parity,
     input  logic pixel_valid,
     output logic pixel_ready,
     input  logic [9:0] pixel_x,
@@ -37,6 +38,9 @@ module fes_holly_framebuffer (
     // STARTRENDER and apply clipping in the original raster coordinates.
     wire field_mode = scaler_control[17:0] == 18'h20800;
     wire selected_row = !active_fields || pixel_y[0] == active_odd;
+    // The writer selects its row parity from the latched render, never
+    // from a register write during the current render.
+    assign discard_parity = {active_fields && !active_odd, active_fields && active_odd};
     wire [8:0] row_index = active_fields ? {1'b0, pixel_y[8:1]} : pixel_y;
     typedef enum logic [2:0] {EMPTY, OFFSET, FIRST_PIXEL, COLLECT, QUEUE_ROW, QUEUE_OTHER} state_t;
     state_t state;
@@ -59,6 +63,9 @@ module fes_holly_framebuffer (
     wire [22:1] other_start = {~first_address[2],first_address[22:3]+20'(first_address[2]),1'b0};
     logic [5:0] physical_lane;
     wire [5:0] physical = state == FIRST_PIXEL ? first_address[6:1] : physical_lane;
+    // A linear write can carry into bit 22. For a texture that bit
+    // selects a bank, so end both requests before the 8 MiB wrap.
+    wire texture_wrap = interleave && (&first_address[22:7]) && (&physical);
     wire [4:0] bank_lane = {physical[5:2],physical[0]};
     // A tile row is two 48-byte requests in RGB888, each fitting in the
     // existing 32 halfword lanes. Both can straddle a 64-byte boundary.
@@ -178,7 +185,8 @@ module fes_holly_framebuffer (
                     carry_red <= color[23:16];
                     last_lane <= active.rgb24 ? next_lane : current_lane;
                     trim_end <= active.rgb24 && !odd_byte;
-                    state <= (state == FIRST_PIXEL ? single_pixel : row_end) ? QUEUE_ROW : COLLECT;
+                    state <= (texture_wrap || (state == FIRST_PIXEL ? single_pixel : row_end))
+                             ? QUEUE_ROW : COLLECT;
                 end
                 QUEUE_ROW: if (!write_valid || write_ready) begin
                     queued_texture <= interleave;

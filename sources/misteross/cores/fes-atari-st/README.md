@@ -11,14 +11,14 @@ semantics live in [mister-packages](../../../mister-packages/docs/computer-io.md
 
 ## CPU, memory and reset
 
-The shared [FX68K](../fes-common/rtl/fx68k/README.md) retains exact upstream
-bytes and GPL-3.0-or-later licensing. Alternating fractional phase enables
-produce an average 8.021247 MHz PAL CPU in the 52.224 MHz system domain.
-`st_system` supplies this board rate to the CPU and derives PSG/ACIA rates
-of 2,005,311/501,327 Hz. Standalone machine/I/O fixtures retain their
-parameterized nominal defaults. CPU bus
-transactions latch address, function code, write data and big-endian byte
-strobes. A held request completes once; DTACK/BERR persists until AS or both
+The CPU is the shared cycle-accurate
+[68000](../fes-common/rtl/m68000/README.md). Alternating fractional phase
+enables produce an average 8.021247 MHz PAL CPU in the 52.224 MHz system domain.
+`st_system` supplies this board rate to the CPU and derives PSG/ACIA rates of
+2,005,311/501,327 Hz. Standalone machine/I/O fixtures retain their parameterized
+nominal defaults. CPU bus transactions latch address, function code, write data
+and big-endian byte strobes.
+A held request completes once; DTACK/BERR persists until AS or both
 data strobes release. Rearming between strobes supports TAS. An unanswered
 request faults after 128 CPU half cycles. The CPU RESET instruction resets
 peripherals through the same exported reset signal as host Hold.
@@ -87,7 +87,7 @@ exclusive 180-clock fairness limit and checks physical refresh intervals against
 408 clocks at 52.224 MHz. Registered-input and late-completion profiles remain
 focused timing comparisons.
 
-`make sim-fes-atari-st-ram-bus` runs authored firmware on FX68K with physical
+`make sim-fes-atari-st-ram-bus` runs authored firmware on the CPU with physical
 SDRAM/DDIO and independent-clock video. The selected policy measures 511 byte
 write intervals of 16 CPU cycles and 510 read intervals of 16 plus one of 17.
 It also executes 64 ten-register `MOVEM.L D0-D7/A3-A4,-(A7)` bursts, checking all
@@ -561,7 +561,7 @@ loaders or raster/border effects.
 
 
 `scripts/sim_atari_st_demo.py` runs an original raw disk with independently
-pinned 192 KiB firmware on the actual FX68K/chipset model. Its default ROM
+pinned 192 KiB firmware on the actual CPU/chipset model. Its default ROM
 digest selects stock EmuTOS; an explicit `--rom-sha256` admits an independently
 identified original TOS image without changing its bytes. It freezes source,
 ROM, disk and generated-model identities before execution. The diagnostic
@@ -685,9 +685,7 @@ latency and zero underruns, and captures RGB after both video-part boundaries.
 `scripts/fetch_atari_st_emutos.py` pins both the
 official 1.4 archive and exact US image by SHA-256 and retains its license.
 It does not put downloaded ROM bytes in Git or seal them into the blank ROM.
-Tests copy pinned CPU microcode to a private working directory. FX68K needs
-its documented simulator warning suppressions; the focused device, memory
-and video tests use strict `-Wall`.
+The focused device, memory and video tests use strict `-Wall`.
 
 These are host checks. They establish neither SDRAM electrical timing nor
 exact-artifact hardware acceptance. A board build must pass authenticated

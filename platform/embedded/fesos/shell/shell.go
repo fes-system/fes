@@ -319,6 +319,8 @@ func (s *Session) dispatch(ctx context.Context, args []string, stdin io.Reader, 
 		return s.cmdUSB(ctx, rest, stdout, stderr)
 	case "hdmi":
 		return s.cmdHDMI(ctx, rest, stdout, stderr)
+	case "audio":
+		return s.cmdAudio(ctx, rest, stdout, stderr)
 	case "bt":
 		return s.cmdBT(ctx, rest, stdout, stderr)
 	case "core":
@@ -395,6 +397,7 @@ var builtinDocs = []builtinDoc{
 	{"ntp", "ntp [status|sync]", "Inspect or trigger SNTP time sync"},
 	{"usb", "usb [status|eject]", "List USB devices or eject /usb0 (alias: lsusb)"},
 	{"hdmi", "hdmi [status|reinit]", "Inspect or re-initialize HDMI output"},
+	{"audio", "audio [status|test [left|right|both|sweep]]", "Inspect audio path or play L/R stereo test tone"},
 	{"bt", "bt [status|pair [secs]|stop|forget <mac>]", "Inspect or manage Bluetooth devices"},
 	{"core", "core [status|media|stop]", "Inspect or stop active FPGA core"},
 	{"ssh", "ssh [status|enable|password|port|disable]", "Inspect or configure FES/SSH.JSON"},

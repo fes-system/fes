@@ -308,6 +308,8 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
                            (list == 4 && punch_texture) || punch_decal) &&
                           texture_object &&
                           ((words[1][31:29] inside {3'd4, 3'd6}) ||
+                           // Autosort overrides NEVER per tile, after binning.
+                           (list == 2 && !sprite_header && words[1][31:29] == 0) ||
                            (words[1][31:29] == 7 && (punch_decal || (list inside {3'd0, 3'd2})))) &&
                           (!sprite_header || !words[1][28]) && (list == 2 || punch_decal || !words[1][26]) &&
                           // The two trilinear passes need a second level only on mipmapped textures.
@@ -668,7 +670,9 @@ module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0, TILE_BOUNDS_ONLY = 0) 
             list_open <= 0;
             header <= 0;
             strip_size <= 0;
-            strip_limit <= 3;
+            // Group_En clear reuses the previous strip length, even when
+            // TA_LIST_INIT starts a fresh parameter buffer (Zombie Revenge).
+            if (reset) strip_limit <= 3;
             fault <= 0;
             sprite_second <= 0;
             color_second <= 0;

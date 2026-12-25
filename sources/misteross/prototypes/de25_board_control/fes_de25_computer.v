@@ -6,6 +6,7 @@
 `include "generated/fes_de25_computer.vh"
 `include "fes_computer.vh"
 `include "zx81_bus_pack.vh"
+`include "zx81_model.vh"
 `ifndef FES_DE25_COMPUTER_BUILD_ID
 `define FES_DE25_COMPUTER_BUILD_ID 128'h00000000000000000000000000000000
 `endif
@@ -44,6 +45,11 @@ module fes_de25_computer #(
     output wire rom_cpu_held
 `endif
 );
+`ifdef ZX81_MODEL_ZX80
+    localparam [1:0] MODEL_ID = `ZX81_MODEL_ID_ZX80;
+`else
+    localparam [1:0] MODEL_ID = `ZX81_MODEL_ID_ZX81;
+`endif
     reg first_seen = 1'b0;
     reg healthy = 1'b0;
     reg [31:0] fault_flags = 32'd0;
@@ -235,7 +241,8 @@ module fes_de25_computer #(
         .EXTERNAL_ROM(1),
 `endif
         .CLOCK_NUMERATOR(13), .CLOCK_DENOMINATOR(200)) machine (
-        .clk_sys(clk), .reset(machine_reset), .keyboard(keyboard),
+        .clk_sys(clk), .reset(machine_reset), .model(MODEL_ID), .ram_16k(EXTERNAL_RAM == 0),
+        .keyboard(keyboard),
 `ifdef FES_DE25_EXTERNAL_ROM
         .rom_address(rom_address), .external_rom_data(rom_data),
 `endif

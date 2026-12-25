@@ -64,6 +64,8 @@ RULES = [
     # frames/audio or drive the FogCast CLI/API from the host and deploy zero
     # bytes to kit images, bundles, or core packages.
     *[(path, 'none', None) for path in (
+        'config/de25-conformance.json',
+        'config/de25-hil-games.toml',
         'scripts/de25_boot_screen.py',
         'scripts/de25_conformance.py',
         'scripts/de25_pc386_smoke.py',
@@ -351,8 +353,7 @@ def classify_path(path):
                     'fes_menu_endpoint.v', 'fes_menu_top.v'):
             local = ('core:de25-menu', ())
         elif name in ('fes_computer_mailbox.v', 'fes_display_plane.v',
-                      'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine.sv',
-                      'zx81_machine_clock.v'):
+                      'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
     if (local is None
             and (path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')

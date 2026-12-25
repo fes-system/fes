@@ -44,7 +44,6 @@ func (a *App) openHardwarePickerLocked(action rooms.Action) {
 	s := &a.coreLibrary
 	s.HardwareGameID = action.GameID
 	s.HardwarePackageID = action.PackageID
-	s.HardwareCoreID = action.CoreID
 	s.ExpectedMediaID = action.ExpectedMediaID
 	s.Ref = nil
 	s.Setup = nil
@@ -89,11 +88,7 @@ func (a *App) hardwarePickerRowsLocked() []FirmwarePickerRow {
 		}
 		return rows
 	}
-	importLabel := "Import a .p cassette…"
-	if s.HardwareCoreID == "fes.zx80" {
-		importLabel = "Import a .o cassette…"
-	}
-	rows = append(rows, FirmwarePickerRow{Name: "No cassette · start BASIC", Kind: "empty-tape", Selectable: true}, FirmwarePickerRow{Name: importLabel, Kind: "import-tape", Selectable: true})
+	rows = append(rows, FirmwarePickerRow{Name: "No cassette · start BASIC", Kind: "empty-tape", Selectable: true}, FirmwarePickerRow{Name: "Import a .p or .o cassette…", Kind: "import-tape", Selectable: true})
 	for _, t := range s.Tapes {
 		rows = append(rows, FirmwarePickerRow{Name: fmt.Sprintf("%s · %dK RAM · %s", t.Name, t.RAMKB, t.License), Kind: "tape:" + t.ID, Selectable: true})
 	}
@@ -112,11 +107,7 @@ func (a *App) handleHardwarePickerLocked(row FirmwarePickerRow) {
 		s.Status = hardwareExpansionFamilies[index].description + " Archive must match this exact installed core."
 	} else if row.Kind == "import-tape" {
 		s.PickID = "tape"
-		if s.HardwareCoreID == "fes.zx80" {
-			s.Status = "Choose a .o / .O file of 1–16384 bytes on this launcher."
-		} else {
-			s.Status = "Choose a .p / .P file of 1–16384 bytes on this launcher."
-		}
+		s.Status = "Choose a .p (ZX81) or .o (ZX80) file of 1–16384 bytes on this launcher."
 	} else if row.Kind == "empty-tape" {
 		a.selectHardwareTapeLocked(nil)
 		return
@@ -168,6 +159,10 @@ func (a *App) selectHardwareTapeLocked(tape *hostclient.HardwareTape) {
 		}
 		var err error
 		selected, err = a.client.SelectCoreEntryMedia(ctx, game, pkg, protocol.Zx81TapeUnit, expected, role, id)
+		if err == nil && role == protocol.CassetteRole && tape.Filename != "" {
+			// The file name picks a model that loads the tape.
+			_, _ = a.client.SetCoreEntryMediaName(ctx, game, pkg, protocol.Zx81TapeUnit, id, tape.Filename)
+		}
 		return err
 	}, func() {
 		slot, _ := selected.Slot(protocol.Zx81TapeUnit)
@@ -181,7 +176,7 @@ func (a *App) selectHardwareTapeLocked(tape *hostclient.HardwareTape) {
 
 func (a *App) importHardwareFileLocked(path string) {
 	s := &a.coreLibrary
-	mode, game, pkg, expected, coreID := s.HardwareMode, s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID, s.HardwareCoreID
+	mode, game, pkg, expected := s.HardwareMode, s.HardwareGameID, s.HardwarePackageID, s.ExpectedMediaID
 	family := hardwareExpansionFamilies[s.ExpansionFamily]
 	manager := a.driveManagerLocked()
 	var selected hostclient.CoreEntry
@@ -205,7 +200,7 @@ func (a *App) importHardwareFileLocked(path string) {
 			}
 			return a.client.DescribeCoreExpansion(ctx, asset.ExpansionID, family.label, family.description, family.inProgress)
 		}
-		if err := admitHardwareCassette(coreID, name, size); err != nil {
+		if err := admitHardwareCassette(name, size); err != nil {
 			return err
 		}
 		media, err := a.client.ImportCoreMedia(ctx, size, f)
@@ -242,19 +237,13 @@ func (a *App) importHardwareFileLocked(path string) {
 	})
 }
 
-// admitHardwareCassette checks a picked cassette file. The ZX80's .o format is
-// a named exception keyed by core id (docs/core-packages.md).
-func admitHardwareCassette(coreID, name string, size int64) error {
-	if coreID == "fes.zx80" {
-		if protocol.AdmitZx80TapeMediaName(name) && protocol.AdmitTapeMediaSize(size) {
-			return nil
-		}
-		return fmt.Errorf("choose a .o / .O cassette of 1–16384 bytes")
-	}
-	if protocol.AdmitTapeMediaName(name) && protocol.AdmitTapeMediaSize(size) {
+// admitHardwareCassette checks a picked cassette file: .p for a ZX81 or Timex
+// model, .o for a ZX80.
+func admitHardwareCassette(name string, size int64) error {
+	if protocol.AdmitZx81FamilyTapeName(name) && protocol.AdmitTapeMediaSize(size) {
 		return nil
 	}
-	return fmt.Errorf("choose a .p / .P cassette of 1–16384 bytes")
+	return fmt.Errorf("choose a .p or .o cassette of 1–16384 bytes")
 }
 
 func (a *App) zx81HardwareTapeRole(ctx context.Context, pkg string) (string, error) {

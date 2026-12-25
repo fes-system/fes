@@ -1,6 +1,6 @@
 """fes.spectrum's reviewed signoff bases (scanout/machine_findings.py is the engine).
 
-The standard DE25 ZX Spectrum models (48, 128, plus3, pentagon) run on
+The standard DE25 ZX Spectrum runs on
 fes_de25_min_scanout (minimal clk_sys scanout) and the HPS DDR raw-frame
 capture window (fes_de25_hps_window_control + fes_de25_raw_capture). Each crossing
 basis names its rows, the spectrum-clocks.sdc / clocks_min.sdc lines that bound

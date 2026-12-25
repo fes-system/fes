@@ -6,7 +6,9 @@ Part of [Current build architecture](../architecture.md).
 
 `scripts/kit.py` is a thin operator client of FogCast's target lease and native
 RBF upload APIs. It retains one in-memory lease during an interactive session,
-renews every 20 seconds, streams regular RBF files with an explicit bounded
+renews every 20 seconds (a renewal without an answer, or with a temporary
+server error, is repeated 3 seconds later while the last confirmed lease runs;
+a refusal ends the lease at once), streams regular RBF files with an explicit bounded
 length (1 byte–32 MiB), and releases on exit. A development-RBF `CORE_TIMEOUT`
 after programming keeps that lease so the operator can inspect a non-MiSTer
 image before Stop. Stop follows FogCast's development reboot handshake when
@@ -241,11 +243,9 @@ is implied by the source change.
 
 The DE25 canonical ZX81 producer selects the standard shared computer core,
 allocated session display and fixed audio under `de25-linux-computer-v1`.
-It builds the ZX81 family as four models (`--model zx81|zx80|ts1000|ts1500`,
-packages `fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`). A model changes only
-the `zx81_model.vh` define in the QSF and the open ROM in the MIF (the 4 KiB ZX80
-ROM, or the ZX81 ROM for the other three); `verify_standard_board` refuses a QSF
-whose define differs from the recorded model. The ZX80 package has no tape write.
+One `fes.zx81` package runs as the ZX81, ZX80, TS1000 or TS1500: the model is a
+run-time input from its `fes.machine.model` words, and the MIF holds both open
+ROMs (8 KiB ZX81, then 4 KiB ZX80).
 Its full captured closure feeds functional identity before generation. The board-local
 `producers/` and `package/` Python modules also enter that closure, including the
 common timing/authentication helpers and static producer; helper-only edits change

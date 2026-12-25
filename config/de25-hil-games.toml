@@ -1,0 +1,55 @@
+# Games the DE25 kit tests play on MiSTer ports that show nothing without one.
+#
+# Neither the games nor the BIOS files can be shipped: they are the kit host's
+# own, under these folders (FES_DE25_GAMES and FES_DE25_BIOS name others).
+# scripts/powerboat/de25_hil_games.py copies one game to a library of its own,
+# and the steps in config/de25-conformance.json start and judge it.
+games = "/mnt/emuhd/Games"
+bios = "/mnt/emuhd/BIOS"
+
+# [cores."<core id>"]
+# system    FogCast library system; left out when a step imports the file itself
+# files     from (under games), to (in the library); a zip with unzip = true
+#           holds exactly one file, which is copied as "to"
+# mra       an arcade game's description, from the port's own fork at one commit
+# firmware  FogCast [firmware] entries, each a file or folder under bios
+# mister    FogCast [firmware.mister] entries, likewise
+# needs     BIOS files that must be there when a folder is named above
+
+[cores."mister.neogeo"]
+system = "neogeo"
+files = [{ from = "Neo Geo/neo-geo-mvs-romset/mslug.zip", to = "mslug.zip" }]
+firmware = { neogeo_bios = "Neo Geo" }
+needs = ["Neo Geo/sp-s2.sp1", "Neo Geo/000-lo.lo", "Neo Geo/sfix.sfix"]
+
+[cores."mister.psx"]
+system = "psx"
+files = [{ from = "PSX/Point Blank (USA).chd", to = "Point Blank (USA).chd" }]
+firmware = { psx_bios = "PSX/PSX - SCPH7001.BIN" }
+
+[cores."mister.megadrive"]
+files = [{ from = "Genesis/Sonic The Hedgehog (USA, Europe).zip", to = "sonic.md", unzip = true }]
+
+[cores."mister.svi328"]
+files = [{ from = "Spectravideo/Cartridges/Super Cross Force (1983)(Spectravideo).zip", to = "super-cross-force.bin", unzip = true }]
+mister = { svi328_basic = "Spectravideo/svi110.rom" }
+
+[cores."mister.pacman"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/puckman.zip", to = "mame/puckman.zip" }]
+mra = { repo = "Arcade-Pacman_MiSTer", commit = "9319fed97a8d793819cfe245c4da41e6a45a0350", path = "releases/Pac-Man - Puck Man (JP, Set 1).mra", sha256 = "48a6b1181758fb8ce936e779e660b7cae573a68d68e0582bf019d378f682a566" }
+
+[cores."mister.pengo"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/pengo.zip", to = "mame/pengo.zip" }]
+mra = { repo = "Arcade-Pengo_MiSTer", commit = "6c204c20a075afe221c45cd89c66d909a5a3be39", path = "releases/Pengo (Set 1, Rev C).mra", sha256 = "0704b626b99b2fa06c412091eb586ef4ef8cfd0f2a078e779f771698a895cbd4" }
+
+[cores."mister.timepilot"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/timeplt.zip", to = "mame/timeplt.zip" }]
+mra = { repo = "Arcade-TimePilot_MiSTer", commit = "f72a3665bbdfe9fb31b77353c8fcceb6aec4a3ee", path = "releases/Time Pilot.mra", sha256 = "4765c1208e1d2edb4edd5b9222e8a59866f5dc9588201a04578e94ac4e2abfb1" }
+
+[cores."mister.arkanoid"]
+system = "arcade"
+files = [{ from = "Arcade/MAME/0.256/roms/arkanoid.zip", to = "mame/arkanoid.zip" }]
+mra = { repo = "Arcade-Arkanoid_MiSTer", commit = "6f2de7f0d9f0e3bc74d7e0e411bd0194ae73c5e7", path = "releases/Arkanoid (W).mra", sha256 = "47a13f2a00a53bbc512e711bb28aee0db08479c0f2a4cb4ae0dfc40316b8c78d" }

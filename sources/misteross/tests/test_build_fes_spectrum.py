@@ -1,5 +1,6 @@
-"""Spectrum model identity and fail-closed producer checks; no tools."""
+"""Spectrum package identity and fail-closed producer checks; no tools."""
 import json
+import re
 import copy
 from pathlib import Path
 import tempfile
@@ -25,10 +26,10 @@ class BuildFesSpectrumTests(unittest.TestCase):
             "ACLR0": ["0"], "ACLR1": ["0"]}}
             for i in range(lanes)}
 
-    def synth_cells(self, model):
-        """A synthesis graph with the model's exact block counts and plane cells."""
-        m10k, tdp = producer.EXPECTED_M10K[model]
-        lanes = producer.MODELS[model].rom_lanes
+    def synth_cells(self):
+        """A synthesis graph with the exact block counts and plane cells."""
+        m10k, tdp = producer.EXPECTED_M10K, producer.EXPECTED_M10K_TDP
+        lanes = len(producer.FIRMWARE_LANES)
         counts = producer.REQUIRED_RESOURCES | {"MISTRAL_M10K": m10k - lanes, "MISTRAL_M10K_TDP": tdp}
         cells = {f"{name}_{i}": {"type": name} for name, n in counts.items() for i in range(n)}
         cells.update(self.firmware_cells(lanes))
@@ -58,39 +59,37 @@ class BuildFesSpectrumTests(unittest.TestCase):
         with self.assertRaisesRegex(BuildError, "share the system read clock"):
             producer.validate_firmware_ports(cells, 16)
 
-    def test_firmware_lane_count_follows_the_model(self):
-        cells = self.firmware_cells(32)
+    def test_firmware_lanes_are_the_placed_ones(self):
+        cells = self.firmware_cells(160)
         cells["machine.rom.lane_d"] = {"type": "MISTRAL_FF"}
-        producer.validate_firmware_ports(cells, 32)
+        producer.validate_firmware_ports(cells)
         with self.assertRaisesRegex(BuildError, "unexpected firmware lanes"):
-            producer.validate_firmware_ports(cells, 16)
-        with self.assertRaisesRegex(BuildError, "firmware lane machine.rom.lane32"):
-            producer.validate_firmware_ports(cells, 64)
-        for model in producer.MODELS.values():
-            self.assertEqual(len(model.lanes), model.rom_lanes)
-            self.assertEqual(model.rom_bytes, 1024 * model.rom_lanes)
-        self.assertEqual(producer.MODELS["48"].lanes, tuple((5, row) for row in range(32, 48)))
-        self.assertEqual(len(set(producer.FIRMWARE_LANES)), 64)
+            producer.validate_firmware_ports(cells, 159)
+        del cells["machine.rom.lane159"]
+        with self.assertRaisesRegex(BuildError, "firmware lane machine.rom.lane159"):
+            producer.validate_firmware_ports(cells)
+        # Ten 16 KiB pages: one for the 48K, two for the 128K, four for the
+        # +2A/+3 and three for the Pentagon.
+        self.assertEqual(producer.ROM_BYTES, (1 + 2 + 4 + 3) * 16384)
+        placed = re.findall(r'BEL = "MISTRAL_M10K\.(\d+)\.(\d+)\.0" \*\)\n    MISTRAL_M10K #\([^\n]*\) lane(\d+) ',
+                            (ROOT / "cores/fes-spectrum/rtl/spectrum_rom.v").read_text())
+        self.assertEqual([int(lane) for _x, _y, lane in placed], list(range(160)))
+        self.assertEqual(tuple((int(x), int(y)) for x, y, _lane in placed), producer.FIRMWARE_LANES)
+        # The die has no M10K elsewhere in column 5, and the socket owns the
+        # low rows of column 26.
+        spans = {5: (*range(1, 15), *range(32, 56), *range(73, 81)), 14: range(1, 81), 26: range(19, 81)}
+        self.assertTrue(all(row in spans[column] for column, row in producer.FIRMWARE_LANES))
+        self.assertEqual(len(set(producer.FIRMWARE_LANES)), 160)
 
-    def test_model_outputs_and_defines_are_separate(self):
+    def test_build_commands_name_the_one_output(self):
         tools = {"yosys": Path("/y"), "nextpnr-mistral": Path("/n")}
-        outputs = set()
-        for key, model in producer.MODELS.items():
-            yosys, route = producer.build_commands(ROOT, ROOT / model.output, "0" * 32, tools, model=key)
-            if model.define:
-                self.assertIn(f"-D{model.define} ", yosys[2])
-            else:
-                self.assertNotIn("-DSPECTRUM_MODEL", yosys[2])
-            self.assertIn(f"read_verilog -lib {producer.DDR_ATOM}", yosys[2])
-            self.assertNotIn("-nodsp", yosys[2])
-            self.assertEqual(route[route.index("--json") + 1], f"{model.output}/synth.json")
-            outputs.add(model.output)
-            other = producer.MODELS["128" if key == "48" else "48"].output
-            with self.assertRaises(BuildError):
-                producer.build_commands(ROOT, ROOT / other, "0" * 32, tools, model=key)
-        self.assertEqual(len(outputs), 4)
+        yosys, route = producer.build_commands(ROOT, ROOT / producer.OUTPUT, "0" * 32, tools)
+        self.assertNotIn("SPECTRUM_MODEL", yosys[2])
+        self.assertIn(f"read_verilog -lib {producer.DDR_ATOM}", yosys[2])
+        self.assertNotIn("-nodsp", yosys[2])
+        self.assertEqual(route[route.index("--json") + 1], f"{producer.OUTPUT}/synth.json")
         with self.assertRaises(BuildError):
-            producer.build_commands(ROOT, ROOT / producer.MODELS["48"].output, "0" * 32, tools, model="16")
+            producer.build_commands(ROOT, ROOT / "build/elsewhere", "0" * 32, tools)
 
     def test_pinned_sources_cover_component_and_own_cpu(self):
         rtl = {p.relative_to(ROOT).as_posix() for p in (ROOT / "cores/fes-spectrum/rtl").iterdir()}
@@ -101,41 +100,30 @@ class BuildFesSpectrumTests(unittest.TestCase):
                              for source in producer.RTL_SOURCES))
         self.assertEqual(sum("/z80/" in p for p in producer.RTL_SOURCES), 4)
 
-    def test_tool_authentication_activates_the_selected_model_recipe(self):
+    def test_tool_authentication_activates_the_recipe(self):
         auth = {name: SimpleNamespace(path=Path(f"/cache/{name}"))
                 for name in ("yosys", "nextpnr-mistral", "mistral")}
         with patch.object(producer, "_authenticate_tools", return_value=auth), \
              patch.object(producer.pnr_recipe, "validate_nextpnr_tool") as validate:
             result = producer._authenticate_spectrum_tools(
-                ROOT, cache_root=Path("/cache"), gpu_router="CUDA", core_id="fes.spectrum128")
+                ROOT, cache_root=Path("/cache"), gpu_router="CUDA", core_id="fes.spectrum")
         self.assertIs(result, auth)
-        validate.assert_called_once_with("fes.spectrum128", auth["nextpnr-mistral"].path)
+        validate.assert_called_once_with("fes.spectrum", auth["nextpnr-mistral"].path)
 
-    def test_model_changes_build_identity(self):
+    def test_record_names_the_core_and_its_firmware(self):
         # Shared source-closure validation has its own suite; retain these
-        # concrete producer fields to check model-specific identity inputs.
+        # concrete producer fields.
         with patch.object(producer, "functional_record_fields",
                           side_effect=lambda root, fields, *a, **k: fields):
-            records = {key: producer.create_build_record(
+            params = json.loads(producer.create_build_record(
                 ROOT, "https://example.invalid/fes", "a" * 40,
-                {"yosys": "y", "nextpnr": "n", "mistral": "m"}, model=key) for key in producer.MODELS}
-        self.assertEqual(len({producer.build_identity(record) for record in records.values()}), 4)
-        for key, record in records.items():
-            model = producer.MODELS[key]
-            params = json.loads(record)["parameters"]
-            self.assertEqual(params["core_id"], model.core_id)
-            self.assertEqual(params["model"], key)
-            self.assertEqual(params["model_define"], model.define or "none")
-            self.assertEqual(params["sys_clock_hz"], 52224000)
-            self.assertEqual(params["cpu_clock_hz"], model.cpu_clock_hz)
-            self.assertEqual(params["frame_tstates"], model.frame_tstates)
-            self.assertEqual(params["ram_banks"], model.ram_banks)
-            self.assertEqual(params["rom_id"], model.rom_id)
-            self.assertEqual(params["rom_source_size"], model.rom_bytes)
-            self.assertEqual(params["rom_read_mode"], "registered")
-            self.assertEqual(params["audio_clock_hz"], 12288000)
-        with self.assertRaises(BuildError):
-            producer.create_build_record(ROOT, "https://example.invalid/fes", "a" * 40, {}, model="16")
+                {"yosys": "y", "nextpnr": "n", "mistral": "m"}))["parameters"]
+        self.assertEqual(params["core_id"], "fes.spectrum")
+        self.assertEqual(params["sys_clock_hz"], 52224000)
+        self.assertEqual(params["rom_id"], "spectrum-firmware")
+        self.assertEqual(params["rom_source_size"], 163840)
+        self.assertEqual(params["rom_read_mode"], "registered")
+        self.assertEqual(params["audio_clock_hz"], 12288000)
 
     def test_area_policy_changes_identity_and_counts_all_alut_sizes(self):
         counts = {"MISTRAL_ALUT2": 100, "MISTRAL_ALUT3": 200,
@@ -152,7 +140,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
         with patch.object(producer, "functional_record_fields",
                           side_effect=lambda root, fields, *a, **k: fields):
             records = [producer.create_build_record(ROOT, "https://example.invalid/fes",
-                "a" * 40, {"yosys": "y"}, model="128", max_aluts=cap)
+                "a" * 40, {"yosys": "y"}, max_aluts=cap)
                 for cap in (None, 5831, 6000)]
         self.assertEqual(len({producer.build_identity(r) for r in records}), 3)
         self.assertEqual(json.loads(records[1])["parameters"]["max_aluts"], 5831)
@@ -214,7 +202,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
                 output = self._stale_output(directory)
                 mocks, invocation = self._producer_path_stack(stack, output, synth_cells=cells)
                 with self.assertRaisesRegex(BuildError, "5853 ALUTs > 5831"):
-                    producer.build(ROOT, model="128", max_aluts=5831)
+                    producer.build(ROOT, max_aluts=5831)
                 self._assert_no_products(output, mocks, invocation, routed=False)
 
     def test_routed_comb_over_budget_never_exports(self):
@@ -225,7 +213,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
                 routed_resources={"MISTRAL_COMB": {"used": 5841, "available": 100000},
                                   "MISTRAL_FF": {"used": 10, "available": 100}})
             with self.assertRaisesRegex(BuildError, "5841 ALUTs > 5831"):
-                producer.build(ROOT, model="pentagon", max_aluts=5831)
+                producer.build(ROOT, max_aluts=5831)
             self._assert_no_products(output, mocks, invocation, routed=True)
 
     def test_routed_area_gate_rejects_missing_comb_evidence(self):
@@ -235,43 +223,37 @@ class BuildFesSpectrumTests(unittest.TestCase):
                 stack, output, synth_cells={"MISTRAL_ALUT2": 5800},
                 routed_resources={"MISTRAL_FF": {"used": 10, "available": 100}})
             with self.assertRaisesRegex(BuildError, "MISTRAL_COMB"):
-                producer.build(ROOT, model="plus3", max_aluts=5831)
+                producer.build(ROOT, max_aluts=5831)
             self._assert_no_products(output, mocks, invocation, routed=True)
 
-    def test_synthesis_gate_requires_each_models_exact_blocks(self):
+    def test_synthesis_gate_requires_the_exact_blocks(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(producer, "_i2c_evidence"), \
                 patch.object(producer, "_hps_ddr_evidence", return_value={"tape_port": 1}):
             output = Path(directory)
 
-            def check(model, cells):
+            def check(cells):
                 (output / "synth.json").write_text(json.dumps({"modules": {"top": {"cells": cells}}}))
-                return producer.validate_synth_evidence(output, model=model)
+                return producer.validate_synth_evidence(output)
 
-            for model in producer.MODELS:
-                cells = self.synth_cells(model)
-                with self.subTest(model=model):
-                    self.assertEqual(check(model, cells)["status"], "pass")
-                    for name in ("extra_pll", "extra_m10k", "extra_tdp"):
-                        changed = copy.deepcopy(cells)
-                        changed[name] = {"type": {"extra_pll": "altera_pll", "extra_m10k": "MISTRAL_M10K",
-                                                  "extra_tdp": "MISTRAL_M10K_TDP"}[name]}
-                        with self.assertRaises(BuildError):
-                            check(model, changed)
-                    changed = copy.deepcopy(cells)
-                    del changed["machine.rom.lane15"]["connections"]["B1EN"]
-                    with self.assertRaisesRegex(BuildError, "firmware lane"):
-                        check(model, changed)
-            cells = self.synth_cells("48")
-            cells["mlab"] = {"type": "MISTRAL_MLAB"}
+            cells = self.synth_cells()
+            self.assertEqual(check(cells)["status"], "pass")
+            for name, kind in (("extra_pll", "altera_pll"), ("extra_m10k", "MISTRAL_M10K"),
+                               ("extra_tdp", "MISTRAL_M10K_TDP")):
+                with self.subTest(name=name), self.assertRaises(BuildError):
+                    check(cells | {name: {"type": kind}})
+            changed = copy.deepcopy(cells)
+            del changed["machine.rom.lane15"]["connections"]["B1EN"]
+            with self.assertRaisesRegex(BuildError, "firmware lane"):
+                check(changed)
             with self.assertRaisesRegex(BuildError, "forbidden"):
-                check("48", cells)
+                check(cells | {"mlab": {"type": "MISTRAL_MLAB"}})
 
     def test_plane_products_must_be_three_unsigned_display_dsps(self):
         def design(cells):
             return {"modules": {"top": {"cells": cells}}}
 
-        good = self.synth_cells("48")
+        good = self.synth_cells()
         producer._plane_dsp_evidence(design(good))
         signed = copy.deepcopy(good)
         signed["display.blend.mul0"]["parameters"]["A_SIGNED"] = "1"
@@ -302,23 +284,23 @@ class BuildFesSpectrumTests(unittest.TestCase):
                  patch.object(producer, "_i2c_evidence"), patch.object(producer, "validate_routed_shell"), \
                  patch.object(producer, "_hps_ddr_evidence", return_value={}), \
                  patch.object(producer, "_require_gpu_backend", return_value="hip"):
-                self.assertEqual(producer.validate_build_evidence(output, model="128")["status"], "pass")
+                self.assertEqual(producer.validate_build_evidence(output)["status"], "pass")
                 for name in ("system", "pixel", "audio"):
                     with self.subTest(clock=name):
                         saved = dict(timing["fmax"][name])
                         timing["fmax"][name]["achieved"] = timing["fmax"][name]["constraint"] - 0.01
                         save()
                         with self.assertRaises(BuildError):
-                            producer.validate_build_evidence(output, model="128")
+                            producer.validate_build_evidence(output)
                         del timing["fmax"][name]
                         save()
                         with self.assertRaises(BuildError):
-                            producer.validate_build_evidence(output, model="128")
+                            producer.validate_build_evidence(output)
                         timing["fmax"][name] = saved
                         save()
                 timing["fmax"]["fast"] = {"constraint": 56, "achieved": 57}
                 save()
-                self.assertEqual(producer.validate_build_evidence(output, model="48")["status"], "pass")
+                self.assertEqual(producer.validate_build_evidence(output)["status"], "pass")
 
     def test_route_log_must_prove_the_paired_system_and_audio_pll(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -334,7 +316,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
 
             def check(body):
                 (output / "nextpnr.log").write_text(body)
-                return producer.validate_build_evidence(output, model="48")
+                return producer.validate_build_evidence(output)
 
             with patch.object(producer, "validate_synth_evidence", return_value={"synthesis_cells": {}}), \
                  patch.object(producer, "_i2c_evidence"), patch.object(producer, "validate_routed_shell"), \
@@ -349,7 +331,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
                 with self.assertRaisesRegex(BuildError, "complete routed design"):
                     check("".join(lines[1:]))
 
-    def test_synth_only_forwards_model_gpu_router_and_toolchain_root(self):
+    def test_synth_only_forwards_gpu_router_and_toolchain_root(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             output = Path(directory)
             toolchain = Path("/tmp/spectrum-cuda")
@@ -359,7 +341,7 @@ class BuildFesSpectrumTests(unittest.TestCase):
             authenticate = stack.enter_context(patch.object(
                 producer, "_authenticate_spectrum_tools", return_value=auth))
             stack.enter_context(patch.object(producer, "_prepare_output", return_value=output))
-            commands = stack.enter_context(patch.object(producer, "build_commands", return_value=(("yosys",), ())))
+            stack.enter_context(patch.object(producer, "build_commands", return_value=(("yosys",), ())))
             stack.enter_context(patch.object(producer, "_run_tool"))
             stack.enter_context(patch.object(
                 producer, "validate_synth_evidence",
@@ -368,49 +350,38 @@ class BuildFesSpectrumTests(unittest.TestCase):
 
             def run(argv):
                 authenticate.reset_mock()
-                commands.reset_mock()
                 return producer.main(["--root", str(ROOT), "--synth-only", *argv])
 
-            self.assertEqual(run(["--gpu-router", "CUDA", "--toolchain-root", str(toolchain),
-                                  "--model", "pentagon"]), 0)
+            self.assertEqual(run(["--gpu-router", "CUDA", "--toolchain-root", str(toolchain)]), 0)
             authenticate.assert_called_once_with(
                 ROOT.resolve(), cache_root=None, toolchain_root=toolchain, gpu_router="CUDA",
-                core_id="fes.pentagon")
-            self.assertEqual(commands.call_args.kwargs["model"], "pentagon")
+                core_id="fes.spectrum")
             self.assertEqual(run([]), 0)
             authenticate.assert_called_once_with(
                 ROOT.resolve(), cache_root=None, toolchain_root=None, gpu_router="HIP",
                 core_id="fes.spectrum")
-            self.assertEqual(commands.call_args.kwargs["model"], "48")
 
-    def test_manifest_names_each_model_and_its_firmware(self):
-        for key, model in producer.MODELS.items():
-            evidence = {"rbf": {"size": 100, "sha256": "b" * 64}, "build_id": "c" * 32,
-                        "rom": {"id": model.rom_id, "role": "firmware", "source_size": model.rom_bytes,
-                                "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
-            record = json.dumps({"recipe_sha256": "a" * 64, "parameters": {"model": key}}).encode()
-            manifest = tomllib.loads(producer._manifest(record, evidence, "https://example.invalid/fes",
-                                     "e" * 40, {"yosys": "y", "nextpnr": "n", "mistral": "m"}).decode())
-            with self.subTest(model=key):
-                self.assertEqual(manifest["abi"], {"id": "fes.computer", "major": 1, "minor": 0})
-                self.assertEqual(manifest["core"]["id"], model.core_id)
-                self.assertEqual(manifest["core"]["version"], model.version)
-                self.assertEqual(manifest["rom"]["id"], model.rom_id)
-                self.assertEqual(manifest["rom"]["source_size"], model.rom_bytes)
-                required = {item["id"]: item["major"] for item in manifest["interfaces"] if item["required"]}
-                self.assertEqual(required["fes.media.spectrum-tape"], 2)
-                self.assertTrue({"fes.memory.hps-ddr", "fes.video.session-display",
-                                 "fes.fabric.video.display-plane"} <= set(required))
-                # The Pentagon and +2A/+3 add the unit-1 disk and name its
-                # controller; the others have neither.
-                optional = {item["id"] for item in manifest["interfaces"] if not item["required"]}
-                controllers = {"pentagon": "fes.media.spectrum-disk-trdos",
-                               "plus3": "fes.media.spectrum-disk-plus3"}
-                self.assertEqual("fes.media.spectrum-disk" in required, key in controllers)
-                self.assertEqual(optional & set(controllers.values()),
-                                 {controllers[key]} if key in controllers else set())
-        self.assertEqual({model.core_id for model in producer.MODELS.values()},
-                         {"fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"})
+    def test_manifest_offers_every_model(self):
+        evidence = {"rbf": {"size": 100, "sha256": "b" * 64}, "build_id": "c" * 32,
+                    "rom": {"id": producer.ROM_ID, "role": "firmware", "source_size": producer.ROM_BYTES,
+                            "file": "rom-map.json", "size": 100, "sha256": "d" * 64}}
+        record = json.dumps({"recipe_sha256": "a" * 64, "parameters": {}}).encode()
+        manifest = tomllib.loads(producer._manifest(record, evidence, "https://example.invalid/fes",
+                                 "e" * 40, {"yosys": "y", "nextpnr": "n", "mistral": "m"}).decode())
+        self.assertEqual(manifest["abi"], {"id": "fes.computer", "major": 1, "minor": 1})
+        self.assertEqual(manifest["core"]["id"], "fes.spectrum")
+        self.assertEqual(manifest["rom"]["source_size"], 163840)
+        required = {item["id"]: item["major"] for item in manifest["interfaces"] if item["required"]}
+        self.assertEqual(required["fes.media.spectrum-tape"], 2)
+        self.assertTrue({"fes.memory.hps-ddr", "fes.video.session-display", "fes.fabric.video.display-plane",
+                         "fes.media.spectrum-disk", "fes.persistence.words", "fes.machine.model"} <= set(required))
+        optional = {item["id"] for item in manifest["interfaces"] if not item["required"]}
+        self.assertEqual(optional, {
+            "fes.expansion.spectrum-bus", "fes.media.spectrum-snapshot", "fes.media.spectrum-snapshot-128",
+            "fes.media.spectrum-snapshot-plus3", "fes.media.spectrum-disk-trdos", "fes.media.spectrum-disk-plus3"})
+        options = json.loads((ROOT / "cores/fes-spectrum/fes/options.json").read_text())
+        self.assertEqual(options["layout"], "fes.machine.model")
+        self.assertEqual([choice["value"] for choice in options["options"][0]["choices"]], [0, 1, 2, 3])
 
 
 if __name__ == "__main__":

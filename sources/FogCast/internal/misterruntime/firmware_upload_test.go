@@ -282,22 +282,9 @@ func TestFirmwareUploadPCXTRunsItsComputerMinor(t *testing.T) {
 	if old, _ := de25PCXTResponse(t, 0); decodeOK(old) {
 		t.Fatal("PC/XT accepted at fes.computer 1.0")
 	}
-	spectrum, _ := de25SpectrumResponse(t, true)
-	var root map[string]any
-	if err := json.Unmarshal([]byte(spectrum), &root); err != nil {
-		t.Fatal(err)
-	}
-	active1 := root["active_package"].(map[string]any)
-	active1["descriptor"].(map[string]any)["abi"].(map[string]any)["minor"] = 1
-	active1["observed"].(map[string]any)["abi"].(map[string]any)["minor"] = 1
-	root["capabilities"].(map[string]any)["abis"].([]any)[1].(map[string]any)["minor"] = 1
-	raised, err := json.Marshal(root)
-	if err != nil {
-		t.Fatal(err)
-	}
 	// A minor bump is compatible: a Spectrum rebuilt at 1.1 needs no
 	// per-core admission change.
-	if !decodeOK(string(raised)) {
+	if raised, _ := de25Spectrum11Response(t); !decodeOK(raised) {
 		t.Fatal("Spectrum refused at fes.computer 1.1")
 	}
 }
@@ -307,9 +294,63 @@ func decodeOK(line string) bool {
 	return err == nil
 }
 
+// de25Spectrum11Response is the Spectrum's reply rebuilt at fes.computer 1.1.
+func de25Spectrum11Response(t *testing.T) (string, corepackage.ROMLinkIdentity) {
+	t.Helper()
+	spectrum, link := de25SpectrumResponse(t, true)
+	var root map[string]any
+	if err := json.Unmarshal([]byte(spectrum), &root); err != nil {
+		t.Fatal(err)
+	}
+	active := root["active_package"].(map[string]any)
+	active["descriptor"].(map[string]any)["abi"].(map[string]any)["minor"] = 1
+	active["observed"].(map[string]any)["abi"].(map[string]any)["minor"] = 1
+	root["capabilities"].(map[string]any)["abis"].([]any)[1].(map[string]any)["minor"] = 1
+	raised, err := json.Marshal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raised), link
+}
+
+// A family core's launch names its library game, uploads its firmware, and
+// is persistent by its fes.machine.model record alone.
+func TestDE25MachineModelFirmwareLaunch(t *testing.T) {
+	base, link := de25Spectrum11Response(t)
+	line := withMachineRecord(t, base, "fes.machine.model", true)
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil || active.ActivePackage == nil || active.ActivePackage.PersistenceMode != "persistent" {
+		t.Fatalf("family core status refused: %+v %v", active, err)
+	}
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	if _, err := NewClient(fixture.path).LoadFirmwareCore(context.Background(), "/tmp/package", active.ActivePackage.PackageID, CoreDataRoot, "/tmp/firmware.rom", link, nil, "maze-game"); err != nil {
+		t.Fatalf("family core launch reply refused: %v", err)
+	}
+	requests := fixture.wait(t)
+	var sent map[string]any
+	if len(requests) != 2 || json.Unmarshal([]byte(requests[1]), &sent) != nil ||
+		sent["operation"] != "load_rom_library_core" || sent["data_root"] != CoreDataRoot || sent["game_id"] != "maze-game" {
+		t.Fatalf("unexpected load request sequence: %v", requests)
+	}
+	assertTargetClientAcceptsStatus(t, computerMediaStatus(active))
+	if decodeOK(withMachineRecord(t, base, "", true)) {
+		t.Fatal("accepted a persistent status with no machine record")
+	}
+}
+
 func de25PCXTDisklessMachineResponse(t *testing.T, withMachine, withFloppyUnit bool) (string, corepackage.ROMLinkIdentity) {
 	t.Helper()
 	line, link := de25PCXTResponse(t, 1)
+	layout := ""
+	if withMachine {
+		layout = "fes.pcxt.machine"
+	}
+	return withMachineRecord(t, line, layout, withFloppyUnit), link
+}
+
+// withMachineRecord makes an active 1.1 response persistent by a per-game record.
+func withMachineRecord(t *testing.T, line, layout string, withUnits bool) string {
+	t.Helper()
 	var root map[string]any
 	if err := json.Unmarshal([]byte(line), &root); err != nil {
 		t.Fatal(err)
@@ -318,8 +359,8 @@ func de25PCXTDisklessMachineResponse(t *testing.T, withMachine, withFloppyUnit b
 		return map[string]any{"id": id, "major": major, "minor": minor}
 	}
 	extra := []map[string]any{iface("fes.persistence.words", 1, 0)}
-	if withMachine {
-		extra = append(extra, iface("fes.pcxt.machine", 1, 0))
+	if layout != "" {
+		extra = append(extra, iface(layout, 1, 0))
 	}
 	active := root["active_package"].(map[string]any)
 	active["persistence_mode"] = "persistent"
@@ -347,14 +388,14 @@ func de25PCXTDisklessMachineResponse(t *testing.T, withMachine, withFloppyUnit b
 	}
 	capabilities["abis"].([]any)[1].(map[string]any)["interfaces"] = sortInterfaces(supported)
 	capabilities["active_interfaces"] = sortInterfaces(live)
-	if !withFloppyUnit {
+	if !withUnits {
 		capabilities["media_units"] = []any{}
 	}
 	encoded, err := json.Marshal(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(encoded), link
+	return string(encoded)
 }
 
 // A DE25 fes.pcxt-dos launch with a per-game fes.pcxt.machine record and no
@@ -392,5 +433,58 @@ func TestDE25PCXTDisklessMachineRecordStatusDecodesStopsAndPassesTargetClient(t 
 	noMachine, _ := de25PCXTDisklessMachineResponse(t, false, true)
 	if decodeOK(noMachine) {
 		t.Fatal("accepted recordless diskless DE25 PC/XT status as persistent")
+	}
+}
+
+// A hard disk and floppies travel beside the ROM source, bound to the game.
+func TestFirmwareUploadClientSendsTheDisks(t *testing.T) {
+	line, link := de25SpectrumResponse(t, true)
+	active, err := decodeProtocol2Response([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := active.ActivePackage.PackageID
+	image := func(digit string) string { return DiskImageRoot + "/" + strings.Repeat(digit, 64) + ".img" }
+	disk := &ataDiskRequest{Path: image("c"), Size: 64 << 20, BaseMediaID: strings.Repeat("c", 64), DataRoot: MediaDataRoot,
+		Cylinders: 130, Heads: 16, SectorsPerTrack: 63}
+	adf := floppyRequest{Unit: 1, Path: image("d"), Size: 901120, DataRoot: MediaDataRoot, BaseMediaID: strings.Repeat("d", 64)}
+	load := func(client *Client, game string, disk *ataDiskRequest, floppies ...floppyRequest) error {
+		_, err := client.LoadFirmwareDisksCore(context.Background(), "/tmp/package", id, CoreDataRoot, "/tmp/firmware.rom", link, game, disk, floppies)
+		return err
+	}
+	fixture := newSequenceSocketFixture(t, []string{line + "\n", line + "\n"})
+	if err := load(NewClient(fixture.path), "workbench", disk, adf); err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		Operation    string          `json:"operation"`
+		GameID       string          `json:"game_id"`
+		DataRoot     string          `json:"data_root"`
+		FirmwarePath string          `json:"firmware_path"`
+		Disk         *ataDiskRequest `json:"ata_disk"`
+		Floppies     []floppyRequest `json:"floppies"`
+	}
+	sent := fixture.wait(t)[1]
+	if err := json.Unmarshal([]byte(sent), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Operation != "load_rom_library_core" || request.GameID != "workbench" || request.DataRoot != CoreDataRoot ||
+		request.FirmwarePath != "/tmp/firmware.rom" || request.Disk == nil || *request.Disk != *disk ||
+		len(request.Floppies) != 1 || request.Floppies[0] != adf {
+		t.Fatalf("request %s", sent)
+	}
+	// None of these reaches the socket.
+	offline := NewClient("/absent.sock")
+	odd := *disk
+	odd.Size++
+	for name, err := range map[string]error{
+		"no disks":           load(offline, "workbench", nil),
+		"no game":            load(offline, "", disk),
+		"part of a sector":   load(offline, "workbench", &odd),
+		"two disks in a DF0": load(offline, "workbench", nil, adf, adf),
+	} {
+		if err != errInvalidRuntimeRequest {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

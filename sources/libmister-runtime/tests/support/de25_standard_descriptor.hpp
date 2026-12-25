@@ -86,6 +86,20 @@ inline mister::CoreDescriptor De25SpectrumDiskDescriptor(const char* id,std::uin
   1,0,false});
  De25FirmwareRequirement(&d,bytes);return d;
 }
+// Live capability words 0xb02f and 0x0402: every Spectrum model in one core,
+// chosen by fes.machine.model (boards/de25nano/spectrum/standard_tb.cpp).
+inline mister::CoreDescriptor De25SpectrumModelsDescriptor() {
+ auto d=De25StandardShellDescriptor("fes.spectrum");
+ d.abi={"fes.computer",1,1};
+ d.interfaces.push_back({"fes.media.spectrum-tape",2,0,true});
+ d.interfaces.push_back({"fes.media.spectrum-disk",1,0,true});
+ for(const char* id:{"fes.media.spectrum-disk-plus3","fes.media.spectrum-disk-trdos","fes.media.spectrum-snapshot",
+     "fes.media.spectrum-snapshot-128","fes.media.spectrum-snapshot-plus3"})d.interfaces.push_back({id,1,0,false});
+ for(const char* id:{"fes.persistence.words","fes.machine.model","fes.memory.hps-ddr","fes.fabric.de25-hps-window"})
+  d.interfaces.push_back({id,1,0,true});
+ d.interfaces.push_back({"fes.capture.de25-native",1,0,false});
+ De25FirmwareRequirement(&d,163840);return d;
+}
 // Live capability word 0x278f (legacy non-window Atari ST bench / mock fixtures).
 inline mister::CoreDescriptor De25AtariStDescriptor() {
  auto d=De25StandardShellDescriptor("fes.atari-st");

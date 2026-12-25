@@ -261,17 +261,25 @@ def transport(source):
 # for each peripheral group, and the system, machine and I/O block take the
 # group resets as ports instead of the one net the machine combines for the
 # expansion bus. No reset moves by a clock.
-CPU_RESET_COPIES = ("oResetRaster", "oResetInput", "oResetSound")
+CPU_RESET_COPIES = ("reset_out_raster", "reset_out_input", "reset_out_sound")
+
+
+def _reset_copies(pattern):
+    """The edit that repeats one reset_out statement for every copy."""
+    return pattern % b"reset_out", b"".join(
+        pattern % name.encode() for name in ("reset_out",) + CPU_RESET_COPIES)
+
+
 CPU_RESET_EDITS = (
-    (b"\tlogic oReset, oHalted;\r\n",
-     b"\tlogic oReset, oHalted;\r\n" + b"".join(
-         b"\t(* preserve, dont_merge *) logic " + name.encode() + b";\r\n" for name in CPU_RESET_COPIES)),
-    (b"\t\t\toReset <= 1'b0;\r\n",
-     b"\t\t\toReset <= 1'b0;\r\n" + b"".join(
-         b"\t\t\t" + name.encode() + b" <= 1'b0;\r\n" for name in CPU_RESET_COPIES)),
-    (b"\t\t\toReset <= (uFc == 2'b01) & !Nanod.permStart;\r\n",
-     b"\t\t\toReset <= (uFc == 2'b01) & !Nanod.permStart;\r\n" + b"".join(
-         b"\t\t\t" + name.encode() + b" <= (uFc == 2'b01) & !Nanod.permStart;\r\n" for name in CPU_RESET_COPIES)),
+    (b"    uaddr_t      upc;\n",
+     b"".join(b"    (* preserve, dont_merge *) logic " + name.encode() + b";\n" for name in CPU_RESET_COPIES) +
+     b"    uaddr_t      upc;\n"),
+    _reset_copies(b"            %s <= 1'b0;\n"),
+    (b"                SP_RESETON: begin cnt <= 6'd62; reset_out <= 1'b1; end\n",
+     b"                SP_RESETON: begin\n                    cnt <= 6'd62; reset_out <= 1'b1;\n" + b"".join(
+         b"                    " + name.encode() + b" <= 1'b1;\n" for name in CPU_RESET_COPIES) +
+     b"                end\n"),
+    _reset_copies(b"                    if (cnt == 6'd1) %s <= 1'b0;\n"),
 )
 GROUP_PORTS = b"io_reset, input_reset, sound_reset, video_reset"
 GROUP_PINS = (b".reset(io_reset), .input_reset(input_reset), .sound_reset(sound_reset), "
@@ -306,7 +314,7 @@ IO_RESET_EDITS = (
 
 def retarget_cpu(source):
     """Keep a RESET output register for each peripheral group."""
-    return _edits(source, CPU_RESET_EDITS, "fx68k reset")
+    return _edits(source, CPU_RESET_EDITS, "68000 reset")
 
 
 def retarget_system(source):

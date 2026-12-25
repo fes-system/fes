@@ -150,7 +150,7 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 	}
 	// The instance source wraps the logger, not the mux: a request copied
 	// inside the logger would carry the matched route to a copy it never sees.
-	return withInputAgentInstance(requestLogger(logger, rejectInvalidV2RouteShapes(handler)), settings.input)
+	return withInputAgentInstance(requestLogger(logger, rejectInvalidV2RouteShapes(protocol.WrapReadOnlyMonitorCORS(handler))), settings.input)
 }
 
 type inputAgentSourceKey struct{}

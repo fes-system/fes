@@ -23,7 +23,7 @@ module c64_vic_sprite_pixels #(parameter integer ROW_DATA_DOT=4)(input wire clk,
   if(dot==4)begin
    if(pending_update)npending=display_bits;
   end
-  if(dot==ROW_DATA_DOT)for(integer i=0;i<8;i=i+1)if(row_cycle[i])nshift[i]={8'd0,data[i*24+:24]};
+  for(integer i=0;i<8;i=i+1)if(dot==ROW_DATA_DOT&&row_cycle[i])nshift[i]={8'd0,data[i*24+:24]};
   if(dot==6)begin npri=priority_bits;nexpand=expand_bits;end
   if(dot==7)begin nmf=nmf&~(multicolor_bits^mc);nmc=multicolor_bits;nhalt=nhalt&~row_cycle;end
   for(integer i=0;i<8;i=i+1)

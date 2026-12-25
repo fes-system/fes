@@ -41,6 +41,19 @@ func (f floppyRequest) valid() bool {
 	return protocol.PcFloppyUnitTakes(f.Unit, f.Size) && validRuntimePath(f.Path) && validRuntimePath(f.DataRoot) && protocol2Hex64.MatchString(f.BaseMediaID)
 }
 
+// validFloppyRequests admits at most one disk per drive.
+func validFloppyRequests(floppies []floppyRequest) bool {
+	if len(floppies) > 2 || (len(floppies) == 2 && floppies[0].Unit == floppies[1].Unit) {
+		return false
+	}
+	for _, f := range floppies {
+		if !f.valid() {
+			return false
+		}
+	}
+	return true
+}
+
 type cdImageRequest struct {
 	Path        string `json:"path"`
 	Size        int64  `json:"size"`
@@ -68,6 +81,7 @@ type protocol2MachineDataControl interface {
 	InspectMachineCoreData(context.Context, string, string, string, string) (Protocol2Response, error)
 	UpdateMachineSettings(context.Context, string, string, string, string, string, protocol.MachineSettings) (Protocol2Response, error)
 	UpdatePcxtMachineSettings(context.Context, string, string, string, string, string, protocol.PcxtMachineSettings) (Protocol2Response, error)
+	UpdateMachineModelSettings(context.Context, string, string, string, string, string, protocol.MachineModelSettings) (Protocol2Response, error)
 }
 
 // LoadLibraryMachineCore sends load_library_core with the library game that
@@ -77,13 +91,8 @@ func (client *Client) LoadLibraryMachineCore(ctx context.Context, path, packageI
 		(disk != nil && !disk.valid()) || !validInitialMediaRequest(initial) || (cd != nil && !cd.valid()) ||
 		(midi != nil && !midi.valid()) ||
 		(initial != nil && (disk != nil || len(floppies) != 0 || cd != nil || midi != nil || int64(initial.Size) != protocol.PcxtFloppyBytes)) ||
-		len(floppies) > 2 || (len(floppies) == 2 && floppies[0].Unit == floppies[1].Unit) {
+		!validFloppyRequests(floppies) {
 		return Protocol2Response{}, errInvalidRuntimeRequest
-	}
-	for _, f := range floppies {
-		if !f.valid() {
-			return Protocol2Response{}, errInvalidRuntimeRequest
-		}
 	}
 	before, err := client.Protocol2Status(ctx)
 	if err != nil {
@@ -140,4 +149,12 @@ func (client *Client) UpdatePcxtMachineSettings(ctx context.Context, path, id, r
 	}
 	return client.coreData(ctx, coreDataRequest{Protocol: 2, Operation: "update_core_settings", PackagePath: path, PackageID: id,
 		DataRoot: root, GameID: gameID, ExpectedRevision: revision, PcxtMachine: &settings})
+}
+
+func (client *Client) UpdateMachineModelSettings(ctx context.Context, path, id, root, gameID, revision string, settings protocol.MachineModelSettings) (Protocol2Response, error) {
+	if !protocol.ValidMediaGameID(gameID) || !protocol.ValidCoreDataRevision(revision) || !settings.Valid() {
+		return Protocol2Response{}, errInvalidRuntimeRequest
+	}
+	return client.coreData(ctx, coreDataRequest{Protocol: 2, Operation: "update_core_settings", PackagePath: path, PackageID: id,
+		DataRoot: root, GameID: gameID, ExpectedRevision: revision, MachineModel: &settings})
 }

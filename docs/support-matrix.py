@@ -45,14 +45,12 @@ DE25_STATES = ('none', 'builds', 'sealed', 'kit-accepted', 'released')
 DE25_KIT_SERIALS = ('TRWU8J8G', 'TRWU8CBL')
 # Tier 1 cores whose baseline declares a write or save path, so their DE25
 # acceptance must show a save round-trip: ZX81-family tape-write, the ST's
-# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`. ZX80,
-# C64 and the Spectrum models declare no write interface.
-DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.ts1000', 'fes.ts1500', 'fes.atari-st',
-                             'fes.pcxt-dos', 'fes.pc386'})
+# writable floppy, PC/XT disk Save and pc386 `fes.persistence.words`.
+# C64 and the Spectrum declare no write interface.
+DE25_PERSISTENT = frozenset({'fes.zx81', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386'})
 # PC286 has a Quartus-only producer outside the older primary-toolchain policy.
 QUARTUS_ONLY_IDS = frozenset({'fes.pc286'})
-QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos',
-                                 'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500'})
+QUARTUS_PRIMARY_IDS = frozenset({'i386', 'fes.pc386', 'fes.pcxt-dos', 'fes.zx81'})
 BOARDS = frozenset({'de10', 'device', 'none'})
 # Human-table feature words. The long `features` string stays in the JSON.
 HIGHLIGHTS = {
@@ -61,18 +59,12 @@ HIGHLIGHTS = {
     'fes.pong': 'pad, HDMI',
     'fes.ramtest': 'pad, HDMI',
     'fes.zx81': 'tape, keys, HDMI',
-    'fes.zx80': 'tape, keys, HDMI',
-    'fes.ts1000': 'tape, keys, HDMI',
-    'fes.ts1500': 'tape, keys, HDMI',
     'fes.coleco': 'cart, pad, HDMI',
     'fes.sms': 'cart, keys, HDMI',
     'fes.sg1000': 'cart, pad, HDMI',
     'fes.apple2': 'disk, keys, HDMI',
     'fes.c64': 'disk, keys, HDMI',
-    'fes.spectrum': 'tape, keys, HDMI',
-    'fes.spectrum128': 'tape, keys, HDMI',
-    'fes.spectrum-plus3': 'tape, disk, keys, HDMI',
-    'fes.pentagon': 'tape, disk, keys, HDMI',
+    'fes.spectrum': 'tape, disk, keys, HDMI',
     'fes.c64-ntsc': 'disk, keys, HDMI',
     'fes.c64-pal-n': 'disk, keys, HDMI',
     'fes.c64-early-ntsc': 'disk, keys, HDMI',
@@ -91,7 +83,7 @@ HIGHLIGHTS = {
     'holly': '—',
     'z80': '—',
     'cpu6502': '—',
-    'fx68k': '—',
+    'm68000': '—',
     'tv80': '—',
     'sdram': '—',
     'clock': '—',
@@ -104,9 +96,6 @@ DETAILS = {
     'fes.pong': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.ramtest': ('sources/misteross/cores/fes-ramtest/README.md', 'README'),
     'fes.zx81': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.zx80': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.ts1000': ('sources/misteross/docs/cores.md', 'cores'),
-    'fes.ts1500': ('sources/misteross/docs/cores.md', 'cores'),
     'fes.coleco': ('sources/misteross/cores/fes-coleco/README.md', 'README'),
     'fes.sms': ('sources/misteross/cores/fes-sms/README.md', 'README'),
     'fes.sg1000': ('sources/misteross/cores/fes-sg1000/README.md', 'README'),
@@ -118,9 +107,6 @@ DETAILS = {
     'fes.c64c': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'fes.c64c-ntsc': ('sources/misteross/cores/fes-c64/README.md', 'README'),
     'fes.spectrum': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
-    'fes.spectrum128': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
-    'fes.spectrum-plus3': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
-    'fes.pentagon': ('sources/misteross/cores/fes-spectrum/README.md', 'README'),
     'fes.atari-st': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.atari-ste': ('sources/misteross/cores/fes-atari-st/README.md', 'README'),
     'fes.riscv': ('sources/misteross/cores/fes-riscv/README.md', 'README'),
@@ -134,7 +120,7 @@ DETAILS = {
     'holly': ('sources/misteross/cores/fes-common/rtl/holly/README.md', 'README'),
     'z80': ('sources/misteross/cores/fes-common/rtl/z80/README.md', 'README'),
     'cpu6502': ('sources/misteross/cores/fes-common/rtl/cpu6502/README.md', 'README'),
-    'fx68k': ('sources/misteross/cores/fes-common/rtl/fx68k/README.md', 'README'),
+    'm68000': ('sources/misteross/cores/fes-common/rtl/m68000/README.md', 'README'),
     'tv80': ('docs/core-alignment.md', 'alignment'),
     'sdram': ('sources/misteross/cores/fes-common/rtl/sdram/README.md', 'README'),
     'clock': ('sources/misteross/cores/fes-common/rtl/clock/README.md', 'README'),
@@ -157,8 +143,7 @@ LADDER_HEADING = '## Tiers'
 LADDER_CONDITIONS = ('once they meet the port',)
 QUALITY_TIER_IDS = {
     '1': frozenset({
-        'fes.zx81', 'fes.zx80', 'fes.ts1000', 'fes.ts1500',
-        'fes.spectrum', 'fes.spectrum128', 'fes.spectrum-plus3', 'fes.pentagon',
+        'fes.zx81', 'fes.spectrum',
         'fes.c64', 'fes.atari-st', 'fes.pcxt-dos', 'fes.pc386',
     }),
     '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
@@ -179,8 +164,8 @@ OVERRIDE_REASON = 'Deano 2026-10-29'
 # matrix. A row added later takes its tier from its role and signals; it cannot
 # cite a decision that did not name it.
 OVERRIDE_IDS = frozenset({
-    'fes.coleco', 'fes.c64-ntsc', 'fes.spectrum', 'fes.spectrum128',
-    'fes.spectrum-plus3', 'fes.pentagon', 'fes.atari-st', 'fes.atari-ste',
+    'fes.coleco', 'fes.c64-ntsc', 'fes.spectrum',
+    'fes.atari-st', 'fes.atari-ste',
 })
 VARIANT_KINDS = frozenset({'model', 'rom'})
 ROLE_TIER = {
@@ -1135,11 +1120,11 @@ def validate(root: Path, data: dict) -> list[str]:
     if any(row['id'] == 'fes.spectrum-plus2' for row in rows):
         errors.append('fes.spectrum-plus2 is not a separate core')
     plus2 = next((
-        item for item in (by_id.get('fes.spectrum128') or {}).get('variants') or []
+        item for item in (by_id.get('fes.spectrum') or {}).get('variants') or []
         if item.get('name') == '+2'
     ), None)
     if not plus2 or plus2.get('kind') != 'rom':
-        errors.append('fes.spectrum128 must record +2 as a ROM variant')
+        errors.append('fes.spectrum must record +2 as a ROM variant')
     matrix_text = json.dumps(data)
     for phrase in ('no distinct model', 'no plus2 model', 'has no model', 'Distinct model', 'lacks a model'):
         if (rendered is not None and phrase in rendered) or phrase in matrix_text:

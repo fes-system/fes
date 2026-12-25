@@ -249,6 +249,22 @@
     "package_id": "4caf8041bbe8c99b88bad916b114925fe5e90e4962cc6244730037a914f28cfa"
   },
   {
+    "name": "valid-nano-upload-524288",
+    "manifest": "manifests/valid-nano-upload-524288.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-524288.json",
+    "valid": true,
+    "package_id": "2336be0e44f9deb180cb7e36848f434c50599445dca29623fdda690bd8924b1c"
+  },
+  {
+    "name": "valid-nano-upload-1048576",
+    "manifest": "manifests/valid-nano-upload-1048576.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-1048576.json",
+    "valid": true,
+    "package_id": "d024fea9120dbbfbfdc16e7bba5fa9632c0ddc638c2480ebe1486d881360b64f"
+  },
+  {
     "name": "invalid-map-nano-upload-encoding",
     "manifest": "manifests/invalid-map-nano-upload-encoding.toml",
     "payload": "payloads/fes-fixture.rbf",
@@ -328,6 +344,15 @@
     "valid": false,
     "validation_layer": "package",
     "reason": "invalid Nano firmware-upload declaration both-interfaces"
+  },
+  {
+    "name": "invalid-nano-upload-over-bound",
+    "manifest": "manifests/invalid-nano-upload-over-bound.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-over-bound.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration over-bound"
   },
   {
     "name": "invalid-nano-upload-held-size",

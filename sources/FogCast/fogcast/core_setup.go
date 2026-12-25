@@ -148,7 +148,7 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 		if err != nil {
 			return catalog.CoreEntry{}, err
 		}
-		if m.Size != r.SourceSize {
+		if !protocol.AdmitROMFileSize(r.ID, r.SourceSize, m.Size) {
 			return catalog.CoreEntry{}, romAdmissionError()
 		}
 	}
@@ -205,6 +205,11 @@ func (s *Service) CreateCoreSetupEntry(parent context.Context, req CoreSetupRequ
 		current, err := romStore.CoreEntryROM(ctx, entry.GameID, r.ID)
 		if err != nil {
 			return entry, romSelectionError(err)
+		}
+		if requirement := romRequirement(setup.Descriptor, r.ID); requirement != nil {
+			if id, err = s.machineROMImage(ctx, entry, requirement, id); err != nil {
+				return entry, err
+			}
 		}
 		if current.MediaID == id && current.PackageID == entry.PackageID && current.ROMID == r.ID {
 			continue

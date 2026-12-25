@@ -86,8 +86,9 @@ and content selection; the MiSTer is a small, directly controlled target.
   stay separate from launcher visibility.
 
 - The shared **System setup** groups related
-  models into one family: Spectrum's 48K, 128K, +3 and Pentagon 128 share a
-  **Variant** selector, as do ZX81, ZX80, TS1000 and TS1500. **Next system**
+  models into one family; the installed cores of a family share a **Variant**
+  selector. The ZX81 and Spectrum are one core each, and their **Model** setting
+  picks the machine for each title. **Next system**
   changes families; title editions remain a separate choice. It chooses
   installed package versions and sealed ROMs, saves declared media for the next
   start, and imports/selects expansion cards using the package's real sockets.
@@ -559,10 +560,10 @@ Licence texts themselves ship with the kit software, keyed by SPDX id.
 ## Repository boundaries
 
 These are modules in the FES repository. The product route builds each core
-with its registered producer: Quartus Lite 17.0.2 for the ZX81 family
-(`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) and PC/XT, HIP/nextpnr
+with its registered producer: Quartus Lite 17.0.2 for the ZX81
+(`fes.zx81`) and PC/XT, HIP/nextpnr
 for the other cores. Other Quartus recipes remain explicit oracle checks, and
-the ZX81 family's nextpnr build is advisory.
+the ZX81's nextpnr build is advisory.
 
 | Module | Owns |
 | --- | --- |
@@ -610,7 +611,7 @@ Coleco BIOS and cartridge selection is documented in
 expansions, Apple II slot cards and the Apple II removable disk.
 
 The [Sinclair ZX81 workbench](../../docs/hardware-rooms.md) adds local installed-package
-setup for ZX81, ZX80, TS1000 and TS1500, compatible expansion import with progress labels, and cassettes selected
+setup for the ZX81 (which runs as a ZX80, TS1000 or TS1500 by its Model setting), compatible expansion import with progress labels, and cassettes selected
 before Start. Its three starter programs retain their source and licences in
 [`internal/zx81tapes`](internal/zx81tapes/README.md). The kit's single HDMI menu
 uses MENU while idle. A display-capable ZX81 shell also offers visible live

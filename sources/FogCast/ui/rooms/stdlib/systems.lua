@@ -100,5 +100,12 @@ function M.family(id)
   return {id=id, label=row.label, variants={row}}
 end
 
+-- floppy_name names the drive behind a floppy slot (unit 1 or 2) of a row's
+-- machine: DF0: and DF1: where it takes Amiga disks, otherwise A: and B:.
+function M.floppy_name(row, unit)
+  if row.adf then return unit == 2 and "Floppy DF1:" or "Floppy DF0:" end
+  return unit == 2 and "Floppy B:" or "Floppy A:"
+end
+
 M.refresh()
 return M

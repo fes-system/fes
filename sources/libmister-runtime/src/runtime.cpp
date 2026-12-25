@@ -937,13 +937,13 @@ public:
 		data.package_id = package->info().package_id;
 		data.core_id = package->info().declared_core;
 		if (!data_root.empty()) {
-			// Fixed-configuration AT packages use the game only for the
-			// disk delta. Their volatile core-data namespace stays per core.
+			// A package without a machine record uses the game only for its
+			// disks. Its volatile core-data namespace stays per core.
 			const auto& descriptor = package->info().descriptor;
-			const bool disk_only = disk && DeclaresComputerInterface(descriptor,
+			const bool disks_only = (disk || floppies) && DeclaresComputerInterface(descriptor,
 				native::generated::FesComputerInterfaceMediaAtaDiskID) &&
 				!DeclaresComputerInterface(descriptor, native::generated::FesComputerInterfacePersistenceWordsID);
-			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disk_only ? "" : game_id, &data);
+			Error prepared = hardware_.PrepareCoreData(package.get(), data_root, disks_only ? "" : game_id, &data);
 			if (prepared.ok() && disk != nullptr)
 				prepared = hardware_.PrepareAtaDisk(package.get(), game_id, *disk);
 			if (prepared.ok() && floppies != nullptr && !floppies->empty())
@@ -1111,7 +1111,9 @@ public:
 			const Capabilities observed = hardware_.capabilities();
 			activated.capabilities.media_stream = observed.media_stream;
 			activated.capabilities.media_units = observed.media_units;
-			if (initial_media || disk) activated.core_data.mode = "persistent";
+			const bool saves_floppy = floppies && std::any_of(floppies->begin(), floppies->end(),
+				[](const InitialComputerMedia& floppy) { return !floppy.binding.write_protected; });
+			if (initial_media || disk || saves_floppy) activated.core_data.mode = "persistent";
    activated.menu_display=hardware_.menu_display();
 			if (activated.capabilities.media_stream.interface.id.empty()) {
 				auto& interfaces = activated.capabilities.active_interfaces;
@@ -3349,6 +3351,22 @@ Error Runtime::LoadComposedCore(const std::string& directory, const std::string&
 {
 	return impl_->LoadCore(directory, id, "", &request);
 }
+namespace {
+// Launch disks bind the request's game.
+Error CheckLaunchDisks(const std::string& game_id, const AtaDiskImage* disk,
+	const std::vector<InitialComputerMedia>* floppies)
+{
+	if (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) || !ValidAbsolutePath(disk->data_root)))
+		return Invalid("invalid ATA disk");
+	if (floppies)
+		for (const auto& floppy : *floppies)
+			if (!ValidAbsolutePath(floppy.path) || !ValidAbsolutePath(floppy.data_root) ||
+				!native::PcFloppySizeAdmitted(floppy.size) || game_id.empty() || floppy.binding.game_id != game_id)
+				return Invalid("invalid launch floppy");
+	return {};
+}
+} // namespace
+
 Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& game_id, const AtaDiskImage* disk,
 	const InitialComputerMedia* initial_media,
@@ -3356,16 +3374,11 @@ Error Runtime::LoadLibraryCore(const std::string& directory, const std::string& 
 	const Pc386CdImage* cd_image,
 	const Pc386MidiConfig* midi)
 {
-	if (!ValidAbsolutePath(root) || (disk && (game_id.empty() || !ValidAbsolutePath(disk->path) ||
-		!ValidAbsolutePath(disk->data_root))))
-		return Invalid("invalid core-data root or ATA disk");
+	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
 	if (initial_media && (disk || floppies || cd_image || midi || game_id.empty() || initial_media->binding.game_id != game_id))
 		return Invalid("initial_media game_id must match request game_id");
-	if (floppies)
-		for (const auto& floppy : *floppies)
-			if (!ValidAbsolutePath(floppy.path) || !ValidAbsolutePath(floppy.data_root) ||
-				!native::PcFloppySizeAdmitted(floppy.size) || game_id.empty() || floppy.binding.game_id != game_id)
-				return Invalid("invalid launch floppy");
+	const Error disks = CheckLaunchDisks(game_id, disk, floppies);
+	if (!disks.ok()) return disks;
 	if (cd_image && (!ValidAbsolutePath(cd_image->path) ||
 		cd_image->size < native::generated::FesComputerAtapiCdMinBytes ||
 		cd_image->size > native::generated::FesComputerAtapiCdMaxBytes))
@@ -3385,10 +3398,13 @@ Error Runtime::LoadROMCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
 { return impl_->LoadCore(directory, id, "", nullptr, path, "", &link, nullptr, initial_media); }
 Error Runtime::LoadROMLibraryCore(const std::string& directory, const std::string& id,
-	const std::string& root, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
+	const std::string& root, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media,
+	const std::string& game_id)
 {
 	if (!ValidAbsolutePath(root)) return Invalid("invalid core-data root");
-	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media);
+	if (initial_media && !game_id.empty() && initial_media->binding.game_id != game_id)
+		return Invalid("initial_media game_id must match request game_id");
+	return impl_->LoadCore(directory, id, root, nullptr, path, "", &link, nullptr, initial_media, game_id);
 }
 Error Runtime::LoadROMComposedCore(const std::string& directory, const std::string& id,
 	const CoreCompositionRequest& request, const std::string& path, const CoreROMLink& link, const InitialComputerMedia* initial_media)
@@ -3396,7 +3412,8 @@ Error Runtime::LoadROMComposedCore(const std::string& directory, const std::stri
 
 Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string& id,
 	const std::string& root, const std::string& path, const CoreROMLink& link,
-	const InitialComputerMedia* initial_media, const std::string& game_id)
+	const InitialComputerMedia* initial_media, const std::string& game_id, const AtaDiskImage* disk,
+	const std::vector<InitialComputerMedia>* floppies)
 {
 	if (!ValidAbsolutePath(path) || (!root.empty() && !ValidAbsolutePath(root)))
 		return Invalid("firmware upload requires a firmware source path");
@@ -3404,7 +3421,11 @@ Error Runtime::LoadFirmwareCore(const std::string& directory, const std::string&
 		return Invalid("firmware game_id requires a core-data root");
 	if (initial_media && !game_id.empty() && initial_media->binding.game_id != game_id)
 		return Invalid("initial_media game_id must match request game_id");
-	return impl_->LoadCore(directory, id, root, nullptr, "", "", &link, nullptr, initial_media, game_id, nullptr, path);
+	if (initial_media && (disk || floppies))
+		return Invalid("firmware load cannot combine initial_media with other disks");
+	const Error disks = CheckLaunchDisks(game_id, disk, floppies);
+	if (!disks.ok()) return disks;
+	return impl_->LoadCore(directory, id, root, nullptr, "", "", &link, nullptr, initial_media, game_id, disk, path, floppies);
 }
 Error Runtime::LoadROMsCore(const std::string& directory, const std::string& id,
 	const std::string& path, const CoreROMLinks& links)

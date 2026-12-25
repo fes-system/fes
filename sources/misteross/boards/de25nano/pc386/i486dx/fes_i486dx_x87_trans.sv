@@ -87,6 +87,9 @@ module fes_i486dx_x87_trans (
     // ---- The memories. ----
     logic [8:0]  pc, link;
     logic [39:0] uw_raw, uw;
+    logic [36:0] uw_ex;
+    logic        xs_r, ys_r;
+    logic signed [17:0] xe_r, ye_r;
     logic [9:0]  c_addr;
     logic [79:0] c_q_raw, c_q;
     fes_x87_trans_rom rom (.clk, .pc, .word(uw_raw), .address(c_addr), .constant(c_q_raw));
@@ -116,16 +119,16 @@ module fes_i486dx_x87_trans (
     logic [1:0] u_bmode, u_secm;
     logic [9:0] u_baddr;
     logic       u_use_e, u_neg;
-    assign u_op = uw[4:0];
-    assign u_dst = uw[8:5];
-    assign u_a = uw[12:9];
-    assign u_bmode = uw[14:13];
-    assign u_baddr = uw[24:15];
-    assign u_use_e = uw[25];
-    assign u_neg = uw[26];
-    assign u_negf = uw[30:27];
-    assign u_secm = uw[32:31];
-    assign u_sect = uw[36:33];
+    assign u_op = uw_ex[4:0];
+    assign u_dst = uw_ex[8:5];
+    assign u_a = uw_ex[12:9];
+    assign u_bmode = uw_ex[14:13];
+    assign u_baddr = uw_ex[24:15];
+    assign u_use_e = uw_ex[25];
+    assign u_neg = uw_ex[26];
+    assign u_negf = uw_ex[30:27];
+    assign u_secm = uw_ex[32:31];
+    assign u_sect = uw_ex[36:33];
 
     // ---- The state the microprogram sees. ----
     // Disjoint datapath registers share storage:
@@ -151,18 +154,18 @@ module fes_i486dx_x87_trans (
         flags[FL_SNEG] = f_sneg;
         flags[FL_CNEG] = f_cneg;
         flags[FL_TNEG] = f_sneg ^ f_cneg;
-        flags[FL_XS] = xs;
-        flags[FL_YS] = ys;
-        flags[FL_T32] = xe < -18'sd32;
-        flags[FL_T68] = xe < -18'sd68;
+        flags[FL_XS] = xs_r;
+        flags[FL_YS] = ys_r;
+        flags[FL_T32] = xe_r < -18'sd32;
+        flags[FL_T68] = xe_r < -18'sd68;
         flags[FL_C] = f_c;
         flags[FL_EZ] = e == 18'sd0;
         flags[FL_EBIG] = e > 18'sd70;
         flags[FL_ESMALL] = e < -18'sd70;
-        flags[FL_YGTX] = ye > xe || (ye == xe && ym_above_q);
+        flags[FL_YGTX] = ye_r > xe_r || (ye_r == xe_r && ym_above_q);
         flags[FL_M1] = f_m1;
         flags[FL_J64] = j == 8'd64;
-        flags[FL_X63] = xe >= 18'sd63;
+        flags[FL_X63] = xe_r >= 18'sd63;
     end
 
     // The constant's address is stable in S_DEC: constant_rom latches it at
@@ -174,12 +177,12 @@ module fes_i486dx_x87_trans (
     // All other states keep u_sect addressed so `second = t_q` is ready on done
     // after S_SEC->S_SEC2->S_DONE.
     logic [3:0] digit;
-    assign digit = bcd[4 * 5'(u_baddr[9:4] - BCD_ROW) +: 4];
-    assign c_addr = u_bmode == 2'd2 ? u_baddr + {2'b0, j}
-                  : u_bmode == 2'd3 ? {u_baddr[9:4], digit} : u_baddr;
+    assign digit = bcd[4 * 5'(uw[24:19] - BCD_ROW) +: 4];
+    assign c_addr = uw[14:13] == 2'd2 ? uw[24:15] + {2'b0, j}
+                  : uw[14:13] == 2'd3 ? {uw[24:19], digit} : uw[24:15];
     assign b_now = u_bmode == 2'd0 ? t_q : c_q;
     always_comb begin
-        if (state == S_DEC) t_raddr = u_a;
+        if (state == S_DEC) t_raddr = uw[12:9];
         else if (state == S_RDB) t_raddr = u_baddr[3:0];
         else t_raddr = u_sect;
     end
@@ -277,7 +280,7 @@ module fes_i486dx_x87_trans (
         exp_b2 = 18'sd16383;
         exp_sub2 = 1'b1;
         if (state == S_EX && (u_op == U_TRED || u_op == U_PREM || u_op == U_FIN)) begin
-            exp_a2 = xe;
+            exp_a2 = xe_r;
             exp_b2 = 18'sd16383;
             exp_sub2 = 1'b0;
         end
@@ -287,12 +290,12 @@ module fes_i486dx_x87_trans (
     logic signed [17:0] exp_a1, exp_b1, exp_add1;
     logic               exp_sub1;
     always_comb begin
-        exp_a1 = xe;
+        exp_a1 = xe_r;
         exp_b1 = 18'sd16383;
         exp_sub1 = 1'b0;
         case (state)
             S_INIT: begin
-                exp_a1 = init_n == 2'd0 ? xe : ye;
+                exp_a1 = init_n == 2'd0 ? xe_r : ye_r;
                 exp_b1 = 18'sd16383;
             end
             S_WAIT: begin
@@ -322,21 +325,21 @@ module fes_i486dx_x87_trans (
                         exp_sub1 = 1'b1;
                     end
                     U_LSPL: begin
-                        exp_a1 = u_a[0] ? xe : exp_add2;
+                        exp_a1 = u_a[0] ? xe_r : exp_add2;
                         exp_b1 = 18'sd1;
                     end
                     U_SETE: begin
-                        exp_a1 = u_a[2:0] == 3'd2 ? ye : xe;
-                        exp_b1 = u_a[2:0] == 3'd2 ? xe : ye;
+                        exp_a1 = u_a[2:0] == 3'd2 ? ye_r : xe_r;
+                        exp_b1 = u_a[2:0] == 3'd2 ? xe_r : ye_r;
                         exp_sub1 = u_a[2:0] == 3'd2 || u_a[2:0] == 3'd3;
                     end
                     U_TRED: begin
-                        exp_a1 = xe;
+                        exp_a1 = xe_r;
                         exp_b1 = 18'sd68;
                     end
                     U_PREM: begin
-                        exp_a1 = xe;
-                        exp_b1 = ye;
+                        exp_a1 = xe_r;
+                        exp_b1 = ye_r;
                         exp_sub1 = 1'b1;
                     end
                     U_FIN: begin
@@ -370,10 +373,10 @@ module fes_i486dx_x87_trans (
     logic signed [17:0] y_trunc;
     always_comb begin
         logic [15:0] whole;
-        whole = ym[63:48] >> (4'd15 - ye[3:0]);
-        if (ym == 64'd0 || ye < 18'sd0) y_trunc = 18'sd0;
-        else if (ye >= 18'sd16) y_trunc = ys ? -18'sd36000 : 18'sd36000;
-        else y_trunc = ys ? -$signed({2'b0, whole}) : $signed({2'b0, whole});
+        whole = ym[63:48] >> (4'd15 - ye_r[3:0]);
+        if (ym == 64'd0 || ye_r < 18'sd0) y_trunc = 18'sd0;
+        else if (ye_r >= 18'sd16) y_trunc = ys_r ? -18'sd36000 : 18'sd36000;
+        else y_trunc = ys_r ? -$signed({2'b0, whole}) : $signed({2'b0, whole});
     end
 
     // ---- The single-clock operations. ----
@@ -410,10 +413,10 @@ module fes_i486dx_x87_trans (
                     t_we_c = 1'b1;
                     t_waddr_c = {2'b0, init_n};
                     case (init_n)
-                        2'd0: t_wdata_c = {xs, exp_add1[14:0], xm};
-                        2'd1: t_wdata_c = {ys, exp_add1[14:0], ym};
-                        2'd2: t_wdata_c = {xs, 15'h3fff, xm};
-                        default: t_wdata_c = {ys, 15'h3fff, ym};
+                        2'd0: t_wdata_c = {xs_r, exp_add1[14:0], xm};
+                        2'd1: t_wdata_c = {ys_r, exp_add1[14:0], ym};
+                        2'd2: t_wdata_c = {xs_r, 15'h3fff, xm};
+                        default: t_wdata_c = {ys_r, 15'h3fff, ym};
                     endcase
                 end
                 S_EX: begin
@@ -438,7 +441,7 @@ module fes_i486dx_x87_trans (
                             t_waddr_c = u_dst;
                             t_wdata_c = {1'b0, lspl_gt ? 15'h3ffe : 15'h3fff, lspl_m};
                         end
-                        U_TRED: if (xe < -18'sd1) begin
+                        U_TRED: if (xe_r < -18'sd1) begin
                             t_we_c = 1'b1;
                             t_waddr_c = 4'd4;
                             t_wdata_c = {1'b0, exp_add2[14:0], xm};
@@ -491,6 +494,10 @@ module fes_i486dx_x87_trans (
                 S_IDLE: if (start) begin
                     pc <= entry_of(instruction);
                     init_n <= 2'd0;
+                    xs_r <= xs;
+                    xe_r <= xe;
+                    ys_r <= ys;
+                    ye_r <= ye;
                     e <= 18'sd0;
                     j <= 8'd0;
                     f_swap <= 1'b0;
@@ -520,7 +527,10 @@ module fes_i486dx_x87_trans (
                 // output register in S_DEC, so a taken branch costs two clocks.
                 S_FETCH:  state <= S_FETCH2;
                 S_FETCH2: state <= S_DEC;
-                S_DEC:    state <= S_RDB;
+                S_DEC: begin
+                    uw_ex <= uw[36:0];
+                    state <= S_RDB;
+                end
                 S_RDB:    state <= S_RDB2;
                 S_RDB2: begin
                     a_val <= t_q;
@@ -558,13 +568,13 @@ module fes_i486dx_x87_trans (
                         end
                         U_TIDX: j <= is_zero(b_now) ? 8'd0 : idx_whole[7:0];
                         U_LSPL: begin
-                            e <= lspl_gt ? exp_add1 : (u_a[0] ? xe : b_exp);
+                            e <= lspl_gt ? exp_add1 : (u_a[0] ? xe_r : b_exp);
                             f_m1 <= lspl_m == 64'h8000_0000_0000_0000;
                         end
                         U_SETE: begin
                             case (u_a[2:0])
-                                3'd0: e <= xe;
-                                3'd1: e <= ye;
+                                3'd0: e <= xe_r;
+                                3'd1: e <= ye_r;
                                 3'd2, 3'd3, 3'd4: e <= exp_add1;
                                 3'd6: e <= y_trunc;
                                 default: e <= 18'sd0;
@@ -573,7 +583,7 @@ module fes_i486dx_x87_trans (
                         U_CMP: f_c <= (a_val[78:64] < b_now[78:64]) || (a_val[78:64] == b_now[78:64] && wide_res[68]);
                         U_TRED: begin
                             pc <= pc;
-                            if (xe >= -18'sd1) begin
+                            if (xe_r >= -18'sd1) begin
                                 acc <= 67'd0;
                                 a_val[63:0] <= xm;
                                 tr_q <= 3'd0;
@@ -581,7 +591,7 @@ module fes_i486dx_x87_trans (
                                 state <= S_TDIV;
                             end else begin
                                 f_swap <= 1'b0;
-                                f_sneg <= xs;
+                                f_sneg <= xs_r;
                                 f_cneg <= 1'b0;
                                 acc <= 67'd0;
                                 state <= S_TW2;
@@ -589,12 +599,12 @@ module fes_i486dx_x87_trans (
                         end
                         U_PREM: begin
                             pc <= pc;
-                            // Load b_val unconditionally (S_SEC never reads it) and compare xe < ye directly
+                            // Load b_val unconditionally (S_SEC never reads it) and compare xe_r < ye_r directly
                             // so prem_d / xm_above_q stay off b_val's 80-bit clock-enable and data-mux paths.
-                            b_val[64:0] <= (xe < ye) ? {ym, 1'b0} : {1'b0, ym};
-                            if (ye == 18'sd16384 || prem_d < -18'sd1 || (prem_d == -18'sd1 && !(u_a[0] && xm_above_q))) begin
+                            b_val[64:0] <= (xe_r < ye_r) ? {ym, 1'b0} : {1'b0, ym};
+                            if (ye_r == 18'sd16384 || prem_d < -18'sd1 || (prem_d == -18'sd1 && !(u_a[0] && xm_above_q))) begin
                                 fin_zero <= 1'b0;
-                                sign_r <= xs;
+                                sign_r <= xs_r;
                                 exp_r <= exp_add2;
                                 acc <= {xm, 3'b000};
                                 state <= S_SEC;
@@ -606,7 +616,7 @@ module fes_i486dx_x87_trans (
                                 acc <= 67'd0;
                                 a_val[63:0] <= xm;
                                 tr_q <= 3'd0;
-                                tr_n <= 8'd64 + {1'b0, prem_n};
+                                tr_n <= {2'b01, prem_n[5:0]};
                                 state <= S_TDIV;
                             end
                         end
@@ -630,7 +640,7 @@ module fes_i486dx_x87_trans (
                                 acc <= {a_val[63:0], 3'b000};
                                 if (fin_kind == UF_X) begin
                                     fin_zero <= 1'b0;
-                                    sign_r <= xs ^ negate;
+                                    sign_r <= xs_r ^ negate;
                                     acc <= {xm, 3'b000};
                                 end
                                 if (fin_kind == UF_ABOVE) acc <= {a_val[63:0], 3'b001};
@@ -690,7 +700,7 @@ module fes_i486dx_x87_trans (
                     logic rup;
                     rup = p_one && tr_ge && (tr_diff_nz || tr_q[0]);
                     prem_q <= tr_q + 3'(rup);
-                    sign_r <= xs ^ rup;
+                    sign_r <= xs_r ^ rup;
                     if (rup) begin
                         state <= S_PFIX2;
                     end else if (acc[63:0] == 64'd0) begin
@@ -720,7 +730,7 @@ module fes_i486dx_x87_trans (
                     sign_r <= 1'b0;
                     n_tred <= 1'b1;
                     f_swap <= tr_q[1] ^ tr_q[0];
-                    f_sneg <= tr_q[2] ^ xs;
+                    f_sneg <= tr_q[2] ^ xs_r;
                     f_cneg <= tr_q[2] ^ tr_q[1];
                     state <= S_NORM;
                 end

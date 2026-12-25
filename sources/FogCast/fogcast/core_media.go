@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 
 	"github.com/fes-system/fes/sources/software/catalog"
@@ -176,7 +177,8 @@ type coreEntryMediaNameCatalog interface {
 }
 
 // SetCoreEntryMediaName records the basename an imported medium on unit was
-// chosen under. It changes no launch input; a stale selection is a conflict.
+// chosen under. A stale selection is a conflict. A family core's title also
+// takes a model that loads the file; no other launch input changes.
 func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expectedPackage string, unit uint8, mediaID, name string) (catalog.CoreEntry, error) {
 	if protocol.ValidateGameID(gameID) != nil || protocol.ValidateDigest(expectedPackage) != nil || !protocol.ValidMediaUnit(unit) ||
 		protocol.ValidateDigest(mediaID) != nil || !catalog.AdmitSlotMediaName("blob", name) {
@@ -189,6 +191,12 @@ func (s *Service) SetCoreEntryMediaName(parent context.Context, gameID, expected
 	ctx, cancel := serviceTimeout(parent, s.uploadTimeout)
 	defer cancel()
 	entry, err := store.SetCoreEntryMediaName(ctx, gameID, expectedPackage, unit, mediaID, name)
+	if err == nil {
+		// The file stays chosen; the launch tries again.
+		if err := s.pickModelForMedia(ctx, entry); err != nil {
+			log.Printf("title %s keeps its model for %s until it starts: %v", gameID, name, err)
+		}
+	}
 	return entry, mapCoreMediaError(err)
 }
 
@@ -382,8 +390,7 @@ func (s *Service) readCoreEntrySlot(ctx context.Context, descriptor corepackage.
 	}
 	if capability.Interface == protocol.SpectrumDiskInterface() {
 		// A launch disk carries the boot flag: the core boots it once it is in.
-		system, _ := protocol.SpectrumDiskSystem(descriptor)
-		image, err := spectrumDiskImage(reader, media.Size, system, true)
+		image, err := spectrumDiskImage(reader, media.Size, protocol.SpectrumDiskSystems(descriptor), true)
 		if err != nil {
 			return nil, err
 		}
@@ -436,16 +443,23 @@ func spectrumCassetteStream(descriptor corepackage.Descriptor, name string, read
 	return pzx, nil
 }
 
-// spectrumDiskImage reads a stored disk image written for the package's disk
-// system and converts it to the raw track image fes.media.spectrum-disk 1.0
+// spectrumDiskImage reads a stored disk image written for one of the package's
+// disk systems and converts it to the raw track image fes.media.spectrum-disk 1.0
 // reads, flagged to boot when a launch inserts it. It closes reader.
-func spectrumDiskImage(reader io.ReadCloser, size int64, system spectrumdisks.System, boot bool) ([]byte, error) {
+func spectrumDiskImage(reader io.ReadCloser, size int64, systems []spectrumdisks.System, boot bool) ([]byte, error) {
 	data, readErr := io.ReadAll(io.LimitReader(reader, size+1))
 	closeErr := reader.Close()
 	if readErr != nil || closeErr != nil || int64(len(data)) != size {
 		return nil, errors.Join(canonicalError(protocol.CodeInternal, nil), readErr, closeErr)
 	}
-	image, err := spectrumdisks.Convert(data, system, boot)
+	disk, err := spectrumdisks.Read(data)
+	if err == nil && !slices.Contains(systems, disk.System) {
+		err = spectrumdisks.ErrWrongSystem
+	}
+	if err != nil {
+		return nil, protocol.SpectrumDiskConversionError(err)
+	}
+	image, err := spectrumdisks.Convert(data, disk.System, boot)
 	if err != nil {
 		return nil, protocol.SpectrumDiskConversionError(err)
 	}

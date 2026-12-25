@@ -30,8 +30,6 @@ machine_board = load(HERE.parent / "machine/board.py", "de25_zx81_machine_board"
 sha = legacy.sha
 identity = legacy.identity
 replace_once = legacy.replace_once
-MODEL_DEFINES = legacy.MODEL_DEFINES
-model_macros = legacy.model_macros
 standard_audio_paths = legacy.standard_audio_paths
 standard_staged_sources = legacy.standard_staged_sources
 retarget_ram = legacy.retarget_ram
@@ -54,9 +52,10 @@ COMPONENT_SOURCES = (
     BOARD + "shared-rtl/fes_display_plane.v",
     BOARD + "shared-rtl/fes_menu_control.v",
     BOARD + "shared-rtl/fes_de25_raw_capture_dyn.v",
-    BOARD + "shared-rtl/zx81_machine.sv",
+    "sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv",
     BOARD + "shared-rtl/zx81_machine_clock.v",
     "sources/misteross/cores/fes-common/rtl/fes_display_cdc.v",
+    "sources/misteross/cores/fes-common/rtl/fes_machine_model.sv",
     "sources/misteross/cores/fes-common/generated/fes_computer.vh",
     "sources/misteross/cores/fes-common/generated/fes_application.vh",
     "sources/misteross/cores/fes-common/generated/fes_display_plane.vh",
@@ -103,10 +102,8 @@ def capture_standard_board(revision=None):
     return sources
 
 
-def prepare_standard_component(output, revision=None, *, model="zx81"):
+def prepare_standard_component(output, revision=None):
     """Stage the Option 2 ZX81 Qsys component and assembled OpenROM MIF."""
-    if model not in MODEL_DEFINES:
-        raise ValueError("unknown standard ZX81-family model: " + str(model))
     sources = capture_standard(revision)
     observed = identity() if revision is None else {}
     selected = {"fes_revision": revision, "source_classification": "committed"} if revision else {
@@ -133,6 +130,7 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
     files.update({name: sources[BOARD + "shared-rtl/" + name] for name in (
         "fes_zx81_min_core.v", "fes_zx81_raw_capture.v", "fes_de25_hps_window_capture.v",
         "fes_computer_mailbox.v", "fes_display_plane.v", "fes_menu_control.v", "fes_de25_raw_capture_dyn.v")})
+    files["fes_machine_model.sv"] = sources[common + "rtl/fes_machine_model.sv"]
     files["fes_display_cdc.v"] = sources[common + "rtl/fes_display_cdc.v"]
     files["fes_hps_ddr_guard.v"] = sources[common + "rtl/fes_hps_ddr_guard.v"]
     for name in ("fes_z80_alu", "fes_z80_engine", "fes_z80_bus", "fes_z80_nmos"):
@@ -146,14 +144,14 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
         files[name] = sources[BOARD + "shared-rtl/" + name]
 
     repairs = {}
-    if core_data("zx81_machine.sv").count(b".address_a({1'b0, rom_a[12], rom_a[11:0]}),") != 1:
+    if core_data("zx81_machine.sv").count(b"wire [13:0] image_address = {zx80, rom_address};") != 1:
         raise ValueError("standard ZX81 reachable firmware window changed")
     if core + "zx8x.mif" in sources:
         files["zx8x.mif"], repairs["zx8x.mif"] = retained.complete_standard_firmware(
             sources[core + "zx8x.mif"], core_data("zx81_machine.sv"))
     else:
         firmware = load(snapshot / BOARD / "zx81/firmware.py", "standard_selected_firmware")
-        generated, repairs["zx8x.mif"] = firmware.generate(sources, output / "firmware", model)
+        generated, repairs["zx8x.mif"] = firmware.generate(sources, output / "firmware")
         files.update(generated)
     files["zx81_dpram_de25.v"], repairs["zx81_dpram_de25.v"] = retained.retarget_ram(core_data("zx81_dpram.v"))
     files["zx81_tape_store_de25.v"], repairs["zx81_tape_store_de25.v"] = retained.retarget_tape(core_data("zx81_tape_store.v"))
@@ -163,7 +161,7 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
         path = component / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    record = {**selected, "model": model, "scope": "standard-Qsys-component-only", "hardware_acceptance": False,
+    record = {**selected, "scope": "standard-Qsys-component-only", "hardware_acceptance": False,
               "sources": {name: sha(data) for name, data in sorted(sources.items())},
               "files": {name: sha(data) for name, data in sorted(files.items())}, "derivations": repairs}
     (output / "component-inputs.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
@@ -171,14 +169,12 @@ def prepare_standard_component(output, revision=None, *, model="zx81"):
 
 
 def prepare_standard_board(archive, output, revision=None, *, package_build_id=None,
-                           expansion_socket=False, model="zx81"):
+                           expansion_socket=False):
     """Select the Option 2 minimal-scanout ZX81 machine in the managed GHRD."""
     if type(expansion_socket) is not bool:
         raise ValueError("standard expansion selection must be boolean")
     if expansion_socket:
         raise ValueError("Option 2 minimal-scanout ZX81 does not support static expansion; use zx81-hps/build.py")
-    if model not in MODEL_DEFINES:
-        raise ValueError("unknown standard ZX81-family model: " + str(model))
     if package_build_id is not None and (not revision or not isinstance(package_build_id, str) or
             not re.fullmatch(r"[0-9a-f]{32}", package_build_id) or package_build_id == "0" * 32):
         raise ValueError("standard package identity requires committed source and a nonzero 128-bit ID")
@@ -189,7 +185,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
     paths = standard_audio_paths()
     build_id = package_build_id or sha(json.dumps(
         {"sources": {name: sha(data) for name, data in sorted(sources.items())},
-         "minimal_scanout": True, "model": model}, sort_keys=True).encode())[:32]
+         "minimal_scanout": True}, sort_keys=True).encode())[:32]
     scanout.capture = lambda revision=None, *, minimal_scanout=False, dreamcast_minimal_sdc=False: sources.copy()
     observed = identity() if revision is None else {}
     selected_revision = revision or observed.get("base_revision", observed.get("fes_revision"))
@@ -211,7 +207,7 @@ def prepare_standard_board(archive, output, revision=None, *, package_build_id=N
     inputs["scanout"]["source_sha256"][board_v.name] = hps.digest(board_v)
     inputs["scanout"]["split_first_lock"] = True
 
-    component = prepare_standard_component(output / "standard-component", revision, model=model)
+    component = prepare_standard_component(output / "standard-component", revision)
     for path in component.rglob("*"):
         if path.is_file():
             target = local / path.relative_to(component)
@@ -301,10 +297,6 @@ qsys_top soc_inst (
     if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+.*QUARTUS", qsf):
         raise ValueError("upstream already selects the Quartus RAM branch; review before overriding")
     qsf += "set_global_assignment -name VERILOG_MACRO QUARTUS=1\n"
-    if model_macros(qsf):
-        raise ValueError("upstream already selects a ZX81-family model; review before overriding")
-    if MODEL_DEFINES[model]:
-        qsf += f"set_global_assignment -name VERILOG_MACRO {MODEL_DEFINES[model]}=1\n"
     (project / "zx8x.mif").write_bytes((component / "zx8x.mif").read_bytes())
     for name in paths:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
@@ -326,7 +318,6 @@ qsys_top soc_inst (
         "build_id": build_id,
         "expansion_socket": False,
         "minimal_scanout": True,
-        "model": model,
         "computer_offset": 0x10300,
         "window_offset": win_offset,
         "max_additional_latency": machine_board.WINDOW_MAX_ADDITIONAL_LATENCY,
@@ -508,9 +499,6 @@ def verify_standard_board(output, scanout, hps, display, *, expected_expansion_s
     if (type(expected_expansion_socket) is not bool or expected_expansion_socket or
             selected.get("expansion_socket") is not False or selected.get("minimal_scanout") is not True):
         raise ValueError("Option 2 ZX81 standard core recipe selection mismatch")
-    define = MODEL_DEFINES.get(selected.get("model"), False)
-    if define is False or model_macros((project / "golden_top.qsf").read_text()) != ([define] if define else []):
-        raise ValueError("standard core model selection differs from the selected recipe")
     if (inputs["scanout"]["build_id"] != selected["build_id"] or
             sha((project / "golden_top.v").read_bytes()) != inputs["scanout"]["compiled_top_sha256"] or
             sha((project / "integrate-mailbox.tcl").read_bytes()) != inputs["scanout"]["rendered_integration_sha256"] or

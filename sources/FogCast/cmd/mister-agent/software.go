@@ -63,8 +63,7 @@ func prepareSoftwareAdmission(ctx context.Context, leases *kitlease.Manager, coo
 		if updater == nil {
 			return false
 		}
-		status, err := updater.Status(ctx)
-		return err != nil || status.Trial || status.Pending != "" || status.Corrupt
+		return updater.AdmissionBlocked(ctx)
 	}}
 	if os.Getenv("FES_SOFTWARE_RECOVERY_FENCE") == "1" {
 		if err := leases.SetExecutionFence(true); err != nil {
