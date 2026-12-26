@@ -673,10 +673,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	app.SetKitDefaultName(func() string {
 		if iface != nil {
 			if mac, macErr := net.ParseMAC(iface.MAC()); macErr == nil && len(mac) >= 2 {
-				return fmt.Sprintf("Kit %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
+				return fmt.Sprintf("FES %02X%02X", mac[len(mac)-2], mac[len(mac)-1])
 			}
 		}
-		return "FES Kit"
+		return "FES"
 	})
 	uiHomeRoom = startup.Preferences.NativeHomeRoom()
 	startup.Preferences.PromoteBootstrapHome(uiHomeRoom, allCores)

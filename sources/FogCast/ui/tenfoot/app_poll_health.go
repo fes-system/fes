@@ -242,10 +242,10 @@ func kitHealthLine(hostUnreachable, have bool, health hostclient.HealthResult) s
 		return connectionLine(health.Connection)
 	}
 	if !health.TargetReachable {
-		return "kit unreachable"
+		return "FES unreachable"
 	}
 	if !health.TargetReady {
-		return "kit not ready"
+		return "FES not ready"
 	}
 	return ""
 }

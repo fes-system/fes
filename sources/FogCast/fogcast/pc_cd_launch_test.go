@@ -131,7 +131,7 @@ func TestPc386CdEntryLaunchAndLiveSwap(t *testing.T) {
 			t.Fatalf("older=%v binding=%+v", older, client.binding)
 		}
 		if older {
-			if err == nil || !strings.Contains(err.Error(), "update the kit") || client.stopCalls == 0 {
+			if err == nil || !strings.Contains(err.Error(), "update the FES software") || client.stopCalls == 0 {
 				t.Fatalf("older kit: err=%v stops=%d", err, client.stopCalls)
 			}
 			continue

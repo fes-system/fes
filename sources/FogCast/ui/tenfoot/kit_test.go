@@ -25,10 +25,10 @@ func TestKitHealthLine(t *testing.T) {
 	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: false}); got != "host not ready" {
 		t.Fatalf("host not ready = %q", got)
 	}
-	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: true}); got != "kit unreachable" {
+	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: true}); got != "FES unreachable" {
 		t.Fatalf("kit unreachable = %q", got)
 	}
-	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: true, TargetReachable: true}); got != "kit not ready" {
+	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: true, TargetReachable: true}); got != "FES not ready" {
 		t.Fatalf("kit not ready = %q", got)
 	}
 	if got := kitHealthLine(false, true, hostclient.HealthResult{Ready: true, TargetReachable: true, TargetReady: true}); got != "" {
@@ -60,10 +60,10 @@ func TestChromeLinePrefixesKitHealth(t *testing.T) {
 	t.Parallel()
 	browse := Snapshot{
 		Status: "12 titles · All · All · Title",
-		Health: HealthSnapshot{Line: "kit unreachable"},
+		Health: HealthSnapshot{Line: "FES unreachable"},
 	}
 	chrome := browse.ChromeLine()
-	if !strings.HasPrefix(chrome, "kit unreachable") {
+	if !strings.HasPrefix(chrome, "FES unreachable") {
 		t.Fatalf("browse chrome = %q", chrome)
 	}
 	if !strings.Contains(chrome, "All") {
@@ -139,7 +139,7 @@ func TestAppPollsHealthIntoChrome(t *testing.T) {
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
-		return snap.Health.Line == "kit unreachable" && strings.HasPrefix(snap.ChromeLine(), "kit unreachable")
+		return snap.Health.Line == "FES unreachable" && strings.HasPrefix(snap.ChromeLine(), "FES unreachable")
 	})
 }
 

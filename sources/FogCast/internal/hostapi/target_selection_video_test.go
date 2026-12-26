@@ -195,7 +195,7 @@ func TestHostAPIVideoPartsImportAndPairedTargetSelection(t *testing.T) {
 		{protocol.CodeCorePackageNotFound, http.StatusNotFound, "core package is not installed"},
 		{protocol.CodeCorePackageSelected, http.StatusConflict, "core package is currently selected"},
 		{protocol.CodeCoreSelectionConflict, http.StatusConflict, "core selection changed; refresh before selecting"},
-		{protocol.CodeKitLeaseBusy, http.StatusConflict, "Another session owns the kit; release it from that session before retrying."},
+		{protocol.CodeKitLeaseBusy, http.StatusConflict, "Another session is using this FES; release it from that session before retrying."},
 		{protocol.CodeKitLeaseDenied, http.StatusForbidden, "kit lease is foreign; HID is fail-closed"},
 	} {
 		svc.removeErr = &protocol.APIError{Code: tc.code, Message: tc.wantMsg}

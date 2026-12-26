@@ -452,7 +452,7 @@ func (a *App) openDesktopWindowLocked(kind desktopWinKind, arg string) *desktopW
 			W:     460,
 			H:     270,
 			Output: []string{
-				"FesOS Workbench  (local on-kit desktop)",
+				"FesOS Workbench  (local desktop)",
 				"Early-era Amiga Workbench 2.0 inspired UI",
 				"",
 				"Mouse:    Click focus · Double-click open",

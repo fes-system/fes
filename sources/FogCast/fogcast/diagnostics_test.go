@@ -71,7 +71,7 @@ func TestCanonicalKitLeaseBusyRemainsBusy(t *testing.T) {
 	if !errors.As(err, &got) || got.Code != protocol.CodeKitLeaseBusy || got.Phase != "request" || strings.Contains(got.Message, "secret") || strings.Contains(got.Message, "internally") {
 		t.Fatalf("%+v", got)
 	}
-	if got.Message != "Another session owns the kit; release it from that session before retrying." {
+	if got.Message != "Another session is using this FES; release it from that session before retrying." {
 		t.Fatalf("message %q", got.Message)
 	}
 }

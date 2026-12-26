@@ -24,7 +24,7 @@ func heldWhileStarting(starting func() bool, stream http.Handler) http.Handler {
 			setRequestError(r, protocol.CodeKitStarting)
 			writeAPIError(w, statusForError(protocol.CodeKitStarting), &protocol.APIError{
 				Code:    protocol.CodeKitStarting,
-				Message: "streams wait until the kit's software has started",
+				Message: "streams wait until the FES software has started",
 			})
 			return
 		}

@@ -492,7 +492,7 @@ func TestHardwareRoomReadOnlyHostKeepsInspection(t *testing.T) {
 	}
 	r.Activate("card:1")
 	f = r.Step(time.Now())
-	if !frameHas(f, "Previewing. This kit cannot save it.") || !frameHas(f, "Previewing: Test memory pack (not saved)") {
+	if !frameHas(f, "Previewing. This FES cannot save it.") || !frameHas(f, "Previewing: Test memory pack (not saved)") {
 		t.Fatal("inspection did not stay a preview")
 	}
 	r.Activate("fit")
